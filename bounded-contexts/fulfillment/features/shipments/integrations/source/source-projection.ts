@@ -118,6 +118,7 @@ export function buildFulfillmentOrderProjectionHandlers(
           itemTitle: string;
           itemSubtitle: string | null;
           productSummary: string | null;
+          cardVariant?: string;
           quantity: number;
         }>;
       };
@@ -172,8 +173,9 @@ export function buildFulfillmentOrderProjectionHandlers(
              item_title,
              item_subtitle,
              product_summary,
-             quantity
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+             quantity,
+             card_variant
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
            ON CONFLICT (order_id, line_id) DO UPDATE SET
              line_index = EXCLUDED.line_index,
              catalog_catalog_item_id = EXCLUDED.catalog_catalog_item_id,
@@ -181,7 +183,8 @@ export function buildFulfillmentOrderProjectionHandlers(
              item_title = EXCLUDED.item_title,
              item_subtitle = EXCLUDED.item_subtitle,
              product_summary = EXCLUDED.product_summary,
-             quantity = EXCLUDED.quantity`,
+             quantity = EXCLUDED.quantity,
+             card_variant = EXCLUDED.card_variant`,
           [
             data.orderId,
             line.lineId,
@@ -192,6 +195,7 @@ export function buildFulfillmentOrderProjectionHandlers(
             line.itemSubtitle,
             line.productSummary,
             line.quantity,
+            line.cardVariant ?? null,
           ],
         );
       }

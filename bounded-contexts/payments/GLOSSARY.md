@@ -294,4 +294,4 @@ Notes:
 
 ## Wallet Funding Dispute
 
-A **Wallet Funding Dispute** is a card dispute on a Wallet Funding Payment. Payments records it as opened, won or lost, with the disputed amount and the processor's dispute fee. Only a lost dispute moves money: Settlement takes the disputed amount and the fee back from the account.
+A **Wallet Funding Dispute** is a card dispute on a Wallet Funding Payment. Payments records it as opened, won or lost, with the disputed amount and the processor's dispute fee. Only a lost dispute moves money: Settlement takes the disputed amount and the fee back from the account. Payments records what the processor reports, and also asks it once a day, so a dispute whose report never arrives is still recorded.

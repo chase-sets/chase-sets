@@ -14,6 +14,7 @@ export const authWakeRegistryEntry = registryEntry({
     "customer-feedback:customer-feedback-csat-outcome-fact-projection",
   ],
   routeDependencyIds: [
+    "auth.account-security-passkeys-fresh-read",
     "auth.admin-current-session-fresh-read",
     "auth.browser-registration-identity-freshness-carrier",
     "auth.current-session-fresh-read",

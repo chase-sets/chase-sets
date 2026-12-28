@@ -57,6 +57,8 @@ export function readAccountEnforcementReference(value: unknown): AccountEnforcem
   }
   return {
     kind: "support-request",
+    // Narrower than what the account and its appeals can read, until every release that may run beside this one reads
+    // the rest. Then use parseSupportRequestId.
     supportRequestId: parseStrictTypedUlid(value.supportRequestId, "sup"),
   };
 }

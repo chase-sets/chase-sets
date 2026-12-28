@@ -253,14 +253,14 @@ pub const DETAIL_UPSERT_SQL: &str = r#"INSERT INTO catalog_admin_catalog_item_de
       source_stream_version = EXCLUDED.source_stream_version
     WHERE catalog_admin_catalog_item_detail_pages.source_stream_version <= EXCLUDED.source_stream_version"#;
 /// `findCatalogItemIdsByField`.
-pub const BY_FIELD_SQL: &str =
-    r#"SELECT catalog_item_id FROM catalog_items WHERE field_values @> $1::jsonb"#;
+pub const BY_FIELD_SQL: &str = r#"SELECT catalog_item_id FROM catalog_items WHERE field_values @> $1::jsonb
+       AND catalog_item_id IN (SELECT catalog_item_id FROM catalog_admin_catalog_item_list_pages)"#;
 /// `findCatalogItemIdsByBlueprint`.
-pub const BY_BLUEPRINT_SQL: &str =
-    r#"SELECT catalog_item_id FROM catalog_items WHERE blueprint_id = $1"#;
+pub const BY_BLUEPRINT_SQL: &str = r#"SELECT catalog_item_id FROM catalog_items WHERE blueprint_id = $1
+       AND catalog_item_id IN (SELECT catalog_item_id FROM catalog_admin_catalog_item_list_pages)"#;
 /// `findCatalogItemIdsByCategory`.
-pub const BY_CATEGORY_SQL: &str =
-    r#"SELECT catalog_item_id FROM catalog_items WHERE category_ids @> $1::jsonb"#;
+pub const BY_CATEGORY_SQL: &str = r#"SELECT catalog_item_id FROM catalog_items WHERE category_ids @> $1::jsonb
+       AND catalog_item_id IN (SELECT catalog_item_id FROM catalog_admin_catalog_item_list_pages)"#;
 /// `findCatalogItemIdsByReferenceRecords`.
 pub const BY_REFERENCES_SQL: &str = r#"WITH reference_frontier AS (
        SELECT reference_record_id, ordinal
@@ -273,6 +273,7 @@ pub const BY_REFERENCES_SQL: &str = r#"WITH reference_frontier AS (
        JOIN reference_frontier
          ON field_value->'value'->>'referenceId' = reference_frontier.reference_record_id
          OR field_value->'value'->>'reference_record_id' = reference_frontier.reference_record_id
+       WHERE item.catalog_item_id IN (SELECT catalog_item_id FROM catalog_admin_catalog_item_list_pages)
        GROUP BY item.catalog_item_id
      )
      SELECT catalog_item_id

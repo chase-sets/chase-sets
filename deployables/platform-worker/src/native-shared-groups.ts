@@ -452,6 +452,14 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     furtherContextNames: Object.freeze(["marketplace"] as const),
     signals: true,
   }),
+  // The same runner's other projection: a shipment that left takes its order's units out of stock.
+  "order-dispatch": Object.freeze({
+    targetContextName: "inventory",
+    projectionName: "inventory-order-dispatch-workflow",
+    sourceContextName: "fulfillment",
+    furtherContextNames: Object.freeze(["marketplace"] as const),
+    signals: true,
+  }),
   // Signals: an order group reserves, commits and releases its anchor order's shipment.
   "group-admission": Object.freeze({
     targetContextName: "fulfillment",

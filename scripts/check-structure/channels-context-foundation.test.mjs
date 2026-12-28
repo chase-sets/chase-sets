@@ -314,6 +314,12 @@ function collectChannelsSurfaceViolations(candidate, relativeFiles) {
           "Let sellers give the eBay listings they already have custom labels; absent or false, no label is offered or sent.",
       },
       {
+        portName: "ebayListingComparisonEnabled",
+        providedBy: "platform-worker",
+        purpose:
+          "Compare the eBay listings sellers manage in Chase Sets with eBay to notice what changed there; absent or false, no listing is looked at.",
+      },
+      {
         portName: "liveExportShadowImports",
         providedBy: "inventory",
         purpose:
@@ -565,6 +571,12 @@ describe("channels-context-foundation", () => {
           providedBy: "platform-api, platform-worker",
           purpose:
             "Let sellers give the eBay listings they already have custom labels; absent or false, no label is offered or sent.",
+        },
+        {
+          portName: "ebayListingComparisonEnabled",
+          providedBy: "platform-worker",
+          purpose:
+            "Compare the eBay listings sellers manage in Chase Sets with eBay to notice what changed there; absent or false, no listing is looked at.",
         },
         {
           portName: "liveExportShadowImports",

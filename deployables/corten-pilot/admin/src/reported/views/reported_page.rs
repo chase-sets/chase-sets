@@ -25,7 +25,7 @@ use crate::{
     reported::{
         ACKNOWLEDGE, ActionForm, ItemScreen, QueueItem, QueueScreen, STATUSES, TARGET_TYPES, actions,
         risk::{self, AlertScreen, KINDS, RiskAlert, RisksScreen, url as risk_url},
-        url,
+        seen, url,
     },
     text::{Ops, Pilot},
     views::{RecordId, small, toned},
@@ -98,9 +98,18 @@ fn action(t: Ops, value: &str) -> (&'static str, &'static str, bool) {
     }
 }
 
-fn when(t: Ops, at: Option<&str>) -> String {
+pub fn when(t: Ops, at: Option<&str>) -> String {
     at.and_then(parse_timestamp)
         .map_or_else(|| t.reported_not_set().to_owned(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
+}
+
+/// Who took an action, to the person signed in as `me`. The read has their id and no name.
+pub fn person<'a>(t: Ops, by: Option<&'a str>, me: &str) -> &'a str {
+    match by {
+        Some(by) if by == me => t.reported_person_you(),
+        Some(by) => by,
+        None => t.reported_person_unknown(),
+    }
 }
 
 /// A severity's words, else the severity as it is.
@@ -327,8 +336,27 @@ fn Unconfirmed<'a>(t: Ops, words: &'a str, here: &'a str) -> impl Render {
     }
 }
 
+/// The latest action on a target or an alert: what and when (`words`), the note it was saved with, and
+/// whose it was.
 #[component(css = ReportedPage)]
-pub fn ItemPage<'a>(t: Ops, p: Pilot, screen: &'a ItemScreen) -> impl Render {
+fn LatestAction<'a>(t: Ops, words: &'a str, note: Option<&'a str>, person: &'a str) -> impl Render {
+    html! {
+        <div class={ReportCard}>
+            <p class={Strong}>{words}</p>
+            <p class={Words}>
+                if let Some(note) = note {
+                    {t.reported_last_action_note(note)}
+                } else {
+                    {t.reported_last_action_no_note()}
+                }
+            </p>
+            <p class={(Muted, Words)}>{t.reported_last_action_person(person)}</p>
+        </div>
+    }
+}
+
+#[component(css = ReportedPage)]
+pub fn ItemPage<'a>(t: Ops, p: Pilot, me: &'a str, screen: &'a ItemScreen) -> impl Render {
     let item = &screen.item;
     let kind = target_type(t, &item.target_type);
     let f = ActionForm::FIELDS;
@@ -376,8 +404,17 @@ pub fn ItemPage<'a>(t: Ops, p: Pilot, screen: &'a ItemScreen) -> impl Render {
                     <Fact label={t.reported_last_reported()} value={&when(t, item.last_reported_at.as_deref())} />
                     <Fact label={t.reported_auto_unlisted_at()} value={&when(t, item.auto_unlisted_at.as_deref())} />
                 </dl>
+                if let Some(last) = &last {
+                    <LatestAction
+                        t={t}
+                        words={last}
+                        note={item.last_action_note.as_deref()}
+                        person={person(t, item.last_action_by_user_id.as_deref(), me)}
+                    />
+                }
                 <form class={Moderate} method="post" action={&here}>
                     <input type="hidden" name={f.action_id} value={&screen.action_id}>
+                    <input type="hidden" name={f.seen} value={seen(item.last_action_at.as_deref())}>
                     if item.acknowledgeable() {
                         <div class={Actions}>
                             <button type="submit" class={primary()} name={f.action} value={ACKNOWLEDGE}>
@@ -405,9 +442,6 @@ pub fn ItemPage<'a>(t: Ops, p: Pilot, screen: &'a ItemScreen) -> impl Render {
                     </div>
                     <p class={Muted}>{t.reported_review_actions_require_note()}</p>
                 </form>
-                if let Some(last) = &last {
-                    <p class={Muted}>{last}</p>
-                }
             </section>
             <section class={Panel}>
                 <h2 class={PartTitle {}}>{t.reported_report_history()}</h2>
@@ -642,7 +676,7 @@ fn Entries<'a>(entries: &'a Map<String, Value>) -> impl Render {
 }
 
 #[component(css = ReportedPage)]
-pub fn AlertPage<'a>(t: Ops, p: Pilot, screen: &'a AlertScreen) -> impl Render {
+pub fn AlertPage<'a>(t: Ops, p: Pilot, me: &'a str, screen: &'a AlertScreen) -> impl Render {
     let alert = &screen.alert;
     let kind = alert_kind(t, &alert.alert_kind);
     let f = ActionForm::FIELDS;
@@ -680,8 +714,17 @@ pub fn AlertPage<'a>(t: Ops, p: Pilot, screen: &'a AlertScreen) -> impl Render {
                     <RiskFact label={t.risk_first_triggered()} value={&risk_when(t, alert.first_triggered_at.as_deref())} />
                     <RiskFact label={t.risk_last_triggered()} value={&risk_when(t, alert.last_triggered_at.as_deref())} />
                 </dl>
+                if let Some(last) = &last {
+                    <LatestAction
+                        t={t}
+                        words={last}
+                        note={alert.last_action_note.as_deref()}
+                        person={person(t, alert.last_action_by_user_id.as_deref(), me)}
+                    />
+                }
                 <form class={Moderate} method="post" action={&here}>
                     <input type="hidden" name={f.action_id} value={&screen.action_id}>
+                    <input type="hidden" name={f.seen} value={seen(alert.last_action_at.as_deref())}>
                     <label class={Field}>
                         <span>{t.risk_action_note()}</span>
                         <span class={Muted}>{t.risk_action_note_limit(risk::NOTE_MAX)}</span>
@@ -703,9 +746,6 @@ pub fn AlertPage<'a>(t: Ops, p: Pilot, screen: &'a AlertScreen) -> impl Render {
                         </button>
                     </div>
                 </form>
-                if let Some(last) = &last {
-                    <p class={Muted}>{last}</p>
-                }
             </section>
             <section class={Panel}>
                 <h2 class={PartTitle {}}>{t.risk_evidence()}</h2>

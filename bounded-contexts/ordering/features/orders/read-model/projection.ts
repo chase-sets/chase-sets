@@ -80,6 +80,7 @@ export function buildOrderingOrderProjectionHandlers(
           itemSubtitle: string | null;
           selectedOptions: unknown;
           productSummary: string | null;
+          cardVariant?: string;
           unitPriceAmount: string;
           quantity: number;
           lineTotalAmount: string;
@@ -257,9 +258,10 @@ export function buildOrderingOrderProjectionHandlers(
              marketplace_sales_fee_total_amount,
              seller_net_unit_amount,
              seller_net_total_amount,
-             listing_evidence_snapshot
+             listing_evidence_snapshot,
+             card_variant
            ) VALUES (
-             $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22
+             $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23
            )
            ON CONFLICT (order_id, line_id) DO UPDATE
            SET line_index = EXCLUDED.line_index,
@@ -281,7 +283,8 @@ export function buildOrderingOrderProjectionHandlers(
                marketplace_sales_fee_total_amount = EXCLUDED.marketplace_sales_fee_total_amount,
                seller_net_unit_amount = EXCLUDED.seller_net_unit_amount,
                seller_net_total_amount = EXCLUDED.seller_net_total_amount,
-               listing_evidence_snapshot = EXCLUDED.listing_evidence_snapshot`,
+               listing_evidence_snapshot = EXCLUDED.listing_evidence_snapshot,
+               card_variant = EXCLUDED.card_variant`,
           [
             data.orderId,
             line.lineId,
@@ -305,6 +308,7 @@ export function buildOrderingOrderProjectionHandlers(
             line.sellerNetUnitAmount,
             line.sellerNetTotalAmount,
             line.listingEvidenceSnapshot ? JSON.stringify(line.listingEvidenceSnapshot) : null,
+            line.cardVariant ?? null,
           ],
         );
       }

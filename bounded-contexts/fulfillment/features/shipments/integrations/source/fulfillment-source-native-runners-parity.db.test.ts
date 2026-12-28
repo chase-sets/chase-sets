@@ -459,6 +459,7 @@ function line({ pick }: ReturnType<typeof seeded>, index: number): Facts {
     itemSubtitle: pick([null, "Holo", " "]),
     productSummary: pick([null, "NM"]),
     quantity: pick([1, 2, 3]),
+    ...(index === 0 ? { cardVariant: "Reverse Foil" } : {}),
   };
 }
 
@@ -643,7 +644,7 @@ const RECEIPTS: string[] = [
   'v-stopped={"orders":28,"fraud":6}',
   'v-reasons=[["nested",33],["receivedAt \\"é\\"",1]]',
   "v=applied 1622 0; applied 1622 0",
-  "v-blocked=[58,16]",
+  "v-blocked=[56,16]",
   "e-steps=reset,recovery stalled; reset,recovery stalled",
   "e-incumbent=Projection group 'fulfillment.fulfillment-order-source-projection' cannot complete rebuild with blocked streams.; Projection group 'fulfillment.fulfillment-payment-fraud-source-projection' cannot complete rebuild with blocked streams.",
   'e-generation=[{"state":"rebuilding","rebuilding":true,"projection_revision":1},{"state":"rebuilding","rebuilding":true,"projection_revision":1}]',
