@@ -1,6 +1,7 @@
 use crate::{Parameter, Select};
 use serde_json::Value;
 use std::{collections::BTreeMap, sync::OnceLock};
+use url::Url;
 
 const DETAIL_SQL: &str = concat!(
     "SELECT *, ",
@@ -52,9 +53,9 @@ pub fn body(rows: Vec<Value>) -> Result<Option<Value>, DetailError> {
     let Some(mut first) = rows.into_iter().next() else {
         return Ok(None);
     };
-    let payload = first
-        .as_object_mut()
-        .ok_or(DetailError::InvalidRow)?
+    let object = first.as_object_mut().ok_or(DetailError::InvalidRow)?;
+    let picture = known_picture_url(object);
+    let payload = object
         .get_mut("source_payload")
         .ok_or(DetailError::InvalidRow)?;
     let patterns = REDACTED_SEGMENTS
@@ -62,7 +63,55 @@ pub fn body(rows: Vec<Value>) -> Result<Option<Value>, DetailError> {
         .as_deref()
         .ok_or(DetailError::InvalidRedactionPolicy)?;
     redact(payload, patterns);
+    object.insert("picture_url".into(), picture.map(Value::String).unwrap_or(Value::Null));
     Ok(Some(first))
+}
+
+const PICTURE_HOSTS: &[(&str, &[&str])] = &[
+    ("lorcanajson", &["images.lorcanajson.org"]),
+    ("lorcast", &["cards.lorcast.io"]),
+    ("scrydex", &["images.scrydex.com", "cdn.scrydex.com"]),
+    ("scryfall", &["cards.scryfall.io"]),
+    ("tcgdex", &["assets.tcgdex.net"]),
+    ("ygojson", &["ms.yugipedia.com"]),
+    ("ygoprodeck", &["images.ygoprodeck.com"]),
+];
+
+const TIMESTAMPED_PROVIDERS: &[&str] = &["lorcast", "scryfall"];
+
+fn known_picture_url(row: &serde_json::Map<String, Value>) -> Option<String> {
+    let provider = row.get("provider_key")?.as_str()?;
+    let hosts = PICTURE_HOSTS
+        .iter()
+        .find_map(|(key, hosts)| (*key == provider).then_some(*hosts))?;
+    let urls = row
+        .get("normalized")?
+        .as_object()?
+        .get("imageUrls")?
+        .as_array()?;
+    urls.iter().find_map(|value| {
+        let text = value.as_str()?;
+        is_known_picture_url(hosts, provider, text).then(|| text.to_owned())
+    })
+}
+
+fn is_known_picture_url(hosts: &[&str], provider: &str, text: &str) -> bool {
+    let Ok(url) = Url::parse(text) else {
+        return false;
+    };
+    if url.scheme() != "https"
+        || url.username() != ""
+        || url.password().is_some()
+        || url.port().is_some()
+        || url.fragment().is_some()
+        || !url.host_str().is_some_and(|host| hosts.contains(&host))
+    {
+        return false;
+    }
+    let query = url.query();
+    query.is_none()
+        || (TIMESTAMPED_PROVIDERS.contains(&provider)
+            && query.is_some_and(|query| !query.is_empty() && query.bytes().all(|byte| byte.is_ascii_digit())))
 }
 
 fn redact(value: &mut Value, patterns: &[String]) {

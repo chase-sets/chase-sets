@@ -43,6 +43,35 @@ const cases = [
     body: { ...observation, source_payload: null },
   },
   { name: "not found", rows: [], body: null },
+  {
+    name: "first known picture host",
+    rows: [
+      {
+        ...observation,
+        provider_key: "scrydex",
+        normalized: {
+          imageUrls: [
+            "https://images.example/not-allowed.png",
+            "https://cdn.scrydex.com/card.png",
+            "https://images.scrydex.com/later.png",
+          ],
+        },
+      },
+    ],
+    body: {
+      ...observation,
+      source_payload: publicObservation.source_payload,
+      provider_key: "scrydex",
+      normalized: {
+        imageUrls: [
+          "https://images.example/not-allowed.png",
+          "https://cdn.scrydex.com/card.png",
+          "https://images.scrydex.com/later.png",
+        ],
+      },
+      picture_url: "https://cdn.scrydex.com/card.png",
+    },
+  },
 ];
 type Statement = { sql: string; parameters: readonly unknown[] };
 

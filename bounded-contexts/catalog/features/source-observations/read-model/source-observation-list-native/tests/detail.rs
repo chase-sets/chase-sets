@@ -54,3 +54,56 @@ fn redacts_substrings_in_nested_keys_not_values_and_preserves_punctuation() {
         })))
     );
 }
+
+#[test]
+fn chooses_the_first_picture_on_a_known_host_only() {
+    let row = json!({
+        "provider_key": "scrydex",
+        "normalized": {"imageUrls": [
+            "https://images.example/nope.png",
+            "https://cdn.scrydex.com/card.png",
+            "https://images.scrydex.com/later.png"
+        ]},
+        "source_payload": null,
+    });
+    assert_eq!(
+        detail::body(vec![row]),
+        Ok(Some(json!({
+            "provider_key": "scrydex",
+            "normalized": {"imageUrls": [
+                "https://images.example/nope.png",
+                "https://cdn.scrydex.com/card.png",
+                "https://images.scrydex.com/later.png"
+            ]},
+            "source_payload": null,
+            "picture_url": "https://cdn.scrydex.com/card.png",
+        })))
+    );
+}
+
+#[test]
+fn refuses_unknown_hosts_credentials_ports_queries_and_fragments() {
+    for (provider, url) in [
+        ("scrydex", "https://images.example/card.png"),
+        ("scrydex", "https://user@images.scrydex.com/card.png"),
+        ("scrydex", "https://images.scrydex.com:443/card.png"),
+        ("scrydex", "https://images.scrydex.com/card.png?x=1"),
+        ("scrydex", "https://images.scrydex.com/card.png#x"),
+        ("lorcast", "https://cards.lorcast.io/card.png?abc"),
+        ("lorcast", "https://cards.lorcast.io/card.png?123"),
+    ] {
+        let row = json!({
+            "provider_key": provider,
+            "normalized": {"imageUrls": [url]},
+            "source_payload": null,
+        });
+        let expected = if url.ends_with("?123") {
+            Value::String(url.into())
+        } else {
+            Value::Null
+        };
+        let mut expected_row = row;
+        expected_row["picture_url"] = expected;
+        assert_eq!(detail::body(vec![expected_row.clone()]), Ok(Some(expected_row)));
+    }
+}
