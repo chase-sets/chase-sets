@@ -24,7 +24,9 @@ function requireActor(c: { get(key: "actor"): AuthenticatedApiEnv["Variables"]["
     return {
       actor: null,
       response: new Response(
-        JSON.stringify({ error: { code: "authorization_forbidden", message: t("experience.api.forbidden") } }),
+        JSON.stringify({
+          error: { code: "authorization_forbidden", message: t("experience.api.risk.alert.forbidden") },
+        }),
         {
           status: 403,
           headers: { "Content-Type": "application/json" },
@@ -87,7 +89,12 @@ export function createRiskAlertRoutes(services: RiskAlertServices) {
         action === "request-manual-payout-review" &&
         !access.actor.permissions.includes("payout-review-holds.manage")
       ) {
-        return c.json({ error: { code: "authorization_forbidden", message: t("experience.api.forbidden") } }, 403);
+        return c.json(
+          {
+            error: { code: "authorization_forbidden", message: t("experience.api.risk.alert.payoutReview.forbidden") },
+          },
+          403,
+        );
       }
       const context = c.get("context");
       if (!context) {
@@ -115,7 +122,7 @@ export function createRiskAlertRoutes(services: RiskAlertServices) {
               error: {
                 code: "not_found",
                 reason: error.code,
-                message: t("experience.api.risk.alert.action.rejected"),
+                message: t("experience.api.risk.alert.action.rejected.alertNotFound"),
               },
             },
             404,
@@ -126,7 +133,7 @@ export function createRiskAlertRoutes(services: RiskAlertServices) {
             error: {
               code: "validation_failed",
               reason: error.code,
-              message: t("experience.api.risk.alert.action.rejected"),
+              message: t("experience.api.risk.alert.action.rejected.actionNotAllowed"),
             },
           },
           400,

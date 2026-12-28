@@ -36,6 +36,16 @@ vi.mock("../read-model/queries", () => ({
   },
   listSettledBulkRepriceRowNumbers: async () =>
     new Set([...memory.rows.values()].filter((row) => row.outcome !== "unconfirmed").map((row) => row.rowNumber)),
+  loadEarlierBulkRepriceRows: async () => ({
+    settled: new Set(
+      [...memory.rows.values()].filter((row) => row.outcome !== "unconfirmed").map((row) => row.rowNumber),
+    ),
+    sent: new Map(
+      [...memory.rows.values()]
+        .filter((row) => row.outcome === "unconfirmed" && row.resolvedListingId)
+        .map((row) => [row.rowNumber, row]),
+    ),
+  }),
   summarizeBulkRepriceRowOutcomes: async () => {
     const count = (outcome: string) => [...memory.rows.values()].filter((row) => row.outcome === outcome).length;
     const [applied, unchanged, failed] = [count("applied"), count("unchanged"), count("failed")];
@@ -257,7 +267,9 @@ describe("bulk reprice rows without a known result", () => {
         throw new Error("Connection closed.");
       }),
     ).toBe(0);
-    expect(memory.rows.size).toBe(0);
+    // It leaves behind only which listings it sent prices to.
+    expect(outcomes()).toEqual(["unconfirmed", "unconfirmed"]);
+    expect(memory.rows.get(1)?.resolvedListingId).toBe("lst_1");
     expect(job().status).toBe("running");
     expect(onJobFailed).not.toHaveBeenCalled();
 

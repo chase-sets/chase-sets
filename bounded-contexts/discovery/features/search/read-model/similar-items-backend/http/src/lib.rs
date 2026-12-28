@@ -114,14 +114,12 @@ impl FromRequestParts<()> for Input {
 }
 
 fn raw_limit(query: &str) -> Option<String> {
-    // Hono's named query lookup tries literal keys before its encoded-name fallback.
-    let pairs = query
+    // Hono takes the first name that decodes to the one asked for.
+    let mut pairs = query
         .split('&')
         .map(|s| s.split_once('=').unwrap_or((s, "")));
     let decode = |s: &str| hono_decode::decode_runs(&s.replace('+', " "), false);
     pairs
-        .clone()
-        .find(|(name, _)| *name == "limit")
-        .or_else(|| pairs.into_iter().find(|(name, _)| decode(name) == "limit"))
+        .find(|(name, _)| decode(name) == "limit")
         .map(|(_, value)| decode(value))
 }

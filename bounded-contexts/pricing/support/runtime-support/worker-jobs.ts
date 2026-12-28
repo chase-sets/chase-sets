@@ -365,6 +365,13 @@ export function createBulkRepriceIngestionJobRunners({
         }),
         onJobFailed: (error, { jobId }) =>
           logger.error("A Pricing bulk price job failed.", { type: "pricing.bulk-reprice-jobs", jobId, error }),
+        onJobRetried: (error, { jobId, attempt }) =>
+          logger.warn("A Pricing bulk price job will be tried again.", {
+            type: "pricing.bulk-reprice-jobs",
+            jobId,
+            attempt,
+            error,
+          }),
         signal: lane.runnerContext?.signal,
         throwIfLeaseLost: lane.runnerContext?.throwIfLeaseLost,
       }),
