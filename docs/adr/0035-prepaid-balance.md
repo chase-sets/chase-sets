@@ -172,7 +172,9 @@ same rule before it asks for a release or a credit itself.
 ## Turning it on
 
 One setting, `SETTLEMENT_PREPAID_BALANCE_ENABLED`, allows Settlement to write prepaid events. It
-is off unless set to exactly `true`, and no environment sets it. It exists so that this change can
+is off unless set to exactly `true`. Staging sets it, for the API and the worker together
+([Prepaid Balance in staging](../runbooks/money-operations.md#prepaid-balance-in-staging)); production
+and previews do not. It exists so that this change can
 be deployed before anything writes an event that an older worker, or a native runner without the
 mirror, does not know.
 

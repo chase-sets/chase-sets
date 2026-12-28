@@ -284,7 +284,11 @@ export function createCatalogProductMeasureSweepRunners({
       const result = await productMeasures.sweepProductMeasures(SYSTEM_CONTEXT, {
         maxDurationMs: 5_000,
         sourcesAreCurrent: async () => {
-          held = await readSourceHoldReason(runtime, ["catalog-item-projection", "catalog-blueprint-projection"]);
+          held = await readSourceHoldReason(runtime, [
+            "catalog-item-projection",
+            "catalog-blueprint-projection",
+            "catalog-dimension-projection",
+          ]);
           return held === null;
         },
       });

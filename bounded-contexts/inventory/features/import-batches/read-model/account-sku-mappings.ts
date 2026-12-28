@@ -97,10 +97,20 @@ function accountSkuItemTargetKey(catalogItemId: string, selectedOptions: unknown
   return `${catalogItemId}::${JSON.stringify(selectedOptions ?? [])}`;
 }
 
+type MappedItem = Extract<InventoryAccountSellerSkuItemResolution, { status: "mapped" }>;
+
+/**
+ * A mapped SKU names every item of its product and options, ordered by ID, because a seller can keep one product's stock
+ * as several items. `inventoryItemId` is the last of them.
+ */
+export type InventoryAccountSellerSkuItemsResolution =
+  | Exclude<InventoryAccountSellerSkuItemResolution, MappedItem>
+  | (MappedItem & Readonly<{ inventoryItemIds: readonly string[] }>);
+
 export async function resolveAccountSellerSkusToInventoryItems(
   db: PgQueryable,
   params: Readonly<{ accountId: string; sellerSkus: readonly string[] }>,
-): Promise<readonly InventoryAccountSellerSkuItemResolution[]> {
+): Promise<readonly InventoryAccountSellerSkuItemsResolution[]> {
   const normalizedBySellerSku = new Map<string, string>();
   for (const sellerSku of params.sellerSkus) {
     normalizedBySellerSku.set(sellerSku, normalizeInventoryImportSellerSku(sellerSku));
@@ -141,7 +151,7 @@ export async function resolveAccountSellerSkusToInventoryItems(
     }
   }
 
-  const itemByTargetKey = new Map<string, { itemId: string; productId: string }>();
+  const itemsByTargetKey = new Map<string, { itemId: string; productId: string }[]>();
   if (uniqueMappedTargets.size > 0) {
     const catalogItemIds = [...new Set([...uniqueMappedTargets.values()].map((target) => target.catalogItemId))];
     const itemResult = await db.query<{
@@ -153,18 +163,19 @@ export async function resolveAccountSellerSkusToInventoryItems(
       `SELECT item_id, catalog_catalog_item_id, product_id, selected_options
        FROM inventory_items
        WHERE account_id = $1
-         AND catalog_catalog_item_id = ANY($2::text[])`,
+         AND catalog_catalog_item_id = ANY($2::text[])
+       ORDER BY item_id`,
       [params.accountId, catalogItemIds],
     );
     for (const row of itemResult.rows) {
-      itemByTargetKey.set(accountSkuItemTargetKey(row.catalog_catalog_item_id, row.selected_options), {
-        itemId: row.item_id,
-        productId: row.product_id,
-      });
+      const key = accountSkuItemTargetKey(row.catalog_catalog_item_id, row.selected_options);
+      const items = itemsByTargetKey.get(key) ?? [];
+      items.push({ itemId: row.item_id, productId: row.product_id });
+      itemsByTargetKey.set(key, items);
     }
   }
 
-  return params.sellerSkus.map((sellerSku): InventoryAccountSellerSkuItemResolution => {
+  return params.sellerSkus.map((sellerSku): InventoryAccountSellerSkuItemsResolution => {
     const normalized = normalizedBySellerSku.get(sellerSku) ?? "";
     if (!normalized) {
       return { sellerSku, status: "missing" };
@@ -177,7 +188,9 @@ export async function resolveAccountSellerSkusToInventoryItems(
       return { sellerSku, status: "ambiguous", mappingCount: mappings.length };
     }
     const mapping = normalizeMapping(mappings[0]);
-    const item = itemByTargetKey.get(accountSkuItemTargetKey(mapping.catalog_item_id, mapping.selected_options));
+    const items =
+      itemsByTargetKey.get(accountSkuItemTargetKey(mapping.catalog_item_id, mapping.selected_options)) ?? [];
+    const item = items.at(-1);
     if (!item) {
       return { sellerSku, status: "unmapped-item", catalogItemId: mapping.catalog_item_id };
     }
@@ -185,6 +198,7 @@ export async function resolveAccountSellerSkusToInventoryItems(
       sellerSku,
       status: "mapped",
       inventoryItemId: item.itemId,
+      inventoryItemIds: items.map(({ itemId }) => itemId),
       catalogItemId: mapping.catalog_item_id,
       productId: item.productId,
     };

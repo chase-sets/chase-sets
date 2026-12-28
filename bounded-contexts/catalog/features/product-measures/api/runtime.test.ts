@@ -43,6 +43,7 @@ type CatalogItemRow = Readonly<{
   field_values?: unknown;
   dimension_rules: unknown;
   canonical_dimension_order: unknown;
+  option_applicability?: unknown;
 }>;
 
 type ResolvedMeasureRow = Readonly<{
@@ -854,6 +855,75 @@ describe("product measure runtime", () => {
       expect(resolvedFactCount(store.events) - before, testCase.name).toBe(1);
       expect(store.appended, testCase.name).toHaveLength(1);
     }
+  });
+});
+
+describe("Options that apply only with certain other Options", () => {
+  const clause = (dimensionId: string, ...optionIds: string[]) => ({ dimensionId, optionIds });
+  const restricted = (dimensionId: string, optionId: string, ...appliesWhen: ReturnType<typeof clause>[]) => ({
+    dimensionId,
+    optionId,
+    appliesWhen,
+  });
+  const every = ["9|c:psa|l:gold", "9|c:psa|l:-", "9|c:bgs|l:gold", "9|c:bgs|l:-"].concat([
+    "black|c:psa|l:gold",
+    "black|c:psa|l:-",
+    "black|c:bgs|l:gold",
+    "black|c:bgs|l:-",
+  ]);
+
+  async function publication(option_applicability?: unknown) {
+    const { db } = createMeasureDb({
+      catalog_item_id: "cat_1",
+      blueprint_id: "bp_slab",
+      category_ids: ["cat_pokemon"],
+      canonical_dimension_order: ["g", "c", "l"],
+      dimension_rules: [
+        { dimensionId: "g", required: true, allowedOptionIds: ["9", "black"] },
+        { dimensionId: "c", required: true, allowedOptionIds: ["psa", "bgs"] },
+        { dimensionId: "l", required: false, allowedOptionIds: ["gold"] },
+      ],
+      option_applicability,
+    });
+    const store = createEventStore();
+    const services = createProductMeasureRuntime({
+      db,
+      eventStore: store.eventStore,
+      checkpointStore: createCheckpointStore(),
+    });
+    await upsertCardProfile(services);
+    await services.resolveCatalogItemMeasures("cat_1", eventStoreContext);
+    return store.appended[0]!.events[0]!.payload;
+  }
+
+  const published = async (...applicability: ReturnType<typeof restricted>[]) =>
+    ((await publication(applicability)).products as { productId: string }[]).map(({ productId }) =>
+      productId.replace("cat_1::g:", ""),
+    );
+
+  it("publishes no measures for a selection with an Option that does not apply", async () => {
+    await expect(published()).resolves.toEqual(every);
+    // The first names a Dimension after its own, the second needs both clauses.
+    await expect(
+      published(
+        restricted("g", "black", clause("c", "bgs", "cgc")),
+        restricted("l", "gold", clause("g", "9", "black"), clause("c", "bgs")),
+      ),
+    ).resolves.toEqual([every[1], every[2], every[3], every[6], every[7]]);
+    // A clause on a Dimension that is left out, or that the Blueprint does not have, never holds.
+    await expect(
+      published(restricted("g", "9", clause("x", "y")), restricted("g", "black", clause("l", "gold"))),
+    ).resolves.toEqual([every[4], every[6]]);
+    // No Product is left when no Option of a required Dimension applies.
+    await expect(
+      published(restricted("c", "psa", clause("x", "y")), restricted("c", "bgs", clause("x", "y"))),
+    ).resolves.toEqual([]);
+  });
+
+  it("publishes the same payload when no selected Option has a clause", async () => {
+    const before = JSON.stringify(await publication());
+    for (const applicability of [[], [restricted("g", "black")], [restricted("g", "10", clause("c", "bgs"))]])
+      expect(JSON.stringify(await publication(applicability))).toBe(before);
   });
 });
 

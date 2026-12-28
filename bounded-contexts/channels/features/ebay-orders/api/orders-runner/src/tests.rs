@@ -94,6 +94,7 @@ fn line() -> Line {
         unit_price: Some("15.00".into()),
         sold_at: at("2026-12-20T10:00:00.000Z"),
         cancelled: false,
+        refunded: Some(false),
     }
 }
 
@@ -454,8 +455,425 @@ fn a_refund_is_counted_once_or_not_at_all() {
     }
 }
 
+/// The cases of "a line refunded in full" in `tests/ebay-orders.test.ts`.
+#[test]
+fn a_line_is_refunded_once_ebay_says_the_buyer_has_all_it_cost() {
+    let with = |mut value: Value, changes: Value| {
+        change(&mut value, &changes);
+        value
+    };
+    let named = |value: &str, id: &str| json!({ "refundId": id, "amount": usd(value) });
+    let waiting = |value: &str| named(value, "r-1");
+    let date = json!({ "refundDate": "2026-12-21T10:00:00.000Z" });
+    let refund = |value: &str| with(waiting(value), date.clone());
+    let other = |value: &str| with(named(value, "r-2"), date.clone());
+    let status = |status: &str| json!({ "refundStatus": status });
+    let listed = |more: Value| {
+        let refund = with(json!({ "refundId": "r-1", "amount": usd("15.00") }), more);
+        json!({ "paymentSummary": { "refunds": [refund] } })
+    };
+    let unnamed = |status: &str| listed(json!({ "refundId": null, "refundStatus": status }));
+    let paid = |status: Value| json!({ "orderPaymentStatus": status });
+    let partly = paid(json!("PARTIALLY_REFUNDED"));
+    let delivery = |cost: &str| json!({ "pricingSummary": { "deliveryCost": usd(cost) } });
+    let free = json!({ "pricingSummary": {
+        "deliveryCost": usd("1.32"),
+        "deliveryDiscount": usd("-1.32"),
+    } });
+    let costs = |value: &str| json!({ "lineItemCost": usd(value) });
+    let no = || json!({});
+    let (yes, not, unsaid) = (Some(true), Some(false), None);
+    for (refunds, order_says, line_says, refunded) in [
+        // Every line of an order eBay calls fully refunded, however it lists the refund.
+        (json!([]), paid(json!("FULLY_REFUNDED")), no(), yes),
+        (json!(7), paid(json!("FULLY_REFUNDED")), no(), yes),
+        // Its price, with delivery kept, in two refunds, or after a discount.
+        (json!([refund("15.00")]), delivery("4.50"), no(), yes),
+        (json!([refund("10.00"), other("5.00")]), no(), no(), yes),
+        (
+            json!([refund("12.00")]),
+            no(),
+            json!({ "discountedLineItemCost": usd("12.00") }),
+            yes,
+        ),
+        // Beside another that failed or waits.
+        (
+            json!([refund("15.00")]),
+            listed(json!({ "refundId": "r-2", "refundStatus": "FAILED" })),
+            no(),
+            yes,
+        ),
+        (
+            json!([refund("15.00"), named("4.00", "r-2")]),
+            no(),
+            no(),
+            yes,
+        ),
+        // Its order, or it, says that it was issued.
+        (
+            json!([waiting("15.00")]),
+            listed(status("REFUNDED")),
+            no(),
+            yes,
+        ),
+        (
+            json!([with(waiting("15.00"), status("REFUNDED"))]),
+            no(),
+            no(),
+            yes,
+        ),
+        (
+            json!([refund("1.82")]),
+            delivery("1.32"),
+            costs("0.50"),
+            yes,
+        ),
+        (json!([refund("1.00")]), free, costs("1.00"), yes),
+        // Nothing, part of it, or what may be only its delivery.
+        (json!([]), no(), no(), not),
+        (json!(null), no(), no(), not),
+        (json!([refund("14.99")]), no(), no(), not),
+        (json!([refund("5.00")]), no(), json!({ "quantity": 3 }), not),
+        (
+            json!([refund("1.32")]),
+            delivery("1.32"),
+            costs("0.50"),
+            not,
+        ),
+        // One that failed or waits.
+        (
+            json!([with(refund("15.00"), status("FAILED"))]),
+            partly.clone(),
+            no(),
+            not,
+        ),
+        (
+            json!([with(refund("15.00"), status("PENDING"))]),
+            no(),
+            no(),
+            not,
+        ),
+        (
+            json!([refund("15.00")]),
+            listed(status("FAILED")),
+            no(),
+            not,
+        ),
+        (
+            json!([refund("15.00")]),
+            listed(status("PENDING")),
+            no(),
+            not,
+        ),
+        (json!([waiting("15.00")]), partly.clone(), no(), not),
+        (
+            json!([refund("10.00"), named("5.00", "r-2")]),
+            no(),
+            no(),
+            not,
+        ),
+        // Too little, whatever comes of the rest.
+        (
+            json!([refund("5.00"), with(other("5.00"), status("HELD"))]),
+            no(),
+            no(),
+            not,
+        ),
+        // One that names no line.
+        (
+            json!([]),
+            with(listed(status("REFUNDED")), partly.clone()),
+            no(),
+            not,
+        ),
+        // What does not say.
+        (json!([refund("15.00")]), unnamed("FAILED"), no(), unsaid),
+        (json!([refund("15.00")]), unnamed("PENDING"), no(), unsaid),
+        (
+            json!([refund("15.00")]),
+            listed(status("HELD")),
+            no(),
+            unsaid,
+        ),
+        (json!([refund("15.00")]), listed(no()), no(), unsaid),
+        (
+            json!([with(refund("15.00"), status("HELD"))]),
+            no(),
+            no(),
+            unsaid,
+        ),
+        (
+            json!([with(refund("15.00"), status(""))]),
+            no(),
+            no(),
+            unsaid,
+        ),
+        (
+            json!([with(waiting("15.00"), json!({ "refundDate": "soon" }))]),
+            no(),
+            no(),
+            unsaid,
+        ),
+        (
+            json!([with(waiting("15.00"), json!({ "refundDate": 1 }))]),
+            no(),
+            no(),
+            unsaid,
+        ),
+        (
+            json!([refund("10.00"), with(other("5.00"), status("HELD"))]),
+            no(),
+            no(),
+            unsaid,
+        ),
+        (
+            json!([with(refund("15.00"), json!({ "amount": null }))]),
+            no(),
+            no(),
+            unsaid,
+        ),
+        (
+            json!([with(
+                refund("15.00"),
+                json!({ "amount": { "value": "15.00", "currency": "GBP" } })
+            )]),
+            no(),
+            no(),
+            unsaid,
+        ),
+        (refund("15.00"), no(), no(), unsaid),
+        (
+            json!([refund("15.00")]),
+            json!({ "paymentSummary": { "refunds": {} } }),
+            no(),
+            unsaid,
+        ),
+        (
+            json!([refund("15.00")]),
+            no(),
+            json!({ "lineItemCost": null }),
+            unsaid,
+        ),
+        (
+            json!([refund("15.00")]),
+            json!({ "pricingSummary": { "deliveryCost": 7 } }),
+            no(),
+            unsaid,
+        ),
+        (json!([]), partly.clone(), no(), unsaid),
+        (json!([]), paid(json!(null)), no(), unsaid),
+    ] {
+        let line = with(line_says, json!({ "refunds": refunds }));
+        let read = only(order("11-1", order_says.clone(), line.clone()));
+        assert_eq!(read.refunded, refunded, "{order_says} {line}");
+    }
+    // Another line's refund explains the order's status, and so may a list that is not one.
+    for refunds in [json!([refund("15.00")]), json!("?")] {
+        let mut whole = order("11-1", partly.clone(), json!({}));
+        let second = with(whole["lineItems"][0].clone(), json!({ "refunds": refunds }));
+        whole["lineItems"].as_array_mut().unwrap().push(second);
+        assert_eq!(only(whole).refunded, not);
+    }
+}
+
+#[test]
+fn a_refund_asks_about_a_sale_once_until_it_is_undone() {
+    let links = [Link {
+        listing: "123".into(),
+        variation: sha256("test"),
+        counted_from: at("2026-12-20T08:00:00.000Z"),
+        sales_from: at("2026-12-20T09:00:00.000Z"),
+    }];
+    let says = |refunded| Line { refunded, ..line() };
+    let cancels = |refunded| Line {
+        cancelled: true,
+        ..says(refunded)
+    };
+    let two = |refunded| Line {
+        quantity: Some(2),
+        ..says(refunded)
+    };
+    let (back, paid, unsaid) = (Some(true), Some(false), None);
+    let sale = |state, detail: Option<&str>, checked| Stored {
+        state,
+        detail: detail.map(str::to_owned),
+        variation: Some(sha256("test")),
+        quantity: Some(1),
+        unit_price: Some("15.00".into()),
+        cancelled: false,
+        checked,
+    };
+    let over = |stored: Stored| Stored {
+        cancelled: true,
+        ..stored
+    };
+    let (changed, refunded) = (Some(QUANTITY_CHANGED), Some(REFUNDED));
+    let keeps = |line: Line, stored: &Stored, given_up| {
+        let read = plan(&line, &links, Some(stored), given_up);
+        assert_eq!(read, Plan::Keep, "{line:?} {stored:?} {given_up}");
+    };
+    let becomes = |line: Line, stored: &Stored, given_up, after: Stored| {
+        let read = plan(&line, &links, Some(stored), given_up);
+        assert_eq!(read, Plan::Store(after), "{line:?} {stored:?} {given_up}");
+    };
+    for state in [State::Recording, State::Recorded] {
+        let kept = |detail, checked| sale(state, detail, checked);
+        for (detail, checked) in [
+            (None, false),
+            (None, true),
+            (changed, false),
+            (changed, true),
+        ] {
+            becomes(
+                says(back),
+                &kept(detail, checked),
+                false,
+                kept(refunded, false),
+            );
+        }
+        becomes(two(back), &kept(None, false), false, kept(refunded, false));
+        // Neither the same refund, an unclear answer nor another count asks again.
+        for checked in [false, true] {
+            for line in [says(back), says(unsaid), two(back), two(unsaid)] {
+                keeps(line, &kept(refunded, checked), false);
+            }
+            // A cancellation is noted, and an answer already given stays.
+            let both = over(kept(refunded, checked));
+            becomes(cancels(back), &kept(refunded, checked), false, both.clone());
+            becomes(cancels(paid), &kept(refunded, checked), false, both.clone());
+            keeps(says(paid), &both, false);
+            keeps(says(paid), &both, true);
+            // The cancellation came first.
+            let cancelled = over(kept(None, checked));
+            for line in [says(back), says(paid), two(paid)] {
+                keeps(line, &cancelled, true);
+            }
+        }
+        becomes(
+            cancels(back),
+            &kept(None, true),
+            false,
+            over(kept(None, false)),
+        );
+        // It did not go through after all.
+        becomes(says(paid), &kept(refunded, false), false, kept(None, false));
+        for (line, checked, given_up) in [
+            (says(paid), true, false),
+            (says(paid), false, true),
+            (two(paid), false, false),
+        ] {
+            becomes(
+                line,
+                &kept(refunded, checked),
+                given_up,
+                kept(changed, false),
+            );
+        }
+        // Shipping gave the order up for a refund this line never showed.
+        for checked in [false, true] {
+            becomes(says(paid), &kept(None, checked), true, kept(changed, false));
+            keeps(says(paid), &kept(changed, checked), true);
+            keeps(says(unsaid), &kept(None, checked), true);
+        }
+        becomes(says(back), &kept(None, false), true, kept(refunded, false));
+        becomes(
+            cancels(paid),
+            &kept(None, false),
+            true,
+            over(kept(None, false)),
+        );
+    }
+
+    // Whether it was sent is not known, so a sale first seen after its refund still leaves
+    // stock.
+    let pending = |detail| sale(State::Pending, detail, false);
+    let read = |line: Line| plan(&line, &links, None, false);
+    assert_eq!(read(says(back)), Plan::Store(pending(refunded)));
+    assert_eq!(read(says(unsaid)), Plan::Store(pending(None)));
+    becomes(says(back), &pending(None), false, pending(refunded));
+    becomes(says(paid), &pending(refunded), false, pending(None));
+    for line in [says(back), says(unsaid)] {
+        keeps(line, &pending(refunded), false);
+    }
+    keeps(says(paid), &pending(None), true);
+    keeps(says(back), &sale(State::Pending, None, true), false);
+    let more = Stored {
+        quantity: Some(2),
+        ..pending(refunded)
+    };
+    becomes(two(unsaid), &pending(refunded), false, more);
+    // Only a sale that is to be recorded notes it.
+    let early = Line {
+        sold_at: links[0].sales_from - 1,
+        ..says(back)
+    };
+    assert_eq!(
+        read(early.clone()),
+        Plan::Store(sale(State::InCheck, None, false))
+    );
+    keeps(early, &sale(State::InCheck, None, false), false);
+    let unread = Line {
+        quantity: None,
+        ..says(back)
+    };
+    let Plan::Store(refused) = read(unread) else {
+        panic!("not kept")
+    };
+    assert_eq!(refused.detail.as_deref(), Some(AMOUNT_UNREADABLE));
+}
+
+/// What no statement says. Read what changed before a pin is moved.
+#[test]
+fn the_refund_rules_are_the_incumbents() {
+    let orders = include_str!("../../../domain/orders.ts");
+    let between = |text: &'static str, from: &str, to: &str| {
+        let rest = text.split_once(from).unwrap().1;
+        rest.split_once(to).unwrap().0
+    };
+    for (name, text, pin) in [
+        (
+            "planEbayOrderLine",
+            between(
+                orders,
+                "function classify(",
+                "export type EbayOrderProgress",
+            ),
+            "36109c910cc8fc5ed84c63c768ff36934cd505ceac92c368541181deda1e1f8a",
+        ),
+        (
+            "refunds.ts",
+            include_str!("../../../domain/refunds.ts"),
+            "62453809d1698c44cee0d7dc61e1ad433dd8ec08a0efb14e729599d25febf3e0",
+        ),
+        (
+            "lineReadiness",
+            between(
+                include_str!("../../../domain/shipping.ts"),
+                "function lineReadiness(",
+                "\n}\n",
+            ),
+            "c634c9f300e384e5700553d727559199ef58da302f819fbf0c1ec51e568d0156",
+        ),
+        (
+            "endedAs",
+            between(
+                include_str!("../../../read-model/shipping.ts"),
+                "function endedAs(",
+                "\n}\n",
+            ),
+            "951fc62fa1723bc06a8fda235269f1a483073eae9f2b0e0b654d3052b1249318",
+        ),
+    ] {
+        assert_eq!(sha256(text), pin, "{name}");
+    }
+    assert!(orders.contains("refunded: ebayLineRefunded(order, line),"));
+}
+
 #[test]
 fn a_read_of_a_line_changes_what_the_incumbent_changes() {
+    let plan = |line: &Line, links: &[Link], stored: Option<&Stored>| {
+        orders::plan(line, links, stored, false)
+    };
     let link = Link {
         listing: "123".into(),
         variation: sha256("test"),
@@ -956,6 +1374,21 @@ fn an_order_is_prepared_here_only_when_every_sale_agrees() {
         ),
         (
             Sale {
+                detail: Some(REFUNDED.into()),
+                ..sale.clone()
+            },
+            "check-sale",
+        ),
+        (
+            Sale {
+                detail: Some(REFUNDED.into()),
+                checked: true,
+                ..sale.clone()
+            },
+            "on-ebay",
+        ),
+        (
+            Sale {
                 committed: false,
                 ..sale.clone()
             },
@@ -979,6 +1412,16 @@ fn an_order_is_prepared_here_only_when_every_sale_agrees() {
     });
     let sales = [sale];
     assert_eq!(shipping::readiness(&mixed, &sales), Readiness::OnEbay);
+    // One that was refunded in full waits, before its sale is read again.
+    for (refunded, readiness) in [
+        (Some(true), Readiness::CheckSale),
+        (Some(false), Readiness::Ready),
+        (None, Readiness::Ready),
+    ] {
+        let mut order = open(json!({ "orderPaymentStatus": "PARTIALLY_REFUNDED" }));
+        order.lines[0].refunded = refunded;
+        assert_eq!(shipping::readiness(&order, &sales), readiness);
+    }
     let cancel = |state: &str| open(json!({ "cancelStatus": { "cancelState": state } }));
     assert_eq!(
         shipping::readiness(&cancel("CANCELED"), &sales),
@@ -1321,6 +1764,13 @@ mod job {
                 SOON,
             ],
         );
+        found(
+            &store,
+            &[
+                "planEbayOrderLine(line, managed.get(line.listingId)!, prior?.line ?? null, prior?.givenUp);",
+                "plan.detail, plan.cancelled, plan.checked, ],",
+            ],
+        );
         found(&flat(TARGET_TS), &[TARGET]);
         let open = "provider_order_status->>'surface'='ebay' AND provider_order_status->>'value'<>'closed'";
         found(
@@ -1330,7 +1780,12 @@ mod job {
         let shipping = flat(SHIPPING_TS).replace("${openEbayOrderSql}", open);
         found(
             &shipping,
-            &[KNOWN, SOLD, &KEEP.replace("$6::text::jsonb", "$6::jsonb")],
+            &[
+                KNOWN,
+                SOLD,
+                &KEEP.replace("$6::text::jsonb", "$6::jsonb"),
+                "prior && prior.status !== \"active\" ? prior.status : (order?.status ?? endedAs(lines));",
+            ],
         );
     }
 

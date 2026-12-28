@@ -2902,6 +2902,8 @@ pub struct Item {
     pub subtitle: Option<String>,
     pub description: Option<String>,
     pub blueprint: Option<Blueprint>,
+    #[serde(default)]
+    pub blueprint_id: Option<String>,
     /// `active` or not.
     pub status: String,
     #[serde(default)]
@@ -3397,11 +3399,21 @@ pub struct SimilarItem {
     pub slug: String,
     pub title: String,
     pub subtitle: Option<String>,
+    /// Which printing of a card it is. Absent for anything else, and from an older API.
+    #[serde(default)]
+    pub card_variant: Option<String>,
     #[serde(default)]
     pub image_urls: Vec<String>,
     #[serde(default)]
     pub product_asset_sets: Vec<AssetSet>,
     pub image_fallback: Option<ImageFallback>,
+}
+
+impl SimilarItem {
+    /// Its printing, unless its subtitle says it.
+    pub fn printing(&self) -> Option<&str> {
+        crate::printing::unsaid(self.card_variant.as_deref(), self.subtitle.as_deref())
+    }
 }
 
 /// `DiscoverySimilarItemsResponse`, the part the page reads.
@@ -4120,6 +4132,9 @@ pub struct Suggestion {
     pub title: String,
     pub subtitle: Option<String>,
     pub category: Option<String>,
+    /// Which printing of a card it is, as in [`SimilarItem`].
+    #[serde(default)]
+    pub card_variant: Option<String>,
     /// The item's page's slug (`/items/{slug}`), which the header search's suggestion opens.
     #[serde(default)]
     pub slug: Option<String>,
@@ -12193,7 +12208,7 @@ pub struct EbayOrderToCheck {
     pub inventory_item_id: Option<String>,
     pub quantity: Option<u64>,
     pub sold_at: String,
-    /// `unmapped`, `refused`, `in-check`, `cancelled` or `quantity-changed`.
+    /// `unmapped`, `refused`, `in-check`, `cancelled`, `refunded` or `quantity-changed`.
     pub reason: String,
     /// Why Channels could not match an `unmapped` line.
     pub detail: Option<String>,
