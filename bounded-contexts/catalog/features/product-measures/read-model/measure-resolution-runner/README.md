@@ -12,9 +12,10 @@ has no grant, readiness, session or serving change.
 
 When a Catalog Item is published, a Category is assigned to it or removed from it,
 or one of its Field values is set or cleared, the reaction resolves the measures of
-every Product its Blueprint allows and whose Options all apply. Each Product takes the snapshot of the first
-active Product Measure Profile it matches (status `active`, or `active-by-field`
-for one that matches Field values), by precedence and then key. The reaction appends
+every Product its Blueprint allows and whose Options all apply. Each Product takes
+the snapshot of the first active Product Measure Profile it matches (status
+`active`, or `active-by-field` for one that matches Field values), by precedence
+and then key. The reaction appends
 the result to
 `catalog.product-measures-<item>` unless the stream's latest complete publication
 already says the same. A result past 64,512 bytes is appended in parts, followed by
@@ -34,7 +35,9 @@ The rows it reads belong to other writers, so a fact first waits until:
 
 It does not wait for `catalog-dimension-projection`, which writes when an Option
 applies. When a fact is resolved before that projection has applied a change, the
-sweep below publishes the item again.
+sweep below publishes the item again. A fact resolved while that projection is
+rebuilt from empty is not published again: the sweep compares the rows before and
+after the rebuild, which are the same.
 
 A wait is transient: the page rolls back, and the next pass tries the fact again. It
 quarantines nothing, and it holds every later fact of the group, as the incumbent's
@@ -50,8 +53,8 @@ the next pass decides the fact again.
 
 - Catalog source: SELECT on the event store and its position sequence.
 - Catalog target: SELECT on `catalog_items`, `catalog_blueprints`,
-  `catalog_dimension_options` and `catalog_product_measure_profiles`; SELECT and INSERT on `event_store_events`;
-  SELECT, INSERT and UPDATE on `event_store_streams`; USAGE on
+  `catalog_dimension_options` and `catalog_product_measure_profiles`; SELECT and
+  INSERT on `event_store_events`; SELECT, INSERT and UPDATE on `event_store_streams`; USAGE on
   `event_store_events_global_position_seq`; and the group's lease, checkpoint,
   ledger, cascade progress, quarantine, generation and marker tables.
 
@@ -100,5 +103,6 @@ quarantine and the row count of every table through:
 
 Cutover still needs the runbook's readiness fingerprint and handback rehearsal, a
 census of stored items, Blueprints, Options, profiles and publications for the
-stalling shapes above (it rebuilds `catalog-dimension-projection` before this group), and a check that no stream is blocked. A large Blueprint's publication must
-fit the group's 40-second pass limit.
+stalling shapes above, and a check that no stream is blocked. The census must name
+the `dimension` group before this one, or it finds no Option that applies
+conditionally. A large Blueprint's publication must fit the group's 40-second pass limit.
