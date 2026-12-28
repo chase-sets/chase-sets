@@ -39,6 +39,8 @@ The host relays every other request under `/api/settlement`: all writes, and the
    and `/wallet/prepaid-funding-candidates` and `/wallet/prepaid-funding-candidates/{fundingId}`,
    which are for the account itself. Prepaid Balance is off.
 6. `/clearance-policy` and `/payout-bounds-policy` are the policy documents every context has.
+7. `/accounts/{accountId}/support-holds` lists the holds an operator may release, for the wallet
+   workbench and nothing else.
 
 ## Who may read what
 
