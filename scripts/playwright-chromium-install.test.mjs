@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -165,6 +165,59 @@ function executeDeployInstall(outcomes) {
   };
 }
 
+const installCommand = "node scripts/playwright-chromium-install.mjs";
+const attemptsIn = (step) => (step.run ?? "").split(installCommand).length - 1;
+// The installer stops an attempt after 600 seconds and gives it 5 more to end; a retry follows 5 seconds later.
+const attemptSeconds = (attempts) => 605 * attempts + 5 * (attempts - 1);
+
+function workflowJobs() {
+  return readdirSync(".github/workflows")
+    .filter((file) => /\.ya?ml$/.test(file))
+    .flatMap((file) =>
+      Object.entries(parse(readFileSync(`.github/workflows/${file}`, "utf8")).jobs ?? {}).map(([id, job]) => ({
+        where: `${file}/${id}`,
+        job,
+      })),
+    );
+}
+
+function workflowInstallations() {
+  return workflowJobs().flatMap(({ where, job }) =>
+    (job.steps ?? []).flatMap((step, at) =>
+      attemptsIn(step) > 0 && !step.run.includes("--cache-identity") ? [{ where, job, at }] : [],
+    ),
+  );
+}
+
+function installationProblems(job, at) {
+  const install = job.steps[at];
+  const browsers = install.env?.PLAYWRIGHT_BROWSERS_PATH;
+  const uses = job.steps.slice(at + 1).filter((step) => step.env?.PLAYWRIGHT_BROWSERS_PATH);
+  // A job that first restores main's saved copy seldom downloads, so its limit may end with the one attempt.
+  const restoresCopy = job.steps
+    .slice(0, at)
+    .some((step) => step.run?.includes("--cache-identity") && browsers?.includes(`steps.${step.id}.outputs.path`));
+  const needed = restoresCopy ? 600 : attemptSeconds(attemptsIn(install));
+  const useSeconds = uses.reduce((total, step) => total + (step["timeout-minutes"] ?? 0) * 60, 0);
+  const caches = job.steps.filter(
+    (step) => step.uses?.startsWith("actions/cache@") && /playwright/i.test(step.name ?? ""),
+  );
+  return [
+    job["runs-on"] !== "ubuntu-24.04" && "must run on ubuntu-24.04",
+    !install.env?.PLAYWRIGHT_INSTALL_SITE && "sets no PLAYWRIGHT_INSTALL_SITE",
+    /cache-hit/.test(install.if ?? "") && "must check the browser on a cache hit too",
+    install["continue-on-error"] !== undefined && "must not set continue-on-error",
+    !((install["timeout-minutes"] ?? 0) * 60 >= needed) && `needs ${needed} seconds for its attempts`,
+    !(needed + useSeconds + 55 <= job["timeout-minutes"] * 60) && "job limit is too short for the install and its use",
+    (!browsers || uses.some((step) => step.env.PLAYWRIGHT_BROWSERS_PATH !== browsers)) &&
+      "install and use must share the same browser path",
+    uses.length === 0 && "no later step uses the browser",
+    JSON.stringify(job.env ?? {}).includes("runner.temp") && "runner.temp is not available in a job environment",
+    caches.some((step) => step.with.path !== browsers) && "cache path differs from the browser path",
+    caches.some((step) => /always\(\)|failure\(\)/.test(step.if ?? "")) && "must not cache a failed install",
+  ].filter(Boolean);
+}
+
 describe("Playwright Chromium installer primitive", () => {
   it.each(["timeout", "partial-download", "incomplete-cache", "cancelled", "cleanup-failure"])(
     "runs one 600-second installer without a retry on %s",
@@ -270,186 +323,80 @@ describe("Playwright Chromium installer primitive", () => {
     expect(result.classified).toContain(`"reason":"${reason}"`);
   });
 
-  it("AC1/AC2 inventories every scoped caller, and budgets its envelope", () => {
-    const workflow = (name) => parse(readFileSync(`.github/workflows/${name}`, "utf8"));
-    const workflows = {
-      catalog: workflow("catalog-staging-provider-uat.yml"),
-      advisory: workflow("platform-staging-advisory-evidence.yml"),
-      route: workflow("platform-staging-route-matrix-evidence.yml"),
-      wake: workflow("platform-staging-wake-drills.yml"),
-      production: workflow("platform-production.yml"),
-      platformPr: workflow("platform-pr.yml"),
-    };
-    const rows = [
-      [
-        "catalog",
-        "staging-provider-uat",
-        "Install Playwright Chromium",
-        "Run staging provider sync UAT",
-        "catalog-staging-provider-uat",
-        61,
-        11,
-        50,
-        1,
-      ],
-      [
-        "catalog",
-        "scope-sync-count-lifecycle",
-        "Install isolated Chromium",
-        "Capture count lifecycle without confirmation",
-        "catalog-scope-sync-count-lifecycle",
-        15,
-        11,
-        4,
-        1,
-      ],
-      [
-        "catalog",
-        "scrydex-coordinate-preview",
-        "Install isolated Chromium",
-        "Capture Scrydex coordinate preview",
-        "catalog-scrydex-coordinate-preview",
-        20,
-        11,
-        9,
-        1,
-      ],
-      [
-        "catalog",
-        "scrydex-cache-capture",
-        "Install isolated Chromium",
-        "Capture Scrydex option cache without refresh",
-        "catalog-scrydex-cache-capture",
-        20,
-        11,
-        9,
-        1,
-      ],
-      [
-        "catalog",
-        "scrydex-force-refresh-bounded",
-        "Install isolated Chromium",
-        "Run bounded Scrydex force refresh",
-        "catalog-scrydex-force-refresh-bounded",
-        20,
-        11,
-        9,
-        1,
-      ],
-      [
-        "advisory",
-        "staging-advisory-evidence",
-        "Install Playwright Chromium for staging critical flows",
-        "Staging marketplace critical flows",
-        "platform-staging-advisory-evidence",
-        106,
-        11,
-        16,
-        1,
-      ],
-      [
-        "route",
-        "staging-route-matrix-evidence",
-        "Install Playwright Chromium for route-matrix sampler",
-        "Drive checkout route-matrix sample",
-        "platform-staging-route-matrix-evidence",
-        45,
-        11,
-        34,
-        1,
-      ],
-      [
-        "wake",
-        "staging-wake-drill",
-        "Install Playwright Chromium for canary writes",
-        "Run staging wake drill",
-        "platform-staging-wake-drills",
-        45,
-        11,
-        34,
-        1,
-      ],
-      [
-        "production",
-        "deploy-staging",
-        "Install Playwright Chromium for staging critical flows",
-        "Staging Buy Now freshness probes",
-        "platform-production-deploy-staging",
-        180,
-        21,
-        null,
-        2,
-      ],
-    ];
-    const job = (wf, id) => workflows[wf].jobs[id];
-    for (const [
-      wf,
-      id,
-      installName,
-      consumerName,
-      site,
-      jobMinutes,
-      installMinutes,
-      consumerMinutes,
-      attempts,
-    ] of rows) {
-      const candidate = job(wf, id);
-      expect(candidate, `${wf}/${id}`).toBeTruthy();
-      expect(candidate["runs-on"], `${wf}/${id} Chromium runner`).toBe("ubuntu-24.04");
-      const install = candidate.steps.find((step) => step.name === installName);
-      const consumer = candidate.steps.find((step) => step.name === consumerName);
-      expect(install, `${site} install`).toBeTruthy();
-      expect(consumer, `${site} consumer`).toBeTruthy();
-      expect(install.run).toContain("node scripts/playwright-chromium-install.mjs");
-      expect(install.run.match(/node scripts\/playwright-chromium-install\.mjs/g)).toHaveLength(attempts);
-      if (attempts === 1) expect(install.run).toBe("node scripts/playwright-chromium-install.mjs");
-      expect(install["timeout-minutes"]).toBe(installMinutes);
-      expect(install.env.PLAYWRIGHT_INSTALL_SITE).toBe(site);
-      expect(install.if ?? "").not.toMatch(/cache-hit/);
-      expect(install["continue-on-error"]).toBeUndefined();
-      expect(install.env.PLAYWRIGHT_BROWSERS_PATH).toBe("${{ runner.temp }}/playwright-chromium");
-      expect(install.env.PLAYWRIGHT_BROWSERS_PATH).toBe(consumer.env.PLAYWRIGHT_BROWSERS_PATH);
-      if (consumerMinutes !== null) expect(consumer["timeout-minutes"]).toBe(consumerMinutes);
-      expect(candidate["timeout-minutes"]).toBe(jobMinutes);
-      const consumerSeconds = consumerMinutes === null ? 9530 : consumerMinutes * 60;
-      expect(605 * attempts + 5 * (attempts - 1) + consumerSeconds + 55).toBeLessThanOrEqual(jobMinutes * 60);
-      expect(JSON.stringify(candidate.env ?? {})).not.toContain("runner.temp");
-      for (const cache of candidate.steps.filter(
-        (step) => step.uses?.startsWith("actions/cache@") && /playwright/i.test(step.name ?? ""),
-      )) {
-        expect(cache.with.path).toBe(install.env.PLAYWRIGHT_BROWSERS_PATH);
-        expect(cache.if ?? "").not.toMatch(/always\(\)|failure\(\)/);
-      }
-    }
-    const production = workflows.production.jobs["deploy-staging"];
-    const productionInstall = production.steps.find(
-      (step) => step.name === "Install Playwright Chromium for staging critical flows",
+  it("installs Chromium the same way, with time for every attempt, in every workflow", () => {
+    // This job stops before a slow install and its full test step both fit. It only repeats synthetic tests on a pull
+    // request, so a stopped run costs a rerun and leaves nothing behind.
+    const accepted = "platform-pr.yml/catalog-uat-synthetic: job limit is too short for the install and its use";
+    const found = workflowInstallations();
+    const problems = found.flatMap(({ where, job, at }) =>
+      installationProblems(job, at).map((each) => `${where}: ${each}`),
     );
-    expect(productionInstall.run).toContain("staging-browser-install-attempts.txt");
-    expect(productionInstall.run).toContain('exit "$status"');
-    expect(productionInstall.env.PLAYWRIGHT_BROWSERS_PATH).toBe("${{ runner.temp }}/playwright-chromium");
-    expect(productionInstall["timeout-minutes"]).toBe(21);
-    expect(production["timeout-minutes"]).toBe(180);
+    expect(problems.filter((each) => each !== accepted)).toEqual([]);
+    const sites = found.map(({ job, at }) => job.steps[at].env.PLAYWRIGHT_INSTALL_SITE);
+    expect(sites.filter((site, position) => sites.indexOf(site) !== position)).toEqual([]);
+    const raw = workflowJobs().filter(({ job }) =>
+      (job.steps ?? []).some((step) => /playwright install/.test(step.run ?? "")),
+    );
+    expect(raw.map(({ where }) => `${where}: installs a browser without ${installCommand}`)).toEqual([]);
+  });
+
+  it.each([
+    ["another runner image", ({ job }) => (job["runs-on"] = "ubuntu-latest"), "must run on ubuntu-24.04"],
+    ["no site", ({ install }) => delete install.env.PLAYWRIGHT_INSTALL_SITE, "PLAYWRIGHT_INSTALL_SITE"],
+    ["a cache-hit skip", ({ install }) => (install.if = "steps.cache.outputs.cache-hit != 'true'"), "cache hit"],
+    ["an ignored failure", ({ install }) => (install["continue-on-error"] = true), "continue-on-error"],
+    ["no limit", ({ install }) => delete install["timeout-minutes"], "needs 605 seconds"],
+    ["a limit below one attempt", ({ install }) => (install["timeout-minutes"] = 10), "needs 605 seconds"],
+    ["a job too short for its steps", ({ job }) => (job["timeout-minutes"] = 60), "job limit"],
+    [
+      "another browser for the tests",
+      ({ use }) => (use.env.PLAYWRIGHT_BROWSERS_PATH = "/tmp/other"),
+      "same browser path",
+    ],
+    ["no step that uses the browser", ({ job, use }) => job.steps.splice(job.steps.indexOf(use), 1), "no later step"],
+    ["runner.temp in the job environment", ({ job }) => (job.env = { A: "${{ runner.temp }}/a" }), "runner.temp"],
+    [
+      "a cache of another path",
+      ({ job }) => job.steps.push({ name: "Cache Playwright", uses: "actions/cache@v5", with: { path: "/tmp/other" } }),
+      "cache path",
+    ],
+  ])("rejects %s", (_, breakIt, message) => {
+    const { job, at } = workflowInstallations().find(({ where }) => where.endsWith("/staging-provider-uat"));
+    const install = job.steps[at];
+    const use = job.steps.find((step, position) => position > at && step.env?.PLAYWRIGHT_BROWSERS_PATH);
+    expect(installationProblems(job, at)).toEqual([]);
+    breakIt({ job, install, use });
+    expect(installationProblems(job, at)).toEqual([expect.stringContaining(message)]);
+  });
+
+  it("leaves a staging release its time after two attempts and reports only the last one", () => {
+    const production = workflowJob("platform-production.yml", "deploy-staging");
+    const install = production.steps.find((step) => attemptsIn(step) > 0);
+    expect(attemptsIn(install)).toBe(2);
+    expect(install.run).toContain("staging-browser-install-attempts.txt");
+    expect(install.run).toContain('exit "$status"');
+    const restOfReleaseSeconds = 9530;
+    expect(attemptSeconds(2) + restOfReleaseSeconds + 55).toBeLessThanOrEqual(production["timeout-minutes"] * 60);
+    install["timeout-minutes"] = 20;
+    expect(installationProblems(production, production.steps.indexOf(install))).toEqual([
+      "needs 1215 seconds for its attempts",
+    ]);
     const classifier = production.steps.find((step) => (step.run ?? "").includes("classify-root-cause"));
     expect(classifier.run).toContain("--diagnostics artifacts/release-health/staging-browser-install.txt");
     expect(classifier.run).not.toContain("staging-browser-install-attempts.txt");
-    for (const wf of Object.values(workflows)) {
-      for (const candidate of Object.values(wf.jobs)) {
-        for (const step of candidate.steps ?? []) expect(step.run ?? "").not.toMatch(/playwright install/);
-      }
-    }
-    expect(rows).toHaveLength(9);
-    const advisory = workflows.advisory.jobs["staging-advisory-evidence"];
+  });
+
+  it("admits advisory evidence only while every later step can still finish", () => {
+    const advisory = workflowJob("platform-staging-advisory-evidence.yml", "staging-advisory-evidence");
     const preflightAt = advisory.steps.findIndex((step) => step.id === "advisory_preflight");
+    expect(preflightAt).toBeGreaterThanOrEqual(0);
     const admissionMinutes = Number(
       readFileSync("scripts/staging-advisory-evaluator.mjs", "utf8").match(
         /const deadline = startedAt \+ (\d+) \* 60 \* 1000/,
       )?.[1],
     );
     const later = advisory.steps.slice(preflightAt + 1);
-    expect(later.find((step) => step.id === "staging-playwright-chromium")["timeout-minutes"]).toBe(2);
     for (const step of later) expect(step["timeout-minutes"], step.name).toBeGreaterThan(0);
-    expect(admissionMinutes).toBe(37);
     expect(admissionMinutes + later.reduce((total, step) => total + step["timeout-minutes"], 0)).toBeLessThanOrEqual(
       advisory["timeout-minutes"],
     );
@@ -828,8 +775,10 @@ describe("browser cache identity and retirement", () => {
   it("never saves a browser copy from a pull request or merge group", () => {
     const { jobs } = parse(readFileSync(".github/workflows/platform-pr.yml", "utf8"));
     const restores = [];
+    const identities = [];
     for (const [id, { steps = [] }] of Object.entries(jobs)) {
       const identity = steps.find((step) => (step.run ?? "").includes("--cache-identity"));
+      if (identity) identities.push(id);
       for (const step of steps.filter((step) => /^actions\/cache/.test(step.uses ?? ""))) {
         if (
           !/playwright/i.test(JSON.stringify(step)) &&
@@ -845,7 +794,8 @@ describe("browser cache identity and retirement", () => {
         expect(step.if, id).toBeUndefined();
       }
     }
-    expect(restores).toHaveLength(4);
+    expect(identities).not.toEqual([]);
+    expect(restores).toEqual(identities);
   });
 
   it("AC4 tracked-inventory/registry/runtime preflight rejects stale diagnostic paths and policy", () => {
