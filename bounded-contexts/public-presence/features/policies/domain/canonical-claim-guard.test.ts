@@ -1195,7 +1195,9 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // one it named checked those skills. No rule or path changed; C1-C7 normalization is unchanged.
   // Repinned when the generated workflow inventory was deleted: its verify:static surface entry leaves with it. No
   // other entry changed; C1-C7 normalization is unchanged.
-  [citationFencePaths.staticSurfaces]: "c294c7b7fdf53e496fc98cd3aab7332f3c22c2ccafedb1d441b3b6d616e54ca5",
+  // Repinned when the consent authorization guard's test became plain tables: that entry's evidence range and wording
+  // follow the new test. No rule or path changed; C1-C7 normalization is unchanged.
+  [citationFencePaths.staticSurfaces]: "961671305ba8293d80778b220959da09faaac70782048216d877f7b30e2142ad",
 };
 
 const citationFenceOccurrences: Readonly<Record<string, readonly RegExp[]>> = {
