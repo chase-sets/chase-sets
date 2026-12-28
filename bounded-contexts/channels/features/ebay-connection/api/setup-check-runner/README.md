@@ -51,8 +51,12 @@ follows within a minute after the running one, whatever that one comes to.
   policy is in force. It uses the access token that is current then.
 - The first answer that cannot be used ends the attempt. The incumbent also logs which list it
   was, why, and the names of the answer's fields. This job does not.
-- An answer that has half a surrogate pair in a text, or is nested more than 128 deep,
-  cannot be used. The incumbent reads both. Such a seller's checks find nothing out here.
+- An answer that has half a surrogate pair in a text cannot be used. The incumbent reads it.
+  Such a seller's checks find nothing out here.
+- An answer cannot be used either when its JSON is nested 128 levels or deeper anywhere, which
+  the parser here refuses. The incumbent's parser has no such limit, so it still reads one that
+  is that deep only outside the policies and locations. Inside them both refuse a field that
+  Chase Sets does not know when it is nested more than 8 levels.
 - A pass that is 10 seconds old tries no further Connection, so that a check always has its
   time. The incumbent tries all 50 however long that takes.
 - A Connection whose check could not be claimed for an error is named among the pass's
