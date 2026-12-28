@@ -2,7 +2,7 @@
 //! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
 //! take the hash the failure names.
 
-use crate::{CONTEXT, items, search};
+use crate::{CONTEXT, items, printings, search};
 use chase_sets_api_mounts::{Access, Refusals, Waits};
 use chase_sets_discovery_category_list::detail::category_detail_response;
 use http::Method;
@@ -140,6 +140,13 @@ fn the_typescript_is_the_one_this_follows() {
             "\n    rebuildSearchIndex",
             0x7859_39a5_f28d_b7b6,
         ),
+        (
+            SEARCH_RUNTIME,
+            "listCardVariants: (",
+            "\n    rebuildSearchIndex",
+            0,
+        ),
+        (SEARCH_ROUTES, "const MAX_CARD_VARIANT_ITEMS", "\n", 0),
         (
             SEARCH_QUERIES,
             "function searchItemColumns(",
@@ -595,6 +602,8 @@ fn a_caller_reads_the_same_words() {
     }
     let missing = "discovery.features.browse.api.route.set.not.found";
     said(SET_WORDS, missing, search::NO_SUCH_SET);
+    let count = "discovery.features.search.api.route.card.variants.count";
+    said(WORDS, count, printings::HOW_MANY);
     let (_, missing) = category_detail_response(None).into_parts();
     said(
         WORDS,

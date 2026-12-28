@@ -1,7 +1,7 @@
 //! The routes themselves: who may call each, and the read behind it. `api.ts` and the route files of
 //! the features it mounts.
 
-use crate::{NAME, account, categories, items, market, search, similar};
+use crate::{NAME, account, categories, items, market, printings, search, similar};
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
     Rule, Setting, Subscription, Waits,
@@ -20,6 +20,7 @@ const CATEGORY: &str = "/api/marketplace/categories/{slug}";
 const SET: &str = "/api/marketplace/sets/{slug}";
 const SUGGEST: &str = "/api/marketplace/items/suggest";
 const CART_PREVIEW: &str = "/api/marketplace/items/bulk-cart-preview";
+const PRINTINGS: &str = "/api/marketplace/items/card-variants";
 const ITEM: &str = "/api/marketplace/items/{id}";
 const SIMILAR: &str = "/api/marketplace/items/{id}/similar";
 const OVERLAY: &str = "/api/marketplace/items/{id}/seller-overlay";
@@ -95,6 +96,7 @@ pub static CONTEXT: Context = Context {
             open(SET, Waits::All),
             open(SUGGEST, SUGGESTIONS),
             open(CART_PREVIEW, ITEM_PAGES),
+            open(PRINTINGS, ITEM_PAGES),
             open(ITEM, ITEM_PAGES),
             open(SIMILAR, Waits::All),
             read(OVERLAY, Access::Optional, NONE, ITEM_PAGES),
@@ -175,6 +177,7 @@ impl Routes {
             CATEGORY => categories::single(db, given("slug")).await,
             SET => search::set(db, given("slug")).await,
             SUGGEST => search::suggest(db, query).await,
+            PRINTINGS => printings::printings(db, query).await,
             CART_PREVIEW => search::bulk_cart_preview(db, query).await,
             SIMILAR => {
                 let (semantic, limit) = (self.by_meaning, query.get("limit"));
@@ -229,8 +232,8 @@ mod tests {
         let call = Call {
             caller,
             params: rule.params(path),
-            // Nothing is looked for when nothing is typed.
-            query: Query::parse(Some("q=mew")),
+            // Nothing is looked for when nothing is typed or named.
+            query: Query::parse(Some("q=mew&catalogItemIds=itm_1")),
             headers: HeaderMap::new(),
             body: Body::empty(),
             trace: None,

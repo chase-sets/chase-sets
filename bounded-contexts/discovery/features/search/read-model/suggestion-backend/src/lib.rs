@@ -127,6 +127,11 @@ where
     get_suggestions_of(read, uri.query().unwrap_or_default(), resolve_vocabulary).await
 }
 
+/// A parameter as the routes beside this one read it too.
+pub fn query_parameter(raw_query: &str, name: &str) -> Option<String> {
+    request_query::parameter(raw_query, name).map(Into::into)
+}
+
 /// The existing GET route prefers literal `q` and `limit` names over aliases.
 /// The host supplies the active policy. Blank bounded queries don't read it;
 /// nonblank queries read it once, before either projection operation.

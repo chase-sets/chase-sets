@@ -8,6 +8,7 @@ mod categories;
 mod incumbent_tests;
 mod items;
 mod market;
+mod printings;
 mod routes;
 mod search;
 mod similar;
