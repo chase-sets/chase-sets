@@ -76,6 +76,9 @@ describe("platform-operations offer-economics routes (#4075)", () => {
     const response = await app.request("/summary");
 
     expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({
+      error: { code: "authorization_forbidden", message: "You don't have access to offer economics." },
+    });
     expect(getOfferEconomicsSnapshot).not.toHaveBeenCalled();
   });
 });

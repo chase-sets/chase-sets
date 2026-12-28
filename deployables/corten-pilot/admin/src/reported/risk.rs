@@ -20,16 +20,19 @@ use platform::receipt::Receipt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use super::{ActionForm, Refused, chosen, views};
+use super::{ActionForm, Again, chosen, refused_status, views};
 use crate::{
     api::{ApiError, Caller as ApiCaller, Method, segment},
     app::{Shared, read_failed, sign_in},
     auth::{ReportedContentView, Staff, Viewer},
+    catalog::form::new_id,
     text::Ops,
 };
 
 const CONTEXT: &str = "platform-operations";
 const BASE: &str = "/api/experience/risk-alerts";
+/// The prefix of a response's id.
+const ACTION_ID: &str = "raa";
 
 /// The area: its routes, and Reported Content's stylesheet, which draws its pages too.
 pub fn area(area: Area<url::Risks>, shared: Shared) -> Area<url::Risks> {
@@ -76,6 +79,9 @@ pub const KINDS: [&str; 4] =
 
 /// The responses (`RiskAlertAction`).
 pub const ACTIONS: [&str; 2] = ["request-manual-payout-review", "acknowledge"];
+
+/// The longest reason Settlement keeps with a payout hold, which is a payout review's note.
+pub const NOTE_MAX: usize = 500;
 
 /// An alert (`RiskAlertQueueItem`; its page reads the same).
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
@@ -165,8 +171,12 @@ pub struct AlertScreen {
     pub alert: RiskAlert,
     /// Which response was refused last, and why.
     pub refusal: Option<String>,
-    /// The note the refused response was sent with, to send again.
+    /// That the last response got no answer, so it may have been saved.
+    pub unconfirmed: Option<String>,
+    /// The note that response was sent with, to send again.
     pub note: String,
+    /// The id of the response this page sends: the last one's while its result is not known.
+    pub action_id: String,
     /// Whether the page shows the alert before the response it follows, which is not readable yet.
     pub catching_up: bool,
 }
@@ -183,7 +193,7 @@ async fn alert(
     Params(route): Params<url::Alert<'_>>,
 ) -> HtmlResult {
     let receipt = Receipt::from_param(route.after_write.as_deref());
-    draw(&req, &staff.viewer, &config, &headers, route.alert_id.as_str(), receipt, None, StatusCode::OK).await
+    draw(&req, &staff.viewer, &config, &headers, route.alert_id.as_str(), receipt, Again::default(), StatusCode::OK).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -194,7 +204,7 @@ async fn draw(
     headers: &HeaderMap,
     alert_id: &str,
     receipt: Option<Receipt>,
-    refused: Option<Refused>,
+    again: Again,
     status: StatusCode,
 ) -> HtmlResult {
     let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
@@ -211,8 +221,9 @@ async fn draw(
         }
         Err(error) => return read_failed(req, error, receipt.is_some()),
     };
-    let (refusal, note) = Refused::shown(refused);
-    let screen = AlertScreen { alert, refusal, note, catching_up };
+    let Again { refusal, unconfirmed, note, action_id } = again;
+    let action_id = action_id.unwrap_or_else(|| new_id(ACTION_ID));
+    let screen = AlertScreen { alert, refusal, unconfirmed, note, action_id, catching_up };
     let t: Ops = req.t();
     let title = t.risk_detail_meta_title(&views::alert_kind(t, &screen.alert.alert_kind)).to_string();
     let view = html! { <views::AlertPage t={t} p={req.t()} screen={&screen} /> };
@@ -240,27 +251,27 @@ async fn act(
     if !ACTIONS.contains(&form.action.as_str()) {
         return Err(corten::Error::status(StatusCode::BAD_REQUEST));
     }
-    let note = Some(form.note.trim()).filter(|n| !n.is_empty());
+    // The page's limit counts a line break once, and a form sends it as two characters.
+    let note = Some(form.note.trim().replace("\r\n", "\n")).filter(|n| !n.is_empty());
     let path = format!("{BASE}/{}/actions", segment(alert_id));
     let caller = config.platform.caller(&headers, config.proto, None);
     let body = json!({ "action": form.action, "note": note });
-    match caller.write::<Value>(caller.request(Method::POST, &path, CONTEXT).json(&body)).await {
+    let request = form.identify(ACTION_ID, caller.request(Method::POST, &path, CONTEXT))?.json(&body);
+    match caller.write::<Value>(request).await {
         Ok((_, receipt)) => {
             let after_write = receipt.as_ref().map(Receipt::param);
             req.redirect(&url::Alert { alert_id, after_write })
         }
         Err(error) => {
-            let status = match error.status() {
+            let name = views::risk_action(req.t(), &form.action);
+            let (again, status) = match error.status() {
                 Some(StatusCode::UNAUTHORIZED) => return sign_in(&req),
-                Some(status) if status.is_client_error() => status,
-                _ => return Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
+                Some(status) if status.is_client_error() => {
+                    (Again::refused(&req, &name, &error, form.note), refused_status(status))
+                }
+                _ => (Again::unconfirmed(&req, &name, &error, form), StatusCode::BAD_GATEWAY),
             };
-            let refused = Refused::new(&req, &views::risk_action(req.t(), &form.action), &error, form.note);
-            let status = match status {
-                StatusCode::CONFLICT | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => status,
-                _ => StatusCode::UNPROCESSABLE_ENTITY,
-            };
-            draw(&req, &staff.viewer, &config, &headers, alert_id, None, Some(refused), status).await
+            draw(&req, &staff.viewer, &config, &headers, alert_id, None, again, status).await
         }
     }
 }
