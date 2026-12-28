@@ -1174,6 +1174,7 @@ function row(catalogItemId: string, title = catalogItemId): DiscoverySearchItemR
     subtitle_i18n: null,
     subtitle: null,
     display_badges: [],
+    card_variant: null,
     description_i18n: {},
     description: "",
     blueprint_id: null,
