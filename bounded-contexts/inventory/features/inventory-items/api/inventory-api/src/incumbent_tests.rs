@@ -2,7 +2,9 @@
 //! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
 //! take the hash the failure names.
 
-use crate::{CONTEXT, attempts, cards, channel_skus, imports, items, receipts, recovered, restock};
+use crate::{
+    CONTEXT, NOT_WHOLE, attempts, cards, channel_skus, imports, items, receipts, recovered, restock,
+};
 use chase_sets_api_mounts::Waits;
 use http::Method;
 use serde_json::Value;
@@ -23,6 +25,7 @@ const ATTEMPT_ROUTES: &str =
     include_str!("../../../../../support/runtime-support/mutation-read-route.ts");
 const ATTEMPTS: &str = include_str!("../../../../../support/runtime-support/mutation-attempt.ts");
 const INTENTS: &str = include_str!("../../../../../support/runtime-support/mutation-intent.ts");
+const PAGE_QUERY: &str = include_str!("../../../../../support/runtime-support/page-query.ts");
 const ALLOCATION_ROUTES: &str = include_str!("../../../../channel-allocations/api/route.ts");
 const ALLOCATIONS: &str = include_str!("../../../../channel-allocations/read-model/queries.ts");
 const LOCATION_ROUTES: &str = include_str!("../../../../storage-locations/api/route.ts");
@@ -92,13 +95,13 @@ fn the_typescript_is_the_one_this_follows() {
             API,
             "  app.use(\"*\", async (c, next) => {",
             "\n  });\n",
-            0x77d0_4069_aad0_36c3,
+            0xa43a_d0c7_a592_9f7d,
         ),
         (
             ROUTES,
             "app.get(\"/\", async (c) => {",
             "\n  });\n",
-            0xacf5_4bbe_d8c1_dc3d,
+            0xd03c_e5b3_d5eb_2f23,
         ),
         (
             ROUTES,
@@ -110,7 +113,7 @@ fn the_typescript_is_the_one_this_follows() {
             QUERIES,
             "async function loadCatalogItemSummaries(",
             "\nexport async function listNativeInventoryExportItems(",
-            0xef85_4abc_6a54_9261,
+            0x5ac4_d9d9_bd3a_703d,
         ),
         (
             QUERIES,
@@ -146,7 +149,7 @@ fn the_typescript_is_the_one_this_follows() {
             INTAKE,
             "    readIntakeCards: async (",
             "\n    },\n",
-            0x2399_9fa6_7e41_03ee,
+            0xe88e_0569_d253_da9d,
         ),
         (
             CARD_ROUTES,
@@ -159,6 +162,18 @@ fn the_typescript_is_the_one_this_follows() {
             "function toInventoryCatalogItemSnapshot(",
             "\nexport async function getInventoryExternalProductReference(",
             0xdac8_c095_7726_1cd5,
+        ),
+        (
+            VERSIONING,
+            "export function parseSelectedOptionsInput(",
+            "\nexport function createInventoryProductDescriptor(",
+            0xbb31_7f5d_0161_89f9,
+        ),
+        (
+            PAGE_QUERY,
+            "export function pageNumber(",
+            "",
+            0x74f1_3b05_c78c_068b,
         ),
         (
             VERSIONING,
@@ -194,7 +209,13 @@ fn the_typescript_is_the_one_this_follows() {
             LOCATION_ROUTES,
             "app.get(\"/\", async (c) => {",
             "\n  });\n",
-            0x2943_0e89_9075_f323,
+            0x80cc_e38f_dcec_b30a,
+        ),
+        (
+            LOCATIONS,
+            "export async function countStorageLocations(",
+            "\n}\n",
+            0xb12f_b143_b666_ee95,
         ),
         (
             LOCATIONS,
@@ -218,13 +239,13 @@ fn the_typescript_is_the_one_this_follows() {
             RECOVERED_ROUTES,
             "app.get(\"/\", async (c) => {",
             "\n  app.post(",
-            0xff75_138f_8190_a990,
+            0x0d7c_4a5c_f063_db4e,
         ),
         (
             RECOVERED,
             "export async function listRecoveredItems(",
             "",
-            0x627f_8caf_af68_37cc,
+            0xbca9_ead9_d354_2344,
         ),
         (
             ATTEMPT_ROUTES,
@@ -254,13 +275,13 @@ fn the_typescript_is_the_one_this_follows() {
             IMPORT_ROUTES,
             "function canReadJob(",
             "\n}\n",
-            0xcdd8_5739_05a8_4e49,
+            0xd787_2e41_ab67_acd4,
         ),
         (
             IMPORT_ROUTES,
             "app.get(\"/\", async (c) => {",
             "\n  });\n",
-            0x487c_9adf_e167_66da,
+            0x3ad4_5a8c_33b5_00dc,
         ),
         (
             IMPORT_ROUTES,
@@ -364,7 +385,7 @@ fn the_typescript_is_the_one_this_follows() {
             SKU_ROUTES,
             "app.get(\"/\", async (c) =>",
             "\n  /** The seller's one answer",
-            0xdecf_8b7e_761e_81c7,
+            0x719b_b2e5_89e4_92ff,
         ),
         (
             SKU_RUNTIME,
@@ -376,7 +397,7 @@ fn the_typescript_is_the_one_this_follows() {
             SKU_RUNTIME,
             "  async function reviewItem(",
             "\n  return {\n",
-            0xf3ec_014e_f2bb_8bc9,
+            0x474c_7943_d0ff_261f,
         ),
         (
             SKU_RUNTIME,
@@ -678,6 +699,8 @@ fn a_caller_reads_the_same_words() {
         let line = format!("\"inventory.features.{key}\": \"{told}\",");
         assert_eq!(words.matches(&line).count(), 1, "{key}");
     }
+    let line = format!("\"inventory.page.invalid\": \"{NOT_WHOLE}\",");
+    assert_eq!(words.matches(&line).count(), 1);
     let mut said = vec![
         (CARD_ROUTES, cards::NOT_FOUND),
         (ATTEMPT_ROUTES, attempts::UNAVAILABLE),

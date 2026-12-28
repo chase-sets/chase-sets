@@ -82,8 +82,8 @@ export async function stock(bench: Bench) {
   for (const [query, right] of [
     ["limit=2", [2, 7, 2]],
     ["limit=2&offset=6", [1, 7, 1]],
-    // Without a row nothing carries the total, unless something was looked for.
-    ["offset=7", [0, 0, 0]],
+    // Past the last item the total is still told.
+    ["offset=7", [0, 7, 0]],
     ["offset=7&search=glurak", [0, 3, 0]],
     ["offset=7&search=nothing", [0, 0, 0]],
     ["limit=0", [1, 7, 1]],
@@ -129,7 +129,10 @@ export async function stock(bench: Bench) {
     ["", [3, 3, 3]],
     ["?includeArchived=true", [4, 4, 4]],
     ["?includeArchived=1", [3, 3, 3]],
-    ["?limit=1", [1, 1, 1]],
+    // A full page tells how many places there are in all.
+    ["?limit=1", [1, 3, 1]],
+    ["?limit=3", [3, 3, 3]],
+    ["?limit=2&includeArchived=true", [2, 4, 2]],
     ["?limit=250&includeArchived=true", [4, 4, 4]],
   ] as const) {
     const { native } = await compare.same(`places${query}`, 200, at(`${places}${query}`, "owner"));
@@ -204,7 +207,9 @@ export async function returnsAndRestock(bench: Bench) {
     ["?status=%20", [4, 4, 4]],
     ["?status=unknown", [0, 0, 0]],
     ["?limit=2&offset=1", [2, 4, 2]],
-    ["?offset=4", [0, 0, 0]],
+    ["?offset=4", [0, 4, 0]],
+    ["?offset=1&status=sellable", [0, 1, 0]],
+    ["?offset=1&status=unknown", [0, 0, 0]],
     ["?limit=0&offset=-1", [1, 4, 1]],
   ] as const) {
     const { native } = await compare.same(`what came back${query}`, 200, at(`${returns}${query}`, operator));
@@ -310,10 +315,9 @@ export async function links(bench: Bench) {
     ["group=needs-you&cursor=9999999999999999", [[], null]],
     ["group=excluded", [["80 ignore", "82 include-again", "83 ignore", "87 ignore"], null]],
     ["group=excluded&limit=0", [["80 ignore"], "80"]],
-    ["group=excluded&limit=1.9", [["80 ignore"], "80"]],
     ["group=excluded&limit=-5", [["80 ignore"], "80"]],
     ["group=excluded&limit=", [["80 ignore", "82 include-again", "83 ignore", "87 ignore"], null]],
-    ["group=excluded&limit=Infinity", [["80 ignore", "82 include-again", "83 ignore", "87 ignore"], null]],
+    ["group=excluded&limit=1000", [["80 ignore", "82 include-again", "83 ignore", "87 ignore"], null]],
     ["group=excluded&group=needs-you&limit=1", [["80 ignore"], "80"]],
   ] as const) {
     const { native } = await compare.same(`links by ${query}`, 200, at(skuItems(query), "owner"));
@@ -379,12 +383,10 @@ export async function callers(bench: Bench) {
     const opens = ["inventory.view", "orders.manage", "guest-checkout.manage"];
     const status = may === null ? 401 : opens.some((one) => may.includes(one)) ? 404 : 403;
     await bench.compare.same(`GET a result by ${name}`, status, bench.at(attempt(999), name));
-    // The TypeScript API lets only a seller's own ask for the head of it.
-    const head = bench.at(attempt(999), name, { method: "HEAD" });
-    const typescript = status === 404 && !may?.includes("inventory.view") ? 403 : status;
-    await bench.compare.alone(`HEAD a result by ${name}`, "typescript", head, "front", typescript);
-    await bench.compare.alone(`HEAD a result by ${name}`, "native", head, "front", status);
+    await bench.compare.same(`HEAD a result by ${name}`, status, bench.at(attempt(999), name, { method: "HEAD" }));
   }
+  const done = bench.at(attempt(attempts.ofGuest), "checkout guest", { method: "HEAD" });
+  await bench.compare.same("HEAD a guest's result", 200, done);
 }
 
 /** What must never be in a log, besides what each caller sent. */
