@@ -15,6 +15,7 @@ import type { CatalogMergeCandidateAttentionRow } from "../../source-observation
 import type { CatalogIntegrationControlPlaneUnitReadiness } from "../../source-observations/api/runtime";
 import type { CatalogIntegrationUnitActivity } from "../../source-observations/api/admin-control-plane-overview";
 import type { CatalogAttentionItem, CatalogAttentionResolution } from "./attention-item";
+import type { CatalogMissingFieldAttentionRow } from "./missing-field-queries";
 
 // A drawer resolution carries the source identity and the entity home. The
 // drawer stays on Catalog home; the link is a forward navigation to the owning
@@ -284,4 +285,43 @@ export function collectStaleScopeSyncItems(
       ),
       secondaryResolutions: [],
     }));
+}
+
+// --- Source 7: drafts that lack a required field ----------------------------
+// One item per set, blueprint and field. Its link opens the drafts of that
+// blueprint that lack a required field, narrowed to the set only when searching
+// for the set's name finds every item counted here.
+export function collectMissingRequiredFieldItems(
+  rows: readonly CatalogMissingFieldAttentionRow[],
+): CatalogAttentionItem[] {
+  return rows.map((row) => {
+    const search = new URLSearchParams({
+      status: "draft",
+      missingRequiredFields: "true",
+      hasSourceReferences: "true",
+      blueprintId: row.blueprint_id,
+      ...(row.set_name && row.set_name_finds_items ? { search: row.set_name } : {}),
+    });
+    return {
+      itemKey: `missing-required-field:${row.blueprint_id}:${row.set_id ?? "no-set"}:${row.field_id}`,
+      kind: "missing-required-field" as const,
+      severity: "warning" as const,
+      titleKey: row.set_name
+        ? "catalog.features.attentionQueue.item.missingRequiredField.title"
+        : "catalog.features.attentionQueue.item.missingRequiredFieldNoSet.title",
+      titleParams: { field: row.field_name, ...(row.set_name ? { set: row.set_name } : {}) },
+      detailKey: "catalog.features.attentionQueue.item.missingRequiredField.detail",
+      detailParams: { blueprint: row.blueprint_name, count: row.item_count },
+      providerKey: null,
+      unitKey: null,
+      observedAt: row.observed_at,
+      resolution: drawerResolution(
+        "review-missing-field",
+        "catalog.features.attentionQueue.action.reviewDrafts",
+        { fieldId: row.field_id, blueprintId: row.blueprint_id, setId: row.set_id ?? "" },
+        `/catalog/catalog-items?${search}`,
+      ),
+      secondaryResolutions: [],
+    } satisfies CatalogAttentionItem;
+  });
 }

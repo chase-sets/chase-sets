@@ -15,6 +15,13 @@ Catalog owns bulk publishing for draft Catalog Items because publishing is the C
 - Confirmation may submit an all-outdated preview even when `ready_count` is zero, because each explicit previewed ID is revalidated at its own publication boundary. Failed and skipped IDs remain available for exact-ID retry, and result counts describe actual appends only.
 - Integration-created draft batches should be targeted with the source provider filter from external product references.
 
+## Drafts that lack a required field
+
+- The Catalog attention queue shows them as `missing-required-field`: one item per blueprint, set and required field, with the number of drafts and a link to the items list.
+- It counts drafts with a provider reference, the same rule as the items list's `hasSourceReferences` filter. The drafts are judged by the precondition that preview and publish use, so an inactive or missing blueprint is not reported here; the preview reports it.
+- A draft leaves the count when it is published, archived, removed or complete. The item disappears with its last draft.
+- Dismissing an item hides that field for that blueprint and set, also for drafts that arrive later. Defer it instead when more drafts are expected.
+
 ## Rationale
 
 Integration imports can create hundreds of draft Catalog Items. Operators need to publish valid records without opening each detail page, but Catalog must avoid sweeping unrelated hand-authored drafts into a batch. Source filtering, previewed ID confirmation, and partial success make the operation efficient while keeping the published facts precise and replay-safe.
