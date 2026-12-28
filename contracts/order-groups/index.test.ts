@@ -382,6 +382,38 @@ describe("direct admission boundary", () => {
     }
   });
 
+  it.each([
+    [
+      "a Shipment id Fulfillment derived from its Order",
+      { [identity.anchorShipmentId]: "shp_8Z5W4T3R2Q1P0N9M8K7J6H5G4F" },
+    ],
+    [
+      "seeded ids",
+      {
+        [identity.anchorShipmentId]: "shp_seed_awaiting_label",
+        [identity.anchorOrderId]: "ord_seed_checkout",
+        [identity.proposedMemberOrderId]: "ord_seed_reference",
+      },
+    ],
+  ])("reads %s in direct input and in every fact", (_name, ids: Readonly<Record<string, string>>) => {
+    const withIds = (value: unknown) =>
+      JSON.parse(JSON.stringify(value), (_key, item) => (typeof item === "string" ? (ids[item] ?? item) : item));
+    expect(parseAdmissionIdentity(withIds(identity))).toEqual(withIds(identity));
+    for (const [type, payload] of Object.entries(payloads)) {
+      const fact = withIds(payload);
+      expect(orderGroupPayloadValidators[type as OrderGroupFactType].parse(fact)).toEqual(fact);
+    }
+  });
+
+  it.each([
+    "shp_bad",
+    "shp_01aryz6s41tsv4rrffq69g5fav",
+    "shp_01ARYZ6S41TSV4RRFFQ69G5FAI",
+    "ord_01ARYZ6S41TSV4RRFFQ69G5FAV",
+  ])("refuses the impossible Shipment id %s", (anchorShipmentId) => {
+    expect(() => parseAdmissionIdentity({ ...identity, anchorShipmentId })).toThrow("Invalid anchorShipmentId");
+  });
+
   it("shares exact input, result and public-payload types across package boundaries", () => {
     expectTypeOf<Parameters<ShipmentGroupAdmissionAuthority["reserve"]>>().toEqualTypeOf<
       [AdmissionIdentity, EventStoreContext]

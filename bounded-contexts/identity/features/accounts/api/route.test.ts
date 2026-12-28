@@ -48,6 +48,8 @@ function buildApp(
   return app;
 }
 
+const emptyWallet = { currencyCode: "usd", available: "0.00", pending: "0.00", prepaid: "0.00", unfinished: false };
+
 function buildServices(overrides: Partial<AccountServices> = {}) {
   return {
     commandHandler: vi.fn(async () => ({
@@ -58,6 +60,7 @@ function buildServices(overrides: Partial<AccountServices> = {}) {
     getAccount: vi.fn(async () => null),
     getAccountForRead: vi.fn(async () => null),
     getAccountState: vi.fn(async () => null),
+    wallet: { read: vi.fn(async () => emptyWallet) },
     projectors: [],
     ...overrides,
   } as AccountServices;
@@ -94,6 +97,20 @@ it.each([
   });
   expect(response.status).toBe(status);
   expect(services.commandHandler).toHaveBeenCalledTimes(status === 201 ? 1 : 0);
+});
+
+it("refuses to create an account whose id other contexts could not read", async () => {
+  const services = buildServices();
+  for (const accountId of ["acc_", "acc_two words", "acc_a:b", `acc_${"a".repeat(129)}`]) {
+    const response = await buildApp(services, platformAdminActor).request("/accounts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ accountId, name: "Synthetic Account", accountType: "personal" }),
+    });
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({ error: { code: "validation_failed" } });
+  }
+  expect(services.commandHandler).not.toHaveBeenCalled();
 });
 
 describe.each([null, undefined])("account API without an actor (%s)", (missingActor) => {
@@ -334,6 +351,112 @@ describe("account API route", () => {
       expect(services.commandHandler).not.toHaveBeenCalled();
     },
   );
+
+  describe("closing an account whose wallet is not empty", () => {
+    const holding = (wallet: Partial<typeof emptyWallet>) => ({
+      read: vi.fn(async () => ({ ...emptyWallet, ...wallet })),
+    });
+    const close = (services: AccountServices, resolvedActor: ResolvedActor, reason?: string) =>
+      buildApp(services, resolvedActor).request("/accounts/acc_1/close", {
+        method: "POST",
+        ...(reason ? { body: JSON.stringify({ reason, reference: null }) } : {}),
+      });
+    const enforcement = ["policy-violation", "fulfillment-failure", "payment-risk", "identity-verification"];
+    const waiting = "This account can't be closed yet.";
+
+    it.each([
+      [
+        { available: "12.50" },
+        "The wallet has $12.50 from sales. Withdraw it from the Money page, or contact support if it is too small to withdraw.",
+      ],
+      [{ pending: "3.00" }, "$3.00 from sales isn't available to withdraw yet."],
+      [{ prepaid: "20.00" }, "$20.00 was added by card. Withdraw it to the card from the Money page, or spend it."],
+      [{ available: "-4.00" }, "The wallet owes $4.00. Contact support to settle it."],
+      [{ unfinished: true }, "A payment, refund or dispute isn't finished yet."],
+      [
+        { available: "-4.00", prepaid: "20.00" },
+        "The wallet owes $4.00. Contact support to settle it. $20.00 was added by card. Withdraw it to the card from the Money page, or spend it.",
+      ],
+    ])("tells its own member what is in the way: %j", async (wallet, message) => {
+      const services = buildServices({ wallet: holding(wallet) });
+      const response = await close(services, actor);
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual({
+        error: { code: "account_close_wallet_not_empty", message: `${waiting} ${message}` },
+      });
+      expect(services.wallet?.read).toHaveBeenCalledExactlyOnceWith("acc_1");
+      expect(services.commandHandler).not.toHaveBeenCalled();
+    });
+
+    it.each([undefined, "seller-requested", "operator-other", ...enforcement])(
+      "refuses its own member whatever the reason: %s",
+      async (reason) => {
+        const services = buildServices({ wallet: holding({ available: "0.01" }) });
+        expect((await close(services, actor, reason)).status).toBe(409);
+        expect(services.commandHandler).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([undefined, "seller-requested", "operator-other"])(
+      "refuses an operator who gives no enforcement reason: %s",
+      async (reason) => {
+        const services = buildServices({ wallet: holding({ pending: "3.00" }) });
+        const response = await close(services, platformAdminActor, reason);
+
+        expect(response.status).toBe(409);
+        await expect(response.json()).resolves.toMatchObject({
+          error: {
+            code: "account_close_wallet_not_empty",
+            message: `${waiting} $3.00 from sales isn't available to withdraw yet. To close it for enforcement, choose the reason that applies. Money left in the wallet then shows in Money Health.`,
+          },
+        });
+        expect(services.commandHandler).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(enforcement)("lets an operator close it for %s, even when the wallet can't be read", async (reason) => {
+      const read = vi.fn(async () => {
+        throw new Error("settlement is down");
+      });
+      for (const wallet of [holding({ available: "12.50" }), { read }, undefined]) {
+        const services = buildServices({ wallet });
+        expect((await close(services, platformAdminActor, reason)).status).toBe(200);
+        expect(services.commandHandler).toHaveBeenCalledOnce();
+      }
+    });
+
+    it("closes nothing when the wallet can't be read", async () => {
+      const read = vi.fn(async () => {
+        throw new Error("settlement is down");
+      });
+      for (const wallet of [{ read }, undefined]) {
+        for (const resolvedActor of [actor, platformAdminActor]) {
+          const services = buildServices({ wallet });
+          const response = await close(services, resolvedActor);
+          expect(response.status).toBe(503);
+          expect(await response.json()).toEqual({
+            error: {
+              code: "account_close_wallet_unavailable",
+              message: "We couldn't check this account's wallet, so the account wasn't closed. Try again.",
+            },
+          });
+          expect(services.commandHandler).not.toHaveBeenCalled();
+        }
+      }
+    });
+
+    it("closes an account whose wallet is empty, and suspends one whose wallet is not", async () => {
+      const empty = buildServices();
+      expect((await close(empty, actor)).status).toBe(200);
+      expect(empty.commandHandler).toHaveBeenCalledOnce();
+
+      const services = buildServices({ wallet: holding({ available: "12.50" }) });
+      const response = await buildApp(services).request("/accounts/acc_1/suspend", { method: "POST" });
+      expect(response.status).toBe(200);
+      expect(services.wallet?.read).not.toHaveBeenCalled();
+    });
+  });
 
   it("returns 400 for malformed nonempty JSON", async () => {
     const services = buildServices();

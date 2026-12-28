@@ -1,12 +1,12 @@
 import { evidenceCoverageCodeLocaleKey, type EvidenceCoverageCode } from "../domain/evidence-coverage";
 import { toPublicListingGallery } from "../domain/evidence-gallery";
-import type { MarketplaceListingPhoto } from "../domain/domain";
+import type { MarketplaceListingPhoto, MarketplaceListingState } from "../domain/domain";
 import type { ListingEvidenceRequirementSnapshot } from "../domain/evidence-requirement-snapshot";
 import type {
   ListingEvidenceReadinessCode,
   ListingEvidenceReadinessResult,
 } from "../domain/listing-evidence-readiness";
-import type { MarketplaceListingEvidenceReadiness } from "../ui/contracts";
+import type { MarketplaceListingEvidenceReadiness, MarketplaceListingReadiness } from "../ui/contracts";
 
 function readinessLocaleKey(code: ListingEvidenceReadinessCode): string {
   switch (code) {
@@ -17,6 +17,17 @@ function readinessLocaleKey(code: ListingEvidenceReadinessCode): string {
     default:
       return evidenceCoverageCodeLocaleKey(code);
   }
+}
+
+export function buildMarketplaceListingReadiness(
+  listing: Pick<MarketplaceListingState, "publicationScope" | "evidence">,
+  snapshot: ListingEvidenceRequirementSnapshot,
+  readiness: ListingEvidenceReadinessResult,
+): MarketplaceListingReadiness {
+  return {
+    publicationScope: listing.publicationScope,
+    evidenceReadiness: buildMarketplaceListingEvidenceReadiness(snapshot, listing.evidence, readiness),
+  };
 }
 
 /**

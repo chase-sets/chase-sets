@@ -606,6 +606,7 @@ describe("platform payout read authority", () => {
       getPlatformBalanceForecast: vi.fn(async () => forecast),
       getProviderHealth: vi.fn(async () => provider),
       listNegativeBalanceAccounts: vi.fn(async () => ({ items: balances, total: 2 })),
+      listClosedAccountBalances: vi.fn(async (): Promise<unknown> => null),
       getPayoutReconciliationJob: vi.fn(async (id: string) => (id === "job_other" ? job() : null)),
       listPayoutReconciliationJobEvents: vi.fn(async (_id: string, after: number) =>
         after < 1 ? [{ sequence: 1, eventName: "status", job: toPayoutReconciliationJobStatus(job()) }] : [],
@@ -634,7 +635,14 @@ describe("platform payout read authority", () => {
         negative_balance_accounts: s.balances,
         negative_balance_total: 2,
         balance_credit_shortfalls: s.shortfalls,
+        // Other accounts' balances are for the platform's own operators.
+        ...(accountId === null && {
+          closed_account_balances_status: "unbound",
+          closed_account_balances: null,
+          closed_account_balances_total: null,
+        }),
       });
+      expect(s.listClosedAccountBalances).toHaveBeenCalledTimes(accountId === null ? 1 : 0);
       expect(s.listPayoutsNeedingReconciliation).toHaveBeenCalledExactlyOnceWith({ accountId, limit: 25 });
       expect(s.listReconciliationRuns).toHaveBeenCalledExactlyOnceWith({ limit: 10 });
       expect(s.getPlatformBalanceForecast).toHaveBeenCalledExactlyOnceWith({ currencyCode: "usd" });
@@ -667,6 +675,37 @@ describe("platform payout read authority", () => {
       expect(s.getProviderHealth).toHaveBeenLastCalledWith();
     },
   );
+
+  it("lists closed accounts whose wallet is not empty, and keeps the rest when they can't be read", async () => {
+    const items = [{ account_id: "acc_closed", available_balance_amount: "12.50" }];
+    const list = vi.fn(async () => ({ items, total: 1 }));
+    const health = async (permission = "payouts.platform.view") => {
+      const app = createAuthenticatedApp({ ...services(), listClosedAccountBalances: list }, [permission]);
+      const response = await app.request("/money-health");
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+
+    await expect(health()).resolves.toMatchObject({
+      closed_account_balances_status: "ok",
+      closed_account_balances: items,
+      closed_account_balances_total: 1,
+    });
+    expect(list).toHaveBeenCalledExactlyOnceWith({ limit: 25 });
+
+    const withoutPlatformView = JSON.stringify(await health("payouts.reconcile"));
+    expect(withoutPlatformView).not.toContain("closed_account");
+    expect(withoutPlatformView).not.toContain("acc_closed");
+    expect(list).toHaveBeenCalledTimes(1);
+
+    list.mockRejectedValue(new Error("identity is down"));
+    await expect(health()).resolves.toMatchObject({
+      negative_balance_total: 2,
+      closed_account_balances_status: "unavailable",
+      closed_account_balances: null,
+      closed_account_balances_total: null,
+    });
+  });
 
   it.each(readPaths)("denies view-only and signed-out callers to %s before any service", async (path) => {
     for (const permissions of [["payouts.view"], null]) {
