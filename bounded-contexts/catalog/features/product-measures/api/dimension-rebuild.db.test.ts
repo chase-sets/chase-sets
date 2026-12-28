@@ -3,6 +3,7 @@ import {
   createProjectionAwarePool,
   rebuildLocalProjectionHandlerSets,
   rebuildProjectionGroup,
+  resetProjectionGroup,
   resolveModuleProjectionGroups,
   resolveModuleSubscriptions,
   syncProjectionGroup,
@@ -249,35 +250,22 @@ describeDb("the measures of items whose Options' rows are rebuilt", () => {
     const before = await savedSweeps();
     expect(await published("slab_1")).toEqual([everyCombination("slab_1")]);
 
-    let duringReplay = async () => {
-      await itemEvent("slab_1", "ctg_new");
-      await expect(sweep(dimensionProjection)).resolves.toMatchObject({
-        checked: 0,
-        held: expect.stringContaining(dimensionProjection),
-      });
-    };
-    const revised = "catalog.dimension.option-revised";
-    const paused = services.projectors.map((set) =>
-      set.projectionName === dimensionProjection
-        ? {
-            ...set,
-            // Each event commits on its own, as pages do in a longer history.
-            batchSize: 1,
-            handlers: {
-              ...set.handlers,
-              [revised]: async (...args: Parameters<(typeof set.handlers)[string]>) => {
-                await duringReplay();
-                duringReplay = async () => undefined;
-                await set.handlers[revised]!(...args);
-              },
-            },
-          }
-        : set,
-    );
-    await rebuildProjectionGroup(group(dimensionProjection, groups(paused)));
-
+    // Each event commits on its own, as pages do in a longer history.
+    const onePerPage = services.projectors.map((set) => ({ ...set, batchSize: 1 }));
+    const rebuilding = group(dimensionProjection, groups(onePerPage));
+    await resetProjectionGroup(rebuilding);
+    const clausesAreBack = async () =>
+      (await pool.query("SELECT 1 FROM catalog_dimension_options WHERE applies_when <> '[]'::jsonb")).rowCount === 1;
+    while (!(await clausesAreBack())) await rebuilding.subscriptionRunners[0]!.runOnce();
+    await itemEvent("slab_1", "ctg_new");
     expect((await published("slab_1")).at(-1)).toEqual(right("slab_1"));
+    await expect(sweep(dimensionProjection)).resolves.toMatchObject({
+      checked: 0,
+      held: expect.stringContaining(dimensionProjection),
+    });
     expect(await savedSweeps()).toEqual(before);
+
+    await syncProjectionGroup(rebuilding);
     await expect(sweep()).resolves.toEqual({ checked: 2, resolved: 1, held: null });
     expect((await published("slab_1")).at(-1)).toEqual(everyCombination("slab_1"));
     expect(await published("slab_2")).toHaveLength(1);
