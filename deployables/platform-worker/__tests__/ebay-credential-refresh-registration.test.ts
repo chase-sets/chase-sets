@@ -42,4 +42,38 @@ describe("eBay credential refresh registered worker", () => {
     await runners[0].runOnce();
     expect(sweep).toHaveBeenCalledTimes(1);
   });
+  it("compares managed listings with eBay every minute, only where eBay is configured and the setting is on", async () => {
+    const unavailable = async (): Promise<never> => {
+      throw new Error("unexpected-db");
+    };
+    const db = { query: unavailable, connect: unavailable };
+    const application = parseEbayOAuthConfiguration("sandbox", "synthetic-app", "synthetic-secret", "synthetic-runame");
+    const controlPlane = createPostgresPlatformControlPlane(db);
+    const claim = vi.spyOn(controlPlane, "claimScheduledRunner").mockResolvedValue(true);
+    vi.spyOn(controlPlane, "recordScheduledRunnerCompleted").mockResolvedValue(undefined);
+    const registered = (ports: {
+      ebayOAuthConfiguration: typeof application;
+      ebayListingComparisonEnabled?: boolean;
+    }) => {
+      const channels = channelsModule.createServices(db, { channelSaleRecorder: unavailable, ...ports });
+      const compare = vi.spyOn(channels.ebayOutsideChanges, "compareListings").mockResolvedValue(3);
+      return {
+        compare,
+        runners: channelsModule.workerJobFactories.createChannelsEbayListingComparisonRunners({
+          services: { channels },
+          controlPlane,
+        }),
+      };
+    };
+    expect(registered({ ebayOAuthConfiguration: application }).runners).toEqual([]);
+    expect(registered({ ebayOAuthConfiguration: null, ebayListingComparisonEnabled: true }).runners).toEqual([]);
+    const { compare, runners } = registered({
+      ebayOAuthConfiguration: application,
+      ebayListingComparisonEnabled: true,
+    });
+    expect(runners.map(({ name }) => name)).toEqual(["channels.ebay-listing-comparison"]);
+    await expect(runners[0]!.runOnce()).resolves.toMatchObject({ processed: 3 });
+    expect(compare).toHaveBeenCalledOnce();
+    expect(claim).toHaveBeenCalledWith(expect.objectContaining({ intervalMs: 60_000 }));
+  });
 });

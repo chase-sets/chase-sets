@@ -3,6 +3,7 @@ import type { EbayConnectionServices } from "../../features/ebay-connection/api/
 import type { EbaySellerSetupServices } from "../../features/ebay-connection/api/setup-runtime";
 import type { EbayOrderServices } from "../../features/ebay-orders/api/runtime";
 import type { EbayNewListingServices } from "../../features/ebay-publication/api/new-listings";
+import type { EbayOutsideChangeServices } from "../../features/ebay-publication/api/outside-changes";
 import type { EbayPublicationServices } from "../../features/ebay-publication/api/runtime";
 import type { ChannelProviderRegistry } from "../../features/publication-port/domain/contracts";
 import type { createEbaySellerSetupReconciliation } from "../../features/ebay-connection/api/setup-reconciliation";
@@ -40,6 +41,7 @@ export type ChannelsServices = Readonly<{
   ebayOrders: EbayOrderServices;
   ebayPublication: EbayPublicationServices;
   ebayNewListings: EbayNewListingServices;
+  ebayOutsideChanges: EbayOutsideChangeServices;
   /** The channels this deployment can publish to. */
   providerRegistry: ChannelProviderRegistry;
   ebaySellerSetupReconciliation: Pick<
@@ -94,6 +96,7 @@ export const channelsServicesMembers = defineChannelsServicesMembers([
   "ebayOrders",
   "ebayPublication",
   "ebayNewListings",
+  "ebayOutsideChanges",
   "providerRegistry",
   "ebaySellerSetupReconciliation",
   "ebayAccountDeletion",
@@ -160,6 +163,8 @@ export function isChannelsServices(value: unknown): value is ChannelsServices {
     isObject(Reflect.get(value, "ebayNewListings")) &&
     typeof Reflect.get(Reflect.get(value, "ebayNewListings"), "newListings") === "function" &&
     typeof Reflect.get(Reflect.get(value, "ebayNewListings"), "processNewListings") === "function" &&
+    isObject(Reflect.get(value, "ebayOutsideChanges")) &&
+    typeof Reflect.get(Reflect.get(value, "ebayOutsideChanges"), "compareListings") === "function" &&
     isObject(Reflect.get(value, "providerRegistry")) &&
     typeof Reflect.get(Reflect.get(value, "providerRegistry"), "get") === "function" &&
     isObject(ebaySellerSetupReconciliation) &&
