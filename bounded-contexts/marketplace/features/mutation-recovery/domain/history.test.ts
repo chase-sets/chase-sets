@@ -54,4 +54,13 @@ describe("Marketplace recovery history", () => {
       reason: "history-incomplete",
     });
   });
+  it("says when the store did not answer, so that is not taken for a damaged history", async () => {
+    const readFailure = new Error("connection lost");
+    const store = { readStream: vi.fn().mockRejectedValue(readFailure) };
+    expect(await readMarketplaceRecoveryHistory(store, "history", 0, fold)).toEqual({
+      complete: false,
+      reason: "history-incomplete",
+      readFailure,
+    });
+  });
 });

@@ -39,7 +39,7 @@ SELECT
   (matched_listing.listing_price_amount - offer.price_amount)::numeric(12,2)::text AS offer_price_gap_amount,
   CASE
     WHEN matched_listing.listing_price_amount > 0
-      THEN ROUND((offer.price_amount / matched_listing.listing_price_amount) * 10000)::integer
+      THEN LEAST(ROUND((offer.price_amount / matched_listing.listing_price_amount) * 10000), 2147483647)::integer
     ELSE 0
   END AS offer_to_listing_price_bps,
   'available' AS seller_listing_availability_status
