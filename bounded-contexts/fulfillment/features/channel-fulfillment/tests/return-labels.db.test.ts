@@ -350,8 +350,19 @@ describe("return labels for sales-channel orders", () => {
   });
 
   it("buys one of several confirmations made at once, and none from an old review", async () => {
-    const { carrier, wallet, confirmation, buy, post, read } = await setup();
+    const { carrier, wallet, confirmation, buy, post, read, resolvers } = await setup();
     const inputs = [await confirmation(), await confirmation(), await confirmation()];
+    // Each request reads the order's return labels, then where they go. None goes on until all three
+    // have read that there is none.
+    const location = await resolvers.storageLocationShipFromResolver("loc_1", accepted.accountId);
+    let arrived = 0;
+    let open = () => {};
+    const all = new Promise<void>((resolve) => (open = resolve));
+    resolvers.storageLocationShipFromResolver.mockImplementation(async () => {
+      if (++arrived === inputs.length) open();
+      await all;
+      return location;
+    });
     await Promise.all(inputs.map(buy));
     expect(carrier.sold()).toBe(2);
     expect(wallet.charged.size).toBe(2);
