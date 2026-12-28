@@ -34,6 +34,7 @@ export const checkedServerExports = new Map([
     ]),
   ],
   ["bounded-contexts/collections", new Set(["createSavedListAdditionTokens", "createSavedListRuntime"])],
+  ["bounded-contexts/customer-feedback", new Set()],
   ["bounded-contexts/fulfillment", new Set()],
   [
     "bounded-contexts/identity",
