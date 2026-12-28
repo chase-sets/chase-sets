@@ -12,7 +12,8 @@ export type LiveEbayOffer = Readonly<{
   onHold: boolean;
   /** A fixed-price listing on eBay's US site, the only kind Chase Sets manages. */
   managedKind: boolean;
-  available: number;
+  /** Null when eBay's answer has no readable quantity. That says nothing, least of all that none is left. */
+  available: number | null;
   sold: number | null;
   price: ChannelPublicationPrice | null;
 }>;
@@ -125,7 +126,7 @@ export async function readEbayOffer(
       offer.status === "PUBLISHED" && (listing.listingStatus === "ACTIVE" || listing.listingStatus === "OUT_OF_STOCK"),
     onHold: listing.listingOnHold === true,
     managedKind: offer.marketplaceId === "EBAY_US" && offer.format === "FIXED_PRICE",
-    available: count(offer.availableQuantity) ?? 0,
+    available: count(offer.availableQuantity),
     sold: count(listing.soldQuantity),
     price: usdCents(record(offer.pricingSummary).price),
   };

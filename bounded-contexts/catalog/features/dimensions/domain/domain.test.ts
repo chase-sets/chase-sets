@@ -1,5 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { decideDimension, evolveDimension, initialDimensionState, type DimensionEvent } from "./domain";
+import {
+  decideDimension,
+  evolveDimension,
+  initialDimensionState,
+  type DimensionEvent,
+  type ExpectedOption,
+} from "./domain";
 import type { OptionId, DimensionId } from "../../../ids";
 import { givenEvents, decide, expectDomainError } from "../../../support/authoring-support/test-helpers";
 import { localizedTextMapFromEnglish } from "../../../support/runtime-support/common";
@@ -392,6 +398,88 @@ describe("Dimension aggregate", () => {
         () => revise([{ dimensionId: dimId, optionIds: [optionB] }]),
         "Option applicability cannot depend on the option's own dimension.",
       );
+    });
+
+    describe("a revision that says what it expects", () => {
+      const asStored: ExpectedOption = {
+        code: "black-label-10",
+        label: l10n("Black Label 10"),
+        numericValue: null,
+        appliesWhen: [{ dimensionId: otherDimId, optionIds: [optionB] }],
+      };
+      const revise = (expected: ExpectedOption, state = scopedOptionState()) =>
+        decide(decideDimension, state, {
+          type: "ReviseOption" as const,
+          optionId: optionA,
+          code: "black-label-10",
+          label: l10n("Black Label"),
+          appliesWhen: [],
+          expected,
+        });
+
+      it("is written when the option says that", () => {
+        expect(revise(asStored)[0].data).toMatchObject({ label: l10n("Black Label"), appliesWhen: [] });
+      });
+
+      it("does not mind the order of clauses, options and languages", () => {
+        const label = (values: Readonly<Record<string, string>>) => ({ defaultLocale: "en" as const, values });
+        const state = givenEvents(scopedOptionState(), evolveDimension, [
+          {
+            type: "catalog.dimension.option-revised",
+            data: {
+              ...asStored,
+              optionId: optionA,
+              label: label({ en: "Ten", ja: "J" }),
+              displayOrder: 0,
+              status: "active",
+              appliesWhen: [
+                { dimensionId: firstDimId, optionIds: [optionB] },
+                { dimensionId: otherDimId, optionIds: [optionB, optionC] },
+              ],
+            },
+          },
+        ] as DimensionEvent[]);
+
+        expect(
+          revise(
+            {
+              ...asStored,
+              label: label({ ja: "J", en: "Ten" }),
+              appliesWhen: [
+                { dimensionId: otherDimId, optionIds: [optionC, optionB, optionC] },
+                { dimensionId: firstDimId, optionIds: [optionB] },
+              ],
+            },
+            state,
+          ),
+        ).toHaveLength(1);
+      });
+
+      it("takes an option that never said its number as one without", () => {
+        const state = givenEvents(createdState(), evolveDimension, [
+          {
+            type: "catalog.dimension.option-added",
+            data: { optionId: optionA, code: "black-label-10", displayOrder: 0, status: "active" },
+          },
+        ] as unknown as DimensionEvent[]);
+
+        expect(revise({ ...asStored, appliesWhen: [] }, state)).toHaveLength(1);
+      });
+
+      it.each<[string, Partial<ExpectedOption>]>([
+        ["code", { code: "10" }],
+        ["label", { label: l10n("Black Label") }],
+        ["number", { numericValue: 10 }],
+        ["applicability", { appliesWhen: [] }],
+        ["options", { appliesWhen: [{ dimensionId: otherDimId, optionIds: [optionB, optionC] }] }],
+      ])("is a conflict when the option has another %s", (_name, other) => {
+        expect(() => revise({ ...asStored, ...other })).toThrow(
+          expect.objectContaining({
+            code: "concurrency_conflict",
+            message: "This option changed since it was read.",
+          }),
+        );
+      });
     });
 
     it("rejects duplicate option IDs", () => {

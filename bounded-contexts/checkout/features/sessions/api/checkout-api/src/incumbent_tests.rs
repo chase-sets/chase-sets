@@ -186,7 +186,7 @@ fn the_typescript_is_the_one_this_follows() {
             LIST_QUERIES,
             "const offerMatchSelectSql",
             "\nexport async function listCheckoutSellOfferMatches(",
-            0x2913_ae75_5bed_0dcf,
+            0x5dc4_b16f_c8cb_78a5,
         ),
         (
             OWNER_READS,

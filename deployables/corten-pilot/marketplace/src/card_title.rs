@@ -287,6 +287,8 @@ mod tests {
             title: "Card".into(),
             subtitle: None,
             status: "active".into(),
+            blueprint_id: None,
+            card_variant: None,
             product_schema: Some(Schema {
                 dimensions: vec![
                     dimension("condition", vec![option("nm", "Near Mint")], Some("raw")),

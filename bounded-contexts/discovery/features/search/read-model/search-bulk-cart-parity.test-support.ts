@@ -9,6 +9,7 @@ const item = (id: string, blueprint: string | null = null) => ({
   slug: id,
   title: "Item " + id,
   subtitle: null,
+  card_variant: null as string | null,
   blueprint_id: blueprint,
   image_urls: [null, "/" + id + ".png"],
   product_asset_sets: [] as unknown[],
@@ -18,6 +19,7 @@ const item = (id: string, blueprint: string | null = null) => ({
 
 const standard = {
   ...item("standard", "blueprint_card"),
+  card_variant: "Parallel Set - Reverse Foil",
   product_asset_sets: [
     { variants: [{ role: "search-card", publicUrl: "/card.png", width: 350, density: 1 }] },
     {

@@ -62,7 +62,7 @@ pub async fn update(
         let sku = same(listing, &offer)?;
         let quantity = shop.quantity(&offer, wanted).await?;
         let same_price = offer.price.as_ref() == Some(price);
-        let same_quantity = quantity == offer.available;
+        let same_quantity = offer.available == Some(quantity);
         if same_price && same_quantity {
             return Ok(());
         }
@@ -93,7 +93,7 @@ pub async fn delist(shop: &impl Shop, listing: &Managed) -> Result<(), Stop> {
         return Ok(());
     }
     let sku = same(listing, &offer)?;
-    if offer.available == 0 {
+    if offer.available == Some(0) {
         return Ok(());
     }
     // At zero the listing keeps its number, watchers and reviews until stock returns.
