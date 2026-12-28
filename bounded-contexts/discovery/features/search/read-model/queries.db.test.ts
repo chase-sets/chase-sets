@@ -20,6 +20,7 @@ import {
 import { discoveryItemSearchRoutes } from "../api/route";
 import { buildSimpleSearchQuery, foldSearchDiacritics } from "../domain/normalization";
 import { decodeQueryVocabulary, queryVocabularyPolicy } from "../domain/query-vocabulary-policy";
+import { listCardVariants } from "./card-variant";
 import { refreshAllSearchIndexMarketSignals } from "./market-signals";
 import { proveNativeSuggestions, type SuggestionViewPublication } from "./native-suggestion-parity.test-support";
 import { rebuildDiscoverySearchIndex } from "./projection";
@@ -1924,6 +1925,30 @@ describe("the printing of items that share a title and a subtitle", () => {
         `SELECT catalog_item_id, card_variant FROM public.${view}`,
       );
       expect(printings(rows), view).toEqual(expected);
+    }
+  });
+
+  it("is told for the items a page names, where there is one and the item is public", async () => {
+    const reader = await printedPool.connect();
+    try {
+      await reader.query("BEGIN");
+      await reader.query(
+        `INSERT INTO discovery_search_items (catalog_item_id, slug, title, status, blueprint_id, field_filter_values)
+         VALUES ('printed_draft', 'printed_draft', 'Not public', 'draft', $1, $2::jsonb)`,
+        [blueprints.magicCardPrint, JSON.stringify([cardVariant("Foil")])],
+      );
+      const asked = [...PRINTED.map(([id]) => id), "printed_draft", "unindexed", "origin"].reverse();
+      expect(await listCardVariants(reader, asked)).toEqual(
+        expected
+          .filter(([, printing]) => printing !== null)
+          .map(([catalog_item_id, card_variant]) => ({ catalog_item_id, card_variant })),
+      );
+      expect(await listCardVariants(reader, ["printed_b"])).toEqual([
+        { catalog_item_id: "printed_b", card_variant: LONG_PRINTING },
+      ]);
+    } finally {
+      await reader.query("ROLLBACK");
+      reader.release();
     }
   });
 
