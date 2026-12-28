@@ -109,6 +109,12 @@
   font-size: 0.875rem;
   font-weight: 600;
 }
+/* Choosing an account does this with a script; the script still submits it. */
+@media (scripting: enabled) {
+  .unscripted {
+    display: none;
+  }
+}
 .drawer {
   position: fixed;
   inset: 0 0 0 auto;

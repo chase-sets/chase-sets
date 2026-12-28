@@ -426,8 +426,8 @@ describe("Discovery category host configuration", () => {
       "pricing",
       "fulfillment",
       "settlement",
-      "public-presence",
       "auth",
+      "public-presence",
     ]);
     expect(loadDiscoveryCategoryHostUrls({ BOOTSTRAP_DATABASE_URL_INVENTORY: ` ${inventory} ` }).inventory).toBe(
       inventory,
@@ -1372,6 +1372,7 @@ describe("Discovery category host configuration", () => {
       "payment-source",
       "buyer-instrument",
       "instrument-check",
+      "account-closure",
       "listing-supply",
       "repricing-signal",
       "observe-retry",

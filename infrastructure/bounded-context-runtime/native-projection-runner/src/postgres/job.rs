@@ -10,6 +10,7 @@ use super::{
     append::{Append, Context, Decided},
     lease::held,
 };
+use crate::Replay;
 use chase_sets_platform_runtime::WorkerLeaseWork;
 use serde_json::Value;
 use std::future::Future;
@@ -47,6 +48,18 @@ impl Schedule {
         name(self.name.strip_prefix("job:").unwrap_or(self.name))
             && name(self.target)
             && !self.pass_timeout.is_zero()
+    }
+
+    /// The limits a group's own transactions have, for the work it runs between
+    /// them (`Projection::after_rollback`). It is never claimed as a job.
+    pub(super) fn of_group(replay: &Replay) -> Self {
+        Self {
+            name: replay.projection,
+            target: replay.target,
+            statement_seconds: replay.statement_seconds,
+            idle_transaction_seconds: replay.idle_transaction_seconds,
+            pass_timeout: replay.pass_timeout,
+        }
     }
 
     pub fn lease(&self) -> String {
