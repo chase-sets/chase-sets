@@ -36,7 +36,7 @@ Reach for this flow only when the order genuinely cannot be shipped. If you can 
 
 ## What it costs you
 
-A full refund reverses your share of the order proportionally, and the order's Order Protection contribution is reversed with it. If the proceeds had not yet cleared, the pending entry simply does not release. If they had already been paid out, the reversal draws against your wallet and can push the balance negative.
+A full refund reverses your share of the order proportionally, and the order's Order Protection contribution is reversed with it. If the proceeds were still pending, the refund comes out of your wallet and that order's pending proceeds are released to cover it, so the two cancel out. Your balance can show the refund for a short time before the proceeds are released. If they had already been paid out, the reversal draws against your wallet and can push the balance negative.
 
 A negative balance is not a penalty on its own: your next sale proceeds offset it first, before anything enters the normal clearance pipeline, and payout requests pause until the wallet recovers. See [Getting paid](/help/selling/getting-paid) for how holds and negative balances interact with payouts.
 

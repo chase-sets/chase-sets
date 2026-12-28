@@ -94,11 +94,16 @@ const PAUSE: &str = concat!(
     " FROM settlement_payout_pages WHERE account_id = $1 AND status = 'failed' AND updated_at > NOW() - INTERVAL '7 days'"
 );
 
-/// What the wallet holds for open support requests, and what it holds for payments not yet taken.
+/// What the wallet holds for open support requests, each order's credits less its refund debits, and
+/// what it holds for payments not yet taken.
 const HELD: &str = "SELECT \
-    (SELECT COALESCE(SUM(entry.amount), 0)::text FROM settlement_ledger_entry_pages AS entry \
-        WHERE entry.account_id = $1 AND entry.direction = 'credit' AND entry.funds_status = 'available' AND entry.kind IN ('sale', 'rebate') \
-        AND EXISTS (SELECT 1 FROM settlement_support_holds AS hold WHERE hold.order_id = entry.order_id AND hold.seller_account_id = entry.account_id AND hold.active)), \
+    (SELECT COALESCE(SUM(held.amount), 0)::text FROM ( \
+        SELECT GREATEST(SUM(CASE entry.direction WHEN 'credit' THEN entry.amount ELSE -entry.amount END), 0) AS amount FROM settlement_ledger_entry_pages AS entry \
+        WHERE entry.account_id = $1 AND entry.funds_status = 'available' \
+        AND (entry.direction = 'credit' AND entry.kind IN ('sale', 'rebate') OR entry.direction = 'debit' AND entry.kind = 'refund') \
+        AND EXISTS (SELECT 1 FROM settlement_support_holds AS hold WHERE hold.order_id = entry.order_id AND hold.seller_account_id = entry.account_id AND hold.active \
+            AND NOT EXISTS (SELECT 1 FROM settlement_support_hold_releases AS release WHERE release.support_request_id = hold.support_request_id)) \
+        GROUP BY entry.order_id, entry.payment_id, entry.currency_code) AS held), \
     (SELECT COALESCE(SUM(amount - prepaid_amount), 0)::text FROM settlement_wallet_spend_holds WHERE account_id = $1 AND status = 'active')";
 
 const POLICY: &str = "SELECT value FROM platform_policy_documents \

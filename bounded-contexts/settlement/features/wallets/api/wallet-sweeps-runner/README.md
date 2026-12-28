@@ -7,7 +7,8 @@ Settlement's scheduled jobs, on the shared runner's `postgres::job`:
   reserved, once the hold's expiry has passed. A hold whose payment still waits
   for confirmation is kept 14 days longer.
 - `settlement.seller-funds-release` makes a seller's pending sale proceeds and
-  shipping allowances available, once their clearance window has passed.
+  shipping allowances available, once their clearance window has passed or
+  their order has been refunded in full at the seller's cost.
 - `settlement.account-linkage-closer` publishes which accounts share a payment
   instrument or an address, and clears a cluster that too few still share.
 
@@ -119,7 +120,8 @@ Before cutover:
   `TimeZone`. A window of days is subtracted in it, so a daylight saving change
   inside the window would move the release by an hour.
 - Time the matured entries statement on the target. No index covers pending
-  entries, so it reads the whole ledger, and a statement may take 15 seconds.
+  entries or refunds, so it reads the whole ledger a few times, whatever the
+  number of pending entries, and a statement may take 15 seconds.
 - Confirm that the native roles of Payments and Platform Operations may read
   `event_store_events` there. A role that may not holds every release.
 - Time the linkage closer's statement on the target too. It groups every active
@@ -130,7 +132,8 @@ The target role needs SELECT on `settlement_ledger_entry_pages`,
 `settlement_wallet_spend_holds`, `settlement_payment_sources`,
 `settlement_order_fulfillment_sources`,
 `settlement_account_risk_sources`, `settlement_order_trust_signal_sources`,
-`settlement_support_holds`, `settlement_account_instrument_risk_sources`,
+`settlement_support_holds`, `settlement_support_hold_releases`,
+`settlement_account_instrument_risk_sources`,
 `settlement_account_address_risk_sources` and `platform_policy_documents`,
 SELECT and INSERT on `event_store_events`, SELECT, INSERT and UPDATE on
 `event_store_streams` and `settlement_account_linkage_clusters`, SELECT,

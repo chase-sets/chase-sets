@@ -235,6 +235,37 @@ export async function quickAmounts(bench: Bench) {
   await balance("900.10", "eur");
   await unread("a wallet in euros");
   await balance("900.10");
+
+  // The refunds of the held sale take from what is held for it, and never from what others hold.
+  const refund = (n: number, amount: string) =>
+    written(bench, "settlement_ledger_entry_pages", {
+      ledger_entry_id: id("led", n),
+      account_id: accounts.owner,
+      kind: "refund",
+      direction: "debit",
+      amount,
+      currency_code: "usd",
+      funds_status: "available",
+      order_id: id("ord", 7),
+      posted_at: ago(hour),
+      available_at: ago(hour),
+      updated_at: ago(hour),
+    });
+  await refund(9_001, "4.00");
+  await asked("a held sale refunded in part", "873.85");
+  await refund(9_002, "7.00");
+  await asked("a held sale refunded for more than it brought", "879.85");
+  await everywhere(bench, "DELETE FROM settlement_ledger_entry_pages WHERE ledger_entry_id = ANY($1)", [
+    [id("led", 9_001), id("led", 9_002)],
+  ]);
+  // A hold that was released withholds nothing, though its own row still says it is active.
+  await written(bench, "settlement_support_hold_releases", {
+    support_request_id: id("sup", 3),
+    release_reason: "stripe-dispute-won",
+    released_at: ago(hour),
+  });
+  await asked("a held sale whose hold was released", "879.85");
+  await everywhere(bench, "DELETE FROM settlement_support_hold_releases WHERE support_request_id = $1", [id("sup", 3)]);
 }
 
 /** What a wallet with money added by card can spend, which its own stream says. */
@@ -381,6 +412,7 @@ const ofPayouts: Subscribed = ["settlement-payout-projection", 1];
 const ofSetup: Subscribed = ["settlement-payout-readiness-projection", 1];
 const ofEither: readonly Subscribed[] = [
   ["settlement-support-hold-projection", 1],
+  ["settlement-support-hold-release-projection", 1],
   ["settlement-account-risk-source-projection", 1],
 ];
 /** What follows Settlement's own events besides the two above, and what follows those of Payments. */

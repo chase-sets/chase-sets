@@ -68,7 +68,7 @@ const migrationIds = [
 // liability sum.
 // Full source pins include imports, exports, every executable member and opaque expressions.
 const composedSources = {
-  "bounded-contexts/settlement/index.ts": "1fc4bb2c0e4dc96e4e30f5e2d676d4ee5dfdc6241f0fc09e2f800e428e19d9ba",
+  "bounded-contexts/settlement/index.ts": "8bb77a2235fc1ac2db70a29ef85279305e3061f085974751230986c5f3ba7894",
   "bounded-contexts/settlement/support/runtime-support/schema.ts":
     "2274e4327827a68c647aa383821fe93b6157dadfceba961918ebbe3fe88ca7be",
   "bounded-contexts/settlement/support/runtime-support/unlogged-projection-migrations.ts":
@@ -82,7 +82,7 @@ const composedSources = {
   "bounded-contexts/settlement/features/wallets/integrations/payment-source/payment-source-schema.ts":
     "98c6672ec7b1a1449b4941a65a8005e3af207b265049d8b79f74ae763a4bd9ad",
   "bounded-contexts/settlement/features/wallets/integrations/support-source/support-source-schema.ts":
-    "c7f5fcccfc261efb1d802cd3a9921e3810e89c00d1d86b828b6bc813e96b62a3",
+    "595e6528f2b602d4ab0954df67e4f776363963cef59f9683b8512f94410fd88d",
   "bounded-contexts/settlement/features/wallets/integrations/fulfillment-source/fulfillment-source-schema.ts":
     "15f6b3b7c3aff46a42bb4459d1d2ae73f9d5a36152ba525d529253f260542c16",
   "bounded-contexts/settlement/features/payouts/read-model/schema.ts":

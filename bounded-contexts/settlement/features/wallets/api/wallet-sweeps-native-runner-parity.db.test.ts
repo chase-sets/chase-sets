@@ -162,7 +162,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   // Neither writes a projected row, and neither reads or writes a work claim. The
   // funds release asks where the support hold projection stands. The linkage
   // closer keeps its clusters and its cursor besides.
-  await native.query(`GRANT SELECT ON settlement_ledger_entry_pages,settlement_wallet_spend_holds,settlement_payment_sources,settlement_order_fulfillment_sources,settlement_account_risk_sources,settlement_order_trust_signal_sources,settlement_support_holds,platform_policy_documents,settlement_account_instrument_risk_sources,settlement_account_address_risk_sources TO wallet_sweeps_target_writer;
+  await native.query(`GRANT SELECT ON settlement_ledger_entry_pages,settlement_wallet_spend_holds,settlement_payment_sources,settlement_order_fulfillment_sources,settlement_account_risk_sources,settlement_order_trust_signal_sources,settlement_support_holds,settlement_support_hold_releases,platform_policy_documents,settlement_account_instrument_risk_sources,settlement_account_address_risk_sources TO wallet_sweeps_target_writer;
         GRANT SELECT ON event_projection_group_revisions,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_blocked_streams TO wallet_sweeps_target_writer;
         GRANT SELECT,INSERT,UPDATE ON settlement_account_linkage_clusters TO wallet_sweeps_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON settlement_account_linkage_closer_cursors TO wallet_sweeps_target_writer;
@@ -555,6 +555,8 @@ it.skipIf(!config)(
         deliveredBy?: string;
         /** Whether its order counts towards trust, or null when nothing says. */
         signal?: boolean | null;
+        /** The entry whose order and payment it shares, when they are not its own. */
+        of?: string;
         /** A row alone, whose wallet's stream has no such entry. */
         rowOnly?: true;
       };
@@ -563,6 +565,7 @@ it.skipIf(!config)(
       const entry = async (account: string, id: string, given: Entry = {}) => {
         const { amount = "40.00", kind = "sale", direction = "credit", funds = "pending" } = given;
         const { posted = 3, delivered = 3, status = "delivered", deliveredBy = account, signal = true } = given;
+        const { of = id } = given;
         if (!given.rowOnly)
           await stored(stream(account), "settlement.wallet.ledger-entry-posted", {
             accountId: account,
@@ -572,8 +575,8 @@ it.skipIf(!config)(
             amount,
             currencyCode: "usd",
             fundsStatus: funds,
-            orderId: "ord_" + id,
-            paymentId: "pay_" + id,
+            orderId: "ord_" + of,
+            paymentId: "pay_" + of,
             payoutId: null,
             description: null,
             postedAt: ago(posted),
@@ -586,14 +589,14 @@ it.skipIf(!config)(
           amount,
           currency_code: "usd",
           funds_status: funds,
-          order_id: "ord_" + id,
-          payment_id: "pay_" + id,
+          order_id: "ord_" + of,
+          payment_id: "pay_" + of,
           posted_at: ago(posted),
           updated_at: ago(posted),
         });
         await insert("settlement_order_fulfillment_sources", {
           shipment_id: "shp_" + id,
-          order_id: "ord_" + id,
+          order_id: "ord_" + of,
           buyer_account_id: "acc_buyer",
           seller_account_id: deliveredBy,
           status,
@@ -603,7 +606,7 @@ it.skipIf(!config)(
         });
         if (signal !== null)
           await insert("settlement_order_trust_signal_sources", {
-            order_id: "ord_" + id,
+            order_id: "ord_" + of,
             seller_account_id: account,
             trust_signal_eligible: signal,
             updated_at: at(0),
@@ -653,7 +656,7 @@ it.skipIf(!config)(
       });
       const gone = () =>
         onBoth(
-          "TRUNCATE settlement_wallet_pages,settlement_ledger_entry_pages,settlement_wallet_spend_holds,settlement_payment_sources,settlement_order_fulfillment_sources,settlement_order_trust_signal_sources,settlement_account_risk_sources,settlement_support_holds,platform_policy_documents",
+          "TRUNCATE settlement_wallet_pages,settlement_ledger_entry_pages,settlement_wallet_spend_holds,settlement_payment_sources,settlement_order_fulfillment_sources,settlement_order_trust_signal_sources,settlement_account_risk_sources,settlement_support_holds,settlement_support_hold_releases,platform_policy_documents",
         );
 
       const ts = async (job: Job, db = inc, c = otherControl) => {
@@ -854,6 +857,14 @@ it.skipIf(!config)(
         await entry("acc_t", "e_untrusted_order", { signal: false });
         await entry("acc_t", "e_case_closed", { posted: 3.2 });
         await supportHold("e_case_closed", "acc_t", false);
+        // A hold whose release is recorded beside it no longer holds the sale.
+        await entry("acc_t", "e_case_released", { posted: 3.15 });
+        await supportHold("e_case_released", "acc_t", true);
+        await insert("settlement_support_hold_releases", {
+          support_request_id: "sup_e_case_released",
+          release_reason: "support-refund-posted",
+          released_at: at(0),
+        });
         await wallet("acc_unknown");
         await entry("acc_unknown", "e_no_risk_row");
         for (const [account, risk] of [
@@ -911,6 +922,55 @@ it.skipIf(!config)(
         await both("f-overdrawn", "funds");
         await gone();
         console.info("f: an overdrawn wallet");
+
+        // Proceeds of an order refunded in full at the seller's cost are due at
+        // once, undelivered, new or held as it may be. One refunded in part, or
+        // by the platform, waits as any other does.
+        await seller("acc_t1");
+        await seller("acc_t2");
+        const unsent = { status: "dispatched", delivered: null, signal: null } as const;
+        const refund = (account: string, id: string, of: string, amount: string) =>
+          entry(account, id, {
+            ...unsent,
+            of,
+            amount,
+            kind: "refund",
+            direction: "debit",
+            funds: "available",
+            posted: 0,
+          });
+        await entry("acc_t1", "t_funds", { ...unsent, kind: "adjustment", amount: "500.00", funds: "available" });
+        await entry("acc_t2", "t_other_funds", { ...unsent, kind: "adjustment", amount: "500.00", funds: "available" });
+        await entry("acc_t1", "t_full", { ...unsent, amount: "47.00", posted: 0.5 });
+        await entry("acc_t1", "t_shipping", { ...unsent, of: "t_full", kind: "rebate", amount: "3.00", posted: 0.4 });
+        await supportHold("t_full", "acc_t1", true);
+        await refund("acc_t1", "t_first_refund", "t_full", "20.00");
+        await refund("acc_t1", "t_last_refund", "t_full", "30.00");
+        await entry("acc_t1", "t_partly", { ...unsent });
+        await refund("acc_t1", "t_part_refund", "t_partly", "39.99");
+        // Part of these proceeds had paid a debt when they were posted.
+        await entry("acc_t1", "t_offset", { ...unsent, amount: "10.00", funds: "available", posted: 0.3 });
+        await entry("acc_t1", "t_rest", { ...unsent, of: "t_offset", amount: "30.00", posted: 0.3 });
+        await refund("acc_t1", "t_offset_refund", "t_offset", "40.00");
+        await entry("acc_t1", "t_short", { ...unsent, amount: "10.00", funds: "available" });
+        await entry("acc_t1", "t_short_rest", { ...unsent, of: "t_short", amount: "30.00" });
+        await refund("acc_t1", "t_short_refund", "t_short", "30.00");
+        // Another seller's debit, and a chargeback's, are not this sale's refund.
+        await entry("acc_t1", "t_elsewhere", { ...unsent });
+        await refund("acc_t2", "t_other_refund", "t_elsewhere", "40.00");
+        await entry("acc_t1", "t_chargeback", {
+          ...unsent,
+          of: "t_elsewhere",
+          kind: "adjustment",
+          direction: "debit",
+          funds: "available",
+        });
+        await comeDue();
+        await both("t-refunded", "funds");
+        await comeDue();
+        await both("t-stale-rows", "funds");
+        await gone();
+        console.info("t: refunded sales");
 
         // An entry the wallet does not have stops the sweep where it stands.
         await seller("acc_g");
@@ -1429,10 +1489,12 @@ const RECEIPTS = [
   "d-mended=ran 1 1 1 | processed 1 | d_last expired 2.00",
   "u-holds=ran 2 2 2 | processed 2 | u_first expired 4.00; u_last expired 2.00; led_wallet_funding_clawback_dp_two 0.00; led_wallet_funding_dispute_fee_dp_two 15.00; acc_u at -15.00",
   "u-funds=ran 1 1 1 | processed 1 | u_sale 40.00; acc_u at 25.00; led_wallet_funding_clawback_dp_one 2.00; led_wallet_funding_clawback_dp_one_available 2.00",
-  "e-three-days=ran 5 5 5 | processed 5 | e_sale 40.00; e_allowance 5.00; e_below 249.99; e_case_closed 40.00; e_read_review 40.00",
-  "e-eight-days=ran 17 17 12 | processed 17 | e_address 40.00; e_instrument 40.00; e_newer_review 40.00; e_reviewed 40.00; e_unreviewed 40.00; e_untrusted 40.00; e_at_threshold 250.00; e_just_delivered 40.00; e_no_risk_row 40.00; e_no_signal 40.00; e_untrusted_order 40.00; e_just_posted 40.00",
-  "e-stale-rows=ran 17 17 0 | processed 17 | ",
+  "e-three-days=ran 6 6 6 | processed 6 | e_sale 40.00; e_allowance 5.00; e_below 249.99; e_case_closed 40.00; e_case_released 40.00; e_read_review 40.00",
+  "e-eight-days=ran 18 18 12 | processed 18 | e_address 40.00; e_instrument 40.00; e_newer_review 40.00; e_reviewed 40.00; e_unreviewed 40.00; e_untrusted 40.00; e_at_threshold 250.00; e_just_delivered 40.00; e_no_risk_row 40.00; e_no_signal 40.00; e_untrusted_order 40.00; e_just_posted 40.00",
+  "e-stale-rows=ran 18 18 0 | processed 18 | ",
   "f-overdrawn=ran 3 3 3 | processed 3 | f_not_enough 10.00; f_enough 30.00; acc_f at 25.00; f_more 1.00",
+  "t-refunded=ran 3 3 3 | processed 3 | t_full 47.00; t_shipping 3.00; t_rest 30.00",
+  "t-stale-rows=ran 3 3 0 | processed 3 | ",
   "g-refused=item refused | failed | g_first 40.00",
   "g-mended=ran 1 1 1 | processed 1 | g_last 40.00",
   "h-launch=ran 0 0 0 | processed 0 | ",
