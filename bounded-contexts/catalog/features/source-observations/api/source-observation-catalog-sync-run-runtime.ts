@@ -22,11 +22,13 @@ import {
 } from "../../provider-scope-mapping/read-model/queries";
 import { getCatalogScopeRecord } from "../../scope-registry/read-model/queries";
 import { normalizeCatalogScopeProductDomain } from "../../scope-registry/domain/contract";
+import { catalogScopesHoldConflictedMergeCandidates } from "../read-model/queries";
 import { type CatalogIntegrationRolloutControlPolicy } from "./governance/catalog-integration-rollout-controls";
 import {
   catalogSyncAcceptedScopeMappingFromRow,
   normalizeCatalogSyncScope,
   catalogSyncProviderConsumesCredits,
+  catalogSyncUnitIsFreeToRepeat,
   previewCatalogSyncProviderParticipation,
   type CatalogSyncAcceptedScopeMapping,
   type CatalogSyncProviderParticipationPreview,
@@ -228,10 +230,13 @@ export function createCatalogScopeSyncStateRuntime({
   async function resolveCatalogScopeSyncFastForwardJobId(
     scopeKey: string,
     unit: CatalogSyncRunSelectedUnitSnapshot,
+    scopeHoldsConflicts: boolean,
   ): Promise<string | null> {
     if (unit.childExecutionScope.execution === "extension-set-names") return null;
     // Cards are linked to the Items a scope has when they are read, so promoting more Items is a reason to ask again.
     if (cardRequestProductLine(unit.unitKey) !== null) return null;
+    // Candidates are built when a provider is read, so a blocked one is only checked against today's rules by asking again.
+    if (scopeHoldsConflicts && catalogSyncUnitIsFreeToRepeat(unit)) return null;
     const currentChildExecutionScope = catalogScopeSyncStateChildScope(
       unit.childExecutionScope,
       unit.profileContentDigest,
@@ -256,6 +261,16 @@ export function createCatalogScopeSyncStateRuntime({
 
     const priorJob = await integrationJobStore.get(state.last_job_id);
     return priorJob && priorJob.status === "completed" ? state.last_job_id : null;
+  }
+
+  async function scopeHoldsConflicts(
+    scope: CatalogSyncScope,
+    units: readonly CatalogSyncRunSelectedUnitSnapshot[],
+  ): Promise<boolean> {
+    return (
+      units.some(catalogSyncUnitIsFreeToRepeat) &&
+      (await catalogScopesHoldConflictedMergeCandidates(deps.db, [scope.reference.scopeRecordId]))
+    );
   }
 
   // Records the initial durable state for every selected unit right after a
@@ -549,6 +564,7 @@ export function createCatalogScopeSyncStateRuntime({
     services,
     previewCatalogSyncScope,
     resolveCatalogScopeSyncFastForwardJobId,
+    scopeHoldsConflicts,
     recordCatalogScopeSyncStateForRun,
     recordCatalogScopeSyncStateForChildJob,
     findReusableCatalogSyncRun,
@@ -652,6 +668,7 @@ export function createCatalogSyncRunFanoutRuntime(deps: CatalogSyncRunFanoutRunt
   ): Promise<CatalogSyncRun> {
     const {
       resolveCatalogScopeSyncFastForwardJobId,
+      scopeHoldsConflicts,
       recordCatalogScopeSyncStateForRun,
       findReusableCatalogSyncRun,
       completeCatalogSyncRunFanout,
@@ -694,11 +711,13 @@ export function createCatalogSyncRunFanoutRuntime(deps: CatalogSyncRunFanoutRunt
     // onto its prior completed job instead of enqueuing a new provider call.
     // When every selected unit fast-forwards, the whole "Sync scope" action
     // is a no-op sync run that completes immediately without touching any
-    // provider — the settled-scope re-run acceptance criterion.
+    // provider — the settled-scope re-run acceptance criterion. A scope that
+    // still holds blocked candidates asks its free providers again.
     const scopeKey = computeCatalogSyncScopeKey(catalogScopeSyncStateDescriptor(preview.scope));
+    const holdsConflicts = await scopeHoldsConflicts(preview.scope, selectedUnits);
     const childJobs: CatalogSyncRunChildJobLink[] = [];
     for (const unit of selectedUnits) {
-      const fastForwardJobId = await resolveCatalogScopeSyncFastForwardJobId(scopeKey, unit);
+      const fastForwardJobId = await resolveCatalogScopeSyncFastForwardJobId(scopeKey, unit, holdsConflicts);
       if (fastForwardJobId) {
         childJobs.push({
           providerKey: unit.providerKey,

@@ -397,7 +397,7 @@ Not yet written; see #7700 phase 2 and #7037.
 ### Account-deletion receipts
 
 Weekly, and immediately before the #8618 Production Save, a staff operator with
-`support.manage` opens **eBay Deletion Lookup** in admin. Look up each exact
+`support.platform.manage` opens **eBay Deletion Lookup** in admin. Look up each exact
 operator-held eBay user ID separately. The page does not list or export subjects;
 an empty result means only that no unexpired receipt matches that identity.
 For every matching receipt, delete the corresponding tokens and usernames from

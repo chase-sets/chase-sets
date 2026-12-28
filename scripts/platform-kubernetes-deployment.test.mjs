@@ -6651,7 +6651,9 @@ async function runOnClock(clock, promise) {
     (value) => (settled = { value }),
     (error) => (settled = { error }),
   );
-  for (let turn = 0; turn < 20_000 && !settled; turn += 1) {
+  // Limited by real time, not by turns: the deploy also writes real files, and an idle turn takes microseconds.
+  const deadline = performance.now() + 15_000;
+  while (!settled && performance.now() < deadline) {
     await new Promise((resolve) => setImmediate(resolve));
     if (!settled) clock.fireNext();
   }

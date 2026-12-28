@@ -319,7 +319,19 @@ fn a_directive_becomes_the_listings_command() {
         command(&fact("platform-operations.csat", json!([]))),
         Ok(None)
     );
-    let refused = directive(json!({ "listingId": "lst_1" }));
+    // Ids that no ULID mint made: the Create Listing page's, a Sell List
+    // confirmation's, and the bootstrap platform admin as the operator.
+    for listing in [
+        "lst_f46cffe263134fbdaa36159b52f24c09",
+        "lst_slc_chk_01_sll-2",
+    ] {
+        let named = json!({ "listingId": listing, "operatorUserId": "usr_platform_admin" });
+        assert_eq!(
+            command(&directive(named)).unwrap().unwrap().stream,
+            format!("marketplace.listing-{listing}")
+        );
+    }
+    let refused = directive(json!({ "listingId": "lst_not valid" }));
     assert_eq!(command(&refused), Err(Stop::Poison));
     let early = directive(json!({ "directedAt": "0999-12-31T00:00:00Z" }));
     assert_eq!(command(&early), Err(Stop::Time));
