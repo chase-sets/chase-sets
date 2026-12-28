@@ -854,6 +854,15 @@ function mcpServerDiscovery(extensionCapabilities: McpExtensionCapabilities) {
   };
 }
 
+/** The segment's text, or null when its percent-encoding is broken. */
+function decodeUriSegment(segment: string): string | null {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return null;
+  }
+}
+
 function matchResourceUri(resource: McpResourceDescriptor, uri: string): ResourceUriMatch | null {
   const templateSegments = resource.uriTemplate.split("/");
   const uriSegments = uri.split("/");
@@ -870,7 +879,11 @@ function matchResourceUri(resource: McpResourceDescriptor, uri: string): Resourc
     const variableMatch = /^\{([^}]+)\}$/.exec(templateSegment);
 
     if (variableMatch) {
-      variables[variableMatch[1]] = decodeURIComponent(uriSegment);
+      const value = decodeUriSegment(uriSegment);
+      if (value === null) {
+        return null;
+      }
+      variables[variableMatch[1]] = value;
       continue;
     }
 

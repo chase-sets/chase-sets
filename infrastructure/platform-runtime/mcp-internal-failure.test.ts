@@ -113,6 +113,26 @@ describe("MCP answers to a failure", () => {
     expect(log.mock.calls[0]?.[0]).toContain(RESOURCE);
   });
 
+  it.each(["%zz", "batch%", "%E0%A4%A"])(
+    "does not know a resource whose URI cannot be decoded: %s",
+    async (segment) => {
+      const handler = vi.fn();
+      const uri = `chase-sets://inventory/account_1/import-batches/${segment}`;
+
+      const signedIn = await appWith({ resourceHandlers: { [RESOURCE]: handler } }).call("resources/read", { uri });
+      const signedOut = await createMcpRoutes({ resourceHandlers: { [RESOURCE]: handler } }).request("/", {
+        method: "POST",
+        body: JSON.stringify({ jsonrpc: "2.0", id: "request_1", method: "resources/read", params: { uri } }),
+      });
+
+      const error = { code: -32602, message: `Unknown MCP resource '${uri}'.` };
+      expect(signedIn.error).toEqual(error);
+      expect(await signedOut.json()).toMatchObject({ error });
+      expect(handler).not.toHaveBeenCalled();
+      expect(log).not.toHaveBeenCalled();
+    },
+  );
+
   it.each(refusals)("passes the words of a refusal on: %s", async (_name, error) => {
     const { message } = error as Error;
     const text = [{ type: "text", text: message }];
