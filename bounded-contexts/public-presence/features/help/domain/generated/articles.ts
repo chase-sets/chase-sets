@@ -4976,7 +4976,7 @@ export const helpArticles = [
       },
       {
         claim:
-          "Bulk repricing accepts seller SKU or listing ID rows, suppresses unchanged prices before Marketplace, records applied, unchanged, and failed outcomes, and exports a results CSV.",
+          "Bulk repricing accepts seller SKU or listing ID rows, suppresses unchanged prices before Marketplace, records applied, unchanged, failed, and unconfirmed outcomes, and exports a results CSV.",
         issues: ["#4085", "#4328"],
         tests: [
           "bounded-contexts/pricing/features/bulk-reprice-ingestion/tests/bulk-reprice-ingestion.db.test.ts",
@@ -5844,7 +5844,7 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: ", or ",
+            value: ", ",
           },
           {
             type: "code",
@@ -5852,8 +5852,24 @@ export const helpArticles = [
           },
           {
             type: "text",
+            value: ", or ",
+          },
+          {
+            type: "code",
+            value: "unconfirmed",
+          },
+          {
+            type: "text",
+            value: " outcomes and a downloadable results CSV. For an ",
+          },
+          {
+            type: "code",
+            value: "unconfirmed",
+          },
+          {
+            type: "text",
             value:
-              " outcomes and a downloadable results CSV. Only one active bulk-reprice job is allowed for an account, and you can cancel a queued or running job from the status page.",
+              " row, we couldn't tell whether the price changed, so check the listing before you upload it again. Only one active bulk-reprice job is allowed for an account, and you can cancel a queued or running job from the status page.",
           },
         ],
       },
