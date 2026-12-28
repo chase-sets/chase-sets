@@ -33,6 +33,7 @@ import { ebaySubjectRootKeyId } from "../../ebay-account-deletion/domain/subject
 import { deriveChannelSelectedOptionKey } from "../../listing-composition/domain/canonical";
 import { buildChannelConnectionFactsProjectionHandlers } from "../../listing-composition/read-model/facts-projection";
 import { parseEbayOAuthConfiguration } from "../domain/configuration";
+import { censusLimits } from "../domain/legacy-listings";
 import { ebaySku } from "../domain/sku";
 import { ebayListingChecksWaitingSql } from "../read-model/waiting-listing-checks";
 import { startEbayStandIn, type EbayAnswer, type EbayAsked } from "../tests/ebay-stand-in";
@@ -492,7 +493,7 @@ function sought(asked: readonly EbayAsked[]) {
 /** When each pass of one side began and ended. */
 type Pass = readonly [start: number, end: number];
 /** How far from a pass a time lies that it writes, however long after it began. */
-const distances = [0, 5, 60, 90, 120, 240, 300, 480, 900, 960, 1800].map((seconds) => seconds * second);
+const distances = [0, 5, 60, 90, 120, 240, 300, 480, 600, 900, 960, 1800].map((seconds) => seconds * second);
 const instants = /\d{4}-\d\d-\d\dT\d\d(?::|%3A)\d\d(?::|%3A)\d\d(?:\.\d{1,6})?(?:Z|\+00:00)/gu;
 /** A text without the times in it, which keep their form where a runtime wrote them, and those times. */
 function parted(text: string) {
@@ -815,6 +816,8 @@ it.skipIf(!config)(
           ebayConnection: services(side).ebayConnection!,
           read: setupRead,
           storageLocationAuthority: { resolve: async (input) => ({ ...input, revision: 1, status: "active" }) },
+          // The check that another choice starts is due at once, however long ago the last one was.
+          censusLimits: { ...censusLimits, cooldownSeconds: 0 },
         }).select(targetOf(seller), choice(generation), context("acc_" + seller));
       };
       type Access = "inventoryPublication" | "listingCensus";
@@ -938,13 +941,14 @@ it.skipIf(!config)(
       const bindingOf = "(SELECT binding_id FROM channels_ebay_seller_bindings WHERE account_id=$1)";
       /** The seller asks for a check, as soon after another as they like. */
       const checks = async (side: Side, seller: string, value: unknown) => {
-        const target = targetOf(seller);
         await side.channels.query(
           "DELETE FROM channels_ebay_listing_census_reservations WHERE binding_id=" + bindingOf,
-          [target.accountId],
+          ["acc_" + seller],
         );
-        await services(side).ebaySellerSetup!.listingMatches(target, { context: context(target.accountId), value });
+        await presses(side, seller, value);
       };
+      const presses = (side: Side, seller: string, value: unknown) =>
+        services(side).ebaySellerSetup!.listingMatches(targetOf(seller), { context: context("acc_" + seller), value });
       const asks = async (seller: string, value: unknown) => {
         await again();
         await timed(inc, () => checks(inc, seller, value));
@@ -1003,6 +1007,37 @@ it.skipIf(!config)(
         const due = " SET due_at=CASE WHEN account_id=ANY($3) THEN $1::timestamptz ELSE $2::timestamptz END WHERE ";
         await onBoth("UPDATE channels_ebay_listing_checks" + due + "state='checking'", values);
         await onBoth("UPDATE channels_ebay_new_listings" + due + "due_at IS NOT NULL", values);
+      };
+
+      type Wrong = Readonly<{ item: string; key: string; reason: "missing" | "unusable" }>;
+      /** What the last check of the seller's setup found wrong with it, and what it came to. */
+      const found = async (
+        side: Side,
+        seller: string,
+        problems: readonly Wrong[],
+        result = problems.length ? "attention-required" : "current",
+      ) => {
+        const { accountId, connectionId } = targetOf(seller);
+        const eligibility = {
+          schemaVersion: "ChannelSellerSetupEligibility/v1",
+          connectionId,
+          setupGeneration: 1,
+          scheduleGeneration: 1,
+          result,
+          eligible: result === "current",
+          observedAt: ago(100).toISOString(),
+          ...(problems.length ? { problems } : {}),
+        };
+        await side.channels.query(
+          "INSERT INTO channels_ebay_setup_lifecycle (connection_id) VALUES ($1) ON CONFLICT DO NOTHING",
+          [connectionId],
+        );
+        await side.channels.query(
+          `INSERT INTO channels_ebay_setup_cycles
+            (connection_id,setup_generation,account_id,selected_at,policy_revision,due_at,eligibility)
+            VALUES ($1,1,$2,$3,'fallback',$3,$4) ON CONFLICT (connection_id,setup_generation) DO UPDATE SET eligibility=EXCLUDED.eligibility`,
+          [connectionId, accountId, ago(100), JSON.stringify(eligibility)],
+        );
       };
 
       const parts = (...some: readonly unknown[]) => some.filter(Boolean).join(" ");
@@ -1448,8 +1483,9 @@ it.skipIf(!config)(
           "d-paused": (seller) => turned(asking, seller, "paused"),
           "d-setup": (seller) => setsUp(asking, seller, 1),
           "d-replaced": async (seller) => {
+            // The save has started another check, and the seller who asks for one joins it.
             await setsUp(asking, seller, 1);
-            await checks(asking, seller, { intent: "scan" });
+            await presses(asking, seller, { intent: "scan" });
           },
           "d-elsewhere": (seller) =>
             asking.channels.query(
@@ -1463,6 +1499,9 @@ it.skipIf(!config)(
           await scans(seller, seller);
           ebay.says({});
         }
+        // The check that a save starts is the seller's as much as one they ask for.
+        await again("d-setup");
+        await pass("d-setup-next", "d-setup");
         await again("d-replaced");
         await pass("d-replaced-next", "d-replaced");
         console.info("d: changes in the middle");
@@ -1784,6 +1823,83 @@ it.skipIf(!config)(
         await pass("g-damaged", "g-damaged");
         console.info("g: what is true, and holds");
 
+        // What the seller asked for waits while something they chose at eBay is broken, and eBay is not asked about it.
+        const deleted: Wrong = { item: "return", key: "return-1", reason: "missing" };
+        const shut: Wrong = { item: "location", key: "warehouse-2", reason: "unusable" };
+        await connected("h");
+        for (const card of ["here", "there"]) await stocks("h", card);
+        await facts(
+          inc,
+          "channels_inventory_item_facts SET storage_location_id='storage-2' WHERE item_id=$1",
+          itemIn("h", "there"),
+        );
+        await facts(
+          inc,
+          `channels_ebay_seller_setup SET selection=jsonb_set(selection,'{locationPairs}',selection->'locationPairs'||
+            jsonb_build_array(selection#>'{locationPairs,0}'||'{"storageLocationId":"storage-2","merchantLocationKey":"warehouse-2"}'))
+            WHERE account_id=$1`,
+          "acc_h",
+        );
+        await asks("h", { intent: "scan" });
+        await timed(inc, () => incumbent(inc));
+        await ebay.asked();
+        await wants("h");
+        await tries("h", 3);
+        const checked = async (tag: string, seller: string, ...now: readonly [readonly Wrong[], result?: string]) => {
+          for (const side of sides) await found(side, seller, ...now);
+          await again(seller);
+          await pass(tag, seller);
+        };
+        await checked("h-policy-gone", "h", [deleted]);
+        // eBay not answering a later check changes nothing about it.
+        await checked("h-unanswered", "h", [deleted], "unknown");
+        // A record that cannot be read says nothing of what is broken, so nothing is sent.
+        await checked("h-unreadable", "h", [deleted], "current");
+        // A location stops the cards that are kept there and no others.
+        await checked("h-location-shut", "h", [shut]);
+        await checked("h-mended", "h", []);
+        // Of a try whose answer was lost, eBay says first whether the listing is up.
+        await selling("h-lost", { up: {}, unseen: {} });
+        await wants("h-lost");
+        ebay.says({
+          ["publish " + skuIn("h-lost", "up")]: [{ hangsUp: true }],
+          ["publish " + skuIn("h-lost", "unseen")]: [{ hangsUp: true }],
+        });
+        await pass("h-lost", "h-lost");
+        ebay.says({});
+        const unseen = skuIn("h-lost", "unseen");
+        ebay.refuses("offers " + unseen, 200, {
+          total: 1,
+          offers: [{ ...offerOf(unseen), status: "UNPUBLISHED", listing: undefined }],
+        });
+        await checked("h-looked-for", "h-lost", [deleted]);
+        // Once it is sure to be none, the listing waits with all its tries.
+        await tries("h-lost", 11);
+        await checked("h-not-up", "h-lost", [deleted]);
+        await checked("h-nothing-to-look-for", "h-lost", [deleted]);
+        ebay.refuses("offers " + unseen);
+        await checked("h-lost-mended", "h-lost", []);
+        // It breaks while the card is on its way, which is seen before it goes on sale.
+        await selling("h-breaking", { card: {} });
+        await wants("h-breaking");
+        ebay.says({
+          ["store " + skuIn("h-breaking", "card")]: [{ first: () => found(asking, "h-breaking", [deleted]) }],
+        });
+        await pass("h-breaking", "h-breaking");
+        ebay.says({});
+        await again("h-breaking");
+        await pass("h-broken", "h-breaking");
+        // A card that something else stops too is not kept for this.
+        await facts(
+          inc,
+          "channels_inventory_item_facts SET total_quantity=0 WHERE item_id=$1",
+          itemIn("h-breaking", "card"),
+        );
+        await copy();
+        await again("h-breaking");
+        await pass("h-sold", "h-breaking");
+        console.info("h: a broken setup");
+
         // A credential that cannot be opened here ends a check at once. The incumbent would try again.
         await simple("j");
         await asks("j", { intent: "scan" });
@@ -2054,10 +2170,11 @@ const RECEIPTS: readonly string[] = [
   "d-scan=ran 1 1 1 | interval completed | d items+search, itmdcard offers | processed 1 | complete 1 of 1 | card on eBay linked | free | calls 1 of 1 | scan of 1 with none managed",
   "d-stock-changed=ran 1 1 0 | interval completed | d items+search, itmdcard offers | processed 1 | complete 1 of 1 | generation-conflict so not confirmed | calls 1 of 1 | check.finished",
   "d-paused=ran 1 1 0 | interval completed | d-paused items+search, itmdpausedcard offers | processed 1 | failed 1 of 1 | invalid-selection | calls 1 of 1 | connection.paused, check.finished",
-  "d-setup=ran 1 1 0 | interval completed | d-setup items+search, itmdsetupcard offers | processed 1 | failed 1 of 1 | generation-conflict | calls 1 of 1 | ebay-seller-setup.selected, connection.activated, check.finished",
-  "d-replaced=ran 1 1 0 | interval completed | d-replaced items | processed 1 | checking 0 of ? tried 0, due in 0 s | calls 0 of 33 | ebay-seller-setup.selected, connection.activated",
+  "d-setup=ran 1 1 0 | interval completed | d-setup items | processed 1 | checking 0 of ? tried 0, due in 0 s | calls 0 of 0+0 of 33 | ebay-seller-setup.selected, connection.activated",
+  "d-replaced=ran 1 1 0 | interval completed | d-replaced items | processed 1 | checking 0 of ? tried 0, due in 0 s | calls 0 of 0+0 of 33 | ebay-seller-setup.selected, connection.activated",
   "d-elsewhere=ran 1 1 0 | interval completed | d-elsewhere items+search, itmdelsewherecard offers | processed 1 | checking 1 of 1 tried 1, due in 5 s | calls 1 of 33",
-  "d-replaced-next=ran 1 1 1 | interval completed | d-replaced items+search, itmdreplacedcard offers | processed 1 | complete 1 of 1 | card on eBay linked | free | calls 1 of 1 | scan of 1 with none managed",
+  "d-setup-next=ran 1 1 1 | interval completed | d-setup items+search, itmdsetupcard offers | processed 1 | complete 1 of 1 | card on eBay linked | free | calls 0 of 0+1 of 1 | scan of 1 with none managed",
+  "d-replaced-next=ran 1 1 1 | interval completed | d-replaced items+search, itmdreplacedcard offers | processed 1 | complete 1 of 1 | card on eBay linked | free | calls 0 of 0+1 of 1 | scan of 1 with none managed",
   "e-halfway=ran 1 1 0 | interval completed | e items, itmefive offers, itmefour offers, itmeone offers, itmesix offers, itmethree offers, itmetwo offers | processed 1 | checking 4 of 6 tried 1, due in 5 s | calls 0 of 33",
   "e-resumed=ran 1 1 1 | interval completed | e items+search, itmefive offers, itmesix offers | processed 1 | complete 6 of 6 | five on eBay linked, four on eBay linked, one on eBay linked, six on eBay linked, three on eBay linked, two on eBay linked | free | calls 1 of 1 | scan of 6 with none managed",
   "e-again=ran 1 1 0 | interval completed | e items, itmefive offers, itmefour offers, itmeone offers, itmesix offers, itmethree offers, itmetwo offers | processed 1 | checking 4 of 6 tried 1, due in 5 s | calls 0 of 33",
@@ -2117,6 +2234,19 @@ const RECEIPTS: readonly string[] = [
   "g-silent=ran 1 1 0 | interval completed | itmgsilentcard offers+store+draft+publish | processed 1 | complete 0 of 0 | free | calls 1 of 1 | wanted: card tried 1, due in 60 s publishing",
   "g-silent-found=ran 1 1 1 | interval completed | itmgsilentcard offers | processed 1 | complete 0 of 0 | free | calls 1 of 1 | counts: listing-itmgsilentcard sold 0 | managed listing-itmgsilentcard, scan of 1 with 1 managed",
   "g-damaged=ran 1 1 0 | interval completed | processed 1 | complete 0 of 0 | free | calls 1 of 1 | wanted: card tried 0, due in 120 s",
+  "h-policy-gone=ran 2 2 0 | interval completed | processed 2 | complete 0 of 0 | free | calls 1 of 1 | wanted: here tried 0, due in 600 s, there tried 0, due in 600 s",
+  "h-unanswered=ran 2 2 0 | interval completed | processed 2 | complete 0 of 0 | free | calls 1 of 1 | wanted: here tried 0, due in 600 s, there tried 0, due in 600 s",
+  "h-unreadable=ran 1 1 0 | interval completed | processed 2 | complete 0 of 0 | free | calls 1 of 1 | wanted: here tried 0, due in 120 s, there tried 0, due in 120 s",
+  "h-location-shut=ran 2 2 1 | interval completed | itmhhere offers+store+draft+publish | processed 2 | complete 0 of 0 | free | calls 1 of 1 | wanted: there tried 0, due in 600 s | counts: listing-itmhhere sold 0 | managed listing-itmhhere, scan of 1 with 1 managed",
+  "h-mended=ran 1 1 1 | interval completed | itmhthere offers+store+draft+publish | processed 1 | complete 0 of 0 | free | calls 1 of 1 | counts: listing-itmhhere sold 0, listing-itmhthere sold 0 | managed listing-itmhthere, scan of 2 with 2 managed",
+  "h-lost=ran 2 2 0 | interval completed | itmhlostunseen offers+store+draft+publish, itmhlostup offers+store+draft+publish | processed 2 | complete 0 of 0 | free | calls 1 of 1 | wanted: unseen tried 1, due in 60 s publishing, up tried 1, due in 60 s publishing",
+  "h-looked-for=ran 2 2 1 | interval completed | itmhlostunseen offers, itmhlostup offers | processed 2 | complete 0 of 0 | free | calls 1 of 1 | wanted: unseen tried 2, due in 120 s publishing | counts: listing-itmhlostup sold 0 | managed listing-itmhlostup, scan of 1 with 1 managed",
+  "h-not-up=ran 1 1 0 | interval completed | itmhlostunseen offers | processed 1 | complete 0 of 0 | free | calls 1 of 1 | wanted: unseen tried 0, due in 600 s | counts: listing-itmhlostup sold 0",
+  "h-nothing-to-look-for=ran 1 1 0 | interval completed | processed 1 | complete 0 of 0 | free | calls 1 of 1 | wanted: unseen tried 0, due in 600 s | counts: listing-itmhlostup sold 0",
+  "h-lost-mended=ran 1 1 0 | interval completed | itmhlostunseen offers | processed 1 | complete 0 of 0 | free | calls 1 of 1 | wanted: unseen already-listed | counts: listing-itmhlostup sold 0",
+  "h-breaking=ran 1 1 0 | interval completed | itmhbreakingcard offers+store+draft | processed 1 | complete 0 of 0 | free | calls 1 of 1 | wanted: card tried 1, due in 0 s",
+  "h-broken=ran 1 1 0 | interval completed | processed 1 | complete 0 of 0 | free | calls 1 of 1 | wanted: card tried 0, due in 600 s",
+  "h-sold=ran 1 1 0 | interval completed | itmhbreakingcard offers | processed 1 | complete 0 of 0 | free | calls 1 of 1",
   "j-unusable=ran 1 1 0 | interval completed | failed 0 of ? | credential-not-current | calls 0 of 0 | check.finished",
   "k-asked=died | interval unfinished | k-asked items | checking 0 of ? tried 1, due in 90 s | calls 0 of 33",
   "k-asked-mended=ran 1 1 1 | interval completed | itmkaskedfive offers, itmkaskedfour offers, itmkaskedone offers, itmkaskedsix offers, itmkaskedthree offers, itmkaskedtwo offers, k-asked items+search | complete 6 of 6 | five on eBay linked, four on eBay linked, one on eBay linked, six on eBay linked, three on eBay linked, two on eBay linked | free | calls 1 of 1 | scan of 6 with none managed",
