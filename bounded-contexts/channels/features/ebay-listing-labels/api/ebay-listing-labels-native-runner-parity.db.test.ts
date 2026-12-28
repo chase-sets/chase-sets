@@ -1510,7 +1510,11 @@ it.skipIf(!config)(
         await pass("d-lost-next", "d-lost");
         // The last look before the upload: a hold, a pause, new terms or an hour gone by.
         const meanwhile: Readonly<Record<string, (seller: string) => Promise<unknown>>> = {
-          "d-then-held": () => ruled(asking, held),
+          // The incumbent goes by a policy it read up to a second ago.
+          "d-then-held": async () => {
+            await ruled(asking, held);
+            await new Promise((resolve) => setTimeout(resolve, 1_100));
+          },
           "d-then-paused": (seller) => turned(asking, seller, "paused"),
           "d-then-read-only": (seller) => lacks(asking, seller, "inventoryPublication"),
           "d-then-late": (seller) =>
