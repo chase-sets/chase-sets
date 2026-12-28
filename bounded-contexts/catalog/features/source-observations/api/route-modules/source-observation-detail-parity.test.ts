@@ -72,6 +72,62 @@ const cases = [
       picture_url: "https://cdn.scrydex.com/card.png",
     },
   },
+  {
+    name: "empty URL query and fragment are allowed",
+    rows: [
+      {
+        ...observation,
+        provider_key: "scrydex",
+        normalized: { imageUrls: ["https://images.scrydex.com/card.png?#"] },
+      },
+    ],
+    body: {
+      ...observation,
+      source_payload: publicObservation.source_payload,
+      provider_key: "scrydex",
+      normalized: { imageUrls: ["https://images.scrydex.com/card.png?#"] },
+      picture_url: "https://images.scrydex.com/card.png?#",
+    },
+  },
+  {
+    name: "timestamped scryfall picture",
+    rows: [
+      {
+        ...observation,
+        provider_key: "scryfall",
+        normalized: { imageUrls: ["https://cards.scryfall.io/card.png?123"] },
+      },
+    ],
+    body: {
+      ...observation,
+      source_payload: publicObservation.source_payload,
+      provider_key: "scryfall",
+      normalized: { imageUrls: ["https://cards.scryfall.io/card.png?123"] },
+      picture_url: "https://cards.scryfall.io/card.png?123",
+    },
+  },
+  {
+    name: "missing normalized picture list",
+    rows: [{ ...observation, provider_key: "scrydex", normalized: null }],
+    body: {
+      ...observation,
+      source_payload: publicObservation.source_payload,
+      provider_key: "scrydex",
+      normalized: null,
+      picture_url: null,
+    },
+  },
+  {
+    name: "non-list image URLs",
+    rows: [{ ...observation, provider_key: "scrydex", normalized: { imageUrls: "not-a-list" } }],
+    body: {
+      ...observation,
+      source_payload: publicObservation.source_payload,
+      provider_key: "scrydex",
+      normalized: { imageUrls: "not-a-list" },
+      picture_url: null,
+    },
+  },
 ];
 type Statement = { sql: string; parameters: readonly unknown[] };
 

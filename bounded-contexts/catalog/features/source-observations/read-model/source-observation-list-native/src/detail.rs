@@ -106,13 +106,13 @@ fn is_known_picture_url(hosts: &[&str], provider: &str, text: &str) -> bool {
         || url.username() != ""
         || url.password().is_some_and(|password| !password.is_empty())
         || url.port().is_some()
-        || url.fragment().is_some()
+        || url.fragment().is_some_and(|fragment| !fragment.is_empty())
         || !url.host_str().is_some_and(|host| hosts.contains(&host))
     {
         return false;
     }
     let query = url.query();
-    query.is_none()
+    query.is_none() || query == Some("")
         || (TIMESTAMPED_PROVIDERS.contains(&provider)
             && query.is_some_and(|query| {
                 !query.is_empty() && query.bytes().all(|byte| byte.is_ascii_digit())
