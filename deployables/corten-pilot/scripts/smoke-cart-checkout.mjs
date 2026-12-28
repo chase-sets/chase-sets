@@ -4,6 +4,7 @@
 // starts once, from the cart with the change in it, or not at all when the change is not made.
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 
 const origin = process.argv[2];
@@ -20,7 +21,7 @@ const PIKACHU = "cli_pikachu";
 const CHARIZARD = "cli_charizard";
 
 /** A buyer's own cart of two lines, one each, and the writes and checkouts its page sends, in order. */
-async function open({ width = 390, theme = "light", js = true, quoted = false } = {}) {
+async function open({ width = 390, theme = "light", js = true, quoted = false, before = async () => {} } = {}) {
   const touch = width < 600;
   const context = await browser.newContext({
     baseURL: origin,
@@ -55,21 +56,26 @@ async function open({ width = 390, theme = "light", js = true, quoted = false } 
   const page = await context.newPage();
   page.setDefaultTimeout(7000);
   page.on("pageerror", (error) => errors.push(`${page.url()}: ${error.message}`));
-  /** Lets the writes held so far go, or cuts them off. */
-  const release = async (how = "continue") => {
+  await before(page);
+  /** Lets the writes held so far go, or the first of them, or cuts them off. */
+  const release = async (how = "continue", count = Infinity) => {
     await expect.poll(() => held.length).toBeGreaterThan(0);
-    await Promise.all(held.splice(0).map((route) => route[how]().catch(() => undefined)));
+    await Promise.all(held.splice(0, count).map((route) => route[how]().catch(() => undefined)));
   };
   const response = await page.goto("/account/cart", { waitUntil: "domcontentloaded" });
   assert.equal(response?.status(), 200);
-  await expect(page.locator("template[data-corten-read-now]")).toHaveCount(js ? 0 : 1 * quoted);
-  if (js) await expect(line(page, PIKACHU).locator("form[data-sends-itself]")).toHaveCount(1);
-  return { page, context, sent, held, release };
+  if (js) {
+    await expect(page.locator("template[data-corten-read-now]")).toHaveCount(0);
+    await expect(page.locator("form[data-sends-itself]")).toHaveCount(2);
+  }
+  return { page, sent, release };
 }
 
 const line = (page, id) => page.locator(`[data-cart-line="${id}"]`);
 const quantity = (page, id) => line(page, id).getByRole("spinbutton", { name: "Quantity", exact: true });
 const checkOut = (page) => page.locator(".cart-item__bar").getByRole("button", { name: "Check out", exact: true });
+const unconfirmed = (page) => page.getByText(/^We couldn’t confirm your last change\./);
+const pause = (page) => page.waitForTimeout(300);
 
 /** The checkout of a cart with `one` Pikachu and `two` Charizards, and what it took to get there. */
 async function started(page, sent, [one, two], writes) {
@@ -79,51 +85,231 @@ async function started(page, sent, [one, two], writes) {
   assert.deepEqual(sent, [...writes, "checkout"]);
 }
 
-async function typedThenPressed(options) {
-  const { page, context, sent, release } = await open(options);
-  await quantity(page, PIKACHU).fill("3");
-  await checkOut(page).click();
-  await page.waitForTimeout(300);
-  assert.deepEqual(sent, ["quantity cli_pikachu 3"], "checkout waits for the quantity");
-  await release();
-  await started(page, sent, [3, 1], ["quantity cli_pikachu 3"]);
-  await context.close();
+/** The cart stays, and says why; nothing but `writes` was sent. */
+async function stayed(page, sent, writes) {
+  await pause(page);
+  assert.match(new URL(page.url()).pathname, /^\/account\/cart/);
+  assert.deepEqual(sent, writes);
+  await expect(checkOut(page)).not.toHaveAttribute("aria-busy", "true");
 }
 
-/** What the page and the runtime do with two changes, to learn from. */
-async function look(label, act) {
-  const { page, context, sent, release } = await open({});
-  await act(page);
-  await page.waitForTimeout(200);
+const typed = `quantity ${PIKACHU} 3`;
+
+/** Typed, and pressed twice before the write is answered. */
+async function typedThenPressed(options, press = (button) => button.click()) {
+  const { page, sent, release } = await open(options);
+  await quantity(page, PIKACHU).fill("3");
+  await press(checkOut(page));
+  await expect(checkOut(page)).toHaveAttribute("aria-busy", "true");
+  await pause(page);
+  await press(checkOut(page));
+  assert.deepEqual(sent, [typed], "checkout waits for the quantity");
   await release();
-  for (let i = 0; i < 6; i++) {
-    await page.waitForTimeout(250);
-    const shown = await page.evaluate(() =>
-      [...document.querySelectorAll("[data-quantity]")].map((f) => `${f.id}=${f.value}/${f.defaultValue}`),
-    );
-    console.log(label, i, page.url().slice(origin.length, origin.length + 60), JSON.stringify(sent), shown.join(" "));
-    if (i === 2) await release().catch(() => console.log(label, "nothing more held"));
-  }
-  await context.close();
+  await started(page, sent, [3, 1], [typed]);
+  return page;
 }
 
 const scenes = {
-  typedThenPressed: () => typedThenPressed({}),
-  twiceOnOneLine: () =>
-    look("twice", async (page) => {
-      await quantity(page, PIKACHU).fill("2");
-      await quantity(page, PIKACHU).press("Tab");
-      await page.waitForTimeout(100);
-      await quantity(page, PIKACHU).fill("3");
-      await quantity(page, PIKACHU).press("Tab");
-    }),
-  twoLines: () =>
-    look("two", async (page) => {
-      await quantity(page, PIKACHU).fill("2");
-      await quantity(page, CHARIZARD).fill("4");
-      await quantity(page, CHARIZARD).press("Tab");
-    }),
+  "a typed quantity, then the phone's bar": () => typedThenPressed({}, (button) => button.tap()),
+  "a typed quantity, on a wide screen": () => typedThenPressed({ width: 1280, theme: "dark" }),
+  // The costs beside Check out were for the cart before the change; they do not hold it back.
+  "a typed quantity beside delivered costs": () => typedThenPressed({ quoted: true }),
+
+  async "Enter in the field, then Enter on Check out"() {
+    const { page, sent, release } = await open({ width: 1280 });
+    await quantity(page, PIKACHU).fill("3");
+    await quantity(page, PIKACHU).press("Enter");
+    await checkOut(page).focus();
+    await page.keyboard.press("Enter");
+    await pause(page);
+    assert.deepEqual(sent, [typed]);
+    await release();
+    await started(page, sent, [3, 1], [typed]);
+  },
+
+  // The runtime leaves behind what was typed while the first write was out: it goes after it.
+  async "typed again while the first write is out"() {
+    const { page, sent, release } = await open();
+    await quantity(page, PIKACHU).fill("2");
+    await quantity(page, PIKACHU).press("Tab");
+    await expect.poll(() => sent.length).toBe(1);
+    await quantity(page, PIKACHU).fill("3");
+    await checkOut(page).tap();
+    await release();
+    await expect.poll(() => sent.length).toBe(2);
+    await release();
+    await started(page, sent, [3, 1], [`quantity ${PIKACHU} 2`, typed]);
+  },
+  async "stepped three times, without Check out"() {
+    const { page, sent, release } = await open();
+    const more = line(page, PIKACHU).getByRole("button", { name: "Increase", exact: true });
+    for (let step = 0; step < 3; step++) await more.tap();
+    await release();
+    await release();
+    await expect(quantity(page, PIKACHU)).toHaveAttribute("value", "4");
+    await expect(quantity(page, PIKACHU)).toHaveValue("4");
+    await stayed(page, sent, [`quantity ${PIKACHU} 2`, `quantity ${PIKACHU} 4`]);
+  },
+
+  // The first line's answer opens the cart again, which cuts the second line's write off.
+  async "two lines, answered one by one"() {
+    const { page, sent, release } = await open();
+    await quantity(page, PIKACHU).fill("3");
+    await quantity(page, CHARIZARD).fill("4");
+    await checkOut(page).tap();
+    await expect.poll(() => sent.length).toBe(2);
+    const writes = [typed, `quantity ${CHARIZARD} 4`];
+    await release("continue", 1);
+    await pause(page);
+    assert(!sent.includes("checkout"), "checkout waits for the second line");
+    await release();
+    await page.waitForURL((url) => url.pathname.startsWith("/checkout/")).catch(() => release());
+    await page.waitForURL((url) => url.pathname.startsWith("/checkout/"));
+    assert.equal(new URL(page.url()).pathname, "/checkout/buy/session/chk_cart_3x4");
+    assert.deepEqual([sent.slice(0, 2), sent.at(-1)], [writes, "checkout"]);
+    assert.equal(sent.filter((one) => one === "checkout").length, 1);
+  },
+
+  async "a line removed"() {
+    const { page, sent, release } = await open();
+    await line(page, CHARIZARD)
+      .getByRole("button", { name: /^Remove: / })
+      .tap();
+    await checkOut(page).tap();
+    await pause(page);
+    assert.deepEqual(sent, [`remove ${CHARIZARD}`]);
+    await release();
+    await started(page, sent, [1, 0], [`remove ${CHARIZARD}`]);
+  },
+
+  async "a lower price taken"() {
+    const { page, sent, release } = await open();
+    await quantity(page, PIKACHU).fill("3");
+    await page.getByRole("button", { name: "Use lower price", exact: true }).tap();
+    await pause(page);
+    assert.deepEqual(sent, [typed]);
+    await release();
+    await started(page, sent, [3, 1], [typed]);
+  },
+
+  async "a quantity the API refuses"() {
+    const { page, sent, release } = await open();
+    await quantity(page, PIKACHU).fill("7");
+    await checkOut(page).tap();
+    await release();
+    await expect(page.getByText("Only 2 are available.", { exact: true })).toBeVisible();
+    await stayed(page, sent, [`quantity ${PIKACHU} 7`]);
+    await expect(unconfirmed(page)).toBeHidden();
+    // With a quantity there is, the next press goes on.
+    await quantity(page, PIKACHU).fill("2");
+    await checkOut(page).tap();
+    await release();
+    await started(page, sent, [2, 1], [`quantity ${PIKACHU} 7`, `quantity ${PIKACHU} 2`]);
+  },
+
+  async "a quantity whose answer is lost at the API"() {
+    const { page, sent, release } = await open();
+    await quantity(page, PIKACHU).fill("9");
+    await checkOut(page).tap();
+    await release();
+    await expect(page.locator('[data-attempt="ambiguous"]')).toBeVisible();
+    await stayed(page, sent, [`quantity ${PIKACHU} 9`]);
+  },
+
+  async "a write that gets no answer"() {
+    const { page, sent, release } = await open();
+    await quantity(page, PIKACHU).fill("3");
+    await checkOut(page).tap();
+    await release("abort");
+    await expect(unconfirmed(page)).toBeVisible();
+    await stayed(page, sent, [typed]);
+    await page.screenshot({ path: fileURLToPath(new URL("cart-unconfirmed-390-light.png", pictures)) });
+    // What the field shows goes first when Check out is pressed again.
+    await checkOut(page).tap();
+    await release();
+    await started(page, sent, [3, 1], [typed, typed]);
+  },
+
+  async "a write that is never answered"() {
+    const { page, sent, release } = await open({ width: 1280, before: (page) => page.clock.install() });
+    await quantity(page, PIKACHU).fill("3");
+    await checkOut(page).click();
+    await page.clock.fastForward(10_000);
+    await expect(checkOut(page)).toHaveAttribute("aria-busy", "true");
+    await expect(unconfirmed(page)).toBeHidden();
+    await page.clock.fastForward(6_000);
+    await expect(unconfirmed(page)).toBeVisible();
+    await stayed(page, sent, [typed]);
+    await page.screenshot({ path: fileURLToPath(new URL("cart-unconfirmed-1280-light.png", pictures)) });
+    // An answer that comes after all changes the cart and does not take the buyer away from it.
+    await release();
+    await expect(quantity(page, PIKACHU)).toHaveAttribute("value", "3");
+    await stayed(page, sent, [typed]);
+    await expect(unconfirmed(page)).toBeHidden();
+  },
+
+  async "a quantity that is not one"() {
+    const { page, sent } = await open();
+    await quantity(page, PIKACHU).fill("0");
+    await checkOut(page).tap();
+    await stayed(page, sent, []);
+    await expect(quantity(page, PIKACHU)).toBeFocused();
+  },
+
+  // Such a browser opens the cart again instead of drawing it here, and the press with it is gone.
+  async "a browser that opens the cart anew after a write"() {
+    const { page, sent, release } = await open({
+      before: (page) => page.addInitScript(() => delete Object.getPrototypeOf(window).navigation && delete window.navigation),
+    });
+    assert.equal(await page.evaluate(() => "navigation" in window), false);
+    await quantity(page, PIKACHU).fill("3");
+    await checkOut(page).tap();
+    await release();
+    await expect(quantity(page, PIKACHU)).toHaveAttribute("value", "3");
+    await stayed(page, sent, [typed]);
+    await checkOut(page).tap();
+    await started(page, sent, [3, 1], [typed]);
+  },
+
+  async "nothing on its way"() {
+    const { page, sent } = await open();
+    await checkOut(page).tap();
+    await started(page, sent, [1, 1], []);
+  },
+
+  async "without a script"() {
+    const { page, sent } = await open({ js: false });
+    await quantity(page, PIKACHU).fill("3");
+    await line(page, PIKACHU).getByRole("button", { name: "Update quantity", exact: true }).tap();
+    await expect(quantity(page, PIKACHU)).toHaveAttribute("value", "3");
+    await expect(unconfirmed(page)).toBeHidden();
+    await checkOut(page).tap();
+    await started(page, sent, [3, 1], [typed]);
+  },
 };
+
+/** A checkout left open while its cart changed: an old tab, or Back. */
+for (const width of [390, 1280])
+  for (const theme of ["light", "dark"])
+    for (const js of [true, false])
+      scenes[`an old checkout at ${width}, ${theme}${js ? "" : ", without a script"}`] = async () => {
+        const { page, sent } = await open({ width, theme, js });
+        const response = await page.goto("/checkout/buy/session/chk_cart_3x1");
+        assert.equal(response?.status(), 409);
+        const main = page.getByRole("main");
+        await expect(main.getByRole("heading", { level: 1 })).toHaveText(
+          "Your cart changed after this checkout was started",
+        );
+        await page.evaluate(() => document.fonts.ready);
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        const name = `checkout-cart-changed-${width}-${theme}${js ? "" : "-no-script"}.png`;
+        await page.screenshot({ path: fileURLToPath(new URL(name, pictures)) });
+        await main.getByRole("link", { name: /^View buy cart$/i }).click();
+        await page.waitForURL((url) => url.pathname === "/account/cart");
+        await checkOut(page).click();
+        await started(page, sent, [1, 1], []);
+      };
+
 const failed = [];
 for (const [name, scene] of Object.entries(scenes)) {
   try {
@@ -133,6 +319,7 @@ for (const [name, scene] of Object.entries(scenes)) {
     failed.push(name);
     console.log(`FAIL ${name}: ${error.message}`);
   }
+  await Promise.all(browser.contexts().map((context) => context.close()));
 }
 await browser.close();
 assert.deepEqual(errors, []);

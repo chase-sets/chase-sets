@@ -1085,9 +1085,19 @@ pub enum Recovery {
     WrongAccount,
     Preparing,
     Unavailable,
+    /// The cart is no longer the one the checkout was started from (an old tab, Back, a change made
+    /// meanwhile), so Checkout answers nothing about it any more: answered 409, with the cart.
+    CartChanged,
     /// No one is signed in and no guest checkout is running in this browser (marketplace's
     /// `access-required`): it is answered 401 with a way to browse and a way to sign in.
     AccessRequired,
+}
+
+/// Checkout refuses a cart's session once its cart, or how it ships, is not what the session was
+/// started from (`assertCurrentCartReadinessForUncommittedSession`). It asks only while nothing was
+/// ordered or paid.
+fn cart_changed(error: &ApiError) -> bool {
+    matches!(error.code(), Some("readiness_snapshot_stale" | "split_group_handoff_stale" | "unresolved_fulfillment"))
 }
 
 async fn recovery(req: &Req, viewer: Option<&Viewer>, kind: Recovery) -> HtmlResult {
@@ -1097,6 +1107,7 @@ async fn recovery(req: &Req, viewer: Option<&Viewer>, kind: Recovery) -> HtmlRes
         Recovery::WrongAccount => StatusCode::FORBIDDEN,
         Recovery::Preparing => StatusCode::ACCEPTED,
         Recovery::Unavailable => StatusCode::BAD_GATEWAY,
+        Recovery::CartChanged => StatusCode::CONFLICT,
         Recovery::AccessRequired => StatusCode::UNAUTHORIZED,
     };
     let sign_in = sign_in_back_to(req.path()).map_or_else(|| "/sign-in".to_owned(), |to| to.to_string());
@@ -1108,7 +1119,7 @@ async fn recovery(req: &Req, viewer: Option<&Viewer>, kind: Recovery) -> HtmlRes
         status,
         html! {
             <Layout req={req} viewer={viewer} title={t.route_checkout_marketplace()} head={head}>
-                <views::CheckoutRecovery t={t} kind={kind} sign_in={&sign_in} />
+                <views::CheckoutRecovery t={t} p={req.t()} kind={kind} sign_in={&sign_in} />
             </Layout>
         },
     )
@@ -1157,6 +1168,10 @@ async fn render(
         }
         Err(error) if error.status() == Some(StatusCode::FORBIDDEN) => {
             return recovery(req, Some(viewer), Recovery::WrongAccount).await;
+        }
+        // Unless Pay now may have arrived: the page then does not say that nothing was paid.
+        Err(error) if cart_changed(&error) && !matches!(answer, Answer::Ambiguous) => {
+            return recovery(req, Some(viewer), Recovery::CartChanged).await;
         }
         Err(error) => {
             tracing::warn!("the checkout session could not be read: {error}");
@@ -1405,6 +1420,9 @@ pub(crate) async fn confirmation(
         }
         Err(error) if error.status() == Some(StatusCode::FORBIDDEN) => {
             return recovery(&req, Some(&viewer), Recovery::WrongAccount).await;
+        }
+        Err(error) if cart_changed(&error) => {
+            return recovery(&req, Some(&viewer), Recovery::CartChanged).await;
         }
         Err(error) => {
             tracing::warn!("the checkout session could not be read: {error}");
