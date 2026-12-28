@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { BcRetentionExemption, BcSchemaMigration } from "@chase-sets/bounded-context-module";
+import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { ChannelEnvironment } from "../../connections/domain/contracts";
 import { readBackDelays, type LabelChoice, type LabelList, type LabelStatus } from "../domain/listing-labels";
@@ -39,13 +39,6 @@ export const ebayListingLabelMigrations: readonly BcSchemaMigration[] = [
   ON channels_ebay_listing_labels(look_at) WHERE look_at IS NOT NULL`,
     ],
   },
-];
-
-const removal =
-  "The channels.ebay-listing-labels job removes it once its connection has ended, and what became of a label 90 days after it was last asked for.";
-export const ebayListingLabelRetention: readonly BcRetentionExemption[] = [
-  { tableName: "channels_ebay_label_runs", owner: "channels", reason: removal },
-  { tableName: "channels_ebay_listing_labels", owner: "channels", reason: removal },
 ];
 
 type Target = Readonly<{ connectionId: string; accountId: string }>;

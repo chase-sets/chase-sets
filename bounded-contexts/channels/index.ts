@@ -195,7 +195,8 @@ import {
   ebayNewListingRetentionSweeps,
 } from "./features/ebay-publication/read-model/new-listings";
 import { createEbayListingLabels } from "./features/ebay-listing-labels/api/runtime";
-import { ebayListingLabelMigrations, ebayListingLabelRetention } from "./features/ebay-listing-labels/read-model/store";
+import { ebayListingLabelRetention } from "./features/ebay-listing-labels/read-model/retention-policy";
+import { ebayListingLabelMigrations } from "./features/ebay-listing-labels/read-model/store";
 import { ebayCompositionProfiles, ebayOutboundBudgets } from "./features/ebay-publication/domain/profile";
 import { createPolicyCache } from "@chase-sets/platform-policy/cache";
 import type { PolicyDefinition } from "@chase-sets/platform-policy/define-policy";

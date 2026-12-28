@@ -1043,7 +1043,11 @@
       "owner": "channels",
       "risk": "critical",
       "strategy": "snapshot-return",
-      "surfaces": ["api-route:bounded-contexts/channels/features/ebay-connection/api/route.ts:POST /connections/:id/listing-labels"],
+      "surfaces": [
+        "api-route:bounded-contexts/channels/features/ebay-connection/api/route.ts:POST /connections/:id/listing-labels",
+        "api-client:bounded-contexts/channels/features/ebay-listing-labels/api/feed.ts:POST Hee98978c1102#1",
+        "api-client:bounded-contexts/channels/features/ebay-listing-labels/api/feed.ts:POST H523ac3dee714#1"
+      ],
       "visibleDestination": { "description": "The page presents the listings that can get a label, the ones the seller confirmed and what became of each, read back in the same transaction as the request." },
       "proof": {
         "authoritativeResponse": "A confirmation names the exact list the seller was shown under the locked seller binding. The worker reads eBay and stock again and leaves out what changed, commits that a file is on its way before it uploads it once, and learns a lost answer from the task and the listings, never from a second upload.",
