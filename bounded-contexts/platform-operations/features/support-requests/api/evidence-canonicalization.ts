@@ -356,7 +356,7 @@ function isCompanionImage(type: number, image: Uint8Array, photo: JpegFrame): bo
   let notesGainMap = false;
   const header = readJpegHeader(image, (marker, start, end) => {
     indexesImages ||= isMpfSegment(image, marker, start, end);
-    notesGainMap ||= isGainMapNote(marker, image.subarray(start, end));
+    notesGainMap ||= isGainMapNote(image, marker, start, end);
   });
   if (!header?.frame || indexesImages) return false;
   const { width, height } = header.frame;
@@ -369,18 +369,18 @@ function isCompanionImage(type: number, image: Uint8Array, photo: JpegFrame): bo
 
 // Ultra HDR and Apple describe a gain map in the XMP of the gain map itself, ISO 21496-1 in an APP2 segment. The photo
 // beside it carries the ISO segment too, but holding only a version.
-function isGainMapNote(marker: number, data: Uint8Array): boolean {
+function isGainMapNote(body: Uint8Array, marker: number, start: number, end: number): boolean {
   if (marker === JPEG_APP2) {
     return (
-      data.byteLength > ISO_GAIN_MAP_NAMESPACE.length + ISO_GAIN_MAP_VERSION_BYTES &&
-      ascii(data, 0, ISO_GAIN_MAP_NAMESPACE.length) === ISO_GAIN_MAP_NAMESPACE
+      end - start > ISO_GAIN_MAP_NAMESPACE.length + ISO_GAIN_MAP_VERSION_BYTES &&
+      ascii(body, start, start + ISO_GAIN_MAP_NAMESPACE.length) === ISO_GAIN_MAP_NAMESPACE
     );
   }
-  if (marker !== JPEG_APP1 || ascii(data, 0, XMP_NAMESPACE.length) !== XMP_NAMESPACE) return false;
-  const xmp = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+  if (marker !== JPEG_APP1 || end - start <= XMP_NAMESPACE.length) return false;
+  if (ascii(body, start, start + XMP_NAMESPACE.length) !== XMP_NAMESPACE) return false;
+  const xmp = Buffer.from(body.buffer, body.byteOffset + start, end - start);
   return GAIN_MAP_XMP.some(([namespace, property]) => xmp.includes(namespace) && xmp.includes(property));
 }
-
 // Walks the segments before the first scan, giving `visit` where each one's data starts and ends. Undefined when a
 // segment does not fit the input. A header that states several frame sizes, or none, has no frame to rely on.
 function readJpegHeader(

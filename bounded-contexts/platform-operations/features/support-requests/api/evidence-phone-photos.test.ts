@@ -1,7 +1,10 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import sharp from "sharp";
-import { canonicalizeSupportEvidenceImage, type SupportEvidenceCanonicalizationResult } from "./evidence-canonicalization";
+import {
+  canonicalizeSupportEvidenceImage,
+  type SupportEvidenceCanonicalizationResult,
+} from "./evidence-canonicalization";
 
 // Multi-Picture Format (CIPA DC-007) image types.
 const PRIMARY = 0x030000;
@@ -101,14 +104,18 @@ describe("photos from current phones", () => {
       async () => [{ type: UNDEFINED, body: withSegments(await jpeg(200, 150), segment(0xe1, APPLE_GAIN_MAP_XMP)) }],
     ],
     ["a gain map known by its picture type", async () => [{ type: GAIN_MAP, body: await jpeg(100, 75) }]],
-    ["a gain map as large as the photo", async () => [
-      { type: UNDEFINED, body: withSegments(await jpeg(400, 300), segment(0xe1, GAIN_MAP_XMP)) },
-    ]],
+    [
+      "a gain map as large as the photo",
+      async () => [{ type: UNDEFINED, body: withSegments(await jpeg(400, 300), segment(0xe1, GAIN_MAP_XMP)) }],
+    ],
     ["a reduced preview", async () => [{ type: PREVIEW_FULL_HD, body: await jpeg(200, 150) }]],
-    ["a preview and a gain map", async () => [
-      { type: PREVIEW_FULL_HD, body: await jpeg(200, 150) },
-      { type: UNDEFINED, body: gainMap },
-    ]],
+    [
+      "a preview and a gain map",
+      async () => [
+        { type: PREVIEW_FULL_HD, body: await jpeg(200, 150) },
+        { type: UNDEFINED, body: gainMap },
+      ],
+    ],
   ])("stores only the photo from a JPEG that also holds %s", async (_name, extras) => {
     const image = stored(await accept(indexed(primary, await extras())));
     expect(image.equals(stored(await accept(primary)))).toBe(true);
@@ -125,55 +132,93 @@ describe("JPEGs that hold other pictures", () => {
     ["a burst of pictures without a type", () => indexed(primary, [{ type: UNDEFINED, body: second }])],
     ["a smaller picture without a type", () => indexed(primary, [{ type: UNDEFINED, body: small }])],
     ["a second primary picture", () => indexed(primary, [{ type: PRIMARY, body: small }])],
-    ["a gain map and another picture", () =>
-      indexed(primary, [{ type: UNDEFINED, body: gainMap }, { type: UNDEFINED, body: small }])],
+    [
+      "a gain map and another picture",
+      () =>
+        indexed(primary, [
+          { type: UNDEFINED, body: gainMap },
+          { type: UNDEFINED, body: small },
+        ]),
+    ],
     ["a stereo view that also claims to be a gain map", () => indexed(primary, [{ type: DISPARITY, body: gainMap }])],
-    ["a gain map listed by a picture of a panorama", () =>
-      indexed(primary, [{ type: UNDEFINED, body: gainMap }], PANORAMA)],
+    [
+      "a gain map listed by a picture of a panorama",
+      () => indexed(primary, [{ type: UNDEFINED, body: gainMap }], PANORAMA),
+    ],
     ["a preview as large as the photo", () => indexed(primary, [{ type: PREVIEW_FULL_HD, body: second }])],
-    ["a preview of another shape", async () =>
-      indexed(primary, [{ type: PREVIEW_FULL_HD, body: await jpeg(150, 200) }])],
-    ["a gain map of another shape", async () =>
-      indexed(primary, [
-        { type: UNDEFINED, body: withSegments(await jpeg(100, 100), segment(0xe1, GAIN_MAP_XMP)) },
-      ])],
-    ["a gain map larger than the photo", async () =>
-      indexed(primary, [
-        { type: UNDEFINED, body: withSegments(await jpeg(800, 600), segment(0xe1, GAIN_MAP_XMP)) },
-      ])],
-    ["more companions than a camera writes", () =>
-      indexed(primary, Array.from({ length: 4 }, () => ({ type: UNDEFINED, body: gainMap })))],
+    [
+      "a preview of another shape",
+      async () => indexed(primary, [{ type: PREVIEW_FULL_HD, body: await jpeg(150, 200) }]),
+    ],
+    [
+      "a gain map of another shape",
+      async () =>
+        indexed(primary, [{ type: UNDEFINED, body: withSegments(await jpeg(100, 100), segment(0xe1, GAIN_MAP_XMP)) }]),
+    ],
+    [
+      "a gain map larger than the photo",
+      async () =>
+        indexed(primary, [{ type: UNDEFINED, body: withSegments(await jpeg(800, 600), segment(0xe1, GAIN_MAP_XMP)) }]),
+    ],
+    [
+      "more companions than a camera writes",
+      () =>
+        indexed(
+          primary,
+          Array.from({ length: 4 }, () => ({ type: UNDEFINED, body: gainMap })),
+        ),
+    ],
   ])("refuses %s", async (_name, body) => {
     expect(await accept(await body())).toStrictEqual(animated);
   });
 
   it.each<[string, () => Uint8Array]>([
-    ["past the end of the file", () => indexed(primary, [{ type: UNDEFINED, body: gainMap, size: gainMap.length + 1 }])],
+    [
+      "past the end of the file",
+      () => indexed(primary, [{ type: UNDEFINED, body: gainMap, size: gainMap.length + 1 }]),
+    ],
     ["at an offset past the file", () => indexed(primary, [{ type: UNDEFINED, body: gainMap, at: 0x7fffffff }])],
-    ["with the largest size and offset", () =>
-      indexed(primary, [{ type: UNDEFINED, body: gainMap, at: 0xffffffff, size: 0xffffffff }])],
+    [
+      "with the largest size and offset",
+      () => indexed(primary, [{ type: UNDEFINED, body: gainMap, at: 0xffffffff, size: 0xffffffff }]),
+    ],
     ["over the photo itself", () => indexed(primary, [{ type: PREVIEW_FULL_HD, body: small, at: 10 }])],
     ["with no bytes", () => indexed(primary, [{ type: UNDEFINED, body: gainMap, size: 0 }])],
     ["cut inside its header", () => indexed(primary, [{ type: UNDEFINED, body: gainMap, size: 40 }])],
     ["in another data format", () => indexed(primary, [{ type: 0x01000000, body: gainMap }])],
     ["that is no JPEG", () => indexed(primary, [{ type: UNDEFINED, body: new Uint8Array(gainMap.length) }])],
-    ["that lists pictures of its own", () =>
-      indexed(primary, [{ type: UNDEFINED, body: indexed(gainMap, [{ type: UNDEFINED, body: small }]) }])],
-    ["whose gain map note stands after its picture", () =>
-      indexed(primary, [
-        { type: UNDEFINED, body: new Uint8Array(Buffer.concat([small, segment(0xe1, GAIN_MAP_XMP)])) },
-      ])],
-    ["whose ISO 21496-1 segment holds only a version", () =>
-      indexed(primary, [{ type: UNDEFINED, body: withSegments(small, segment(0xe2, ISO_NAMESPACE + "\0".repeat(4))) }])],
-    ["whose gain map note is only a comment", () =>
-      indexed(primary, [{ type: UNDEFINED, body: withSegments(small, segment(0xfe, GAIN_MAP_XMP)) }])],
-    ["whose note names the namespace but no gain map", () =>
-      indexed(primary, [
-        {
-          type: UNDEFINED,
-          body: withSegments(small, segment(0xe1, `${XMP}<x xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/"/>`)),
-        },
-      ])],
+    [
+      "that lists pictures of its own",
+      () => indexed(primary, [{ type: UNDEFINED, body: indexed(gainMap, [{ type: UNDEFINED, body: small }]) }]),
+    ],
+    [
+      "whose gain map note stands after its picture",
+      () =>
+        indexed(primary, [
+          { type: UNDEFINED, body: new Uint8Array(Buffer.concat([small, segment(0xe1, GAIN_MAP_XMP)])) },
+        ]),
+    ],
+    [
+      "whose ISO 21496-1 segment holds only a version",
+      () =>
+        indexed(primary, [
+          { type: UNDEFINED, body: withSegments(small, segment(0xe2, ISO_NAMESPACE + "\0".repeat(4))) },
+        ]),
+    ],
+    [
+      "whose gain map note is only a comment",
+      () => indexed(primary, [{ type: UNDEFINED, body: withSegments(small, segment(0xfe, GAIN_MAP_XMP)) }]),
+    ],
+    [
+      "whose note names the namespace but no gain map",
+      () =>
+        indexed(primary, [
+          {
+            type: UNDEFINED,
+            body: withSegments(small, segment(0xe1, `${XMP}<x xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/"/>`)),
+          },
+        ]),
+    ],
   ])("refuses an indexed picture %s", async (_name, body) => {
     expect(await accept(body())).toStrictEqual(animated);
   });
