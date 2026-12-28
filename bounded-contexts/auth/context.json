@@ -315,6 +315,14 @@
               "readModelTable": "identity_sessions"
             }
           ]
+        },
+        {
+          "routePath": "/passkeys",
+          "methods": ["GET", "HEAD"],
+          "dependencies": [
+            { "readModelTable": "auth_identity_users" },
+            { "readModelTable": "auth_identity_user_emails" }
+          ]
         }
       ]
     }
