@@ -55,9 +55,10 @@ describe("a refused reported-content command", () => {
         body: JSON.stringify({ action: "unlist", note: "secret note" }),
       });
       const acknowledge = await refused.request("/listing/lst_1/acknowledge", { method: "POST" });
-      expect([action.status, acknowledge.status]).toEqual([400, 400]);
+      const [status, named] = code === "action-outdated" ? [409, "action_outdated"] : [400, "validation_failed"];
+      expect([action.status, acknowledge.status]).toEqual([status, status]);
       const answer = (await action.json()) as { error: { code: string; reason: string; message: string } };
-      expect(answer.error).toMatchObject({ code: "validation_failed", reason: code });
+      expect(answer.error).toMatchObject({ code: named, reason: code });
       expect(answer.error.message).toMatch(/^[A-Z].+\.$/);
       expect(answer.error.message).not.toContain("secret note");
       expect(await acknowledge.json()).toEqual(answer);

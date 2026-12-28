@@ -109,8 +109,9 @@ function rejectionMessage(code: ReportedContentActionRejectionCode): string {
 /** The bounded code and its sentence are the whole explanation; request text is never echoed. */
 function rejected({ code: reason }: ReportedContentActionRejectedError) {
   // The page tells this one with who took the latest action, so it has a code of its own.
-  const code = reason === "action-outdated" ? "action_outdated" : "validation_failed";
-  return { error: { code, reason, message: rejectionMessage(reason) } };
+  const outdated = reason === "action-outdated";
+  const error = { code: outdated ? "action_outdated" : "validation_failed", reason, message: rejectionMessage(reason) };
+  return [{ error }, outdated ? 409 : 400] as const;
 }
 
 export function createReportedContentRoutes(services: ReportedContentServices) {
@@ -194,9 +195,7 @@ export function createReportedContentRoutes(services: ReportedContentServices) {
       );
       return c.json({ id: result.actionId, recordedAt: result.recordedAt });
     } catch (error) {
-      if (error instanceof ReportedContentActionRejectedError) {
-        return c.json(rejected(error), error.code === "action-outdated" ? 409 : 400);
-      }
+      if (error instanceof ReportedContentActionRejectedError) return c.json(...rejected(error));
       throw error;
     }
   });
@@ -218,7 +217,7 @@ export function createReportedContentRoutes(services: ReportedContentServices) {
         ),
       );
     } catch (error) {
-      if (error instanceof ReportedContentActionRejectedError) return c.json(rejected(error), 400);
+      if (error instanceof ReportedContentActionRejectedError) return c.json(...rejected(error));
       throw error;
     }
   });

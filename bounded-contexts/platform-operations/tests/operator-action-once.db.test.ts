@@ -168,8 +168,10 @@ describeDb.each(actions)("an operator action sent more than once: $name", (actio
   const types = async () => (await recorded()).map((event) => event.event_type);
   /** When the latest action was recorded, as the queue's read returns it. */
   async function latest() {
-    const at = (await recorded()).filter((event) => event.event_type.endsWith(".action-recorded")).at(-1)!.payload.recordedAt;
-    const read = await pools["platform-operations"].query<{ at: string }>("SELECT $1::timestamptz::text AS at", [at]);
+    const actions = (await recorded()).filter((event) => event.event_type.endsWith(".action-recorded"));
+    const read = await pools["platform-operations"].query<{ at: string }>("SELECT $1::timestamptz::text AS at", [
+      actions.at(-1)!.payload.recordedAt,
+    ]);
     return read.rows[0]!.at;
   }
 
