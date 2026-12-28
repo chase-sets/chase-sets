@@ -4,7 +4,7 @@ Public Presence controls **who** enters beta. Argo Rollouts controls the deploym
 
 ## Before admitting a wave
 
-1. Open Campaign Analytics and confirm the active policy revision. Wave 1 requires at least 500 total signups, 50 Qualified Seller Signups, and all five supported games at five or more Qualified Seller Signups each.
+1. Open Campaign Analytics and confirm the active policy revision. Wave 1 requires at least 500 total signups, 50 Qualified Seller Signups, and all five supported games at five or more Qualified Seller Signups each. Signups made by our own release checks are in none of these counts and cannot be admitted.
 2. For waves 2 and 3, record checkout failure rate below 2%, near-real-time projections with no sustained backlog, and support load within solo-operator capacity. A date alone never clears these gates.
 3. Confirm the policy's `inviteCount` and `rolloutExposurePercent` for the wave. The launch policy pairs 100/10%, 250/25%, and 500/50%; revisions must keep the exposure on an analyzed Argo weight.
 
