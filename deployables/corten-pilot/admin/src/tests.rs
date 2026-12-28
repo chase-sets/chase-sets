@@ -5734,7 +5734,7 @@ async fn the_attention_queue_names_a_required_field_that_a_sets_drafts_lack() {
     let (status, _, html) = pilot.send(get("/catalog/scopes", Some("queue-missing-field"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Rarity is missing in Evolving Skies"), "{html}");
-    assert!(html.contains("Trading Card · drafts that can&#x27;t be published: 1412"), "{html}");
+    assert!(html.contains("Trading Card · drafts that can&#39;t be published: 1412"), "{html}");
     assert!(
         html.contains(&format!(r#"form="attention-open" name="item" value="{MISSING_FIELD}">Review drafts</button>"#)),
         "{html}"
