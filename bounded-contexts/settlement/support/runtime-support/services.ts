@@ -29,6 +29,11 @@ import type { PayoutDestinationFrictionPolicy, SensitiveActionVerifier } from ".
 import type { ProviderWebhookTelemetry } from "@chase-sets/http/provider-errors";
 import type { WalletFundingRefundAttentionPort } from "../../features/wallets/api/funding-refund-attention-port";
 import {
+  createClosedAccountBalances,
+  type ClosedAccountBalances,
+  type ClosedAccountsPort,
+} from "../../features/wallets/read-model/closed-account-balances";
+import {
   validateMarketplaceLabelPostageActivation,
   type MarketplaceLabelPostageActivation,
 } from "../../features/wallets/integrations/fulfillment-source/label-postage-policy";
@@ -59,6 +64,8 @@ export type SettlementHostPorts = Readonly<{
    * Unbound, a refund failure fact waits and credits nothing.
    */
   walletFundingRefundAttention?: WalletFundingRefundAttentionPort;
+  /** Identity's closed accounts, for Money Health's list of those whose wallet is not empty. Unbound, it says so. */
+  closedAccounts?: ClosedAccountsPort;
 }>;
 
 export type SettlementServices = Readonly<{
@@ -77,6 +84,7 @@ export type SettlementServices = Readonly<{
   marketplaceLabelPostageActivation?: MarketplaceLabelPostageActivation;
   readCommittedManualPayoutReviewBadge?: CommittedManualPayoutReviewBadgeReader;
   walletFundingRefundAttention?: WalletFundingRefundAttentionPort;
+  closedAccountBalances?: ClosedAccountBalances;
   projectors: readonly ProjectionHandlerSet[];
   pool: PgTransactionalPool;
   db: PgQueryable;
@@ -185,6 +193,7 @@ export function createSettlementServices(
     policies,
     ...(activation === undefined ? {} : { marketplaceLabelPostageActivation: activation }),
     ...(ports.walletFundingRefundAttention ? { walletFundingRefundAttention: ports.walletFundingRefundAttention } : {}),
+    ...(ports.closedAccounts ? { closedAccountBalances: createClosedAccountBalances(db, ports.closedAccounts) } : {}),
     projectors: [
       ...wallets.projectors,
       ...protectionCoverage.projectors,

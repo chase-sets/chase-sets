@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
 import { describe, expect, it, vi } from "vitest";
 import type { SettlementApiEnv } from "../../../api";
+import type { ClosedAccountBalances } from "../../wallets/read-model/closed-account-balances";
 import { createMoneyMovementWebhookRoutes, createPayoutRoutes } from "./route";
 import { toPayoutReconciliationJobStatus, type PayoutReconciliationJob, type PayoutServices } from "./runtime";
 import { ProviderWebhookError } from "@chase-sets/http/provider-errors";
@@ -14,7 +15,12 @@ const context = {
   },
 };
 
-function createAuthenticatedApp(services: unknown, permissions: readonly string[] | null, roleKey = "seller") {
+function createAuthenticatedApp(
+  services: unknown,
+  permissions: readonly string[] | null,
+  roleKey = "seller",
+  closedAccountBalances?: ClosedAccountBalances,
+) {
   const app = new Hono<SettlementApiEnv>();
   app.use("*", async (c, next) => {
     c.set(
@@ -34,7 +40,7 @@ function createAuthenticatedApp(services: unknown, permissions: readonly string[
     c.set("context", permissions ? context : null);
     await next();
   });
-  app.route("/", createPayoutRoutes(services as PayoutServices));
+  app.route("/", createPayoutRoutes(services as PayoutServices, closedAccountBalances));
   return app;
 }
 
@@ -634,6 +640,9 @@ describe("platform payout read authority", () => {
         negative_balance_accounts: s.balances,
         negative_balance_total: 2,
         balance_credit_shortfalls: s.shortfalls,
+        closed_account_balances_status: "unbound",
+        closed_account_balances: null,
+        closed_account_balances_total: null,
       });
       expect(s.listPayoutsNeedingReconciliation).toHaveBeenCalledExactlyOnceWith({ accountId, limit: 25 });
       expect(s.listReconciliationRuns).toHaveBeenCalledExactlyOnceWith({ limit: 10 });
@@ -667,6 +676,33 @@ describe("platform payout read authority", () => {
       expect(s.getProviderHealth).toHaveBeenLastCalledWith();
     },
   );
+
+  it("lists closed accounts whose wallet is not empty, and keeps the rest when they can't be read", async () => {
+    const items = [{ account_id: "acc_closed", available_balance_amount: "12.50" }];
+    const list = vi.fn(async () => ({ items, total: 1 }) as never);
+    const health = async () => {
+      const response = await createAuthenticatedApp(services(), ["payouts.reconcile"], "seller", list).request(
+        "/money-health",
+      );
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+
+    await expect(health()).resolves.toMatchObject({
+      closed_account_balances_status: "ok",
+      closed_account_balances: items,
+      closed_account_balances_total: 1,
+    });
+    expect(list).toHaveBeenCalledExactlyOnceWith({ limit: 25 });
+
+    list.mockRejectedValue(new Error("identity is down"));
+    await expect(health()).resolves.toMatchObject({
+      negative_balance_total: 2,
+      closed_account_balances_status: "unavailable",
+      closed_account_balances: null,
+      closed_account_balances_total: null,
+    });
+  });
 
   it.each(readPaths)("denies view-only and signed-out callers to %s before any service", async (path) => {
     for (const permissions of [["payouts.view"], null]) {
