@@ -363,6 +363,156 @@ describeDb("promotion target exclusion through real Catalog services", () => {
       await expect(promoteCard()).rejects.toThrow("promotion-target-resume-conflict");
       expect(await itemHistory(targetId)).toEqual([]);
     });
+
+    describe("whose picture is refused by then", () => {
+      const unknownPicture = "https://tcgplayer-cdn.tcgplayer.com/product/1_200w.jpg";
+
+      /** The provider's own host sends the request on to a host that is on no list. */
+      function redirectElsewhere() {
+        const fetcher = vi.fn(async () => new Response(null, { status: 302, headers: { location: unknownPicture } }));
+        vi.stubGlobal("fetch", fetcher);
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        return () => fetcher.mock.calls.map(([url]: unknown[]) => String(url));
+      }
+
+      it.each([
+        ["before the Item was written", 2],
+        ["after the Item was written", 3],
+      ])("completes a first promotion that stopped %s with the picture of its plan", async (_name, commit) => {
+        await serve("#884422");
+        await recordCard("first");
+        const stored = await stoppedWithOtherNames(commit);
+        const asked = redirectElsewhere();
+
+        await expect(promoteCard()).resolves.toMatchObject({ catalogItemId: targetId });
+
+        expect(await pictures()).toEqual([stored]);
+        expect(asked().filter((url) => url === unknownPicture)).toEqual([]);
+        await expectPromoted();
+      });
+
+      it("completes a refresh that stopped before the Item was written with the picture of its plan", async () => {
+        await serve("#884422");
+        await recordCard("first");
+        await promoteCard();
+        await serve("#224488");
+        await recordCard("second");
+        const stored = await stoppedWithOtherNames(2);
+        redirectElsewhere();
+
+        await promoteCard();
+
+        expect(await pictures()).toEqual([expect.not.arrayContaining(stored), stored]);
+        await expectPromoted();
+      });
+    });
+  });
+
+  describe("a refresh whose picture is refused", () => {
+    const { storage, serve } = usePromotionPictures();
+    const id = "refused-A";
+    const targetId = sourceObservationTargetId(id);
+    const unknownPicture = "https://tcgplayer-cdn.tcgplayer.com/product/1_200w.jpg";
+    const promoteCard = () =>
+      createCatalogServices(pool, { catalogAssetStorage: storage }).sourceObservations.promoteObservation({
+        observationId: id,
+        context,
+      });
+    const revised = (illustrator: string) => ({
+      card: { ...tcgdexCard.card, illustrator },
+      catalogHashMaterial: { ...tcgdexCard.catalogHashMaterial, illustrator } as never,
+    });
+    const isPicture = ({ eventType }: Readonly<{ eventType: string }>) =>
+      eventType === "catalog.catalog-item.image-urls-set" ||
+      eventType === "catalog.catalog-item.product-asset-sets-set";
+    const item = async () =>
+      (await itemHistory(targetId))
+        .map(createPassthroughDomainEventCodec<CatalogItemEvent>().decode)
+        .reduce(evolveCatalogItem, initialCatalogItemState);
+
+    /** What the release before the host check bound for a card whose address is refused now. */
+    const planOfBefore = () => retainedPlan(id, undefined, { sourceImageUrls: [unknownPicture] }, "unchecked");
+
+    async function status() {
+      await drainLocalProjectionHandlerSets("catalog", pool, services.sourceObservations.projectors);
+      const rows = await pool.query("SELECT status FROM catalog_source_observations WHERE observation_id = $1", [id]);
+      return rows.rows;
+    }
+
+    it("keeps the Item's picture, takes the record's other facts, and can be promoted again", async () => {
+      await serve("#884422");
+      await record(id, undefined, {
+        ...revised("first"),
+        imageBaseUrl: "https://assets.tcgdex.net/en/sv/sv01/001",
+      } as never);
+      await promoteCard();
+      const before = await item();
+      expect(before.productAssetSets).toHaveLength(1);
+      const pictureEvents = (await itemHistory(targetId)).filter(isPicture);
+      vi.mocked(fetch).mockClear();
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+      for (const illustrator of ["second", "third"]) {
+        await record(id, undefined, {
+          ...revised(illustrator),
+          imageBaseUrl: "https://synthetic.invalid/en/sv/sv01/001",
+          sourceImageUrls: [unknownPicture],
+        } as never);
+        await promoteCard();
+
+        const after = await item();
+        expect(after.fieldValues).not.toEqual(before.fieldValues);
+        expect(JSON.stringify(after.fieldValues)).toContain(illustrator);
+        expect(after.productAssetSets).toEqual(before.productAssetSets);
+        expect(after.imageUrls).toEqual(before.imageUrls);
+        expect((await itemHistory(targetId)).filter(isPicture)).toEqual(pictureEvents);
+        expect(await status()).toEqual([{ status: "promoted" }]);
+      }
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it("still removes the picture when the record names none", async () => {
+      await serve("#884422");
+      await record(id, undefined, {
+        ...revised("first"),
+        imageBaseUrl: "https://assets.tcgdex.net/en/sv/sv01/001",
+      } as never);
+      await promoteCard();
+      await record(id, undefined, { ...revised("second"), sourceImageUrls: [] });
+
+      await promoteCard();
+
+      expect(await item()).toMatchObject({ imageUrls: [], productAssetSets: [] });
+    });
+
+    it("finishes a promotion an earlier release wrote but did not record, then takes the refused address away", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const retained = await planOfBefore();
+      const session = await boundSession(id, retained);
+      await session.preparePlan(retained.plan);
+      await session.applyCommands(retained.plan.commands, context);
+      expect((await item()).imageUrls).toEqual([unknownPicture]);
+      const written = await itemHistory(targetId);
+
+      await promoteCard();
+      expect(await itemHistory(targetId)).toEqual(written);
+      expect(await status()).toEqual([{ status: "promoted" }]);
+
+      await promoteCard();
+      expect((await item()).imageUrls).toEqual([]);
+    });
+
+    it("never writes the refused address of a plan an earlier release bound but did not write", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const retained = await planOfBefore();
+      await (await boundSession(id, retained)).preparePlan(retained.plan);
+
+      // No try can finish this one: the plan stays bound and the record stays in review.
+      for (let attempt = 0; attempt < 2; attempt++)
+        await expect(promoteCard()).rejects.toThrow("promotion-target-resume-conflict");
+      expect(await itemHistory(targetId)).toEqual([]);
+      expect(await status()).toEqual([{ status: "observed" }]);
+    });
   });
 
   it("allocates once for a legacy-only shared-port member set", async () => {

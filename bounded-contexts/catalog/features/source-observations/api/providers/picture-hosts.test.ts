@@ -3,7 +3,6 @@ import { fetchKnownPicture, isKnownPictureUrl, PictureHostRefusedError } from ".
 
 const known: readonly (readonly [string, string])[] = [
   ["lorcanajson", "https://images.lorcanajson.org/cards/en/1/041.webp"],
-  ["lorcanajson", "https://api.lorcana.ravensburger.com/images/en/set1/1_synthetic.jpg"],
   ["lorcast", "https://cards.lorcast.io/card/digital/large/synthetic.avif"],
   ["lorcast", "https://cards.lorcast.io/card/digital/large/synthetic.avif?1709690747"],
   ["scrydex", "https://images.scrydex.com/lorcana/synthetic/large"],
@@ -20,12 +19,13 @@ describe("known picture hosts", () => {
     expect(isKnownPictureUrl(providerKey, url)).toBe(true);
   });
 
-  it.each(providers)("never knows a TCGplayer host, or an unheard-of one, for %s", (providerKey) => {
+  it.each(providers)("never knows TCGplayer's hosts, Ravensburger's, or an unheard-of one for %s", (providerKey) => {
     for (const url of [
       "https://tcgplayer-cdn.tcgplayer.com/product/1_200w.jpg",
       "https://product-images.tcgplayer.com/1.jpg",
       "https://www.tcgplayer.com/1.jpg",
       "https://tcgplayer.com/1.jpg",
+      "https://api.lorcana.ravensburger.com/images/en/set1/1_synthetic.jpg",
       "https://synthetic.invalid/1.jpg",
       "",
       "not an address",
@@ -48,10 +48,10 @@ describe("known picture hosts", () => {
   });
 
   const picture = "https://images.lorcanajson.org/cards/en/1/041.webp";
-  const ask = (answer: (url: string) => Response, url = picture) => {
+  const ask = (answer: (url: string) => Response, url = picture, providerKey = "lorcanajson") => {
     const fetcher = vi.fn<typeof fetch>(async (input) => answer(String(input)));
     const asked = () => fetcher.mock.calls.map(([input]) => String(input));
-    const result = fetchKnownPicture({ provider: "catalog-mirror", providerKey: "lorcanajson", url, fetcher });
+    const result = fetchKnownPicture({ provider: "catalog-mirror", providerKey, url, fetcher });
     return { fetcher, asked, result };
   };
   const redirect = (location: string, status = 302) => new Response(null, { status, headers: { location } });
@@ -63,10 +63,15 @@ describe("known picture hosts", () => {
   });
 
   it.each([301, 302, 303, 307, 308])("follows a %i to another of the provider's own hosts", async (status) => {
-    const target = "https://api.lorcana.ravensburger.com/images/en/set1/1_synthetic.jpg";
-    const { asked, result } = ask((url) => (url === picture ? redirect(target, status) : new Response("picture")));
+    const first = "https://images.scrydex.com/lorcana/synthetic/large";
+    const target = "https://cdn.scrydex.com/lorcana/synthetic/large";
+    const { asked, result } = ask(
+      (url) => (url === first ? redirect(target, status) : new Response("picture")),
+      first,
+      "scrydex",
+    );
     await expect((await result).text()).resolves.toBe("picture");
-    expect(asked()).toEqual([picture, target]);
+    expect(asked()).toEqual([first, target]);
   });
 
   it("follows a redirect given without its host", async () => {

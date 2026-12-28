@@ -5,7 +5,7 @@ import { sendCatalogProviderRequest, type ProviderSendProvider } from "./provide
  * provider record holds. TCGplayer has none on purpose: Chase Sets never sends it a request.
  */
 const PICTURE_HOSTS: ReadonlyMap<string, readonly string[]> = new Map([
-  ["lorcanajson", ["images.lorcanajson.org", "api.lorcana.ravensburger.com"]],
+  ["lorcanajson", ["images.lorcanajson.org"]],
   ["lorcast", ["cards.lorcast.io"]],
   ["scrydex", ["images.scrydex.com", "cdn.scrydex.com"]],
   ["scryfall", ["cards.scryfall.io"]],

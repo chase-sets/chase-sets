@@ -10,11 +10,13 @@ import {
   verifyObservationPack,
   writeObservationPack,
   writeObservationPackAcceptance,
-  type ObservationPackBundle,
   type ObservationPackIdentityInput,
   type ObservationPackObjectStorage,
 } from "../bounded-contexts/catalog/features/source-observations/api/observation-pack.ts";
-import { captureObservationPack as captureObservationPackFromAdapter } from "../bounded-contexts/catalog/features/source-observations/api/observation-pack-capture.ts";
+import {
+  captureObservationPack as captureObservationPackFromAdapter,
+  type CapturedObservationPack,
+} from "../bounded-contexts/catalog/features/source-observations/api/observation-pack-capture.ts";
 import { resolveTcgdexImageReference } from "../bounded-contexts/catalog/features/source-observations/api/providers/tcgdex/image-reference.ts";
 import {
   getActiveCatalogProviderIntegrationProfileVersion,
@@ -46,10 +48,7 @@ const DEFAULT_SPACE_REGION = "nyc3";
 const DEFAULT_SPACE_ENDPOINT = "https://nyc3.digitaloceanspaces.com";
 
 export type ObservationPackCapturePresetKey =
-  | "pokemon-prismatic-evolutions"
-  | "mtg-time-spiral"
-  | "one-piece-romance-dawn"
-  | "lorcana-the-first-chapter";
+  "pokemon-prismatic-evolutions" | "mtg-time-spiral" | "one-piece-romance-dawn" | "lorcana-the-first-chapter";
 
 type ObservationPackCapturePreset = Readonly<{
   key: ObservationPackCapturePresetKey;
@@ -166,7 +165,7 @@ export async function captureObservationPack(input: {
   capturedAt: string;
   fetch?: typeof globalThis.fetch;
   credentialValues?: readonly string[];
-}): Promise<ObservationPackBundle> {
+}): Promise<CapturedObservationPack> {
   return captureObservationPackFromAdapter({
     definition: input.preset,
     profile: input.profileVersion,
@@ -222,6 +221,7 @@ export async function runCatalogObservationPackCli(
         readBackVerified: true,
         replayEligible: false,
         counts: readBack.counts,
+        refusedImageReferences: bundle.refusedImageReferences,
         manifestKey: write.manifestKey,
       });
       return 0;

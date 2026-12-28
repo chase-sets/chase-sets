@@ -420,6 +420,38 @@ describe("planCatalogProviderPromotionCommands", () => {
     );
   });
 
+  it.each(["create", "refresh"] as const)(
+    "never plans a Pokemon sealed product's address that is on no known picture host in a %s",
+    async (mode) => {
+      const input = {
+        profile: tcgplayerPokemonSealedProductProviderProfile,
+        profileKey: "pokemon-sealed-product-sku",
+        profileVersion: "2026.07.13",
+        providerKey: "tcgplayer",
+        externalKey: "497105",
+        mode,
+        catalogItemId: "cat_pokemon_sealed_497105" as CatalogItemId,
+        normalized: pokemonSealedProductObservation({
+          imageUrls: ["https://tcgplayer-cdn.tcgplayer.com/product/497105_200w.jpg"],
+        }),
+        catalog: pokemonSealedProductCatalogMapping(),
+        expansionReferenceId: "ref_expansion_scarlet_violet" as ReferenceRecordId,
+        metadata: { title: "Scarlet & Violet Elite Trainer Box", subtitle: "" },
+        productAssetSet: null,
+      };
+      const usual = await planPromotion(input);
+      expect(usual.plan?.commands).toContainEqual({ type: "SetCatalogItemImageUrls", imageUrls: [] });
+
+      const kept = await planPromotion({ ...input, picturePlan: "kept" });
+      expect(kept.plan?.commands).toEqual(
+        usual.plan?.commands.filter(
+          ({ type }) => type !== "SetCatalogItemImageUrls" && type !== "SetCatalogItemProductAssetSets",
+        ),
+      );
+      expect(JSON.stringify([usual, kept])).not.toContain("tcgplayer-cdn");
+    },
+  );
+
   it("plans Pokemon sealed-product refresh without recreating Catalog structure", async () => {
     const result = await planPromotion({
       profile: tcgplayerPokemonSealedProductProviderProfile,
@@ -456,10 +488,8 @@ describe("planCatalogProviderPromotionCommands", () => {
     ]);
     expect(result.plan?.commands).toEqual(
       expect.arrayContaining([
-        {
-          type: "SetCatalogItemImageUrls",
-          imageUrls: ["https://images.example/pokemon/scarlet-violet-etb.jpg"],
-        },
+        // The product's address is on no known picture host.
+        { type: "SetCatalogItemImageUrls", imageUrls: [] },
         { type: "SetCatalogItemProductAssetSets", productAssetSets: [] },
       ]),
     );

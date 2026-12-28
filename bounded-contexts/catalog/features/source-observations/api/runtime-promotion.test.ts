@@ -1376,6 +1376,37 @@ describe("source observation runtime: promotion and reapply", () => {
     expect(logged.join()).not.toContain("tcgplayer-cdn");
   });
 
+  it("refreshes a Lorcana card without touching its picture when the new address is on no known picture host", async () => {
+    const harness = createChangedObservationRefreshHarness({
+      providerKey: "lorcanajson",
+      externalKey: "card:TFC:41",
+      sourceUrl: "https://lorcanajson.org/files/current/en/sets/setdata.TFC.json",
+      sourceProfileKey: "lorcana-card-reference-data",
+      sourceProfileVersion: "2026.06.23",
+      sourceMappingFingerprint: "fingerprint:lorcanajson:lorcana-card:2026.06.23",
+      status: "changed",
+      normalized: lorcanaCardPrintObservation({
+        imageUrls: ["https://api.lorcana.ravensburger.com/images/en/set1/1_synthetic.jpg"],
+      }),
+    });
+    const services = createSourceObservationRuntime(harness.deps, harness.items, harness.referenceData);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    const result = await services.promoteObservation({ observationId: "obs_changed", context });
+    const logged = warn.mock.calls.map(([line]) => String(line));
+    warn.mockRestore();
+
+    expect(result.catalogItemId).toBe("cat_existing");
+    const types = harness.itemCommands.map((entry) => entry.command.type);
+    expect(types).toContain("ReviseCatalogItemMetadata");
+    expect(types).not.toContain("SetCatalogItemImageUrls");
+    expect(types).not.toContain("SetCatalogItemProductAssetSets");
+    expect(harness.appendedSourceEvents).toContainEqual(
+      expect.objectContaining({ eventType: "catalog.source-observation.promoted" }),
+    );
+    expect(logged.filter((line) => line.includes("PictureHostRefusedError"))).toHaveLength(1);
+  });
+
   it("reuses a partially promoted TCGdex draft Catalog Item when retrying an observed Source Observation", async () => {
     const harness = createChangedObservationRefreshHarness({
       status: "observed",

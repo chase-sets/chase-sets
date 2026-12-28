@@ -474,6 +474,12 @@ export function approvedPromotionImageUrls(input: PromotionImageEvidenceInput): 
   }
 }
 
+/** True when a record names a picture and none it names is on a known host. */
+export function namesOnlyUnknownPictures({ normalized, providerKey }: PromotionImageEvidenceInput): boolean {
+  const named = "imageUrls" in normalized ? normalized.imageUrls.map((url) => url.trim()).filter(Boolean) : [];
+  return named.length > 0 && !named.some((url) => isKnownPictureUrl(normalizeProviderKey(providerKey), url));
+}
+
 function safeImageUrls(providerKey: string, urls: readonly string[]): string[] {
   return [...new Set(urls.map((url) => url.trim()).filter((url) => isKnownPictureUrl(providerKey, url)))];
 }
