@@ -41,6 +41,7 @@ describe("staging eBay receipt actor configuration threading", () => {
         ...(entry.name === "EBAY_APPLICATION_CLIENT_SECRET" ? { secretKey: "EBAY_SANDBOX_CERT_ID" } : {}),
       })),
       { name: "EBAY_OAUTH_RUNAME", secret: true, secretKey: "EBAY_SANDBOX_RUNAME" },
+      { name: "SETTLEMENT_PREPAID_BALANCE_ENABLED", value: "true" },
       { name: actorKey, secret: true, secretKey: actorKey },
       {
         name: "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256",

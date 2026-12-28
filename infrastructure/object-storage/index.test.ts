@@ -1,4 +1,6 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer, type RequestListener } from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -175,6 +177,75 @@ describe("object storage adapters", () => {
       },
     });
     expect((sent[0] as { input: Record<string, unknown> }).input).not.toHaveProperty("ACL");
+  });
+});
+
+describe("a limited S3 call", () => {
+  /** The real client against a loopback server, so what is proved is that the request itself ends. */
+  async function withServer(
+    answer: RequestListener,
+    run: (
+      storage: ReturnType<typeof createS3ObjectStorage>,
+      seen: { requests: number; closed: number },
+    ) => Promise<void>,
+  ) {
+    const seen = { requests: 0, closed: 0 };
+    const listener: RequestListener = (request, response) => {
+      seen.requests += 1;
+      request.socket.once("close", () => (seen.closed += 1));
+      answer(request, response);
+    };
+    const server = createServer(listener).on("checkContinue", listener);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      await run(
+        createS3ObjectStorage({
+          bucket: "synthetic",
+          region: "synthetic-region-1",
+          endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+          publicBaseUrl: "https://cdn.synthetic.invalid",
+          accessKeyId: "SYNTHETIC_ACCESS_KEY",
+          secretAccessKey: "synthetic-secret",
+          forcePathStyle: true,
+          callTimeoutMs: 300,
+        }),
+        seen,
+      );
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }
+
+  const put = (bytes: number) => ({ key: "a.webp", body: new Uint8Array(bytes), contentType: "image/webp" });
+
+  // The client asks before it sends a body of 2 MB or more, so a large write waits at another step.
+  it.each([
+    ["a small write", (storage: ReturnType<typeof createS3ObjectStorage>) => storage.putObject(put(10))],
+    ["a large write", (storage: ReturnType<typeof createS3ObjectStorage>) => storage.putObject(put(3_000_000))],
+    ["a read", (storage: ReturnType<typeof createS3ObjectStorage>) => storage.getObject("a.webp")],
+    ["a delete", (storage: ReturnType<typeof createS3ObjectStorage>) => storage.deleteObjects(["a.webp"])],
+  ])("ends %s that is never answered, once and with its connection", async (_name, call) => {
+    await withServer(
+      () => {},
+      async (storage, seen) => {
+        await expect(call(storage)).rejects.toMatchObject({ name: "AbortError" });
+        await vi.waitFor(() => expect(seen).toEqual({ requests: 1, closed: 1 }));
+      },
+    );
+  });
+
+  it("ends a read whose file stops arriving part way", async () => {
+    await withServer(
+      (_request, response) => {
+        response.writeHead(200, { "content-type": "image/webp", "content-length": "1000" });
+        response.write(Buffer.alloc(10));
+      },
+      async (storage, seen) => {
+        await expect(storage.getObject("a.webp")).rejects.toThrow();
+        await vi.waitFor(() => expect(seen).toEqual({ requests: 1, closed: 1 }));
+      },
+    );
   });
 });
 

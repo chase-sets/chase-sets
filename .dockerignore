@@ -1174,6 +1174,10 @@ deployables/platform-worker/native/**/target
 !bounded-contexts/discovery/support/market-support/sitemap-backend/**/*.rs
 !bounded-contexts/discovery/support/market-support/sitemap-backend/**/Cargo.toml
 !bounded-contexts/discovery/support/market-support/sitemap-backend/**/Cargo.lock
+!bounded-contexts/inventory/features/inventory-items/api/inventory-api/**/*.rs
+!bounded-contexts/inventory/features/inventory-items/api/inventory-api/**/Cargo.toml
+!bounded-contexts/inventory/features/inventory-items/api/inventory-api/**/Cargo.lock
+!bounded-contexts/inventory/features/inventory-items/api/inventory-api/src/import_sources.json
 !bounded-contexts/marketplace/features/listings/domain/native-public-gallery/**/*.rs
 !bounded-contexts/marketplace/features/listings/domain/native-public-gallery/**/Cargo.toml
 !bounded-contexts/marketplace/features/listings/domain/native-public-gallery/**/Cargo.lock
@@ -1214,6 +1218,7 @@ bounded-contexts/discovery/features/item-detail/read-model/item-page-backend/**/
 bounded-contexts/discovery/support/market-support/account-detail-backend/**/target
 bounded-contexts/discovery/support/market-support/listing-detail-backend/**/target
 bounded-contexts/discovery/support/market-support/sitemap-backend/**/target
+bounded-contexts/inventory/features/inventory-items/api/inventory-api/**/target
 bounded-contexts/marketplace/features/listings/domain/native-public-gallery/**/target
 bounded-contexts/notifications/features/notification-center/api/notifications-api/**/target
 bounded-contexts/ordering/features/orders/api/ordering-api/**/target

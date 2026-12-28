@@ -117,6 +117,7 @@ function candidate(catalogItemId: string, title: string, semanticSimilarity?: nu
     slug: catalogItemId,
     title,
     subtitle: null,
+    card_variant: null,
     image_urls: [],
     product_asset_sets: [],
     image_fallback: null,

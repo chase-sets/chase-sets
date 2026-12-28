@@ -350,7 +350,7 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
     assert_eq!(
         pins,
         [
-            ("the jobs", 29523, 0x99d9_7ea2_858a_1ab5),
+            ("the jobs", 30820, 0x06e8_8dc2_0be8_dd39),
             ("bulk lifecycles", 9009, 0x7eae_31cd_b129_0026),
             ("every match of a filter", 577, 0x0043_3541_1972_8eac),
             ("dimensions", 8921, 0x72e9_5004_f3cb_9ce7),

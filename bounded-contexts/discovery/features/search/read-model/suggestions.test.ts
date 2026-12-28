@@ -65,6 +65,7 @@ describe("suggestDiscoveryItems", () => {
         subtitle: "Obsidian Flames 125/197",
         slug: "charizard-ex-cat-1",
         category: "Pokemon TCG",
+        card_variant: "Standard Set",
       },
     ]);
 
@@ -75,6 +76,7 @@ describe("suggestDiscoveryItems", () => {
         subtitle: "Obsidian Flames 125/197",
         slug: "charizard-ex-cat-1",
         category: "Pokemon TCG",
+        cardVariant: "Standard Set",
       },
     ]);
 

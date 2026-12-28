@@ -106,7 +106,7 @@ fn field<'a>(v: &'a Value, k: &str) -> Result<&'a str, ReadError> {
 fn item(v: &Value) -> Result<Value, ReadError> {
     Ok(json!({
         "catalog_item_id":field(v,"catalog_item_id")?, "slug":field(v,"slug")?, "title":field(v,"title")?,
-        "subtitle": v["subtitle"], "image_urls":strings(&v["image_urls"]),
+        "subtitle": v["subtitle"], "card_variant": v["card_variant"], "image_urls":strings(&v["image_urls"]),
         "product_asset_sets": if v["product_asset_sets"].is_array() { v["product_asset_sets"].clone() } else { json!([]) },
         "image_fallback": if v["image_fallback"].is_object() || v["image_fallback"].is_array() { &v["image_fallback"] } else { &Value::Null }
     }))

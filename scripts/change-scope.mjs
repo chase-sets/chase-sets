@@ -236,6 +236,8 @@ const cortenPilotCheckPatterns = [
   /^bounded-contexts\/discovery\/features\/item-detail\/domain\/rail-analytics-vocabulary\.json$/,
   // The marketplace's option labels are tested against Catalog's list.
   /^bounded-contexts\/catalog\/features\/dimensions\/api\/seed\.ts$/,
+  // Its printings are tested against Catalog's field and card Blueprint ids.
+  /^contracts\/catalog-seed\/ids\.ts$/,
   // Its connected agent page is tested to have a sentence for every reason in this list.
   /^infrastructure\/platform-runtime\/mcp-activity-reasons\.ts$/,
 ];
@@ -556,6 +558,7 @@ export const apiHostImageCrates = Object.freeze([
   "bounded-contexts/discovery/support/market-support/account-detail-backend",
   "bounded-contexts/discovery/support/market-support/listing-detail-backend",
   "bounded-contexts/discovery/support/market-support/sitemap-backend",
+  "bounded-contexts/inventory/features/inventory-items/api/inventory-api",
   "bounded-contexts/marketplace/features/listings/domain/native-public-gallery",
   "bounded-contexts/notifications/features/notification-center/api/notifications-api",
   "bounded-contexts/ordering/features/orders/api/ordering-api",
