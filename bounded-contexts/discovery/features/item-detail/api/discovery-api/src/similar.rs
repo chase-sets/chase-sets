@@ -7,7 +7,7 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_discovery_similar_items::{ReadError, Request, Select, SimilarRead, read};
 use chase_sets_event_store::Pool;
-use discovery_seller_overlay::collation::EnglishOfferCollation;
+use discovery_seller_overlay::{collation::EnglishOfferCollation, projection::OfferCollation};
 use http::{HeaderValue, header::CACHE_CONTROL};
 use serde_json::Value;
 use std::sync::OnceLock;
