@@ -806,7 +806,7 @@ fn Photos<'a>(t: SellerListingMsg, p: Pilot, id: &'a str, screen: &'a ListingScr
                 if photos.is_empty() && !readiness.needs_photos() && !l.channel_only() {
                     <div>
                         <p class={Strong}>{t.evidence_ready_title()}</p>
-                        <p>{t.evidence_ready_description()}</p>
+                        <p class={Hint}>{t.evidence_ready_description()}</p>
                     </div>
                 }
                 if !photos.is_empty() {

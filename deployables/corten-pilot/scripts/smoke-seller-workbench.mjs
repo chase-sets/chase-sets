@@ -1371,11 +1371,21 @@ async function listingProduct(width, theme, js) {
   const main = page.getByRole("main");
   const facts = main.locator("dl");
   const stock = page.locator('select[name="inventoryItemId"]');
-  const option = (name) => main.getByLabel(name, { exact: true });
+  const option = (name) => main.getByRole("combobox", { name, exact: true });
   const save = main.getByRole("button", { name: "Save as draft", exact: true });
   const choose = async (name, value) => {
+    const drawn = page.waitForResponse((answer) => answer.url().includes("=" + value));
     await option(name).selectOption(value);
-    if (!js) await main.locator("p").getByRole("button", { name: "Update options", exact: true }).first().click();
+    if (js) return drawn;
+    await main.locator("p").getByRole("button", { name: "Update options", exact: true }).first().click();
+    await drawn;
+    await page.waitForURL((at) => Array.from(at.searchParams.values()).includes(value));
+  };
+  const sellFrom = async (value) => {
+    await stock.selectOption(value);
+    if (js) return;
+    await main.getByRole("button", { name: "Use this inventory", exact: true }).click();
+    await page.waitForURL((at) => at.searchParams.get("inventoryItemId") === value);
   };
 
   await visit(page, create + "inv_card");
@@ -1396,13 +1406,14 @@ async function listingProduct(width, theme, js) {
   await choose("Grade", "mint");
   await expect(option("Grading Company")).toHaveValue("");
   // Past the browser's own check, the page names what is missing and keeps the rest.
-  await option("Form").evaluate((select) => (select.form.noValidate = true));
+  await main.locator("form").evaluate((form) => (form.noValidate = true));
   await save.click();
   await expect(main.getByText("Choose the Grading Company.", { exact: true })).toBeVisible();
   await expect(option("Grading Company")).toHaveAttribute("aria-invalid", "true");
   await expect(option("Grade")).toHaveValue("mint");
   if (js) await audit(page, main, theme);
   await capture(page, "create-options-missing", theme, js);
+  await choose("Grading Company", "psa");
 
   // Stock chosen is shown before it is listed: at once with the script, else when the form is sent.
   await openAround(stock);
@@ -1417,11 +1428,9 @@ async function listingProduct(width, theme, js) {
   await expect(option("Form")).toHaveCount(0);
   await expect(page.locator('input[name="priceAmount"]')).toHaveValue("45.00");
   // Left again, the item chosen before it is back with its options.
-  await stock.selectOption("");
-  if (!js) await page.locator("details[open]").getByRole("button", { name: "Update options", exact: true }).click();
+  await sellFrom("");
   await expect(option("Grade")).toHaveValue("mint");
-  await stock.selectOption("inv_card");
-  if (!js) await page.locator("details[open]").getByRole("button", { name: "Update options", exact: true }).click();
+  await sellFrom("inv_card");
   await expect(facts).toBeVisible();
   await save.click();
   await expect(page).toHaveURL(/\/account\/listings\/lst_/);
