@@ -1157,7 +1157,18 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     disclosures: [
       {
         sectionId: sourcesSection,
-        requiredTokens: ["tcgplayer", "browser", "buyer", "name", "address", "label", "slip", "90", "correct", "return label"],
+        requiredTokens: [
+          "tcgplayer",
+          "browser",
+          "buyer",
+          "name",
+          "address",
+          "label",
+          "slip",
+          "90",
+          "correct",
+          "return label",
+        ],
       },
     ],
   },
