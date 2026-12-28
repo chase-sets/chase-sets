@@ -1909,7 +1909,7 @@ export function createStripePaymentProcessorGateway(
       const method = await stripeRequest<StripePaymentMethodResponse>(
         `/v1/payment_methods/${encodeURIComponent(reference)}/detach`,
         { method: "POST", body: toFormBody({}) },
-        { idempotencyKey: idempotencyKey ?? `payments:payment-method:${reference}:detach` },
+        idempotencyKey === undefined ? undefined : { idempotencyKey },
       );
       return mapSavedPaymentMethod(method);
     },

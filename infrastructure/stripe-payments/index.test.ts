@@ -2469,29 +2469,6 @@ describe("Stripe payment processor gateway", () => {
     }
   });
 
-  it("sends the same idempotency key each time a payment method is detached without a caller's key", async () => {
-    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) =>
-      Response.json({ id: "pm_synthetic_removed", type: "card", customer: null }),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-    try {
-      const gateway = createStripePaymentProcessorGateway({
-        secretKey: "sk_test",
-        publishableKey: "pk_test",
-        webhookSecret: "whsec_test",
-        apiBaseUrl: "https://stripe.test",
-      });
-      await gateway.detachSavedPaymentMethod("pm_synthetic_removed");
-      await gateway.detachSavedPaymentMethod(" pm_synthetic_removed ");
-      expect(fetchMock.mock.calls.map(([, init]) => new Headers(init.headers).get("Idempotency-Key"))).toEqual([
-        "payments:payment-method:pm_synthetic_removed:detach",
-        "payments:payment-method:pm_synthetic_removed:detach",
-      ]);
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
   it("uses the local refund id for Stripe refund idempotency", async () => {
     const fetchMock = vi.fn(
       async () =>
