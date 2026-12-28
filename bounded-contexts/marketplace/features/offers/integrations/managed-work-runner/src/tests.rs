@@ -704,7 +704,7 @@ fn the_rules_are_the_incumbent_text() {
             LOADER_TS,
             "export function marketplaceRecoveryLoader",
             "\n}\n",
-            0x0a6f_2089_c6c6_4503,
+            0xe5c1_94f4_4f04_150a,
         ),
         (
             EVALUATE_TS,
