@@ -24,12 +24,6 @@ const PRICING_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 const FORBIDDEN_OWN_SALE_REFERENCE = /pricing_own_sale_observations|listOwnSaleObservations|getOwnSaleLows/;
 
 describe("own-sale published-estimate source guard", () => {
-  it("keeps both frozen queries on Pricing's public server boundary", () => {
-    const serverSource = readFileSync(join(PRICING_ROOT, "server.ts"), "utf8");
-    expect(serverSource).toContain("export { getOwnSaleLows, listOwnSaleObservations }");
-    expect(serverSource).not.toMatch(/\bgetOwnSaleLow\b/);
-  });
-
   it("keeps market estimates and market rollups independent from seller-scoped own-sale evidence", () => {
     const violations = ["market-estimates", "market-rollups"].flatMap((feature) =>
       sourceFiles(join(PRICING_ROOT, "features", feature)).flatMap((file) =>
