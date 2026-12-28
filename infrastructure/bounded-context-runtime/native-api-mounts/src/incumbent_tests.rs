@@ -50,6 +50,26 @@ fn the_typescript_is_the_one_this_follows() {
             0x5272_57de_d6d8_0b05,
         ),
         (
+            part(API_MOUNTS, "function createRouteTuningMatcher(", "\n}\n"),
+            0xe0db_71a2_f137_ebc5,
+        ),
+        (
+            part(
+                API_MOUNTS,
+                "function resolveRouteTuningForRequest(",
+                "\n}\n",
+            ),
+            0xfca7_d0b4_2c14_3f3e,
+        ),
+        (
+            part(
+                API_MOUNTS,
+                "function compileMountRelativeRoutePattern(",
+                "\n}\n",
+            ),
+            0xa83b_a307_6cdf_ade5,
+        ),
+        (
             part(HANDLED, "function isKnown(", "\n}\n"),
             0x5b99_49a4_4c02_29b6,
         ),

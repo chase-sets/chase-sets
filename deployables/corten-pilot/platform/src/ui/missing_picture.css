@@ -20,3 +20,21 @@
   letter-spacing: 0.02em;
   text-align: center;
 }
+/* A picture whose file did not load (missing_picture.js), in its own box. An outline takes no room,
+   so nothing around it moves. Pages paint and shade what is behind their photos, hence !important. */
+.lost {
+  outline: 1px dashed var(--color-border-strong);
+  outline-offset: -1px;
+  background: var(--color-surface) !important;
+  box-shadow: none !important;
+  color: var(--color-text-muted);
+  filter: none !important;
+}
+/* Only where the page says nothing itself: the outline takes a moment to draw, and until then the
+   browser would shrink an inline picture to its text. */
+:where(.lost) {
+  display: inline-block;
+}
+:where(.lost:not([height])) {
+  aspect-ratio: 5 / 7;
+}

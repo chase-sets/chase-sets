@@ -1,3 +1,4 @@
+import { actsAsPlatformAdmin } from "@chase-sets/auth-context";
 import { Hono } from "hono";
 import { submitAccountManagement } from "../../account-management/api/route-support";
 import type { AccountManagementServices } from "../../account-management/api/runtime";
@@ -5,7 +6,6 @@ import { t } from "@chase-sets/localization";
 import { parseTypedIdBoundary } from "@chase-sets/http/typed-id";
 import type { IdentityApiEnv } from "../../../api";
 import { hasPermission } from "../../../support/request-support/permissions";
-import { PLATFORM_ADMIN_ROLE_KEY } from "../../../support/runtime-support/common";
 import {
   authorizeConsentForActor,
   ConsentRecordingAuthorizationError,
@@ -74,8 +74,7 @@ export function consentRoutes(services: ConsentServices, accountManagement?: Acc
       consent.account_id === actor.accountId &&
       hasPermission(actor, "accounts.manage");
     const canManageConsent =
-      actor.roleKey === PLATFORM_ADMIN_ROLE_KEY ||
-      (consent.account_id === actor.accountId && hasPermission(actor, "security.manage"));
+      actsAsPlatformAdmin(actor) || (consent.account_id === actor.accountId && hasPermission(actor, "security.manage"));
     const subjectMatchesActor =
       (consent.subject_type === "user" && consent.user_id === actor.userId) ||
       (consent.subject_type === "account" &&

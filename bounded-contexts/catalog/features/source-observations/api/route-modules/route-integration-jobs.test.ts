@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { RowLeaseLostError, RowLeaseWaitTimeoutError } from "@chase-sets/event-core-postgres/row-lease";
 import type { SourceObservationRouteServices } from "../route";
 import { SourceObservationIntegrationJobLifecycleCommandError } from "../runtime";
+import { CatalogSyncCreditLimitRequiredError } from "../source-observation-catalog-sync-run-runtime";
 import {
   buildApp,
   bulkJobFixture,
@@ -411,6 +412,69 @@ describe("source observation routes: integration and bulk review jobs", () => {
       },
       context,
     });
+  });
+
+  it("sends an operator to a batch to import again what spends credits", async () => {
+    const app = buildApp({
+      enqueueCatalogSyncRun: vi.fn().mockRejectedValue(new CatalogSyncCreditLimitRequiredError()),
+    } as unknown as SourceObservationRouteServices);
+    const response = await app.request("/source-observations/catalog-sync-scope/runs", {
+      method: "POST",
+      body: JSON.stringify({
+        scope: {
+          productDomain: "one-piece",
+          reference: { kind: "set", scopeRecordId: "scope_one_piece_op01" },
+        },
+        importAgain: true,
+        previewedAt: "2026-12-28T10:00:00.000Z",
+      }),
+      headers: { "content-type": "application/json" },
+    });
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toMatchObject({
+      error: { code: "credit_limit_required", message: expect.stringContaining("scope sync batch") },
+    });
+  });
+
+  it("starts a sync that imports a settled set again only when the caller asks for it", async () => {
+    const enqueueCatalogSyncRun = vi.fn(async () => ({ syncRunId: "job_run" }));
+    const app = buildApp({ enqueueCatalogSyncRun } as unknown as SourceObservationRouteServices);
+    const previewedAt = "2026-12-28T10:00:00.000Z";
+    const start = (importAgain?: unknown, at: unknown = importAgain ? previewedAt : undefined) =>
+      app.request("/source-observations/catalog-sync-scope/runs", {
+        method: "POST",
+        body: JSON.stringify({
+          scope: {
+            productDomain: "pokemon",
+            reference: { kind: "expansion", scopeRecordId: "scope_pokemon_base_set" },
+          },
+          importAgain,
+          previewedAt: at,
+        }),
+        headers: { "content-type": "application/json" },
+      });
+
+    expect((await start()).status).toBe(202);
+    expect((await start(false)).status).toBe(202);
+    expect((await start(true)).status).toBe(202);
+    const inputs = (enqueueCatalogSyncRun.mock.calls as unknown as [{ importAgainSince?: string }][]).map(
+      ([input]) => input.importAgainSince,
+    );
+    expect(inputs).toEqual([undefined, undefined, previewedAt]);
+
+    // Without the time its page was read, a repeated request could not be told from a new choice.
+    for (const at of [null, "yesterday"]) {
+      const unnamed = await start(true, at);
+      expect(unnamed.status).toBe(400);
+      await expect(unnamed.json()).resolves.toMatchObject({ error: { code: "invalid_previewed_at" } });
+    }
+
+    const refused = await start("true");
+    expect(refused.status).toBe(400);
+    await expect(refused.json()).resolves.toEqual({
+      error: { code: "invalid_import_again", message: "importAgain must be true or false." },
+    });
+    expect(enqueueCatalogSyncRun).toHaveBeenCalledTimes(3);
   });
 
   it("tells callers to retry a busy sync without exposing the lease table", async () => {
