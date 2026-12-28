@@ -393,6 +393,18 @@ pub struct ReviewJob {
 pub struct ReviewProgress {
     pub completed: u64,
     pub total: u64,
+    /// What a running job's finished candidates came to. Its result says so once it ends.
+    #[serde(default)]
+    pub counts: Option<ReviewCounts>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewCounts {
+    pub promoted: u64,
+    pub deferred: u64,
+    pub skipped_not_eligible: u64,
+    pub failed: u64,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]

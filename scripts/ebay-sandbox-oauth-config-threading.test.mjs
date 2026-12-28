@@ -54,6 +54,19 @@ describe("ebay-sandbox-oauth-config-threading", () => {
       expect(example).toContain("EBAY_PRODUCTION_CONNECTION_ENABLED=false");
     }
   });
+  it("hands the custom label setting to the API and the worker alike, off unless a deployment sets it", () => {
+    for (const deployable of ["platform-api", "platform-worker"]) {
+      expect(read(`deployables/${deployable}/src/main.ts`)).toContain(
+        "ebayListingLabelsEnabled: config.ebayListingLabelsEnabled",
+      );
+      expect(read(`deployables/${deployable}/src/config.ts`)).toContain(
+        'getBooleanEnv("EBAY_LISTING_LABELS_ENABLED", false)',
+      );
+      expect(read(`deployables/${deployable}/.env.example`).split(/\r?\n/)).toContain(
+        "EBAY_LISTING_LABELS_ENABLED=false",
+      );
+    }
+  });
   it("hands the listing comparison setting to the worker, off unless a deployment sets it", () => {
     const worker = "deployables/platform-worker";
     expect(read(`${worker}/src/main.ts`)).toContain(

@@ -2,18 +2,10 @@ export {
   parseReceiptLookupCredential,
   resolveReceiptLookupServiceActor,
   type ReceiptLookupActorOptions,
-  type ReceiptLookupCredential,
 } from "./features/service-actors/api/receipt-lookup";
-export { resumeAgentGrantRevocation } from "./features/agent-grants/api/revocation";
-export {
-  createAuthSessionEpochs,
-  createAuthSessionPersistence,
-  type AuthSessionEpochs,
-  type AuthSessionTopology,
-} from "./features/sessions/api/owner-epochs";
-export { createAuthSessionAuthority, type SessionAuthorityInput } from "./features/sessions/api/session-authority";
+export type { AuthSessionEpochs, AuthSessionTopology } from "./features/sessions/api/owner-epochs";
 export type { RevokeAgentGrantPaymentInstruments } from "./features/agent-grants/api/payment-instrument-revocation";
-export { fenceAgentGrantActor, fenceAgentGrantSpendPolicy } from "./features/agent-grants/api/authority";
+export { fenceAgentGrantActor } from "./features/agent-grants/api/authority";
 export {
   createConnectorOAuthService,
   createMountedConnectorOAuthService,
@@ -41,19 +33,11 @@ export {
   type RegistrationAdmissionHostConfig,
 } from "./support/runtime-support/services";
 export {
-  SESSION_GENERATION_CAPABILITY_VERSION,
   sessionGenerationCapabilityReport,
   type SessionGenerationCapabilityReport,
 } from "./features/sessions/domain/session-generation";
 export {
-  AUTH_GUEST_CHECKOUT_PERMISSIONS,
-  AUTH_GUEST_CHECKOUT_ROLE_KEY,
-  AUTH_GUEST_CHECKOUT_USER_ID,
-  createGuestCheckoutActor,
-  isGuestCheckoutActor,
   resolveActorFromRequest,
-  resolveActorFromSessionToken,
-  resolveGuestCheckoutActor,
   type AuthLinkedPlatformAuthorizationResolver,
   type AuthRequestActorResolverOptions,
 } from "./support/runtime-support/runtime";
@@ -68,37 +52,14 @@ export {
 export {
   createUcpOAuthMetadataRoutes,
   createUcpOAuthRoutes,
-  resolveUcpScopedPermissions,
-  UCP_OAUTH_SCOPE_FAMILIES,
   UCP_OAUTH_SUPPORTED_SCOPES,
 } from "./support/ucp-support/oauth";
 export { readAuthUcpOAuthServices } from "./support/ucp-support/oauth-services";
 export {
-  AGENT_ORDER_UPDATE_TYPE,
-  AGENT_ORDER_WEBHOOK_PROJECTION,
-  AGENT_WEBHOOK_EVENT_TYPE_HEADER,
-  AGENT_WEBHOOK_ID_HEADER,
-  AGENT_WEBHOOK_ORDER_SCOPE,
-  AGENT_WEBHOOK_SIGNATURE_HEADER,
-  agentWebhookOutboxSchemaSql,
-  agentWebhookRegistrationSchemaSql,
-  buildAgentOrderWebhookProjectionHandlers,
-  createAgentWebhookDispatcher,
-  createPinnedAgentWebhookSender,
   createPostgresAgentWebhookOutbox,
-  generateAgentWebhookSigningSecret,
-  mapOrderLifecycleEventToOrderUpdate,
-  resolveAgentWebhookSigningSecret,
-  resolveAgentWebhookTargets,
-  signAgentWebhookPayload,
-  verifyAgentWebhookSignature,
-  type AgentOrderUpdatePayload,
   type AgentOrderUpdateStatus,
   type AgentWebhookDeliverySummary,
-  type AgentWebhookDispatcher,
   type AgentWebhookOutbox,
-  type AgentWebhookProjectorDeps,
-  type AgentWebhookSender,
   type AgentWebhookTarget,
 } from "./support/ucp-support/agent-webhooks";
 export {

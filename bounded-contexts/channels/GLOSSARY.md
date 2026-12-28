@@ -628,7 +628,9 @@ before the check starts, per seller (a cooldown between scans and a daily number
 of checks) and across the application (a daily call total well under eBay's
 documented limit). Each request spends one call; the check settles its
 reservation to what it used. A check the budget refuses does not start, and the
-seller sees the last results with the reason.
+seller sees the last results with the reason. Reading listings to add custom labels
+has its own small daily number per seller, so it never uses up the seller's checks,
+and counts toward the same daily total for the application.
 
 ## eBay Listing Move
 
