@@ -6,28 +6,13 @@ export {
   createSourceObservationTelemetry,
 } from "./support/runtime-support/asset-and-observation-bindings";
 export { catalogApiPermissionMiddleware } from "./support/request-support/permission-middleware";
-export {
-  resolveCatalogProductSelection,
-  type CatalogProductSelection,
-  type CatalogProductSelectionResolution,
-} from "./support/request-support/product-selection";
 export { createCatalogSavedListProductLookup } from "./support/request-support/saved-list-product-lookup";
-export { seedCatalogDatabase as bootstrapCatalogDatabase } from "./support/authoring-support/seed";
 export {
   catalogIntegrationSeedRequirements,
   inspectCatalogIntegrationSeedState,
-  inspectCatalogSeedState,
-  type CatalogIntegrationSeedAggregateState,
-  type CatalogIntegrationSeedRequirement,
 } from "./support/seed-support/catalog-integration-state";
 export { seedProductContentScenario as reconcileRepresentativeProductContentsScenario } from "./features/product-contents/api/seed";
-export {
-  catalogRealtimeManifest,
-  catalogRealtimeRegistration,
-  catalogRealtimeRouteTopics,
-  catalogRealtimeTopicPolicyManifest,
-  catalogRealtimeTopics,
-} from "./support/realtime-support/topics";
+export { catalogRealtimeManifest, catalogRealtimeTopicPolicyManifest } from "./support/realtime-support/topics";
 export {
   OBSERVATION_PACK_DECISION_LINK,
   buildObservationPack,
@@ -62,7 +47,6 @@ export type { CatalogIntegrationUnitKey } from "./features/source-observations/a
 export { sourceObservationLinkExternalKey } from "./features/source-observations/domain/domain";
 export type { SourceObservationNormalized } from "./features/source-observations/domain/domain";
 export type { CatalogItemId, ReferenceRecordId } from "./ids";
-export { createOperatorTransport } from "./features/operator-session/domain/extension/transport";
 export type { CatalogOperatorAuthority, OperatorGrantCreator } from "./features/operator-session/api/grants";
 export type { SourceObservationListItem } from "./features/source-observations/ui/contracts";
 export type { SourceObservationBulkJob } from "./features/source-observations/api/source-observation-runtime-contracts";
