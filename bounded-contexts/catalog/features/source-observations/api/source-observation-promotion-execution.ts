@@ -123,7 +123,7 @@ export async function createCatalogDraftFromObservation(input: {
       mapping: input.catalogMapping,
       normalized: input.normalized,
     });
-  const productAssetSet = await normalizePromotionProductAssetSet(input);
+  const productAssetSet = pictureToPlan(input.targetSession, "create", await normalizePromotionProductAssetSet(input));
   const setReferenceId =
     input.normalized.kind === "magic-card-print" ||
     input.normalized.kind === "magic-sealed-product" ||
@@ -214,7 +214,7 @@ export async function refreshCatalogItemFromObservation(input: {
       mapping: input.catalogMapping,
       normalized: input.normalized,
     });
-  const productAssetSet = await normalizePromotionProductAssetSet(input);
+  const productAssetSet = pictureToPlan(input.targetSession, "refresh", await normalizePromotionProductAssetSet(input));
   const setReferenceId =
     input.normalized.kind === "magic-card-print" ||
     input.normalized.kind === "magic-sealed-product" ||
@@ -552,6 +552,32 @@ export async function normalizePromotionProductAssetSet(
   return withClassifiedPictureFailure(input, () => storePromotionProductAssetSet(input));
 }
 
+/**
+ * An interrupted plan resumes only with its own picture, and a later release can give the sizes of the same source
+ * other names. So a retry takes the picture of the plan it resumes, whose files were all stored before it was bound.
+ * A create is always a first promotion or its retry. A refresh whose events the Item already holds is finished.
+ */
+function pictureToPlan(
+  session: PromotionTargetSession | undefined,
+  mode: "create" | "refresh",
+  made: ProductAssetSet | null,
+): ProductAssetSet | null {
+  if (!session || !made) return made;
+  const itemVersion = session.evidence.histories.get(`catalog.item-${session.targetId}`)?.length ?? 0;
+  for (const binding of session.evidence.bindings.values()) {
+    if (!binding?.execution) continue;
+    const events = binding.execution.batches.flat();
+    if (mode === "refresh" && itemVersion >= binding.execution.baselineVersion + events.length) continue;
+    for (const { eventType, payload } of events) {
+      if (eventType !== "catalog.catalog-item.product-asset-sets-set") continue;
+      const planned = (payload as { productAssetSets: ProductAssetSet[] }).productAssetSets.find(
+        ({ sourceHash }) => sourceHash === made.sourceHash,
+      );
+      if (planned) return planned;
+    }
+  }
+  return made;
+}
 /** An Item's own picture with its sizes made again from its stored source. No provider is asked. */
 export async function remakePromotedPicture(input: {
   deps: CatalogRuntimeDeps;
