@@ -1,3 +1,4 @@
+import { actsAsPlatformAdmin } from "@chase-sets/auth-context";
 import { createActorEventStoreContext, type ResolvedActor } from "@chase-sets/platform-runtime/auth";
 import {
   readMcpStringArgument,
@@ -67,7 +68,7 @@ function mutationResult(id: string, result: { version: number; state: Readonly<{
 }
 
 function canManageMembership(actor: ResolvedActor, accountId: string) {
-  return actor.roleKey === PLATFORM_ADMIN_ROLE_KEY || actor.accountId === accountId;
+  return actsAsPlatformAdmin(actor) || actor.accountId === accountId;
 }
 
 function requireManageableMembership(
@@ -129,7 +130,7 @@ export function createMembershipMcpHandlers(
   const listMembershipItems: McpToolHandler = async ({ actor, arguments: args }) => {
     const scopedActor = requireViewer(actor);
     const result = await services.listMemberships({
-      ...(scopedActor.roleKey === PLATFORM_ADMIN_ROLE_KEY
+      ...(actsAsPlatformAdmin(scopedActor)
         ? { search: optionalString(args, "search") }
         : { accountId: scopedActor.accountId }),
       status: optionalString(args, "status"),

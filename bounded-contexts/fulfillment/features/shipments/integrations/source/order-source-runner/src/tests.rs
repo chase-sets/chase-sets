@@ -183,7 +183,7 @@ fn the_rules_are_the_incumbent_text() {
             PROJECTION_TS,
             "    \"ordering.order.created\": async (event) => {",
             "    \"payments.payment-fraud-warning-received\"",
-            0x30e4_b1b2_e889_bf37,
+            0x9102_8231_c149_f989,
         ),
         (
             PROJECTION_TS,
@@ -361,12 +361,24 @@ fn a_created_order_replaces_its_row_and_lines() {
                     None,
                     s("NM"),
                     s("2"),
+                    None,
                 ]
             ),
             // A member of a scalar is undefined.
             (
                 LINE_SQL,
-                vec![s("ord_1"), None, s("1"), None, None, None, None, None, None]
+                vec![
+                    s("ord_1"),
+                    None,
+                    s("1"),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                ]
             ),
         ]
     );

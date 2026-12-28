@@ -351,6 +351,7 @@ pub fn CreateItemForm<'a>(
 #[component(css = InventoryPage)]
 pub fn Picker<'a>(t: InventoryMsg, p: Pilot, draft: &'a Draft, catalog: &'a Catalog) -> impl Render {
     let f = ItemFields::FIELDS;
+    let missing = catalog.unchosen().join(", ");
     let status = match catalog {
         Catalog::Idle => None,
         Catalog::Matches(_) => Some(t.list_choose_the_visible_catalog_item()),
@@ -399,6 +400,9 @@ pub fn Picker<'a>(t: InventoryMsg, p: Pilot, draft: &'a Draft, catalog: &'a Cata
                                         }
                                     </select>
                                 </label>
+                            }
+                            if !missing.is_empty() {
+                                <p class={Hint}>{p.inventory_options_missing(&missing)}</p>
                             }
                             <p>
                                 <button

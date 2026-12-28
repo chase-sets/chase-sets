@@ -7,7 +7,6 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { classifyDeploymentRootCause, redactDeployDiagnosticText } from "./platform-deploy-incident.mjs";
 import { readEnv, readOption, readRepeatedOptions } from "./lib/cli-options.mjs";
-import { isValidTimingRecord, TIMING_RECORD_PREFIX } from "./provider-browser-install-timing.mjs";
 import {
   currentPlatformDeployJobs,
   platformDeployRunScope,
@@ -48,8 +47,6 @@ const CIRCUIT_ISSUE_PAGE_SIZE = 100;
 const CIRCUIT_ISSUE_PAGE_LIMIT = 50;
 const MARKER_PATTERN = /<!--\s*delivery-failure-signature\/v1\s+([\s\S]*?)\s*-->/g;
 const SUMMARY_PATTERN = /<!-- delivery-circuit-summary:start -->[\s\S]*?<!-- delivery-circuit-summary:end -->/;
-const BROWSER_AUTHORITY_PREFIX = "provider-browser-install-authority-observation ";
-const BROWSER_INSTALL_STEP = "Install provider browser boundary";
 
 export function parseMergeGroupFailureSignaturesArgs(argv, env = process.env) {
   const repeatedLanes = readRepeatedOptions(argv, "--lane");
@@ -130,12 +127,7 @@ export function buildDeliveryFailureSignature(input) {
   };
   return {
     schemaVersion: DELIVERY_FAILURE_SIGNATURE_VERSION,
-    signature: digest(
-      JSON.stringify(
-        input.browserEvidence?.length ? { ...identity, browserEvidence: input.browserEvidence } : identity,
-      ),
-      24,
-    ),
+    signature: digest(JSON.stringify(identity), 24),
     ...identity,
     errorShape: errorShape || "unknown failure",
     rootCauseSignature: input.rootCauseSignature || null,
@@ -144,11 +136,8 @@ export function buildDeliveryFailureSignature(input) {
 }
 
 export function extractFailureSignatures(log, context = {}) {
-  const output = failedStepOutputFromLog(log, context);
   const step = context.stepName || "unknown-step";
-  const browser =
-    output !== null && step === BROWSER_INSTALL_STEP ? collectBrowserEvidence(output, context.jobId) : null;
-  const failedStepOutput = browser?.output ?? output;
+  const failedStepOutput = failedStepOutputFromLog(log, context);
   const test = failedStepOutput === null ? null : extractTestIdentity(failedStepOutput);
   const semanticError = semanticFailureLine(failedStepOutput);
   let rootCause = null;
@@ -183,7 +172,6 @@ export function extractFailureSignatures(log, context = {}) {
     providerReason: rootCause?.providerReason,
     errorText: test?.assertionShape || semanticError,
     blocking: rootCause?.blocking ?? true,
-    browserEvidence: browser?.records,
   });
   return [
     {
@@ -1338,103 +1326,6 @@ function normalizeAssertion(value) {
   );
 }
 
-function browserRecordKind(line) {
-  const token = line.trimStart().split(/\s/, 1)[0];
-  if (token === TIMING_RECORD_PREFIX.trimEnd()) return "timing";
-  if (token === BROWSER_AUTHORITY_PREFIX.trimEnd()) return "authority";
-  return null;
-}
-
-function collectBrowserEvidence(output, jobId) {
-  const records = [];
-  const lines = output.split("\n").map((line) => {
-    const kind = browserRecordKind(line);
-    if (!kind) return line;
-    const timing = kind === "timing";
-    const prefix = timing ? TIMING_RECORD_PREFIX : BROWSER_AUTHORITY_PREFIX;
-    const record = parseBrowserRecord(line, prefix, timing ? 2048 : 512);
-    const facts = timing ? browserTimingFacts(record, jobId) : browserAuthorityFacts(record);
-    if (!facts) {
-      records.push({ kind, invalidDigest: digest(redactDeployDiagnosticText(line.trim()), 64) });
-      return `${prefix}<invalid record>`;
-    }
-    records.push({ kind, facts });
-    return `${prefix}${JSON.stringify(facts)}`;
-  });
-  return { records, output: lines.join("\n") };
-}
-
-function parseBrowserRecord(line, prefix, maxLength) {
-  if (!line.startsWith(prefix) || line.length > maxLength) return null;
-  const payload = line.slice(prefix.length);
-  try {
-    const record = JSON.parse(payload);
-    // Both producers emit compact JSON.stringify output. Round-tripping rejects duplicate members.
-    return JSON.stringify(record) === payload ? record : null;
-  } catch {
-    return null;
-  }
-}
-
-function browserTimingFacts(record, jobId) {
-  if (
-    !Number.isSafeInteger(jobId) ||
-    jobId <= 0 ||
-    !isValidTimingRecord(record) ||
-    record.jobId !== String(jobId) ||
-    Object.keys(record).join(" ") !==
-      "runId runAttempt jobId headSha step startedAt endedAt elapsedMs phase source cache retryCount terminalOutcome"
-  )
-    return null;
-  const { phase, source, cache, retryCount, terminalOutcome } = record;
-  return { phase, source, cache, retryCount, terminalOutcome };
-}
-
-function browserAuthorityFacts(observation) {
-  if (!observation || typeof observation !== "object" || Array.isArray(observation)) return null;
-  const { reason, observation: count, elapsedMs, jobCount, ...facts } = observation;
-  if (
-    !["authority-resolved", "pending-visibility"].includes(reason) ||
-    !Number.isSafeInteger(count) ||
-    count < 1 ||
-    count > 37 ||
-    !Number.isSafeInteger(jobCount) ||
-    jobCount < 0 ||
-    jobCount > 100 ||
-    !Number.isSafeInteger(elapsedMs) ||
-    elapsedMs < 0
-  ) {
-    return null;
-  }
-
-  const base = { reason, observation: count, elapsedMs, jobCount, candidateCount: facts.candidateCount };
-  let canonical;
-  if (facts.candidateCount === 0 && reason === "pending-visibility") {
-    canonical = base;
-  } else if (facts.candidateCount === 1 && jobCount > 0) {
-    const { status, runnerMatch, runnerPending } = facts;
-    const runnerKnown = runnerMatch === true && runnerPending === false;
-    const runnerUnassigned = runnerMatch === false && runnerPending === true;
-    const resolved = status === "in_progress" && runnerKnown;
-    const pending =
-      (status === "queued" && runnerKnown) || ((status === "queued" || status === "in_progress") && runnerUnassigned);
-    if (reason === "authority-resolved" ? !resolved : !pending) return null;
-    canonical = {
-      ...base,
-      status,
-      runMatch: true,
-      attemptMatch: true,
-      headMatch: true,
-      runnerMatch,
-      runnerPending,
-      validJobId: true,
-    };
-  }
-  if (!canonical || JSON.stringify(observation) !== JSON.stringify(canonical)) return null;
-  const { elapsedMs: _elapsedMs, ...nonTimeFacts } = canonical;
-  return nonTimeFacts;
-}
-
 function semanticFailureLine(log) {
   const line = String(log ?? "")
     .split(/\r?\n/)
@@ -1462,12 +1353,11 @@ function semanticFailureLine(log) {
 function failedStepOutputFromLog(log, context) {
   const window = failedStepWindow(context);
   if (!window) return null;
-  const preserveBrowserRecords = context.stepName === BROWSER_INSTALL_STEP;
   const candidates = [];
   let lastTimestamp = null;
   let candidate = null;
   for (const rawLine of String(log ?? "").split(/\r?\n/)) {
-    const parsed = logLine(rawLine, lastTimestamp, preserveBrowserRecords);
+    const parsed = logLine(rawLine, lastTimestamp);
     lastTimestamp = parsed.timestamp ?? lastTimestamp;
     if (!lastTimestamp || lastTimestamp < window.start || lastTimestamp >= window.end) continue;
     if (/^##\[group\]Run(?:\s|$)/i.test(parsed.message)) {
@@ -1500,15 +1390,14 @@ function failedStepWindow(context) {
   return { start, end: completed + 1000 };
 }
 
-function logLine(line, inheritedTimestamp = null, preserveBrowserRecords = false) {
-  const match = String(line).match(/^(\d{4}-\d{2}-\d{2}T\S+Z)(\s+)(.*)$/);
+function logLine(line, inheritedTimestamp = null) {
+  const match = String(line).match(/^(\d{4}-\d{2}-\d{2}T\S+Z)\s+(.*)$/);
   if (!match) return { timestamp: inheritedTimestamp, message: String(line) };
-  const [, iso, separator, message] = match;
+  const [, iso, message] = match;
   const timestamp = Date.parse(iso);
   return {
     timestamp: Number.isFinite(timestamp) ? timestamp : inheritedTimestamp,
-    // GitHub's single space separates the timestamp; further whitespace belongs to the wire record.
-    message: preserveBrowserRecords && browserRecordKind(message) ? separator.replace(/^ /, "") + message : message,
+    message,
   };
 }
 

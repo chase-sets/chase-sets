@@ -43,6 +43,7 @@ export function createScopeSyncBatchPlanner(deps: {
   async function resolve(input: {
     selection: ScopeSyncBatchSelection;
     budget?: Partial<ScopeSyncBatchBudget> | null;
+    importAgain?: boolean;
     context: EventStoreContext;
   }): Promise<{ preview: ScopeSyncBatchPreview; plans: readonly ScopeSyncBatchPlannedScope[] }> {
     const selection = normalizeScopeSyncBatchSelection(input.selection);
@@ -144,6 +145,7 @@ export function createScopeSyncBatchPlanner(deps: {
       preview: buildScopeSyncBatchPreview({
         selection,
         budget: input.budget,
+        importAgain: input.importAgain,
         plans,
         excludedScopes,
         resolvedAt: deps.now?.() ?? new Date().toISOString(),

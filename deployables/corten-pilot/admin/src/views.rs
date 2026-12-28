@@ -81,6 +81,8 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::stack::Stack,
     platform::ui::visually_hidden::VisuallyHidden,
     platform::ui::icon::Icon,
+    platform::ui::missing_picture::MissingPicture,
+    platform::ui::missing_picture::lost::COMPONENT,
     platform::ui::input_group::InputGroup,
     platform::ui::sheet::Sheet,
     platform::brand_mark::BrandMark,
@@ -272,6 +274,7 @@ fn Frame<'a, H: Render, T: Render, C: Render>(
                         {children}
                     </main>
                 </div>
+                <platform::ui::missing_picture::LostPictures words={p.shell_picture_lost()} />
                 {toaster}
             </body>
         </html>

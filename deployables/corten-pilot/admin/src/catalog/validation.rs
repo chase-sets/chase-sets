@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
-    api::{Kind, under},
+    api::Kind,
     command, command_at, daily,
     provider::{self, Done, again, answer},
 };
@@ -350,7 +350,7 @@ pub(crate) async fn evidence(
         return again(&req, &staff, &config, &headers, &route.key, &context, super::not_offered(req.t())).await;
     }
     let caller = config.platform.caller(&headers, config.proto, None);
-    let rest = format!("/provider-profiles{}", under(&route.key, &[version, "sections", "migration-evidence"]));
+    let rest = provider::profile_command(&route.key, &uri, &[version, "sections", "migration-evidence"]);
     let revision = input.section_fingerprint.trim();
     let sent = command_at(&caller, Method::PATCH, Kind::SourceObservations, &rest, &input.command(), revision).await;
     let changes = [("profileVersion", Some(version))];
@@ -372,7 +372,7 @@ pub(crate) async fn activate(
         return again(&req, &staff, &config, &headers, &route.key, &context, super::not_offered(req.t())).await;
     }
     let caller = config.platform.caller(&headers, config.proto, None);
-    let rest = format!("/provider-profiles{}", under(&route.key, &[version, "activate"]));
+    let rest = provider::profile_command(&route.key, &uri, &[version, "activate"]);
     let sent = command(&caller, Method::POST, Kind::SourceObservations, &rest, None).await;
     let changes = [("profileVersion", Some(version))];
     answer(&req, &staff, &config, &headers, &route.key, &context, sent, &changes, Done::Activated).await
