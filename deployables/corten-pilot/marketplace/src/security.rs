@@ -7,7 +7,9 @@
 //! passwords again as the same change. What was typed is sent once and never drawn, kept or put in an
 //! address. A passkey is Auth's too (`POST /api/auth/passkeys/register`): the shared passkey step
 //! (`platform::auth`'s `passkey.js`) creates it for the user's email. Without a script the form comes
-//! without one and says this browser could not create it.
+//! without one and says this browser could not create it. Auth lists the passkeys the user has and
+//! removes one (`POST /api/auth/passkeys/{id}/remove`), but never their only way to sign in. A removal
+//! that was not confirmed can be sent again as it was, so the page offers that.
 //!
 //! Every other write is an Identity account-management attempt, as the shipping addresses' are: the
 //! form's `SubmitKey` is the `Idempotency-Key`, an answer the pilot did not get is asked about at
@@ -25,7 +27,7 @@
 //! | Route | Answers |
 //! |---|---|
 //! | `GET /account/security?<place>` | the page, read after the write whose receipt it carries |
-//! | `POST /account/security` | set the password, add a passkey, update the user's names, or create, rotate or revoke a key (`intent`) |
+//! | `POST /account/security` | set the password, add or remove a passkey, update the user's names, or create, rotate or revoke a key (`intent`) |
 use crate::recovery::attempt_text;
 use corten::{
     ClientIp,
@@ -37,17 +39,22 @@ use serde::Serialize;
 
 use crate::{
     addresses::Said,
-    api::{AccountAction, AccountAnswer, ApiError, ApiKey, KeySecret, SecurityCalls as _, SecurityUser, UNRECORDED, UserCommand},
+    api::{
+        AccountAction, AccountAnswer, ApiError, ApiKey, KeySecret, Passkeys, SecurityCalls as _, SecurityUser, UNRECORDED,
+        UserCommand,
+    },
     app::{Shared, read_failed, sign_in, url},
     auth::{SecurityOwner, Viewer},
+    clock::Clock,
     recovery::valid_attempt,
     text::{Pilot, SecurityMsg},
     views::{self, Layout},
 };
 
-/// The password form's `intent`, and the passkey form's.
+/// The password form's `intent`, and the passkey forms'.
 pub const SET_PASSWORD: &str = "set-password";
 pub const ADD_PASSKEY: &str = "add-passkey";
+pub const REMOVE_PASSKEY: &str = "remove-passkey";
 
 /// A write of Auth's that the page says is done, in its own words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, corten::UrlValue)]
@@ -55,6 +62,7 @@ pub const ADD_PASSKEY: &str = "add-passkey";
 pub enum Done {
     Password,
     Passkey,
+    PasskeyRemoved,
 }
 
 /// What the page's address carries: the last write's receipt (`after_write`), the attempt that
@@ -72,8 +80,8 @@ pub struct Place {
 }
 
 /// Every form's fields: which write (`intent`, marketplace's), the attempt it was drawn with, the
-/// user's names, a new key's name and purpose, the key a rotate or revoke is for, the passwords, and a
-/// new passkey's credential, which the passkey step fills in.
+/// user's names, a new key's name and purpose, the key a rotate or revoke is for, the passwords, the
+/// passkey to remove, and a new passkey's credential, which the passkey step fills in.
 #[derive(Clone, Debug, Default, Fields)]
 #[serde(default)]
 pub struct SecurityInput {
@@ -87,6 +95,7 @@ pub struct SecurityInput {
     pub api_key_id: String,
     pub current_password: String,
     pub new_password: String,
+    pub passkey_id: String,
     pub challenge_id: String,
     pub challenge: String,
     pub external_credential_id: String,
@@ -147,6 +156,8 @@ pub struct Draft {
 pub struct SecurityScreen {
     pub user: SecurityUser,
     pub keys: Vec<ApiKey>,
+    /// `None` when Auth could not list them.
+    pub passkeys: Option<Passkeys>,
     pub pending: bool,
     pub said: Said,
     pub done: Option<Done>,
@@ -157,11 +168,19 @@ pub struct SecurityScreen {
     pub refused: Option<&'static str>,
     #[serde(skip)]
     pub posted: Option<Draft>,
-    /// What was wrong with the password form, and with the passkey's.
+    /// What was wrong with the password form, and with the new passkey's.
     #[serde(skip)]
     pub password: Errors,
     #[serde(skip)]
     pub passkey: Errors,
+    #[serde(skip)]
+    pub removal: Option<RemovalFailed>,
+}
+
+/// Why a passkey was not removed, and the passkey when the same removal can be sent again to finish it.
+pub struct RemovalFailed {
+    pub why: Errors,
+    pub again: Option<String>,
 }
 
 impl SecurityScreen {
@@ -219,7 +238,7 @@ async fn check(caller: &crate::api::Caller<'_>, action: AccountAction, target: O
 }
 
 /// What the page says about the last write: the state, a secret it issued or lost, and a refusal's own
-/// words when it has no form to say them in, or what was wrong with the password form or the passkey's.
+/// words when it has no form to say them in, or what was wrong with the password form or a passkey's.
 struct Shown {
     said: Said,
     done: Option<Done>,
@@ -228,6 +247,7 @@ struct Shown {
     refused: Option<&'static str>,
     password: Errors,
     passkey: Errors,
+    removal: Option<RemovalFailed>,
 }
 
 impl Shown {
@@ -240,14 +260,24 @@ impl Shown {
             refused: None,
             password: Errors::new(),
             passkey: Errors::new(),
+            removal: None,
         }
     }
 }
 
-/// The user and its keys, read after `receipt`; `None` when either has not caught up with it.
-async fn read(caller: &crate::api::Caller<'_>, user: &str) -> Result<(SecurityUser, Vec<ApiKey>), ApiError> {
-    let (found, keys) = tokio::join!(caller.user(user), caller.api_keys());
-    Ok((found?, keys?))
+/// The user, its keys and its passkeys, read after the caller's receipt; an error when one has not caught
+/// up with it. The rest of the page does not need the passkeys, so it is drawn when Auth cannot list them.
+async fn read(caller: &crate::api::Caller<'_>, user: &str) -> Result<(SecurityUser, Vec<ApiKey>, Option<Passkeys>), ApiError> {
+    let (found, keys, passkeys) = tokio::join!(caller.user(user), caller.api_keys(), caller.passkeys());
+    let passkeys = match passkeys {
+        Err(error) if error.catching_up() => return Err(error),
+        Err(error) => {
+            tracing::warn!("the passkeys were not listed: {error}");
+            None
+        }
+        Ok(passkeys) => Some(passkeys),
+    };
+    Ok((found?, keys?, passkeys))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -264,7 +294,7 @@ async fn render(
     let receipt = Receipt::from_param(after_write);
     let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
     let id = viewer.actor.user_id.as_str();
-    let ((user, keys), pending) = match read(&caller, id).await {
+    let ((user, keys, passkeys), pending) = match read(&caller, id).await {
         Ok(read) => (read, false),
         // The write's projection is not readable yet: the page as it was, marked as updating.
         Err(error) if receipt.is_some() && error.catching_up() => {
@@ -276,9 +306,23 @@ async fn render(
         }
         Err(error) => return read_failed(req, Some(viewer), error, None),
     };
-    let Shown { said, done, secret, issued_by, refused, password, passkey } = shown;
+    let Shown { said, done, secret, issued_by, refused, password, passkey, removal } = shown;
     let issued_by = issued_by.filter(|_| matches!(secret, KeySecret::Issued { .. }));
-    let screen = SecurityScreen { user, keys, pending, said, done, issued_by, secret, refused, posted, password, passkey };
+    let screen = SecurityScreen {
+        user,
+        keys,
+        passkeys,
+        pending,
+        said,
+        done,
+        issued_by,
+        secret,
+        refused,
+        posted,
+        password,
+        passkey,
+        removal,
+    };
     let t: SecurityMsg = req.t();
     // Reading the page again would lose a secret it shows: then the page says to reload instead.
     let again = pending && !matches!(screen.secret, KeySecret::Issued { .. });
@@ -287,7 +331,7 @@ async fn render(
             <ReadAgain after={std::time::Duration::from_secs(2)} />
         }
     };
-    let view = html! { <views::SecurityPage t={t} p={req.t()} viewer={viewer} screen={&screen} /> };
+    let view = html! { <views::SecurityPage t={t} p={req.t()} clock={Clock::of(req)} viewer={viewer} screen={&screen} /> };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.route_title()} head={head}>{view}</Layout>
     };
@@ -310,6 +354,9 @@ pub(crate) async fn write(
     }
     if input.intent == ADD_PASSKEY {
         return add_passkey(req, viewer, config, headers, client, &input).await;
+    }
+    if input.intent == REMOVE_PASSKEY {
+        return remove_passkey(req, viewer, config, headers, client, &input).await;
     }
     let (t, p): (SecurityMsg, Pilot) = (req.t(), req.t());
     let action = input.action();
@@ -498,6 +545,48 @@ async fn add_passkey(
     let mut passkey = Errors::new();
     passkey.add_form(says);
     render(req, viewer, config, headers, None, Shown { passkey, ..Shown::said(Said::Editing) }, None, status).await
+}
+
+/// Remove one of the user's passkeys.
+async fn remove_passkey(
+    req: &Req,
+    viewer: &Viewer,
+    config: &Shared,
+    headers: &HeaderMap,
+    client: Option<ClientIp>,
+    input: &SecurityInput,
+) -> HtmlResult {
+    let p: Pilot = req.t();
+    let caller = config.platform.caller(headers, config.proto, None).client(client);
+    let error = match caller.remove_passkey(headers, &input.passkey_id).await {
+        Ok(receipt) => {
+            let after_write = receipt.map(|receipt| receipt.param());
+            let place = Place { after_write, done: Some(Done::PasskeyRemoved), ..Place::default() };
+            return req.redirect(&url::Security { place });
+        }
+        Err(error) => error,
+    };
+    let (status, says, again) = match (error.status(), error.code()) {
+        (Some(StatusCode::UNAUTHORIZED), _) => return sign_in(req),
+        (_, Some("recent_sign_in_required")) => {
+            (StatusCode::UNPROCESSABLE_ENTITY, p.account_pages_security_passkey_remove_stale(), None)
+        }
+        (_, Some("last_sign_in_method")) => (StatusCode::CONFLICT, p.account_pages_security_passkey_only(), None),
+        (Some(refused), _) if refused.is_client_error() => {
+            tracing::warn!("a passkey's removal was refused: {error}");
+            (StatusCode::UNPROCESSABLE_ENTITY, p.account_pages_security_passkey_remove_refused(), None)
+        }
+        // It may be gone, with the other sign-ins not ended yet: the same removal sent again finishes it.
+        _ => {
+            tracing::warn!("a passkey's removal was not confirmed: {error}");
+            let again = Some(input.passkey_id.clone());
+            (StatusCode::BAD_GATEWAY, p.account_pages_security_passkey_remove_unsure(), again)
+        }
+    };
+    let mut why = Errors::new();
+    why.add_form(says);
+    let shown = Shown { removal: Some(RemovalFailed { why, again }), ..Shown::said(Said::Editing) };
+    render(req, viewer, config, headers, None, shown, None, status).await
 }
 
 /// A write the API refused for who is asking: sign in again, or the page saying they may not.
