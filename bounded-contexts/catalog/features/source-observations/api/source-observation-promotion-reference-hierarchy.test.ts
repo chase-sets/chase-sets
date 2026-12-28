@@ -20,6 +20,7 @@ import type {
   SourceObservationOnePieceCardPrintNormalized,
   SourceObservationPokemonCardNormalized,
 } from "../domain/domain";
+import scrydexLorcanaSet from "./__fixtures__/scrydex-lorcana-set-reference/normal.json";
 import scrydexOnePieceCard from "./__fixtures__/scrydex-one-piece-card-print/normal.json";
 import enSets from "./__fixtures__/tcgdex/en-sets.json";
 import jaSets from "./__fixtures__/tcgdex/ja-sets.json";
@@ -27,6 +28,8 @@ import {
   lorcanajsonLorcanaCardReferenceProviderProfile,
   lorcastLorcanaCardReferenceProviderProfile,
   scrydexLorcanaCardPrintProviderProfile,
+  scrydexLorcanaSealedProductProviderProfile,
+  scrydexLorcanaSetReferenceProviderProfile,
   scrydexOnePieceCardPrintProviderProfile,
   tcgdexPokemonTcgProviderProfile,
   type CatalogProviderIntegrationProfile,
@@ -36,6 +39,7 @@ import {
   context,
   grantFreeRowLease,
   lorcanaCardPrintObservation,
+  lorcanaSealedProductObservation,
   pokemonObservation,
   tcgdexSetObservation,
 } from "./seeding/runtime-test-harness";
@@ -45,7 +49,10 @@ import {
   resolvePromotionReferenceHierarchyReadOnly,
 } from "./source-observation-promotion-reference-hierarchy";
 import { requireCatalogProviderSourceObservation } from "./promotion/provider-source-observation-normalizer";
-import { scrydexLorcanaCardPrintSourceObservationMappingContract } from "./providers/scrydex/lorcana-executable-mapping-contract";
+import {
+  scrydexLorcanaCardPrintSourceObservationMappingContract,
+  scrydexLorcanaSetReferenceSourceObservationMappingContract,
+} from "./providers/scrydex/lorcana-executable-mapping-contract";
 import { scrydexOnePieceCardPrintSourceObservationMappingContract } from "./providers/scrydex/one-piece-executable-mapping-contract";
 import {
   ygojsonYugiohSetReferenceProviderProfile,
@@ -232,6 +239,41 @@ describe("promotion reference hierarchy provisioning against authoritative Refer
     const applied = await resolvePromotionReferenceHierarchy({ ...input, referenceData: h.referenceData, context });
     expect(applied).toEqual(preview);
     expect(await h.types(stream)).toEqual(activeRecordHistory);
+  });
+
+  it("resolves one set for a Scrydex Lorcana set, its cards and its sealed products", async () => {
+    const h = harness();
+    const { normalized } = requireCatalogProviderSourceObservation({
+      contract: scrydexLorcanaSetReferenceSourceObservationMappingContract,
+      observedAt: "2026-11-25T00:00:00Z",
+      payload: scrydexLorcanaSet as JsonValue,
+    });
+    if (normalized.kind !== "lorcana-set-reference") throw new Error("Expected a Lorcana set.");
+    const input = { deps: h.deps, profile: scrydexLorcanaSetReferenceProviderProfile, normalized };
+    const preview = await resolvePromotionReferenceHierarchyReadOnly(input);
+    expect(preview.targetReferenceRecordId).toBe("ref_scrydex_lorcana_set_1");
+    const applied = await resolvePromotionReferenceHierarchy({ ...input, referenceData: h.referenceData, context });
+    expect(applied).toEqual(preview);
+    const history = await h.eventStore.readStream({ streamId: "catalog.reference-record-ref_scrydex_lorcana_set_1" });
+    expect(history.map((event) => event.eventType)).toEqual(activeRecordHistory);
+    expect(history[0]?.payload).toMatchObject({
+      key: "1",
+      attributes: {
+        "scrydex-lorcana-set-id": "1",
+        "scrydex-lorcana-set-name": "The First Chapter",
+        "release-date": "2023-08-18",
+      },
+    });
+
+    const sameSet = { setId: normalized.setId, setCode: normalized.setCode, setName: normalized.setName };
+    const members = [
+      { profile: scrydexLorcanaCardPrintProviderProfile, normalized: lorcanaCardPrintObservation(sameSet) },
+      { profile: scrydexLorcanaSealedProductProviderProfile, normalized: lorcanaSealedProductObservation(sameSet) },
+    ];
+    for (const member of members) {
+      const resolved = await resolvePromotionReferenceHierarchyReadOnly({ deps: h.deps, ...member });
+      expect(resolved.targetReferenceRecordId, member.normalized.kind).toBe(preview.targetReferenceRecordId);
+    }
   });
 
   it("promotes the captured YGOJSON set through the seeded hierarchy and scope projection", async () => {
