@@ -924,6 +924,8 @@ it.skipIf(!config)(
         await create("q4", { languageCode: "jp" });
         await change("q5", "tags-set", { tags: [] });
         await appendTo("catalog.blueprints-q", "blueprint.revised", text("q"));
+        // The only item naming this record is created after it, so the item is
+        // held for it and the record is not.
         await record("ref_bad", "created", { relationships: [null] });
         await create("q6");
         await setField("q6", "fld_set", { referenceId: "ref_bad" });
@@ -1161,7 +1163,7 @@ const RECEIPTS: string[] = [
   "g-after=applied 64 0",
   "q=applied 79 15",
   "q-incumbent=processed 15",
-  'q-blocked=[["catalog.blueprints-q",0],["catalog.item-i_d",0],["catalog.item-q1",1],["catalog.item-q2",0],["catalog.item-q4",0],["catalog.item-q5",0],["catalog.item-q6",2],["catalog.itemx-q3",0],["catalog.reference-record-ref_bad",0]]',
+  'q-blocked=[["catalog.blueprints-q",0],["catalog.item-i_d",0],["catalog.item-q1",1],["catalog.item-q2",0],["catalog.item-q4",0],["catalog.item-q5",0],["catalog.item-q6",2],["catalog.itemx-q3",0]]',
   "q-retry=still blocked",
   "q-retry-incumbent=still-blocked",
   "q-repaired=applied 80 1",
