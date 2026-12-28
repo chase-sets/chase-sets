@@ -396,7 +396,12 @@ async function admitMcpCapability(
   }
   return {
     allowed: true,
-    actor: { ...actor, roleKey: admission.roleKey, permissions: admission.permissions },
+    actor: {
+      ...actor,
+      roleKey: admission.roleKey,
+      permissions: admission.permissions,
+      operatorAuthorityGranted: true,
+    },
   };
 }
 
