@@ -388,7 +388,7 @@ fn PasskeyForm<'a>(p: Pilot, ask: &'a Ask, identifier: &'a str, unknown: Option<
             class={Form}
             method="post"
             action={url::SignIn { ask: ask.clone() }}
-            on:connect={unknown.map(|credential| passkey::forget(credential))}
+            on:connect={unknown.map(passkey::forget)}
             on:submit={passkey::signIn(event, target, parts, &challenges, identifier)}
         >
             <input type="hidden" name={f.intent} value="passkey-sign-in">
