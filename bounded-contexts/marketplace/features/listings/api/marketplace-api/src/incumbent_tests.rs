@@ -90,7 +90,7 @@ fn the_typescript_is_the_one_this_follows() {
             STORED_PHOTOS,
             "export function readStoredListingPhotos(",
             "",
-            0xf455_c961_beb1_8d2d,
+            0x13e2_2a7a_6b1e_58f8,
         ),
         (
             ROUTES,

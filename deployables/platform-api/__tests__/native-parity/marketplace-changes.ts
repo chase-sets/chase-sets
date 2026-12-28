@@ -99,7 +99,8 @@ export async function unread(bench: Bench) {
   const set = shown.assetSet as { variants: Row[] };
   for (const [name, variants, isShown] of [
     ["a picture that is none", ["x"], false],
-    ["one that is none among its pictures", ["x", ...set.variants, ["x"]], true],
+    ["a picture that is null", [null], false],
+    ["one that is none among its pictures", [null, "x", 1, [], {}, ...set.variants, ["x"]], true],
   ] as const) {
     await page(JSON.stringify([{ ...shown, assetSet: { ...set, variants } }]));
     for (const [read, ask] of paged) {

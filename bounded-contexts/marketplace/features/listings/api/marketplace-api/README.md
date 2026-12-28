@@ -86,8 +86,8 @@ there on:
    goes, or with half a surrogate pair, is 400 like any other the TypeScript route refuses.
 7. A database that fails and a row that cannot be read are 500 and say no reason. The parity spec pins
    where these statuses are not the TypeScript route's. An entry of a listing's stored photos that is no
-   photo is left out. So is an entry of a photo's pictures that is no picture, wherever pictures are
-   given the addresses they are served from. The rest of the listing is told.
+   photo is left out, and so is an entry of a photo's pictures that is no picture. The rest of the
+   listing is told.
 8. A read that names the writes it must see waits for the projections in `routes.rs`, which are all
    Marketplace's. So does the TypeScript API when `Chase-Sets-Read-Target-Context` names `marketplace`, as
    the apps do. Where a rule of ours waits for all of them, it waits for another context's when that is

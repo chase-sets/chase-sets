@@ -57,7 +57,7 @@ fn revision(stored: &Row) -> Option<String> {
 }
 
 /// `readStoredListingPhotos`: the photos of a stored row, or none where there is no list. What is no
-/// photo, or has no pictures of its own, is left out.
+/// photo, or has no pictures of its own, is left out, and so is a picture that is no object.
 pub fn stored(list: &Value) -> Vec<Value> {
     let list = list.as_array().into_iter().flatten();
     let list = list.filter(|entry| {
@@ -65,7 +65,13 @@ pub fn stored(list: &Value) -> Vec<Value> {
             && entry["assetSet"]["sourceHash"].is_string()
             && entry["assetSet"]["variants"].is_array()
     });
-    list.filter_map(|photo| hydrated(photo).ok()).collect()
+    let mut photos: Vec<_> = list.filter_map(|photo| hydrated(photo).ok()).collect();
+    for photo in &mut photos {
+        if let Some(pictures) = photo["assetSet"]["variants"].as_array_mut() {
+            pictures.retain(Value::is_object);
+        }
+    }
+    photos
 }
 
 /// `state.evidence`: every photo a listing was ever given, those it no longer shows included.
@@ -196,6 +202,15 @@ pub mod tests {
         let told = stored(&list);
         assert_eq!(told, [hydrated(&photo("pho_1")).unwrap()]);
         assert_eq!(stored(&json!({ "0": photo("pho_1") })), [json!(null); 0]);
+        // One of a photo's own pictures costs only that picture, wherever photos are served from.
+        let [mut some, mut none] = [photo("pho_1"), photo("pho_4")];
+        let pictures = some["assetSet"]["variants"].as_array_mut().unwrap();
+        pictures.splice(0..0, [json!(null), json!("picture"), json!(1), json!([])]);
+        none["assetSet"]["variants"] = json!([null]);
+        let mut empty = hydrated(&photo("pho_4")).unwrap();
+        empty["assetSet"]["variants"] = json!([]);
+        let told = stored(&json!([some, none]));
+        assert_eq!(told, [hydrated(&photo("pho_1")).unwrap(), empty]);
         // An event no command writes is not passed over.
         let mut listed = created();
         listed["evidence"] = json!([null]);
