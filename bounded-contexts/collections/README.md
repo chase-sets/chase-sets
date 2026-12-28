@@ -6,7 +6,7 @@ Collections owns Saved Lists: account-owned, ordered sets of exact Catalog Produ
 
 The composition and ownership boundary is ratified in [ADR 0029: My Collection Composition And Saved List Ownership](../../docs/adr/0029-my-collection-composition-and-saved-list-ownership.md).
 
-The context publishes the replay-stable Saved List aggregate, command contracts, and owner read models through `@chase-sets/collections/server`. The Saved List Inventory handoff snapshots selected owner lines into Inventory's review-first import. The valuation slice consumes those contracts and Pricing estimate facts without changing Saved List state or importing slice internals.
+`@chase-sets/collections/server` publishes only the Saved List names that other packages import. The Saved List Inventory handoff snapshots selected owner lines into Inventory's review-first import. The valuation slice consumes the Saved List contracts and Pricing estimate facts without changing Saved List state or importing slice internals.
 
 ## Owns
 
