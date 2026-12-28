@@ -50,6 +50,12 @@ async function station() {
         rows: sql.includes("facility_id = $2") ? [{ return_shipment_id: "rsh_01", remedy_id: "rmd_01" }] : [],
       }),
     } as never,
+    evidenceCanonicalizer: {
+      canonicalize: async ({ body, declaredContentType }) => ({
+        kind: "canonical",
+        image: { body, contentType: declaredContentType },
+      }),
+    },
     evidenceStorage: {
       putObject: async ({ key, body, contentType }: { key: string; body: Uint8Array; contentType: string }) => {
         objects.set(key, { body, contentType });
