@@ -10,7 +10,11 @@ pub use chase_sets_projection_runner::postgres::{
 };
 use chase_sets_projection_runner::{
     Fact, Replay,
-    postgres::{self, Handler, Projection, append::Decided, row::node_row},
+    postgres::{
+        self, Handler, Projection,
+        append::{Context, Decided},
+        row::node_row,
+    },
     recovery::Reset,
 };
 use serde_json::{Map, Value};
@@ -54,11 +58,12 @@ type DriverError = Box<dyn std::error::Error + Sync + Send>;
 struct TextBind<'a>(Option<&'a str>);
 
 /// The types a planned statement's placeholders infer.
-const BOUND: [Type; 6] = [
+const BOUND: [Type; 7] = [
     Type::TEXT,
     Type::BOOL,
     Type::TIMESTAMPTZ,
     Type::INT4,
+    Type::INT8,
     Type::NUMERIC,
     Type::JSONB,
 ];
@@ -205,14 +210,27 @@ impl Loaded {
         if events.is_empty() {
             return Ok(());
         }
+        let context = handler.source_context().await?;
+        self.append_as(handler, &context, events).await
+    }
+
+    /// `append` with the tenant, audit and trace of another fact.
+    pub async fn append_as(
+        &mut self,
+        handler: &mut Handler<'_>,
+        context: &Context,
+        events: Vec<Event>,
+    ) -> Result<(), Error> {
+        if events.is_empty() {
+            return Ok(());
+        }
         self.wallet.record(&events).map_err(stopped)?;
         let events: Vec<_> = events
             .into_iter()
             .map(|(kind, payload)| Decided { kind, payload })
             .collect();
-        let context = handler.source_context().await?;
         handler
-            .append(&context, &self.stream, self.version, &events)
+            .append(context, &self.stream, self.version, &events)
             .await?;
         self.version += events.len() as i64;
         Ok(())
@@ -300,7 +318,7 @@ mod tests {
         for ty in BOUND {
             assert!(TextBind::accepts(&ty));
         }
-        for ty in [Type::INT8, Type::JSON, Type::TIMESTAMP] {
+        for ty in [Type::INT2, Type::JSON, Type::TIMESTAMP] {
             assert!(!TextBind::accepts(&ty));
         }
     }

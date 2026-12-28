@@ -173,6 +173,13 @@ mod statements {
                 literal(LEDGER_TS, "const orphan = await db.query("),
             ),
             (
+                REPLACED,
+                literal(
+                    SHADOWS_TS,
+                    "export async function endReplacedConnectorShadowChecks(",
+                ),
+            ),
+            (
                 SHADOWS,
                 literal(
                     SHADOWS_TS,

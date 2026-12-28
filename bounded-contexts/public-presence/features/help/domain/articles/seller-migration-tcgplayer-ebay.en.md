@@ -27,7 +27,7 @@ promiseTable:
   - claim: Inventory import review can commit accepted rows into inventory and draft listings while preserving rejected rows for review; publication remains a separate listing action.
     issues: ["#4085"]
     tests: ["bounded-contexts/inventory/features/import-batches/api/runtime.test.ts"]
-  - claim: Bulk repricing accepts seller SKU or listing ID rows, suppresses unchanged prices before Marketplace, records applied, unchanged, and failed outcomes, and exports a results CSV.
+  - claim: Bulk repricing accepts seller SKU or listing ID rows, suppresses unchanged prices before Marketplace, records applied, unchanged, failed, and unconfirmed outcomes, and exports a results CSV.
     issues: ["#4085", "#4328"]
     tests:
       [
@@ -105,7 +105,7 @@ Fix those rows, then upload a file with only those rows. If you upload the whole
 
 Once listings exist, open [Bulk reprice](/account/bulk-reprice). If the page says bulk reprice is not available for your account yet, change prices on your listings instead. Otherwise, download its template or use a CSV with these headers: `sellerSku`, `listingId`, and `newPrice`. Each row needs either `sellerSku` or `listingId`, plus a positive price.
 
-The job resolves rows against your current listings first. A price that is already current becomes `unchanged` and is not sent to Marketplace. Other rows are applied in the durable job, with `applied`, `unchanged`, or `failed` outcomes and a downloadable results CSV. Only one active bulk-reprice job is allowed for an account, and you can cancel a queued or running job from the status page.
+The job resolves rows against your current listings first. A price that is already current becomes `unchanged` and is not sent to Marketplace. Other rows are applied in the durable job, with `applied`, `unchanged`, `failed`, or `unconfirmed` outcomes and a downloadable results CSV. For an `unconfirmed` row, we couldn't tell whether the price changed, so check the listing before you upload it again. Only one active bulk-reprice job is allowed for an account, and you can cancel a queued or running job from the status page.
 
 The launch policy's default upload ceiling is 250,000 rows. That is a validation ceiling, not a throughput promise. No wall-time, rows-per-second, or interactive-latency number is published here until an operator records a staging run; see the [bulk-listing proof walkthrough](https://github.com/chase-sets/chase-sets/blob/main/bounded-contexts/public-presence/docs/seller-migration-bulk-listing-proof.md) for the pending evidence and the exact shipped commands.
 

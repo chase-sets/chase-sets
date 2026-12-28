@@ -217,7 +217,7 @@ const returnIntakeEvidenceArray = arrayProperty("Evidence attachments.", returnI
 const returnIntakeMutationFields = {
   facilityId: stringProperty("Platform facility identifier."),
   stationId: stringProperty("Intake station identifier."),
-  receivedAt: stringProperty("Package receipt timestamp."),
+  receivedAt: stringProperty("When the package arrived at the facility, even if the intake is entered later."),
   packageCondition: stringProperty("Observed package condition."),
   sealCondition: stringProperty("Observed seal condition."),
   measuredWeightOunces: { type: "number", description: "Measured package weight in ounces." } as McpJsonSchemaProperty,

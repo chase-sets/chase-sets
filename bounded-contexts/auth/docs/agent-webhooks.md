@@ -76,7 +76,7 @@ Agent-Webhook-Id: <delivery-id>
 Agent-Webhook-Event-Type: <source-event-type>
 ```
 
-Compute HMAC-SHA256 over `${timestampSeconds}.${rawBody}` with the registered secret. Reject timestamps outside a five-minute window, parse the raw request body without re-serialization, and compare the digest in constant time. `verifyAgentWebhookSignature` in the Auth export is the reference implementation.
+Compute HMAC-SHA256 over `${timestampSeconds}.${rawBody}` with the registered secret. Reject timestamps outside a five-minute window, parse the raw request body without re-serialization, and compare the digest in constant time. `verifyAgentWebhookSignature` in [webhook-signing.ts](../support/ucp-support/agent-webhooks/webhook-signing.ts) is the reference implementation.
 
 ## Operator staging proof
 

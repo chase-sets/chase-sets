@@ -36,6 +36,14 @@ pub(crate) const UNITS: &str = "SELECT COUNT(*)::integer AS total,
          AND unit.result->>'rowId' = row.row_id AND unit.result->>'status' = row.status
        WHERE unit.job_id = $1 AND unit.unit_kind = ANY($3::text[])";
 
+/// `openCreateParentUpdate`: how far the job says it is, unless none of its units is open.
+pub(crate) const LEFT: &str = "SELECT (job.progress->>'completed')::integer AS completed, (job.progress->>'total')::integer AS total
+       FROM inventory_import_batch_jobs AS job
+       WHERE job.job_id = $1
+         AND EXISTS (
+           SELECT 1 FROM inventory_import_batch_work_units AS unit
+           WHERE unit.job_id = job.job_id AND unit.state IN ('queued', 'running'))";
+
 /// Cuts the job into its units, once all of its source has been read.
 pub(super) async fn cut(claim: &mut Claim<'_, '_>) -> Result<Ended, Halt> {
     let job = claim.job().clone();
@@ -140,6 +148,15 @@ pub(super) async fn parent(held: &Held<'_, '_>, ended: UnitState) -> Result<Pare
             ..told
         });
     }
+    if let Some(left) = super::query(held, LEFT, &[&job.id]).await?.first() {
+        let count = |name: &str| super::column::<i32>(left, name);
+        let (ended, total) = (count("completed")? + 1, json!(count("total")?));
+        return Ok(Parent {
+            progress: progress("processing", ended, &total, None, "Validated row."),
+            result: None,
+            status: DurableJobStatus::Running,
+        });
+    }
     let told = told(held, job).await?;
     if told.status == DurableJobStatus::Completed {
         let source = Source::of(job)?;
@@ -155,6 +172,7 @@ pub(super) async fn parent(held: &Held<'_, '_>, ended: UnitState) -> Result<Pare
 pub(super) async fn told(handler: &Handler<'_>, job: &Record) -> Result<Parent, Error> {
     let id = batch_of(job).ok_or(Error::State)?;
     let account = job.payload["accountId"].as_str().unwrap_or_default();
+    batch::count(handler, id).await?;
     let kinds = CREATE.as_slice();
     let rows = super::query(handler, UNITS, &[&job.id, &id, &kinds]).await?;
     let row = rows.first().ok_or(Error::State)?;

@@ -467,10 +467,12 @@ fn expand(
     }))
 }
 
+type Clause<'a> = (&'a str, &'a [Value]);
+
 struct Rule<'a> {
     dimension_id: &'a str,
     required: Option<&'a Value>,
-    clauses: Vec<(&'a str, &'a [Value])>,
+    clauses: Vec<Clause<'a>>,
     allowed: Vec<&'a str>,
 }
 
@@ -482,15 +484,10 @@ fn string_array(value: Option<&Value>) -> Result<&[Value], Error> {
     }
 }
 
-/// A dimension rule this port reproduces: string ids and arrays where the
-/// incumbent spreads or maps.
-fn rule(value: &Value) -> Result<Rule<'_>, Error> {
-    let dimension_id = value
-        .get("dimensionId")
-        .and_then(Value::as_str)
-        .ok_or(Error::State)?;
-    let clauses = match value.get("appliesWhen") {
-        None | Some(Value::Null) => Vec::new(),
+/// A rule's or an option's `appliesWhen`.
+fn clauses(value: Option<&Value>) -> Result<Vec<Clause<'_>>, Error> {
+    match value {
+        None | Some(Value::Null) => Ok(Vec::new()),
         Some(Value::Array(clauses)) => clauses
             .iter()
             .map(|clause| {
@@ -500,9 +497,26 @@ fn rule(value: &Value) -> Result<Rule<'_>, Error> {
                     .ok_or(Error::State)?;
                 Ok((id, string_array(clause.get("optionIds"))?))
             })
-            .collect::<Result<_, Error>>()?,
-        Some(_) => return Err(Error::State),
-    };
+            .collect(),
+        Some(_) => Err(Error::State),
+    }
+}
+
+/// `toApplicability`.
+fn applicability(clauses: &[Clause<'_>]) -> Value {
+    clauses
+        .iter()
+        .map(|(id, options)| json!({ "dimensionId": id, "optionIds": options }))
+        .collect()
+}
+
+/// A dimension rule this port reproduces: string ids and arrays where the
+/// incumbent spreads or maps.
+fn rule(value: &Value) -> Result<Rule<'_>, Error> {
+    let dimension_id = value
+        .get("dimensionId")
+        .and_then(Value::as_str)
+        .ok_or(Error::State)?;
     let allowed = string_array(value.get("allowedOptionIds"))?
         .iter()
         .filter_map(Value::as_str)
@@ -510,7 +524,7 @@ fn rule(value: &Value) -> Result<Rule<'_>, Error> {
     Ok(Rule {
         dimension_id,
         required: value.get("required"),
-        clauses,
+        clauses: clauses(value.get("appliesWhen"))?,
         allowed,
     })
 }
@@ -559,6 +573,8 @@ async fn schema(db: &mut Db<'_, '_>, blueprint_id: &str) -> Result<Value, Error>
         for row in db.query(sql::SCHEMA_OPTIONS, &[&option_ids]).await? {
             let numeric: Option<f64> = row.try_get("numeric_value").map_err(|_| Error::State)?;
             let order: i32 = row.try_get("display_order").map_err(|_| Error::State)?;
+            let stored = jsonb(&row, "applies_when")?;
+            let applies_when = clauses(Some(&stored))?;
             options.insert(
                 string(&row, "option_id")?,
                 (
@@ -569,6 +585,7 @@ async fn schema(db: &mut Db<'_, '_>, blueprint_id: &str) -> Result<Value, Error>
                     numeric
                         .and_then(Number::from_f64)
                         .map_or(Value::Null, Value::Number),
+                    (!applies_when.is_empty()).then(|| applicability(&applies_when)),
                 ),
             );
         }
@@ -593,7 +610,7 @@ async fn schema(db: &mut Db<'_, '_>, blueprint_id: &str) -> Result<Value, Error>
                         _ => localized_map(Some(&Value::String(label.clone()))),
                     };
                     let display = detail.map_or(fallback as i64, |d| d.3);
-                    let option = json!({
+                    let mut option = json!({
                         "optionId": id,
                         "code": code,
                         "label_i18n": label_i18n,
@@ -601,6 +618,9 @@ async fn schema(db: &mut Db<'_, '_>, blueprint_id: &str) -> Result<Value, Error>
                         "displayOrder": display,
                         "numericValue": detail.map_or(Value::Null, |d| d.4.clone()),
                     });
+                    if let Some(applies_when) = detail.and_then(|d| d.5.as_ref()) {
+                        option["appliesWhen"] = applies_when.clone();
+                    }
                     (display, code, option)
                 })
                 .collect();
@@ -622,13 +642,7 @@ async fn schema(db: &mut Db<'_, '_>, blueprint_id: &str) -> Result<Value, Error>
             if let Some(required) = rule.required {
                 out.insert("required", required.clone());
             }
-            out.insert(
-                "appliesWhen",
-                rule.clauses
-                    .iter()
-                    .map(|(id, options)| json!({ "dimensionId": id, "optionIds": options }))
-                    .collect(),
-            );
+            out.insert("appliesWhen", applicability(&rule.clauses));
             out.insert(
                 "allowedOptions",
                 allowed.into_iter().map(|(_, _, option)| option).collect(),
@@ -681,6 +695,8 @@ mod tests {
         assert!(rule(&json!({"dimensionId": 1})).is_err());
         assert!(rule(&json!({"dimensionId": "d", "allowedOptionIds": "ab"})).is_err());
         assert!(rule(&json!({"dimensionId": "d", "appliesWhen": [null]})).is_err());
+        assert!(clauses(Some(&json!([{"dimensionId": "e"}]))).is_ok());
+        assert!(clauses(Some(&json!("e"))).is_err());
         assert_eq!(
             relationship_ids(&json!([{"referenceId": "a"}, "x", 3, {"referenceId": 4}])).unwrap(),
             ["a"]

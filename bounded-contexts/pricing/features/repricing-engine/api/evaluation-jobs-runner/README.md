@@ -54,8 +54,8 @@ What a listing may be asked, what its trace says and the ids and keys come from
   policies it left out. The incumbent fails the whole round. Nothing asks for those
   policies again before the product's next signal.
 - A worker that is told to stop gives its job back with the attempt refunded.
-- The evaluations of a round are recorded all together. The incumbent records them one
-  after another.
+- The evaluations of a round are recorded all together, as the incumbent does. The
+  incumbent then ends the job in a transaction of its own; here that is the same one.
 - `progress.changesReserved` is the incumbent's own, so either runtime goes on with what
   the other reserved. `progress.commandsSent` is this lane's. Readers are shown neither.
 - The incumbent logs a tripped spiral breaker and each command that failed. This lane logs
