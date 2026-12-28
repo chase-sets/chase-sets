@@ -171,8 +171,9 @@ structured discrepancy ownership and next actions, append-only corrections, and
 duplicate-scan observations. Unidentified packages use a separate Fulfillment-owned
 event stream so later reconciliation can link a Return Shipment without rewriting
 the original receipt evidence. Intake evidence is private, content-validated,
-security-scanned, and access-scoped to return-intake operators at the assigned
-facility. The operational procedure is in
+security-scanned, and served only to platform staff who hold the return intake
+permission, for the facility named in the request. No facility is configured yet,
+and staff are not assigned to facilities. The operational procedure is in
 [Facility Return Intake](../../docs/runbooks/facility-return-intake.md).
 
 ## Open Extraction Candidates
