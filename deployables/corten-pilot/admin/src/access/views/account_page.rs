@@ -32,8 +32,8 @@ use crate::{
     access::{
         self,
         account::{
-            self, AUTH_METHODS, CONTACT_METHOD_TYPES, GRANTABLE_ROLES, HubForm, HubScreen, LABEL_CHOICES, SHIPPING_REASON_MAX,
-            START_SHIPPING, Tab, UnsentInvitation,
+            self, AUTH_METHODS, CLOSE_REASONS, CONTACT_METHOD_TYPES, GRANTABLE_ROLES, HubForm, HubScreen, LABEL_CHOICES,
+            SHIPPING_REASON_MAX, START_SHIPPING, Tab, UnsentInvitation,
         },
         api::{self, ApiKey, Hub, Invitation, Membership, Shipping, Unshipped, User},
         people,
@@ -263,6 +263,32 @@ fn ToShip<'a>(p: Pilot, orders: Option<&'a Unshipped>) -> impl Render {
     }
 }
 
+/// In the close dialog, why the account closes. Only a platform admin is asked: Identity takes an
+/// enforcement reason from nobody else.
+#[component(css = AccountPage)]
+fn CloseReason(p: Pilot) -> impl Render {
+    let words = |reason: &str| match reason {
+        "policy-violation" => p.access_close_policy(),
+        "fulfillment-failure" => p.access_close_fulfillment(),
+        "payment-risk" => p.access_close_payment_risk(),
+        "identity-verification" => p.access_close_identity(),
+        "seller-requested" => p.access_close_seller(),
+        _ => p.access_close_another(),
+    };
+    html! {
+        <label class={Field}>
+            <span>{p.access_close_reason()}</span>
+            <select name={HubForm::FIELDS.close_reason} required>
+                <option value="">{p.access_close_choose()}</option>
+                for reason in CLOSE_REASONS {
+                    <option value={reason}>{words(reason)}</option>
+                }
+            </select>
+        </label>
+        <p class={Muted}>{p.access_close_wallet()}</p>
+    }
+}
+
 /// A form of one button.
 #[component(css = AccountPage)]
 fn Act<'a>(
@@ -380,7 +406,12 @@ fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, screen: &'a HubScreen) -> 
     } else {
         t.account_detail_assign_account_badge(t.badges_trusted_seller()).to_string()
     };
-    let to_ship = html! { <ToShip p={p} orders={screen.unshipped.as_ref()} /> };
+    let before_closing = html! {
+        <ToShip p={p} orders={screen.unshipped.as_ref()} />
+        if admin {
+            <CloseReason p={p} />
+        }
+    };
     html! {
         <section class={Card}>
             <h2 class={PartTitle {}}>{t.account_overview_profile()}</h2>
@@ -454,7 +485,7 @@ fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, screen: &'a HubScreen) -> 
                         label={t.account_detail_close()}
                         title={&t.account_close_confirm_title(name).to_string()}
                         description={&t.account_close_confirm_description(name).to_string()}
-                        note={Some(&to_ship)}
+                        note={Some(&before_closing)}
                         confirm={t.account_close_confirm_action()}
                         small={false}
                     />

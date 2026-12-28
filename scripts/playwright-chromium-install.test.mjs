@@ -380,17 +380,6 @@ describe("Playwright Chromium installer primitive", () => {
         null,
         2,
       ],
-      [
-        "platformPr",
-        "capture-hermetic-chromium",
-        "Install Playwright Chromium",
-        "Prove three synthetic Chromium capture cases",
-        "platform-pr-synthetic-capture",
-        15,
-        11,
-        4,
-        1,
-      ],
     ];
     const job = (wf, id) => workflows[wf].jobs[id];
     for (const [
@@ -413,17 +402,12 @@ describe("Playwright Chromium installer primitive", () => {
       expect(consumer, `${site} consumer`).toBeTruthy();
       expect(install.run).toContain("node scripts/playwright-chromium-install.mjs");
       expect(install.run.match(/node scripts\/playwright-chromium-install\.mjs/g)).toHaveLength(attempts);
-      if (attempts === 1 && wf !== "platformPr")
-        expect(install.run).toBe("node scripts/playwright-chromium-install.mjs");
+      if (attempts === 1) expect(install.run).toBe("node scripts/playwright-chromium-install.mjs");
       expect(install["timeout-minutes"]).toBe(installMinutes);
       expect(install.env.PLAYWRIGHT_INSTALL_SITE).toBe(site);
       expect(install.if ?? "").not.toMatch(/cache-hit/);
       expect(install["continue-on-error"]).toBeUndefined();
-      expect(install.env.PLAYWRIGHT_BROWSERS_PATH).toBe(
-        site === "platform-pr-synthetic-capture"
-          ? "${{ runner.temp }}/ac4-playwright"
-          : "${{ runner.temp }}/playwright-chromium",
-      );
+      expect(install.env.PLAYWRIGHT_BROWSERS_PATH).toBe("${{ runner.temp }}/playwright-chromium");
       expect(install.env.PLAYWRIGHT_BROWSERS_PATH).toBe(consumer.env.PLAYWRIGHT_BROWSERS_PATH);
       if (consumerMinutes !== null) expect(consumer["timeout-minutes"]).toBe(consumerMinutes);
       expect(candidate["timeout-minutes"]).toBe(jobMinutes);
@@ -446,14 +430,6 @@ describe("Playwright Chromium installer primitive", () => {
     expect(productionInstall.env.PLAYWRIGHT_BROWSERS_PATH).toBe("${{ runner.temp }}/playwright-chromium");
     expect(productionInstall["timeout-minutes"]).toBe(21);
     expect(production["timeout-minutes"]).toBe(180);
-    const platformPr = workflows.platformPr.jobs["capture-hermetic-chromium"];
-    const syntheticInstall = platformPr.steps.find((step) => step.name === "Install Playwright Chromium");
-    const syntheticCapture = platformPr.steps.find(
-      (step) => step.name === "Prove three synthetic Chromium capture cases",
-    );
-    expect(syntheticInstall["timeout-minutes"]).toBe(11);
-    expect(syntheticCapture["timeout-minutes"]).toBe(4);
-    expect(platformPr["timeout-minutes"]).toBe(15);
     const classifier = production.steps.find((step) => (step.run ?? "").includes("classify-root-cause"));
     expect(classifier.run).toContain("--diagnostics artifacts/release-health/staging-browser-install.txt");
     expect(classifier.run).not.toContain("staging-browser-install-attempts.txt");
@@ -462,7 +438,7 @@ describe("Playwright Chromium installer primitive", () => {
         for (const step of candidate.steps ?? []) expect(step.run ?? "").not.toMatch(/playwright install/);
       }
     }
-    expect(rows).toHaveLength(10);
+    expect(rows).toHaveLength(9);
     const advisory = workflows.advisory.jobs["staging-advisory-evidence"];
     const preflightAt = advisory.steps.findIndex((step) => step.id === "advisory_preflight");
     const admissionMinutes = Number(

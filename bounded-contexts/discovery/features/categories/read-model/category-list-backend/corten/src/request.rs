@@ -1,19 +1,12 @@
 use percent_encoding::percent_decode_str;
 use std::borrow::Cow;
 
-// Hono looks up a literal name first, falling back to the first decoded name.
+// Hono takes the first name that decodes to the one asked for.
 pub(super) fn parameter<'a>(raw: &'a str, name: &str) -> Option<Cow<'a, str>> {
-    let mut encoded = None;
-    for pair in raw.split('&') {
-        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-        if key == name {
-            return Some(component(value));
-        }
-        if encoded.is_none() && key.contains('%') && component(key) == name {
-            encoded = Some(value);
-        }
-    }
-    encoded.map(component)
+    raw.split('&')
+        .map(|pair| pair.split_once('=').unwrap_or((pair, "")))
+        .find(|(key, _)| component(key) == name)
+        .map(|(_, value)| component(value))
 }
 
 fn component(raw: &str) -> Cow<'_, str> {
