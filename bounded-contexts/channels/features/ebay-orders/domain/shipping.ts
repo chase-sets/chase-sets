@@ -127,7 +127,8 @@ export type EbayLineSale = Readonly<{
 function lineReadiness(line: EbayOrderLine, sale: EbayLineSale | undefined): EbayOrderReadiness {
   if (!sale) return "on-ebay";
   if (sale.state === "pending" || sale.state === "recording") return sale.checked ? "on-ebay" : "waiting";
-  const agrees = sale.state === "recorded" && !sale.cancelled && !sale.detail && sale.quantity === line.quantity;
+  const agrees =
+    sale.state === "recorded" && !sale.cancelled && !sale.detail && !line.refunded && sale.quantity === line.quantity;
   if (agrees && sale.committed) return "ready";
   // The seller dealt with this line themselves, so Chase Sets has nothing to pick for it.
   return agrees || sale.checked ? "on-ebay" : "check-sale";

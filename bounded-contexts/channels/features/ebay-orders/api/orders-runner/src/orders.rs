@@ -1,6 +1,6 @@
 //! What eBay says of a seller's orders, and what a read of them changes here
 //! (`domain/orders.ts`). Every time is in milliseconds.
-use crate::money;
+use crate::{money, refunds};
 use chase_sets_channels_ebay::{Environment, PROVIDER};
 use chase_sets_projection_runner::time::{self, Parsed};
 use serde_json::{Map, Value, json};
@@ -31,7 +31,9 @@ pub const PAGE_BYTES: usize = 8 * 1024 * 1024;
 pub const SKU_MISSING: &str = "sku-missing";
 pub const AMOUNT_UNREADABLE: &str = "amount-unreadable";
 pub const INVENTORY_REFUSED: &str = "inventory-refused";
+/// The quantity, or a refund the seller already acted on, is no longer what it was.
 pub const QUANTITY_CHANGED: &str = "quantity-changed";
+pub const REFUNDED: &str = "refunded";
 
 const LINE: &str = "ebay-order-line/v1";
 
@@ -71,6 +73,9 @@ pub struct Line {
     pub unit_price: Option<String>,
     pub sold_at: i64,
     pub cancelled: bool,
+    /// The buyer got back what this line cost, so its stock may be with the seller again.
+    /// None when eBay does not say.
+    pub refunded: Option<bool>,
 }
 
 /// One order as eBay sent it, with what every reader of it needs.
@@ -194,6 +199,7 @@ pub fn parse<T>(
                     unit_price: unit_price(line, quantity),
                     sold_at,
                     cancelled,
+                    refunded: refunds::line_refunded(fields, line),
                 })
             })
             .collect::<Result<_, _>>()?;
@@ -308,24 +314,39 @@ fn classify(
 }
 
 /// `planEbayOrderLine`. Once recording starts, the stored facts are the ones Inventory was
-/// given, so a later difference asks the seller instead of rewriting them.
-pub fn plan(line: &Line, links: &[Link], stored: Option<&Stored>) -> Plan {
+/// given, so a later difference asks the seller instead of rewriting them. A recorded sale
+/// that is refunded in full or cancelled asks about its stock once, whichever comes first.
+/// Only a refund that did not go through after all changes that: a question nobody answered
+/// is taken back, and the seller is asked to check the sale again once they may have acted
+/// on it, or once shipping has given the order up, even if this line never showed the
+/// refund. `given_up` says that shipping was told so, which does not take it up again.
+pub fn plan(line: &Line, links: &[Link], stored: Option<&Stored>, given_up: bool) -> Plan {
+    let was_refunded = stored.is_some_and(|stored| stored.detail.as_deref() == Some(REFUNDED));
     if let Some(stored) = stored
         && matches!(stored.state, State::Recording | State::Recorded)
     {
+        let over = stored.cancelled || was_refunded;
         let cancelled = stored.cancelled || line.cancelled;
-        let detail = if line.quantity.is_some() && line.quantity != stored.quantity {
-            Some(QUANTITY_CHANGED.to_owned())
+        let changed = line.quantity.is_some() && line.quantity != stored.quantity;
+        let kept = !cancelled && line.refunded == Some(false);
+        let undone = over && kept;
+        let detail = if undone {
+            (stored.checked || given_up || changed).then_some(QUANTITY_CHANGED)
+        } else if !over && line.refunded == Some(true) && !line.cancelled {
+            // Noted at once, and asked as soon as Inventory has the sale.
+            Some(REFUNDED)
+        } else if !over && (changed || (given_up && kept)) {
+            Some(QUANTITY_CHANGED)
         } else {
-            stored.detail.clone()
+            stored.detail.as_deref()
         };
-        if cancelled == stored.cancelled && detail == stored.detail {
+        if cancelled == stored.cancelled && detail == stored.detail.as_deref() {
             return Plan::Keep;
         }
         return Plan::Store(Stored {
             cancelled,
-            detail,
-            checked: false,
+            detail: detail.map(str::to_owned),
+            checked: over && !undone && stored.checked,
             ..stored.clone()
         });
     }
@@ -340,17 +361,32 @@ pub fn plan(line: &Line, links: &[Link], stored: Option<&Stored>) -> Plan {
     // nothing.
     let known = stored.and_then(|stored| stored.variation.as_ref());
     let variation = line.variation.as_ref().or(known);
-    if stored.is_some_and(|stored| {
-        stored.checked
-            || (stored.variation.as_ref() == variation
-                && stored.quantity == line.quantity
-                && stored.unit_price == line.unit_price)
-    }) {
-        return Plan::Keep;
+    let refund = line.refunded.unwrap_or(was_refunded).then_some(REFUNDED);
+    if let Some(stored) = stored {
+        if stored.checked {
+            return Plan::Keep;
+        }
+        if stored.variation.as_ref() == variation
+            && stored.quantity == line.quantity
+            && stored.unit_price == line.unit_price
+        {
+            if stored.state != State::Pending || stored.detail.as_deref() == refund {
+                return Plan::Keep;
+            }
+            return Plan::Store(Stored {
+                detail: refund.map(str::to_owned),
+                ..stored.clone()
+            });
+        }
     }
     // The SKU may show that the line sold stock the seller does not manage here.
     let Some((state, detail)) = classify(line, variation, links) else {
         return forget;
+    };
+    let detail = if state == State::Pending {
+        refund
+    } else {
+        detail
     };
     Plan::Store(Stored {
         state,
