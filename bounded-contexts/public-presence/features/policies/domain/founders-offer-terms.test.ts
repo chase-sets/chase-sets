@@ -681,7 +681,7 @@ describe("founders clause-level source authority", () => {
   it("preserves all three Pricing callers through Marketplace's own bulk price service, which the bulk route shares", () => {
     const callers: Citation[] = [
       [
-        "bounded-contexts/pricing/features/repricing-engine/api/runtime.ts:858-858",
+        "bounded-contexts/pricing/features/repricing-engine/api/runtime.ts:860-860",
         /marketplaceGatewayForAccount\(accountId\).applyBulkListingPriceUpdates\(\{ updates \}\)/,
       ],
       [
