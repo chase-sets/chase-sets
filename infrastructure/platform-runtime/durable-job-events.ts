@@ -30,6 +30,8 @@ export type DurableJobEventStreamOptions<T> = Readonly<{
 }>;
 
 export type DurableJobStreamLease = Readonly<{
+  /** Aborted once the lease no longer counts: the stream ends, and the page connects again. */
+  lost?: AbortSignal;
   release: () => void | Promise<void>;
 }>;
 
@@ -82,6 +84,9 @@ export async function createDurableJobEventStream<T>(options: DurableJobEventStr
     );
   }
 
+  const signals = [options.signal, lease.lost].filter((signal) => signal !== undefined);
+  const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
+
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       let afterSequence = readDurableJobEventCursor(options.request);
@@ -96,7 +101,7 @@ export async function createDurableJobEventStream<T>(options: DurableJobEventStr
 
       try {
         for (;;) {
-          if (closed || options.signal?.aborted) {
+          if (closed || signal?.aborted) {
             break;
           }
 
@@ -157,8 +162,7 @@ export async function createDurableJobEventStream<T>(options: DurableJobEventStr
             write(": keepalive\n\n");
           }
 
-          await (options.waitForEvents?.(afterSequence, options.signal) ??
-            waitForDurableJobEventPoll(pollIntervalMs, options.signal));
+          await (options.waitForEvents?.(afterSequence, signal) ?? waitForDurableJobEventPoll(pollIntervalMs, signal));
           replayEventCount = 0;
           replayByteCount = 0;
         }

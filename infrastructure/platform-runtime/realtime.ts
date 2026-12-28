@@ -649,7 +649,9 @@ export function createRealtimeRoutes(
       let connectionOpened = false;
       try {
         signal.addEventListener("abort", abortStream, { once: true });
-        if (signal.aborted) {
+        // Without its lease the stream is not counted. It ends, and the page connects again.
+        streamLease.lost?.addEventListener("abort", abortStream, { once: true });
+        if (signal.aborted || streamLease.lost?.aborted) {
           stream.abort();
           return;
         }
@@ -789,6 +791,7 @@ export function createRealtimeRoutes(
         throw error;
       } finally {
         signal.removeEventListener("abort", abortStream);
+        streamLease.lost?.removeEventListener("abort", abortStream);
         await streamLease.release();
         if (connectionOpened) {
           options.observer?.connectionClosed?.({

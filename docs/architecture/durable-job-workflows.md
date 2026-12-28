@@ -81,7 +81,7 @@ Event streams must use `text/event-stream`, must honor `Last-Event-ID`, and must
 
 Bounded-context job SSE routes must pass the store `waitForEvents` hook into `createDurableJobEventStream`; the structure check rejects new bounded-context durable job routes that omit this hook.
 
-Every durable job SSE stream is subject to the shared stream limiter. Routes should pass a stable authenticated account or actor key as `streamLimitKey`; proxy IP headers are only a fallback. When the limiter is exhausted the route returns `429 too_many_durable_job_streams`; clients should retry with backoff and reconnect with the last received event id. The Postgres limiter counts the unexpired leases, in total and per key, while it holds a lock on its counter table; production can use the Redis limiter when stream churn is high.
+Every durable job SSE stream is subject to the shared stream limiter. Routes should pass a stable authenticated account or actor key as `streamLimitKey`; proxy IP headers are only a fallback. When the limiter is exhausted the route returns `429 too_many_durable_job_streams`; clients should retry with backoff and reconnect with the last received event id. A stream whose lease could not be renewed before it expired ends, because it is no longer counted; clients reconnect the same way. The Postgres limiter counts the unexpired leases, in total and per key, while it holds a lock on its counter table; production can use the Redis limiter when stream churn is high.
 
 ## Worker Shape
 

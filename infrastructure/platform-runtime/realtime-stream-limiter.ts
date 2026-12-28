@@ -3,6 +3,8 @@ import { withPgTransaction, type PgPoolClient, type PgTransactionalPool } from "
 export type RealtimeStreamLease = Readonly<{
   activeConnectionCount: number;
   renew?: () => Promise<boolean>;
+  /** Aborted once the lease no longer counts: whatever it admitted must end. */
+  lost?: AbortSignal;
   release: () => void | Promise<void>;
 }>;
 
@@ -113,6 +115,8 @@ export function createPostgresRealtimeStreamLimiter(
       const connectionCounterKey = realtimeStreamConnectionCounterKey(request.connectionKey);
 
       try {
+        // PostgreSQL dates the lease from BEGIN, not from the commit.
+        const startedAt = Date.now();
         await client.query("BEGIN");
         await client.query(lockCountersSql);
         await cleanupExpiredRealtimeStreamLeases(client);
@@ -170,21 +174,25 @@ export function createPostgresRealtimeStreamLimiter(
           );
           return (result.rowCount ?? 0) > 0;
         };
-        const renewalTimer = setInterval(() => {
-          observeLeaseRenewal(renew(), options.onRenewalError);
-        }, renewIntervalMs);
-        renewalTimer.unref?.();
+        const kept = keepLease({
+          renew,
+          startedAt,
+          leaseTtlMs,
+          renewIntervalMs,
+          onRenewalError: options.onRenewalError,
+        });
 
         return {
           activeConnectionCount: activeCount + 1,
           renew,
+          lost: kept.lost,
           release: async () => {
             if (released) {
               return;
             }
 
             released = true;
-            clearInterval(renewalTimer);
+            kept.stop();
             // The place is free here, whatever becomes of the stored copy.
             const removed = await options.pool.query(
               `DELETE FROM platform_realtime_stream_leases WHERE lease_id = $1`,
@@ -252,6 +260,7 @@ export function createRedisRealtimeStreamLimiter(
       const globalKey = `${namespace}:active`;
       const connectionKey = `${namespace}:connection:${request.connectionKey}`;
       const leaseKey = `${namespace}:lease:${leaseId}`;
+      const startedAt = Date.now();
       const result = Number(
         await options.client.eval(ACQUIRE_STREAM_LEASE_SCRIPT, {
           keys: [globalKey, connectionKey, leaseKey],
@@ -280,20 +289,24 @@ export function createRedisRealtimeStreamLimiter(
         );
         return renewed > 0;
       };
-      const renewalTimer = setInterval(() => {
-        observeLeaseRenewal(renew(), options.onRenewalError);
-      }, renewIntervalMs);
-      renewalTimer.unref?.();
+      const kept = keepLease({
+        renew,
+        startedAt,
+        leaseTtlMs: leaseTtlSeconds * 1_000,
+        renewIntervalMs,
+        onRenewalError: options.onRenewalError,
+      });
       return {
         activeConnectionCount: result,
         renew,
+        lost: kept.lost,
         release: async () => {
           if (released) {
             return;
           }
 
           released = true;
-          clearInterval(renewalTimer);
+          kept.stop();
           await options.client.eval(RELEASE_STREAM_LEASE_SCRIPT, {
             keys: [globalKey, connectionKey, leaseKey],
             arguments: [],
@@ -302,6 +315,60 @@ export function createRedisRealtimeStreamLimiter(
       };
     },
   };
+}
+
+/**
+ * Renews a lease until it is stopped or lost: a renewal found no lease, or none succeeded before
+ * the last confirmed expiry. A failed renewal is tried again within that time, as in the native keeper.
+ */
+function keepLease(
+  input: Readonly<{
+    renew: () => Promise<boolean>;
+    startedAt: number;
+    leaseTtlMs: number;
+    renewIntervalMs: number;
+    onRenewalError?: (error: unknown) => void;
+  }>,
+): Readonly<{ lost: AbortSignal; stop: () => void }> {
+  const lost = new AbortController();
+  let stopped = false;
+  let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+  const stop = () => {
+    stopped = true;
+    clearInterval(renewalTimer);
+    clearTimeout(expiryTimer);
+  };
+  const lose = () => {
+    if (!stopped) {
+      stop();
+      lost.abort();
+    }
+  };
+  let lastStartedAt = input.startedAt;
+  const confirm = (startedAt: number) => {
+    lastStartedAt = Math.max(lastStartedAt, startedAt);
+    clearTimeout(expiryTimer);
+    expiryTimer = setTimeout(lose, Math.max(0, lastStartedAt + input.leaseTtlMs - Date.now()));
+    expiryTimer.unref?.();
+  };
+  const renewalTimer = setInterval(() => {
+    const startedAt = Date.now();
+    const renewal = input.renew().then((renewed) => {
+      if (stopped) {
+        return renewed;
+      }
+      if (renewed) {
+        confirm(startedAt);
+      } else {
+        lose();
+      }
+      return renewed;
+    });
+    observeLeaseRenewal(renewal, input.onRenewalError);
+  }, input.renewIntervalMs);
+  renewalTimer.unref?.();
+  confirm(input.startedAt);
+  return { lost: lost.signal, stop };
 }
 
 function observeLeaseRenewal(renewal: Promise<boolean>, onError?: (error: unknown) => void): void {
