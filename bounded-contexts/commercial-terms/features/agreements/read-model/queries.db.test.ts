@@ -9,7 +9,11 @@ import {
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { platformPolicySchemaSql } from "@chase-sets/platform-policy/schema";
 import { resolutionAccountSchemaSql } from "../../resolutions/integrations/account-source/account-schema";
-import { commercialTermsAgreementPolicyKey } from "../../../support/runtime-support/terms-policy";
+import {
+  commercialTermsAgreementPolicyKey,
+  commercialTermsSchedulePolicyKey,
+} from "../../../support/runtime-support/terms-policy";
+import { getSchedule, listSchedules } from "../../schedules/read-model/queries";
 import { getAgreement, listCommercialTermsAccountOptions, listPlatformAgreements } from "./queries";
 
 const adminDatabaseUrl = process.env.TEST_DATABASE_URL;
@@ -105,4 +109,46 @@ describeDb("commercial agreement account identity against PostgreSQL", () => {
       { account_id: "acc_empty", account_name: "", display_name: "Display only", account_type: "personal" },
     ]);
   });
+
+  it("gives schedules that share every other sort key one order, so pages neither repeat nor miss one", async () => {
+    const ids = ["cts_tied_1", "cts_tied_2", "cts_tied_3"];
+    for (const id of ids) {
+      await pool.query(
+        `INSERT INTO platform_policy_documents
+        (document_id, policy_key, context_name, schema_summary, status, value, effective_from, effective_until, created_at, updated_at)
+        VALUES ($1, $2, 'commercial-terms', '{}', 'inactive', $3::jsonb, '2026-07-01T00:00:00Z', NULL,
+          '2026-07-01T00:00:00Z', '2026-07-01T00:00:00Z')`,
+        [id, commercialTermsSchedulePolicyKey("business"), JSON.stringify({ accountType: "business", label: id })],
+      );
+    }
+    const pages = await Promise.all([0, 1, 2].map((offset) => listSchedules(pool, { limit: 1, offset })));
+    expect(pages.flatMap((page) => page.items.map((item) => item.schedule_id))).toEqual(ids.toReversed());
+  });
+
+  it.each([
+    ["agreement", "cag_revised", commercialTermsAgreementPolicyKey("acc_demo"), 0, getAgreement],
+    ["schedule", "cts_revised", commercialTermsSchedulePolicyKey("personal"), 900, getSchedule],
+  ] as const)(
+    "tells the revisions of an account's %s of one moment newest first, also when their numbers differ in length",
+    async (_kind, documentId, policyKey, before, read) => {
+      await pool.query(
+        `INSERT INTO platform_policy_documents
+        (document_id, policy_key, context_name, schema_summary, status, value, effective_from, effective_until, created_at, updated_at)
+        VALUES ($1, $2, 'commercial-terms', '{}', 'inactive', '{}', '2026-07-01T00:00:00Z', NULL,
+          '2026-07-01T00:00:00Z', '2026-07-01T00:00:00Z')`,
+        [documentId, policyKey],
+      );
+      const revisions = [9, 10, 90, 100].map((revision) => revision + before);
+      await pool.query(
+        `INSERT INTO platform_policy_document_history
+        (history_id, event_id, document_id, policy_key, event_type, actor_user_id, status, value, effective_from, recorded_at)
+        SELECT revision, 'evt_' || revision, $1, $2, 'platform-policy.document.revised', 'usr_ops', 'inactive', '{}',
+          '2026-07-01T00:00:00Z', '2026-07-01T00:00:00Z'
+        FROM unnest($3::integer[]) AS revision`,
+        [documentId, policyKey, revisions],
+      );
+      const document = await read(pool, documentId);
+      expect(document?.history.map((revision) => revision.history_id)).toEqual(revisions.toReversed().map(String));
+    },
+  );
 });

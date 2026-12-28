@@ -110,6 +110,15 @@ export const contextManifest = {
           ],
         },
         {
+          routePath: "/agreements/account-options",
+          methods: ["GET", "HEAD"],
+          dependencies: [
+            {
+              readModelTable: "commercial_terms_account_pages",
+            },
+          ],
+        },
+        {
           routePath: "/agreements/:id",
           methods: ["GET", "HEAD"],
           dependencies: [

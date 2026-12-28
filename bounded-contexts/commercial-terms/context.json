@@ -147,6 +147,18 @@
           ]
         },
         {
+          "routePath": "/agreements/account-options",
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
+          "dependencies": [
+            {
+              "readModelTable": "commercial_terms_account_pages"
+            }
+          ]
+        },
+        {
           "routePath": "/agreements/:id",
           "methods": [
             "GET",
@@ -273,6 +285,41 @@
         "transientRecovery": {
           "kinds": "refreshable-catching-up",
           "behavior": "Commercial Terms home reopens the new account override after its exact fresh read has caught up."
+        }
+      }
+    },
+    {
+      "id": "commercial-terms.agreement-create-to-account-options",
+      "owner": "commercial-terms",
+      "risk": "important",
+      "freshnessSlo": {
+        "flowClass": "important-self-refresh",
+        "p95Ms": 2500,
+        "p99Ms": 5000
+      },
+      "source": {
+        "routeId": "commercial-terms-home",
+        "actions": [
+          "Create commercial agreement"
+        ],
+        "command": "CreatePolicyDocument",
+        "helperUses": [
+          "formActionRedirect"
+        ]
+      },
+      "destination": {
+        "routeId": "commercial-terms-home",
+        "apiContextName": "commercial-terms",
+        "apiRoutePath": "/agreements/account-options",
+        "readModelTables": [
+          "commercial_terms_account_pages"
+        ],
+        "helperUses": [
+          "loadAfterWrite"
+        ],
+        "transientRecovery": {
+          "kinds": "refreshable-catching-up",
+          "behavior": "Commercial Terms home lists the accounts an agreement can be made for from the account projection, beside the agreement it just created."
         }
       }
     },
