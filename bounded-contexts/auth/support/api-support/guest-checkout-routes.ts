@@ -77,6 +77,15 @@ function guestContactError(code: "guest_contact_required" | "guest_contact_locke
   };
 }
 
+function accountSignInRequired() {
+  return {
+    error: {
+      code: "account_sign_in_required",
+      message: t("auth.support.apiSupport.guestCheckoutRoutes.sign.in.to.continue.checkout.with.this.email"),
+    },
+  };
+}
+
 function readBoundGuestContact(
   services: AuthServices,
   tokenRecord: Readonly<{ contact_email: string | null; contact_name: string | null }>,
@@ -284,15 +293,7 @@ export function registerGuestCheckoutRoutes(app: AuthApiApp, services: AuthServi
 
     const existingUser = await services.identity.getUserByEmail(contactEmail);
     if (existingUser) {
-      return c.json(
-        {
-          error: {
-            code: "account_sign_in_required",
-            message: t("auth.support.apiSupport.guestCheckoutRoutes.sign.in.to.continue.checkout.with.this.email"),
-          },
-        },
-        409,
-      );
+      return c.json(accountSignInRequired(), 409);
     }
 
     const tokenHash = services.auth.hashSecret(context.guestToken);
@@ -455,6 +456,8 @@ export function registerGuestCheckoutRoutes(app: AuthApiApp, services: AuthServi
     if (!contact) {
       return c.json(guestContactError("guest_contact_required"), 400);
     }
+    // Only the emailed continuation proves the mailbox, so only it may claim for somebody who has a User.
+    if (await services.identity.getUserByEmail(contact.contactEmail)) return c.json(accountSignInRequired(), 409);
     const identityMutations = createIdentityMutations(c);
     const record = await consumeGuestCheckoutClaimToken(services.db, {
       tokenHash: services.auth.hashSecret(String(body.token ?? "")),
@@ -546,6 +549,7 @@ export function registerGuestCheckoutRoutes(app: AuthApiApp, services: AuthServi
     const identityMutations = createIdentityMutations(c);
     const email = contact.contactEmail;
     const displayName = normalizeDisplayName(body.displayName, email);
+    if (await services.identity.getUserByEmail(email)) return c.json(accountSignInRequired(), 409);
     const challenge = await consumeChallenge(services.db, {
       challengeId: String(body.challengeId ?? ""),
       purpose: "passkey-register",
