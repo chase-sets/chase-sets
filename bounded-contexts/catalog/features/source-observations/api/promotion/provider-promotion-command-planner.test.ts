@@ -310,6 +310,8 @@ describe("planCatalogProviderPromotionCommands", () => {
       "LinkExternalCatalogItemReference",
       "SetCatalogItemImageFallback",
     ]);
+    // The observation's address is on no known picture host.
+    expect(result.plan?.commands[9]).toEqual({ type: "SetCatalogItemImageUrls", imageUrls: [] });
     expect(result.plan?.commands[10]).toEqual({
       type: "SetCatalogItemProductAssetSets",
       productAssetSets: [],

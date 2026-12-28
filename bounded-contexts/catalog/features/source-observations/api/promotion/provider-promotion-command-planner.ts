@@ -26,6 +26,7 @@ import type {
 } from "../../domain/domain";
 import { sourceObservationLinkExternalKey } from "../../domain/domain";
 import type { CatalogProviderIntegrationProfile } from "../provider-integration-profiles";
+import { isKnownPictureUrl } from "../providers/picture-hosts";
 import {
   promoteAsDraftBypassesDegradedIdentity,
   validatePromotionDisplayIdentity,
@@ -949,12 +950,10 @@ function pokemonCardCommands(input: {
   productAssetSet: ProductAssetSet | null;
 }): readonly CatalogItemCommand[] {
   const commands: CatalogItemCommand[] = [];
-  // A picture Catalog did not store is not shown from its provider's address either.
+  // An address Catalog would not ask for a picture is not shown either.
   const imageUrls = input.productAssetSet
     ? productAssetSetCompatibilityImageUrls(input.productAssetSet)
-    : input.normalized.imageBaseUrl
-      ? []
-      : [...input.normalized.imageUrls];
+    : input.normalized.imageUrls.filter((url) => isKnownPictureUrl("tcgdex", url));
 
   if (input.mode === "create") {
     commands.push({
