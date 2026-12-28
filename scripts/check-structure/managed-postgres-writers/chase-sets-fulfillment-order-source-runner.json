@@ -5,9 +5,9 @@
   "consumers": {
     "src/admission.rs": "9aeb420fdc2ff0f9c41541d28a73524102764fefece4fa19822097aa4e270d69",
     "src/creation.rs": "5a2bf2862308d3a787a68a19657d68420e33edeaf5d359e5a38adf023769dacc",
-    "src/lib.rs": "191343a26a130d739db1ff1763afb433b11c1167178bde4f9f0e1f8f9ff6fcd1",
+    "src/lib.rs": "8c750d469caade3ae1ac8f49f0740749774b6f62fc7011f36cc0511f302719b7",
     "src/postgres.rs": "0967b3ff960c66bbed73af4150c8b3c3cbde67735fd3e0ed04ac04887d2a1037",
     "src/shipment.rs": "f84177fd5096e304cec00c2cfe6a7c19febe71ce170e32047bdc712c65c2c0c8",
-    "src/tests.rs": "d026e7acb08fa9e5e11146d252f43ceea9373190392f2d978e515348d58e075d"
+    "src/tests.rs": "bd49a45cef391314e829c36bdae2509f3a165f044e0b767d865436a1da03ce0c"
   }
 }

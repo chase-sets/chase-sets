@@ -154,7 +154,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
         GRANT SELECT,INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO ordering_offer_acceptance_target_writer;
         GRANT SELECT,INSERT,UPDATE ON ordering_offer_acceptance_inputs,ordering_seller_order_capacity_inputs TO ordering_offer_acceptance_target_writer;
         GRANT SELECT,INSERT ON ordering_seller_open_order_claims TO ordering_offer_acceptance_target_writer;
-        GRANT SELECT ON ordering_market_listing_inputs,ordering_inventory_item_inputs,ordering_inventory_hold_inputs,ordering_inventory_pending_hold_claims,ordering_order_pages,ordering_order_line_pages,ordering_listing_purchase_limit_claims,ordering_postage_policy_pages,ordering_ended_offer_batches,platform_policy_documents TO ordering_offer_acceptance_target_writer`);
+        GRANT SELECT ON ordering_market_listing_inputs,ordering_inventory_item_inputs,ordering_inventory_hold_inputs,ordering_inventory_pending_hold_claims,ordering_order_pages,ordering_order_line_pages,ordering_listing_purchase_limit_claims,ordering_postage_policy_pages,ordering_ended_offer_batches,ordering_catalog_card_variants,platform_policy_documents TO ordering_offer_acceptance_target_writer`);
   await control.query(
     "GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO ordering_offer_acceptance_lease_writer",
   );
@@ -578,6 +578,12 @@ it.skipIf(!config)(
       const both = async (sql: string, values: readonly unknown[] = []) => {
         for (const db of [native, inc]) await db.query(sql, values);
       };
+      await both(`INSERT INTO ordering_catalog_card_variants (catalog_item_id, blueprint_id, card_variant)
+        VALUES ('cat_a1', 'bpr_seed_pokemon_card_single', 'Reverse Foil'),
+               ('cat_a2', 'bpr_seed_pokemon_sealed_product', 'Box'),
+               ('cat_a3', 'bpr_seed_pokemon_card_single', NULL)
+        ON CONFLICT (catalog_item_id) DO UPDATE
+          SET blueprint_id = EXCLUDED.blueprint_id, card_variant = EXCLUDED.card_variant`);
       const insert = async (table: string, row: Data) => {
         const columns = Object.keys(row).join(",");
         await both(

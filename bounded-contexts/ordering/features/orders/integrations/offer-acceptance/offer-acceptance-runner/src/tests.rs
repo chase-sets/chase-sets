@@ -99,6 +99,7 @@ fn terms() -> Terms {
         policy: Policy::stored(None).unwrap(),
         rates: Rates::stored(None).unwrap(),
         now: AT.into(),
+        card_variants: std::collections::HashMap::new(),
     }
 }
 
@@ -288,7 +289,7 @@ fn the_rules_are_the_incumbent_text() {
             runtime,
             "  const createOrdersFromPlan = async (",
             "  return {\n    evidenceWindowSources",
-            0x857b_994f_6fcc_9aa2,
+            0x05a0_fbae_d38d_0d63,
         ),
         (
             policies,
@@ -307,7 +308,7 @@ fn the_rules_are_the_incumbent_text() {
             domain,
             "function normalizeOrderLines",
             "\nfunction updateReservationRequest",
-            0xfa2d_2590_d119_9bc6,
+            0xaadb_ad9c_e083_a94b,
         ),
         (
             domain,

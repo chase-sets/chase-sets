@@ -26,6 +26,7 @@ use chase_sets_projection_runner::{
     time::{self, Parsed},
 };
 use serde_json::{Map, Value};
+use std::collections::{BTreeSet, HashMap};
 use tokio_postgres::{Row, types::FromSql};
 
 /// `hasOrderForSource`
@@ -170,6 +171,18 @@ const POLICY_SQL: &str = "SELECT payload
 const CAP_SQL: &str = "SELECT max_open_orders
      FROM ordering_seller_order_capacity_inputs
      WHERE seller_account_id = $1";
+
+const CARD_VARIANTS_SQL: &str = "SELECT catalog_item_id, card_variant
+     FROM ordering_catalog_card_variants
+     WHERE catalog_item_id = ANY($1::text[])
+       AND blueprint_id IN (
+         'bpr_seed_pokemon_card_single',
+         'bpr_seed_magic_card_print',
+         'bpr_seed_one_piece_card_print',
+         'bpr_seed_lorcana_card_print',
+         'bpr_seed_yugioh_card_print'
+       )
+       AND card_variant IS NOT NULL";
 
 pub(crate) const CLAIM_SQL: &str = "INSERT INTO ordering_seller_open_order_claims (order_id, seller_account_id, status, claimed_at)
      VALUES ($1, $2, 'claimed', now())
@@ -358,6 +371,7 @@ async fn create(handler: &mut Handler<'_>, source: String, offers: &[Offer]) -> 
         rates: Rates::stored(first(&rates)?).map_err(stopped)?,
         source,
         now,
+        card_variants: card_variants(handler, offers).await?,
     };
     let mut priced = Vec::with_capacity(offers.len());
     for offer in offers {
@@ -391,6 +405,42 @@ async fn create(handler: &mut Handler<'_>, source: String, offers: &[Offer]) -> 
         }
     }
     Ok(())
+}
+
+fn text_array(values: &[String]) -> String {
+    let values = values
+        .iter()
+        .map(|value| format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\"")));
+    format!("{{{}}}", values.collect::<Vec<_>>().join(","))
+}
+
+async fn card_variants(
+    handler: &mut Handler<'_>,
+    offers: &[Offer],
+) -> Result<HashMap<String, String>, Error> {
+    let catalog_items: Vec<String> = offers
+        .iter()
+        .map(|offer| offer.catalog.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if catalog_items.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let statement = Statement {
+        sql: CARD_VARIANTS_SQL,
+        values: vec![Some(text_array(&catalog_items))],
+    };
+    run(handler, &statement)
+        .await?
+        .into_iter()
+        .map(|row| {
+            Ok((
+                row.try_get(0).map_err(|_| Error::State)?,
+                row.try_get(1).map_err(|_| Error::State)?,
+            ))
+        })
+        .collect()
 }
 
 async fn usage(handler: &mut Handler<'_>, offer: &Offer, terms: &Terms) -> Result<Usage, Error> {

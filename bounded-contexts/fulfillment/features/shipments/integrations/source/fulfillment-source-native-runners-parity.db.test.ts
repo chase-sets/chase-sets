@@ -459,6 +459,7 @@ function line({ pick }: ReturnType<typeof seeded>, index: number): Facts {
     itemSubtitle: pick([null, "Holo", " "]),
     productSummary: pick([null, "NM"]),
     quantity: pick([1, 2, 3]),
+    ...(index === 0 ? { cardVariant: "Reverse Foil" } : {}),
   };
 }
 

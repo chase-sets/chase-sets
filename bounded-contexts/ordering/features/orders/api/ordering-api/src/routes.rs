@@ -53,6 +53,7 @@ const PURCHASE_LIST: Waits = Waits::Through {
         "ordering-inventory-supply-input-projection",
         "ordering-marketplace-offer-acceptance",
         "ordering-order-projection",
+        "ordering-catalog-card-variant-projection",
     ],
     reaction: &OFFERS,
 };
@@ -60,6 +61,7 @@ const SALE_LIST: Waits = Waits::Through {
     on: &[
         "ordering-marketplace-offer-acceptance",
         "ordering-order-projection",
+        "ordering-catalog-card-variant-projection",
     ],
     reaction: &OFFERS,
 };
@@ -132,6 +134,7 @@ pub static CONTEXT: Context = Context {
         ],
         projections: projections! {
             "ordering-account-projection": "identity" "v1";
+            "ordering-catalog-card-variant-projection": "catalog" "v1";
             "ordering-fulfillment-cancellation-inputs": "fulfillment" "v1";
             "ordering-inventory-reservation-outcomes": "inventory" "v1";
             "ordering-inventory-supply-input-projection": "inventory" "v1";
