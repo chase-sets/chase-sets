@@ -121,7 +121,7 @@ fn the_typescript_is_the_one_this_follows() {
             DIMENSION_ROUTES,
             "export function dimensionRoutes(",
             "",
-            0xe314_6c20_8c01_681b,
+            0x2d75_b8e7_28a9_0ae1,
         ),
         (
             DIMENSION_RUNTIME,

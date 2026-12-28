@@ -266,7 +266,12 @@ function parseExpectedOption(value: unknown): ExpectedOption | undefined {
     throw new CatalogDomainError("expected.numericValue must be a number.");
   }
 
-  return { code, label: coerceOptionLabel(label), numericValue, appliesWhen: clauses };
+  try {
+    return { code, label: coerceOptionLabel(label), numericValue, appliesWhen: clauses };
+  } catch (error) {
+    // A language that is none.
+    throw new CatalogDomainError((error as Error).message);
+  }
 }
 
 function coerceOptionLabel(value: unknown) {
