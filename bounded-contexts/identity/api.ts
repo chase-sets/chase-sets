@@ -1285,6 +1285,21 @@ async function registerPasskeyCredentialForAuth(
   return { userId: params.userId, snapshots: [mutationSnapshot("user", params.userId, result)] };
 }
 
+async function disablePasskeySignInForAuth(
+  services: IdentityServices,
+  params: Readonly<{
+    userId: string;
+    context: EventStoreContext;
+  }>,
+) {
+  const result = await services.users.commandHandler({
+    streamId: `identity.user-${params.userId}`,
+    command: { type: "DisableAuthMethod", authMethod: "passkey" },
+    context: params.context,
+  });
+  return { userId: params.userId, snapshots: [mutationSnapshot("user", params.userId, result)] };
+}
+
 async function enableSmsCodeForAuth(
   services: IdentityServices,
   params: Readonly<{
@@ -1704,6 +1719,14 @@ export function buildIdentityApi(
     const credential = await registerPasskeyCredentialForAuth(services, {
       userId: c.req.param("id"),
       credentialId: String(body.credentialId ?? ""),
+      context: getBootstrapContext(c),
+    });
+    return c.json({ ok: true, ...credential });
+  });
+
+  app.post("/internal/auth/users/:id/passkey-credential/disable", async (c) => {
+    const credential = await disablePasskeySignInForAuth(services, {
+      userId: c.req.param("id"),
       context: getBootstrapContext(c),
     });
     return c.json({ ok: true, ...credential });

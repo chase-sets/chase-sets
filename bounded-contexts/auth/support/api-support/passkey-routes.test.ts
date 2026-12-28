@@ -882,7 +882,9 @@ describe("passkey route security", () => {
           },
         ],
       })
-      .mockResolvedValue({ rows: [] });
+      .mockImplementation(async (sql: string) => ({
+        rows: sql.includes("FROM identity_passkey_credentials") ? [{ credential_id: "crd_1" }] : [],
+      }));
     const app = buildApp(services);
 
     const response = await app.request("https://app.test/passkeys/sign-in", {

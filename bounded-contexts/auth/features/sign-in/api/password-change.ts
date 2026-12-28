@@ -7,14 +7,9 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { withPgTransaction } from "@chase-sets/event-core-postgres";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { IdentityAuthMutationClient } from "../../../support/api-support/support";
-import {
-  consumeAccountSelectionTokensForUser,
-  listOtherLiveSessionIds,
-  readPasswordCredentialForChange,
-  replacePasswordCredential,
-} from "../../../support/auth-support/store";
-import { revokeSession, type AuthServices } from "../../../support/runtime-support/services";
-import { SessionRefusalError } from "../../sessions/domain/domain";
+import { readPasswordCredentialForChange, replacePasswordCredential } from "../../../support/auth-support/store";
+import type { AuthServices } from "../../../support/runtime-support/services";
+import { endOtherSignIns } from "./other-sign-ins";
 
 /**
  * How recent a sign-in must be to stand in for the current password. It is the
@@ -94,10 +89,7 @@ export async function changePassword(
     if (!replaced) return refused("password_change_conflict");
   }
 
-  // Only after the new password is committed: a sign-in with the old one that
-  // finished before then is found here, and a later one refuses itself.
-  await consumeAccountSelectionTokensForUser(services.db, userId);
-  const endedSessionCount = await endOtherSessions(services, { userId, sessionId, context: input.context });
+  const endedSessionCount = await endOtherSignIns(services, { userId, sessionId, context: input.context });
   const credential = await input.identity.enablePasswordCredential({ userId, credentialId });
   return { kind: "changed", endedSessionCount, credential };
 }
@@ -106,24 +98,3 @@ function refused(code: PasswordChangeRefusal): PasswordChangeResult {
   return { kind: "refused", code };
 }
 
-/** Tries every Session before failing, so one that cannot end does not keep the rest signed in. */
-async function endOtherSessions(
-  services: Pick<AuthServices, "db" | "sessions">,
-  params: Readonly<{ userId: string; sessionId: string; context: EventStoreContext }>,
-) {
-  const sessionIds = await listOtherLiveSessionIds(services.db, {
-    userId: params.userId,
-    keepSessionId: params.sessionId,
-  });
-  const failures: unknown[] = [];
-  for (const sessionId of sessionIds) {
-    try {
-      await revokeSession(services, { sessionId, context: params.context });
-    } catch (error) {
-      // It expired in the meantime, so it signs nobody in.
-      if (!(error instanceof SessionRefusalError && error.code === "not-active")) failures.push(error);
-    }
-  }
-  if (failures.length > 0) throw failures[0];
-  return sessionIds.length;
-}
