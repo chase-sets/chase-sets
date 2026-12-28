@@ -307,6 +307,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/channels/features/ebay-connection/api/listing-check-runner",
   "bounded-contexts/channels/features/ebay-connection/api/setup-check-runner",
   "bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner",
+  "bounded-contexts/channels/features/ebay-listing-labels/api/listing-label-runner",
   "bounded-contexts/channels/features/ebay-orders/api/orders-runner",
   "bounded-contexts/channels/features/listing-composition/integrations/desired-state-runner",
   "bounded-contexts/channels/features/listing-composition/read-model/publication-facts-runner",

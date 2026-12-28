@@ -155,6 +155,9 @@ infrastructure/**/target
 !bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner/**/*.rs
 !bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner/**/Cargo.toml
 !bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner/**/Cargo.lock
+!bounded-contexts/channels/features/ebay-listing-labels/api/listing-label-runner/**/*.rs
+!bounded-contexts/channels/features/ebay-listing-labels/api/listing-label-runner/**/Cargo.toml
+!bounded-contexts/channels/features/ebay-listing-labels/api/listing-label-runner/**/Cargo.lock
 !bounded-contexts/channels/features/ebay-orders/api/orders-runner/**/*.rs
 !bounded-contexts/channels/features/ebay-orders/api/orders-runner/**/Cargo.toml
 !bounded-contexts/channels/features/ebay-orders/api/orders-runner/**/Cargo.lock
@@ -903,6 +906,7 @@ bounded-contexts/channels/features/ebay-connection/api/ebay-client/**/target
 bounded-contexts/channels/features/ebay-connection/api/listing-check-runner/**/target
 bounded-contexts/channels/features/ebay-connection/api/setup-check-runner/**/target
 bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner/**/target
+bounded-contexts/channels/features/ebay-listing-labels/api/listing-label-runner/**/target
 bounded-contexts/channels/features/ebay-orders/api/orders-runner/**/target
 bounded-contexts/channels/features/listing-composition/integrations/desired-state-runner/**/target
 bounded-contexts/channels/features/listing-composition/read-model/publication-facts-runner/**/target

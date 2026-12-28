@@ -672,6 +672,9 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // Whether this worker's own Settlement holds added funds as Prepaid Balance; the host is told
   // only with the job that settles wallet fundings.
   prepaidBalance: createSettlementPrepaidBalanceSwitch().acceptsFunding(),
+  // Whether sellers may ask for custom labels on their eBay listings, as this worker's own Channels
+  // is told; the host is told only with the job that gives them.
+  ebayListingLabels: config.ebayListingLabelsEnabled,
   // While this worker refuses the zero-tax quote, so must whoever turns accepted
   // offers into orders: a group whose runner knows only that quote stays here.
   zeroTaxOrders: taxQuoteHostPort.taxQuoteResolver === undefined,

@@ -3106,7 +3106,7 @@ fn job_setting(s: &str) -> Option<String> {
     if let Some(i) = jobs::MERCHANT.iter().position(|name| *name == s) {
         return Some(MERCHANT[i].into());
     }
-    if s == jobs::EBAY_ENVIRONMENT {
+    if s == jobs::EBAY_ENVIRONMENT || s == jobs::LISTING_LABELS {
         return Some("off".into());
     }
     if s == jobs::EBAY_KEYRING {
@@ -3229,6 +3229,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_channels_ebay_credential_refresh_runner::postgres as ebay_credentials;
     use chase_sets_channels_ebay_deletion_consumer_runner::postgres as ebay_deletions;
     use chase_sets_channels_ebay_listing_check_runner::postgres as ebay_listings;
+    use chase_sets_channels_ebay_listing_label_runner::postgres as ebay_labels;
     use chase_sets_channels_ebay_orders_runner::postgres as ebay_orders;
     use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
     use chase_sets_channels_live_export_snapshot_runner::postgres as live_exports;
@@ -3479,6 +3480,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 ebay_listings::ListingChecks::SCHEDULE.name,
                 "job:channels.ebay-listing-checks.lane-1.run"
+            ),
+            (
+                ebay_labels::ListingLabels::SCHEDULE.name,
+                "job:channels.ebay-listing-labels.lane-1.run"
             ),
             (
                 sku_rematch::ChannelSkuRematch::SCHEDULE.name,
@@ -3892,17 +3897,50 @@ fn only_the_jobs_that_work_with_ebay_come_with_the_application_and_the_keyring()
         let gone = names.iter().map(|name| (name.as_str(), None));
         job_config(&gone.chain(more.iter().copied()).collect::<Vec<_>>())
     };
-    for one in &off {
-        assert!(without(one, &[]).unwrap().ebay.is_some());
+    let labels = (jobs::LISTING_LABELS, None);
+    for (job, one) in jobs::SELLING.iter().zip(&off) {
+        let more = if *job == jobs::LABELLING {
+            &[labels][..]
+        } else {
+            &[]
+        };
+        assert!(without(one, more).unwrap().ebay.is_some());
     }
     let all = off.concat();
     let (environment, ring) = ((jobs::EBAY_ENVIRONMENT, None), (jobs::EBAY_KEYRING, None));
-    for left in [&[][..], &[environment], &[ring]] {
+    for left in [
+        &[labels][..],
+        &[labels, environment],
+        &[labels, ring],
+        &[environment, ring],
+    ] {
         assert!(without(&all, left).is_none());
     }
-    assert!(without(&all, &[environment, ring]).unwrap().ebay.is_none());
+    let none = [labels, environment, ring];
+    assert!(without(&all, &none).unwrap().ebay.is_none());
     let one = (id, Some("fixture-client"));
-    assert!(without(&all, &[environment, ring, one]).is_none());
+    assert!(without(&all, &[labels, environment, ring, one]).is_none());
+}
+
+#[test]
+fn only_the_job_that_sends_labels_comes_with_whether_sellers_may_ask() {
+    assert!(jobs::SELLING.contains(&jobs::LABELLING));
+    let said = |text| job_config(&[(jobs::LISTING_LABELS, text)])?.listing_labels;
+    assert_eq!(
+        (said(Some("on")), said(Some("off"))),
+        (Some(true), Some(false))
+    );
+    for bad in [None, Some(""), Some("true"), Some("On")] {
+        assert!(
+            job_config(&[(jobs::LISTING_LABELS, bad)]).is_none(),
+            "{bad:?}"
+        );
+    }
+    let settings = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::LABELLING, s));
+    let mut edits: Vec<_> = settings.iter().map(|name| (name.as_str(), None)).collect();
+    assert!(job_config(&edits).is_none());
+    edits.push((jobs::LISTING_LABELS, None));
+    assert_eq!(job_config(&edits).unwrap().listing_labels, None);
 }
 
 #[test]

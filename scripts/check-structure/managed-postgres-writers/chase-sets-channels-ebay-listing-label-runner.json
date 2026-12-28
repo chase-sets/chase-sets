@@ -1,0 +1,23 @@
+{
+  "dir": "bounded-contexts/channels/features/ebay-listing-labels/api/listing-label-runner",
+  "holds": "Binds the job that gives a seller's eBay listings custom labels to the shared runner. It keeps the lists sellers ask for, the labels they confirmed and what became of each in Channels' own tables, and reads Inventory for the hold of a seller who is switching over.",
+  "manifest": "8c9010372eb1a27c6a46038beaa276928586016102e54f1e09dc1170a983d93e",
+  "consumers": {
+    "examples/channels_ebay_labels_parity.rs": "b453f69b290760d20abe3dc88aa579f27c29abd47529b8a4d3b3e2419bfcb2cf",
+    "src/feed.rs": "7aa80d6adef37406edf288b269fd6a86d5a6c5fc5262252f37c0778d9ea1f6f9",
+    "src/file.rs": "5f20c10f8c5e920b415f22f12bf2762d876337a3988785e5b0a1ea09dcc65966",
+    "src/labels.rs": "0828ce142bf902c3d1a6619b94089fed25a048f0eb55017aaf972012b78a2fd4",
+    "src/lib.rs": "30e94c4216c67c1eb1c14f5bd679463ba9526271ac5599090da404f50778f255",
+    "src/postgres.rs": "b7a481d936cdc26d8967828a7d36c1d82352b3648529b2fc8336ea1266bba5ea",
+    "src/postgres/look.rs": "d77633e0136c9d36ba19ff9ce1e4e6d4f1e59ff32ccfb34ace5ab5a9624431c3",
+    "src/postgres/read.rs": "38809c452b8ff0d837155c6bc916f2ea5d8c3dd4f5699ecf903e0489bb7c531c",
+    "src/postgres/run.rs": "0bc915df5fb4cb0f3e42f7b4330e19b7ce8a147cceaa8876d8951a315bda9180",
+    "src/postgres/store.rs": "7e615abc738e558f488cdfe9171f3b6d8704e525794dcf0682d7b058d779e4d1",
+    "src/tests.rs": "c80cb93b25919c7bb1d9ecb1c0ce4b9c5681e8b37c8f5293b0e79e1d0aaccd91",
+    "src/tests/feeding.rs": "5066cd084536ff3fee684f077bf2e098db2c64a42d33add8eb56690d4632e67f",
+    "src/tests/files.rs": "d453f12333182bcd4e8787cae474cb45047212b84025e1ad534cc8e263db08ad",
+    "src/tests/job.rs": "ca07004d86d33d11c1189cc7ef69a884d5bf354c3e45d0d4ac32ec88c0dc9c92",
+    "src/tests/judging.rs": "7e2eaa0780345c74f5bec78573f784e3807667162c63c5cd4fd2ffab16dd7928",
+    "src/xml.rs": "2c891392c6a2192915e879bfef0a520201e68e6291feed2668eecf0b3791307f"
+  }
+}
