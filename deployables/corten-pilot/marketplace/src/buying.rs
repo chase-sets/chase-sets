@@ -550,7 +550,7 @@ pub(crate) async fn buy(
                 available_quantity: available(&listing),
             })
             .to_string();
-        let entry = guest_checkout(&source, &listing, crate::printing::of(&item), &available, t.route_confirmed_at_checkout());
+        let entry = guest_checkout(&source, &listing, &available, t.route_confirmed_at_checkout());
         return crate::checkout_start::buy_as_guest(&req, session, &config, &headers, &uri, &entry, &input.attempt).await;
     }
     match caller.buy_now(&input.attempt, &source).await {
@@ -614,7 +614,7 @@ pub(crate) async fn offer(
         return refused(&caller, &req, session, item, input, t.route_choose_options_to_make_an_offer().to_owned()).await;
     };
     let options = serde_json::to_string(&screen.product_options).unwrap_or_else(|_| "[]".to_owned());
-    let mut pairs = vec![
+    let pairs = [
         ("source", "offer-intent".to_owned()),
         ("catalogItemId", item.catalog_item_id.clone()),
         ("productId", input.product.clone()),
@@ -626,7 +626,6 @@ pub(crate) async fn offer(
         ("offerPriceCurrencyCode", input.currency.to_ascii_uppercase()),
         ("quantity", quantity.to_string()),
     ];
-    pairs.extend(crate::printing::of(&item).map(|printing| (PRINTING, printing.to_owned())));
     let query = pairs.iter().map(|(k, v)| format!("{k}={}", segment(v))).collect::<Vec<_>>().join("&");
     req.redirect(&checkout_start(&query).parse::<corten::http::Uri>().map_err(corten::Error::new)?)
 }
@@ -636,24 +635,15 @@ fn checkout_start(query: &str) -> String {
     format!("{}?{query}", crate::app::url::CheckoutStart.href())
 }
 
-/// Checkout start's parameter for the card's printing, which that page shows and does not send on.
-pub(crate) const PRINTING: &str = "cardVariant";
-
 /// Checkout start's entry for one listing (`/checkout/buy/readiness`'s query), as marketplace's
 /// item action builds it.
-pub(crate) fn guest_checkout(
-    source: &Value,
-    listing: &Listing,
-    printing: Option<&str>,
-    available: &str,
-    fulfillment: &str,
-) -> String {
+pub(crate) fn guest_checkout(source: &Value, listing: &Listing, available: &str, fulfillment: &str) -> String {
     let text = |key: &str| match &source[key] {
         Value::String(s) => s.clone(),
         Value::Null => String::new(),
         other => other.to_string(),
     };
-    let mut pairs = vec![
+    let pairs = [
         ("source", "buy-now".to_owned()),
         ("listingId", text("listingId")),
         ("fulfillmentMode", text("fulfillmentMode")),
@@ -671,6 +661,5 @@ pub(crate) fn guest_checkout(
         ("availability", available.to_owned()),
         ("fulfillment", fulfillment.to_owned()),
     ];
-    pairs.extend(printing.map(|printing| (PRINTING, printing.to_owned())));
     pairs.iter().map(|(k, v)| format!("{k}={}", segment(v))).collect::<Vec<_>>().join("&")
 }
