@@ -1684,6 +1684,40 @@ async function searchStock(width, theme, js) {
   await context.close();
 }
 
+// A shipment change the pages cannot show yet: each says it is saved, offers no step, and its one way
+// on is a link that asks again. The fixture never catches up with this attempt.
+async function savedNotShown(width, theme, js) {
+  const context = await browser.newContext({
+    baseURL: origin,
+    viewport: { width, height: 844 },
+    colorScheme: theme,
+    javaScriptEnabled: js,
+    serviceWorkers: "block",
+  });
+  await context.addCookies([{ name: "chase_sets_session", value: "shipper", url: origin }]);
+  const page = await context.newPage();
+  page.on("pageerror", (error) => errors.push(String(error)));
+  const attempt = "55555555-5555-4555-8555-555555555555";
+  for (const [name, path] of [
+    ["packing-saved", sales + "/shp_wait/packing?done=" + attempt],
+    ["shipment-saved", sales + "/shp_rtd?done=" + attempt],
+    ["shipping-saved", sales + "?done=" + attempt + "&shipment=shp_rtd"],
+  ]) {
+    await visit(page, path);
+    const main = page.getByRole("main");
+    await expect(main.getByText("Saved, but not shown yet", { exact: true })).toBeVisible();
+    await expect(main.locator('form[method="post"]')).toHaveCount(0);
+    const refresh = main.getByRole("link", { name: "Refresh", exact: true });
+    assert.ok((await refresh.boundingBox()).height >= 44, name + ": Refresh is easy to tap");
+    if (js) await audit(page, main, theme);
+    await capture(page, name, theme, js);
+    await refresh.click();
+    await expect(page).toHaveURL(new RegExp("[?&]check=" + attempt));
+    await expect(main.getByText("Saved, but not shown yet", { exact: true })).toBeVisible();
+  }
+  await context.close();
+}
+
 // Packing slips print on their own paper and nothing else: no page of another size, none left over.
 async function printedSlips() {
   const context = await browser.newContext({ baseURL: origin, serviceWorkers: "block" });
@@ -1727,6 +1761,10 @@ try {
   await topBar();
   for (const width of [390, 1280]) {
     for (const theme of ["dark", "light"]) await afterSale(width, theme);
+  }
+  await savedNotShown(390, "light", false);
+  for (const width of [320, 390, 1280]) {
+    for (const theme of ["dark", "light"]) await savedNotShown(width, theme, true);
   }
   await cancelOrder(390, "light", "none");
   await cancelOrder(390, "dark", "active");

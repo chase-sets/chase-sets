@@ -93,6 +93,7 @@ function createServices(): FulfillmentShipmentServices {
       commandKind: null,
       result: null,
       actions: ["refresh-status"],
+      commitReceipt: { eventId: "evt_latest", globalPosition: "7" },
     })),
     processPostageProviderWebhook: vi.fn(async () => ({
       status: "recorded" as const,
@@ -228,6 +229,9 @@ describe("fulfillment shipment routes", () => {
     });
 
     expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      commitReceipt: { eventId: "evt_latest", globalPosition: "7" },
+    });
     expect(services.recoverShipmentMutation).toHaveBeenCalledWith(
       {
         shipmentId: "shp_1",

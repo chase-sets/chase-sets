@@ -27,7 +27,7 @@ use platform::{
 
 use super::{
     batch_documents_page::ShipPackagesId,
-    packing_page::{handlers, status_label},
+    packing_page::{behind, handlers, status_label},
     postage_page::orders,
 };
 use crate::{
@@ -217,9 +217,20 @@ pub fn CommandCenterPage<'a>(
             }
             match &screen.center {
                 None => {
+                    let (title, description) = behind(t, p, &screen.outcome, screen.late);
                     <div class={Callout::INFO} role="status">
-                        <p class={Strong}>{t.sale_shipment_update_pending_title()}</p>
-                        <p class={Muted}>{t.sale_shipment_update_pending_description()}</p>
+                        <p class={Strong}>{title}</p>
+                        <p class={Muted}>{description}</p>
+                        if screen.late {
+                            let place = Place {
+                                check: Some(screen.outcome.settles().to_owned()),
+                                shipment: Some(screen.shipment.clone()),
+                                ..Place::default()
+                            };
+                            <p class={Actions}>
+                                <a class={primary()} href={url::SaleShipments { place }}>{p.packing_refresh()}</a>
+                            </p>
+                        }
                     </div>
                 }
                 Some(center) if center.total_needing_attention == 0 => {

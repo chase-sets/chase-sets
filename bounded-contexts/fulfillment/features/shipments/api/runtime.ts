@@ -374,6 +374,8 @@ export type FulfillmentShipmentServices = Readonly<{
       commandKind: string | null;
       result: FulfillmentMutationAttemptReceipt["response"] | null;
       actions: readonly string[];
+      // The shipment's latest event: a page that lost its own write's receipt reads after this one.
+      commitReceipt: Readonly<{ eventId: string; globalPosition: string }> | null;
     }>
   >;
   listSellerPackingSlips: (
@@ -3582,7 +3584,8 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
       return { shipmentId: params.shipmentId, version: result.version };
     },
     recoverShipmentMutation: async (params, context) => {
-      const loaded = await repository.load(`fulfillment.shipment-${params.shipmentId}`);
+      const loadShipment = () => repository.load(`fulfillment.shipment-${params.shipmentId}`);
+      const loaded = await loadShipment();
       const tenantId = String(context.tenantId);
       try {
         assertCompleteHistoryTenant(loaded.storedEvents, tenantId);
@@ -3592,6 +3595,14 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
       } catch {
         throw new FulfillmentDomainError("Shipment mutation recovery is unavailable.");
       }
+      const current = (shipment: typeof loaded) => {
+        const latest = shipment.storedEvents.at(-1);
+        return {
+          shipmentVersion: shipment.version,
+          shipmentStatus: shipment.state.status ?? "unknown",
+          commitReceipt: latest ? { eventId: latest.eventId, globalPosition: String(latest.globalPosition) } : null,
+        };
+      };
       const attempt = await readFulfillmentMutationAttempt({
         eventStore: deps.eventStore,
         context,
@@ -3604,8 +3615,8 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
         return {
           schemaVersion: 1,
           shipmentId: params.shipmentId,
-          shipmentVersion: loaded.version,
-          shipmentStatus: loaded.state.status ?? "unknown",
+          // Loaded again: the attempt may have been applied after the first load.
+          ...current(await loadShipment()),
           status: attempt.resultClass,
           receiptKind: "shipment-attempt",
           commandKind: attempt.commandKind,
@@ -3631,8 +3642,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
         return {
           schemaVersion: 1,
           shipmentId: params.shipmentId,
-          shipmentVersion: loaded.version,
-          shipmentStatus: loaded.state.status ?? "unknown",
+          ...current(await loadShipment()),
           status,
           receiptKind: "postage-operation",
           commandKind: operation.operation_kind,
@@ -3643,8 +3653,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
       return {
         schemaVersion: 1,
         shipmentId: params.shipmentId,
-        shipmentVersion: loaded.version,
-        shipmentStatus: loaded.state.status ?? "unknown",
+        ...current(loaded),
         status: "confirming",
         receiptKind: "absent",
         commandKind: null,

@@ -124,8 +124,43 @@ fn counted(s: &ShipmentDetail) -> (u64, bool) {
     (packed, s.lines.iter().all(|line| line.packed() >= line.quantity))
 }
 
-/// The packing page, or while the shipment is catching up with
-/// a write, the route's pending page.
+/// What a page says while it cannot show a shipment's latest change: that it will, or once it has
+/// waited long enough (`late`), that the change is saved, or for a refused step that there is one.
+pub(super) fn behind(t: ShipmentsMsg, p: Pilot, outcome: &Outcome, late: bool) -> (&'static str, &'static str) {
+    match outcome {
+        _ if !late => (t.pack_route_update_pending_title(), t.pack_route_update_pending_description()),
+        Outcome::Refused { .. } => (p.packing_behind_title(), p.packing_behind()),
+        _ => (p.packing_saved_title(), p.packing_saved()),
+    }
+}
+
+/// A shipment's page while its latest change cannot be shown: what it says, what became of the last
+/// write (`children`), and once it has waited long enough the link that asks again (`refresh`). It
+/// offers no step, since the one it would offer may be the one just made.
+#[component(css = PackingPage)]
+pub(super) fn Pending<'a, C: Render>(
+    t: ShipmentsMsg,
+    p: Pilot,
+    outcome: &'a Outcome,
+    late: bool,
+    refresh: &'a str,
+    children: C,
+) -> impl Render {
+    // The command center.
+    let back = url::SaleShipments::default().href();
+    let (title, description) = behind(t, p, outcome, late);
+    html! {
+        <div class={Page}>
+            <platform::section::BackHeader href={&back} back={t.packing_back()} title={title} description={description} />
+            {children}
+            if late {
+                <p class={Actions}><a class={primary()} href={refresh}>{p.packing_refresh()}</a></p>
+            }
+        </div>
+    }
+}
+
+/// The packing page, or while it cannot show the shipment's latest change, the page that says so.
 #[component(css)]
 pub fn PackingPage<'a>(
     t: ShipmentsMsg,
@@ -141,19 +176,11 @@ pub fn PackingPage<'a>(
         if let Some(s) = &screen.shipment {
             <PackingView t={t} p={p} clock={clock} viewer={viewer} id={id} screen={screen} s={s} back={&back} />
         } else {
-            <div class={Page}>
-                <platform::section::BackHeader
-                    href={&back}
-                    back={t.packing_back()}
-                    title={t.pack_route_update_pending_title()}
-                    description={t.pack_route_update_pending_description()}
-                />
-                <div class={Callout::INFO} role="status">
-                    <p class={Strong}>{t.pack_route_update_pending_title()}</p>
-                    <p class={Muted}>{t.pack_route_update_pending_description()}</p>
-                </div>
+            let place = crate::packing::Place { check: Some(screen.outcome.settles().to_owned()), ..Default::default() };
+            let refresh = url::Packing { id, place }.href();
+            <Pending t={t} p={p} outcome={&screen.outcome} late={screen.late} refresh={&refresh}>
                 <PackingStatus t={t} p={p} viewer={viewer} id={id} outcome={&screen.outcome} />
-            </div>
+            </Pending>
         }
     }
 }
@@ -712,23 +739,6 @@ fn Details<'a>(t: ShipmentsMsg, p: Pilot, s: &'a ShipmentDetail) -> impl Render 
                 </a>
                 <p ref={note} class={Muted}>{t.packing_packing_slip_ready()}</p>
             </div>
-        </div>
-    }
-}
-
-/// A shipment's page while it is catching up with a write (the packing route's pending words).
-#[component(css = PackingPage)]
-pub fn ShipmentPending(t: ShipmentsMsg) -> impl Render {
-    // The command center.
-    let back = url::SaleShipments::default().href();
-    html! {
-        <div class={Page}>
-            <platform::section::BackHeader
-                href={&back}
-                back={t.packing_back()}
-                title={t.pack_route_update_pending_title()}
-                description={t.pack_route_update_pending_description()}
-            />
         </div>
     }
 }
