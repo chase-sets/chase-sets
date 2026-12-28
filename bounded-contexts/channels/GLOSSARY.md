@@ -166,8 +166,8 @@ publishes later status changes without repeating the shipping address.
 
 A **Channel Order Fulfillment Observation Reference** identifies one observed
 revision of an external order. `composeChannelOrderFulfillmentReference` is the
-single browser/server export from `@chase-sets/channels/client` and
-`@chase-sets/channels/server`. It consumes two validated nonempty strings and
+single composer: browsers import it from `@chase-sets/channels/client`, and
+Channels' own server code from its slice's domain file. It consumes two validated nonempty strings and
 returns `tcf.v1:` followed by lowercase SHA-256 hex of the UTF-8 compact JSON tuple
 `["channel-order-fulfillment/v1", externalOrderReference, providerObservedRevisionOrDigest]`.
 It preserves case, whitespace, Unicode and tuple order; it does not normalize
