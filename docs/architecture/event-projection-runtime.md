@@ -77,7 +77,7 @@ Detail loaders may still use bounded not-found retry as a compatibility fallback
 
 ### Waiting for handled events only
 
-A checkpoint says how far a runner has looked, so a read can wait for a projection that handles nothing of the write. With `READ_CONSISTENCY_HANDLED_EVENTS_ENABLED=true` (off everywhere by default), a runner behind the receipt has to reach only the last event at or below the receipt's position that its subscription selects by event type and stream prefix. When there is none it is fresh at once and is not woken.
+A checkpoint says how far a runner has looked, so a read can wait for a projection that handles nothing of the write. With `READ_CONSISTENCY_HANDLED_EVENTS_ENABLED=true` (off by default, on in staging), a runner behind the receipt has to reach only the last event at or below the receipt's position that its subscription selects by event type and stream prefix. When there is none it is fresh at once and is not woken.
 
 The checkpoint rule stays in force for a runner when any of these holds:
 

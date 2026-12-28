@@ -152,7 +152,8 @@ impl From<items::Stop> for Stop {
     }
 }
 
-/// The items a fact about something else refreshes.
+/// The items a fact about something else refreshes, among those with a page.
+/// An item without one gets it from its own creation, still ahead in the replay.
 #[derive(Debug, PartialEq)]
 pub enum Dependents {
     Blueprint(String),
