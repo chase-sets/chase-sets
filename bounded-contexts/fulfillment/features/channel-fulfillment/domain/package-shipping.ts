@@ -89,15 +89,6 @@ export type PackageWriteBackIntent = Readonly<{
   reason?: string;
 }>;
 
-export type PackagePackingSlip = Readonly<{
-  packageId: string;
-  packageNumber: number;
-  orderReferences: readonly string[];
-  lines: readonly Readonly<{ orderReference: string; lineId: string; quantity: number }>[];
-  testLabel: boolean;
-  labelReference: string | null;
-}>;
-
 export class PackageShippingError extends Error {
   constructor(
     readonly code: PackageShippingErrorCode,
@@ -488,29 +479,4 @@ export function retryRejectedTrackingWriteBack(
       state: "pending",
     },
   };
-}
-
-export function packagePackingSlip(pkg: ChannelPackage, packageNumber: number): PackagePackingSlip {
-  return {
-    packageId: pkg.packageId,
-    packageNumber,
-    orderReferences: pkg.members.map((member) => member.externalOrderReference),
-    lines: pkg.members.flatMap((member) =>
-      (member.lines ?? []).map((line) => ({
-        orderReference: member.externalOrderReference,
-        lineId: line.lineId,
-        quantity: line.quantity,
-      })),
-    ),
-    testLabel: pkg.label?.mode === "test",
-    labelReference: pkg.label?.labelReference ?? null,
-  };
-}
-
-/** Blueprint 2.9 default: package work is presented in label order. */
-export function packPackagesInLabelOrder(packages: readonly ChannelPackage[]): readonly ChannelPackage[] {
-  return packages
-    .map((pkg, index) => ({ pkg, index }))
-    .sort((a, b) => a.pkg.labelOrder - b.pkg.labelOrder || a.index - b.index)
-    .map(({ pkg }) => pkg);
 }

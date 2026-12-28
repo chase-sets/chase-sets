@@ -1132,6 +1132,8 @@ describe("native scheduled jobs", () => {
     expect(apart.filter((name) => !nativeJobSends(name))).toEqual([
       // Up to 100 overdue orders a pass, each of which waits on Stripe.
       DEADLINES,
+      // Up to 50 waiting refunds of cancelled orders and 50 of support requests.
+      "payments.refund-decisions",
       // Likewise up to 100 payments, creations or refunds each, and up to 100 wallet fundings.
       PAYMENTS,
       FUNDINGS,

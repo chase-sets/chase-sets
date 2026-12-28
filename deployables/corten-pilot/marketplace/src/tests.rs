@@ -16933,6 +16933,17 @@ fn seller_listing(id: &str) -> Value {
             };
         }
         "lst_withdrawn" => listing["status"] = json!("withdrawn"),
+        // Sold only on the seller's other channels: Marketplace quotes it no fee and never publishes it.
+        "lst_channel_only" => {
+            listing["publication_scope"] = json!("channel-only");
+            listing["status"] = json!("draft");
+            listing["marketplace_sales_fee_unit_amount"] = Value::Null;
+            listing["seller_net_unit_amount"] = Value::Null;
+            listing["terms_schedule_id"] = Value::Null;
+            listing["terms_resolved_at"] = Value::Null;
+            listing["fee_quote_fingerprint"] = Value::Null;
+            listing["product_measure_snapshot"] = Value::Null;
+        }
         // An older draft with an amount and no currency, of a product with no shipping size.
         "lst_unpriced" => {
             listing["status"] = json!("draft");
@@ -17711,6 +17722,31 @@ async fn a_listing_that_is_paused_withdrawn_or_incomplete_says_what_can_be_done_
     assert!(page.contains("Ask an account owner or manager to change this listing."), "{page}");
     assert!(page.contains("You get $359.99"), "{page}");
     assert!(!html.contains(r#"name="attempt""#), "{html}");
+}
+
+#[tokio::test]
+async fn a_listing_only_for_other_channels_says_so_and_offers_nothing_marketplace_refuses() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/account/listings/lst_channel_only", Some("lister"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html);
+    assert!(
+        page.contains("Only for your sales channels This listing is for the sales channels you&#39;ve connected. Buyers can&#39;t buy it on Chase Sets."),
+        "{page}"
+    );
+    for untrue in [
+        "Not on sale yet",
+        "Before you can publish it",
+        "Publish",
+        "Save price",
+        "Change price",
+        "Change quantity",
+        "Limit how many",
+    ] {
+        assert!(!page.contains(untrue), "{untrue}: {page}");
+    }
+    // It can still be ended.
+    assert!(html.contains(r#"value="withdraw""#), "{html}");
 }
 
 /// A listing page's address naming the change `reference`.
@@ -33423,7 +33459,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             return Some(StatusCode::INTERNAL_SERVER_ERROR.into_response());
         }
         let mut sales = ebay_sales(id);
-        sales["toCheck"]["count"] = json!(4);
+        sales["toCheck"]["count"] = json!(5);
         sales["toCheck"]["orders"].as_array_mut().unwrap().remove(0);
         return Some(Json(json!({ "authorizationAvailable": true, "sales": sales })).into_response());
     }
@@ -33669,11 +33705,12 @@ fn ebay_sales(id: &str) -> Value {
         _ => return Value::Null,
     };
     let to_check = if id == "ebay_sold" {
-        json!({ "count": 5, "orders": [
+        json!({ "count": 6, "orders": [
             order("501", json!("Umbreon · Neo Discovery 13/75"), json!("inv_1"), json!(2), "in-check", Value::Null),
             order("502", json!("Espeon · Neo Discovery 1/75"), Value::Null, json!(1), "unmapped", json!("storage-location-not-bound")),
             order("503", Value::Null, Value::Null, Value::Null, "unmapped", json!("sku-mapping-missing")),
             order("504", json!("Lugia · Neo Genesis 9/111"), json!("inv_2"), json!(1), "cancelled", Value::Null),
+            order("505", json!("Celebi · Neo Revelation 3/64"), json!("inv_3"), json!(1), "refunded", json!("refunded")),
         ] })
     } else {
         json!({ "count": 0, "orders": [] })
@@ -35345,7 +35382,7 @@ async fn ebay_sales_shows_how_far_orders_were_read_and_only_what_the_seller_must
     for expected in [
         "eBay sales When a listing you manage with Chase Sets sells on eBay, the item leaves your stock here.",
         "Orders checked up to",
-        "Orders to check: 5 These are the latest 4. More appear as you finish them.",
+        "Orders to check: 6 These are the latest 5. More appear as you finish them.",
         "Order 11-501",
         "Quantity: 2",
         "This sold while your listings were being checked",
@@ -35353,6 +35390,7 @@ async fn ebay_sales_shows_how_far_orders_were_read_and_only_what_the_seller_must
         "eBay listing Order 11-503",
         "tell which item in your stock this was",
         "This order was canceled after the sale was counted.",
+        "The buyer was refunded for this item. If you still have it or got it back, add it back to your stock.",
     ] {
         assert!(words.contains(expected), "{expected}: {words}");
     }
@@ -35362,9 +35400,9 @@ async fn ebay_sales_shows_how_far_orders_were_read_and_only_what_the_seller_must
         html.contains(r#"href="/account/inventory/items/inv_1""#) && html.contains(r#"href="/account/inventory/items/inv_2""#),
         "{html}"
     );
-    assert_eq!(html.matches(r#"action="/account/channels/ebay/ebay_sold/orders" data-patch"#).count(), 4, "{html}");
+    assert_eq!(html.matches(r#"action="/account/channels/ebay/ebay_sold/orders" data-patch"#).count(), 5, "{html}");
     assert_eq!(html.matches(r#"name="outcome" value="record""#).count(), 1, "{html}");
-    assert_eq!(html.matches(r#"name="outcome" value="handled""#).count(), 4, "{html}");
+    assert_eq!(html.matches(r#"name="outcome" value="handled""#).count(), 5, "{html}");
     assert_eq!((words.matches("Take it out of stock").count(), words.matches("Already counted").count()), (1, 1), "{words}");
     // One who may only see orders reads them without the answers.
     let (_, _, html) = pilot.send(get(&at("ebay_sold"), Some("sales_watcher"))).await;
@@ -35414,7 +35452,7 @@ async fn an_ebay_order_to_check_is_answered_in_place_or_back_at_the_sales() {
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(headers.contains_key("corten-patch") && html.contains(r#"id="ebay-sales""#), "{html}");
     let words = text(&html);
-    assert!(words.contains("Orders to check: 4") && !words.contains("11-501") && words.contains("11-502"), "{words}");
+    assert!(words.contains("Orders to check: 5") && !words.contains("11-501") && words.contains("11-502"), "{words}");
 
     // A refusal says so with the orders as they are, in place and on the page.
     for (order, expected) in [("gone", StatusCode::UNPROCESSABLE_ENTITY), ("broken", StatusCode::BAD_GATEWAY)] {
@@ -35423,7 +35461,7 @@ async fn an_ebay_order_to_check_is_answered_in_place_or_back_at_the_sales() {
             let (status, _, html) = pilot.send(post(path, "sales_switcher", &form, script)).await;
             assert_eq!(status, expected, "{order}: {html}");
             let words = text(&html);
-            assert!(words.contains("save that. Try again.") && words.contains("Orders to check: 5"), "{order}: {words}");
+            assert!(words.contains("save that. Try again.") && words.contains("Orders to check: 6"), "{order}: {words}");
         }
     }
     // Who may answer: channels.manage and orders.manage, before Channels is asked.

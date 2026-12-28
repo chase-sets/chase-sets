@@ -8,6 +8,7 @@ export type MarketplaceListingRequestErrorCode =
   | "photo-multipart-required"
   | "photo-replacement-required"
   | "id-invalid"
+  | "query-invalid"
   | "inventory-snapshot-invalid";
 
 export class MarketplaceListingRequestError extends Error {

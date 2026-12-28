@@ -8,8 +8,8 @@ use serde_json::{Map, Value};
 
 use super::{
     Pill,
-    console_page::{FiltersForm, Hue, LinkButton, Named, Nothing, Part, count, severity, state_hue, when},
-    detail_sheet::{detail_sheet, operator_state, worker_id},
+    console_page::{FiltersForm, Hue, LinkButton, Named, NamedId, Nothing, Part, count, severity, state_hue, when},
+    detail_sheet::{detail_sheet, operator_state, runner_name, worker_id},
 };
 use crate::{
     auth::Viewer,
@@ -197,7 +197,13 @@ fn subscriptions<'a>(t: Ops, console: &'a Snapshot, filters: &'a url::Filters) -
                     <tr>
                         <td>
                             <CellLabel>{head[0]}</CellLabel>
-                            <Named name={&w.group.projection_name} detail={&s.checkpoint_key} />
+                            <NamedId
+                                t={t}
+                                name={&w.group.projection_name}
+                                place="subscription"
+                                row={&s.checkpoint_key}
+                                id={&s.checkpoint_key}
+                            />
                         </td>
                         <td>
                             <CellLabel>{head[1]}</CellLabel>
@@ -278,7 +284,11 @@ fn workers<'a>(t: Ops, console: &'a Snapshot, filters: &'a url::Filters) -> impl
                     <tr>
                         <td>
                             <CellLabel>{head[0]}</CellLabel>
-                            {&id}
+                            if runner_name(entry).is_some() {
+                                {&id}
+                            } else {
+                                <NamedId t={t} name={t.projections_worker()} place="worker" row={&id} id={&id} />
+                            }
                         </td>
                         <td>
                             <CellLabel>{head[1]}</CellLabel>

@@ -360,7 +360,6 @@ export const releaseQualificationScopeRegistry = Object.freeze({
     "platform-terraform-state-snapshot.yml": "release",
     "project-status-sync.yml": "ci",
     "public-docs-stale-review.yml": "ci",
-    "review-cadence-digest.yml": "ci",
   }),
 
   // Composite actions under .github/actions by directory name.
