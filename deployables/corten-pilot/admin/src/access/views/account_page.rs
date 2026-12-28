@@ -288,34 +288,6 @@ fn Act<'a>(
     }
 }
 
-/// An invitation that was saved but not emailed, with Resend. One no longer pending has nothing to send.
-#[component(css = AccountPage)]
-fn Unsent<'a>(t: Acc, p: Pilot, hub: &'a Hub, invitation: &'a str) -> impl Render {
-    let listed = hub.invitations.iter().find(|i| i.invitation_id == invitation);
-    let hidden = [(HubForm::FIELDS.invitation_id.as_str(), invitation)];
-    html! {
-        match listed {
-            Some(i) if i.status == "pending" => {
-                <div class={(Callout::WARNING, CalloutApart {})} role="alert">
-                    <p>{p.access_invitation_unsent(&i.email)}</p>
-                    <Act
-                        id={&hub.account.account_id}
-                        intent="resend-invitation"
-                        hidden={&hidden}
-                        label={t.invitation_detail_resend()}
-                        primary={false}
-                        small={true}
-                    />
-                </div>
-            }
-            Some(_) => {}
-            None => {
-                <p class={(Callout::WARNING, CalloutApart {})} role="alert">{p.access_invitation_unsent_unlisted()}</p>
-            }
-        }
-    }
-}
-
 #[component(css = AccountPage)]
 fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub, unshipped: Option<&'a Unshipped>) -> impl Render {
     let account = &hub.account;
@@ -704,6 +676,34 @@ fn InvitationRow<'a>(t: Acc, p: Pilot, id: &'a str, account: &'a str, i: &'a Inv
                 }
             </td>
         </tr>
+    }
+}
+
+/// An invitation that was saved but not emailed, with Resend. One no longer pending has nothing to send.
+#[component(css = AccountPage)]
+fn Unsent<'a>(t: Acc, p: Pilot, hub: &'a Hub, invitation: &'a str) -> impl Render {
+    let listed = hub.invitations.iter().find(|i| i.invitation_id == invitation);
+    let hidden = [(HubForm::FIELDS.invitation_id.as_str(), invitation)];
+    html! {
+        match listed {
+            Some(i) if i.status == "pending" => {
+                <div class={(Callout::WARNING, CalloutApart {})} role="alert">
+                    <p>{p.access_invitation_unsent(&i.email)}</p>
+                    <Act
+                        id={&hub.account.account_id}
+                        intent="resend-invitation"
+                        hidden={&hidden}
+                        label={t.invitation_detail_resend()}
+                        primary={false}
+                        small={true}
+                    />
+                </div>
+            }
+            Some(_) => {}
+            None => {
+                <p class={(Callout::WARNING, CalloutApart {})} role="alert">{p.access_invitation_unsent_unlisted()}</p>
+            }
+        }
     }
 }
 
