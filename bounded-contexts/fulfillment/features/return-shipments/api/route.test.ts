@@ -1,3 +1,4 @@
+import { ROLE_PERMISSIONS, resolveRolePermissions } from "@chase-sets/auth-context";
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import type { FulfillmentApiEnv } from "../../../api";
@@ -18,7 +19,11 @@ function services(overrides: Record<string, unknown> = {}): FulfillmentReturnShi
   } as unknown as FulfillmentReturnShipmentServices;
 }
 
-function appWithActor(service: ReturnType<typeof services>, permissions: readonly string[]) {
+function appWithActor(
+  service: ReturnType<typeof services>,
+  permissions: readonly string[],
+  roleKey = "platform-admin",
+) {
   const app = new Hono<FulfillmentApiEnv>();
   app.use("*", async (c, next) => {
     c.set("actor", {
@@ -27,7 +32,7 @@ function appWithActor(service: ReturnType<typeof services>, permissions: readonl
       userId: "usr_operator",
       accountId: "acc_platform",
       membershipId: "mbr_1",
-      roleKey: "fulfillment",
+      roleKey,
       permissions,
     });
     c.set("context", {
@@ -46,6 +51,59 @@ describe("return intake API authorization", () => {
       "/operations/return-intake?facilityId=fac_east",
     );
     expect(response.status).toBe(403);
+  });
+
+  const accountRoles = Object.keys(ROLE_PERMISSIONS).filter((role) => role !== "platform-admin");
+  const routes = [
+    ["GET", "?facilityId=fac_east"],
+    ["GET", "/resolve?facilityId=fac_east&identifier=rsh_1"],
+    ["GET", "/evidence/att_1?facilityId=fac_east"],
+    ["POST", "/evidence"],
+    ["POST", "/rsh_1/complete"],
+    ["POST", "/rsh_1/corrections"],
+    ["POST", "/unidentified"],
+    ["POST", "/unidentified/urp_1/reconcile"],
+  ] as const;
+
+  it("lists every return intake route in the authorization cases", () => {
+    const served = createReturnIntakeRoutes(services()).routes.map(({ method, path }) => `${method} ${path}`);
+    expect([...new Set(served)].sort()).toEqual([
+      "GET /",
+      "GET /evidence/:attachmentId",
+      "GET /resolve",
+      "POST /:returnShipmentId/complete",
+      "POST /:returnShipmentId/corrections",
+      "POST /evidence",
+      "POST /unidentified",
+      "POST /unidentified/:unidentifiedPackageId/reconcile",
+    ]);
+    expect(routes).toHaveLength(8);
+  });
+
+  it.each(accountRoles.flatMap((role) => routes.map(([method, path]) => [role, method, path] as const)))(
+    "refuses a member with the %s role: %s %s",
+    async (role, method, path) => {
+      const service = services();
+      const response = await appWithActor(service, resolveRolePermissions(role), role).request(
+        `/operations/return-intake${path}`,
+        method === "POST"
+          ? { method, headers: { "content-type": "application/json" }, body: JSON.stringify({ facilityId: "fac_east" }) }
+          : { method },
+      );
+      expect(response.status).toBe(403);
+      await expect(response.json()).resolves.toMatchObject({ error: { code: "authorization_forbidden" } });
+      for (const call of Object.values(service)) expect(call).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(routes)("lets a platform admin past the access check: %s %s", async (method, path) => {
+    const response = await appWithActor(services(), resolveRolePermissions("platform-admin")).request(
+      `/operations/return-intake${path}`,
+      method === "POST"
+        ? { method, headers: { "content-type": "application/json" }, body: JSON.stringify({ facilityId: "fac_east" }) }
+        : { method },
+    );
+    expect([401, 403]).not.toContain(response.status);
   });
 
   it("scopes queue reads to the requested facility", async () => {
