@@ -62,6 +62,10 @@ describe("UnidentifiedReturnPackage", () => {
     expect(() => record({ recordedAt: "soon" })).toThrow("Unidentified package record must have a timestamp.");
   });
 
+  it.each(["2026-02-30T00:00:00Z", "2026"])("refuses %s as the time a package was received", (receivedAt) => {
+    expect(() => record({ receivedAt })).toThrow(FulfillmentDomainError);
+  });
+
   it("requires evidence and preserves receipt history through reconciliation", () => {
     const recorded = recordedState();
     const events = decideUnidentifiedReturnPackage(recorded, {
