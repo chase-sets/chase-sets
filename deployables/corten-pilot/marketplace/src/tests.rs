@@ -16408,6 +16408,12 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
             if photos.iter().any(|p| p["filename"] == "broken.png") {
                 return Some(refusal(StatusCode::BAD_REQUEST, "listing_evidence_invalid", "Check the listing photos and try again."));
             }
+            if photos.iter().any(|p| p["filename"] == "busy.png") {
+                return Some(refusal(StatusCode::SERVICE_UNAVAILABLE, "listing_photos_busy", PHOTOS_BUSY));
+            }
+            if photos.iter().any(|p| p["filename"] == "slow.png") {
+                return Some(refusal(StatusCode::SERVICE_UNAVAILABLE, "listing_photos_too_slow", PHOTOS_SLOW));
+            }
             if sent["inventoryItemId"] == "inv_missing" && sent["inventorySnapshot"].is_null() {
                 return Some(refusal(StatusCode::NOT_FOUND, "inventory_item_not_found", "Inventory item was not found."));
             }
@@ -16424,6 +16430,11 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
         _ => None,
     }
 }
+
+/// What the API says when it has no room to work on another upload's photos.
+const PHOTOS_BUSY: &str = "Too many photos are being processed right now. Try again in a minute.";
+/// What it says when an upload had its time and not all of its photos were done.
+const PHOTOS_SLOW: &str = "The photos took too long to process. Try again in a minute. If you added several, add fewer at once.";
 
 /// A multipart form post, as a browser sends Create listing: `fields`, then `files` as
 /// (input name, filename, type, bytes).
@@ -16723,6 +16734,35 @@ async fn a_photo_the_api_would_not_take_is_refused_with_the_form_and_nothing_is_
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(text(&html).contains("Check the listing photos and try again."), "{html}");
     assert!(pilot.stand.listings.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn photos_the_api_has_no_room_for_keep_the_form_and_are_asked_for_again() {
+    let pilot = Pilot::new().await;
+    for (name, said) in [("busy.png", PHOTOS_BUSY), ("slow.png", PHOTOS_SLOW)] {
+        let fields = inventory_create(ATTEMPT, "create-and-publish-listing", "inv_etb", "45.00");
+        let (status, _, html) =
+            pilot.send(post_multipart(LISTING_NEW, "lister", &fields, &[("evidence", name, "image/png", PNG)])).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+        let page = text(&html);
+        assert!(page.contains(said), "{page}");
+        assert!(page.contains("If you had chosen photos, choose them again."), "{page}");
+        assert!(html.contains(r#"value="45.00""#), "the form keeps what was typed: {html}");
+        assert!(pilot.stand.listings.lock().unwrap().is_empty());
+
+        // The listing's own page, for photos added and one replaced.
+        let photos = "/account/listings/lst_draft/photos";
+        let replace =
+            [("intent", "replace-photo"), ("photoId", "ph_1"), ("slotId", "back"), ("viewKind", "back"), ("altText", "")];
+        for (fields, input) in [(&[("intent", "add-photos")][..], "evidence"), (&replace[..], "listingPhoto")] {
+            let (status, _, html) =
+                pilot.send(post_multipart(photos, "lister", fields, &[(input, name, "image/png", PNG)])).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+            let page = text(&html);
+            assert!(page.contains(said), "{page}");
+            assert!(page.contains("If you had chosen photos, choose them again."), "{page}");
+        }
+    }
 }
 
 #[tokio::test]
@@ -17501,6 +17541,21 @@ fn seller_listings(method: &Method, path: &str, headers: &HeaderMap, body: &str)
             "listing_certification_number_invalid",
             "PSA certification numbers must use 8 to 9 digits.",
         ),
+        ("POST", _) if body.contains("filename=\"busy.png\"") => {
+            refusal(StatusCode::SERVICE_UNAVAILABLE, "listing_photos_busy", PHOTOS_BUSY)
+        }
+        ("POST", _) if body.contains("filename=\"slow.png\"") => {
+            refusal(StatusCode::SERVICE_UNAVAILABLE, "listing_photos_too_slow", PHOTOS_SLOW)
+        }
+        ("POST", _) if body.contains("filename=\"forbidden.png\"") => {
+            refusal(StatusCode::FORBIDDEN, "forbidden", "Managing listings is not allowed.")
+        }
+        ("POST", _) if body.contains("filename=\"gone.png\"") => {
+            refusal(StatusCode::NOT_FOUND, "listing_not_found", "Listing not found.")
+        }
+        ("POST", _) if body.contains("filename=\"withdrawn.png\"") => {
+            refusal(StatusCode::BAD_REQUEST, "listing_command_rejected", "This listing change is not available.")
+        }
         ("POST", _) if body.contains("filename=\"broken.png\"") => {
             refusal(StatusCode::BAD_REQUEST, "listing_evidence_invalid", "Check the listing photos and try again.")
         }
@@ -30590,6 +30645,24 @@ async fn a_photo_is_classified_or_added_to_the_offers_listing_from_the_sell_list
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(text(&html).contains("Each photo must be a JPEG, PNG or WebP image."), "{html}");
     assert_eq!(listing_writes(&pilot, "lst_pika").len(), sent);
+    // A refusal that sending a photo again can get past asks for the photo again; one about the listing does not.
+    for (name, said, again) in [
+        ("busy.png", PHOTOS_BUSY, true),
+        ("slow.png", PHOTOS_SLOW, true),
+        ("broken.png", "Check the listing photos and try again.", true),
+        ("forbidden.png", "Managing listings is not allowed.", false),
+        ("gone.png", "Listing not found.", false),
+        ("withdrawn.png", "This listing change is not available.", false),
+    ] {
+        let (status, _, html) = pilot
+            .send(post_multipart("/account/sell-list/evidence", "lister", &fields, &[("listingPhoto", name, "image/png", PNG)]))
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{name}: {html}");
+        let page = text(&html);
+        assert!(page.contains(said), "{name}: {page}");
+        assert_eq!(page.contains("Choose the photo again."), again, "{name}: {page}");
+        assert!(html.contains(r#"action="/account/sell-list/evidence" enctype="multipart/form-data""#), "{html}");
+    }
 }
 
 #[tokio::test]
