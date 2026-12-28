@@ -169,6 +169,10 @@ export async function handledEvents(bench: Bench) {
   const unhandled = "checkout.parity.noted";
   const groups = "event_projection_group_generations";
 
+  // This starts with the setting off and no group run yet, also where the whole suite has it on.
+  await bench.waitForHandledEvents(false);
+  for (const table of ["event_projection_group_revisions", groups]) await everywhere(bench, `DELETE FROM ${table}`);
+
   const start = await fresh.append(bench, "checkout", "checkout.parity-start", [unhandled]);
   await fresh.applied(bench, "checkout", "checkout", start, own);
   const noted = await fresh.append(bench, "checkout", "checkout.parity-noted", [unhandled]);
