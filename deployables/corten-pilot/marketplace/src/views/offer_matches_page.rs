@@ -613,7 +613,7 @@ fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, screen: &'a 
                         <p class={Muted}>{t.detail_accepting_this_offer_earns_percentage_toward_shipping(&bps(t, rate))}</p>
                     </div>
                 }
-                <Next t={t} offer={offer} />
+                <Next t={t} p={p} offer={offer} limit={screen.limit} />
             </div>
             if submitted {
                 <OfferActions t={t} offer={offer} price={&offer_price} ready={&ready} />
@@ -695,9 +695,10 @@ fn Terms<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, terms: &'a AcceptanceTe
 /// What happens next (`MarketplaceStatusTimeline`): nothing once it is accepted, else how to accept
 /// it or what stands in the way.
 #[component(css = OfferMatchesPage)]
-fn Next<'a>(t: OfferMatchesMsg, offer: &'a OfferMatch) -> impl Render {
+fn Next<'a>(t: OfferMatchesMsg, p: Pilot, offer: &'a OfferMatch, limit: Option<u64>) -> impl Render {
     let words = match offer.status.as_str() {
         "accepted" => t.detail_this_offer_match_has_already_been(),
+        "submitted" if offer.can_fulfill && limit.is_some() => p.offer_matches_limit_next(),
         "submitted" if offer.can_fulfill => t.detail_accept_this_match_to_create_the_sale(),
         "submitted" => t.detail_add_enough_available_supply_before_accepting(),
         _ => t.detail_no_longer_open(),

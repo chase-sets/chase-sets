@@ -1306,7 +1306,8 @@
     "new_buyer": "New",
     "seller_terms": "Seller terms",
     "limit_title": "You're at your open order limit",
-    "limit": "Your limit is {limit}. An offer you accept now may not become an order. Ship an order or raise the limit first.",
+    "limit": "Your limit is {limit}. You can't take another order until you ship one or raise the limit.",
+    "limit_next": "Ship an order or raise your limit first. Then add this offer to your Sell List to review the final fees and what you get.",
     "limit_change": "Change the limit",
     "limit_badge": "At your order limit"
   },
