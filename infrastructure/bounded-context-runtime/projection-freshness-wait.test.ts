@@ -102,7 +102,10 @@ describe("freshness by handled events", () => {
     });
   });
 
-  it.each(["reaction", "reader"])("leaves a reaction and what reads after it to their own rules: the %s", async (who) => {
+  it.each([
+    ["reaction", 1],
+    ["reader", 2],
+  ])("leaves a reaction and what reads after it to their own rules: the %s", async (who, pending) => {
     const { input, group, query } = fixture();
     const reaction = {
       ...group,
@@ -119,7 +122,9 @@ describe("freshness by handled events", () => {
           ? { ...input, projectionGroups: [reaction, group], dependencies }
           : { ...input, projectionGroups: [reaction], dependencies: undefined },
       ),
-    ).rejects.toBeInstanceOf(ProjectionFreshnessTimeoutError);
+    ).rejects.toMatchObject({
+      details: { handledEventWaits: { skipped: 0, keptCheckpointRule: pending, queryFailed: false } },
+    });
     expect(query).not.toHaveBeenCalled();
   });
 });

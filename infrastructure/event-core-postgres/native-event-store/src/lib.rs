@@ -16,6 +16,6 @@ pub use store::{
     read_stream,
 };
 pub use tokio_postgres::{
-    Row,
+    Row, SimpleQueryRow,
     types::{FromSql, ToSql, Type},
 };

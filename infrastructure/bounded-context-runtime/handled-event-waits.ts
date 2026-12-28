@@ -112,7 +112,9 @@ function isKnown(candidate: HandledEventCandidate): candidate is KnownCandidate 
  */
 export async function findHandledEventRequirements<Candidate extends HandledEventCandidate>(
   candidates: readonly Candidate[],
-): Promise<Readonly<{ requirements: ReadonlyMap<Candidate, HandledEventRequirement>; waits: HandledEventWaits }>> {
+): Promise<
+  Readonly<{ requirements: ReadonlyMap<Candidate, HandledEventRequirement>; skipped: number; queryFailed: boolean }>
+> {
   const requirements = new Map<Candidate, HandledEventRequirement>();
   let skipped = 0;
   let queryFailed = false;
@@ -159,7 +161,7 @@ export async function findHandledEventRequirements<Candidate extends HandledEven
               : highest,
           checkpoint,
         );
-        if (required === checkpoint && checkpoint < receiptPosition) skipped += 1;
+        if (required === checkpoint) skipped += 1;
         requirements.set(candidate, {
           receiptPosition: candidate.receiptPosition,
           judgedCheckpoint: checkpoint.toString(),
@@ -169,10 +171,7 @@ export async function findHandledEventRequirements<Candidate extends HandledEven
     }),
   );
 
-  return {
-    requirements,
-    waits: { skipped, keptCheckpointRule: candidates.length - requirements.size, queryFailed },
-  };
+  return { requirements, skipped, queryFailed };
 }
 
 /** The position a subscription has to reach for this receipt. */

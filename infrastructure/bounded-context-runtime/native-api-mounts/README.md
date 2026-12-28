@@ -42,3 +42,10 @@ About the wait:
    `Context::reads` must name it.
 5. A write too large to name its events waits until the readers reach the last event the context has.
    TypeScript stops at the last one below any transaction still open, so this never waits for less.
+6. With `Patience::handled_events_only` a projection has to reach only the last event of the write
+   that it handles. `handled-events.json` says what each subscription of the TypeScript API handles.
+   A test there writes it and compares it:
+   `pnpm exec vitest run __tests__/native-handled-events.test.ts -u` in `deployables/platform-api`.
+   A context that is not in it waits for checkpoints as before, so a new one is right before it is
+   added to that test's list. A reaction, `Waits::Through` and a source whose database the
+   `Context` does not name wait for checkpoints too.

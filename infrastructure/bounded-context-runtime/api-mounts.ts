@@ -581,8 +581,8 @@ export async function waitForProjectionFreshness(
     let { pending } = found;
 
     if (input.handledEventsOnly && !handledEventWaits && failed.length === 0 && pending.length > 0) {
-      const { requirements, waits } = await findHandledEventRequirements(found.candidates);
-      handledEventWaits = waits;
+      const { requirements, skipped, queryFailed } = await findHandledEventRequirements(found.candidates);
+      handledEventWaits = { skipped, keptCheckpointRule: pending.length - requirements.size, queryFailed };
       for (const [candidate, requirement] of requirements) {
         handledEventRequirements.set(candidate.runner, requirement);
       }
