@@ -30,24 +30,27 @@ const context = {
   tenantId: "tnt_product_measures" as never,
   audit: { performedByUserId: "usr_product_measures" as never, forAccountId: "acc_product_measures" as never },
 };
+const blueprintProjection = "catalog-blueprint-projection";
 const dimensionProjection = "catalog-dimension-projection";
 const reaction = "catalog-product-measure-resolution";
-const sources = ["catalog-item-projection", "catalog-blueprint-projection", dimensionProjection];
+const sources = ["catalog-item-projection", blueprintProjection, dimensionProjection];
 const onlyBgs = [{ dimensionId: "company", optionIds: ["bgs"] }];
 const products = (item: string, ...grades: string[]) => grades.map((grade) => `${item}::company:${grade}`);
 /** Grade 9.5 applies to BGS only. */
 const right = (item: string) => products(item, "psa|grade:10", "bgs|grade:10", "bgs|grade:9-5");
 const everyCombination = (item: string) =>
   products(item, "psa|grade:10", "psa|grade:9-5", "bgs|grade:10", "bgs|grade:9-5");
+/** What the Blueprint allowed when it was published. */
+const onlyGrade10 = (item: string) => products(item, "psa|grade:10", "bgs|grade:10");
 
-describeDb("the measures of items whose Options' rows are rebuilt", () => {
+describeDb("the measures of items whose Blueprint's or Options' rows are rebuilt", () => {
   let pool: PgTransactionalPool;
 
   beforeAll(async () => {
     const urls = createMultiContextTestDatabaseUrls(
       databaseBaseUrl!,
       ["catalog"],
-      "catalog_measures_dimension_rebuild",
+      "catalog_measures_rebuild",
     );
     await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
     pool = createPgPool(urls.catalog, { max: 6 });
@@ -60,7 +63,7 @@ describeDb("the measures of items whose Options' rows are rebuilt", () => {
 
   afterAll(async () => closeMultiContextTestPools({ catalog: pool }));
 
-  /** The worker's own groups and sweep job over real Dimension and item events. */
+  /** The worker's own groups and sweep job over real Dimension, Blueprint and item events. */
   async function setup() {
     const eventStore = createPostgresEventStore({ pool });
     const services = catalogModule.createServices(createProjectionAwarePool(pool), {});
@@ -151,15 +154,23 @@ describeDb("the measures of items whose Options' rows are rebuilt", () => {
       required: true,
       allowedOptionIds,
     });
-    await pool.query(
-      `INSERT INTO catalog_blueprints (blueprint_id, key, name, status, dimension_rules, canonical_dimension_order)
-       VALUES ('bp_plain', 'plain', 'Plain', 'active', $1, '["company"]'),
-         ('bp_slab', 'slab', 'Slab', 'active', $2, '["company", "grade"]')`,
-      [
-        JSON.stringify([rule("company", "psa", "bgs")]),
-        JSON.stringify([rule("company", "psa", "bgs"), rule("grade", "10", "9-5")]),
-      ],
-    );
+    const publishBlueprint = (blueprintId: string, ...dimensionRules: ReturnType<typeof rule>[]) =>
+      append(
+        `catalog.blueprint-${blueprintId}`,
+        ["catalog.blueprint.created", { blueprintId, key: blueprintId, name: blueprintId, description: "" }],
+        ["catalog.blueprint.dimensions-set", { dimensionRules }],
+        [
+          "catalog.blueprint.product-resolution-rules-set",
+          { canonicalDimensionOrder: dimensionRules.map(({ dimensionId }) => dimensionId) },
+        ],
+        ["catalog.blueprint.published", {}],
+      );
+    await publishBlueprint("bp_plain", rule("company", "psa", "bgs"));
+    await publishBlueprint("bp_slab", rule("company", "psa", "bgs"), rule("grade", "10"));
+    await append("catalog.blueprint-bp_slab", [
+      "catalog.blueprint.dimensions-set",
+      { dimensionRules: [rule("company", "psa", "bgs"), rule("grade", "10", "9-5")] },
+    ]);
     await pool.query(
       `INSERT INTO catalog_items (catalog_item_id, status, blueprint_id)
        VALUES ('plain_1', 'active', 'bp_plain'), ('slab_1', 'active', 'bp_slab'), ('slab_2', 'active', 'bp_slab')`,
@@ -177,12 +188,62 @@ describeDb("the measures of items whose Options' rows are rebuilt", () => {
       confidence: "measured",
     });
     for (const projection of sources) await sync(projection);
-    return { append, eventStore, group, groups, itemEvent, option, services, sweep, sync };
+
+    /**
+     * The projectors that commit each Blueprint event on its own, as pages do in a longer history, and run `midway`
+     * before `bp_slab` allows grade 9.5.
+     */
+    const replaying = (midway: () => Promise<void>) =>
+      services.projectors.map((set) => {
+        if (set.projectionName !== blueprintProjection) return set;
+        const handler = set.handlers["catalog.blueprint.dimensions-set"]!;
+        return {
+          ...set,
+          batchSize: 1,
+          handlers: {
+            ...set.handlers,
+            "catalog.blueprint.dimensions-set": async (...args: Parameters<typeof handler>) => {
+              if (JSON.stringify(args[0].data).includes("9-5")) await midway();
+              await handler(...args);
+            },
+          },
+        };
+      });
+
+    /** A reaction that has read its rows and whose publication lands when the test releases it. */
+    async function latePublication(item: string) {
+      let release = () => {};
+      const released = new Promise<void>((resolve) => (release = resolve));
+      let decided = () => {};
+      const waiting = new Promise<void>((resolve) => (decided = resolve));
+      const publication = createProductMeasureRuntime({
+        db: pool,
+        eventStore: {
+          ...eventStore,
+          appendToStream: async (input) => {
+            decided();
+            await released;
+            return eventStore.appendToStream(input);
+          },
+        },
+        checkpointStore: { loadCheckpoint: async () => ZERO_GLOBAL_POSITION, saveCheckpoint: async () => undefined },
+      }).resolveCatalogItemMeasures(item, context);
+      await waiting;
+      return async () => {
+        release();
+        await publication;
+      };
+    }
+
+    return { append, group, groups, itemEvent, latePublication, option, replaying, services, sweep, sync };
   }
 
   /** The rows a database crash empties: the tables are unlogged, the checkpoint and the generation are not. */
-  const crash = () =>
-    pool.query("TRUNCATE catalog_dimensions, catalog_dimension_options, event_projection_recovery_markers");
+  const crash = (projection = dimensionProjection) =>
+    pool.query(
+      `TRUNCATE ${projection === blueprintProjection ? "catalog_blueprints" : "catalog_dimensions"},
+         event_projection_recovery_markers CASCADE`,
+    );
 
   const minutesPass = () =>
     pool.query("UPDATE event_projection_group_generations SET cutover_at = cutover_at - interval '3 minutes'");
@@ -203,7 +264,7 @@ describeDb("the measures of items whose Options' rows are rebuilt", () => {
   async function settled(sweep: Awaited<ReturnType<typeof setup>>["sweep"]) {
     await expect(sweep()).resolves.toEqual({ checked: 3, resolved: 3, held: null });
     await minutesPass();
-    await expect(sweep()).resolves.toEqual({ checked: 2, resolved: 0, held: null });
+    await expect(sweep()).resolves.toEqual({ checked: 3, resolved: 0, held: null });
     await expect(sweep()).resolves.toEqual({ checked: 0, resolved: 0, held: null });
     expect(await published("slab_1")).toEqual([right("slab_1")]);
     return savedSweeps();
@@ -287,31 +348,14 @@ describeDb("the measures of items whose Options' rows are rebuilt", () => {
   });
 
   it("repairs an item whose publication from the emptied rows lands after the sweep had passed it", async () => {
-    const { eventStore, sweep } = await setup();
+    const { latePublication, sweep } = await setup();
     await settled(sweep);
 
     await crash();
-    let release = () => {};
-    const released = new Promise<void>((resolve) => (release = resolve));
-    let decided = () => {};
-    const waiting = new Promise<void>((resolve) => (decided = resolve));
-    const late = createProductMeasureRuntime({
-      db: pool,
-      eventStore: {
-        ...eventStore,
-        appendToStream: async (input) => {
-          decided();
-          await released;
-          return eventStore.appendToStream(input);
-        },
-      },
-      checkpointStore: { loadCheckpoint: async () => ZERO_GLOBAL_POSITION, saveCheckpoint: async () => undefined },
-    }).resolveCatalogItemMeasures("slab_1", context);
-    await waiting;
+    const land = await latePublication("slab_1");
     await expect(sweep()).resolves.toEqual({ checked: 2, resolved: 0, held: null });
 
-    release();
-    await late;
+    await land();
     expect((await published("slab_1")).at(-1)).toEqual(everyCombination("slab_1"));
     await minutesPass();
     await expect(sweep()).resolves.toEqual({ checked: 2, resolved: 1, held: null });
@@ -325,8 +369,83 @@ describeDb("the measures of items whose Options' rows are rebuilt", () => {
 
     await rebuildProjectionGroup(group(dimensionProjection));
     await expect(sweep()).resolves.toEqual({ checked: 2, resolved: 0, held: null });
+    expect((await savedSweeps())[0]).toEqual(before[0]);
+
+    await rebuildProjectionGroup(group(blueprintProjection));
+    await expect(sweep()).resolves.toEqual({ checked: 3, resolved: 0, held: null });
 
     expect((await pool.query("SELECT count(*) FROM event_store_events")).rows).toEqual(events);
-    expect((await savedSweeps())[0]).toEqual(before[0]);
+  });
+
+  type Setup = Awaited<ReturnType<typeof setup>>;
+  it.each<[string, (setup: Setup, projectors: ReturnType<Setup["replaying"]>) => Promise<void>]>([
+    [
+      "an operator rebuilds the Blueprints",
+      ({ group, groups }, projectors) => rebuildProjectionGroup(group(blueprintProjection, groups(projectors))),
+    ],
+    [
+      "the Blueprints recover from a crash",
+      async ({ group, groups }, projectors) => {
+        await crash(blueprintProjection);
+        await syncProjectionGroup(group(blueprintProjection, groups(projectors)));
+      },
+    ],
+    [
+      "the seed replays the Blueprints over the rows that are there",
+      (_setup, projectors) =>
+        rebuildLocalProjectionHandlerSets(
+          "catalog",
+          pool,
+          projectors.filter((set) => set.projectionName === blueprintProjection),
+        ),
+    ],
+  ])("repairs an item whose event was resolved from older rules while %s", async (_name, rebuild) => {
+    const all = await setup();
+    const { itemEvent, replaying, sweep } = all;
+    const before = await settled(sweep);
+
+    const midway = vi.fn(async () => {
+      await itemEvent("slab_1", "ctg_new");
+      expect((await published("slab_1")).at(-1)).toEqual(onlyGrade10("slab_1"));
+      // Nothing is checked or saved from the older rules.
+      await expect(sweep(blueprintProjection)).resolves.toMatchObject({
+        checked: 0,
+        held: expect.stringContaining(blueprintProjection),
+      });
+      expect(await savedSweeps()).toEqual(before);
+    });
+    await rebuild(all, replaying(midway));
+    expect(midway).toHaveBeenCalledOnce();
+
+    await expect(sweep()).resolves.toEqual({ checked: 3, resolved: 1, held: null });
+    expect((await published("slab_1")).at(-1)).toEqual(right("slab_1"));
+    await minutesPass();
+    // Once more for a reaction that was still publishing, which finds nothing here.
+    await expect(sweep()).resolves.toEqual({ checked: 3, resolved: 0, held: null });
+    await expect(sweep()).resolves.toEqual({ checked: 0, resolved: 0, held: null });
+    expect(await published("slab_2")).toEqual([right("slab_2")]);
+    expect(await published("plain_1")).toHaveLength(1);
+  });
+
+  it("repairs items whose publications from missing or older Blueprint rows land after the sweep had passed", async () => {
+    const { group, groups, latePublication, replaying, sweep } = await setup();
+    await settled(sweep);
+
+    await crash(blueprintProjection);
+    // The rules of this Blueprint never changed. A reaction can still find its row missing, after it saw the
+    // Blueprint as published.
+    const land = [await latePublication("plain_1")];
+    const projectors = replaying(async () => void land.push(await latePublication("slab_1")));
+    await syncProjectionGroup(group(blueprintProjection, groups(projectors)));
+    await expect(sweep()).resolves.toEqual({ checked: 3, resolved: 0, held: null });
+
+    expect(land).toHaveLength(2);
+    for (const publish of land) await publish();
+    expect((await published("plain_1")).at(-1)).toEqual(["plain_1::"]);
+    expect((await published("slab_1")).at(-1)).toEqual(onlyGrade10("slab_1"));
+    await minutesPass();
+    await expect(sweep()).resolves.toEqual({ checked: 3, resolved: 2, held: null });
+    expect((await published("plain_1")).at(-1)).toEqual(products("plain_1", "psa", "bgs"));
+    expect((await published("slab_1")).at(-1)).toEqual(right("slab_1"));
   });
 });
