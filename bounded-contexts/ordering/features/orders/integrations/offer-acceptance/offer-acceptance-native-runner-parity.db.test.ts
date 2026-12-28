@@ -31,6 +31,7 @@ import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/cont
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { defaultPostagePolicy } from "@chase-sets/product-measures";
 import { module as orderingModule } from "../../../../index";
+import { claimSellerOrderCapacity } from "../../api/order-capacity";
 
 const name = "ordering_offer_acceptance_runner_parity";
 const projectionName = "ordering-marketplace-offer-acceptance";
@@ -323,8 +324,9 @@ async function counts(db: PgQueryable) {
   );
   return counted;
 }
-// Every deterministic column. Only error_message differs by design: the native
-// runner records a fixed rejection, the incumbent PostgreSQL's message.
+// Every deterministic column. error_message is the same where a committed
+// listing is refused. For any other refusal it differs by design: the native
+// runner records a fixed text, the incumbent the error's own.
 async function quarantineDetail(db: PgQueryable, projectionKey = key) {
   return {
     blocked: (
@@ -335,7 +337,7 @@ async function quarantineDetail(db: PgQueryable, projectionKey = key) {
     ).rows,
     poison: (
       await db.query(
-        "SELECT event_id,projection_name,projection_kind,target_context_name,source_context_name,projection_revision,subscription_version,stream_id,stream_version,event_type,global_position,failure_kind,state,retry_count FROM event_projection_poison_events WHERE projection_key=$1 ORDER BY global_position",
+        "SELECT event_id,projection_name,projection_kind,target_context_name,source_context_name,projection_revision,subscription_version,stream_id,stream_version,event_type,global_position,failure_kind,state,retry_count,CASE WHEN error_message LIKE 'Committed Listing lst%' THEN error_message END AS refusal FROM event_projection_poison_events WHERE projection_key=$1 ORDER BY global_position",
         [projectionKey],
       )
     ).rows,
@@ -718,6 +720,16 @@ it.skipIf(!config)(
           String(b.stream_id).slice("marketplace.offer-".length),
           b.deferred_event_count,
         ]);
+      // Why the named offers' committed listings were refused, without their ids.
+      const reasons = async (prefix: string) => {
+        const { poison } = await quarantineDetail(native);
+        return poison.flatMap((row) => {
+          const id = String(row.stream_id).slice("marketplace.offer-off_".length);
+          return row.refusal !== null && id.startsWith(prefix)
+            ? [id + ": " + String(row.refusal).replace(/^Committed Listing lst_/u, "")]
+            : [];
+        });
+      };
       const receipts: string[] = [];
       const note = (label: string, receipt: string) => {
         receipts.push(label + "=" + receipt);
@@ -1002,6 +1014,7 @@ it.skipIf(!config)(
         await accepted(offer("d4", overdue));
         await drained("d-overdue");
         expect(await blocked()).toEqual([["off_d4", 0]]);
+        expect(await reasons("d")).toEqual(["d4: d5 is not available in Ordering."]);
         await stock("d4");
         await stock("d5");
         await retried("d-overdue-retry", "d4");
@@ -1051,8 +1064,8 @@ it.skipIf(!config)(
         await claim("b3_old", "b3", 1, { claimed_at: "2026-11-01T00:00:00.000Z" });
         await accepted(offer("b3"));
         await accepted(offer("b3_over", { ...offerOf("b3"), quantityRequested: 2 }));
-        // A seller at their Order Capacity: the second order signals it and
-        // the third is refused.
+        // A seller at their Order Capacity: the second order signals it, and
+        // the third is created over it without another signal.
         await insert("ordering_seller_order_capacity_inputs", { seller_account_id: "acc_busy", max_open_orders: 2 });
         for (const id of ["b4", "b5", "b6"]) {
           await stock(id, { seller_account_id: "acc_busy" });
@@ -1062,8 +1075,8 @@ it.skipIf(!config)(
         await insert("ordering_seller_order_capacity_inputs", { seller_account_id: "acc_free" });
         await stock("b7", { seller_account_id: "acc_free" });
         await accepted(offer("b7", { sellerAccountId: "acc_free" }));
-        // Two orders of one batch against one free place: neither is created,
-        // nor is the other seller's before them.
+        // Two orders of one batch against one free place: both are created, and
+        // the other seller's before them.
         await insert("ordering_seller_order_capacity_inputs", { seller_account_id: "acc_tight", max_open_orders: 1 });
         const tight = { acceptanceBatchId: "bat_b8", acceptanceBatchSize: 3 };
         await stock("b8");
@@ -1080,9 +1093,44 @@ it.skipIf(!config)(
           "off_b3",
           "off_b4",
           "off_b5",
+          "off_b6",
           "off_b7",
+          "bat_b8",
+          "bat_b8",
+          "bat_b8",
         ]);
-        console.info("b: purchase limits and seller Order Capacity");
+        expect(await reasons("b")).toEqual(
+          ["b1", "b2", "b3"].map((id) => `${id}_over: ${id} no longer has enough reservable supply.`),
+        );
+        // The offers' orders count for a cart, which is refused beside them
+        // until fewer than the limit are open.
+        for (const db of [native, inc]) {
+          const cart = async (seller: string) =>
+            (await claimSellerOrderCapacity(db, [{ sellerAccountId: seller, orderIds: ["ord_cart_" + seller] }]))
+              .rejectedSellerAccountIds;
+          const signals = await db.query<{ stream_id: string }>(
+            "SELECT stream_id FROM event_store_events WHERE event_type LIKE 'ordering.seller-capacity.%' ORDER BY 1",
+          );
+          expect(signals.rows.map((row) => row.stream_id.slice("ordering.seller-capacity-".length))).toEqual([
+            "acc_busy",
+            "acc_tight",
+            "acc_wake",
+          ]);
+          for (const seller of ["acc_busy", "acc_tight", "acc_wake"]) expect(await cart(seller)).toEqual([seller]);
+          const release = () =>
+            db.query(
+              `UPDATE ordering_seller_open_order_claims SET status='released',released_at=$1 WHERE order_id IN (
+                SELECT order_id FROM ordering_seller_open_order_claims
+                WHERE seller_account_id='acc_busy' AND status='claimed' ORDER BY claimed_at LIMIT 1)`,
+              [at],
+            );
+          await release();
+          expect(await cart("acc_busy")).toEqual(["acc_busy"]);
+          await release();
+          expect(await cart("acc_busy")).toEqual([]);
+        }
+        await parity();
+        console.info("b: purchase limits, and orders over a seller's Order Capacity");
 
         // The ledger write after the appends fails: the row, the orders, the
         // claims and the checkpoint all roll back with it.
@@ -1139,6 +1187,21 @@ it.skipIf(!config)(
           ],
           ["sold_out", {}, {}, { total_quantity: 0 }],
           ["held", {}],
+          // The first reason that holds is the one named, and none is the
+          // seller's Order Capacity, which acc_tight has passed.
+          [
+            "no_terms",
+            { sellerAccountId: "acc_tight" },
+            { seller_account_id: "acc_tight", terms_resolved_at: null, price_currency_code: "EUR", quantity_cap: 0 },
+            { total_quantity: 0 },
+          ],
+          ["no_quantity", { sellerAccountId: "acc_tight" }, { seller_account_id: "acc_tight", quantity_cap: 0 }],
+          ["unversioned", {}, { listing_stream_version: 0 }],
+          ["other_item", {}, { inventory_item_id: "itm_nowhere", terms_resolved_at: null }],
+          // A batch is refused on the fact that completes it, for the listing
+          // of the offer that cannot be ordered.
+          ["batch_a", { acceptanceBatchId: "bat_e", acceptanceBatchSize: 2 }, {}, { total_quantity: 0 }],
+          ["batch_b", { acceptanceBatchId: "bat_e", acceptanceBatchSize: 2 }],
         ];
         for (const [id, data, listing, item] of refusals) {
           await stock("e_" + id, listing, item);
@@ -1168,6 +1231,18 @@ it.skipIf(!config)(
           JSON.stringify(refused.map(([id, deferred]) => `${String(id).slice(6)}:${String(deferred)}`)),
         );
         expect((await ordered()).map(([source]) => source)).toEqual(["off_e_ok"]);
+        expect(await reasons("e_")).toEqual([
+          "e_too_many: e_too_many no longer has enough reservable supply.",
+          "e_currency: e_currency is not priced in US dollars.",
+          "e_sold_out: e_sold_out has no stock left.",
+          "e_held: e_held has no stock left.",
+          "e_no_terms: e_no_terms has no fee terms in Ordering.",
+          "e_no_quantity: e_no_quantity has no quantity left to sell.",
+          "e_unversioned: e_unversioned is not available in Ordering.",
+          "e_other_item: e_other_item is not available in Ordering.",
+          "e_batch_b: e_batch_a has no stock left.",
+          "e_expired: e_expired is not available in Ordering.",
+        ]);
         await retried("e-still", "e_sold_out");
         await both("UPDATE ordering_inventory_item_inputs SET total_quantity=1 WHERE item_id='itm_e_sold_out'");
         await retried("e-resolved", "e_sold_out");
@@ -1711,8 +1786,8 @@ it.skipIf(!config)(
         expect(await counted("bat_m7")).toEqual([1]);
 
         // An outcome that is null, or outcomes that are no list, throw on both,
-        // and a batch named before it stays as it was. A seller at their Order
-        // Capacity gets no order.
+        // and a batch named before it stays as it was. A seller past their Order
+        // Capacity still gets the order.
         await stock("m10");
         await accepted(offer("m10", { acceptanceBatchId: "bat_m9", acceptanceBatchSize: 2 }));
         await stock("m11", { seller_account_id: "acc_end" });
@@ -1727,14 +1802,14 @@ it.skipIf(!config)(
         await endBoth("m-wrong");
         // The one resolved above stays listed.
         expect(await endBlocked()).toEqual([
-          ["bat_m10", 0],
           ["bat_m7", 1],
           ["null", 0],
           ["number", 0],
           ["object", 0],
         ]);
-        expect(await created()).toEqual([]);
-        for (const batchId of ["bat_m9", "bat_m10"]) expect(await counted(batchId)).toEqual([]);
+        expect(await sources()).toEqual([["bat_m10", 1]]);
+        expect(await counted("bat_m9")).toEqual([]);
+        expect(await counted("bat_m10")).toEqual([1]);
         console.info("m: the end of a sale natively");
 
         // A lost recovery marker with blocked streams: both replay and
@@ -1769,11 +1844,11 @@ it.skipIf(!config)(
         "d-overdue-retry=resolved",
         "d-overdue-retry-incumbent=resolved",
         "b=applied 38 13",
-        'b-blocked=[["off_b1_over",0],["off_b2_over",0],["off_b3_over",0],["off_b6",0],["off_b8",0],["off_d4",0]]',
+        'b-blocked=[["off_b1_over",0],["off_b2_over",0],["off_b3_over",0],["off_d4",0]]',
         "j-refused=page refused",
         "j-again=applied 39 1",
-        "e=applied 67 28",
-        'e-refused=["address:0","allowance:0","currency:0","dimensions:0","evidence:0","expired:1","fee:0","fee_cap:0","fee_over_price:0","fee_share:0","held:0","no_address:0","options:0","origin:0","own_listing:0","price:0","product:0","quantity:0","seller:0","sold_out:0","terms:0","too_many:0","unmeasured:0","version_null:0","version_text:0","version_zero:0"]',
+        "e=applied 73 34",
+        'e-refused=["address:0","allowance:0","batch_b:0","currency:0","dimensions:0","evidence:0","expired:1","fee:0","fee_cap:0","fee_over_price:0","fee_share:0","held:0","no_address:0","no_quantity:0","no_terms:0","options:0","origin:0","other_item:0","own_listing:0","price:0","product:0","quantity:0","seller:0","sold_out:0","terms:0","too_many:0","unmeasured:0","unversioned:0","version_null:0","version_text:0","version_zero:0"]',
         "e-still=still blocked",
         "e-still-incumbent=still-blocked",
         "e-resolved=resolved",
@@ -1782,67 +1857,67 @@ it.skipIf(!config)(
         "e-again-incumbent=already-resolved",
         "e-expired=resolved",
         "e-expired-incumbent=resolved",
-        "f-0=applied 158 91",
+        "f-0=applied 164 91",
         "f-orders=78",
         "f-refused=9",
         "f-batched=26",
         'f-postage=["12.68","16.60","23.32","4.56","4.84","43.48"]',
-        "l-two=applied 160 2",
-        "l-ended=applied 161 1",
+        "l-two=applied 166 2",
+        "l-ended=applied 167 1",
         "l-late-refused=page refused",
-        "l-late=applied 162 1",
-        "l-ended-again=applied 163 1",
-        "l-late-again=applied 164 1",
-        "l-early=applied 165 1",
-        "l-early-one=applied 166 1",
-        "l-early-last=applied 167 1",
-        "l-early-more=applied 168 1",
-        "l-foreign=applied 169 1",
-        "l-none=applied 170 1",
-        "l-none-more=applied 171 1",
-        "l-half=applied 172 1",
-        "l-half-ended=applied 173 1",
+        "l-late=applied 168 1",
+        "l-ended-again=applied 169 1",
+        "l-late-again=applied 170 1",
+        "l-early=applied 171 1",
+        "l-early-one=applied 172 1",
+        "l-early-last=applied 173 1",
+        "l-early-more=applied 174 1",
+        "l-foreign=applied 175 1",
+        "l-none=applied 176 1",
+        "l-none-more=applied 177 1",
+        "l-half=applied 178 1",
+        "l-half-ended=applied 179 1",
         "l-completes-refused=page refused",
-        "l-completes=applied 174 1",
-        "l-full=applied 176 2",
-        "l-full-ended=applied 177 1",
-        "l-named-one=applied 178 1",
-        "l-named-ended=applied 179 1",
-        "l-unnamed-first=applied 180 1",
-        "l-named-last=applied 181 1",
-        "l-end-first-two=applied 183 2",
+        "l-completes=applied 180 1",
+        "l-full=applied 182 2",
+        "l-full-ended=applied 183 1",
+        "l-named-one=applied 184 1",
+        "l-named-ended=applied 185 1",
+        "l-unnamed-first=applied 186 1",
+        "l-named-last=applied 187 1",
+        "l-end-first-two=applied 189 2",
         "l-end-first-incumbent=ran",
-        "l-end-first=applied 185 1,applied 185 1",
-        "l-accept-first-one=applied 186 1",
+        "l-end-first=applied 191 1,applied 191 1",
+        "l-accept-first-one=applied 192 1",
         "l-accept-first-incumbent=ran",
-        "l-accept-first=applied 188 1,applied 188 1",
-        "m-two=applied 190 2",
-        "m-several=applied 191 1",
-        "m-later=applied 192 1",
-        "m-none=applied 200 8",
-        "m-one=applied 201 1",
+        "l-accept-first=applied 194 1,applied 194 1",
+        "m-two=applied 196 2",
+        "m-several=applied 197 1",
+        "m-later=applied 198 1",
+        "m-none=applied 206 8",
+        "m-one=applied 207 1",
         "m-refused=page refused",
-        "m-wakes=applied 202 1",
-        "m-handed=applied 204 1",
+        "m-wakes=applied 208 1",
+        "m-handed=applied 210 1",
         "m-incumbent=ran",
-        "m-back=applied 206 1",
-        "m-native=applied 206 1",
+        "m-back=applied 212 1",
+        "m-native=applied 212 1",
         "n-steps=reset,completed",
         "n-incumbent=completed",
         'n-generation={"state":"active","rebuilding":false,"projection_revision":1}',
         "n-current=current",
         "n-rebuild=reset,completed",
-        "m-unstocked=applied 208 1",
+        "m-unstocked=applied 214 1",
         "m-waits=page refused",
-        "m-arrived=applied 208 1",
-        "m-overdue-offers=applied 213 2",
-        "m-overdue=applied 213 3",
+        "m-arrived=applied 214 1",
+        "m-overdue-offers=applied 219 2",
+        "m-overdue=applied 219 3",
         "m-still=still blocked",
         "m-still-incumbent=still-blocked",
         "m-resolved=resolved",
         "m-resolved-incumbent=resolved",
-        "m-wrong-offers=applied 215 2",
-        "m-wrong=applied 219 4",
+        "m-wrong-offers=applied 221 2",
+        "m-wrong=applied 225 4",
         "k-steps=reset,recovery stalled",
         "k-incumbent=Projection group 'ordering.ordering-marketplace-offer-acceptance' cannot complete rebuild with blocked streams.",
         'k-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',

@@ -343,7 +343,6 @@ describe("staging refresh overlap and CLI posture", () => {
       "Platform Deploy",
       "Platform Staging Reset",
       "Platform Staging Wake Drills",
-      "Platform Staging Mixed-Version Wake Evidence",
       "Platform Database Restore Drill",
       "Catalog Staging Count Preparation",
       "Catalog Staging Provider UAT",
@@ -362,7 +361,7 @@ describe("staging refresh overlap and CLI posture", () => {
           { databaseId: 3, name: "Platform PR", status: "in_progress", url: "https://example/3" },
           {
             databaseId: 4,
-            name: "Platform Staging Mixed-Version Wake Evidence",
+            name: "Platform Staging Wake Drills",
             status: "in_progress",
             url: "https://example/4",
           },
@@ -373,7 +372,7 @@ describe("staging refresh overlap and CLI posture", () => {
       { databaseId: 2, name: "Platform Deploy", status: "queued", url: "https://example/2" },
       {
         databaseId: 4,
-        name: "Platform Staging Mixed-Version Wake Evidence",
+        name: "Platform Staging Wake Drills",
         status: "in_progress",
         url: "https://example/4",
       },
@@ -467,7 +466,7 @@ describe("staging refresh overlap and CLI posture", () => {
           stdout: args.some((arg) => arg.includes("status=in_progress"))
             ? JSON.stringify({
                 databaseId: 2,
-                name: "Platform Staging Mixed-Version Wake Evidence",
+                name: "Platform Staging Wake Drills",
                 status: "in_progress",
                 url: "https://example/2",
               })
@@ -477,7 +476,7 @@ describe("staging refresh overlap and CLI posture", () => {
     );
 
     expect(report.result).toBe("blocked");
-    expect(report.blockers).toContain("overlap:Platform Staging Mixed-Version Wake Evidence:in_progress");
+    expect(report.blockers).toContain("overlap:Platform Staging Wake Drills:in_progress");
   });
 
   it("requires an explicit flag before credited-provider reads", () => {

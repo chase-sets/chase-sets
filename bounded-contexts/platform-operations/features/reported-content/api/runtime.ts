@@ -8,6 +8,7 @@ import {
 } from "@chase-sets/event-core/public-event-payloads";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { createId } from "@chase-sets/primitives/typed-ids";
+import { recordOperatorAction } from "../../../support/runtime-support/operator-action";
 import { parseReportedContentAcknowledgement } from "./acknowledgement";
 import {
   parseReportedContentModerationCommand,
@@ -39,6 +40,8 @@ export type ReportedContentServices = Readonly<{
   /** Rejects with a `ReportedContentActionRejectedError` before appending anything. */
   recordModerationAction: (
     params: Readonly<{
+      /** The id the action's page gave it: under one id the action is recorded once. */
+      actionId?: string | undefined;
       targetType: string;
       targetId: string;
       action: ReportedContentModerationAction;
@@ -111,52 +114,48 @@ export function createReportedContentRuntime(deps: ReportedContentRuntimeDeps): 
     },
     recordModerationAction: async (params, context) => {
       const command = parseReportedContentModerationCommand(params);
-      if (!(await isReportedContentTargetQueued(deps.db, command.targetType, command.targetId))) {
-        throw new ReportedContentActionRejectedError("target-not-queued");
-      }
-
-      const actionId = createId("rca");
-      const recordedAt = new Date().toISOString();
-      const audit = parsePlatformOperationsReportedContentActionRecordedPayload({
-        actionId,
-        targetType: command.targetType,
-        targetId: command.targetId,
-        action: command.action,
-        note: command.note,
-        operatorUserId: params.operatorUserId,
-        recordedAt,
-      });
-      const directive =
-        audit.targetType === "listing" && audit.action === "unlist"
-          ? parseListingRemovalDirective({
-              actionId,
-              listingId: audit.targetId,
-              operatorUserId: audit.operatorUserId,
-              directedAt: recordedAt,
-            })
-          : null;
-      const stored = await deps.eventStore.appendToStream({
-        streamId: `platform-operations.reported-content-${audit.targetType}-${audit.targetId}` as never,
-        wakeSourceContextName: "platform-operations",
-        expectedVersion: "any",
-        events: [
-          {
-            eventType: "platform-operations.reported-content.action-recorded",
-            payload: audit,
-          },
+      const { targetType, targetId, action, note } = command;
+      const { operatorUserId } = params;
+      const prepare = async (actionId: string) => {
+        if (!(await isReportedContentTargetQueued(deps.db, targetType, targetId))) {
+          throw new ReportedContentActionRejectedError("target-not-queued");
+        }
+        const recordedAt = new Date().toISOString();
+        const audit = parsePlatformOperationsReportedContentActionRecordedPayload({
+          actionId,
+          targetType,
+          targetId,
+          action,
+          note,
+          operatorUserId,
+          recordedAt,
+        });
+        const directive =
+          audit.targetType === "listing" && audit.action === "unlist"
+            ? parseListingRemovalDirective({
+                actionId,
+                listingId: audit.targetId,
+                operatorUserId: audit.operatorUserId,
+                directedAt: recordedAt,
+              })
+            : null;
+        return [
+          { eventType: "platform-operations.reported-content.action-recorded", payload: audit },
           ...(directive
-            ? [
-                {
-                  eventType: "platform-operations.reported-content.listing-removal-directed",
-                  payload: directive,
-                },
-              ]
+            ? [{ eventType: "platform-operations.reported-content.listing-removal-directed", payload: directive }]
             : []),
-        ],
+        ];
+      };
+
+      return recordOperatorAction(deps.eventStore, {
+        streamId: `platform-operations.reported-content-${targetType}-${targetId}`,
+        actionId: params.actionId,
+        newActionId: () => createId("rca"),
+        asked: { action, note, operatorUserId },
+        prepare,
+        reused: () => new ReportedContentActionRejectedError("action-id-reused"),
         context,
       });
-      recordCommittedEvents(stored, "platform-operations");
-      return { actionId, recordedAt };
     },
   };
 }

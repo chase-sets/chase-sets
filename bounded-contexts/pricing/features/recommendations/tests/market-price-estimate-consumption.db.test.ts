@@ -59,6 +59,26 @@ describeDb("pricing recommendations consume Market Price estimates (#5582)", () 
   });
 
   it("uses a fresh estimate, then degrades to the lowest competing ask after it expires", async () => {
+    await refreshAndExpire();
+  });
+
+  it("refreshes one seller's recommendations whatever quantities another seller lists", async () => {
+    await pools.pricing.query(
+      `INSERT INTO pricing_inventory_item_inputs (
+         item_id, seller_account_id, catalog_catalog_item_id, product_id, total_quantity, updated_at, last_stream_version
+       ) VALUES ('inv_seller', 'acc_seller', 'cat_1', 'prod_1', 3, CURRENT_TIMESTAMP, 1)`,
+    );
+    await pools.pricing.query(
+      `INSERT INTO pricing_market_listing_inputs (
+         listing_id, seller_account_id, inventory_item_id, catalog_catalog_item_id, product_id,
+         price_amount, price_currency_code, quantity_cap, status, updated_at, last_stream_version
+       ) SELECT 'lst_large_' || n, 'acc_large', 'inv_large', 'cat_1', 'prod_1', 18.00, 'USD', 2147483647, 'active',
+         CURRENT_TIMESTAMP, 1 FROM generate_series(1, 2) AS n`,
+    );
+    await refreshAndExpire();
+  });
+
+  async function refreshAndExpire() {
     const eventStore = createPostgresEventStore({ pool: pools.pricing });
     const recommendations = createPricingRecommendationRuntime({
       eventStore,
@@ -92,5 +112,5 @@ describeDb("pricing recommendations consume Market Price estimates (#5582)", () 
       marketSignalType: "competition",
       recommendedListAmount: 17.99,
     });
-  });
+  }
 });

@@ -302,6 +302,34 @@ describeDb("set and expansion keys across games db", () => {
     ]).toContainEqual([keys[LORCAST_SET], keys.ref_mtgjson_set_ltr]);
   });
 
+  it("names a holder whose first events say less than today's", async () => {
+    const events = createPostgresEventStore({ pool });
+    for (const [id, stored] of [
+      [POKEMON, { typeKey: "product-line", key: "pokemon-trading-card-game", name: "Pokemon Trading Card Game" }],
+      [
+        "ref_test_old",
+        {
+          typeKey: "set",
+          key: "ltr",
+          name: "Old",
+          relationships: [{ relationshipType: "part-of", referenceId: POKEMON }],
+        },
+      ],
+    ] as const)
+      await events.appendToStream({
+        streamId: `catalog.reference-record-${id}`,
+        expectedVersion: "no_stream",
+        context,
+        events: [{ eventType: "catalog.reference-record.created", payload: { referenceRecordId: id, ...stored } }],
+      });
+
+    expect(await send("POST", "", record("ref_test_new", "set", "ltr", "New"))).toMatchObject({
+      status: 400,
+      body: { error: { message: expect.stringContaining('"Old" (Pokemon set ref_test_old)') } },
+    });
+    await author("ref_test_new", "set", "new", "New");
+  });
+
   it("creates one of two sets operators send with one key at the same time", async () => {
     const answers = await Promise.all(
       ["ref_test_one", "ref_test_two"].map((id) => send("POST", "", record(id, "set", "ltr", id))),

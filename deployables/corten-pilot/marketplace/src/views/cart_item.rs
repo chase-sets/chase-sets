@@ -22,7 +22,7 @@ use platform::{
     },
 };
 
-use super::{marketplace, product_options::options, product_picture, srcset_on_marketplace};
+use super::{marketplace, printing_line::PrintingLine, product_options::options, product_picture, srcset_on_marketplace};
 use crate::{
     api::{DeliveredQuote, QuoteFigure, Snapshot, segment},
     app::url,
@@ -31,6 +31,7 @@ use crate::{
         Reason, Seller, Write,
     },
     cart_attempt::State,
+    printing::named,
     text::{CartMsg, Pilot},
 };
 
@@ -265,7 +266,7 @@ fn CostComparison<'a>(t: CartMsg, quote: &'a DeliveredQuote, screen: &'a CartScr
                     <strong>{t.page_delivery_lower(money(t, savings, &quote.currency).text())}</strong>
                     if let Some(line) = screen.offered_line() {
                         <span>
-                            {&line.line.item_title}
+                            {named(&line.line.item_title, line.line.card_variant.as_deref())}
                             if let Some(seller) = screen.offered().and_then(|s| s.seller_display_name.as_deref()) {
                                 " · " {seller}
                             }
@@ -324,6 +325,7 @@ pub fn CartItem<'a>(t: CartMsg, p: Pilot, line: &'a Line, paused: bool, unsaved:
     let image = product_picture(l.item_image_url.as_deref());
     let srcset = l.item_image_srcset.as_deref().map(srcset_on_marketplace);
     let options = options(l.product_summary.as_deref());
+    let name = named(&l.item_title, l.card_variant.as_deref());
     // Ready in the success color only for a line the API presented as ready with a way to be
     // fulfilled, and Find alternatives only for one it presented with none (marketplace's
     // `readinessTone` and `alternativesAction`).
@@ -348,7 +350,7 @@ pub fn CartItem<'a>(t: CartMsg, p: Pilot, line: &'a Line, paused: bool, unsaved:
                                 src={image}
                                 srcset={srcset.as_deref()}
                                 sizes="6rem"
-                                alt={t.page_product_image_alt(&l.item_title)}
+                                alt={t.page_product_image_alt(&name)}
                                 loading="lazy"
                                 decoding="async"
                             >
@@ -357,7 +359,9 @@ pub fn CartItem<'a>(t: CartMsg, p: Pilot, line: &'a Line, paused: bool, unsaved:
                     }
                 </div>
                 <LineForm action={url::CartRemove} line={line} paused={paused}>
-                    <button type="submit" class={ghost()} data-write="remove">{t.page_remove()}</button>
+                    <button type="submit" class={ghost()} data-write="remove" aria-label={format!("{}: {name}", t.page_remove())}>
+                        {t.page_remove()}
+                    </button>
                 </LineForm>
             </div>
             <div class={Body}>
@@ -367,6 +371,7 @@ pub fn CartItem<'a>(t: CartMsg, p: Pilot, line: &'a Line, paused: bool, unsaved:
                         if let Some(subtitle) = &l.item_subtitle {
                             <p class={Subtitle}>{subtitle}</p>
                         }
+                        <PrintingLine printing={l.card_variant.as_deref()} said={l.item_subtitle.as_deref()} lead={false} />
                     </div>
                     match &line.price {
                         Price::Exact { amount, currency } => { <p class={Price} data-price>{money(t, amount, currency)}</p> }

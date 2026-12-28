@@ -303,15 +303,19 @@ impl Item {
         references.any(|reference| reference.key == *key)
     }
 
-    /// Two keys that read the same when they are joined are refused.
+    /// `assertReadsUnlikeOthers`: two keys that read the same when they are joined are refused.
     fn can_tell_apart(&self, key: &Key, target: Target) -> Result<(), Refused> {
-        let keys = self.references(target).iter().map(|held| &held.key);
-        let mut others = keys.filter(|held| *held != key);
-        let name = target.name();
-        must(
-            !others.any(|held| held.joined() == key.joined()),
-            &format!("External {name} references must be unique per provider and key."),
-        )
+        let joined = key.joined();
+        let mut keys = self.references(target).iter().map(|held| &held.key);
+        match keys.find(|held| *held != key && held.joined() == joined) {
+            Some(Key {
+                provider_key,
+                external_key,
+            }) => Err(Refused(format!(
+                r#"This item already has a reference with provider "{provider_key}" and key "{external_key}". Together they read "{joined}", like this one. Unlink that one first."#
+            ))),
+            None => Ok(()),
+        }
     }
 
     /// Whether a value can go, of those that `required` says an item in use has to have.
@@ -796,8 +800,8 @@ mod tests {
             json!(null),
             json!(" "),
             map(json!({ "ja": "a" })),
-            map(json!({ "en": 7 })),
-            map(json!(null)),
+            map(json!({ "en": " " })),
+            map(json!({})),
         ] {
             let told = refused(json!({ "title": title, "languageCode": "" }));
             assert_eq!(told, "Catalog items require an English title.", "{title}");
@@ -1005,7 +1009,7 @@ mod tests {
             life.does(link(key("a", "b:c")));
             assert_eq!(
                 life.refuses(link(key("a:b", "c"))),
-                format!("External {name} references must be unique per provider and key.")
+                r#"This item already has a reference with provider "a" and key "b:c". Together they read "a:b:c", like this one. Unlink that one first."#
             );
             life.does(link(key("a:b", "d")));
         }

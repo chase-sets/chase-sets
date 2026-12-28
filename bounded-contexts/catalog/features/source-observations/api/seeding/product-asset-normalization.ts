@@ -1,5 +1,4 @@
 import {
-  sendCatalogProviderRequest,
   currentProviderSendAdmission,
   currentProviderSendBinding,
   ProviderSendStoppedError,
@@ -14,6 +13,7 @@ import {
 import type { CatalogAssetStorage, CatalogAssetWriter } from "./asset-storage";
 import type { SourceObservationNormalized } from "../../domain/domain";
 import { readBoundedHttpObject } from "../providers/bounded-http-object";
+import { fetchKnownPicture, isKnownPictureUrl, PictureHostRefusedError } from "../providers/picture-hosts";
 
 const ASSET_CACHE_CONTROL = "public, max-age=31536000, immutable";
 
@@ -50,12 +50,6 @@ const PROMOTION_IMAGE_PROVIDERS = {
   onePiece: ["scrydex"],
   yugiohCardPrint: ["ygoprodeck"],
   yugiohSealedProduct: ["ygojson", "scrydex"],
-};
-const PROMOTION_IMAGE_HOSTS: Readonly<Record<string, readonly string[]>> = {
-  scryfall: ["cards.scryfall.io"],
-  scrydex: ["images.scrydex.com", "cdn.scrydex.com"],
-  ygojson: ["ms.yugipedia.com"],
-  ygoprodeck: ["images.ygoprodeck.com"],
 };
 
 export const CATALOG_PRODUCT_IMAGE_RETENTION_POLICY = {
@@ -296,13 +290,18 @@ export function extractApprovedLorcanaImageEvidence(input: LorcanaImageEvidenceC
     };
   }
 
-  const imageUrls = [...new Set((input.imageUrls ?? []).map((url) => url.trim()).filter(isHttpsUrl))];
+  const namedUrls = httpsImageUrls(input.imageUrls);
+  const imageUrls = namedUrls.filter((url) => isKnownPictureUrl(providerKey, url));
   if (imageUrls.length === 0) {
     return {
-      status: "missing",
+      status: namedUrls.length === 0 ? "missing" : "unapproved",
       providerKey,
       imageUrls: [],
-      diagnostics: [`${providerKey} did not provide approved Lorcana image URI evidence.`],
+      diagnostics: [
+        namedUrls.length === 0
+          ? `${providerKey} did not provide approved Lorcana image URI evidence.`
+          : `${providerKey} provided no Lorcana image URI on a known picture host.`,
+      ],
       retentionPolicy: CATALOG_PRODUCT_IMAGE_RETENTION_POLICY,
     };
   }
@@ -340,17 +339,12 @@ export async function normalizeLorcanaImageAsset(
   input: NormalizeLorcanaImageAssetInput,
 ): Promise<ProductAssetSet | null> {
   const evidence = extractApprovedLorcanaImageEvidence(input);
-  if (evidence.status !== "current") {
-    return null;
-  }
+  const [sourceUrl] = evidence.imageUrls;
+  // An armed window stops on a bad address even though it would not be asked.
+  const [namedUrl] = httpsImageUrls(input.imageUrls);
 
-  const sourceUrl = evidence.imageUrls[0];
-  if (!sourceUrl) {
-    return null;
-  }
-
-  if (currentProviderSendAdmission()?.enabled && currentProviderSendBinding()) {
-    const destination = new URL(sourceUrl);
+  if (namedUrl && currentProviderSendAdmission()?.enabled && currentProviderSendBinding()) {
+    const destination = new URL(sourceUrl ?? namedUrl);
     // Evidence approves retention, not API access or credential-bearing image URLs.
     if (
       destination.protocol !== "https:" ||
@@ -364,7 +358,16 @@ export async function normalizeLorcanaImageAsset(
     )
       throw new ProviderSendStoppedError("unknown-request");
   }
-  const response = await sendCatalogProviderRequest("catalog-mirror", input.fetcher, sourceUrl, undefined, "asset");
+  if (!sourceUrl) {
+    return null;
+  }
+
+  const response = await fetchKnownPicture({
+    provider: "catalog-mirror",
+    providerKey: evidence.providerKey,
+    url: sourceUrl,
+    fetcher: input.fetcher,
+  });
   if (!response.ok) {
     throw new Error(`Lorcana image asset request failed with ${response.status} for ${sourceUrl}.`);
   }
@@ -406,7 +409,7 @@ export function extractApprovedOnePieceImageEvidence(input: {
     };
   }
 
-  const imageUrls = [...new Set((input.imageUrls ?? []).map((url) => url.trim()).filter(isHttpsUrl))];
+  const imageUrls = httpsImageUrls(input.imageUrls);
   if (imageUrls.length === 0) {
     return {
       status: "missing",
@@ -471,28 +474,14 @@ export function approvedPromotionImageUrls(input: PromotionImageEvidenceInput): 
   }
 }
 
+/** True when a record names a picture and none it names is on a known host. */
+export function namesOnlyUnknownPictures({ normalized, providerKey }: PromotionImageEvidenceInput): boolean {
+  const named = "imageUrls" in normalized ? normalized.imageUrls.map((url) => url.trim()).filter(Boolean) : [];
+  return named.length > 0 && !named.some((url) => isKnownPictureUrl(normalizeProviderKey(providerKey), url));
+}
+
 function safeImageUrls(providerKey: string, urls: readonly string[]): string[] {
-  const hosts = PROMOTION_IMAGE_HOSTS[providerKey] ?? [];
-  return [
-    ...new Set(
-      urls
-        .map((url) => url.trim())
-        .filter((url) => {
-          const destination = URL.parse(url);
-          if (!destination || !hosts.includes(destination.hostname)) return false;
-          // Scryfall's public CDN can append a numeric cache-busting timestamp.
-          const scryfallTimestamp = providerKey === "scryfall" && /^\?\d+$/.test(destination.search);
-          return (
-            destination.protocol === "https:" &&
-            !destination.username &&
-            !destination.password &&
-            !destination.port &&
-            !destination.hash &&
-            (!destination.search || scryfallTimestamp)
-          );
-        }),
-    ),
-  ];
+  return [...new Set(urls.map((url) => url.trim()).filter((url) => isKnownPictureUrl(providerKey, url)))];
 }
 
 export async function normalizePromotionImageAsset(input: {
@@ -505,6 +494,8 @@ export async function normalizePromotionImageAsset(input: {
   assetStorage: CatalogAssetWriter;
   findExisting: (sourceHash: string) => ProductAssetSet | null | Promise<ProductAssetSet | null>;
 }): Promise<ProductAssetSet> {
+  if (!isKnownPictureUrl(normalizeProviderKey(input.providerKey), input.sourceUrl)) throw new PictureHostRefusedError();
+  // This read refuses every redirect.
   const response = await readBoundedHttpObject({
     fetch: input.fetcher,
     url: input.sourceUrl,
@@ -671,6 +662,10 @@ function sourceUrlHost(value: string | null): string | null {
   } catch {
     return null;
   }
+}
+
+function httpsImageUrls(urls: readonly string[] | null | undefined): string[] {
+  return [...new Set((urls ?? []).map((url) => url.trim()).filter(isHttpsUrl))];
 }
 
 function isHttpsUrl(value: string): boolean {

@@ -80,6 +80,7 @@ async function compare(
         });
     }
     for (const listing of body.listings) {
+      expect(listing).toHaveProperty("card_variant", "Foil");
       expect(listing).not.toHaveProperty("storage_location_name");
       expect(listing).not.toHaveProperty("product_measure_snapshot");
     }
@@ -165,6 +166,9 @@ it.skipIf(binary === undefined)(
         ('account','old-id','primary','no-slug'), ('account','old-slug','no-id','shop'),
         ('account','shop','closed','closed-shop'), ('account','primary','closed','closed-shop'), ('listing','wrong-kind','primary','shop');
       INSERT INTO discovery_item_detail_pages (catalog_item_id,slug,status) VALUES ('card','card-slug','active');
+      INSERT INTO discovery_search_items (catalog_item_id,slug,title,status,blueprint_id,field_filter_values) VALUES
+        ('card','card-slug','Card','active','bpr_seed_magic_card_print',
+         '[{"fieldId":"fld_seed_card_variant","valueLabel":"Foil"}]');
       INSERT INTO discovery_market_listings (listing_id,account_id,listing_slug,inventory_item_id,catalog_catalog_item_id,product_id,
         price_amount,price_currency_code,listing_stream_version,quantity_cap,active_held_quantity,product_measure_snapshot,status,updated_at)
         SELECT id,actor,id,'stock','card',id,price,currency,version,cap,held,measure,state,'2026-05-01'::timestamptz

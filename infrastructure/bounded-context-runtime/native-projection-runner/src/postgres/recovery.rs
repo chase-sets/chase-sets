@@ -1,5 +1,6 @@
 use super::{
     Endpoints, Error, Handler, Projection, Session,
+    job::{commit, rollback},
     lease::fenced,
     member::{Boxed, Member},
     target::Target,
@@ -246,21 +247,13 @@ pub(super) async fn prepare(
     }
     .await;
     // Commit only a reset; every other step read under locks it now releases.
-    let end = match &r {
-        Ok((Step::Reset, _)) => "COMMIT",
-        _ => "ROLLBACK",
-    };
-    let ended = match (end, active()) {
-        ("COMMIT", false) => Err(Error::Lease),
-        _ => Ok(()),
-    };
-    let statement = if ended.is_err() { "ROLLBACK" } else { end };
-    client
-        .batch_execute(statement)
-        .await
-        .map_err(|_| Error::Drain)?;
-    ended?;
-    r
+    let reset = matches!(r, Ok((Step::Reset, _)));
+    if reset && active() {
+        commit(client).await?;
+        return r;
+    }
+    rollback(client).await?;
+    if reset { Err(Error::Lease) } else { r }
 }
 
 /// The incumbent's `resetProjectionGroup`: start the rebuilding generation,

@@ -44,6 +44,7 @@ import { canonicalPromotionReferenceText } from "./promotion-reference-canonical
 import {
   catalogProviderPromotionPlanFingerprint,
   type CatalogProviderPromotionCommandPlan,
+  type CatalogProviderPromotionPicturePlan,
 } from "./provider-promotion-command-planner";
 import { promotionImageFallbackCommand } from "./promotion-image-fallback";
 
@@ -213,6 +214,14 @@ async function proveRetainedCreate(
       for (const asset of event.data.productAssetSets) assetSets.set(JSON.stringify(asset), asset);
     }
   }
+  const pictures: readonly Readonly<{
+    productAssetSet: CatalogItemState["productAssetSets"][number] | null;
+    picturePlan?: CatalogProviderPromotionPicturePlan;
+  }>[] = [
+    ...[...assetSets.values()].map((productAssetSet) => ({ productAssetSet })),
+    { productAssetSet: null, picturePlan: "kept" },
+    { productAssetSet: null, picturePlan: "unchecked" },
+  ];
   const validated = [];
   for (const source of revisions) {
     const available = await input.profileVersions.listProfileVersions(source.providerKey);
@@ -256,7 +265,8 @@ async function proveRetainedCreate(
     )
       continue;
     let matched = false;
-    for (const productAssetSet of assetSets.values()) {
+    for (const picture of pictures) {
+      if (matched) break;
       for (const mode of ["create", "refresh"] as const) {
         for (const promoteAsDraft of [false, true]) {
           const plan = await previewCatalogItemPromotionPlan({
@@ -269,7 +279,7 @@ async function proveRetainedCreate(
             providerProfile: version.profile,
             providerProfileVersion: version,
             catalogMapping,
-            productAssetSet,
+            ...picture,
             currentItem: mode === "refresh" ? promotionCurrentItem(item) : null,
             promoteAsDraft,
           });
@@ -291,7 +301,7 @@ async function proveRetainedCreate(
   }
   for (const { source, version, normalized } of validated.reverse()) {
     const catalogMapping = await loadCatalogItemPromotionProfile(input.deps, version.profile);
-    for (const productAssetSet of assetSets.values()) {
+    for (const picture of pictures) {
       for (const promoteAsDraft of [false, true]) {
         const plan = await previewCatalogItemPromotionPlan({
           deps: input.deps,
@@ -303,7 +313,7 @@ async function proveRetainedCreate(
           providerProfile: version.profile,
           providerProfileVersion: version,
           catalogMapping,
-          productAssetSet,
+          ...picture,
           promoteAsDraft,
         });
         if (plan.status !== "planned") continue;
@@ -341,7 +351,7 @@ async function proveRetainedCreate(
             providerProfile: version.profile,
             providerProfileVersion: version,
             catalogMapping: await loadCatalogItemPromotionProfile(input.deps, version.profile),
-            productAssetSet,
+            ...picture,
             currentItem: promotionCurrentItem(item),
             promoteAsDraft,
           });
