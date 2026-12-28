@@ -15,6 +15,7 @@ function services(overrides: Record<string, unknown> = {}): FulfillmentReturnShi
     getEvidenceReference: vi.fn(async () => null),
     getEvidence: vi.fn(async () => null),
     verifyEvidence: vi.fn(async () => undefined),
+    getUnidentifiedPackage: vi.fn(async () => null),
     ...overrides,
   } as unknown as FulfillmentReturnShipmentServices;
 }
@@ -107,7 +108,7 @@ describe("return intake API authorization", () => {
         ? { method, headers: { "content-type": "application/json" }, body: JSON.stringify({ facilityId: "fac_east" }) }
         : { method },
     );
-    expect([401, 403]).not.toContain(response.status);
+    expect([200, 400, 404]).toContain(response.status);
   });
 
   it("scopes queue reads to the requested facility", async () => {
