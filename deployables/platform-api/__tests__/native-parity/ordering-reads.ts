@@ -201,6 +201,21 @@ export async function postagePolicies(bench: Bench) {
   for (const moment of ["", "soon", "2026-02-30"])
     await compare.same(`in force at ${JSON.stringify(moment)}`, 500, at(inForce(moment), "platform admin"));
 
+  // The selected history_id is text, so an unqualified ORDER BY history_id
+  // would sort 10..21 lexically. Qualify the source column to keep the
+  // numeric serial order that the TypeScript query intends.
+  for (const side of sides)
+    await bench.databases.on(side, "ordering").query(
+      `INSERT INTO ordering_postage_policy_history (
+         history_id, policy_id, event_type, actor_user_id, reason, status, policy_version,
+         payload, effective_from, effective_until, recorded_at
+       )
+       SELECT n, $1, 'ordering.postage-policy.revised', 'usr_history', NULL, 'active', 'postage-now',
+         '{}'::jsonb, '2026-01-01T00:00:00Z', NULL, '2026-12-28T00:00:00Z'
+       FROM generate_series(10, 21) AS n`,
+      [policy(policies.now)],
+    );
+
   type Detail = Readonly<{ history: Lines; activeComparison: Lines }>;
   for (const [name, n] of Object.entries(policies)) {
     const answers = await compare.same(`the policy ${name}`, 200, at(`${postage}/${policy(n)}`, "platform admin"));
@@ -209,7 +224,14 @@ export async function postagePolicies(bench: Bench) {
         const { history, activeComparison } = answers.native.json<Detail>();
         return [history.length, activeComparison.length];
       };
-      expected(bench, "the policy in force", answers, told, [4, 0]);
+      expected(bench, "the policy in force", answers, told, [16, 0]);
+      expected(
+        bench,
+        "postage history keeps numeric serial order",
+        answers,
+        () => answers.native.json<Detail>().history.slice(0, 12).map((row) => row.history_id),
+        Array.from({ length: 12 }, (_, index) => String(21 - index)),
+      );
     }
   }
   await compare.same("no such policy", 404, at(`${postage}/${policy(99)}`, "platform admin"));
