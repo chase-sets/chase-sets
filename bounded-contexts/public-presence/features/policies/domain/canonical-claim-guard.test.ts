@@ -1165,7 +1165,9 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // citation unchanged. C1-C7 normalization is unchanged.
   // Repinned when the Stripe adapters' shared plumbing moved to stripe-config: the recipients section cites the start
   // of the card payment request, which moved from 1577-1598 to 1488-1509. C1-C7 normalization is unchanged.
-  [citationFencePaths.privacyPolicy]: "f8a9c61cc17f8a7bab6dfc0a3e6d927c36d62567e62097ed3fdb5c1d5c595501",
+  // Repinned for the byte-identical move of that same request from 1488-1509 to 1493-1514, after five lines were added
+  // above it. C1-C7 normalization is unchanged.
+  [citationFencePaths.privacyPolicy]: "bf2fe307b3c0735b1bbb7cebffb9bc1750202c6714769304d616134392df2a27",
   // Repinned for #11849: the quote function ref follows the same move to 79-105.
   // Repinned after the fee band category lists were deleted: the policy definition ref moved to 138-145 and
   // the quote function ref to 70-94.
