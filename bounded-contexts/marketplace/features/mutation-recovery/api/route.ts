@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { MarketplaceApiEnv } from "../../../api";
 import { marketplaceMutationKindSchema, marketplaceRecoveryTargetKind, recoveryHashSchema } from "../domain/contracts";
+import { refuseOfferAttemptAccess } from "../../offers/api/access";
 import type { createMarketplaceMutationLookup } from "./lookup";
 import { marketplaceReceiptResponse } from "./receipt";
 
@@ -10,6 +11,8 @@ export function createMarketplaceMutationRecoveryRoutes(lookup: ReturnType<typeo
     const actor = c.get("actor");
     if (!actor) return c.json({ error: { code: "authentication_required" } }, 401);
     const kind = marketplaceMutationKindSchema.safeParse(c.req.query("kind"));
+    const refused = kind.success ? refuseOfferAttemptAccess(c, kind.data) : null;
+    if (refused) return refused;
     const hash = recoveryHashSchema.safeParse(c.req.query("requestHash"));
     const target = c.req.query("target") ?? "";
     if (kind.success && kind.data === "offer-payment-authorization.command" && target && target !== actor.accountId)

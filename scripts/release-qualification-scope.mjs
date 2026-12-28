@@ -281,7 +281,6 @@ export const releaseQualificationScopeRegistry = Object.freeze({
     "catalog-provider-refresh-watch.yml": "release",
     "catalog-staging-count-preparation.yml": "release",
     "catalog-staging-provider-uat.yml": "release",
-    "checkout-order-readiness-trace.yml": "ci",
     "collections-anonymous-owner-redaction.yml": "release",
     "collections-cutover-authority-capture.yml": "ci",
     "corten-pilot.yml": "ci",
@@ -331,7 +330,6 @@ export const releaseQualificationScopeRegistry = Object.freeze({
     "platform-preview-pool-census.yml": "ci",
     "platform-preview-wildcard-tls.yml": "release",
     "platform-production-cluster-addons.yml": "release",
-    "platform-production-memory-probe.yml": "ci",
     "platform-production-restore-point-cleanup.yml": "release",
     "platform-production-lock-monitor.yml": "ci",
     "platform-production-stale-helm-recovery.yml": "release",
@@ -350,7 +348,6 @@ export const releaseQualificationScopeRegistry = Object.freeze({
     "platform-staging-evidence-window-cleanup.yml": "release",
     "platform-staging-evidence-window.yml": "release",
     "platform-staging-helm-recovery.yml": "release",
-    "platform-staging-mixed-version-wake-drills.yml": "release",
     "platform-staging-projection-operations.yml": "release",
     "platform-staging-representative-commerce-state.yml": "release",
     "platform-staging-reset.yml": "release",
@@ -360,7 +357,6 @@ export const releaseQualificationScopeRegistry = Object.freeze({
     "platform-terraform-state-snapshot.yml": "release",
     "project-status-sync.yml": "ci",
     "public-docs-stale-review.yml": "ci",
-    "review-cadence-digest.yml": "ci",
   }),
 
   // Composite actions under .github/actions by directory name.

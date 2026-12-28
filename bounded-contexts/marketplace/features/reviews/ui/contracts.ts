@@ -15,25 +15,16 @@ export interface ReviewListItem {
   updated_at: string;
   withdrawn_at: string | null;
   revealed_at: string | null;
-  reveal_reason: string | null;
   held: boolean;
-  scoring_reason_code: string;
-  scoring_policy_version: string;
-  scoring_source_fact_versions: unknown;
-  scoring_operational_signal: string | null;
-  rating_contribution_status: boolean;
-  rating_contribution_version: string;
   // Moderation (m108).
   withdrawn_by_actor_type: string | null;
-  moderation_operator_user_id: string | null;
-  moderation_reason: string | null;
   feedback_redacted_at: string | null;
-  // Subject response: one public, moderatable response per review.
+  // Subject response: one public, moderatable response per review. Its text is
+  // null unless the response is active.
   reply_id: string | null;
   reply_feedback: string | null;
   reply_status: string | null;
   reply_submitted_at: string | null;
-  reply_withdrawn_at: string | null;
   scoring_disposition?: "included" | "context-only" | null;
   disposition_reason_code?: string | null;
   resolution_context?: "seller" | "buyer" | "carrier" | "platform" | "shared" | "undetermined" | null;

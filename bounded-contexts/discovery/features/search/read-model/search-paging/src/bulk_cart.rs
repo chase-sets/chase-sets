@@ -31,6 +31,7 @@ struct Identity {
     catalog_item_id: String,
     slug: String,
     title: String,
+    card_variant: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -183,7 +184,7 @@ impl PreviewPage {
                 .unwrap_or_default();
             match resolve_line(item, dimensions, &choices) {
                 Ok(line) => lines.push(line),
-                Err(skipped) => skipped_items.push(skipped),
+                Err(skipped) => skipped_items.push(*skipped),
             }
         }
         Preview {
@@ -266,16 +267,18 @@ fn resolve_line(
     item: ItemRow,
     dimensions: &[Dimension<'_>],
     choices: &HashMap<&str, Option<&str>>,
-) -> Result<Line, SkippedItem> {
+) -> Result<Line, Box<SkippedItem>> {
     let mut keys = Vec::new();
     let mut selected_options: Vec<SelectedOption> = Vec::new();
     let mut guards = Vec::new();
     let mut descriptions = Vec::new();
     let choice = |id: &str| choices.get(id).copied().flatten();
-    let does_not_match = |identity, rule: &SchemaRow| SkippedItem {
-        identity,
-        reason: SkipReason::Invalid,
-        message: format!("{} does not match this item.", rule.dimension_name),
+    let does_not_match = |identity, rule: &SchemaRow| {
+        Box::new(SkippedItem {
+            identity,
+            reason: SkipReason::Invalid,
+            message: format!("{} does not match this item.", rule.dimension_name),
+        })
     };
     for dimension in dimensions {
         let rule = dimension.rule;
@@ -310,14 +313,14 @@ fn resolve_line(
                 id
             }
             None if active && rule.required => {
-                return Err(SkippedItem {
+                return Err(Box::new(SkippedItem {
                     identity: item.identity,
                     reason: SkipReason::Required,
                     message: format!(
                         "{} is required before this item can be added.",
                         rule.dimension_name
                     ),
-                });
+                }));
             }
             None => "-",
         };

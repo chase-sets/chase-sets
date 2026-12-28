@@ -1,7 +1,8 @@
 import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
-import { RiskAlertActionRejectedError, type RiskAlertAction } from "./contracts";
+import { OPERATOR_ACTION_ID_HEADER, readOperatorActionId } from "../../../support/runtime-support/operator-action";
+import { RiskAlertActionRejectedError, type RiskAlertAction, type RiskAlertActionRejectionCode } from "./contracts";
 import type { RiskAlertServices } from "./runtime";
 
 function requireActor(c: { get(key: "actor"): AuthenticatedApiEnv["Variables"]["actor"] }) {
@@ -24,7 +25,9 @@ function requireActor(c: { get(key: "actor"): AuthenticatedApiEnv["Variables"]["
     return {
       actor: null,
       response: new Response(
-        JSON.stringify({ error: { code: "authorization_forbidden", message: t("experience.api.forbidden") } }),
+        JSON.stringify({
+          error: { code: "authorization_forbidden", message: t("experience.api.risk.alert.forbidden") },
+        }),
         {
           status: 403,
           headers: { "Content-Type": "application/json" },
@@ -37,14 +40,34 @@ function requireActor(c: { get(key: "actor"): AuthenticatedApiEnv["Variables"]["
 
 function normalizeActionBody(body: unknown): { action: RiskAlertAction; note: string | null } {
   if (body === null || typeof body !== "object" || Array.isArray(body) || !("action" in body)) {
-    throw new Error("Risk alert action is invalid.");
+    throw new RiskAlertActionRejectedError("invalid-request");
   }
   const { action } = body;
   if (action !== "request-manual-payout-review" && action !== "acknowledge") {
-    throw new Error("Risk alert action is invalid.");
+    throw new RiskAlertActionRejectedError("invalid-request");
   }
   const note = "note" in body && typeof body.note === "string" ? body.note.trim() : "";
   return { action, note: note || null };
+}
+
+/** Why the operator's action was refused and what to do about it. */
+function rejectionMessage(code: RiskAlertActionRejectionCode): string {
+  switch (code) {
+    case "invalid-request":
+      return t("experience.api.risk.alert.action.rejected.invalidRequest");
+    case "alert-not-found":
+      return t("experience.api.risk.alert.action.rejected.alertNotFound");
+    case "action-not-allowed":
+      return t("experience.api.risk.alert.action.rejected.actionNotAllowed");
+    case "note-too-long":
+      return t("experience.api.risk.alert.action.rejected.noteTooLong");
+    case "action-id-reused":
+      return t("experience.api.risk.alert.action.rejected.actionIdReused");
+  }
+}
+
+function isConcurrencyConflict(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "concurrency_conflict";
 }
 
 export function createRiskAlertRoutes(services: RiskAlertServices) {
@@ -73,7 +96,7 @@ export function createRiskAlertRoutes(services: RiskAlertServices) {
     if (access.response) return access.response;
     const item = await services.getRiskAlertQueueItem(c.req.param("alertId"));
     if (!item) {
-      return c.json({ error: { code: "not_found", message: t("experience.api.reported.content.not.found") } }, 404);
+      return c.json({ error: { code: "not_found", message: rejectionMessage("alert-not-found") } }, 404);
     }
     return c.json(item);
   });
@@ -83,11 +106,18 @@ export function createRiskAlertRoutes(services: RiskAlertServices) {
     if (access.response) return access.response;
     try {
       const { action, note } = normalizeActionBody(await c.req.json<unknown>().catch(() => null));
+      const actionId = readOperatorActionId(c.req.header(OPERATOR_ACTION_ID_HEADER), "raa");
+      if (actionId === null) throw new RiskAlertActionRejectedError("invalid-request");
       if (
         action === "request-manual-payout-review" &&
         !access.actor.permissions.includes("payout-review-holds.manage")
       ) {
-        return c.json({ error: { code: "authorization_forbidden", message: t("experience.api.forbidden") } }, 403);
+        return c.json(
+          {
+            error: { code: "authorization_forbidden", message: t("experience.api.risk.alert.payoutReview.forbidden") },
+          },
+          403,
+        );
       }
       const context = c.get("context");
       if (!context) {
@@ -98,6 +128,7 @@ export function createRiskAlertRoutes(services: RiskAlertServices) {
       }
       const result = await services.recordRiskAlertAction(
         {
+          actionId,
           alertId: c.req.param("alertId"),
           action,
           note,
@@ -109,33 +140,26 @@ export function createRiskAlertRoutes(services: RiskAlertServices) {
       return c.json({ id: result.actionId, recordedAt: result.recordedAt });
     } catch (error) {
       if (error instanceof RiskAlertActionRejectedError) {
-        if (error.code === "alert-not-found") {
-          return c.json(
-            {
-              error: {
-                code: "not_found",
-                reason: error.code,
-                message: t("experience.api.risk.alert.action.rejected"),
-              },
-            },
-            404,
-          );
-        }
+        const notFound = error.code === "alert-not-found";
         return c.json(
           {
             error: {
-              code: "validation_failed",
+              code: notFound ? "not_found" : "validation_failed",
               reason: error.code,
-              message: t("experience.api.risk.alert.action.rejected"),
+              message: rejectionMessage(error.code),
             },
           },
-          400,
+          notFound ? 404 : 400,
         );
       }
-      return c.json(
-        { error: { code: "validation_failed", message: error instanceof Error ? error.message : String(error) } },
-        400,
-      );
+      if (isConcurrencyConflict(error)) {
+        return c.json(
+          { error: { code: "conflict", message: t("experience.api.risk.alert.action.rejected.conflict") } },
+          409,
+        );
+      }
+      // Anything else may have left the payout hold placed, so it is not answered as a refusal.
+      throw error;
     }
   });
 

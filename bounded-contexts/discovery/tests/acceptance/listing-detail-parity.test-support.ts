@@ -26,7 +26,7 @@ async function nativeRead(binary: string, db: PgQueryable, decoded: string) {
     !("sql" in plan) ||
     typeof plan.sql !== "string" ||
     createHash("sha256").update(plan.sql).digest("hex") !==
-      "799af43013731b54276adebc95134ac67bd5dff713d12ab174f9f16ffc1bba10" ||
+      "17c9242242ea2cdef72b36f3fbc59db59a1832d48d8e08deeddbc27f80f81331" ||
     !("params" in plan) ||
     !Array.isArray(plan.params) ||
     plan.params.length !== 1 ||
@@ -45,6 +45,10 @@ async function seed(db: PgQueryable) {
     ('full', 'active', 'available', NULL, NULL, true, '{}', NULL, 0, 0, NULL),
     ('inactive', 'inactive', 'available', NULL, NULL, false, '[]', NULL, 0, 0, NULL)`);
   await db.query(`INSERT INTO discovery_item_detail_pages (catalog_item_id, slug) VALUES ('item', 'sample-card')`);
+  await db.query(`INSERT INTO discovery_search_items
+    (catalog_item_id, slug, title, status, blueprint_id, field_filter_values) VALUES
+    ('item', 'sample-card', 'Sample card', 'active', 'bpr_seed_magic_card_print',
+     '[{"fieldId":"fld_seed_card_variant","valueLabel":"Foil"}]')`);
   // The slug of "away-id" collides with a real ID; both must outrank redirects.
   for (const [id, slug, account, status, supply, held, measure] of [
     ["away-id", "collision", "away", "active", 7, 5, "{}"],
@@ -117,6 +121,7 @@ export async function proveListingDetail(binary: string, db: PgQueryable, app: H
     max_units_per_order: 2,
     max_units_per_day: null,
     catalog_item_slug: "sample-card",
+    card_variant: "Foil",
   });
   await compare("away-id", { listing_id: "away-id" });
   await compare("old-id", { listing_id: "away-id" });

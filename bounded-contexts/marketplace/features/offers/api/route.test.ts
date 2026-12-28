@@ -13,6 +13,7 @@ import {
 } from "./runtime";
 import { ManagedOfferConflictError } from "./managed-authority";
 import { privatePolicyFields } from "../../offer-policy/tests/fixtures";
+import { offerAccessCases } from "../tests/offer-access-cases";
 
 function buildApp(
   options: Readonly<{
@@ -156,6 +157,38 @@ describe("marketplace offer routes", () => {
     });
   });
 
+  it.each([
+    ["submitted", "limit=ten"],
+    ["submitted", "offset=1.5"],
+    ["submitted", "limit=250.5"],
+    ["submitted", "offset=Infinity"],
+    ["matches", "limit=ten"],
+    ["matches", "offset=1.5"],
+    ["matches", "limit=250.5"],
+    ["matches", "offset=Infinity"],
+  ])("refuses a page of %s asked for with %s", async (list, query) => {
+    const services = createServices();
+    const app = buildApp({
+      actor: {
+        sessionId: "ses_1",
+        tenantId: "tnt_identity",
+        userId: "usr_1",
+        accountId: "acc_one",
+        membershipId: "mbr_1",
+        roleKey: "owner",
+        permissions: ["offers.view", "listings.view"],
+      },
+      services,
+    });
+
+    const response = await app.fetch(new Request(`http://marketplace.test/account/offers/${list}?${query}`));
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: "invalid_query" } });
+    expect(services.listSubmittedOffers).not.toHaveBeenCalled();
+    expect(services.listOfferMatches).not.toHaveBeenCalled();
+  });
+
   it("submits an offer for any signed-in account", async () => {
     const services = createServices();
     const app = buildApp({
@@ -202,6 +235,52 @@ describe("marketplace offer routes", () => {
       }),
       expect.any(Object),
     );
+  });
+
+  it.each(offerAccessCases)("$who: submits an Offer, and changes a price: $writes", async ({ who, access, writes }) => {
+    const services = {
+      ...createServices(),
+      updateOfferPrice: vi.fn(async () => ({ offerId: "off_1" as never, version: 2, status: "submitted" })),
+    } as unknown as MarketplaceOfferServices;
+    const app = buildApp({
+      actor: {
+        sessionId: "ses_1",
+        tenantId: "tnt_identity",
+        userId: "usr_1",
+        accountId: `acc_${offerAccessCases.findIndex((entry) => entry.who === who)}`,
+        membershipId: "mbr_1",
+        roleKey: "owner",
+        permissions: [],
+        ...access,
+      },
+      services,
+    });
+    const send = (method: string, path: string) =>
+      app.fetch(
+        new Request(`http://marketplace.test/account/offers/submitted${path}`, {
+          method,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ priceAmount: "350.00", priceCurrencyCode: "USD", quantityRequested: 1 }),
+        }),
+      );
+    const guest = access.roleKey === "guest-buyer";
+    const submits = !guest && (!access.agentGrant || writes);
+
+    const submitted = await send("POST", "");
+    const priced = await send("PATCH", "/off_1/price");
+
+    expect(submitted.status).toBe(submits ? 201 : 403);
+    expect(services.submitOffer).toHaveBeenCalledTimes(submits ? 1 : 0);
+    expect(priced.status).toBe(writes ? 200 : 403);
+    expect(services.updateOfferPrice).toHaveBeenCalledTimes(writes ? 1 : 0);
+    if (!submits) {
+      await expect(submitted.json()).resolves.toMatchObject({
+        error: { code: guest ? "account_registration_required" : "authorization_forbidden" },
+      });
+    }
+    if (!writes) {
+      await expect(priced.json()).resolves.toMatchObject({ error: { code: "authorization_forbidden" } });
+    }
   });
 
   it("rate limits repeated offer submissions for one account", async () => {

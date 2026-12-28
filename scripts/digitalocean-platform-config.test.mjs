@@ -103,37 +103,6 @@ const operatorBlocks = [
       ],
     ],
   },
-  {
-    file: "platform-staging-mixed-version-wake-drills.yml",
-    step: "Confirm mixed-version evidence evaluation",
-    bindings: [
-      [
-        "platform_deploy_run_id",
-        "PLATFORM_DEPLOY_RUN_ID",
-        "123",
-        "Platform deploy run id must contain only decimal digits",
-      ],
-    ],
-  },
-  {
-    file: "platform-staging-mixed-version-wake-drills.yml",
-    step: "Download source evidence",
-    bindings: [
-      [
-        "platform_deploy_run_id",
-        "PLATFORM_DEPLOY_RUN_ID",
-        "123",
-        "Platform deploy run id must contain only decimal digits",
-      ],
-      ["wake_drill_run_id", "WAKE_DRILL_RUN_ID", "456", "Wake drill run id must contain only decimal digits"],
-      [
-        "secondary_wake_drill_run_id",
-        "SECONDARY_WAKE_DRILL_RUN_ID",
-        "789",
-        "Secondary wake drill run id must be empty or contain only decimal digits",
-      ],
-    ],
-  },
 ].map((block) => {
   const workflow = parse(readFileSync(resolve(".github/workflows", block.file), "utf8"));
   const step = Object.values(workflow.jobs)
@@ -169,7 +138,6 @@ function executeOperatorBlock(block, overrides = {}, run = block.source.run) {
     GITHUB_REPOSITORY: "synthetic/operator-input-control",
     GITHUB_OUTPUT: "output",
     GITHUB_STEP_SUMMARY: "summary",
-    EVIDENCE_DIR: "evidence",
     TRIGGER_EVENT: "workflow_dispatch",
     TRIGGER_REF: "refs/heads/main",
     TRIGGER_SHA: operatorSha,
@@ -1121,9 +1089,7 @@ describe("operator inputs before shell parsing (#8993)", () => {
   it.each(operatorBlocks)("preserves the valid effect trace: $step", (block) => {
     const result = executeOperatorBlock(block);
     expect(result.status, result.output).toBe(0);
-    if (block.step.startsWith("Confirm")) {
-      expect(result.output).toBe("Evaluating mixed-version wake evidence for deploy run 123.\n");
-    } else if (block.file === "platform-compose-boot-smoke.yml") {
+    if (block.file === "platform-compose-boot-smoke.yml") {
       expect(result.trace).toBe(
         [
           "git <init> <--quiet>",
@@ -1163,9 +1129,7 @@ describe("operator inputs before shell parsing (#8993)", () => {
       expect(result.trace).toContain("<-f> <type=Bug>");
       expect(result.trace).toContain(`- Release commit: ${operatorSha}`);
     } else {
-      expect(result.trace).toBe(
-        "gh <run> <view> <123> <--repo> <synthetic/operator-input-control> <--json> <databaseId,status,conclusion,url,headSha,createdAt,updatedAt,jobs>\ngh <run> <download> <456> <--repo> <synthetic/operator-input-control> <--dir> <evidence/wake-primary>\ngh <run> <download> <789> <--repo> <synthetic/operator-input-control> <--dir> <evidence/wake-secondary>\n",
-      );
+      throw new Error(`Missing effect trace expectation: ${block.file}::${block.step}`);
     }
     if (block.file === "platform-rollback-readiness.yml") expect(result.evidence).toContain("image_exists=true");
   });
@@ -1182,9 +1146,8 @@ describe("operator inputs before shell parsing (#8993)", () => {
   it.each(operatorCases)(
     "rejects malformed/option inputs before effects: $input in $block.step",
     ({ block, input, name, valid, message }) => {
-      const invalid = ["--help", "-e", "-- x", "\n--help", "malformed"];
-      if (input !== "secondary_wake_drill_run_id") invalid.push("");
-      if (valid === operatorSha || /run_id$/u.test(input)) invalid.push(`${valid}\n-e`, `${valid} `, `${valid}\r`);
+      const invalid = ["--help", "-e", "-- x", "\n--help", "malformed", ""];
+      if (valid === operatorSha) invalid.push(`${valid}\n-e`, `${valid} `, `${valid}\r`);
       for (const value of invalid) {
         const result = executeOperatorBlock(block, { [name]: value });
         expect(result.status, `${input}=${JSON.stringify(value)}: ${result.output}`).toBe(1);
@@ -1255,31 +1218,6 @@ describe("operator inputs before shell parsing (#8993)", () => {
       }
     },
   );
-
-  it("retains the optional secondary nonempty-use condition and decimal argv", () => {
-    const block = operatorBlocks.find((entry) => entry.step === "Download source evidence");
-    const result = executeOperatorBlock(block, { SECONDARY_WAKE_DRILL_RUN_ID: "" });
-    expect(result.status).toBe(0);
-    expect(result.trace).toBe(
-      "gh <run> <view> <123> <--repo> <synthetic/operator-input-control> <--json> <databaseId,status,conclusion,url,headSha,createdAt,updatedAt,jobs>\ngh <run> <download> <456> <--repo> <synthetic/operator-input-control> <--dir> <evidence/wake-primary>\n",
-    );
-    const bypass = executeOperatorBlock(
-      block,
-      { SECONDARY_WAKE_DRILL_RUN_ID: "" },
-      block.source.run.replace('[ -n "$SECONDARY_WAKE_DRILL_RUN_ID" ]', "true"),
-    );
-    expect(bypass.trace).toContain("gh <run> <download> <>");
-    for (const value of ["0", "000123", "9".repeat(32)]) {
-      const result = executeOperatorBlock(block, {
-        PLATFORM_DEPLOY_RUN_ID: value,
-        WAKE_DRILL_RUN_ID: value,
-        SECONDARY_WAKE_DRILL_RUN_ID: value,
-      });
-      expect(result.status).toBe(0);
-      expect(result.trace).toContain(`gh <run> <view> <${value}>`);
-      expect(result.trace.match(new RegExp(`<${value}>`, "gu"))).toHaveLength(3);
-    }
-  });
 
   it("accepts producer prefixes without claiming suffix identity or evaluating suffix shell text", () => {
     const block = operatorBlocks.find((entry) => entry.file === "platform-rollback-readiness.yml");
@@ -5635,7 +5573,6 @@ cat "$GITHUB_OUTPUT"`,
       'require_job "Corten Admin Browser Tests" "${{ needs[\'corten-admin-browser\'].result }}" "${{ needs[\'change-scope\'].outputs.corten_admin_browser_required }}"',
       'require_job "Corten Public Browser Tests" "${{ needs[\'corten-public-browser\'].result }}" "${{ needs[\'change-scope\'].outputs.corten_public_browser_required }}"',
       'require_job "Corten Pilot Check" "${{ needs[\'corten-pilot-check\'].result }}" "${{ needs[\'change-scope\'].outputs.corten_pilot_check_required }}"',
-      'require_job "Capture Hermetic Chromium" "${{ needs[\'capture-hermetic-chromium\'].result }}" "$capture_required"',
       'require_job "Build" "${{ needs.build.result }}" "${{ needs[\'change-scope\'].outputs.build_required }}"',
       'require_job "Docker Image Build" "${{ needs[\'docker-image\'].result }}" "${{ needs[\'change-scope\'].outputs.docker_image_required }}"',
       'require_job "Workflow Lint" "${{ needs[\'workflow-lint\'].result }}" "${{ needs[\'change-scope\'].outputs.workflow_lint_required }}"',

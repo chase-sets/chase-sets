@@ -79,7 +79,10 @@ describe("reported-content public contracts", () => {
     ["target type", { ...accountProfileReport, targetType: "listing" }],
     ["reason", { ...accountProfileReport, reason: "counterfeit-concern" }],
     ["self-report", { ...accountProfileReport, reporterAccountId: target }],
-    ["non-canonical target", { ...accountProfileReport, targetId: "acc_1" }],
+    ["impossible target", { ...accountProfileReport, targetId: "acc_1 2" }],
+    ["target of another kind", { ...accountProfileReport, targetId: "usr_01ARZ3NDEKTSV4RRFFQ69G5FAV" }],
+    ["impossible reporter", { ...accountProfileReport, reporterAccountId: "acc_" }],
+    ["self-report by a named Account", { ...accountProfileReport, targetId: "acc_1", reporterAccountId: "acc_1" }],
     ["non-canonical report id", { ...accountProfileReport, reportId: "report_1" }],
     ["overlength", { ...accountProfileReport, details: "x".repeat(1001) }],
     ["untrimmed details", { ...accountProfileReport, details: " padded " }],
@@ -91,6 +94,17 @@ describe("reported-content public contracts", () => {
     ["null", null],
   ])("Account Profile Report rejects %s", (_name, value) => {
     expect(() => parseIdentityAccountProfileReportSubmittedPayload(value)).toThrow(/^Account Profile Report /);
+  });
+
+  it("reads named Accounts as reported, reporting and moderated Accounts", () => {
+    for (const value of [
+      { ...accountProfileReport, targetId: "acc_platform_admin" },
+      { ...accountProfileReport, reporterAccountId: "acc_seed_demo_account" },
+    ]) {
+      expect(parseIdentityAccountProfileReportSubmittedPayload(value)).toEqual(value);
+    }
+    const action = { ...actionRecorded, targetType: "account-profile", targetId: "acc_platform_admin" };
+    expect(parsePlatformOperationsReportedContentActionRecordedPayload(action)).toEqual(action);
   });
 
   it("action audit accepts exactly each target's actions and requires a note where the contract does", () => {
@@ -131,6 +145,10 @@ describe("reported-content public contracts", () => {
       { ...actionRecorded, targetType: "account-profile", targetId: target, action: "unlist" },
     ],
     ["non-account profile target", { ...actionRecorded, targetType: "account-profile", action: "dismiss" }],
+    [
+      "impossible profile target",
+      { ...actionRecorded, targetType: "account-profile", targetId: "acc_1:2", action: "dismiss" },
+    ],
     ["non-canonical action id", { ...actionRecorded, actionId: "action_1" }],
     ["blank target id", { ...actionRecorded, targetId: "" }],
     ["blank operator", { ...actionRecorded, operatorUserId: "" }],

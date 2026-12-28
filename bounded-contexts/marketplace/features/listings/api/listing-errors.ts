@@ -44,6 +44,7 @@ function classifyListingError(error: unknown): ListingErrorCode | null {
       case "photo-multipart-required":
       case "photo-replacement-required":
       case "id-invalid":
+      case "query-invalid":
       case "inventory-snapshot-invalid":
         return error.code;
       default:

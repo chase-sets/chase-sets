@@ -92,6 +92,18 @@ describeDb("Account Profile Report and redaction transactions", () => {
     expect(await store.readAll({ eventTypes: ["identity.account-profile.report-submitted"] })).toHaveLength(1);
   });
 
+  it("stores a report about one named Account from another", async () => {
+    const target = await createAccount("acc_seed_demo_account");
+    const reporterAccountId = "acc_platform_admin";
+    const submit = createAccountProfileReportRuntime(persistence);
+    await submit(
+      { target, reporterAccountId, attemptId: randomUUID(), reason: "other", details: null },
+      { ...context, audit: { ...context.audit, forAccountId: reporterAccountId } },
+    );
+    const [stored] = await store.readAll({ eventTypes: ["identity.account-profile.report-submitted"] });
+    expect(stored?.payload).toMatchObject({ targetId: target, reporterAccountId });
+  });
+
   it("receives self, missing, cross-tenant, suspended and closed reports without appending", async () => {
     const self = await createAccount(context.audit.forAccountId);
     const suspended = await createAccount();
