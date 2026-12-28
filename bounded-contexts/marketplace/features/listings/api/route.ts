@@ -26,7 +26,7 @@ import {
 } from "@chase-sets/http/rate-limit";
 import { parseOptionalTypedIdBoundary, parseTypedIdBoundary } from "@chase-sets/http/typed-id";
 import { Hono } from "hono";
-import { parseStrictTypedUlid, type AccountId, type ListingId } from "@chase-sets/primitives/typed-ids";
+import { parseListingId, parseStrictTypedUlid, type AccountId, type ListingId } from "@chase-sets/primitives/typed-ids";
 import type { MarketplaceApiEnv } from "../../../api";
 import {
   MARKETPLACE_LISTING_BATCH_MAX_TARGETS,
@@ -215,12 +215,18 @@ function parseListingGradedCardSnapshot(value: unknown) {
   }
 }
 
-function parseListingPhotoId<Prefix extends string>(value: string, prefix: Prefix) {
+function parseListingRequestId<Id extends string>(value: string, parse: (value: string) => Id): Id {
   try {
-    return parseStrictTypedUlid(value, prefix);
+    return parse(value);
   } catch {
-    throw new MarketplaceListingRequestError("id-invalid", "Listing photo ID is invalid.");
+    throw new MarketplaceListingRequestError("id-invalid", "Listing or photo ID is invalid.");
   }
+}
+
+/** The id a caller names a new Listing by. One outside the shared shape could never be taken off sale by staff. */
+function parseListingIdOverride(value: unknown): ListingId | undefined {
+  const listingId = parseOptionalTypedIdBoundary(value, "lst", "listingIdOverride");
+  return listingId === undefined ? undefined : parseListingRequestId(listingId, parseListingId);
 }
 
 function parseSnapshotTypedId<Prefix extends string>(value: unknown, prefix: Prefix, fieldName: string) {
@@ -693,8 +699,8 @@ export function createAccountListingRoutes(
     let listingId: ListingId;
     let photoId: string;
     try {
-      listingId = parseListingPhotoId(c.req.param("id"), "lst");
-      photoId = parseListingPhotoId(c.req.param("photoId"), "lpho");
+      listingId = parseListingRequestId(c.req.param("id"), parseListingId);
+      photoId = parseListingRequestId(c.req.param("photoId"), (id) => parseStrictTypedUlid(id, "lpho"));
     } catch (error) {
       return listingErrorResponse(error, ["id-invalid"]);
     }
@@ -1339,7 +1345,7 @@ export function createAccountListingRoutes(
               publicationScope: body.publicationScope as "native" | "channel-only" | undefined,
               listingPhotoUploads,
               signal: c.req.raw.signal,
-              listingIdOverride: parseOptionalTypedIdBoundary(body.listingIdOverride, "lst", "listingIdOverride"),
+              listingIdOverride: parseListingIdOverride(body.listingIdOverride),
               ...attempt,
             },
             context,
@@ -1355,7 +1361,7 @@ export function createAccountListingRoutes(
               publicationScope: body.publicationScope as "native" | "channel-only" | undefined,
               listingPhotoUploads,
               signal: c.req.raw.signal,
-              listingIdOverride: parseOptionalTypedIdBoundary(body.listingIdOverride, "lst", "listingIdOverride"),
+              listingIdOverride: parseListingIdOverride(body.listingIdOverride),
               ...attempt,
             },
             context,

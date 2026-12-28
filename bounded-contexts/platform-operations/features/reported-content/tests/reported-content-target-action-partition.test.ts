@@ -170,7 +170,8 @@ describe("reported-content-target-action-partition", () => {
     );
     const listing = harness();
     await expectRejected(
-      await listing.post("listing", `lst_${marker}`, JSON.stringify({ action: "unlist" })),
+      // No Listing id has a space. Letters, digits and underscores alone would name a real one.
+      await listing.post("listing", `lst_${marker} 1`, JSON.stringify({ action: "unlist" })),
       "invalid-listing-removal-directive",
     );
     expect(profile.appendToStream).not.toHaveBeenCalled();

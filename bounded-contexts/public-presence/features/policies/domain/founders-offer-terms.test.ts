@@ -714,7 +714,7 @@ describe("founders clause-level source authority", () => {
         /marketplace\.listings!\.applyBulkListingPriceUpdates!\(/,
       ],
       [
-        "bounded-contexts/marketplace/features/listings/api/route.ts:1661-1693",
+        "bounded-contexts/marketplace/features/listings/api/route.ts:1671-1703",
         /"\/listings\/prices\/bulk"/,
         /const batch = parseBulkListingPriceUpdates\(body, c\.req\.header\("Idempotency-Key"\)\)/,
         /services.applyBulkListingPriceUpdates/,

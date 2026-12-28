@@ -10,6 +10,7 @@ use crate::{
         sent_rules,
     },
     table::{Table, has},
+    uses,
 };
 use chase_sets_api_mounts::{Answer, Body, Params};
 use http::StatusCode;
@@ -34,6 +35,7 @@ pub static TABLE: Table = Table {
     id: "blueprint_id",
     plural: "Blueprints",
     begin: ("publish", "published"),
+    drafts_end: true,
     order: "key ASC",
     searched: &["key", "name"],
     equal: &[],
@@ -252,8 +254,8 @@ impl Command {
             }
             Self::Archive => {
                 must(
-                    is(Status::Deprecated),
-                    "Only deprecated blueprints can be archived.",
+                    is(Status::Draft) || is(Status::Deprecated),
+                    "Only draft or deprecated blueprints can be archived.",
                 )?;
                 (ARCHIVED, nothing())
             }
@@ -313,8 +315,13 @@ pub async fn command(
         _ => StatusCode::OK,
     };
     let stream = format!("catalog.blueprint-{id}");
-    let decide = |now: Option<&Blueprint>| command.decide(now);
-    let told = commands.carry_out(&stream, &id, decide).await?;
+    let seen = commands.look::<Blueprint>(&stream).await?;
+    let is_draft = |now: &Blueprint| now.about.status == Status::Draft;
+    if matches!(command, Command::Archive) && seen.now.as_ref().is_some_and(is_draft) {
+        uses::none(commands.db, uses::BLUEPRINT, &id).await?;
+    }
+    let event = command.decide(seen.now.as_ref())?;
+    let told = commands.change(&stream, &id, seen, event).await?;
     Ok(Some(Answer::new(status, told)))
 }
 
@@ -562,6 +569,7 @@ mod tests {
     #[test]
     fn a_blueprint_goes_through_its_statuses_in_order() {
         let mut now = created();
+        does(&mut created(), Command::Archive).unwrap();
         let steps = [
             (Command::Publish, "Only draft blueprints can be published."),
             (
@@ -570,12 +578,13 @@ mod tests {
             ),
             (
                 Command::Archive,
-                "Only deprecated blueprints can be archived.",
+                "Only draft or deprecated blueprints can be archived.",
             ),
         ];
         for (at, (step, _)) in steps.iter().enumerate() {
             for (other, (early, told)) in steps.iter().enumerate() {
-                if other != at {
+                // A draft can be archived too, which ends it.
+                if other != at && (at, other) != (0, 2) {
                     assert_eq!(does(&mut now, early.clone()).unwrap_err(), *told);
                 }
             }

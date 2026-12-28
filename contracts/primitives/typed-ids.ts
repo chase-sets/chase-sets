@@ -157,3 +157,23 @@ export type CheckoutSessionId = TypedUlid<"chk">;
 export type ApiKeyId = TypedUlid<"key">;
 
 export type ShippingAddressId = TypedUlid<"adr">;
+
+/**
+ * Reads any Listing id Marketplace can hold. Many are not ULIDs: the Create Listing page makes one from its form's
+ * UUID, and the Sell List, imports, pricing and seeds build theirs from their own ids. The characters and the
+ * length are those of Marketplace's recovery target, which every publication of a Listing passes.
+ */
+export function parseListingId(value: string): ListingId {
+  if (value.length > 1024 || !/^lst_[A-Za-z0-9_:.,=|%-]+$/.test(value)) {
+    throw new Error("Expected a 'lst_' id of at most 1024 letters, digits and _:.,=|%- characters.");
+  }
+  return value as ListingId;
+}
+
+/** Reads any User id Identity can hold. The bootstrap administrator and seeded Users have named ids, not ULIDs. */
+export function parseUserId(value: string): UserId {
+  if (!/^usr_[A-Za-z0-9_-]{1,128}$/.test(value)) {
+    throw new Error("Expected a 'usr_' id followed by 1 to 128 letters, digits, underscores and hyphens.");
+  }
+  return value as UserId;
+}

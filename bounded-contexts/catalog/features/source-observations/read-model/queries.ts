@@ -488,6 +488,23 @@ export async function listCatalogMergeCandidateIdsForScopeRecords(
   return result.rows.map((row) => row.candidate_id).filter(Boolean);
 }
 
+/** Whether any of these scopes still has a Catalog Merge Candidate that conflicts keep from promotion. */
+export async function catalogScopesHoldConflictedMergeCandidates(
+  db: PgQueryable,
+  scopeRecordIds: readonly string[],
+): Promise<boolean> {
+  if (scopeRecordIds.length === 0) return false;
+  const result = await db.query(
+    `SELECT 1
+     FROM catalog_merge_candidates
+     WHERE scope_record_id = ANY($1::text[])
+       AND status = 'has-conflicts'
+     LIMIT 1`,
+    [scopeRecordIds],
+  );
+  return result.rows.length > 0;
+}
+
 export async function listSourceObservationsForCandidateMatching(
   db: PgQueryable,
   params: SourceObservationFilterScope = {},

@@ -26,6 +26,7 @@ pub static TABLE: Table = Table {
     id: "display_template_id",
     plural: "Display Templates",
     begin: ("publish", "published"),
+    drafts_end: false,
     order: "target_kind ASC, priority DESC, name ASC",
     searched: &["name", "key", "title_template", "subtitle_template"],
     equal: &[("target_kind", "targetKind")],
