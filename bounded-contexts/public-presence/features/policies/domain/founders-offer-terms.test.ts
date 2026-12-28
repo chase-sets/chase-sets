@@ -690,7 +690,7 @@ describe("founders clause-level source authority", () => {
         /updates: bulkUpdates.map/,
       ],
       [
-        "bounded-contexts/pricing/features/bulk-reprice-ingestion/api/runtime.ts:947-947",
+        "bounded-contexts/pricing/features/bulk-reprice-ingestion/api/runtime.ts:1003-1003",
         /applyBulkRepriceWaveUpdates\(marketplaceGateway, \{ batchId, updates \}\)/,
       ],
       [

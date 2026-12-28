@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
   createMultiContextTestSnapshots,
@@ -151,10 +151,18 @@ describeDb("pricing bulk reprice ingestion job engine (#4328)", () => {
       resolveSellerSkusToInventoryItems: async (sellerSkus: readonly string[]) =>
         sellerSkus.map((sellerSku) => {
           if (sellerSku === "SKU-1") {
-            return { sellerSku, status: "mapped" as const, inventoryItemId: "inv_1" };
+            return { sellerSku, status: "mapped" as const, inventoryItemId: "inv_1", inventoryItemIds: ["inv_1"] };
           }
           if (sellerSku === "SKU-3") {
-            return { sellerSku, status: "mapped" as const, inventoryItemId: "inv_3" };
+            return { sellerSku, status: "mapped" as const, inventoryItemId: "inv_3", inventoryItemIds: ["inv_3"] };
+          }
+          if (sellerSku === "SKU-TWO-ITEMS") {
+            return {
+              sellerSku,
+              status: "mapped" as const,
+              inventoryItemId: "inv_3",
+              inventoryItemIds: ["inv_1", "inv_3", "inv_unlisted"],
+            };
           }
           return { sellerSku, status: "missing" as const };
         }),
@@ -213,6 +221,285 @@ describeDb("pricing bulk reprice ingestion job engine (#4328)", () => {
 
     const csv = await runtime.getResultsCsv(job.jobId);
     expect(csv.split("\n")).toHaveLength(7); // header + 6 rows
+  });
+
+  async function addListing(listingId: string, inventoryItemId: string, status: string) {
+    await pools.pricing.query(
+      `INSERT INTO pricing_market_listing_inputs
+         (listing_id, seller_account_id, inventory_item_id, catalog_catalog_item_id, product_id, price_amount, price_currency_code, quantity_cap, status, updated_at)
+       VALUES ($1, 'acc_seller', $2, 'cat_1', 'cat_1::', 30.00, 'USD', 1, $3, now())`,
+      [listingId, inventoryItemId, status],
+    );
+  }
+
+  async function runUpload(rows: readonly { sellerSku?: string; listingId?: string; newPriceAmount: string }[]) {
+    const runtime = createBulkRepriceIngestionRuntime({ db: pools.pricing });
+    const job = await runtime.enqueueJob({ accountId: "acc_seller", rows }, eventContext("acc_seller"));
+    const priced: string[] = [];
+    await runtime.processNextBulkRepriceJob({
+      claimOwnerId: "worker_1",
+      claimTtlMs: 30_000,
+      marketplaceListingGatewayForAccount: () => ({
+        applyBulkListingPriceUpdates: async ({ updates }) => {
+          priced.push(...updates.map(({ listingId }) => listingId));
+          return { items: updates.map(({ listingId }) => ({ listingId, outcome: "applied" as const })) };
+        },
+      }),
+      inventorySkuGatewayForAccount: () => fakeInventoryGateway(),
+    });
+    return { priced, job: await runtime.getJob(job.jobId), rows: await runtime.listJobRows(job.jobId) };
+  }
+
+  it.each(["withdrawn", "paused"])("prices the listing a SKU still sells, not its %s one", async (status) => {
+    await addListing("lst_0", "inv_1", status);
+    await seedListings(pools.pricing);
+    await addListing("lst_9", "inv_1", status);
+    const { priced, rows } = await runUpload([{ sellerSku: "SKU-1", newPriceAmount: "12.00" }]);
+    expect(priced).toEqual(["lst_1"]);
+    expect(rows).toMatchObject([{ outcome: "applied", resolved_listing_id: "lst_1", previous_price_amount: "10.00" }]);
+  });
+
+  it("asks for a listing ID when a SKU has several listings that can be repriced", async () => {
+    await seedListings(pools.pricing);
+    await addListing("lst_4", "inv_1", "draft");
+    const { priced, job, rows } = await runUpload([
+      { sellerSku: "SKU-1", newPriceAmount: "12.00" },
+      { listingId: "lst_4", newPriceAmount: "31.00" },
+    ]);
+    expect(priced).toEqual(["lst_4"]);
+    expect(rows).toMatchObject([
+      {
+        outcome: "failed",
+        resolved_listing_id: null,
+        error_message: "Seller SKU 'SKU-1' has 2 listings you can reprice. Use the listing ID instead: lst_1, lst_4.",
+      },
+      { outcome: "applied", resolved_listing_id: "lst_4" },
+    ]);
+    expect(job).toMatchObject({ status: "completed", result: { applied: 1, failed: 1, unconfirmed: 0 } });
+  });
+
+  it("says why a SKU without a listing that can be repriced was refused", async () => {
+    await addListing("lst_7", "inv_1", "withdrawn");
+    await addListing("lst_8", "inv_1", "paused");
+    await addListing("lst_9", "inv_1", "withdrawn");
+    const { priced, rows } = await runUpload([{ sellerSku: "SKU-1", newPriceAmount: "12.00" }]);
+    expect(priced).toEqual([]);
+    expect(rows).toMatchObject([
+      { outcome: "failed", error_message: "Listing 'lst_8' is 'paused' and not eligible for repricing." },
+    ]);
+  });
+
+  it("looks at every item a SKU stands for", async () => {
+    await seedListings(pools.pricing);
+    const setStatus = (status: string) =>
+      pools.pricing.query("UPDATE pricing_market_listing_inputs SET status = $1 WHERE listing_id = 'lst_3'", [status]);
+    const upload = [{ sellerSku: "SKU-TWO-ITEMS", newPriceAmount: "12.00" }];
+    await setStatus("withdrawn");
+    expect((await runUpload(upload)).priced).toEqual(["lst_1"]);
+
+    await setStatus("active");
+    const { priced, rows } = await runUpload(upload);
+    expect(priced).toEqual([]);
+    expect(rows).toMatchObject([{ outcome: "failed", error_message: expect.stringContaining(": lst_1, lst_3.") }]);
+  });
+
+  /** The pool, with one error for the first statement that `fails` picks after `arm` is called. */
+  function poolFailingOnce(error: object, fails: (sql: string) => boolean) {
+    let armed = false;
+    const db: PgTransactionalPool = {
+      connect: pools.pricing.connect.bind(pools.pricing),
+      query: async <Row>(sql: string, values?: readonly unknown[]) => {
+        if (armed && fails(sql)) {
+          armed = false;
+          throw error;
+        }
+        return pools.pricing.query<Row>(sql, values);
+      },
+    };
+    return {
+      db,
+      arm: () => {
+        armed = true;
+      },
+    };
+  }
+
+  /** Marketplace as its receipts make it: one attempt key changes a price once and always gets its first answer. */
+  function receiptGateway(prices: Record<string, string>, afterFirstCall: () => void | Promise<void>) {
+    const receipts = new Map<string, string>();
+    const gateway: BulkRepriceMarketplaceListingGateway = {
+      applyBulkListingPriceUpdates: async ({ updates }) => {
+        const first = receipts.size === 0;
+        for (const update of updates) {
+          if (receipts.has(update.idempotencyKey!)) continue;
+          receipts.set(update.idempotencyKey!, update.listingId);
+          prices[update.listingId] = update.priceAmount;
+        }
+        if (first) await afterFirstCall();
+        return { items: updates.map(({ listingId }) => ({ listingId, outcome: "applied" as const })) };
+      },
+    };
+    return { gateway, receipts };
+  }
+
+  const lockTimeout = Object.assign(new Error("canceling statement due to lock timeout"), { code: "55P03" });
+  const retryNow = (jobId: string) =>
+    pools.pricing.query("UPDATE pricing_bulk_reprice_jobs SET next_eligible_at = now() WHERE job_id = $1", [jobId]);
+
+  it("tries again after a passing database error and gives each row's price once", async () => {
+    await seedListings(pools.pricing);
+    const { db, arm } = poolFailingOnce(lockTimeout, (sql) => sql.includes("INSERT INTO pricing_bulk_reprice_rows"));
+    const runtime = createBulkRepriceIngestionRuntime({ db });
+    const known = async (jobId: string) => (await runtime.listJobRows(jobId)).map(({ row_number }) => row_number);
+    const job = await runtime.enqueueJob(
+      {
+        accountId: "acc_seller",
+        rows: [
+          { sellerSku: "SKU-1", newPriceAmount: "12.00" },
+          { listingId: "lst_2", newPriceAmount: "22.00" },
+          { listingId: "lst_missing", newPriceAmount: "5.00" },
+        ],
+      },
+      eventContext("acc_seller"),
+    );
+    const prices: Record<string, string> = {};
+    const { gateway, receipts } = receiptGateway(prices, arm);
+    const [onJobFailed, onJobRetried] = [vi.fn(), vi.fn()];
+    const run = (claimOwnerId: string) =>
+      runtime.processNextBulkRepriceJob({
+        claimOwnerId,
+        claimTtlMs: 30_000,
+        marketplaceListingGatewayForAccount: () => gateway,
+        inventorySkuGatewayForAccount: () => fakeInventoryGateway(),
+        onJobFailed,
+        onJobRetried,
+      });
+
+    expect(await run("worker_1")).toBe(1);
+    expect(prices).toEqual({ lst_1: "12.00", lst_2: "22.00" });
+    expect(await runtime.getJob(job.jobId)).toMatchObject({ status: "queued", errorMessage: null });
+    expect(onJobRetried).toHaveBeenCalledExactlyOnceWith(lockTimeout, { jobId: job.jobId, attempt: 1 });
+    // While the job goes on, its rows are only those with a result.
+    expect(await known(job.jobId)).toEqual([3]);
+
+    // Meanwhile the seller sets another price, takes the SKU's listing off sale and lists the item again.
+    prices.lst_2 = "25.00";
+    await pools.pricing.query(
+      "UPDATE pricing_market_listing_inputs SET status = 'withdrawn' WHERE listing_id = 'lst_1'",
+    );
+    await addListing("lst_4", "inv_1", "active");
+    await retryNow(job.jobId);
+    expect(await run("worker_2")).toBe(1);
+
+    expect(prices).toEqual({ lst_1: "12.00", lst_2: "25.00" });
+    expect([...receipts.values()]).toEqual(["lst_1", "lst_2"]);
+    expect(await runtime.listJobRows(job.jobId)).toMatchObject([
+      { outcome: "applied", resolved_listing_id: "lst_1", previous_price_amount: "10.00", error_message: null },
+      { outcome: "applied", resolved_listing_id: "lst_2", previous_price_amount: "20.00", error_message: null },
+      { outcome: "failed", error_message: "Listing 'lst_missing' was not found for this account." },
+    ]);
+    expect(await runtime.getJob(job.jobId)).toMatchObject({
+      status: "completed",
+      result: { applied: 2, unchanged: 0, failed: 1, unconfirmed: 0, total: 3 },
+    });
+    expect(onJobFailed).not.toHaveBeenCalled();
+  });
+
+  it("asks about the same listing after a worker died, even when the SKU has another one by then", async () => {
+    await seedListings(pools.pricing);
+    const runtime = createBulkRepriceIngestionRuntime({ db: pools.pricing });
+    const job = await runtime.enqueueJob(
+      { accountId: "acc_seller", rows: [{ sellerSku: "SKU-1", newPriceAmount: "12.00" }] },
+      eventContext("acc_seller"),
+    );
+    const prices: Record<string, string> = {};
+    const { gateway } = receiptGateway(prices, async () => {
+      await pools.pricing.query(
+        "UPDATE pricing_bulk_reprice_jobs SET claimed_until = now() - interval '1 second', next_eligible_at = now()",
+      );
+      throw new Error("The worker is gone.");
+    });
+    const run = (claimOwnerId: string) =>
+      runtime.processNextBulkRepriceJob({
+        claimOwnerId,
+        claimTtlMs: 30_000,
+        marketplaceListingGatewayForAccount: () => gateway,
+        inventorySkuGatewayForAccount: () => fakeInventoryGateway(),
+      });
+    expect(await run("worker_1")).toBe(0);
+    await pools.pricing.query(
+      "UPDATE pricing_market_listing_inputs SET status = 'withdrawn', price_amount = 12 WHERE listing_id = 'lst_1'",
+    );
+    await addListing("lst_4", "inv_1", "active");
+    expect(await run("worker_2")).toBe(1);
+    expect(prices).toEqual({ lst_1: "12.00" });
+    expect(await runtime.listJobRows(job.jobId)).toMatchObject([
+      { outcome: "applied", resolved_listing_id: "lst_1", previous_price_amount: "10.00" },
+    ]);
+  });
+
+  it("does not send a row again that already has its result", async () => {
+    await seedListings(pools.pricing);
+    const { db, arm } = poolFailingOnce(lockTimeout, (sql) => sql.includes("GROUP BY outcome"));
+    const runtime = createBulkRepriceIngestionRuntime({ db });
+    const job = await runtime.enqueueJob(
+      { accountId: "acc_seller", rows: [{ listingId: "lst_1", newPriceAmount: "10.00" }] },
+      eventContext("acc_seller"),
+    );
+    let calls = 0;
+    const run = () =>
+      runtime.processNextBulkRepriceJob({
+        claimOwnerId: "worker_1",
+        claimTtlMs: 30_000,
+        marketplaceListingGatewayForAccount: () => ({
+          applyBulkListingPriceUpdates: async ({ updates }) => {
+            calls += 1;
+            arm();
+            return { items: updates.map(({ listingId }) => ({ listingId, outcome: "no_op" as const })) };
+          },
+        }),
+        inventorySkuGatewayForAccount: () => fakeInventoryGateway(),
+      });
+    await run();
+    await retryNow(job.jobId);
+    await run();
+    expect(calls).toBe(1);
+    expect(await runtime.getJob(job.jobId)).toMatchObject({ status: "completed", result: { unchanged: 1, total: 1 } });
+  });
+
+  it("ends a job that keeps meeting a passing error after its last attempt", async () => {
+    await seedListings(pools.pricing);
+    const runtime = createBulkRepriceIngestionRuntime({ db: pools.pricing });
+    const job = await runtime.enqueueJob(
+      { accountId: "acc_seller", rows: [{ listingId: "lst_1", newPriceAmount: "12.00" }] },
+      eventContext("acc_seller"),
+    );
+    let calls = 0;
+    const run = () =>
+      runtime.processNextBulkRepriceJob({
+        claimOwnerId: "worker_1",
+        claimTtlMs: 30_000,
+        marketplaceListingGatewayForAccount: () => ({
+          applyBulkListingPriceUpdates: async () => {
+            calls += 1;
+            throw lockTimeout;
+          },
+        }),
+        inventorySkuGatewayForAccount: () => fakeInventoryGateway(),
+      });
+    for (let attempt = 1; attempt <= 11; attempt += 1) {
+      await run();
+      await retryNow(job.jobId);
+    }
+    expect(calls).toBe(10);
+    expect(await runtime.getJob(job.jobId)).toMatchObject({
+      status: "failed",
+      errorMessage: expect.stringMatching(/^We couldn't finish updating these prices\./),
+      result: { applied: 0, unchanged: 0, failed: 0, unconfirmed: 1, total: 1 },
+    });
+    expect(await runtime.listJobRows(job.jobId)).toMatchObject([
+      { outcome: "unconfirmed", resolved_listing_id: "lst_1", error_message: UNCONFIRMED_ROW },
+    ]);
   });
 
   it("lets the Marketplace append path suppress unchanged rows authoritatively", async () => {
