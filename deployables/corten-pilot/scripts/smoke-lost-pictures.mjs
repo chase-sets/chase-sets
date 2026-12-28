@@ -277,30 +277,29 @@ if (app === "marketplace") {
   await allLost(page, "the same rows drawn again");
   await page.context().close();
 }
-// Corten keeps an element of the layout beside a live region and changes its attributes. No page has a
-// picture there today, so this one is written into the server's page, which reads itself again.
+// After a write Corten reads the whole page, and keeps an element of the layout that holds a live region:
+// it changes the attributes of what is inside. No page has a picture there today, so this one is written
+// into the server's page.
 if (app === "marketplace") {
-  const { page, fail } = await open({ session: "lister" });
+  const { page, fail } = await open({ session: "intake_two" });
   await fail();
   let file = "/gone-1.png";
-  let reads = 0;
-  await page.context().route("**/account/listings/lst_draft?**", async (route) => {
+  await page.context().route("**/account/inventory/add*", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
     const response = await route.fetch();
-    const kept = `<aside><p role="status"></p><img id="kept" src="${file}" alt="Kept" width="50" height="70"></aside>`;
-    const body = (await response.text()).replace("</main>", `</main>${kept}`);
-    assert(body.includes(kept), "a whole page");
-    reads += 1;
-    await route.fulfill({ response, body });
+    const aside = `<aside><p role="status"></p><img id="kept" src="${file}" alt="Kept" width="50" height="70"></aside>`;
+    await route.fulfill({ response, body: (await response.text()).replace("</main>", `</main>${aside}`) });
   });
-  const receipt = { observedAtMs: Date.now(), commitPosition: "43" };
-  receipt.sources = [{ sourceContextName: "inventory", maxGlobalPosition: "42", eventIds: ["e1"] }];
-  await page.goto(`/account/listings/lst_draft?afterWrite=${encodeURIComponent(JSON.stringify(receipt))}`);
+  await page.goto("/account/inventory/add");
+  const search = page.getByRole("searchbox").first();
+  await search.fill("orbit");
   const kept = page.locator("#kept");
   await expect(kept).toHaveAttribute("data-lost-picture", "");
   await kept.evaluate((img) => (globalThis.kept = img));
   const same = () => kept.evaluate((img) => img === globalThis.kept);
 
   file = GOOD;
+  await search.press("Enter");
   await expect(kept).toHaveAttribute("src", GOOD);
   assert(await same(), "the redraw kept the picture's element");
   await expect(kept, "a good file is a picture again").not.toHaveAttribute("data-lost-picture");
@@ -309,10 +308,10 @@ if (app === "marketplace") {
   assert.equal(await kept.evaluate((img) => getComputedStyle(img).outlineStyle), "none");
 
   file = "/gone-2.png";
+  await search.press("Enter");
   await expect(kept, "another broken file is lost again").toHaveAttribute("data-lost-picture", "");
   await expect(kept).toHaveAttribute("src", /^data:image\/svg/);
   assert(await same(), "the second redraw kept it too");
-  assert(reads >= 3, "the page read itself again");
   await page.context().close();
 }
 if (app === "marketplace") {
