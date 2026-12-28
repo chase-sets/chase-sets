@@ -33,7 +33,7 @@ use crate::{
         self,
         account::{
             self, AUTH_METHODS, CONTACT_METHOD_TYPES, GRANTABLE_ROLES, HubForm, HubScreen, LABEL_CHOICES, SHIPPING_REASON_MAX,
-            START_SHIPPING, Tab,
+            START_SHIPPING, Tab, UnsentInvitation,
         },
         api::{self, ApiKey, Hub, Invitation, Membership, Shipping, Unshipped, User},
         people,
@@ -142,8 +142,8 @@ pub fn AccountPage<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, screen: &'a HubScre
         if screen.catching_up {
             <p class={(Callout::INFO, CalloutApart {})} role="status">{crate::views::saved_unseen(p)}</p>
         }
-        if let Some(invitation) = screen.unsent.as_deref().filter(|_| viewer.can("memberships.manage")) {
-            <Unsent t={t} p={p} hub={hub} invitation={invitation} />
+        if let Some(unsent) = screen.unsent.as_ref().filter(|_| viewer.can("memberships.manage")) {
+            <Unsent t={t} p={p} hub={hub} unsent={unsent} />
         }
         <div class={Panels}>
             <Tabs>
@@ -712,6 +712,7 @@ fn MembershipRow<'a>(t: Acc, p: Pilot, id: &'a str, account: &'a str, m: &'a Mem
 fn InvitationRow<'a>(t: Acc, p: Pilot, id: &'a str, account: &'a str, i: &'a Invitation, manage: bool) -> impl Render {
     let f = HubForm::FIELDS;
     let target = [(f.invitation_id.as_str(), i.invitation_id.as_str())];
+    let resend = resend_fields(i);
     html! {
         <tr>
             <td>
@@ -732,7 +733,7 @@ fn InvitationRow<'a>(t: Acc, p: Pilot, id: &'a str, account: &'a str, i: &'a Inv
                         <Act
                             id={id}
                             intent="resend-invitation"
-                            hidden={&target}
+                            hidden={&resend}
                             label={t.invitation_detail_resend()}
                             primary={false}
                             small={true}
@@ -765,27 +766,36 @@ fn InvitationRow<'a>(t: Acc, p: Pilot, id: &'a str, account: &'a str, i: &'a Inv
     }
 }
 
-/// An invitation that was saved but not emailed, with Resend. One no longer pending has nothing to send.
+/// What a Resend form sends. This server ignores `expiresAt` and sets a new expiry itself; a server
+/// of the release before, which may still answer during a rollout, passes the field on to Identity.
+fn resend_fields(i: &Invitation) -> [(&'static str, &str); 2] {
+    [(HubForm::FIELDS.invitation_id.as_str(), i.invitation_id.as_str()), ("expiresAt", i.expires_at.as_str())]
+}
+
+/// An invitation that was saved and may not have been emailed: with Resend, or when to try again
+/// if too many were asked for. One no longer pending has nothing to send.
 #[component(css = AccountPage)]
-fn Unsent<'a>(t: Acc, p: Pilot, hub: &'a Hub, invitation: &'a str) -> impl Render {
-    let listed = hub.invitations.iter().find(|i| i.invitation_id == invitation);
-    let hidden = [(HubForm::FIELDS.invitation_id.as_str(), invitation)];
+fn Unsent<'a>(t: Acc, p: Pilot, hub: &'a Hub, unsent: &'a UnsentInvitation) -> impl Render {
+    let listed = hub.invitations.iter().find(|i| i.invitation_id == unsent.invitation_id);
     html! {
         match listed {
-            Some(i) if i.status == "pending" => {
+            Some(i) if i.status != "pending" => {}
+            _ if unsent.limited => {
+                <p class={(Callout::WARNING, CalloutApart {})} role="alert">{p.access_invitation_unsent_limited()}</p>
+            }
+            Some(i) => {
                 <div class={(Callout::WARNING, CalloutApart {})} role="alert">
                     <p>{p.access_invitation_unsent(&i.email)}</p>
                     <Act
                         id={&hub.account.account_id}
                         intent="resend-invitation"
-                        hidden={&hidden}
+                        hidden={&resend_fields(i)}
                         label={t.invitation_detail_resend()}
                         primary={false}
                         small={true}
                     />
                 </div>
             }
-            Some(_) => {}
             None => {
                 <p class={(Callout::WARNING, CalloutApart {})} role="alert">{p.access_invitation_unsent_unlisted()}</p>
             }

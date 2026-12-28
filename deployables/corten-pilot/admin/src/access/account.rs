@@ -11,8 +11,9 @@
 //! and its one-time secret (never in an address). A refusal (4xx) is the page with the API's
 //! words.
 //!
-//! An invitation Identity saved or resent is then emailed by Auth. When Auth could not be asked,
-//! the address says so (`?unsent=`) and the page offers Resend.
+//! An invitation Identity saved or resent is then emailed by Auth. When Auth did not confirm it,
+//! the address carries a code (`?unsent=`) and the page says so: with Resend, or when to try again
+//! if Auth was asked for too many.
 //!
 //! Identity answers the first page of each list with how many there are in all, so an account with
 //! thousands of members stays quick. The record an address names (`?user=`, `?membership=`,
@@ -159,6 +160,10 @@ pub const CONTACT_METHOD_TYPES: [&str; 2] = ["email", "phone"];
 pub const AUTH_METHODS: [&str; 5] = ["password", "magic-link", "passkey", "sms-code", "social-login"];
 /// How long an invitation is open (admin-web's seven days).
 const INVITATION_OPEN_FOR: Duration = Duration::days(7);
+/// Why an invitation's email was not confirmed, as the address says it (`?unsent=`): Auth refused
+/// it for now, having been asked for too many, or anything else.
+const UNSENT_LIMITED: &str = "limited";
+const UNSENT_UNCONFIRMED: &str = "unconfirmed";
 /// How long the page waits for the count of orders to ship.
 const UNSHIPPED_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -380,8 +385,8 @@ pub struct HubScreen {
     pub refusal: Option<String>,
     /// Whether the page was read without the write it follows, which is not readable yet.
     pub catching_up: bool,
-    /// The invitation just saved that could not be emailed.
-    pub unsent: Option<String>,
+    /// The invitation just saved whose email was not confirmed.
+    pub unsent: Option<UnsentInvitation>,
     /// What the account still has to ship, for a viewer who may close it; none when it could not
     /// be counted.
     pub unshipped: Option<Unshipped>,
@@ -390,6 +395,14 @@ pub struct HubScreen {
     pub shipping: Option<Shipping>,
     /// The reason typed in a shipping change that was refused.
     pub reason: String,
+}
+
+/// An invitation that was saved, and may not have been emailed.
+#[derive(Serialize, ToJson)]
+pub struct UnsentInvitation {
+    pub invitation_id: String,
+    /// Whether Auth refused it for now, having been asked for too many.
+    pub limited: bool,
 }
 
 pub(crate) async fn page(
@@ -407,7 +420,11 @@ pub(crate) async fn page(
         invitation: named(route.invitation.as_deref()),
         api_key: named(route.api_key.as_deref()),
     };
-    let unsent = route.unsent == Some(true);
+    let unsent = match route.unsent.as_deref() {
+        Some(UNSENT_LIMITED) => Some(true),
+        Some(UNSENT_UNCONFIRMED) => Some(false),
+        _ => None,
+    };
     let shown = Shown { tab: Tab::of(route.tab.as_deref()), receipt, focus, unsent, ..Shown::default() };
     draw(&req, &staff.viewer, &config, &headers, &route.id, shown).await
 }
@@ -419,8 +436,9 @@ struct Shown {
     tab: Tab,
     receipt: Option<Receipt>,
     focus: api::Focus,
-    /// Whether the invitation in `focus` was saved but could not be emailed.
-    unsent: bool,
+    /// Set when the invitation in `focus` was saved but its email was not confirmed: whether Auth
+    /// was asked for too many.
+    unsent: Option<bool>,
     secret: Option<Secret>,
     refusal: Option<String>,
     reason: String,
@@ -486,7 +504,8 @@ async fn draw(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap, 
         }
         Err(error) => return read_failed(req, error, shown.receipt.is_some()),
     };
-    let unsent = shown.focus.invitation.filter(|_| shown.unsent);
+    let unsent =
+        shown.focus.invitation.zip(shown.unsent).map(|(invitation_id, limited)| UnsentInvitation { invitation_id, limited });
     let screen = HubScreen {
         hub,
         tab: shown.tab.key(),
@@ -547,7 +566,8 @@ pub(crate) async fn write(
                 if let Err(error) = sent {
                     tracing::warn!("an invitation's acceptance link could not be asked for: {error}");
                     to.invitation = Some(&invitation);
-                    to.unsent = Some(true);
+                    let limited = error.status() == Some(StatusCode::TOO_MANY_REQUESTS);
+                    to.unsent = Some(if limited { UNSENT_LIMITED } else { UNSENT_UNCONFIRMED });
                 }
                 return req.redirect(&to);
             }

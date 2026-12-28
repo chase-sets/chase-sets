@@ -245,6 +245,9 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
         if cookie.contains("mail-down") {
             return refusal(StatusCode::SERVICE_UNAVAILABLE, "projection_freshness_timeout", "Try again in a moment.");
         }
+        if cookie.contains("mail-limited") {
+            return refusal(StatusCode::TOO_MANY_REQUESTS, "rate_limit_exceeded", "Auth's own words.");
+        }
         return Json(json!({ "invitationId": "ivt_1", "expiresAt": "2099-01-01T00:00:00.000Z" })).into_response();
     }
     if let Some(answer) = auth(&method, uri.path(), &body) {
@@ -7702,11 +7705,11 @@ async fn an_invitation_saved_but_not_emailed_says_so_and_offers_resend() {
     let (status, headers, _) = pilot.send(post_as(session, "/access/accounts/acc_1", body, false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "the invitation is saved");
     let created = headers[header::LOCATION].to_str().unwrap().to_owned();
-    assert!(created.contains("&invitation=ivt_") && created.contains("&unsent=true"), "{created}");
+    assert!(created.contains("&invitation=ivt_") && created.contains("&unsent=unconfirmed"), "{created}");
     let (status, _, html) = pilot.send(get(&created, Some(session))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(
-        html.contains("The invitation is saved, but we couldn&#39;t email it. Choose Resend next to it once it appears below."),
+        html.contains("The invitation is saved, but we may not have emailed it. Choose Resend next to it once it appears below."),
         "not listed yet: {html}"
     );
 
@@ -7714,17 +7717,40 @@ async fn an_invitation_saved_but_not_emailed_says_so_and_offers_resend() {
     let (status, headers, _) = pilot.send(post_as(session, "/access/accounts/acc_1", body, false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     let resent = headers[header::LOCATION].to_str().unwrap().to_owned();
-    assert!(resent.contains("&invitation=inv_1") && resent.contains("&unsent=true"), "{resent}");
+    assert!(resent.contains("&invitation=inv_1") && resent.contains("&unsent=unconfirmed"), "{resent}");
     let (_, _, html) = pilot.send(get(&resent, Some(session))).await;
-    let words = "The invitation is saved, but we couldn&#39;t email it to new@example.test.";
+    let words = "The invitation is saved, but we may not have emailed it to new@example.test. Choose Resend to try again.";
     let notice = &html[html.find(words).unwrap_or_else(|| panic!("the page says so: {html}"))..];
     let notice = &notice[..notice.find("</form>").expect("a form in the notice")];
     assert!(notice.contains(r#"value="resend-invitation""#) && notice.contains(r#"value="inv_1""#), "{notice}");
+    let expiry = r#"name="expiresAt" value="2026-11-05T12:00:00.000Z""#;
+    assert!(notice.contains(expiry), "a server of the release before needs the expiry: {notice}");
+    assert_eq!(html.matches(expiry).count(), 2, "the notice's form and the row's: {html}");
 
     let (_, _, html) = pilot.send(get(&resent, Some("accounts-only"))).await;
     assert!(!html.contains(words), "only who may resend is told to: {html}");
     let (_, _, html) = pilot.send(get("/access/accounts/acc_1?tab=team&invitation=inv_1", Some(session))).await;
     assert!(!html.contains(words), "{html}");
+    let odd = "/access/accounts/acc_1?tab=team&invitation=inv_1&unsent=Call%20this%20number";
+    let (_, _, html) = pilot.send(get(odd, Some(session))).await;
+    assert!(!html.contains(words) && !html.contains("Call this number"), "the address only carries a code: {html}");
+}
+
+#[tokio::test]
+async fn an_invitation_refused_an_email_for_now_says_when_to_try_again() {
+    let pilot = Pilot::new().await;
+    let session = "access-admin-mail-limited";
+    let words = "we didn&#39;t email it. Too many invitation emails were asked for. Try again in an hour.";
+    for form in ["create-invitation&email=new2%40example.test&roleKey=manager", "resend-invitation&invitationId=inv_1"] {
+        let body = format!("intent={form}");
+        let (status, headers, _) = pilot.send(post_as(session, "/access/accounts/acc_1", &body, false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "the invitation is saved: {form}");
+        let to = headers[header::LOCATION].to_str().unwrap().to_owned();
+        assert!(to.contains("&unsent=limited"), "{to}");
+        let (_, _, html) = pilot.send(get(&to, Some(session))).await;
+        assert!(html.contains(words) && !html.contains("Choose Resend"), "{form}: {html}");
+        assert_eq!(html.matches(r#"value="resend-invitation""#).count(), 1, "only the row's Resend: {html}");
+    }
 }
 
 #[tokio::test]
