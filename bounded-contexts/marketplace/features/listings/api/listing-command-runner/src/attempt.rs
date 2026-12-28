@@ -71,6 +71,13 @@ const PUBLISH: Mutation = Mutation {
     terminal: PUBLISHED,
 };
 
+/// `attemptKeyFingerprint` of `marketplaceAttemptBinding`, for a command of one of
+/// Marketplace's kinds at a target of the kind `of`.
+pub fn fingerprint(account: &str, kind: &str, of: &str, target: &str, key: &str) -> String {
+    let target = json!({ "kind": of, "id": target });
+    hash(&js::identity(&json!([account, kind, target, key])))
+}
+
 /// `ListingAttempt`.
 pub struct Attempt {
     mutation: &'static Mutation,
@@ -146,12 +153,10 @@ impl Attempt {
         let Mutation {
             kind, target: of, ..
         } = mutation;
-        let target = json!({ "kind": of, "id": target });
-        let bound = json!([account, kind, target, key.as_str()]);
         Some(Self {
             mutation,
             account: account.to_owned(),
-            fingerprint: hash(&js::identity(&bound)),
+            fingerprint: fingerprint(account, kind, of, target, key.as_str()),
             request: hash(&js::identity(request)),
             engine: None,
         })

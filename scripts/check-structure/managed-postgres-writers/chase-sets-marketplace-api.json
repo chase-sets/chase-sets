@@ -1,0 +1,29 @@
+{
+  "dir": "bounded-contexts/marketplace/features/listings/api/marketplace-api",
+  "holds": "The native Marketplace routes read a seller's listings, their terms, evidence and batches, the stock behind them, and what a product is offered for.",
+  "manifest": "be14a2b5e40873626573c840b3c0a8fdef4897d47519e89c3c41928e961cca29",
+  "through": [
+    "chase-sets-api-mounts",
+    "chase-sets-event-store",
+    "chase-sets-marketplace-inventory-supply-runner",
+    "chase-sets-marketplace-listing-command-runner",
+    "chase-sets-marketplace-listing-runner",
+    "chase-sets-projection-runner"
+  ],
+  "consumers": {
+    "src/account.rs": "04433d2f430bed1c8e058a8ba162cfd6a02842e6d197531d79582982189bd870",
+    "src/batches.rs": "316776e717803939f5604ef11ab0163e8aaf93093252deb89e19745655ed8804",
+    "src/evidence.rs": "5eec63c858b22918ccec0dfee8e343f2c1ebd24343b085a80105ec93cb7b7b55",
+    "src/fees.rs": "a39e3b9a4a7323f622bf74aa6da6e9025326b64a14d455c81b2d86981d93f54f",
+    "src/incumbent_tests.rs": "1d2d609f84a932214f924da3b48be342c8cef4589c8b61d1c97327ae6208ab73",
+    "src/lib.rs": "b84a21f7c0c6b21c452ffc5057d8e68dd7bf35738499bd441e8329ea4e696c4e",
+    "src/listing.rs": "4d02f9c2895856495670e81b19b47f68a6d1b39cfabd4d707ab8447bbd7f1bd4",
+    "src/listings.rs": "a9ef4f8f035227138f2552a41cb2555011f41fa8ac8db37099e381eb1d09aaf5",
+    "src/photos.rs": "e40ba5de0fa256ab3bc208e9f48f97a7e4d95a73e35c5ddff9fd7e77dc8c5dac",
+    "src/public.rs": "0fa6f2e08fbae4cece90cc37b170e55ae7818f7b0354358e85e878225cb772f3",
+    "src/routes.rs": "c7b84668853237b7935b7f33a6390826f7bf26280f92facea564b369ff21484f",
+    "src/streams.rs": "796ee9f4bc5395cf3785eaef3b871411de25a52df5f93035597fc299912b1eb7",
+    "src/supply.rs": "477c3012fc5df53204cf6da5699752931b2561bff9cb9fcd02435c0149a93e78",
+    "src/targets.rs": "b2bc423e9b0195a9df3156388bb68d012dd3629a962b550efd9b0fa9041d7049"
+  }
+}

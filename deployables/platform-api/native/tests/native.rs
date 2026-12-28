@@ -169,6 +169,7 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
             "collections",
             "discovery",
             "inventory",
+            "marketplace",
             "notifications",
             "ordering",
             "payments",
