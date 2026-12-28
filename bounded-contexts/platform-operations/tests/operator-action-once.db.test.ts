@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
 import { composeModuleSchemaSql } from "@chase-sets/bounded-context-runtime";
 import {
@@ -358,5 +358,31 @@ describeDb.each(actions)("an operator action sent more than once: $name", (actio
     }
     expect(await types()).toEqual([]);
     expect(await holdsPlaced()).toBe(0);
+  });
+
+  it("records it after two actions whose servers' clocks disagree, whichever the page shows as the latest", async () => {
+    const [first, second] = ["2026-12-28T12:00:01.000Z", "2026-12-28T12:00:00.000Z"];
+    const send = desk();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      for (const now of [first, second]) {
+        vi.setSystemTime(now);
+        expect((await send(null, { action: action.otherAction })).status).toBe(200);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+    expect((await recorded()).map((event) => event.payload.recordedAt)).toEqual([first, second]);
+
+    expect((await send(createId(action.prefix), {}, "2026-12-28T11:59:59.000Z")).status).toBe(409);
+    // A refused action changes nothing, so both pages are asked about the same two actions.
+    for (const seen of [first, second]) {
+      const answer = await desk({ append: () => async () => Promise.reject(new Error("reached the store")) })(
+        createId(action.prefix),
+        {},
+        seen,
+      );
+      expect(answer.status, seen).toBe(500);
+    }
   });
 });
