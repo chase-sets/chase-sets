@@ -313,6 +313,12 @@ function collectChannelsSurfaceViolations(candidate, relativeFiles) {
           "Supply the public photos of a seller's active Marketplace listings for new eBay listings; absent, nothing new can be listed on eBay.",
       },
       {
+        portName: "ebayListingLabelsEnabled",
+        providedBy: "platform-api, platform-worker",
+        purpose:
+          "Let sellers give the eBay listings they already have custom labels; absent or false, no label is offered or sent.",
+      },
+      {
         portName: "liveExportShadowImports",
         providedBy: "inventory",
         purpose:
@@ -601,6 +607,12 @@ describe("channels-context-foundation", () => {
           providedBy: "marketplace",
           purpose:
             "Supply the public photos of a seller's active Marketplace listings for new eBay listings; absent, nothing new can be listed on eBay.",
+        },
+        {
+          portName: "ebayListingLabelsEnabled",
+          providedBy: "platform-api, platform-worker",
+          purpose:
+            "Let sellers give the eBay listings they already have custom labels; absent or false, no label is offered or sent.",
         },
         {
           portName: "liveExportShadowImports",

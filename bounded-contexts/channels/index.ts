@@ -5,6 +5,7 @@ import {
   createChannelsEbayCredentialRefreshRunners,
   createChannelsEbaySellerSetupReconciliationRunners,
   createChannelsEbayListingCheckRunners,
+  createChannelsEbayListingLabelRunners,
   createChannelsOutboundRunners,
   createChannelsScheduledReconciliationRunners,
 } from "./support/runtime-support/worker-jobs";
@@ -193,6 +194,8 @@ import {
   ebayNewListingMigrations,
   ebayNewListingRetentionSweeps,
 } from "./features/ebay-publication/read-model/new-listings";
+import { createEbayListingLabels } from "./features/ebay-listing-labels/api/runtime";
+import { ebayListingLabelMigrations, ebayListingLabelRetention } from "./features/ebay-listing-labels/read-model/store";
 import { ebayCompositionProfiles, ebayOutboundBudgets } from "./features/ebay-publication/domain/profile";
 import { createPolicyCache } from "@chase-sets/platform-policy/cache";
 import type { PolicyDefinition } from "@chase-sets/platform-policy/define-policy";
@@ -337,6 +340,8 @@ type ChannelsHostPorts = ChannelConnectionHostPorts &
     channelSkuReads?: ChannelSkuReadPort;
     /** Marketplace's public photos of a seller's active listings; absent, nothing new can be listed on eBay. */
     sellerListingPhotos?: SellerListingPhotos;
+    /** Lets sellers give their existing eBay listings custom labels; absent or false, none is offered or sent. */
+    ebayListingLabelsEnabled?: boolean;
     /** Inventory's check of each automatic TCGplayer Live export; absent, exports persist as snapshots only. */
     liveExportShadowImports?: LiveExportShadowImportPort;
     /** Inventory's account-scoped legacy cutover fence; absent for contexts without migration. */
@@ -363,6 +368,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
     ...closedEbayAccountMigrations,
     ...ebayOrderSchemaMigrations,
     ...ebayNewListingMigrations,
+    ...ebayListingLabelMigrations,
     ...ebayDeletionConsumerSchemaMigrations,
     ...channelListingCompositionSchemaMigrations,
     ...outboundSyncSchemaMigrations,
@@ -394,6 +400,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
     ...connectorInboundRetentionExemptions,
     ...fulfillmentObservationRetentionExemptions,
     ...ebayListingCheckRetention,
+    ...ebayListingLabelRetention,
     ...ebayOrderRetentionExemptions,
   ],
   seedProfiles: ["scenario-seed"],
@@ -640,6 +647,13 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         resolveBuffer,
         readPhotos: ports.sellerListingPhotos,
       }),
+      ebayListingLabels: createEbayListingLabels({
+        db: pool,
+        ebayConnection,
+        enabled: ports.ebayListingLabelsEnabled ?? false,
+        readHold: readAdditionalOutboundHold,
+        resolveBuffer,
+      }),
       providerRegistry: channelProviderRegistryWith(ebayPublication.descriptors),
       ebaySellerSetupReconciliation: createEbaySellerSetupReconciliation({
         db: pool,
@@ -816,6 +830,7 @@ export const module = {
     createChannelsEbayCredentialRefreshRunners,
     createChannelsEbaySellerSetupReconciliationRunners,
     createChannelsEbayListingCheckRunners,
+    createChannelsEbayListingLabelRunners,
     createChannelsOutboundRunners,
     createChannelsScheduledReconciliationRunners,
   },
