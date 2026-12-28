@@ -1358,6 +1358,32 @@ describe("delegated projection wakes", () => {
       vi.useRealTimers();
     }
   });
+  it("keeps asking for a contended recovery every few polls instead of backing off", async () => {
+    vi.useFakeTimers({ now: 0 });
+    try {
+      const f = selectedProjection({ dispatch: { now: () => 0 } });
+      f.state.recovery = true;
+      const asked: number[] = [];
+      let spread = 0;
+      const pump = startProjectionDispatchPump({
+        dispatch: f.dispatch,
+        workSignalStore: f.store.store,
+        pollIntervalMs: 1000,
+        random: () => spread,
+        onFailure: vi.fn(),
+        recover: async () => {
+          asked.push(Date.now() / 1_000);
+          if (asked.length === 6) spread = 1;
+          return false;
+        },
+      });
+      await vi.advanceTimersByTimeAsync(22_500);
+      await pump.stop();
+      expect(asked).toEqual([0, 2, 4, 6, 8, 10, 16, 22]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("reports contention without calling the host while another owner holds the lease", async () => {
     const leaseHeld = vi.fn(async () => true);
     const f = selectedProjection({ dispatch: { leaseHeld } });
