@@ -283,6 +283,47 @@ describe("normalizeListingPhoto", () => {
     expect(stored).toEqual([]);
   });
 
+  it("stores only the photo from a JPEG that also holds a gain map", async () => {
+    const photo = Buffer.from(await picture("jpeg"));
+    const gainMap = await sharp({ create: { width: 105, height: 140, channels: 3, background: "gray" } })
+      .jpeg()
+      .toBuffer();
+    // An APP2 index of two pictures (CIPA DC-007), as phones write it: the photo, then its gain map behind it.
+    const index = Buffer.alloc(90);
+    index.writeUInt32BE(0xffe20058, 0);
+    index.write("MPF\0MM\0*", 4, "latin1");
+    index.writeUInt32BE(8, 12);
+    index.writeUInt16BE(3, 16);
+    index.writeUInt32BE(photo.byteLength + index.byteLength, 62);
+    index.writeUInt32BE(gainMap.byteLength, 78);
+    index.writeUInt32BE(photo.byteLength + index.byteLength - 10, 82);
+    for (const [entry, [tag, type, count, value]] of (
+      [
+        [0xb000, 7, 4, 0x30313030],
+        [0xb001, 4, 1, 2],
+        [0xb002, 7, 32, 50],
+      ] as const
+    ).entries()) {
+      index.writeUInt16BE(tag, 18 + 12 * entry);
+      index.writeUInt16BE(type, 20 + 12 * entry);
+      index.writeUInt32BE(count, 22 + 12 * entry);
+      index.writeUInt32BE(value, 26 + 12 * entry);
+    }
+    index.writeUInt32BE(0x030000, 58);
+    const store = async (sourceBody: Uint8Array) => {
+      const stored = new Map<string, Uint8Array>();
+      const { assetSet } = await normalizeListingPhoto({
+        ...upload,
+        sourceBody,
+        photoStorage: assetStorage(async (key, body) => void stored.set(key, body)),
+      });
+      return Buffer.from(stored.get(assetSet.source.storageKey)!);
+    };
+
+    const both = Buffer.concat([photo.subarray(0, 2), index, photo.subarray(2), gainMap]);
+    expect((await store(new Uint8Array(both))).equals(await store(new Uint8Array(photo)))).toBe(true);
+  });
+
   it("stores all sizes at the same time and lists them in their own order", async () => {
     let running = 0;
     let mostRunning = 0;
