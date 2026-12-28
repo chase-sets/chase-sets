@@ -74,6 +74,7 @@ describeDb("inventory batch seller-SKU -> item resolution (#4328 reuse of m71)",
         sellerSku: "SKU-MAPPED",
         status: "mapped",
         inventoryItemId: "inv_mapped",
+        inventoryItemIds: ["inv_mapped"],
         catalogItemId: "cat_1",
         productId: "cat_1::",
       },
@@ -82,6 +83,7 @@ describeDb("inventory batch seller-SKU -> item resolution (#4328 reuse of m71)",
         sellerSku: "sku-mapped",
         status: "mapped",
         inventoryItemId: "inv_mapped",
+        inventoryItemIds: ["inv_mapped"],
         catalogItemId: "cat_1",
         productId: "cat_1::",
       },
@@ -90,6 +92,28 @@ describeDb("inventory batch seller-SKU -> item resolution (#4328 reuse of m71)",
       { sellerSku: "SKU-UNKNOWN", status: "missing" },
       { sellerSku: "", status: "missing" },
     ]);
+  });
+
+  it("names every item a SKU stands for, always in the same order", async () => {
+    const pool = pools.inventory;
+    await seed(pool);
+    await pool.query(
+      `INSERT INTO inventory_items (item_id, account_id, catalog_catalog_item_id, product_id, selected_options, storage_location_id, total_quantity)
+       VALUES
+         ('inv_a', 'acc_seller', 'cat_1', 'cat_1::', '[]'::jsonb, 'loc_1', 0),
+         ('inv_other_option', 'acc_seller', 'cat_1', 'cat_1::o', '[{"dimensionId":"d","optionId":"o"}]'::jsonb, 'loc_1', 5)`,
+    );
+
+    const [resolution] = await resolveAccountSellerSkusToInventoryItems(pool, {
+      accountId: "acc_seller",
+      sellerSkus: ["SKU-MAPPED"],
+    });
+
+    expect(resolution).toMatchObject({
+      status: "mapped",
+      inventoryItemId: "inv_mapped",
+      inventoryItemIds: ["inv_a", "inv_mapped"],
+    });
   });
 
   it("never resolves an item belonging to a different account", async () => {

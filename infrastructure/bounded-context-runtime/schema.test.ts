@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { BcApiEntry } from "@chase-sets/bounded-context-module";
+import { eventCorePostgresSchemaSql } from "@chase-sets/event-core-postgres";
 import {
   bootstrapApiModule,
   bootstrapContextDatabase,
@@ -263,7 +264,8 @@ describe("bounded context runtime schema", () => {
     expect(eventSubscriptionSchemaSql).toContain("active_generation bigint NOT NULL DEFAULT 1");
     expect(eventSubscriptionSchemaSql).toContain("rebuilding_generation bigint NULL");
     expect(eventSubscriptionSchemaSql).toContain("target_projection_revision integer NULL CHECK");
-    expect(eventSubscriptionSchemaSql).toContain("ADD COLUMN IF NOT EXISTS target_projection_revision integer NULL");
+    // Applied from the ledger instead: a no-op ALTER would still lock the table at every bootstrap.
+    expect(eventSubscriptionSchemaSql).not.toContain("ALTER TABLE");
   });
 
   it("moves event-store backfills, large indexes, and write-hot fillfactor changes out of boot-time schema SQL", () => {
@@ -273,11 +275,25 @@ describe("bounded context runtime schema", () => {
 
     expect(schemaSql).toContain("CREATE TABLE IF NOT EXISTS event_store_events");
     expect(schemaSql).toContain("CREATE TABLE IF NOT EXISTS example_pages");
+    expect(schemaSql).not.toMatch(/\bALTER (?:TABLE|SEQUENCE)\b/);
     expect(schemaSql).not.toContain("UPDATE event_store_events");
     expect(schemaSql).not.toContain("ALTER COLUMN stream_context_name SET NOT NULL");
-    expect(schemaSql).not.toContain("CREATE INDEX IF NOT EXISTS event_store_events_stream_idx");
+    expect(schemaSql).not.toContain("CREATE INDEX IF NOT EXISTS event_store_events_");
     expect(schemaSql).not.toContain("SET (fillfactor = 90)");
     expect(schemaSql).not.toContain("CREATE TABLE IF NOT EXISTS event_owner_stream_reservations");
+  });
+
+  it("takes the event-core schema out of a context's boot SQL wherever the context lists it", () => {
+    const first = "CREATE TABLE IF NOT EXISTS example_first (id text PRIMARY KEY);";
+    const last = "CREATE TABLE IF NOT EXISTS example_last (id text PRIMARY KEY);";
+
+    const schemaSql = composeModuleSchemaSql({ schemaSql: [first, eventCorePostgresSchemaSql, last].join("\n\n") });
+
+    expect(schemaSql).toContain(`${first}\n\n`);
+    expect(schemaSql).toContain(last);
+    expect(schemaSql.split("CREATE TABLE IF NOT EXISTS event_store_events").length).toBe(2);
+    expect(schemaSql).not.toMatch(/\bALTER (?:TABLE|SEQUENCE)\b/);
+    expect(schemaSql).not.toContain("CREATE INDEX IF NOT EXISTS event_store_events_");
   });
 
   it("applies ledgered schema migrations under an advisory lock", async () => {
@@ -343,7 +359,7 @@ describe("bounded context runtime schema", () => {
       true,
     );
     expect(bootSchemaSql).not.toContain("UPDATE event_store_events");
-    expect(bootSchemaSql).not.toContain("CREATE INDEX IF NOT EXISTS event_store_events_stream_idx");
+    expect(bootSchemaSql).not.toContain("CREATE INDEX IF NOT EXISTS event_store_events_");
     expect(bootSchemaSql).not.toContain("SET (fillfactor = 90)");
     expect(bootSchemaSql).not.toContain("CREATE TABLE IF NOT EXISTS event_owner_stream_reservations");
     expect(
@@ -352,7 +368,27 @@ describe("bounded context runtime schema", () => {
     expect(queryLog.filter((entry) => entry.sql.includes("UPDATE event_store_events")).length).toBe(1);
     expect(
       queryLog.filter((entry) => entry.sql.includes("CREATE INDEX CONCURRENTLY IF NOT EXISTS event_store_events_")),
-    ).toHaveLength(9);
+    ).toHaveLength(6);
+    expect(
+      queryLog.map((entry) => entry.sql).filter((sql) => sql.startsWith("DROP INDEX CONCURRENTLY IF EXISTS")),
+    ).toEqual([
+      "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_stream_idx;",
+      "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_global_idx;",
+      "DROP INDEX CONCURRENTLY IF EXISTS event_store_events_type_idx;",
+    ]);
+    for (const table of [
+      "event_store_events",
+      "event_subscription_checkpoints",
+      "event_projection_group_generations",
+      "event_subscription_applications",
+    ]) {
+      expect(
+        queryLog.filter((entry) => entry.sql.includes(`ALTER TABLE ${table}\n  ADD COLUMN IF NOT EXISTS`)),
+      ).toHaveLength(1);
+    }
+    expect(
+      queryLog.filter((entry) => entry.sql.includes("ALTER SEQUENCE event_store_events_global_position_seq CACHE 1;")),
+    ).toHaveLength(1);
     expect(
       queryLog.filter((entry) => entry.sql.includes("CREATE INDEX CONCURRENTLY IF NOT EXISTS example_pages_")),
     ).toHaveLength(2);
@@ -377,6 +413,8 @@ describe("bounded context runtime schema", () => {
         "20261015_subscription_reaction_output_positions",
         "20261022_configuration_epoch_closure",
         "20261028_owner_stream_reservations",
+        "20261228_event_store_table_upgrades",
+        "20261228_event_store_redundant_indexes",
         "20260703_example_pages_concurrent_indexes",
       ]),
     );

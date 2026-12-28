@@ -6,6 +6,7 @@ import {
   type MarketplaceListingPhotoAssetRole,
   type MarketplaceListingPhotoAssetVariant,
 } from "../domain/domain";
+import type { ListingPhotoImageWork } from "./listing-photo-line";
 import {
   assertDecodedImageWithinBudget,
   DEFAULT_LISTING_EVIDENCE_MAX_SOURCE_PIXELS,
@@ -75,11 +76,12 @@ export type NormalizeListingPhotoInput = Readonly<{
   maxSourcePixels?: number;
   photoStorage: ListingPhotoStorage;
   imageProcessor?: ListingPhotoImageProcessor;
+  /** Decides when the picture is decoded and encoded; storing it is not part of that turn. */
+  imageWork?: ListingPhotoImageWork;
 }>;
 
-export async function normalizeListingPhoto(input: NormalizeListingPhotoInput): Promise<MarketplaceListingPhoto> {
+async function drawListingPhoto(input: NormalizeListingPhotoInput) {
   const imageProcessor = input.imageProcessor ?? sharpListingPhotoImageProcessor;
-  const sourceHash = hashBytes(input.sourceBody);
   // Validate the decoded content is a real image with sane dimensions BEFORE
   // any expensive re-encode, so a malformed file or decompression bomb fails
   // safely rather than exhausting memory during normalization.
@@ -99,6 +101,14 @@ export async function normalizeListingPhoto(input: NormalizeListingPhotoInput): 
       await imageProcessor.resizeToWebp({ body: displayBody, width: spec.width, quality: spec.quality }),
     );
   }
+
+  return { displayBody, displayHash, sourceMetadata, resizedVariants };
+}
+
+export async function normalizeListingPhoto(input: NormalizeListingPhotoInput): Promise<MarketplaceListingPhoto> {
+  const sourceHash = hashBytes(input.sourceBody);
+  const imageWork = input.imageWork ?? ((work) => work());
+  const { displayBody, displayHash, sourceMetadata, resizedVariants } = await imageWork(() => drawListingPhoto(input));
 
   const [source, ...variants] = await allStored(input.photoStorage, [
     storeVariant({

@@ -71,10 +71,7 @@ export async function saveEbayOpenOrders(
     const lines = sold.get(orderId) ?? [];
     // Nothing in it was sold from stock managed here.
     if (!lines.length && !prior) continue;
-    const status =
-      prior && prior.status !== "active"
-        ? prior.status
-        : (order?.status ?? (lines.some((line) => line.cancelled) ? "cancelled" : "active"));
+    const status = prior && prior.status !== "active" ? prior.status : (order?.status ?? endedAs(lines));
     let readiness: EbayOrderReadiness =
       order && status === "active"
         ? ebayOrderReadiness(
@@ -112,6 +109,12 @@ export async function saveEbayOpenOrders(
         payload: { ...identity(job, orderId), status },
       });
   }
+}
+
+/** How an order that left eBay's list ended, by its sales. It shipped unless they say otherwise. */
+function endedAs(lines: readonly SoldLine[]): ChannelOrderFulfillmentStatus {
+  if (lines.some((line) => line.cancelled)) return "cancelled";
+  return lines.length && lines.every((line) => line.detail === "refunded") ? "refunded" : "active";
 }
 
 const identity = (job: EbayOrderReadJob, orderId: string) => ({

@@ -216,6 +216,7 @@ fn line_readiness(line: &Line, sale: Option<&Sale>) -> Readiness {
     let agrees = sale.state == State::Recorded
         && !sale.cancelled
         && sale.detail.as_deref().is_none_or(str::is_empty)
+        && line.refunded != Some(true)
         && sale.quantity == line.quantity;
     if agrees && sale.committed {
         Readiness::Ready
