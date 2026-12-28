@@ -9,12 +9,24 @@ export class ListingPhotosBusyError extends Error {
   }
 }
 
-/** Requests in one line, the one being worked on included, and how many of them one account may have. */
-type LineSize = Readonly<{ places: number; placesPerAccount: number }>;
+/** The upload was given up before its next photo: it took too long, or nobody waits for it any more. */
+export class ListingPhotosTooSlowError extends Error {
+  public constructor() {
+    super("Listing photos took too long to process.");
+    this.name = "ListingPhotosTooSlowError";
+  }
+}
+
+/**
+ * Requests in one line, the one being worked on included, how many of them one account may have, and how long one
+ * may keep its place before no further photo of it is started.
+ */
+type LineSize = Readonly<{ places: number; placesPerAccount: number; limitMs?: number }>;
 
 // An upload holds its files in memory while it waits, up to about 60 MB, so few wait. One account cannot take
-// the last place.
-const UPLOADS: LineSize = { places: 3, placesPerAccount: 2 };
+// the last place. The photo being worked on at the limit is finished first, and the answer still has to arrive
+// within the 60 seconds a proxy in front of the page commonly waits.
+const UPLOADS: LineSize = { places: 3, placesPerAccount: 2, limitMs: 40_000 };
 // A download holds nothing while it waits.
 const DOWNLOADS: LineSize = { places: 10, placesPerAccount: 5 };
 
@@ -34,14 +46,34 @@ export function createListingPhotoLines(imageWork: ListingPhotoImageWork = (work
     return turn;
   };
 
-  const line = ({ places, placesPerAccount }: LineSize) => {
+  /** A photo that has not had its turn when `stopped` fires never gets it, and its request stops waiting at once. */
+  const until =
+    (stopped: AbortSignal): ListingPhotoImageWork =>
+    (work) =>
+      new Promise((resolve, reject) => {
+        const stop = () => reject(new ListingPhotosTooSlowError());
+        if (stopped.aborted) return stop();
+        stopped.addEventListener("abort", stop, { once: true });
+        oneAtATime(async () => {
+          stopped.removeEventListener("abort", stop);
+          if (stopped.aborted) throw new ListingPhotosTooSlowError();
+          return work();
+        }).then(resolve, reject);
+      });
+
+  const line = ({ places, placesPerAccount, limitMs }: LineSize) => {
     const taken: string[] = [];
-    return async <T>(accountId: string, request: (imageWork: ListingPhotoImageWork) => Promise<T>): Promise<T> => {
+    return async <T>(
+      accountId: string,
+      request: (imageWork: ListingPhotoImageWork) => Promise<T>,
+      abandoned?: AbortSignal,
+    ): Promise<T> => {
       const own = taken.filter((account) => account === accountId).length;
       if (taken.length >= places || own >= placesPerAccount) throw new ListingPhotosBusyError();
       taken.push(accountId);
       try {
-        return await request(oneAtATime);
+        const stops = [...(limitMs ? [AbortSignal.timeout(limitMs)] : []), ...(abandoned ? [abandoned] : [])];
+        return await request(until(AbortSignal.any(stops)));
       } finally {
         taken.splice(taken.indexOf(accountId), 1);
       }

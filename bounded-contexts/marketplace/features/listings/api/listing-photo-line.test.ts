@@ -2,13 +2,13 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import sharp from "sharp";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import { createS3ObjectStorage, type ObjectStorage } from "@chase-sets/object-storage";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { hydrateStoredListingPhoto, initialMarketplaceListingState } from "../domain/domain";
-import { ListingPhotosBusyError, type ListingPhotoImageWork } from "./listing-photo-line";
+import { ListingPhotosBusyError, ListingPhotosTooSlowError, type ListingPhotoImageWork } from "./listing-photo-line";
 import { createMarketplaceListingRuntime } from "./runtime";
 
 const context = {
@@ -97,6 +97,7 @@ async function shop(sellers: number, imageWork?: ListingPhotoImageWork, listingP
   const storage = {
     getObject: vi.fn(async () => ({ body, contentType: "image/webp" })),
     putObject: vi.fn(async ({ key }: { key: string }) => ({ key, publicUrl: `https://synthetic.invalid/${key}` })),
+    deleteObjects: vi.fn(async (_keys: readonly string[]) => {}),
   };
   const services = createMarketplaceListingRuntime({
     db: { query: vi.fn(async () => ({ rows: [], rowCount: 0 })) } as never,
@@ -112,13 +113,13 @@ async function shop(sellers: number, imageWork?: ListingPhotoImageWork, listingP
     body,
     storage,
     photoId: photo.photoId,
-    add: (seller: number, photos = 1) =>
+    add: (seller: number, photos = 1, signal?: AbortSignal) =>
       services.addListingPhotos(
-        { ...listings[seller]!, listingPhotoUploads: Array.from({ length: photos }, () => upload) },
+        { ...listings[seller]!, listingPhotoUploads: Array.from({ length: photos }, () => upload), signal },
         context,
       ),
-    replace: (seller: number) =>
-      services.replaceListingPhoto({ ...listings[seller]!, replacedPhotoId: photo.photoId, upload }, context),
+    replace: (seller: number, signal?: AbortSignal) =>
+      services.replaceListingPhoto({ ...listings[seller]!, replacedPhotoId: photo.photoId, upload, signal }, context),
     download: (seller: number) => services.getListingPhotoJpeg({ ...listings[seller]!, photoId: photo.photoId }),
   };
 }
@@ -128,6 +129,21 @@ const settled = (promise: Promise<unknown>) =>
     () => "done",
     (error: unknown) => error,
   );
+
+/** The time limits given out, in order, each passing only when the test says so. */
+function heldLimits() {
+  const limits: { ms: number; pass: () => void }[] = [];
+  vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+    const limit = new AbortController();
+    limits.push({ ms, pass: () => limit.abort() });
+    return limit.signal;
+  });
+  return limits;
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("listing photo line", () => {
   it("works on one photo at a time across uploads, replacements and downloads", async () => {
@@ -251,6 +267,95 @@ describe("listing photo line", () => {
       server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));
     }
+  });
+
+  it("starts no further photo once an upload had its time, and removes the ones it stored", async () => {
+    const limits = heldLimits();
+    const held = heldImageWork();
+    const { add, storage, append } = await shop(1, held.imageWork);
+    const store = storage.putObject.getMockImplementation()!;
+    let stored = () => {};
+    storage.putObject.mockImplementationOnce(async (input) => {
+      await new Promise<void>((resolve) => (stored = resolve));
+      return store(input);
+    });
+
+    const upload = settled(add(0, 3));
+    await held.letGo(1);
+    await vi.waitFor(() => expect(storage.putObject).toHaveBeenCalled());
+    // The limit passes while the first photo is being stored: that one is finished, not cut off.
+    expect(limits.map(({ ms }) => ms)).toEqual([40_000]);
+    limits[0]!.pass();
+    expect(storage.deleteObjects).not.toHaveBeenCalled();
+    stored();
+
+    expect(await upload).toBeInstanceOf(ListingPhotosTooSlowError);
+    expect(held.started).toHaveLength(0);
+    const keys = storage.putObject.mock.calls.map(([{ key }]) => key);
+    expect(keys.length).toBeGreaterThan(1);
+    expect(storage.deleteObjects.mock.calls).toEqual([[expect.arrayContaining(keys)]]);
+    expect(storage.deleteObjects.mock.calls[0]![0]).toHaveLength(keys.length);
+    expect(append).not.toHaveBeenCalled();
+  });
+
+  it("counts the wait for the first turn, and gives the place back without waiting for it", async () => {
+    const limits = heldLimits();
+    const held = heldImageWork();
+    const { add, replace, storage } = await shop(4, held.imageWork);
+
+    const first = add(0);
+    await vi.waitFor(() => expect(held.started).toHaveLength(1));
+    const waiting = [settled(add(1, 2)), settled(replace(2))];
+    await vi.waitFor(() => expect(limits).toHaveLength(3));
+    limits[1]!.pass();
+    limits[2]!.pass();
+    expect(await Promise.all(waiting)).toEqual([
+      expect.any(ListingPhotosTooSlowError),
+      expect.any(ListingPhotosTooSlowError),
+    ]);
+    expect(storage.putObject).not.toHaveBeenCalled();
+
+    // Both places are free again, and the turns that were given up pass without any work.
+    const later = add(3);
+    await held.letGo(4);
+    expect(await settled(first)).toBe("done");
+    expect(await settled(later)).toBe("done");
+    expect(new Set(storage.putObject.mock.calls.map(([{ key }]) => key.split("/").slice(0, -1).join("/"))).size).toBe(
+      2,
+    );
+  });
+
+  it("stops at the next photo when nobody waits for the answer any more", async () => {
+    const held = heldImageWork();
+    const { add, replace, storage, append } = await shop(1, held.imageWork);
+    const visitor = new AbortController();
+
+    const upload = settled(add(0, 3, visitor.signal));
+    await held.letGo(1);
+    await vi.waitFor(() => expect(held.started).toHaveLength(1));
+    visitor.abort();
+    expect(await upload).toBeInstanceOf(ListingPhotosTooSlowError);
+    expect(storage.deleteObjects).toHaveBeenCalledTimes(1);
+    expect(await settled(replace(0, visitor.signal))).toBeInstanceOf(ListingPhotosTooSlowError);
+    expect(append).not.toHaveBeenCalled();
+    await held.letGo(1);
+  });
+
+  it("removes the photos stored before one that cannot be stored", async () => {
+    const { add, storage } = await shop(1);
+    const store = storage.putObject.getMockImplementation()!;
+    let photo = "";
+    storage.putObject.mockImplementation(async (input) => {
+      const folder = input.key.split("/").slice(0, -1).join("/");
+      photo ||= folder;
+      if (folder !== photo) throw new Error("Synthetic storage failure");
+      return store(input);
+    });
+
+    expect(await settled(add(0, 2))).toMatchObject({ message: "Synthetic storage failure" });
+    const removed = storage.deleteObjects.mock.calls.flatMap(([keys]) => keys);
+    expect(removed.length).toBeGreaterThan(1);
+    expect(removed.every((key) => key.startsWith(`${photo}/`))).toBe(true);
   });
 
   it("bounds waiting downloads apart from uploads and reads no file for a refused one", async () => {

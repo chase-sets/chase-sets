@@ -1338,6 +1338,7 @@ export function createAccountListingRoutes(
               purchaseLimits: parsePurchaseLimits(body),
               publicationScope: body.publicationScope as "native" | "channel-only" | undefined,
               listingPhotoUploads,
+              signal: c.req.raw.signal,
               listingIdOverride: parseOptionalTypedIdBoundary(body.listingIdOverride, "lst", "listingIdOverride"),
               ...attempt,
             },
@@ -1353,6 +1354,7 @@ export function createAccountListingRoutes(
               purchaseLimits: parsePurchaseLimits(body),
               publicationScope: body.publicationScope as "native" | "channel-only" | undefined,
               listingPhotoUploads,
+              signal: c.req.raw.signal,
               listingIdOverride: parseOptionalTypedIdBoundary(body.listingIdOverride, "lst", "listingIdOverride"),
               ...attempt,
             },
@@ -1381,6 +1383,7 @@ export function createAccountListingRoutes(
         "command-rejected",
         "evidence-invalid",
         "photos-busy",
+        "photos-too-slow",
         ...authoredTextListingErrors,
         ...listingAttemptErrors,
       ]);
@@ -1419,6 +1422,7 @@ export function createAccountListingRoutes(
           accountId: access.actor.accountId,
           listingId: c.req.param("id"),
           listingPhotoUploads: await parseListingPhotoUploads(formData),
+          signal: c.req.raw.signal,
         },
         context,
       );
@@ -1431,6 +1435,7 @@ export function createAccountListingRoutes(
         "command-rejected",
         "evidence-invalid",
         "photos-busy",
+        "photos-too-slow",
         ...authoredTextListingErrors,
       ]);
     }
@@ -1554,6 +1559,7 @@ export function createAccountListingRoutes(
           slotId: parseOptionalString(formValue(formData, "slotId")),
           viewKind: parseOptionalString(formValue(formData, "viewKind")),
           capturedAt: parseOptionalString(formValue(formData, "capturedAt")),
+          signal: c.req.raw.signal,
         },
         context,
       );
@@ -1566,6 +1572,7 @@ export function createAccountListingRoutes(
         "command-rejected",
         "evidence-invalid",
         "photos-busy",
+        "photos-too-slow",
         ...authoredTextListingErrors,
       ]);
     }

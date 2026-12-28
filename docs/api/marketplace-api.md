@@ -165,6 +165,8 @@ Send the same `lines` and `cost` to the cost preview first. It adds nothing, nee
 
 Listing photos are decoded one at a time in each API process. When too many uploads are waiting, creating a Listing with photos, adding or replacing a photo, and downloading a photo as JPEG return `503 listing_photos_busy` with `Retry-After`. Nothing was stored; send the same request again.
 
+An upload that has waited and worked for 40 seconds starts no further photo and returns `503 listing_photos_too_slow`. The Listing is not created or changed, and the photos already stored are removed. Send fewer photos per request.
+
 High-dollar Listing publication can fail with `validation_failed` when Marketplace requires Listing Photo evidence or account trust before activation. Draft creation remains allowed; only buyer-visible publication is blocked until the Listing and account-risk policy clears.
 
 Putting unlisted stock on sale:

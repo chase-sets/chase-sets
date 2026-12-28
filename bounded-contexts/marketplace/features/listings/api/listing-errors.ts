@@ -5,7 +5,7 @@ import { MarketplaceListingBulkPriceUpdatePolicyError } from "../domain/bulk-pri
 import { MarketplaceEvidenceGovernanceError } from "../domain/evidence-governance";
 import { MarketplaceListingGatePolicyError } from "../domain/listing-gate-policy";
 import { listingErrorContract, type ListingErrorCode } from "../ui/listing-error-contract";
-import { ListingPhotosBusyError } from "./listing-photo-line";
+import { ListingPhotosBusyError, ListingPhotosTooSlowError } from "./listing-photo-line";
 import { MarketplaceListingRequestError } from "./listing-request-error";
 import { MarketplaceAttemptError } from "../../mutation-recovery/api/attempt";
 import { MarketplaceListingEvidenceIncompleteError, MarketplaceSalesFeeQuoteStaleError } from "./runtime";
@@ -79,6 +79,7 @@ function classifyListingError(error: unknown): ListingErrorCode | null {
     }
   }
   if (error instanceof ListingPhotosBusyError) return "photos-busy";
+  if (error instanceof ListingPhotosTooSlowError) return "photos-too-slow";
   if (error instanceof MarketplaceAttemptError)
     return error.code === "invalid_attempt"
       ? "attempt-invalid"

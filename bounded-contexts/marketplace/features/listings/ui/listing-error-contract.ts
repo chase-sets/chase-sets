@@ -102,6 +102,11 @@ export const listingErrorContract = {
     code: "listing_photos_busy",
     copy: "marketplace.features.listings.api.route.error.photosBusy",
   },
+  "photos-too-slow": {
+    status: 503,
+    code: "listing_photos_too_slow",
+    copy: "marketplace.features.listings.api.route.error.photosTooSlow",
+  },
   "listing-gate-policy-invalid": {
     status: 400,
     code: "listing_gate_policy_invalid",
