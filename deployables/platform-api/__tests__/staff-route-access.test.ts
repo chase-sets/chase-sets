@@ -158,10 +158,6 @@ const ANSWERED_ELSEWHERE: readonly Readonly<{ path: RegExp; because: string }>[]
     path: /^\/api\/marketplace\/operations\/(?:accounts\/:accountId\/)?seller-shipping-support$/,
     because: "The service asks the operator authority: seller-checkout-readiness/api/support.test.ts.",
   },
-  {
-    path: /^\/api\/marketplace\/operations\/return-intake(?:\/|$)/,
-    because: "Return intake has its own permissions: return-shipments/api/route.test.ts.",
-  },
 ];
 
 describe("every staff route in the real API", () => {
@@ -189,6 +185,7 @@ describe("every staff route in the real API", () => {
     const { routes, open, recorded } = await refusals(role);
     expect(routes).toContain("GET /api/marketplace/support-requests/ops");
     expect(routes).toContain("POST /api/channels/staff/ebay-account-deletion/lookup");
+    expect(routes).toContain("GET /api/marketplace/operations/return-intake");
     expect(open).toEqual([]);
     // The evidence audit records its own refusals; nothing else is written.
     expect(recorded.filter((event) => !event.streamId.startsWith("support.evidence-access-"))).toEqual([]);

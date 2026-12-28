@@ -9,6 +9,7 @@ import {
   normalizeTcgdexImageAsset,
   type TcgdexObservationPayload,
 } from "./tcgdex-client";
+import type { DecodedPicture } from "../seeding/product-asset-normalization";
 import {
   requireCatalogProviderSourceObservationMappingContract,
   tcgdexPokemonTcgProviderProfile,
@@ -20,11 +21,11 @@ const testImageProcessor = {
     return { width: 734, height: 1024 };
   },
   async normalizeDisplaySource(body: Uint8Array) {
-    return body.slice(1);
+    return { pixels: body.slice(1), width: 734, height: 1024, channels: 4 as const };
   },
-  async resizeToWebp(input: { body: Uint8Array; width: number; quality: number }) {
+  async resizeToWebp(input: { picture: DecodedPicture; width: number; quality: number }) {
     return {
-      body: new Uint8Array([input.width % 251, input.quality, input.body.byteLength]),
+      body: new Uint8Array([input.width % 251, input.quality, input.picture.pixels.byteLength]),
       width: input.width,
       height: Math.round(input.width * 1.4),
     };

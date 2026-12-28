@@ -1150,7 +1150,7 @@ it("admits only the exact relevance rank transport delta for a mounted continuat
   const projection =
     "catalog_item_id, slug, language_code, title_i18n, title, subtitle_i18n, subtitle, display_badges, description_i18n, description, blueprint_id, blueprint_name, status, category_names, category_slugs, tags, image_urls, product_asset_sets, image_fallback, lowest_price_amount, lowest_price_currency_code, visible_quantity, updated_at, candidate.search_rank::text AS search_rank, search_base_match, search_title_identity, search_exact_tier";
   const sql = canonical(original.sql)
-    .replace(/^SELECT \* /, `SELECT ${projection} `)
+    .replace(/^SELECT \*, /, `SELECT ${projection}, `)
     .replace("search_base_match DESC, search_rank DESC", "search_base_match DESC, candidate.search_rank DESC");
   const oracle = [{ phase: "list", statement: original, rows: [] }] satisfies Array<Trace & { rows: unknown[] }>;
   const withSql = (sql: string) => [{ phase: "list" as const, statement: { ...original, sql } }];
@@ -1160,7 +1160,8 @@ it("admits only the exact relevance rank transport delta for a mounted continuat
     original.sql,
     sql.replace("candidate.search_rank DESC", "search_rank DESC"),
     sql.replace("search_base_match::integer, search_rank)", "search_base_match::integer, search_rank::text)"),
-    sql.replace("FROM discovery_search_items", "FROM another_table"),
+    sql.replace("FROM discovery_search_items WHERE", "FROM another_table WHERE"),
+    sql.replace("FROM discovery_search_items AS printed", "FROM another_table AS printed"),
     sql.replace("title ASC", "title DESC"),
     sql.replace(/LIMIT (\$\d+)$/, "LIMIT ($1 + 1)"),
   ]) {

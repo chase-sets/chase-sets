@@ -109,7 +109,7 @@
         "routeId": "account-payment-new",
         "actions": ["Accept current Terms of Service before using wallet credit"],
         "command": "Identity Terms of Service acceptance command",
-        "helperUses": ["navigateAfterWriteWithPlatformPostWriteToken"]
+        "helperUses": ["navigateAfterWrite"]
       },
       "destination": {
         "routeId": "account-payment-new",
@@ -141,7 +141,7 @@
         "routeId": "account-payment-new",
         "actions": ["Create account payment"],
         "command": "Payments payment creation command",
-        "helperUses": ["navigateAfterWriteWithPlatformPostWriteToken"]
+        "helperUses": ["navigateAfterWrite"]
       },
       "destination": {
         "routeId": "account-payment",
@@ -200,7 +200,7 @@
         "routeId": "account-payment",
         "actions": ["Refresh or continue payment detail after payment command"],
         "command": "Payments detail commands",
-        "helperUses": ["navigateAfterWriteWithPlatformPostWriteToken", "loadAfterWrite"]
+        "helperUses": ["navigateAfterWrite", "loadAfterWrite"]
       },
       "destination": {
         "routeId": "account-payment",

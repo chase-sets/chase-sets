@@ -96,6 +96,7 @@ export function createFulfillmentReturnIntakeMcpHandlers(
       context: createActorEventStoreContext(operator),
       command: {
         type: "CompleteReturnShipmentFacilityIntake",
+        completedAt: new Date().toISOString(),
         intake: {
           facilityId,
           stationId: requiredString(args, "stationId"),
@@ -180,6 +181,7 @@ export function createFulfillmentReturnIntakeMcpHandlers(
         stationId: requiredString(args, "stationId"),
         operatorUserId: operator.userId,
         receivedAt: requiredString(args, "receivedAt"),
+        recordedAt: new Date().toISOString(),
         packageCondition: requiredString(args, "packageCondition"),
         sealCondition: requiredString(args, "sealCondition"),
         measuredWeightOunces: optionalNumber(args, "measuredWeightOunces"),

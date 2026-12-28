@@ -272,6 +272,8 @@ export type RecordReturnShipmentDeliveredCommand = Readonly<{
 export type CompleteReturnShipmentFacilityIntakeCommand = Readonly<{
   type: "CompleteReturnShipmentFacilityIntake";
   intake: ReturnShipmentFacilityIntake;
+  /** When the operator finished the intake. The event's own time keeps it. */
+  completedAt: string;
   metadata: ReturnShipmentFactMetadata;
 }>;
 
@@ -854,7 +856,7 @@ export const decideReturnShipment: AggregateDecider<ReturnShipmentState, ReturnS
     case "CompleteReturnShipmentFacilityIntake": {
       assert(state.returnShipmentId !== null, "Return shipment must be requested first.");
       assert(state.remedyId !== null, "Return shipment must reference a remedy.");
-      const intake = normalizeReturnShipmentFacilityIntake(command.intake);
+      const intake = normalizeReturnShipmentFacilityIntake(command.intake, command.completedAt);
       const metadata = normalizeMetadata(state.remedyId!, command.metadata);
       assert(
         state.destinationSnapshot?.destinationType === "platform-facility",
@@ -915,7 +917,7 @@ export const decideReturnShipment: AggregateDecider<ReturnShipmentState, ReturnS
       const correction = normalizeReturnShipmentIntakeCorrection(command.correction);
       assert(
         Date.parse(correction.correctedAt) >= Date.parse(state.facilityIntake.receivedAt),
-        "An intake correction cannot predate intake completion.",
+        "An intake correction cannot be earlier than the package's receipt.",
       );
       return [
         {

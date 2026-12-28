@@ -426,6 +426,32 @@ describe("wallet-funding-prepaid-balance-switch", () => {
   });
 });
 
+describe("wallet-funding-stopped-by-its-limits-policy", () => {
+  it("refuses new payments while no method is allowed, and lets a started one be paid", async () => {
+    const confirmed = { ...createInput, quoteFingerprint: harness().quote.quote_fingerprint };
+    const started = harness();
+    await started.runtime.create(confirmed, context);
+    const stopped = { resolveLimits: async () => ({ ...defaultWalletFundingLimits, allowedMethods: [] }) };
+
+    const fresh = harness(stopped);
+    for (const input of [createInput, confirmed])
+      await expect(fresh.runtime.create(input, context)).rejects.toMatchObject({ code: "funding_method_not_allowed" });
+    expect(fresh.gateway.createPaymentSession).not.toHaveBeenCalled();
+    expect(await fresh.runtime.availability(identity.accountId)).toEqual({
+      available: false,
+      reason: "funding_method_not_allowed",
+    });
+
+    const later = harness({ eventStore: started.store, ...stopped });
+    later.gateway.retrievePaymentResult = vi.fn(async () => providerResult("pending", "requires_payment_method"));
+    later.gateway.retrieveWalletFundingConfirmation = vi.fn(async () => confirmation);
+    later.gateway.cancelPayment = vi.fn(async () => providerResult("cancelled", "canceled"));
+    await later.runtime.reconcile(context);
+    expect(later.gateway.cancelPayment).not.toHaveBeenCalled();
+    expect((await later.runtime.check(identity.accountId, fundingId, context))?.paymentState).toBe("ready");
+  });
+});
+
 describe("wallet-funding-started-already", () => {
   const confirmed = { ...createInput, quoteFingerprint: harness().quote.quote_fingerprint };
   async function paid() {
