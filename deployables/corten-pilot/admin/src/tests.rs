@@ -1456,6 +1456,8 @@ async fn operator_pages() {
             "/api/catalog/dimensions/bulk-lifecycle/preview",
             json!({ "action": "deprecate", "selection": { "mode": "ids", "ids": ["dim_seed"] } }),
         ),
+        // The refused publish: this item has no display template, so Catalog changes nothing.
+        ("/api/catalog/items/cat_named_untemplated/publish", json!({})),
     ];
     only_reads(&exercise_browser("../scripts/smoke-operator-pages.mjs", "pages").await, &opened);
 }
@@ -3765,6 +3767,11 @@ async fn lifecycle_changes_go_to_their_api_routes_and_a_refusal_is_the_forms_mes
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.starts_with(r#"<form class="detail-page__lifecycle" id="catalog-lifecycle""#), "{html}");
     assert!(html.contains("Only a deprecated dimension can be archived."), "{html}");
+    // Without a script the whole page is drawn again, and the browser goes to the refusal in it.
+    let (_, _, html) =
+        pilot.send(post("/catalog/dimensions/dim_seed/lifecycle", "action=archive&status=deprecated", false)).await;
+    let (_, refusal) = html.split_once(r#"<div tabindex="-1" autofocus>"#).unwrap_or_else(|| panic!("{html}"));
+    assert!(refusal.split("</div>").next().unwrap().contains("Only a deprecated dimension can be archived."), "{html}");
 
     let writes = pilot.catalog_writes().len();
     let (status, _, html) = pilot.send(post("/catalog/dimensions/dim_seed/lifecycle", "action=delete&status=active", true)).await;
@@ -4861,8 +4868,16 @@ async fn publishing_an_item_says_why_its_name_is_not_ready_and_what_to_do() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(html.contains("because the name buyers see isn") && html.contains(templates), "{html}");
     assert!(!html.contains("Display identity is"), "{html}");
+    // The form is far down the page, so without a script the browser goes to the refusal in it.
+    let focused = |html: &str| {
+        assert_eq!(html.matches(" autofocus").count(), 1, "{html}");
+        html.split_once(r#"<div tabindex="-1" autofocus>"#).unwrap().1.split_once("</div>").unwrap().0.to_owned()
+    };
+    assert!(focused(&html).contains("because the name buyers see isn"), "{html}");
     let (_, _, html) = pilot.send(publish("ready")).await;
-    assert!(html.contains("Catalog Item blueprint must be active before publish."), "{html}");
+    assert!(focused(&html).contains("Catalog Item blueprint must be active before publish."), "{html}");
+    let (_, _, html) = pilot.send(get("/catalog/catalog-items/cat_named_ready/publish", Some("staff"))).await;
+    assert!(!html.contains(" autofocus"), "nothing was refused: {html}");
 }
 
 /// What each fold on a page is titled, with the note beside it, in order.
@@ -9936,6 +9951,9 @@ async fn commercial_terms_lists_the_published_schedule_and_the_active_and_schedu
     }
     let order: Vec<usize> = ["Business 2099", "Vault override", "Business 2026"].iter().map(|l| html.find(l).unwrap()).collect();
     assert!(order.windows(2).all(|w| w[0] < w[1]), "in the home read's order: {order:?}");
+    // The status is a word on the page, never the code the API keeps it as.
+    assert_eq!(html.matches(">Active</span>").count(), 3, "{html}");
+    assert!(!html.contains(">active<"), "{html}");
     let reads: Vec<_> = pilot.calls_to(TERMS_API).into_iter().map(|c| c.path).collect();
     assert!(reads.iter().any(|p| p == "/api/commercial-terms/home"), "{reads:?}");
     assert!(!reads.iter().any(|p| p.contains("/schedules?") || p.contains("/agreements?")), "no list reads: {reads:?}");
@@ -9957,13 +9975,15 @@ async fn a_terms_sheet_compares_and_revises_and_the_old_addresses_open_it() {
     );
     assert!(html.contains(r#"value="revise-schedule""#) && html.contains(r#"value="cts_next""#), "{html}");
     assert!(html.contains("No revisions recorded yet."), "{html}");
+    assert!(html.contains("<dd>Active</dd>") && html.contains("<dd>Business</dd>"), "{html}");
 
     let (status, _, html) = pilot.send(get("/commerce/terms?agreement=cag_1", Some("terms-viewer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     for text in [
         "Compare with published seller terms",
         "Account override",
-        "agreement.created \u{b7} active",
+        "<dd>Active</dd>",
+        "Created \u{b7} Active",
         "Changed by usr_ops",
         r#"value="425""#,
     ] {
