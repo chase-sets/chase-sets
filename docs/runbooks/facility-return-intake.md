@@ -70,6 +70,6 @@ Use this procedure when a package physically arrives at a platform return facili
 
 ## Evidence privacy and retention
 
-- Evidence objects are written privately and read only through the API, by staff with `return-intake.view`, for the facility the evidence was recorded at.
+- Evidence objects are written privately and read only through the permission- and facility-scoped API.
 - Responses use `private, no-store`, content sniffing is disabled, and expired evidence is no longer served.
 - The `return-intake/` object-storage prefix must have a 365-day lifecycle deletion rule. Changing the retention window requires Privacy and Security approval.
