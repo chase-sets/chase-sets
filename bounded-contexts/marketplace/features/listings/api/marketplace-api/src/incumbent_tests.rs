@@ -84,12 +84,7 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
-        (
-            PAGES,
-            "function parsePage(",
-            "\n}\n",
-            0xff76_d7e6_3e0e_2290,
-        ),
+        (PAGES, "function parsePage(", "\n}\n", 0xff76_d7e6_3e0e_2290),
         (ROUTES, "const momentSchema", "\n}\n", 0x1ec9_4e57_370c_8632),
         (
             STORED_PHOTOS,
