@@ -21,6 +21,8 @@ export type SellerOrderCapacityGroup = Readonly<{
   orderIds: readonly string[];
   /** Accepted Offers are binding sales: their Orders are claimed even over the seller's cap. */
   mayExceedCap?: boolean;
+  /** The accepted Offers' sources, whose reserved places (offer-order-admission.ts) these Orders use. */
+  offerSourceIds?: readonly string[];
 }>;
 
 export type SellerOrderCapacityClaimResult = Readonly<{
@@ -31,7 +33,7 @@ export type SellerOrderCapacityReconcileResult = Readonly<{
   atCapacity: boolean;
 }>;
 
-async function seedAndLockCapacityRow(
+export async function seedAndLockCapacityRow(
   client: Pick<PgQueryable, "query">,
   sellerAccountId: string,
 ): Promise<number | null> {
@@ -52,7 +54,7 @@ async function seedAndLockCapacityRow(
   return raw === null ? null : Number(raw);
 }
 
-async function countOpenClaims(client: Pick<PgQueryable, "query">, sellerAccountId: string): Promise<number> {
+export async function countOpenClaims(client: Pick<PgQueryable, "query">, sellerAccountId: string): Promise<number> {
   const result = await client.query<{ open_count: number | string }>(
     `SELECT count(*)::integer AS open_count
      FROM ordering_seller_open_order_claims
@@ -61,6 +63,22 @@ async function countOpenClaims(client: Pick<PgQueryable, "query">, sellerAccount
     [sellerAccountId],
   );
   return Number(result.rows[0]?.open_count ?? 0);
+}
+
+/** Orders that Offers being accepted will add: reserved, not created yet and not expired. */
+export async function countReservedOfferOrders(
+  client: Pick<PgQueryable, "query">,
+  sellerAccountId: string,
+): Promise<number> {
+  const result = await client.query<{ reserved_count: number | string }>(
+    `SELECT count(DISTINCT (source_id, order_key))::integer AS reserved_count
+     FROM ordering_offer_order_admissions
+     WHERE seller_account_id = $1
+       AND status = 'reserved'
+       AND expires_at > now()`,
+    [sellerAccountId],
+  );
+  return Number(result.rows[0]?.reserved_count ?? 0);
 }
 
 /**
@@ -98,7 +116,9 @@ export async function loadSellerOpenOrderCount(db: PgQueryable, sellerAccountId:
  * `max_open_orders` is rejected as a group -- the other sellers' groups in
  * the same plan still claim and proceed, mirroring how per-seller plan
  * splitting already isolates failures elsewhere in ordering. A group that
- * may exceed the cap is always claimed, so the open count can pass it.
+ * may exceed the cap is always claimed, so the open count can pass it. Places
+ * reserved for Offers being accepted count against every other group, and
+ * become this group's own in the same transaction as its claims.
  *
  * `onClaimed` is called once per seller that successfully claims (outside
  * the claiming transaction, since it appends the At Capacity signal event
@@ -168,7 +188,10 @@ export async function claimSellerOrderCapacity(
 
       if (
         !group.mayExceedCap &&
-        (await countOpenClaims(client, group.sellerAccountId)) + group.orderIds.length > lockedCap
+        (await countOpenClaims(client, group.sellerAccountId)) +
+          (await countReservedOfferOrders(client, group.sellerAccountId)) +
+          group.orderIds.length >
+          lockedCap
       ) {
         return false;
       }
@@ -179,6 +202,16 @@ export async function claimSellerOrderCapacity(
            VALUES ($1, $2, 'claimed', now())
            ON CONFLICT (order_id) DO NOTHING`,
           [orderId, group.sellerAccountId],
+        );
+      }
+      if (group.offerSourceIds?.length) {
+        await client.query(
+          `UPDATE ordering_offer_order_admissions
+           SET status = 'used'
+           WHERE seller_account_id = $1
+             AND source_id = ANY($2::text[])
+             AND status = 'reserved'`,
+          [group.sellerAccountId, group.offerSourceIds],
         );
       }
       return true;

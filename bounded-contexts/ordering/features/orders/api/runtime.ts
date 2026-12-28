@@ -1981,13 +1981,15 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       group.push(generatedOrderIds[index]!);
       capacityGroups.set(draft.sellerAccountId, group);
     });
+    const acceptedOffers = plan.orderDrafts.every((draft) => draft.sourceType === "offer-acceptance");
     const capacityClaimResult = await claimSellerOrderCapacity(
       deps.db,
       [...capacityGroups.entries()].map(
         ([sellerAccountId, orderIdsForSeller]): SellerOrderCapacityGroup => ({
           sellerAccountId,
           orderIds: orderIdsForSeller,
-          mayExceedCap: plan.orderDrafts.every((draft) => draft.sourceType === "offer-acceptance"),
+          mayExceedCap: acceptedOffers,
+          offerSourceIds: acceptedOffers ? plan.orderDrafts.flatMap((draft) => draft.sourceReferenceId ?? []) : [],
         }),
       ),
       (sellerAccountId) => reconcileAndSignalSellerCapacity(sellerAccountId, context, governedSource),

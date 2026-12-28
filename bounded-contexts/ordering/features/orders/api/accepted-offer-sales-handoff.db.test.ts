@@ -25,6 +25,7 @@ import { Hono } from "hono";
 import { module as orderingModule, contextManifest } from "../../../index";
 import { buildOrderingApi, type OrderingApiEnv } from "../../../api";
 import type { OrderingServices } from "../../../support/runtime-support/services";
+import { createOfferOrderAdmission } from "./offer-order-admission";
 import { context, productMeasureForCandidate, shipFromAddress, shippingAddress } from "./runtime-test-harness";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -535,6 +536,34 @@ describeDb("accepted Offer to receipted Sales on independent stores", () => {
       await runtime.reaction.runOnce();
       expect(await createdOrders()).toHaveLength(2);
       expect(await runtime.services.orders.getSellerOpenOrderCount(seller)).toBe(3);
+    });
+
+    it.each(["single", "batch"] as const)("uses the places a %s acceptance reserved", async (kind) => {
+      const runtime = compose();
+      await cap(3);
+      await openOrders(1);
+      const batch = kind === "batch" ? { acceptanceBatchId: "batch_reserved", acceptanceBatchSize: 2 } : {};
+      const offers = [
+        { ...(await supply("reserved_first")), ...batch },
+        { ...(await supply("reserved_second")), ...batch, buyerAccountId: "acc_handoff_other_buyer" },
+      ];
+      const admission = createOfferOrderAdmission(pools.ordering);
+      for (const offer of offers) {
+        await expect(
+          admission.admit({
+            attemptId: `attempt_${offer.offerId}`,
+            sellerAccountId: seller,
+            offers: [{ ...offer, sourceId: batch.acceptanceBatchId ?? offer.offerId }],
+          }),
+        ).resolves.toEqual({ status: "admitted" });
+        await accept(offer, "above");
+      }
+      await runtime.reaction.runOnce();
+      expect(await createdOrders()).toHaveLength(2);
+      expect(await runtime.services.orders.getSellerOpenOrderCount(seller)).toBe(3);
+      expect(
+        (await pools.ordering.query<{ status: string }>("SELECT status FROM ordering_offer_order_admissions")).rows,
+      ).toEqual([{ status: "used" }, { status: "used" }]);
     });
 
     it("orders a whole batch for two buyers with one place left", async () => {
