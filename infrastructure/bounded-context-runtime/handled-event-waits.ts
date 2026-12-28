@@ -137,13 +137,15 @@ export async function findHandledEventRequirements<Candidate extends HandledEven
     )
   ).flatMap((healthy) => healthy ?? []);
   const inReach = judged.filter(
-    ({ candidate, checkpoint }) =>
-      BigInt(candidate.receiptPosition) - checkpoint <= HANDLED_EVENT_SCAN_MAX_POSITIONS,
+    ({ candidate, checkpoint }) => BigInt(candidate.receiptPosition) - checkpoint <= HANDLED_EVENT_SCAN_MAX_POSITIONS,
   );
 
   await Promise.all(
     [...groupBy(inReach, ({ candidate }) => candidate.sourcePool)].map(async ([pool, ofPool]) => {
-      const after = ofPool.reduce((low, { checkpoint }) => (checkpoint < low ? checkpoint : low), ofPool[0]!.checkpoint);
+      const after = ofPool.reduce(
+        (low, { checkpoint }) => (checkpoint < low ? checkpoint : low),
+        ofPool[0]!.checkpoint,
+      );
       const through = ofPool.reduce((high, { candidate }) => {
         const position = BigInt(candidate.receiptPosition);
         return position > high ? position : high;

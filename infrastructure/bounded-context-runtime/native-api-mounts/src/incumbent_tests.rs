@@ -59,7 +59,7 @@ fn the_typescript_is_the_one_this_follows() {
                 "export async function findHandledEventRequirements<",
                 "\nasync function readHealthyCheckpoints<",
             ),
-            0xf42c_9b44_0ebf_7b19,
+            0x4b25_82ad_647d_35fb,
         ),
         (
             part(HANDLED, "function selects(", "\n}\n"),

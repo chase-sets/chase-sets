@@ -9,10 +9,11 @@ import { ProjectionFreshnessTimeoutError, waitForProjectionFreshness } from "./i
 // The rule itself runs against Postgres in handled-event-waits.db.test.ts.
 describe("freshness by handled events", () => {
   function fixture() {
-    const query = vi.fn(async (text: string, _values?: readonly unknown[]): Promise<unknown> =>
-      text.startsWith("SET LOCAL")
-        ? [{ rows: [] }, { rows: [] }]
-        : { rows: [{ checkpoint_key: "orders:ordering:v1", checkpoint: "8" }] },
+    const query = vi.fn(
+      async (text: string, _values?: readonly unknown[]): Promise<unknown> =>
+        text.startsWith("SET LOCAL")
+          ? [{ rows: [] }, { rows: [] }]
+          : { rows: [{ checkpoint_key: "orders:ordering:v1", checkpoint: "8" }] },
     );
     const pool = { query } as never;
     const runner = {
@@ -112,7 +113,10 @@ describe("freshness by handled events", () => {
       projectionName: "reaction",
       handlerKind: "reaction",
       subscriptionRunners: [
-        { ...group.subscriptionRunners[0]!, readReceiptApplicationOutputs: async () => ({ state: "pending" as const, outputPositions: [] }) },
+        {
+          ...group.subscriptionRunners[0]!,
+          readReceiptApplicationOutputs: async () => ({ state: "pending" as const, outputPositions: [] }),
+        },
       ],
     };
     const dependencies = [{ targetContextName: "ordering", projectionName: "reaction" }, ...input.dependencies];

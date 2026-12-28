@@ -96,7 +96,6 @@ const deskModule = defineBoundedContextModule({
 });
 
 type Pools = Readonly<Record<"shop" | "desk", PgTransactionalPool>>;
-type Written = Readonly<{ eventType: string }>;
 
 describeDb("waits for handled events only", () => {
   let urls: Readonly<Record<"shop" | "desk", string>>;
@@ -271,7 +270,10 @@ describeDb("waits for handled events only", () => {
       handledEventWaits: { skipped: 1 },
     });
     await expect(read("shop.items", positions[many]!)).rejects.toMatchObject({
-      details: { ...behind(positions[many]!).details, handledEventWaits: { keptCheckpointRule: 1, queryFailed: false } },
+      details: {
+        ...behind(positions[many]!).details,
+        handledEventWaits: { keptCheckpointRule: 1, queryFailed: false },
+      },
     });
   });
 
@@ -280,8 +282,10 @@ describeDb("waits for handled events only", () => {
     const query = single.shop.query.bind(single.shop);
     // Left alone, it would answer, and the query would not count as failed.
     const slow = "; SELECT '1' AS position, 'none' AS event_type, 'none' AS stream_id FROM pg_sleep(20)";
-    const slowed = vi.spyOn(single.shop, "query").mockImplementation(((text: string, values?: readonly unknown[]) =>
-      query(text.startsWith("SET LOCAL") ? text.replace(/;.*$/su, slow) : text, values)) as never);
+    const slowed = vi
+      .spyOn(single.shop, "query")
+      .mockImplementation(((text: string, values?: readonly unknown[]) =>
+        query(text.startsWith("SET LOCAL") ? text.replace(/;.*$/su, slow) : text, values)) as never);
     try {
       await expect(read("shop.items", note!)).rejects.toMatchObject({
         details: { ...behind(note!).details, handledEventWaits: { keptCheckpointRule: 1, queryFailed: true } },
@@ -321,7 +325,7 @@ describeDb("waits for handled events only", () => {
       streamId,
       expectedVersion: "no_stream",
       context: createAccountUserTestRequestContext().context!,
-      events: eventTypes.map((eventType): Written & { payload: object } => ({ eventType, payload: {} })),
+      events: eventTypes.map((eventType) => ({ eventType, payload: {} })),
     });
     return events.map((event) => event.globalPosition);
   }
