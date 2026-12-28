@@ -1,7 +1,11 @@
 import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
-import { composeModuleSchemaSql } from "@chase-sets/bounded-context-runtime";
+import {
+  composeModuleSchemaSql,
+  createProjectionAwarePool,
+  createSubscriptionRunner,
+} from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -11,6 +15,7 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
+import { realtimeOutboxSchemaSql } from "@chase-sets/platform-runtime/realtime";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { createSettlementPayoutReviewHoldPort } from "../../settlement/features/wallets/api/payout-review-hold-port";
 import { createPayoutReviewHoldRuntime } from "../../settlement/features/wallets/api/payout-review-hold-runtime";
@@ -20,6 +25,7 @@ import { reportedContentSchemaSql } from "../features/reported-content/read-mode
 import { createRiskAlertRoutes } from "../features/risk-alerts/api/http";
 import { createRiskAlertRuntime } from "../features/risk-alerts/api/runtime";
 import { riskAlertsSchemaSql } from "../features/risk-alerts/read-model/schema";
+import { module as platformOperations } from "../index";
 
 const baseUrl = process.env.TEST_DATABASE_URL;
 if (!baseUrl && process.env.CI) throw new Error("TEST_DATABASE_URL is required for operator action DB proof.");
@@ -49,6 +55,10 @@ const actions = [
     holds: 1,
     // The hold is placed before the action is recorded, so the action is recorded all the same.
     overtaken: 200,
+    projection: "risk-alert-queue-projection",
+    shown: "SELECT last_action_at::text AS at FROM platform_operations_risk_alert_queue_pages",
+    // Its queue shows the action that comes last in the stream, whatever its time.
+    clocks: { shows: 1, first: 409 },
   },
   {
     name: "a reported listing's removal",
@@ -63,6 +73,10 @@ const actions = [
     ],
     holds: 0,
     overtaken: 409,
+    projection: "reported-content-queue-projection",
+    shown: "SELECT last_action_at::text AS at FROM platform_operations_reported_content_queue_pages",
+    // Its queue shows the action that is latest in time, wherever it is in the stream.
+    clocks: { shows: 0, first: 500 },
   },
 ] as const;
 
@@ -82,24 +96,66 @@ describeDb.each(actions)("an operator action sent more than once: $name", (actio
     await resetMultiContextTestSchemas(pools);
     await pools.settlement.query(composeModuleSchemaSql({ schemaSql: "" }));
     const db = pools["platform-operations"];
-    await db.query(composeModuleSchemaSql({ schemaSql: `${reportedContentSchemaSql}\n${riskAlertsSchemaSql}` }));
+    await db.query(
+      composeModuleSchemaSql({
+        schemaSql: [reportedContentSchemaSql, riskAlertsSchemaSql, realtimeOutboxSchemaSql].join("\n\n"),
+      }),
+    );
     await db.query(
       `INSERT INTO platform_operations_reported_content_queue_pages
        (target_type, target_id, status, report_count, first_reported_at, last_reported_at, updated_at)
        VALUES ('listing', $1, 'needs-review', 1, now(), now(), now())`,
       [listing],
     );
-    await db.query(
+    await raiseAlert();
+  });
+  afterAll(async () => {
+    if (pools) await closeMultiContextTestPools(pools);
+  });
+
+  const raiseAlert = () =>
+    pools["platform-operations"].query(
       `INSERT INTO platform_operations_risk_alert_queue_pages
        (alert_id, account_id, alert_kind, status, severity, manual_payout_review_candidate,
         first_triggered_at, last_triggered_at, updated_at)
        VALUES ('ral_1', $1, 'chargeback-velocity', 'needs-review', 'high', true, now(), now(), now())`,
       [seller],
     );
-  });
-  afterAll(async () => {
-    if (pools) await closeMultiContextTestPools(pools);
-  });
+
+  /** The queue reads the actions recorded since it last did, as the worker has it do. */
+  async function readIntoQueue() {
+    const db = pools["platform-operations"];
+    const services = platformOperations.createServices(createProjectionAwarePool(db), {});
+    const subscription = platformOperations.buildSubscriptions!(services).find(
+      ({ projectionName, sourceContextName }) =>
+        projectionName === action.projection && sourceContextName === "platform-operations",
+    )!;
+    await createSubscriptionRunner("platform-operations", db, db, subscription).runOnce();
+  }
+  /** When the action the queue shows as the latest was recorded, as a page reads it. */
+  const shown = async () => (await pools["platform-operations"].query<{ at: string | null }>(action.shown)).rows[0]!.at;
+  /** Records an action at each of `times`, by servers whose clocks say so. */
+  async function recordAt(times: readonly string[]) {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      for (const now of times) {
+        vi.setSystemTime(now);
+        expect((await desk()(null, { action: action.otherAction })).status).toBe(200);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+    expect((await recorded()).map((event) => event.payload.recordedAt)).toEqual(times);
+  }
+  /** 409 when a page that shows `seen` is refused, 500 when its action reaches the store, which is down. */
+  const asked = async (seen: string) =>
+    (
+      await desk({ append: () => async () => Promise.reject(new Error("reached the store")) })(
+        createId(action.prefix),
+        { action: action.otherAction },
+        seen,
+      )
+    ).status;
 
   const holds = () =>
     createPayoutReviewHoldRuntime({ eventStore: createPostgresEventStore({ pool: pools.settlement }) });
@@ -381,29 +437,47 @@ describeDb.each(actions)("an operator action sent more than once: $name", (actio
     expect(await holdsPlaced()).toBe(0);
   });
 
-  it("records it after two actions whose servers' clocks disagree, whichever the page shows as the latest", async () => {
-    const [first, second] = ["2026-12-28T12:00:01.000Z", "2026-12-28T12:00:00.000Z"];
-    const send = desk();
-    vi.useFakeTimers({ toFake: ["Date"] });
-    try {
-      for (const now of [first, second]) {
-        vi.setSystemTime(now);
-        expect((await send(null, { action: action.otherAction })).status).toBe(200);
-      }
-    } finally {
-      vi.useRealTimers();
-    }
-    expect((await recorded()).map((event) => event.payload.recordedAt)).toEqual([first, second]);
+  it("takes the action its queue shows for the latest when two servers' clocks disagree", async () => {
+    const times = ["2026-12-28T12:00:01.000Z", "2026-12-28T12:00:00.000Z"] as const;
+    await recordAt(times);
+    await readIntoQueue();
+    const latest = (await shown())!;
+    expect(Date.parse(latest)).toBe(Date.parse(times[action.clocks.shows]));
 
-    expect((await send(createId(action.prefix), {}, "2026-12-28T11:59:59.000Z")).status).toBe(409);
-    // A refused action changes nothing, so both pages are asked about the same two actions.
-    for (const seen of [first, second]) {
-      const answer = await desk({ append: () => async () => Promise.reject(new Error("reached the store")) })(
-        createId(action.prefix),
-        {},
-        seen,
-      );
-      expect(answer.status, seen).toBe(500);
-    }
+    expect(await asked(latest)).toBe(500);
+    expect(await asked(times[0])).toBe(action.clocks.first);
+    expect(await asked(times[1])).toBe(500);
+    // No action was recorded at these times: an earlier page is behind, and a later one is not held up.
+    expect(await asked("2026-12-28T11:59:59.000Z")).toBe(409);
+    expect(await asked("2026-12-28T12:00:02.000Z")).toBe(500);
+    expect(await asked("none")).toBe(409);
+  });
+
+  it("does not hold up a page that shows the latest of two actions of the same millisecond", async () => {
+    await recordAt(["2026-12-28T12:00:00.000Z", "2026-12-28T12:00:00.000Z"]);
+    await readIntoQueue();
+
+    expect(await asked((await shown())!)).toBe(500);
+  });
+
+  it.runIf(action.prefix === "raa")("does not hold up an alert whose queue lost its action in a replay", async () => {
+    const colleague = desk({ userId: createId("usr") });
+    expect((await colleague(createId(action.prefix), { action: action.otherAction }, "none")).status).toBe(200);
+    // The queue has not read the action yet, so the page that shows none is only behind.
+    expect(await shown()).toBeNull();
+    expect(await asked("none")).toBe(409);
+
+    // A replay that reads the action before the facts that raise the alert finds no row to put it on.
+    await pools["platform-operations"].query("DELETE FROM platform_operations_risk_alert_queue_pages");
+    await readIntoQueue();
+    await raiseAlert();
+    expect(await shown()).toBeNull();
+    expect((await desk()(createId(action.prefix), { action: action.otherAction }, "none")).status).toBe(200);
+
+    // The queue shows the next one again, and a page without it is behind before and after that.
+    expect(await asked("none")).toBe(409);
+    await readIntoQueue();
+    expect(await shown()).not.toBeNull();
+    expect(await asked("none")).toBe(409);
   });
 });
