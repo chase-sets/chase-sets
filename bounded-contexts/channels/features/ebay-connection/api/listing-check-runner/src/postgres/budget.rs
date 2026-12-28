@@ -18,7 +18,8 @@ pub(crate) const USED: &str = "SELECT
      WHERE reserved_at>now()-make_interval(secs=>$2))::integer AS app_calls,
    (SELECT count(*) FROM channels_ebay_listing_census_reservations
      WHERE binding_id=$1 AND reserved_at>now()-make_interval(secs=>$2))::integer AS seller_checks";
-pub(crate) const RESERVE: &str = "INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,calls)
+pub(crate) const RESERVE: &str =
+    "INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,calls)
    VALUES(gen_random_uuid(),$1,'review',$2) RETURNING reservation_id::text";
 pub(crate) const SPEND: &str = "UPDATE channels_ebay_listing_census_reservations SET used=used+1
    WHERE reservation_id=$1::text::uuid AND used<calls RETURNING used";

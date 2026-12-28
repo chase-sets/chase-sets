@@ -88,7 +88,11 @@ fn zip(content: &[u8], method: u16, files: u16) -> Vec<u8> {
     let mut end = [0; 22];
     put(&mut end, 0, b"PK\x05\x06");
     put(&mut end, 10, &files.to_le_bytes());
-    put(&mut end, 16, &long(header.len() + name.len() + packed.len()));
+    put(
+        &mut end,
+        16,
+        &long(header.len() + name.len() + packed.len()),
+    );
     [&header[..], name, &packed, &entry, name, &end].concat()
 }
 
@@ -147,7 +151,10 @@ fn an_answer_says_which_labels_ebay_saved_and_why_it_refused_the_others() {
             "<Ack>Warning</Ack><CorrelationID>2</CorrelationID>{}",
             error("Warning", "Add a photo.")
         )),
-        refused("3", &(error("Warning", "Not this one.") + &error("Error", words))),
+        refused(
+            "3",
+            &(error("Warning", "Not this one.") + &error("Error", words)),
+        ),
         refused("4", ""),
         refused("5", &error("Error", &long)),
         refused("6", &error("Warning", " ")),
@@ -243,7 +250,11 @@ fn an_answer_is_read_without_what_xml_may_have_between() {
         ("tab&#9;and\n line &#127; end", "tab and line end"),
         ("1 &lt; 2", "1 < 2"),
     ] {
-        assert_eq!(told(words), Some(Answer::Refused(Some(said.into()))), "{words}");
+        assert_eq!(
+            told(words),
+            Some(Answer::Refused(Some(said.into()))),
+            "{words}"
+        );
     }
     let file = br#"<x:ReviseFixedPriceItemResponse a="1" b='2' ><x:Ack >Success</x:Ack ></x:ReviseFixedPriceItemResponse>"#;
     // A space after the name of an end is allowed, as it is after that of a start.

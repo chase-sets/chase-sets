@@ -59,7 +59,9 @@ const LONG: Duration = Duration::from_secs(10);
 
 fn answer(status: u16, head: &str, body: &str) -> String {
     let length = body.len();
-    format!("HTTP/1.1 {status} A\r\nConnection: close\r\n{head}Content-Length: {length}\r\n\r\n{body}")
+    format!(
+        "HTTP/1.1 {status} A\r\nConnection: close\r\n{head}Content-Length: {length}\r\n\r\n{body}"
+    )
 }
 
 fn failed(step: Step, refused: bool, status: Option<u16>, ids: &[i64]) -> Failed {
@@ -81,7 +83,10 @@ async fn a_task_is_named_by_the_end_of_the_address_ebay_gives() {
     let most = "a".repeat(64);
     let more = "a".repeat(65);
     for (location, task) in [
-        ("https://api.sandbox.ebay.com/sell/feed/v1/task/task-10-20000000", Some("task-10-20000000")),
+        (
+            "https://api.sandbox.ebay.com/sell/feed/v1/task/task-10-20000000",
+            Some("task-10-20000000"),
+        ),
         ("https://elsewhere.example/task/7/", Some("7")),
         (&format!("/task/{most}"), Some(most.as_str())),
         (&format!("/task/{more}"), None),
@@ -94,7 +99,11 @@ async fn a_task_is_named_by_the_end_of_the_address_ebay_gives() {
         let reply = answer(202, &format!("Location: {location}\r\n"), "ignored");
         let (made, asked) = with(Some(&reply), LONG, async |ebay| ebay.create().await).await;
         let expected = task.map(str::to_owned);
-        assert_eq!(made, expected.ok_or(failed(Step::Create, false, Some(202), &[])), "{location}");
+        assert_eq!(
+            made,
+            expected.ok_or(failed(Step::Create, false, Some(202), &[])),
+            "{location}"
+        );
         let body = r#"{"feedType":"LMS_REVISE_FIXED_PRICE_ITEM","schemaVersion":"1235"}"#;
         assert!(asked.ends_with(body), "{asked}");
     }
@@ -106,8 +115,10 @@ async fn a_task_is_named_by_the_end_of_the_address_ebay_gives() {
 #[tokio::test]
 async fn a_refusal_is_told_from_an_answer_that_says_nothing() {
     let upload = async |reply: Option<&str>, within| {
-        let (came, asked) =
-            with(reply, within, async |ebay| ebay.upload("task-1", "<file/>").await).await;
+        let (came, asked) = with(reply, within, async |ebay| {
+            ebay.upload("task-1", "<file/>").await
+        })
+        .await;
         assert!(asked.starts_with("POST /sell/feed/v1/task/task-1/upload_file "));
         assert!(asked.contains("filename=\"chase-sets-labels.xml\""));
         came
@@ -165,7 +176,8 @@ async fn only_ebays_own_numbers_are_kept_of_a_refusal() {
 async fn a_task_stands_where_ebay_says_in_one_word() {
     let read = async |body: &str| {
         let reply = answer(200, "", body);
-        let (came, asked) = with(Some(&reply), LONG, async |ebay| ebay.status("task-1").await).await;
+        let (came, asked) =
+            with(Some(&reply), LONG, async |ebay| ebay.status("task-1").await).await;
         assert!(asked.starts_with("GET /sell/feed/v1/task/task-1 "));
         came
     };
@@ -195,8 +207,10 @@ async fn a_task_stands_where_ebay_says_in_one_word() {
 #[tokio::test]
 async fn a_result_file_has_a_most_and_an_end() {
     let read = async |reply: &str, within| {
-        let (came, asked) =
-            with(Some(reply), within, async |ebay| ebay.result("task-1").await).await;
+        let (came, asked) = with(Some(reply), within, async |ebay| {
+            ebay.result("task-1").await
+        })
+        .await;
         assert!(asked.starts_with("GET /sell/feed/v1/task/task-1/download_result_file "));
         came
     };
@@ -213,6 +227,8 @@ async fn a_result_file_has_a_most_and_an_end() {
 #[test]
 fn a_step_takes_as_long_as_the_incumbent_lets_it() {
     assert_eq!(CALLING, Duration::from_secs(20));
-    assert!(flat(FEED_TS).contains("const callMs = 20_000; const maximumFileBytes = 8 * 1024 * 1024;"));
+    assert!(
+        flat(FEED_TS).contains("const callMs = 20_000; const maximumFileBytes = 8 * 1024 * 1024;")
+    );
     assert_eq!(crate::file::MOST, 8 * 1024 * 1024);
 }

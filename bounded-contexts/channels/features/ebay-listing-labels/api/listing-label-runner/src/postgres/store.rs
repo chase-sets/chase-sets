@@ -51,9 +51,8 @@ pub(crate) const START_READING: &str =
 pub(crate) const SAVE: &str = change!(
     "checkpoint=$3,attempts=CASE WHEN $4 THEN 1 ELSE attempts END,due_at=clock_timestamp()+make_interval(secs=>$5)"
 );
-pub(crate) const END_CHECK: &str = change!(
-    "chosen=$3::text::jsonb,census_reservation=NULL,checked_at=coalesce(checked_at,now())"
-);
+pub(crate) const END_CHECK: &str =
+    change!("chosen=$3::text::jsonb,census_reservation=NULL,checked_at=coalesce(checked_at,now())");
 pub(crate) const FINISH_LIST: &str = change!(
     "stage='ready',list=$3::text::jsonb,read_at=now(),due_at=NULL,lease_id=NULL,checkpoint=NULL,census_reservation=NULL"
 );
@@ -67,9 +66,8 @@ pub(crate) const SAVE_TASK: &str = change!("task_id=$3,task_created_at=now()");
 pub(crate) const START_UPLOAD: &str = change!(
     "stage='sent',upload_at=clock_timestamp(),attempts=0,checkpoint=NULL,checked_at=NULL,due_at=clock_timestamp()+make_interval(secs=>$3)"
 );
-pub(crate) const FINISH: &str = change!(
-    "stage='done',due_at=NULL,lease_id=NULL,checkpoint=NULL,census_reservation=NULL"
-);
+pub(crate) const FINISH: &str =
+    change!("stage='done',due_at=NULL,lease_id=NULL,checkpoint=NULL,census_reservation=NULL");
 
 pub(crate) const LATE: &str = "SELECT confirmed_at<clock_timestamp()-make_interval(secs=>$3) AS late FROM channels_ebay_label_runs
      WHERE connection_id=$1 AND lease_id=$2::text::uuid FOR UPDATE";
@@ -88,7 +86,8 @@ pub(crate) const ANSWER: &str = "UPDATE channels_ebay_listing_labels sent SET st
          ON answer.\"listingId\"=label.listing_id
        WHERE label.connection_id=$1 AND label.status='sending') AS result
      WHERE sent.connection_id=$1 AND sent.listing_id=result.listing_id AND sent.status='sending'";
-pub(crate) const OPEN: &str = "SELECT listing_id AS \"listingId\",label,looks FROM channels_ebay_listing_labels
+pub(crate) const OPEN: &str =
+    "SELECT listing_id AS \"listingId\",label,looks FROM channels_ebay_listing_labels
      WHERE connection_id=$1 AND status IN ('accepted','unknown') ORDER BY listing_id";
 pub(crate) const CLAIM_LOOK: &str = "WITH next AS (SELECT label.connection_id FROM channels_ebay_listing_labels label
        JOIN channels_connection_facts connection ON connection.connection_id=label.connection_id
@@ -106,7 +105,8 @@ pub(crate) const DELAY_LOOKS: &str = "UPDATE channels_ebay_listing_labels label 
      FROM (SELECT max(look_at) AS look_at,max(failed_looks) AS looks FROM channels_ebay_listing_labels
        WHERE connection_id=$1 AND listing_id=ANY($2::text[]) AND look_at IS NOT NULL) AS failed
      WHERE label.connection_id=$1 AND label.look_at IS NOT NULL AND failed.look_at IS NOT NULL";
-pub(crate) const COUNT_LOOK: &str = "UPDATE channels_ebay_listing_labels SET looks=looks+1,failed_looks=0,
+pub(crate) const COUNT_LOOK: &str =
+    "UPDATE channels_ebay_listing_labels SET looks=looks+1,failed_looks=0,
        look_at=now()+make_interval(secs=>($3::integer[])[least(looks+2,cardinality($3::integer[]))])
      WHERE connection_id=$1 AND listing_id=ANY($2::text[]) AND status IN ('accepted','unknown')";
 pub(crate) const SETTLE: &str = "UPDATE channels_ebay_listing_labels label SET status=result.status,look_at=NULL,updated_at=now()
@@ -114,7 +114,8 @@ pub(crate) const SETTLE: &str = "UPDATE channels_ebay_listing_labels label SET s
      WHERE label.connection_id=$1 AND label.listing_id=result.\"listingId\" AND label.status IN ('accepted','unknown')";
 pub(crate) const FORGET_RUNS: &str = "DELETE FROM channels_ebay_label_runs run WHERE NOT EXISTS (SELECT 1 FROM channels_ebay_seller_bindings binding
      WHERE binding.current_connection_id=run.connection_id)";
-pub(crate) const FORGET_LABELS: &str = "DELETE FROM channels_ebay_listing_labels label WHERE label.asked_at<now()-interval '90 days'
+pub(crate) const FORGET_LABELS: &str =
+    "DELETE FROM channels_ebay_listing_labels label WHERE label.asked_at<now()-interval '90 days'
      OR NOT EXISTS (SELECT 1 FROM channels_ebay_seller_bindings binding
        WHERE binding.current_connection_id=label.connection_id)";
 pub(crate) const SKUS: &str = "SELECT skus FROM channels_ebay_listing_checks WHERE binding_id=$1";
@@ -401,7 +402,10 @@ pub(crate) async fn settle(
         .iter()
         .map(|(listing, status)| json!({ "listingId": listing, "status": status }));
     let settled = Value::from_iter(settled).to_string();
-    handler.run(SETTLE, &[&connection, &settled]).await.map(drop)
+    handler
+        .run(SETTLE, &[&connection, &settled])
+        .await
+        .map(drop)
 }
 
 /// Removes what belongs to a connection that has ended, and old results.

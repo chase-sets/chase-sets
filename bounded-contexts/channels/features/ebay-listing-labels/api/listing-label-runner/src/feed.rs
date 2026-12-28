@@ -146,14 +146,18 @@ fn task(location: &str) -> Option<String> {
     let location = location.strip_suffix('/').unwrap_or(location);
     let (before, id) = location.rsplit_once('/')?;
     let named = (1..=64).contains(&id.len())
-        && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
     (named && before.ends_with("/task")).then(|| id.to_owned())
 }
 
 fn word<'a>(answer: &'a Value, task: &str) -> Option<&'a str> {
     let status = answer["status"].as_str()?;
     let word = (1..=40).contains(&status.len())
-        && status.bytes().all(|byte| byte.is_ascii_uppercase() || byte == b'_');
+        && status
+            .bytes()
+            .all(|byte| byte.is_ascii_uppercase() || byte == b'_');
     let own = answer.get("taskId").is_none_or(|id| id == task);
     (word && own).then_some(status)
 }

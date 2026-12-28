@@ -95,11 +95,7 @@ async fn later(
 }
 
 /// Ends a run of which nothing was sent.
-async fn give_up(
-    pass: &Pass<'_, '_>,
-    claim: &Claim,
-    choices: &[Choice],
-) -> Result<bool, Halt> {
+async fn give_up(pass: &Pass<'_, '_>, claim: &Claim, choices: &[Choice]) -> Result<bool, Halt> {
     settle(pass, async |handler: &mut Handler<'_>| {
         claim.write(handler, choices, "not-sent").await?;
         claim.finish(handler, &[], "not-sent").await?;
@@ -223,11 +219,7 @@ enum Upload {
 
 /// The last look at the connection, the hold and the age of the confirmation. The upload
 /// follows at once.
-async fn upload(
-    pass: &Pass<'_, '_>,
-    claim: &Claim,
-    choices: &[Choice],
-) -> Result<Upload, Halt> {
+async fn upload(pass: &Pass<'_, '_>, claim: &Claim, choices: &[Choice]) -> Result<Upload, Halt> {
     let started = on(pass, async |handler: &mut Handler<'_>| {
         let state = standing(pass, handler, claim.seller()).await?;
         if holds(handler, claim).await? || Instant::now() > pass.at(UPLOADED) {
@@ -367,7 +359,11 @@ fn warn(claim: &Claim, task: Option<&str>, failed: &Failed) {
         claim.connection,
         task.unwrap_or("none"),
         failed.step.as_str(),
-        if failed.refused { "refused" } else { "unavailable" },
+        if failed.refused {
+            "refused"
+        } else {
+            "unavailable"
+        },
         status.as_deref().unwrap_or("none"),
         ids.join(","),
     );

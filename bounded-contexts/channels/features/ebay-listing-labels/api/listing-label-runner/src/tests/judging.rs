@@ -289,7 +289,10 @@ fn a_listing_the_inventory_api_manages_is_not_in_the_list() {
     let mut case = case(vec![listing(|it| it.listing_id = "555".into())]);
     case.offers.push(offer("other"));
     let list = case.judge();
-    assert_eq!((list.total, list.choices, list.skipped), (0, vec![], vec![]));
+    assert_eq!(
+        (list.total, list.choices, list.skipped),
+        (0, vec![], vec![])
+    );
 }
 
 #[test]
@@ -297,13 +300,15 @@ fn titles_of_a_reason_are_shown_up_to_a_number() {
     let listings = (0..25).map(|at| {
         listing(|it| {
             it.listing_id = format!("1{at:02}");
-            it.on_hold = true;
             it.title = (at != 3).then(|| format!("Card {at}"));
         })
     });
     let list = case(listings.collect()).judge();
-    let titles: Vec<_> = (0..21).filter(|at| *at != 3).map(|at| format!("Card {at}")).collect();
-    let expected = json!([{ "reason": "on-hold", "count": 25, "titles": titles }]);
+    let titles: Vec<_> = (0..21)
+        .filter(|at| *at != 3)
+        .map(|at| format!("Card {at}"))
+        .collect();
+    let expected = json!([{ "reason": "listed-twice", "count": 25, "titles": titles }]);
     assert_eq!(skipped(&list), expected);
 }
 
@@ -338,9 +343,7 @@ fn any_change_to_a_choice_or_the_setup_names_another() {
 
 #[test]
 fn only_the_listings_ebay_calls_single_are() {
-    let page = |listings: Value| {
-        json!({ "data": { "sellerListingSearch": { "activeListings": { "listings": listings } } } })
-    };
+    let page = |listings: Value| json!({ "data": { "sellerListingSearch": { "activeListings": { "listings": listings } } } });
     let entry =
         |kind: &str, id: Value| json!({ "listing": { "__typename": kind, "listingId": id } });
     let one = page(json!([

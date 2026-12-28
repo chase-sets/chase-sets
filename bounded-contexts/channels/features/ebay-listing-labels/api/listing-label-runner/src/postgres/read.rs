@@ -67,10 +67,7 @@ struct Said {
 
 /// Reads eBay and stock as they are now. None when that did not work, which the run then
 /// says itself.
-pub(super) async fn listings(
-    pass: &Pass<'_, '_>,
-    claim: &Claim,
-) -> Result<Option<Found>, Halt> {
+pub(super) async fn listings(pass: &Pass<'_, '_>, claim: &Claim) -> Result<Option<Found>, Halt> {
     let mut reading = Reading {
         pass,
         claim,
@@ -82,8 +79,7 @@ pub(super) async fn listings(
         Err(Halt::For(reason)) => reason,
         Err(halt) => return Err(halt),
     };
-    let again =
-        reason == Reason::Incomplete && !reading.late() && reading.attempts < ATTEMPTS;
+    let again = reason == Reason::Incomplete && !reading.late() && reading.attempts < ATTEMPTS;
     settle(pass, async |handler: &mut Handler<'_>| {
         if again {
             return claim.postpone(handler, AGAIN, false).await;
@@ -221,10 +217,7 @@ fn got(so_far: &Checkpoint) -> (usize, usize) {
 }
 
 /// What reading came to, where it was not cut off and nothing here stopped it.
-pub(super) fn came<T>(
-    read: Option<Result<T, Refusal>>,
-    halted: Option<Halt>,
-) -> Result<T, Halt> {
+pub(super) fn came<T>(read: Option<Result<T, Refusal>>, halted: Option<Halt>) -> Result<T, Halt> {
     match (read, halted) {
         (Some(Ok(read)), _) => Ok(read),
         (_, Some(halt)) => Err(halt),

@@ -203,9 +203,10 @@ impl Ebay {
                 .client
                 .post(format!("{}/graphql", self.listings))
                 .header("X-EBAY-C-MARKETPLACE-ID", "EBAY_US"),
-            Listings::Move => self
-                .client
-                .post(format!("{}/sell/inventory/v1/bulk_migrate_listing", self.base)),
+            Listings::Move => self.client.post(format!(
+                "{}/sell/inventory/v1/bulk_migrate_listing",
+                self.base
+            )),
         };
         let request = request
             .bearer_auth(access_token)

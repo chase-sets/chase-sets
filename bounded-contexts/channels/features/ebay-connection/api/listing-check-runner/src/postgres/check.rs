@@ -320,10 +320,8 @@ impl Keep for Keeping<'_, '_, '_> {
             return Ok(false);
         };
         // A call eBay may have counted stays counted, whatever comes of the check.
-        self.on(async |handler: &mut Handler<'_>| {
-            Ok(budget::spend(handler, reservation).await?)
-        })
-        .await
+        self.on(async |handler: &mut Handler<'_>| Ok(budget::spend(handler, reservation).await?))
+            .await
     }
 }
 

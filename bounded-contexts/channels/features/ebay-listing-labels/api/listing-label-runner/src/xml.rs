@@ -139,8 +139,8 @@ fn named(text: &str) -> Option<(Option<char>, &str)> {
     // The longest one that is known, with its ends: `&#1234567;`.
     let end = text.bytes().take(10).position(|byte| byte == b';')?;
     let coded = |digits: &str, radix: u32, most: usize| {
-        let whole = (1..=most).contains(&digits.len())
-            && digits.chars().all(|digit| digit.is_digit(radix));
+        let whole =
+            (1..=most).contains(&digits.len()) && digits.chars().all(|digit| digit.is_digit(radix));
         let code = whole.then(|| u32::from_str_radix(digits, radix).ok())??;
         Some(char::from_u32(code).filter(|character| *character != '\0'))
     };

@@ -81,8 +81,15 @@ fn a_run_changes_with_the_incumbents_statements() {
             .replace("lease_id=$2::text::uuid", "lease_id=$2")
             .replace("$3::text::jsonb", json)
             .replace("$3::text::uuid", "$3");
-        let assignments = sql.strip_prefix(before).unwrap().strip_suffix(after).unwrap();
-        assert!(text.contains(&format!("\"{assignments}\"")), "{assignments}");
+        let assignments = sql
+            .strip_prefix(before)
+            .unwrap()
+            .strip_suffix(after)
+            .unwrap();
+        assert!(
+            text.contains(&format!("\"{assignments}\"")),
+            "{assignments}"
+        );
     }
 }
 
@@ -90,7 +97,9 @@ fn a_run_changes_with_the_incumbents_statements() {
 fn the_job_and_its_limits_are_the_incumbents() {
     found(
         JOBS_TS,
-        &["workflowName: \"channels.ebay-listing-labels\", laneCount: 1, runLane: async () => ({ processed: await ebayListingLabels.processListingLabels(),"],
+        &[
+            "workflowName: \"channels.ebay-listing-labels\", laneCount: 1, runLane: async () => ({ processed: await ebayListingLabels.processListingLabels(),",
+        ],
     );
     let schedule = ListingLabels::SCHEDULE;
     assert_eq!(schedule.name, "job:channels.ebay-listing-labels.lane-1");

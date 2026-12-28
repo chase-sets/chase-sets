@@ -6,12 +6,12 @@ use chase_sets_channels_ebay_listing_check_runner::{
     Refusal,
     postgres::{Pass, Stop, budget, state},
 };
+pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
 use chase_sets_projection_runner::postgres::{
     Handler,
     job::Schedule,
     steps::{Completion, Steps, run_steps_fenced},
 };
-pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
 use std::{num::NonZeroU32, sync::OnceLock, time::Duration};
 
 mod look;
