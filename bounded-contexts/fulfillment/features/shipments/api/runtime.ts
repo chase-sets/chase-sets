@@ -88,6 +88,7 @@ import {
 import {
   assertCompleteHistoryTenant,
   executeFulfillmentMutationAttempt,
+  loadSellerShipment,
   readFulfillmentMutationAttempt,
   fulfillmentMutationKeyDigest,
   fulfillmentMutationRequestHash,
@@ -1365,11 +1366,13 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
 
   async function requireSellerShipment(shipmentId: string, sellerAccountId: string, context?: EventStoreContext) {
     if (context) {
-      const loaded = await repository.load(`fulfillment.shipment-${shipmentId}`);
-      assertCompleteHistoryTenant(loaded.storedEvents, String(context.tenantId));
-      if (String(loaded.state.sellerAccountId) !== sellerAccountId) {
-        throw new FulfillmentDomainError("Shipment not found.");
-      }
+      await loadSellerShipment({
+        eventStore: deps.eventStore,
+        loadShipment: repository.load,
+        streamId: `fulfillment.shipment-${shipmentId}`,
+        tenantId: String(context.tenantId),
+        sellerAccountId,
+      });
     }
     const shipment = await getSellerShipment(deps.db, shipmentId, sellerAccountId);
     if (!shipment) {

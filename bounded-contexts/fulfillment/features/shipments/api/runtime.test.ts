@@ -1328,6 +1328,36 @@ describe("fulfillment shipment runtime", () => {
     await expect(recover("shp_2", "acc_seller")).rejects.toThrow("Unhandled variant: fulfillment.shipment.repainted");
   });
 
+  it("refuses to cancel a missing shipment and another seller's alike, whatever that one holds", async () => {
+    const memory = createInMemoryEventStore();
+    const services = createFulfillmentShipmentRuntime({
+      eventStore: memory.eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: { query: vi.fn(async () => ({ rows: [] })) } as never,
+    });
+    const context = {
+      tenantId: "tnt_test" as never,
+      audit: { performedByUserId: "usr_test" as never, forAccountId: "acc_seller" as never },
+    };
+    await seedPackedShipmentAggregate(services, context);
+    await seedPackedShipmentAggregate(services, context, "shp_2");
+    await memory.eventStore.appendToStream({
+      streamId: "fulfillment.shipment-shp_2",
+      expectedVersion: 4,
+      context,
+      events: [{ eventType: "fulfillment.shipment.repainted", payload: { name: "Ada" } }],
+    });
+
+    for (const shipmentId of ["shp_missing", "shp_1", "shp_2"]) {
+      await expect(
+        services.cancelShipment(
+          { shipmentId, sellerAccountId: "acc_other", mutationAttemptId: "618f47d2-9d2a-4d68-8f33-6fb718c7829c" },
+          context,
+        ),
+      ).rejects.toThrow(new FulfillmentDomainError("Shipment not found."));
+    }
+  });
+
   it("refuses a label address that lacks a field as the seller's to correct", async () => {
     const memory = createInMemoryEventStore();
     const purchaseUspsLabel = vi.fn();
