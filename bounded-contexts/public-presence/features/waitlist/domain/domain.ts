@@ -19,12 +19,12 @@ import {
   type WaitlistCommerceIntent,
   type WaitlistSource,
 } from "./common";
+import { isSyntheticWaitlistEmail } from "./synthetic-signup";
 
 /**
- * Wave-1 cohort quality signals, captured only when a signup expresses
- * sell/both intent. Never a condition of joining the waitlist -- every field
- * is optional and normalizes to its "unset" value rather than rejecting the
- * signup, matching `marketingConsentAcceptedAt`'s optional-consent shape.
+ * Wave-1 cohort quality signals, captured only when a signup expresses sell/both intent. Never a
+ * condition of joining the waitlist -- every field is optional and normalizes to its "unset" value
+ * rather than rejecting the signup, matching `marketingConsentAcceptedAt`'s optional-consent shape.
  */
 export type WaitlistCohortQuality = Readonly<{
   games: readonly WaitlistGame[];
@@ -353,6 +353,7 @@ export const decideWaitlistSignup: AggregateDecider<WaitlistSignupState, Waitlis
     }
     case "AdmitWaitlistSignup": {
       assert(state.signupId !== null && state.email !== null, "Join the waitlist before beta admission.");
+      assert(!isSyntheticWaitlistEmail(state.email), "A release check's own signup cannot be admitted to a wave.");
       const admittedAt = ensureIsoTimestamp(command.admittedAt, "Beta admission must record a timestamp.");
       assert([1, 2, 3].includes(command.waveNumber), "Beta admission wave must be 1, 2, or 3.");
       assert(command.invitationId.trim().length > 0, "Beta invitation id is required.");
