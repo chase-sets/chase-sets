@@ -266,16 +266,20 @@ describe("bulk draft removal jobs", () => {
       updated_at: timestamp,
       completed_at: timestamp,
     }));
-    const db: PgQueryable = { query: async <T>() => ({ rows: rows as T[] }) };
-    const partial = await resolve({
-      query: async <T>() => ({ rows: [rows[0], rows[1], { ...rows[2], state: "running", result: null }] as T[] }),
-    });
-    expect(partial).toMatchObject({
+    // Another worker's unit ended since this one's was claimed, and a third is open.
+    const saved = { phase: "running", completed: 1, total: 3, currentName: null, status: "running" };
+    const open = vi.fn(async (_sql: string) => ({ rows: [{ progress: saved }] }));
+    const partial = await resolve({ query: open } as unknown as PgQueryable);
+    expect(partial).toEqual({
       completeJob: false,
-      parentProgress: { completed: 2, total: 3 },
-      parentResult: { total: 2, succeeded_count: 1, skipped_count: 1, failed_count: 0 },
+      parentProgress: { phase: "running", completed: 2, total: 3, currentName: null, status: "running" },
     });
-    const complete = await resolve(db);
+    // It read no unit's result.
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open.mock.calls[0]![0]).toContain("AND EXISTS");
+    const complete = await resolve({
+      query: async <T>(sql: string) => ({ rows: (sql.includes("AND EXISTS") ? [] : rows) as T[] }),
+    });
     expect(complete).toMatchObject({
       completeJob: true,
       parentProgress: { completed: 3, total: 3 },
