@@ -243,7 +243,7 @@ pub mod url {
     pub use consents::Consents;
     pub use desk::Desk;
     pub use desk_offers::DeskOffers;
-    pub use ebay::{EbayConnect, EbayMatches, EbayNewListings, EbayOrders};
+    pub use ebay::{EbayConnect, EbayLabels, EbayMatches, EbayNewListings, EbayOrders};
     pub use guest_claims::GuestClaim;
     pub use guest_payments::{GuestPayment, GuestPaymentStatus};
     pub use home::{FakeCdnAsset, Home, Sitemap, SitemapPage, SocialSignIn};
@@ -1574,6 +1574,14 @@ pub mod url {
             pub id: &'a str,
             #[route(query)]
             pub place: crate::ebay_matches::Place,
+        }
+
+        /// Listings made on eBay without a custom label. A post asks for the list, or confirms labels from it.
+        #[route("/account/channels/ebay/{id}/labels", get = crate::ebay_labels::page, post = crate::ebay_labels::write, no_store)]
+        pub struct EbayLabels<'a> {
+            pub id: &'a str,
+            #[route(query)]
+            pub place: crate::ebay_labels::Place,
         }
 
         /// What the seller has for sale here and eBay does not. A post asks Channels to list it there.

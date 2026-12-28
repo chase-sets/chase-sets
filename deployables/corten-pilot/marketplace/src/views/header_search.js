@@ -145,9 +145,20 @@ export function shell(header, signal) {
 }
 
 /**
+ * Whether `at` is in a window that one of the menu's buttons opens, wherever the page draws it.
+ * @param {HTMLDetailsElement} menu
+ * @param {Element} at
+ */
+function inItsWindow(menu, at) {
+  const id = at.closest("dialog")?.id;
+  return !!id && Array.from(menu.querySelectorAll("[commandfor]")).some((el) => el.getAttribute("commandfor") === id);
+}
+
+/**
  * Closes the shell's menus (`details[data-shell-menu]`, the bar's and the phone's): the one whose link
  * is followed, and any a press lands outside of. Escape closes them too and gives the focus back to the
- * menu's button. A link opened in another tab leaves its menu as it is.
+ * menu's button. A link opened in another tab leaves its menu as it is, and so does a press in a window
+ * the menu opened: the browser gives the focus back to the button that opened it, which has to be shown.
  * @param {AbortSignal} signal
  */
 function menus(signal) {
@@ -159,7 +170,8 @@ function menus(signal) {
       const at = event.target instanceof Element ? event.target : null;
       const elsewhere = event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
       for (const menu of open()) {
-        if (!at || !menu.contains(at) || (at.closest("a[href]") && !elsewhere)) menu.open = false;
+        const inside = !!at && (menu.contains(at) || inItsWindow(menu, at));
+        if (!inside || (at.closest("a[href]") && !elsewhere)) menu.open = false;
       }
     },
     { signal },

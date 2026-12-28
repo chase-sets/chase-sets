@@ -22256,7 +22256,9 @@ const OTHER_ATTEMPT: &str = "1c7a4e2f-5b3d-4c9e-8a11-2345678901bc";
 /// an upload's attempt (`Idempotency-Key`) sent again with the same rows answers its first job,
 /// and with other rows is refused (409 `attempt_conflict`), as Pricing's `createJob` does;
 /// `job_1` running (its stream says it finished, and it reads as finished once cancelled or once
-/// the stream was opened), `job_done` finished with its results, and any other job not found.
+/// the stream was opened), `job_done` finished with its results, `job_unsure` ended with two rows
+/// it could not confirm, `job_settled` is that job once later results settled them, and any other
+/// job not found.
 fn bulk_reprice(stand: &Stand, method: &Method, path: &str, headers: &HeaderMap, body: &str) -> Option<Response> {
     let rest = path.strip_prefix(BULK_API)?;
     let job = |id: &str, status: &str| {
@@ -22306,6 +22308,20 @@ fn bulk_reprice(stand: &Stand, method: &Method, path: &str, headers: &HeaderMap,
         ("GET", "/jobs/job_1") if finished() => Json(job("job_1", "completed")).into_response(),
         ("GET", "/jobs/job_1") => Json(job("job_1", "running")).into_response(),
         ("GET", "/jobs/job_done") => Json(job("job_done", "completed")).into_response(),
+        ("GET", "/jobs/job_unsure") => {
+            let mut unsure = job("job_unsure", "failed");
+            unsure["result"] = json!({ "applied": 1, "unchanged": 0, "failed": 0, "unconfirmed": 2, "total": 3 });
+            unsure["errorMessage"] = json!("We couldn't confirm every price.");
+            Json(unsure).into_response()
+        }
+        ("GET", "/jobs/job_settled") => {
+            let message = "Every price now has a result. Download the results to see what changed.";
+            let mut settled = job("job_settled", "failed");
+            settled["progress"] = json!({ "phase": "failed", "completed": 3, "total": 3, "message": message });
+            settled["result"] = json!({ "applied": 3, "unchanged": 0, "failed": 0, "unconfirmed": 0, "total": 3 });
+            settled["errorMessage"] = json!(message);
+            Json(settled).into_response()
+        }
         ("GET", "/jobs/job_1/events") => {
             stand.runs.lock().unwrap().insert("bulk-job_1-done".into(), json!(true));
             (
@@ -22669,6 +22685,13 @@ async fn bulk_reprice_is_for_a_seller_who_may_change_listings() {
 
 #[tokio::test]
 async fn an_upload_starts_a_job_the_page_follows_live_and_a_refused_one_says_why() {
+    /// The figure under a count's label.
+    fn count<'a>(html: &'a str, label: &str) -> &'a str {
+        let at = html.find(&format!(">{label}</dt>")).unwrap_or_else(|| panic!("{label}: {html}"));
+        let dd = &html[at + html[at..].find("<dd").unwrap()..];
+        let text = &dd[dd.find('>').unwrap() + 1..];
+        text[..text.find('<').unwrap()].trim()
+    }
     let pilot = Pilot::new().await;
     let file: &[u8] = b"sellerSku,newPrice\nSKU-1,4.50\n";
     let (status, _, html) = pilot.send(get(BULK_SCREEN, Some("lister"))).await;
@@ -22730,6 +22753,23 @@ async fn an_upload_starts_a_job_the_page_follows_live_and_a_refused_one_says_why
     let (_, _, html) = pilot.send(get("/account/bulk-reprice?jobId=job_done", Some("lister"))).await;
     assert!(!html.contains("corten-live") && !html.contains("http-equiv"));
     assert!(html.contains("Applied 2 of 3 rows.") && html.contains(r#"href="/account/bulk-reprice/jobs/job_done/results.csv""#));
+    // Its result has no unconfirmed count (an older one), so none is claimed.
+    assert_eq!(count(&html, "Not confirmed"), "0");
+    assert!(!html.contains("confirm the price for some rows"), "{html}");
+    // A job that could not confirm some rows says how many and what to do about them.
+    let (_, _, html) = pilot.send(get("/account/bulk-reprice?jobId=job_unsure", Some("lister"))).await;
+    assert_eq!((count(&html, "Applied"), count(&html, "Failed"), count(&html, "Not confirmed")), ("1", "0", "2"));
+    assert!(html.contains("confirm the price for some rows. Check those listings before you upload them again."), "{html}");
+    assert!(html.contains(r#"href="/account/bulk-reprice/jobs/job_unsure/results.csv""#), "{html}");
+    // Once later results settled those rows, nothing asks the seller to check or upload them again.
+    let (_, _, html) = pilot.send(get("/account/bulk-reprice?jobId=job_settled", Some("lister"))).await;
+    assert_eq!((count(&html, "Applied"), count(&html, "Failed"), count(&html, "Not confirmed")), ("3", "0", "0"));
+    assert!(html.contains("Every price now has a result."), "{html}");
+    for gone in
+        ["confirm the price for some rows", "confirm every price", "before you upload them again", "upload the rest again"]
+    {
+        assert!(!html.contains(gone), "{gone}: {html}");
+    }
     // A job Pricing does not have is none, as marketplace's loader reads it.
     let (status, _, html) = pilot.send(get("/account/bulk-reprice?jobId=job_9", Some("lister"))).await;
     assert_eq!(status, StatusCode::OK);
@@ -33739,6 +33779,9 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     if let Some(id) = rest.strip_prefix("connections/").and_then(|r| r.strip_suffix("/new-listings")) {
         return Some(ebay_new_listings(id, body));
     }
+    if let Some(id) = rest.strip_prefix("connections/").and_then(|r| r.strip_suffix("/listing-labels")) {
+        return Some(ebay_labels(id, body));
+    }
     if rest == "connections/ebay_checking/listing-matches" {
         return Some(Json(json!({"state":"checking","checked":128,"total":245})).into_response());
     }
@@ -35911,6 +35954,214 @@ async fn new_ebay_listings_name_the_one_thing_to_do_first() {
     let (status, _, html) = pilot.send(get("/account/channels/ebay/ebay_down/new-listings", Some("channeler"))).await;
     assert_eq!(status, StatusCode::CONFLICT, "{html}");
     assert!(text(&html).contains("We couldn’t read your listings. Try again."), "{html}");
+}
+
+/// Custom labels for a connection's eBay listings. `ebay_slabs` does not offer them, `ebay_down` cannot be read, and
+/// `ebay_labels_<stage>` is at that stage. Any other shows a list, until a body asks for something: `read` reads,
+/// and a confirmation sends, but for a proof `gone` (something changed) or `lost` (no answer).
+fn ebay_labels(id: &str, body: &str) -> Response {
+    if body.contains("gone") {
+        return (StatusCode::CONFLICT, Json(json!({"error":{"code":"generation-conflict"}}))).into_response();
+    }
+    if body.contains("lost") || id == "ebay_down" {
+        return StatusCode::BAD_GATEWAY.into_response();
+    }
+    if id == "ebay_slabs" {
+        return Json(json!({"enabled":false})).into_response();
+    }
+    let mut view = json!({"enabled":true,"needs":null,"stage":null,"reason":null,"readAt":null,"list":null,"chosen":0,"labels":[],"counts":[]});
+    let stage = match id.strip_prefix("ebay_labels_") {
+        Some("none") => return Json(view).into_response(),
+        Some("access") => {
+            view["needs"] = json!("access");
+            return Json(view).into_response();
+        }
+        Some(stage) => stage,
+        None if body.contains(r#""intent":"read""#) => "reading",
+        None if body.contains(r#""intent":"confirm""#) => "confirmed",
+        None => "ready",
+    };
+    view["stage"] = json!(stage);
+    match stage {
+        "confirmed" | "sent" => view["chosen"] = json!(1),
+        "failed" => view["reason"] = json!("incomplete"),
+        "seller-daily" | "app-daily" => {
+            view["stage"] = json!("failed");
+            view["reason"] = json!(stage);
+        }
+        "ready" => {
+            view["list"] = json!({"proof":"shown","total":230,"choices":[
+                {"key":"key-ponyta","listingId":"110001","title":"Ponyta <b>60</b>/102 PSA 9","quantity":1,"priceUsd":"45.00",
+                 "itemTitle":"Ponyta","itemSubtitle":"Base Set 60/102","label":"CSPONYTA1"},
+                {"key":"key-muk","listingId":"110002","title":null,"quantity":3,"priceUsd":"2.50",
+                 "itemTitle":"Muk","itemSubtitle":null,"label":"CSMUK2"}
+            ],"skipped":[
+                {"reason":"labelled","count":49,"titles":["Mew 8/64"]},
+                {"reason":"several-items","count":1,"titles":["Abra 43/102"]},
+                {"reason":"unmatched","count":2,"titles":["Pidgey 57/102","Lapras 10/62"]}
+            ]});
+        }
+        "done" => {
+            let label = |id: &str, status: &str, message: Value| json!({"listingId":id,"title":format!("Card {id}"),"label":format!("CS{id}"),"status":status,"message":message});
+            view["labels"] = json!([
+                label("1", "set", Value::Null),
+                label("2", "refused", json!("The <i>listing</i> has ended.")),
+                label("3", "unknown", Value::Null),
+                label("4", "accepted", Value::Null),
+                label("5", "changed", Value::Null),
+                label("6", "not-set", Value::Null)
+            ]);
+            view["counts"] = json!([{"status":"set","count":201},{"status":"refused","count":1}]);
+        }
+        _ => {}
+    }
+    Json(view).into_response()
+}
+
+#[tokio::test]
+async fn ebay_labels_show_each_listing_beside_its_label_and_tick_none_unasked() {
+    let pilot = Pilot::new().await;
+    let path = "/account/channels/ebay/conn_active/labels";
+    let (status, _, html) = pilot.send(get(path, Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert_eq!(hrefs(&html, "Back to eBay listings"), ["/account/channels/ebay/conn_active/listings"]);
+    let words = text(&html);
+    for expected in [
+        "Only the custom label changes on eBay. The title, price, quantity, photos, shipping and policies stay as they are.",
+        "230 listings can get a label",
+        "Ponyta &lt;b&gt;60&lt;/b&gt;/102 PSA 9",
+        "$45.00",
+        "eBay listing 110001",
+        "Matches Ponyta · Base Set 60/102",
+        "New label: CSPONYTA1",
+        "New label: CSMUK2",
+        "Showing the first 2.",
+        "52 listings get no label here",
+        "It already has a custom label, so we leave it as it is.",
+        "More than one item in your inventory fits",
+        "This exact card isn’t in your inventory.",
+        "Pidgey 57/102",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    assert!(html.contains(r#"name="proof" value="shown""#) && html.contains(r#"name="listings" value="key-muk""#), "{html}");
+    let ticked = |html: &str| {
+        let boxes =
+            html.split("<input ").filter_map(|tag| tag.split('>').next()).filter(|tag| tag.contains(r#"name="listings""#));
+        boxes.filter(|tag| tag.contains(" checked")).count()
+    };
+    assert_eq!(ticked(&html), 0, "{html}");
+    let all = hrefs(&html, "Tick all 2");
+    assert_eq!(all, [format!("{path}?pick=all")]);
+    let (_, _, html) = pilot.send(get(all[0], Some("channeler"))).await;
+    assert_eq!(ticked(&html), 2, "{html}");
+    assert_eq!(hrefs(&html, "Untick all"), [path]);
+    // A page that only looks asks for nothing.
+    assert!(!pilot.stand.calls.lock().unwrap().iter().any(|c| c.method == Method::POST && c.path.ends_with("/listing-labels")));
+}
+
+#[tokio::test]
+async fn ebay_labels_send_exactly_the_ticked_listings_of_the_list_shown() {
+    let pilot = Pilot::new().await;
+    let path = "/account/channels/ebay/conn_active/labels";
+    let sent = || -> Vec<String> {
+        let calls = pilot.stand.calls.lock().unwrap();
+        calls.iter().filter(|c| c.method == Method::POST && c.path.ends_with("/listing-labels")).map(|c| c.body.clone()).collect()
+    };
+    let (status, _, html) = pilot.send(post(path, "channeler", "intent=confirm&proof=shown", false)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    assert!(text(&html).contains("Tick at least one listing first. Nothing was sent."), "{html}");
+    assert_eq!(sent(), Vec::<String>::new());
+
+    // Without scripts the answer is the page's address, so Back does not send again.
+    let one = "intent=confirm&proof=shown&listings=key-ponyta";
+    let (status, headers, _) = pilot.send(post(path, "channeler", one, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], path);
+    let (status, headers, patch) =
+        pilot.send(post(path, "channeler", "intent=confirm&proof=shown&listings=key-ponyta&listings=key-muk", true)).await;
+    assert_eq!(status, StatusCode::OK, "{patch}");
+    assert!(headers.contains_key("corten-patch"), "{patch}");
+    assert!(patch.contains("Nothing has been sent yet.") && patch.contains(r#"method="get""#), "{patch}");
+    assert!(!patch.contains("Adding 1 label on eBay"), "{patch}");
+    assert!(!patch.contains(r#"value="confirm""#) && !patch.contains(r#"value="read""#), "{patch}");
+    let (_, _, patch) = pilot.send(post(path, "channeler", "intent=read", true)).await;
+    assert!(patch.contains("Reading your eBay listings"), "{patch}");
+    let bodies: Vec<Value> = sent().iter().map(|body| serde_json::from_str(body).unwrap()).collect();
+    assert_eq!(
+        bodies,
+        [
+            json!({"intent":"confirm","proof":"shown","listings":["key-ponyta"]}),
+            json!({"intent":"confirm","proof":"shown","listings":["key-ponyta","key-muk"]}),
+            json!({"intent":"read"}),
+        ]
+    );
+
+    for (proof, expected) in [("gone", "That did nothing, because something changed"), ("lost", "We couldn’t confirm that")] {
+        let (status, _, html) =
+            pilot.send(post(path, "channeler", &format!("intent=confirm&proof={proof}&listings=key-muk"), false)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{html}");
+        let words = text(&html);
+        assert!(words.contains(expected) && words.contains("230 listings can get a label"), "{words}");
+    }
+}
+
+#[tokio::test]
+async fn ebay_labels_say_where_they_stand_and_what_became_of_each() {
+    let pilot = Pilot::new().await;
+    for (id, words, button) in [
+        ("ebay_labels_none", "Find listings without a label", true),
+        ("ebay_labels_access", "can only read your eBay account", false),
+        ("ebay_labels_reading", "Nothing changes on eBay.", false),
+        ("ebay_labels_confirmed", "Checking the listings you ticked", false),
+        ("ebay_labels_sent", "Adding 1 label on eBay", false),
+        ("ebay_labels_failed", "We couldn’t read all of your eBay listings. Nothing was sent.", true),
+        ("ebay_labels_seller-daily", "as often as we do in one day. Nothing was sent. Try again tomorrow.", true),
+        ("ebay_labels_app-daily", "today’s eBay request limit. Nothing was sent. Try again tomorrow.", true),
+        ("ebay_labels_done", "Labels you asked for", true),
+        ("ebay_slabs", "isn’t available yet", false),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/account/channels/ebay/{id}/labels"), Some("channeler"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(text(&html).contains(words), "{id}: {html}");
+        assert_eq!(html.contains(r#"name="intent" value="read""#), button, "{id}: {html}");
+        assert!(!html.contains(r#"value="confirm""#), "{id}: {html}");
+        if id == "ebay_labels_done" {
+            let words = text(&html);
+            for expected in [
+                "On eBay: 201",
+                "eBay said: The &lt;i&gt;listing&lt;/i&gt; has ended.",
+                "We didn’t get a clear answer from eBay.",
+                "make sure the label is there",
+                "changed after you ticked it",
+                "it still had no label",
+                "A label doesn’t move a listing.",
+                "business policies with immediate payment and has an item location",
+                "Showing the first 6.",
+            ] {
+                assert!(words.contains(expected), "{expected}: {words}");
+            }
+            assert!(!html.contains("The <i>listing</i>"), "eBay's words are text: {html}");
+        }
+    }
+    let (status, _, html) = pilot.send(get("/account/channels/ebay/ebay_down/labels", Some("channeler"))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    assert!(text(&html).contains("We couldn’t read your custom labels. Try again."), "{html}");
+}
+
+#[tokio::test]
+async fn ebay_matches_lead_to_labels_only_where_they_are_offered() {
+    let pilot = Pilot::new().await;
+    for (id, offered) in [("ebay_legacy", true), ("ebay_slabs", false), ("ebay_census", false)] {
+        let (status, _, html) = pilot.send(get(&format!("/account/channels/ebay/{id}/listings"), Some("channeler"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let link = format!("/account/channels/ebay/{id}/labels");
+        assert_eq!(hrefs(&html, "Add custom labels"), if offered { vec![link] } else { vec![] }, "{id}");
+        assert_eq!(text(&html).contains("business policies with immediate payment"), id == "ebay_legacy", "{id}: {html}");
+    }
+    // Only a check that found listings without a label asks for more.
+    let asked = |id: &str| pilot.stand.calls.lock().unwrap().iter().any(|c| c.path.ends_with(&format!("/{id}/listing-labels")));
+    assert!(asked("ebay_slabs") && !asked("ebay_census"));
 }
 
 #[tokio::test]

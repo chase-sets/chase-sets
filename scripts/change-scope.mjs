@@ -558,6 +558,7 @@ export const apiHostImageCrates = Object.freeze([
   "bounded-contexts/discovery/support/market-support/account-detail-backend",
   "bounded-contexts/discovery/support/market-support/listing-detail-backend",
   "bounded-contexts/discovery/support/market-support/sitemap-backend",
+  "bounded-contexts/inventory/features/inventory-items/api/inventory-api",
   "bounded-contexts/marketplace/features/listings/domain/native-public-gallery",
   "bounded-contexts/notifications/features/notification-center/api/notifications-api",
   "bounded-contexts/ordering/features/orders/api/ordering-api",

@@ -40,6 +40,7 @@ import {
   withProjectionTransaction as runProjectionTransaction,
 } from "./projection-transactions";
 import {
+  advanceActiveProjectionGeneration,
   applyLagMetrics,
   areSubscribedReceiptEventsApplied,
   calculateOutstandingEventCount,
@@ -2081,9 +2082,15 @@ export async function rebuildLocalProjectionHandlerSets(
     for (const runner of sortSubscriptionRunners(runners)) {
       const runnerContext = contextFor(runner);
       runnerContext?.throwIfLeaseLost?.();
+      // Before the reset for a rebuild that dies halfway, and below for rows read before the replay ended.
+      await advanceActiveProjectionGeneration(pool, runner);
       await runner.reset(runnerContext);
     }
     await drainRunnerPassesWith(runners, contextFor);
+    for (const runner of runners) {
+      contextFor(runner)?.throwIfLeaseLost?.();
+      await advanceActiveProjectionGeneration(pool, runner);
+    }
   });
 }
 
