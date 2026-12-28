@@ -1709,6 +1709,7 @@ async function savedNotShown(width, theme, js) {
     await expect(main.locator('form[method="post"]')).toHaveCount(0);
     const refresh = main.getByRole("link", { name: "Refresh", exact: true });
     assert.ok((await refresh.boundingBox()).height >= 44, name + ": Refresh is easy to tap");
+    await expect(refresh).toBeInViewport({ ratio: 1 });
     if (js) await audit(page, main, theme);
     await capture(page, name, theme, js);
     await refresh.click();
