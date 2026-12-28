@@ -265,7 +265,8 @@ async fn draw(
         metrics: Metrics::default(),
         resolved: None,
         expected_version: None,
-        form_token: new_id("rii"),
+        // A form drawn again keeps its key: its first send may have been saved.
+        form_token: typed.key().map_or_else(|| new_id("rii"), |key| format!("rii_{key}")),
         error,
         result,
         catching_up: false,
@@ -349,6 +350,14 @@ pub struct IntakeForm {
     pub evidence: Files,
 }
 
+impl IntakeForm {
+    /// The ULID in the key the station gave this form (`rii_…`), or none when it is not one of its keys.
+    fn key(&self) -> Option<&str> {
+        let key = self.idempotency_key.trim().strip_prefix("rii_")?;
+        ulid::Ulid::from_string(key).ok().map(|_| key)
+    }
+}
+
 /// A photo the form sent.
 pub struct Photo {
     pub filename: String,
@@ -387,10 +396,14 @@ pub fn instant(form: &IntakeForm) -> Option<String> {
     Some(jiff::Timestamp::try_from(at).ok()?.to_string())
 }
 
-/// What the station says when an action is refused, and its status.
+/// What the station says when an action is refused, and its status. A conflict is a stale form unless
+/// the API says the package and the return do not match, in its own words.
 fn refusal(t: Com, error: &ApiError) -> (String, StatusCode) {
     match error.status() {
-        Some(StatusCode::CONFLICT) => (t.ri_route_stale().to_owned(), StatusCode::CONFLICT),
+        Some(StatusCode::CONFLICT) => {
+            let reason = error.refusal().filter(|_| error.code() == Some("reconciliation_conflict"));
+            (reason.unwrap_or(t.ri_route_stale()).to_owned(), StatusCode::CONFLICT)
+        }
         Some(status) if status.is_client_error() => {
             (error.refusal().unwrap_or(t.ri_route_failed()).to_owned(), StatusCode::UNPROCESSABLE_ENTITY)
         }
@@ -500,6 +513,8 @@ async fn run(
             let received_at = received_at()?;
             let evidence = upload_photos(caller, t, facility_id, photos).await?;
             let body = json!({
+                // The form's own key names the package, so a form sent again is the same package.
+                "unidentifiedPackageId": form.key().map(|key| format!("urp_{key}")),
                 "facilityId": facility_id,
                 "stationId": form.station_id.trim(),
                 "receivedAt": received_at,

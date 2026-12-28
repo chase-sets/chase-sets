@@ -3,6 +3,7 @@ import { createId } from "@chase-sets/primitives/typed-ids";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { Hono } from "hono";
 import type { FulfillmentApiEnv } from "../../../api";
+import { FulfillmentDomainError } from "../domain/common";
 import type { ReturnIntakeDiscrepancy, ReturnIntakeEvidenceAttachment } from "../domain/facility-intake";
 import type { FulfillmentReturnShipmentServices } from "./runtime";
 import { unidentifiedReturnPackageStreamId } from "./runtime";
@@ -250,26 +251,32 @@ export function createReturnIntakeRoutes(services: FulfillmentReturnShipmentServ
       const facilityId = requiredFacilityId(body.facilityId);
       const evidence = (Array.isArray(body.evidence) ? body.evidence : []) as readonly ReturnIntakeEvidenceAttachment[];
       await services.verifyEvidence(facilityId, evidence);
-      const result = await services.unidentifiedPackageCommandHandler({
-        streamId: unidentifiedReturnPackageStreamId(unidentifiedPackageId),
-        context,
-        command: {
-          type: "RecordUnidentifiedReturnPackage",
-          unidentifiedPackageId: unidentifiedPackageId as never,
-          facilityId,
-          stationId: String(body.stationId ?? ""),
-          operatorUserId: access.actor.userId,
-          receivedAt: String(body.receivedAt ?? new Date().toISOString()),
-          recordedAt: new Date().toISOString(),
-          packageCondition: String(body.packageCondition ?? ""),
-          sealCondition: String(body.sealCondition ?? ""),
-          measuredWeightOunces: body.measuredWeightOunces == null ? null : Number(body.measuredWeightOunces),
-          evidence,
-          custodyIdentifier: String(body.custodyIdentifier ?? ""),
-          notes: body.notes == null ? null : String(body.notes),
-          owner: String(body.owner ?? ""),
-          nextAction: String(body.nextAction ?? ""),
-        },
+      const record = () =>
+        services.unidentifiedPackageCommandHandler({
+          streamId: unidentifiedReturnPackageStreamId(unidentifiedPackageId),
+          context,
+          command: {
+            type: "RecordUnidentifiedReturnPackage",
+            unidentifiedPackageId: unidentifiedPackageId as never,
+            facilityId,
+            stationId: String(body.stationId ?? ""),
+            operatorUserId: access.actor.userId,
+            receivedAt: String(body.receivedAt ?? new Date().toISOString()),
+            recordedAt: new Date().toISOString(),
+            packageCondition: String(body.packageCondition ?? ""),
+            sealCondition: String(body.sealCondition ?? ""),
+            measuredWeightOunces: body.measuredWeightOunces == null ? null : Number(body.measuredWeightOunces),
+            evidence,
+            custodyIdentifier: String(body.custodyIdentifier ?? ""),
+            notes: body.notes == null ? null : String(body.notes),
+            owner: String(body.owner ?? ""),
+            nextAction: String(body.nextAction ?? ""),
+          },
+        });
+      // Two sends of one form can arrive together: the later one then finds the first's record.
+      const result = await record().catch((error: unknown) => {
+        if (!isConcurrencyConflict(error)) throw error;
+        return record();
       });
       return c.json({ unidentifiedPackageId, version: result.version }, 201);
     } catch (error) {
@@ -312,7 +319,9 @@ export function createReturnIntakeRoutes(services: FulfillmentReturnShipmentServ
         version: result.version,
       });
     } catch (error) {
-      return jsonError("reconciliation_conflict", errorMessage(error), 409);
+      if (isConcurrencyConflict(error)) return jsonError("stale_intake", errorMessage(error), 409);
+      if (error instanceof FulfillmentDomainError) return jsonError("reconciliation_conflict", error.message, 409);
+      throw error;
     }
   });
 
