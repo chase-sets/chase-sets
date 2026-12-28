@@ -465,9 +465,14 @@ describe("safe Listing errors", () => {
     },
   );
 
-  it.each(["lst_", "lst_not valid", "lst_1/2", `lst_${"a".repeat(1021)}`])(
-    "refuses to name a new listing %s, an id staff could not take off sale",
-    async (listingIdOverride) => {
+  it.each([
+    ["nothing after its prefix", "lst_"],
+    ["a space", "lst_not valid"],
+    ["a slash", "lst_1/2"],
+    ["too many characters", `lst_${"a".repeat(1021)}`],
+  ])(
+    "refuses to name a new listing by an id with %s, which staff could not take off sale",
+    async (_case, listingIdOverride) => {
       const call = vi.fn();
       const response = await buildApp({ createListing: call }).request(
         "/account/listings",

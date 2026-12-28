@@ -83,6 +83,28 @@ pub fn strict_ulid(value: &str, prefix: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b.is_ascii_uppercase() && !b"ILOU".contains(&b)))
 }
 
+/// `parseListingId`: any id Marketplace can hold, many of which are not ULIDs.
+pub fn listing_id(value: &str) -> bool {
+    value.len() <= 1024
+        && value.strip_prefix("lst_").is_some_and(|body| {
+            !body.is_empty()
+                && body
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_:.,=|%-".contains(&b))
+        })
+}
+
+/// `parseUserId`: any id Identity can hold, the named bootstrap administrator's
+/// among them.
+pub fn user_id(value: &str) -> bool {
+    value.strip_prefix("usr_").is_some_and(|body| {
+        (1..=128).contains(&body.len())
+            && body
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+    })
+}
+
 /// The readers' timezone-bearing ISO instant: seconds, at most three fraction
 /// digits, then `Z` or a `+hh:mm` offset, on a real calendar day. A year before
 /// 1000 is not evaluated: the readers differ on the first century, and no
@@ -197,16 +219,16 @@ pub fn action_recorded(data: &Map<String, Value>) -> Result<Action, Unread> {
 pub fn listing_removal_directed(data: &Map<String, Value>) -> Result<RemovalDirective, Unread> {
     const KEYS: [&str; 4] = ["actionId", "listingId", "operatorUserId", "directedAt"];
     refuse(data.len() != KEYS.len() || KEYS.iter().any(|key| !data.contains_key(*key)))?;
-    let id = |key: &str, prefix: &str| {
+    let id = |key: &str, reads: fn(&str) -> bool| {
         data[key]
             .as_str()
-            .filter(|text| strict_ulid(text, prefix))
+            .filter(|text| reads(text))
             .ok_or(Unread::Refused)
     };
-    let action_id = id("actionId", "rca")?;
-    let listing_id = id("listingId", "lst")?;
+    let action_id = id("actionId", |text| strict_ulid(text, "rca"))?;
+    let listing_id = id("listingId", listing_id)?;
     if !data["operatorUserId"].is_null() {
-        id("operatorUserId", "usr")?;
+        id("operatorUserId", user_id)?;
     }
     // Last, so that a time this port does not evaluate hides no refusal.
     let directed_at = data["directedAt"].as_str().ok_or(Unread::Refused)?;
@@ -323,7 +345,7 @@ mod tests {
     }
 
     #[test]
-    fn a_removal_directive_is_closed_and_strict() {
+    fn a_removal_directive_is_closed_and_takes_every_listing_and_operator() {
         const LST: &str = "lst_01ARZ3NDEKTSV4RRFFQ69G5FAV";
         let directive = |extra: Value| {
             let mut data = json!({
@@ -432,13 +454,25 @@ mod tests {
                 ),
                 "export type PlatformOperationsListingRemovalDirectedPayload",
                 "export type PlatformOperationsRiskAlertActionRecordedPayload",
-                0x9e13_fe6f_a8f1_5b23,
+                0x3c24_af51_ff0b_2f39,
             ),
             (
                 include_str!("../../../../contracts/primitives/typed-ids.ts"),
                 "export function parseStrictTypedUlid",
                 "export type EventId",
                 0x0c75_33ce_1e42_af09,
+            ),
+            (
+                include_str!("../../../../contracts/primitives/typed-ids.ts"),
+                "export function parseListingId",
+                "\n/** Reads any User id",
+                0x7202_2ea5_416f_3d36,
+            ),
+            (
+                include_str!("../../../../contracts/primitives/typed-ids.ts"),
+                "export function parseUserId",
+                "\n}\n",
+                0xf687_d5f8_1981_ad69,
             ),
         ] {
             let start = text.find(from).unwrap();

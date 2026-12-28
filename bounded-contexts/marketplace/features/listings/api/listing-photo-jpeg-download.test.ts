@@ -197,9 +197,7 @@ describe("listing-photo-jpeg-download", () => {
   it("serves a photo of a listing the Create Listing page named", async () => {
     const pageListingId = "lst_f46cffe263134fbdaa36159b52f24c09";
     const f = await fixture(undefined, undefined, false, pageListingId);
-    const response = await f.app.request(
-      `/api/marketplace/account/listings/${pageListingId}/photos/${photoId}/jpeg`,
-    );
+    const response = await f.app.request(`/api/marketplace/account/listings/${pageListingId}/photos/${photoId}/jpeg`);
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("image/jpeg");
   });
