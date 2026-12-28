@@ -1,6 +1,6 @@
 import { isPgConnectionLevelError } from "@chase-sets/event-core-postgres";
+import { databaseFailureCode, isConnectTimeout } from "./database-failure";
 import { isDomainError } from "./error-handler";
-import { describePassFailure } from "./projection-dispatch";
 
 const EVENT_STORE_FAILURES: ReadonlySet<unknown> = new Set(["infrastructure_failure", "payload_too_large"]);
 const PROGRAM_ERRORS = [TypeError, SyntaxError, RangeError, ReferenceError, URIError, AggregateError] as const;
@@ -18,8 +18,8 @@ export function isInternalFailure(error: unknown): boolean {
   if (PROGRAM_ERRORS.some((kind) => error instanceof kind)) return true;
   if (typeof error !== "object" || error === null) return false;
   if ("code" in error && EVENT_STORE_FAILURES.has(error.code)) return true;
-  // The database: a connection timeout, a SQLSTATE or a system error name, or a connection that was lost.
-  return describePassFailure(error, "run").cause !== "error" || isPgConnectionLevelError(error);
+  if (error instanceof Error && (isConnectTimeout(error) || databaseFailureCode(error) !== undefined)) return true;
+  return isPgConnectionLevelError(error);
 }
 
 /** What to log about an internal failure. The words of these two quote the value they stopped at. */
