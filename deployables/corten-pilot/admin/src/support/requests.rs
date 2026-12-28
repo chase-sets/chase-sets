@@ -990,7 +990,11 @@ async fn escalate_overdue(
 }
 
 /// admin-web's request page is its sheet over the queue.
-async fn request(req: Req, Caller(_): Caller<Staff<SupportPlatformManage>>, Params(route): Params<url::Request<'_>>) -> HtmlResult {
+async fn request(
+    req: Req,
+    Caller(_): Caller<Staff<SupportPlatformManage>>,
+    Params(route): Params<url::Request<'_>>,
+) -> HtmlResult {
     let filters = Filters::read(&route.queue);
     let notice = url::Notice { request_id: Some(route.id.to_string()), ..url::Notice::default() };
     req.redirect(&url::Requests { queue: filters.at(None, None), notice })
