@@ -1,6 +1,12 @@
 use super::{
-    Error, Handler, Session, Terminals, contexts, deferred::Deferred, handler::OnRejection,
-    job::Schedule, member::Member, predicate, source::Source, steps::Steps,
+    Error, Handler, Session, Terminals, contexts,
+    deferred::Deferred,
+    handler::OnRejection,
+    job::{Schedule, commit},
+    member::Member,
+    predicate,
+    source::Source,
+    steps::Steps,
 };
 use crate::{Cascades, Fact, recovery};
 use chase_sets_bounded_context_runtime::*;
@@ -248,14 +254,12 @@ impl<'a> Target<'a> {
             return Err(Error::State);
         }
         self.state = State::Uncertain;
-        self.session
-            .db
-            .client()
-            .batch_execute("COMMIT")
-            .await
-            .map_err(|_| Error::Drain)?;
-        self.state = State::Idle;
-        Ok(())
+        let committed = commit(self.session.db.client()).await;
+        // Any end that is confirmed leaves nothing to roll back.
+        if committed != Err(Error::Drain) {
+            self.state = State::Idle;
+        }
+        committed
     }
     async fn undo(&mut self) -> Result<(), Error> {
         match self.state {

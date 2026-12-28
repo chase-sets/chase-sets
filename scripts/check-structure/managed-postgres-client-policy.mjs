@@ -276,7 +276,7 @@ const projectionRunner = {
       "217ea16b80ba8985ca90e3c6c9cb45e84f89b4da7e5946737d88d6371ebc4770",
   },
   consumers: {
-    "src/postgres/recovery.rs": "35f39e3beb554bf3fc09312056c136dcf6983c7d5718270de13b84a3d322481a",
+    "src/postgres/recovery.rs": "83b78ff947bd841a85f48019df4aa4dfad13af919b94acd87bb10bc17852c21c",
     "src/postgres/retry.rs": "9039639cfbf79b680c96260b566994b995a7662a97d38a536e457dee211a6b98",
     "src/pass.rs": "28d5afd631974003e926472412b58923308cf1ed0ed91a83476ca6180f1dbd6b",
     "src/postgres.rs": "d83d615b1f04bea894feaec732ac2e67d1fdcafebea9ebb7acb7f5a673eb3990",
@@ -289,12 +289,12 @@ const projectionRunner = {
     "src/postgres/source.rs": "480fa40ca3386b9976312c50b747d98206a792f41c2b4d8c43ffa11f1490796f",
     // A projection's constants and handlers without its type.
     "src/postgres/member.rs": "4343e83c24aebd0595d06bb86227a53a1f05a9aec67840862e74a804e19fae6d",
-    "src/postgres/target.rs": "3164eabd7ef2a9f1ed3a779808184939097383ca142a464075dbedef766b0e6c",
+    "src/postgres/target.rs": "d4f5ca254a5fd5b3acfde569e8af9a04e2c39f2a484730842843f3e67f865fa3",
     // Reads what is stored of a context's groups in one statement, for a worker whose groups rest.
     "src/postgres/idle.rs": "5dcb22f40e107829c888147b1e14c705437d66cc1fb9a5431d0feda78439f8d9",
     "src/postgres/lease.rs": "292fd7fc5615c9d5cbabd20aa93fd197133ba3b78a213dd55981bef43dcd4820",
     // Runs a scheduled job's due items under its lease and schedule row.
-    "src/postgres/job.rs": "18f004cfbcee11245ff709fee9016551b4de6706110754df45e199c748357594",
+    "src/postgres/job.rs": "c45f0e5006f312456a1a8513789bd62a14c80e29e9d045e5d92ec2f156aa872f",
     // Runs a job that deletes old rows in batches from several contexts.
     "src/postgres/sweeps.rs": "ac1dd8c5452c019effe3510e8d7fdb0bf91628ced6fadd7e0205bd107adae540",
     // Runs a job in batches until nothing it looks for is left.
@@ -320,7 +320,7 @@ const projectionRunner = {
     // A read-only session on each further database a runner reads or settles requests on.
     "src/postgres/contexts.rs": "60b29cdd1b8abb7ebf45bddeac3b981ad86ef8f5be3e5f3920b7af6aab55edc8",
     // Reads and settles the reservation an append to a listing or to an item's categories must respect.
-    "src/postgres/predicate.rs": "82021c9cdd94e9ad3690eaafe1f1017407e837a3fdb151e0f88b089964724ed2",
+    "src/postgres/predicate.rs": "f743d2e4566550da234e6cc25d753d1f52f6d24138ffa2f490bb8c9ee9c02aa6",
     // Reads the platform policy document a job's dials come from.
     "src/postgres/policy.rs": "b52a759f11d044dc0c9be5e4befbf8ec8dc4e9115d62de58d367a6250df88196",
     "src/postgres/handler.rs": "db49b38539b6c9d6f3ec137d11a582757fc4dbd9c7cf369ba2fd84790322eb35",

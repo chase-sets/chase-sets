@@ -16,6 +16,7 @@
 use super::{
     Error, Handler,
     append::{Append, Decided},
+    job::end,
 };
 use crate::{
     js,
@@ -290,13 +291,6 @@ async fn begin(client: &Client, active: &dyn Fn() -> bool) -> Result<(), Error> 
         return Err(Error::Lease);
     }
     client.batch_execute(BEGIN).await.map_err(|_| Error::Drain)
-}
-
-/// Commits a step that succeeded and rolls back one that failed.
-async fn end<T>(client: &Client, step: Result<T, Error>) -> Result<T, Error> {
-    let sql = if step.is_ok() { "COMMIT" } else { "ROLLBACK" };
-    client.batch_execute(sql).await.map_err(|_| Error::Drain)?;
-    step
 }
 
 /// Records the closed generation and reads the reservations it still waits on.
