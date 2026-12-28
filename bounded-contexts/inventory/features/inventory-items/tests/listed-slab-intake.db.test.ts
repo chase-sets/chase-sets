@@ -13,6 +13,7 @@ import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { module as inventoryModule } from "../../../index";
 import { withInventoryMutationAttempt } from "../../../support/runtime-support/mutation-attempt";
+import { ImportRowStockRefused } from "../../import-batches/domain/stock-refusals";
 import type { ListedSlab } from "../api/listed-slab-intake";
 import type { InventoryProductSchema } from "../integrations/catalog/versioning";
 import { recordHeldCertificates } from "../read-model/certified-slabs";
@@ -258,7 +259,10 @@ describeDb("adding a slab a seller already sells elsewhere", () => {
       await change(first.itemId, -1);
       const second = await byHand("12345678");
       expect(second.itemId).not.toBe(first.itemId);
-      await expect(change(first.itemId, 1)).rejects.toThrow("already in your inventory");
+      const raised = change(first.itemId, 1);
+      await expect(raised).rejects.toThrow("already in your inventory");
+      // An import answers this error on the one row that raised the item.
+      await expect(raised).rejects.toBeInstanceOf(ImportRowStockRefused);
       await change(second.itemId, -1);
       await change(first.itemId, 1);
       expect(await holders()).toEqual([{ certificate: "12345678", item_id: first.itemId }]);

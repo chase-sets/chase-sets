@@ -1,7 +1,7 @@
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { AppendToStreamInput } from "@chase-sets/event-core/storage";
 import type { PgQueryable, PostgresEventStore } from "@chase-sets/event-core-postgres";
-import { InventoryDomainError } from "../../../support/runtime-support/common";
+import { ImportRowStockRefused } from "../../import-batches/domain/stock-refusals";
 import {
   evolveInventoryItem,
   initialInventoryItemState,
@@ -10,8 +10,11 @@ import {
 } from "../domain/domain";
 import { holdCertificateInTransaction, namesOneCard } from "../read-model/certified-slabs";
 
-/** Another item the account has in stock carries this certification number. */
-export class CertificateInUseError extends InventoryDomainError {
+/**
+ * Another item the account has in stock carries this certification number. An import that would raise such an item
+ * refuses that row alone, as it does for any stock its row no longer fits.
+ */
+export class CertificateInUseError extends ImportRowStockRefused {
   constructor(gradingCompany: string, certificationNumber: string) {
     super(`${gradingCompany} certification number ${certificationNumber} is already in your inventory.`);
   }

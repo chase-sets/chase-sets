@@ -507,6 +507,13 @@ Limits:
   seller's own 24 listing checks, but count toward the daily limit for all sellers together.
 - eBay doesn't say what a card cost, so the item has no purchase cost until the seller fills it in.
 
+An account has a grading company's certificate number in stock on one item only, whichever way the item
+was added. The `inventory.certificate-records` job goes over the stock every hour and records the
+numbers of items from before this rule. While an account still has a number on two items in stock, the
+job logs `Certification numbers in stock were recorded.` with `heldTwice` and up to 10 examples, each
+with the account and its item ids. It changes no stock: the seller looks at the cards and takes the
+wrong item out.
+
 Each listing stands on its own. If the request stops part way, the cards already added stay added
 and the page offers **Finish adding** for the rest. Sending the same confirmation again adds
 nothing twice. Finding listings again drops the ones that were not added yet.
