@@ -631,7 +631,7 @@ pub async fn command(
         return Err(Stop::Told(conflict(CHANGED)));
     }
     let event = command.decide(seen.now.as_ref())?;
-    let told = commands.change(&stream, &id, seen, event).await?;
+    let told = commands.change(&stream, &id, seen, [event]).await?;
     Ok(Some(Answer::new(status, told)))
 }
 
