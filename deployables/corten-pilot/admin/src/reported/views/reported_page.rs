@@ -334,7 +334,7 @@ pub fn ItemPage<'a>(t: Ops, p: Pilot, screen: &'a ItemScreen) -> impl Render {
             </div>
         }
         if let Some(refusal) = &screen.refusal {
-            <p class={(Callout::DANGER, CalloutApart {})} role="alert">{refusal}</p>
+            <p class={(Callout::DANGER, CalloutApart {})} role="alert" tabindex="-1" autofocus>{refusal}</p>
         }
         if screen.catching_up {
             <p class={(Callout::INFO, CalloutApart {})} role="status">{crate::views::saved_unseen(p)}</p>
@@ -369,7 +369,7 @@ pub fn ItemPage<'a>(t: Ops, p: Pilot, screen: &'a ItemScreen) -> impl Render {
                     }
                     <label class={Field}>
                         <span>{t.reported_action_note()}</span>
-                        <textarea name={f.note} rows="3" maxlength="1000"></textarea>
+                        <textarea name={f.note} rows="3" maxlength="1000">{&screen.note}</textarea>
                     </label>
                     <div class={Actions}>
                         for value in actions(&item.target_type) {
@@ -441,7 +441,7 @@ pub fn alert_kind(t: Ops, value: &str) -> String {
 }
 
 /// A response's words, else the response as it is.
-fn risk_action(t: Ops, value: &str) -> String {
+pub fn risk_action(t: Ops, value: &str) -> String {
     match value {
         "acknowledge" => t.risk_action_acknowledge(),
         "request-manual-payout-review" => t.risk_action_request_manual_payout_review(),
@@ -639,7 +639,7 @@ pub fn AlertPage<'a>(t: Ops, p: Pilot, screen: &'a AlertScreen) -> impl Render {
             description={t.risk_detail_description()}
         />
         if let Some(refusal) = &screen.refusal {
-            <p class={(Callout::DANGER, CalloutApart {})} role="alert">{refusal}</p>
+            <p class={(Callout::DANGER, CalloutApart {})} role="alert" tabindex="-1" autofocus>{refusal}</p>
         }
         if screen.catching_up {
             <p class={(Callout::INFO, CalloutApart {})} role="status">{crate::views::saved_unseen(p)}</p>
@@ -662,7 +662,7 @@ pub fn AlertPage<'a>(t: Ops, p: Pilot, screen: &'a AlertScreen) -> impl Render {
                 <form class={Moderate} method="post" action={&here}>
                     <label class={Field}>
                         <span>{t.risk_action_note()}</span>
-                        <textarea name={f.note} rows="3" maxlength="1000"></textarea>
+                        <textarea name={f.note} rows="3" maxlength="1000">{&screen.note}</textarea>
                     </label>
                     <div class={Actions}>
                         if alert.manual_payout_review_candidate {

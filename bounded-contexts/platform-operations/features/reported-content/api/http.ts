@@ -36,7 +36,9 @@ function requireActor(
     return {
       actor: null,
       response: new Response(
-        JSON.stringify({ error: { code: "authorization_forbidden", message: t("experience.api.forbidden") } }),
+        JSON.stringify({
+          error: { code: "authorization_forbidden", message: t("experience.api.reported.content.forbidden") },
+        }),
         {
           status: 403,
           headers: { "Content-Type": "application/json" },

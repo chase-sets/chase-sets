@@ -24,8 +24,15 @@ export const experienceEnglishTranslations = {
     "The queue doesn't know this action. Reload the page and choose one of the actions shown.",
   "experience.api.reported.content.action.rejected.unknownTargetType":
     "Only listings, reviews and account profiles can be acted on here. Open the item from the moderation queue.",
+  "experience.api.reported.content.forbidden": "You don't have access to reported content.",
   "experience.api.reported.content.not.found": "Reported content was not found.",
-  "experience.api.risk.alert.action.rejected": "The risk alert action was rejected.",
+  "experience.api.risk.alert.action.rejected.actionNotAllowed":
+    "This alert doesn't qualify for a manual payout review. Acknowledge it instead.",
+  "experience.api.risk.alert.action.rejected.alertNotFound":
+    "This alert isn't in the queue any more. Go back to Risk Alerts and open it from the list.",
+  "experience.api.risk.alert.forbidden": "You don't have access to risk alerts.",
+  "experience.api.risk.alert.payoutReview.forbidden":
+    "You don't have permission to hold this account's payouts. Ask someone who does to request the review.",
   "experience.api.request.failed": "Experience request failed.",
   "experience.platformFeedback.topic.checkoutPayment": "Checkout or payment",
   "experience.platformFeedback.topic.easeOfUse": "Ease of use",
