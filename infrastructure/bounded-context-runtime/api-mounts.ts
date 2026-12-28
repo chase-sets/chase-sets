@@ -20,6 +20,7 @@ import {
   type ProjectionInlineApplyOutcomeSignal,
 } from "./inline-apply";
 import type { ContextProjectionGroup } from "./projection-groups";
+import { readLastCommittedGlobalPosition } from "./subscription-store";
 import {
   findHandledEventRequirements,
   requiredPositionFor,
@@ -82,10 +83,9 @@ type ReadConsistencySubscriptionRunner = Readonly<{
   areReceiptEventsApplied?: (eventIds: readonly string[]) => Promise<boolean>;
   readReceiptApplicationOutputs?: ContextProjectionGroup["subscriptionRunners"][number]["readReceiptApplicationOutputs"];
   readOutputApplicationStatus?: ContextProjectionGroup["subscriptionRunners"][number]["readOutputApplicationStatus"];
-  refreshStatus: () => Promise<
+  refreshStatus: (options: Readonly<{ sourceHead: false }>) => Promise<
     Readonly<{
       lastGlobalPosition: string;
-      sourceHeadGlobalPosition?: string;
       state: string;
       lastError?: string | null;
     }>
@@ -139,7 +139,6 @@ function collectWakeRequests(
     projectionName: string;
     checkpointKey: string | null;
     requiredGlobalPosition: string;
-    sourceHeadGlobalPosition: string | null;
   }>[],
 ): readonly ReadConsistencyWakeRequest[] {
   const requestsByCheckpoint = new Map<string, ReadConsistencyWakeRequest>();
@@ -148,14 +147,7 @@ function collectWakeRequests(
       continue;
     }
 
-    // Receipts are unauthenticated request input: clamp the requested
-    // position to the durable source head so a forged receipt cannot poison
-    // the shared coalesced wake intent with an unreachable position.
-    const requiredPosition =
-      item.sourceHeadGlobalPosition !== null &&
-      BigInt(item.requiredGlobalPosition) > BigInt(item.sourceHeadGlobalPosition)
-        ? item.sourceHeadGlobalPosition
-        : item.requiredGlobalPosition;
+    const requiredPosition = item.requiredGlobalPosition;
     const dedupeKey = `${item.checkpointKey}:${item.sourceContextName}`;
     const existing = requestsByCheckpoint.get(dedupeKey);
     if (existing && BigInt(existing.requiredPosition) >= BigInt(requiredPosition)) {
@@ -172,6 +164,58 @@ function collectWakeRequests(
   }
 
   return [...requestsByCheckpoint.values()].slice(0, MAX_WAKE_REQUESTS_PER_WAIT);
+}
+
+/**
+ * Receipts are unauthenticated request input: lowers a receipt's position past the source's last
+ * committed one to that one, so a forged receipt cannot poison the shared coalesced wake intent with
+ * an unreachable position. Every other position comes from a database. `committed` keeps the answer
+ * by source: one look per wait is enough, because a real receipt's position is already committed.
+ * A source whose look fails joins `unanswered` and gets no request for the rest of the wait.
+ */
+async function lowerReceiptPositions(
+  requests: readonly ReadConsistencyWakeRequest[],
+  receipt: FreshWriteReceipt,
+  projectionGroups: readonly ReadConsistencyProjectionGroup[],
+  committed: Map<string, Promise<string | null>>,
+  unanswered: Set<string>,
+): Promise<readonly ReadConsistencyWakeRequest[]> {
+  const lowered: ReadConsistencyWakeRequest[] = [];
+  for (const request of requests) {
+    const { sourceContextName, requiredPosition } = request;
+    const isReceipts = receipt.sources.some(
+      (source) => source.sourceContextName === sourceContextName && source.maxGlobalPosition === requiredPosition,
+    );
+    if (!isReceipts) {
+      lowered.push(request);
+      continue;
+    }
+    const look = committed.get(sourceContextName) ?? readLastCommitted(sourceContextName, projectionGroups);
+    committed.set(sourceContextName, look);
+    try {
+      const last = await look;
+      lowered.push(
+        last !== null && BigInt(last) < BigInt(requiredPosition) ? { ...request, requiredPosition: last } : request,
+      );
+    } catch {
+      unanswered.add(sourceContextName);
+    }
+  }
+  return lowered.filter((request) => !unanswered.has(request.sourceContextName));
+}
+
+/** Null when no subscription of the source knows its database. */
+async function readLastCommitted(
+  sourceContextName: string,
+  projectionGroups: readonly ReadConsistencyProjectionGroup[],
+): Promise<string | null> {
+  for (const group of projectionGroups) {
+    for (const runner of group.subscriptionRunners) {
+      const pool = runner.sourceContextName === sourceContextName ? runner.getSourcePool?.() : undefined;
+      if (pool) return readLastCommittedGlobalPosition(pool);
+    }
+  }
+  return null;
 }
 
 export type ReadConsistencyProjectionGroup = Readonly<{
@@ -564,6 +608,9 @@ export async function waitForProjectionFreshness(
   const wokenCheckpoints = new Set<string>();
   const reactionOutputs = new Map<ReadConsistencySubscriptionRunner, readonly string[]>();
   const destinationTargets = new Map<ReadConsistencySubscriptionRunner, string | null>();
+  const unlistedOutputEnds = new Map<string, string | null>();
+  const committedPositions = new Map<string, Promise<string | null>>();
+  const unansweredSources = new Set<string>();
   const handledEventRequirements = new Map<ReadConsistencySubscriptionRunner, HandledEventRequirement>();
   let handledEventWaits: HandledEventWaits | undefined;
   const findPending = () =>
@@ -574,6 +621,7 @@ export async function waitForProjectionFreshness(
       dependencies: input.dependencies,
       reactionOutputs,
       destinationTargets,
+      unlistedOutputEnds,
       handledEventRequirements,
     });
 
@@ -620,7 +668,7 @@ export async function waitForProjectionFreshness(
     // bounded durable poll below remains the unconditional fallback, so a
     // wake landing between the check and the registration cannot strand the
     // request.
-    const requests = collectWakeRequests(pending);
+    const requests = input.workSignalGateway ? collectWakeRequests(pending) : [];
 
     const newlyPendingRequests = requests
       .filter((request) => !wokenCheckpoints.has(request.checkpointKey))
@@ -645,10 +693,19 @@ export async function waitForProjectionFreshness(
         const wakeStartedAt = nowMs();
         const gateway = input.workSignalGateway;
         const gatewayWork = (async () => {
+          const checked = await lowerReceiptPositions(
+            eligible,
+            input.receipt,
+            input.projectionGroups,
+            committedPositions,
+            unansweredSources,
+          );
+          if (unansweredSources.size > 0) workSignalErrorPresent = true;
+          if (checked.length === 0) return;
           wakeRequestCount +=
-            (await gateway.requestWake?.({ requests: eligible, metadata: input.workSignalMetadata })) ?? 0;
+            (await gateway.requestWake?.({ requests: checked, metadata: input.workSignalMetadata })) ?? 0;
           await gateway.registerWaiters?.({
-            requests: eligible,
+            requests: checked,
             timeoutMs,
             metadata: input.workSignalMetadata,
           });
@@ -657,9 +714,9 @@ export async function waitForProjectionFreshness(
           workSignalErrorPresent = true;
         });
 
-        // Bound the request-path cost: a slow control database must never
-        // hold a freshness wait past its own budget. A batch that loses the
-        // race keeps completing in the background.
+        // Bound the request-path cost: a slow control or source database must
+        // never hold a freshness wait past its own budget. A batch that loses
+        // the race keeps completing in the background.
         const raceBudgetMs = Math.min(
           Math.max(0, WAKE_REQUEST_RACE_BUDGET_MS - wakeBudgetUsedMs),
           Math.max(0, timeoutMs - (nowMs() - startedAt)),
@@ -689,6 +746,7 @@ export async function waitForProjectionFreshness(
     }
 
     const waitMs = Math.min(pollIntervalMs, Math.max(0, timeoutMs - elapsedMs));
+    // Matched in this process only and never stored, so these positions need no check.
     await waitForNextFreshnessCheck({
       gateway: input.workSignalGateway,
       requests,
@@ -740,22 +798,14 @@ async function findPendingProjectionFreshness(
     dependencies?: readonly ResolvedReadConsistencyDependency[];
     reactionOutputs: Map<ReadConsistencySubscriptionRunner, readonly string[]>;
     destinationTargets: Map<ReadConsistencySubscriptionRunner, string | null>;
+    /** By context: where its events ended once the reactions that write to it had finished. */
+    unlistedOutputEnds: Map<string, string | null>;
     handledEventRequirements: ReadonlyMap<ReadConsistencySubscriptionRunner, HandledEventRequirement>;
   }>,
 ) {
   const targetContextNameSet = new Set(input.targetContextNames);
   const dependencies = input.dependencies ? normalizeResolvedDependencies(input.dependencies) : null;
-  const pending: {
-    targetContextName: string;
-    projectionName: string;
-    sourceContextName: string;
-    checkpointKey: string | null;
-    requiredGlobalPosition: string;
-    sourceHeadGlobalPosition: string | null;
-    lastGlobalPosition: string;
-    state: string;
-    lastError: string | null;
-  }[] = [];
+  const pending: ReturnType<typeof describePending>[] = [];
   const failed: typeof pending = [];
   const candidates: (HandledEventCandidate &
     Readonly<{ runner: ReadConsistencySubscriptionRunner; item: (typeof pending)[number] }>)[] = [];
@@ -782,18 +832,8 @@ async function findPendingProjectionFreshness(
           (candidate) => candidate.sourceContextName === runner.sourceContextName,
         );
         if (!source) continue;
-        const status = await runner.refreshStatus();
-        const item = {
-          targetContextName: group.targetContextName,
-          projectionName: group.projectionName,
-          sourceContextName: runner.sourceContextName,
-          checkpointKey: runner.checkpointKey ?? null,
-          requiredGlobalPosition: source.maxGlobalPosition,
-          sourceHeadGlobalPosition: status.sourceHeadGlobalPosition ?? null,
-          lastGlobalPosition: status.lastGlobalPosition,
-          state: status.state,
-          lastError: status.lastError ?? null,
-        };
+        const status = await runner.refreshStatus({ sourceHead: false });
+        const item = describePending(group, runner, status, source.maxGlobalPosition);
         if (source.eventIds.length === 0) {
           // A write too large to list its events cannot name the reaction's outputs either.
           if (BigInt(status.lastGlobalPosition) < BigInt(source.maxGlobalPosition)) {
@@ -833,7 +873,7 @@ async function findPendingProjectionFreshness(
       for (const runner of group.subscriptionRunners.filter(
         (candidate) => candidate.sourceContextName === source.sourceContextName,
       )) {
-        const status = await runner.refreshStatus();
+        const status = await runner.refreshStatus({ sourceHead: false });
         const requiredGlobalPosition = requiredPositionFor(
           input.handledEventRequirements.get(runner),
           source.maxGlobalPosition,
@@ -862,17 +902,7 @@ async function findPendingProjectionFreshness(
           }
         }
 
-        const item = {
-          targetContextName: group.targetContextName,
-          projectionName: group.projectionName,
-          sourceContextName: source.sourceContextName,
-          checkpointKey: runner.checkpointKey ?? null,
-          requiredGlobalPosition,
-          sourceHeadGlobalPosition: status.sourceHeadGlobalPosition ?? null,
-          lastGlobalPosition: status.lastGlobalPosition,
-          state: status.state,
-          lastError: status.lastError ?? null,
-        };
+        const item = describePending(group, runner, status, requiredGlobalPosition);
         pending.push(item);
         if (!followsReaction && group.handlerKind !== "reaction") {
           candidates.push({
@@ -887,7 +917,6 @@ async function findPendingProjectionFreshness(
             targetPool: group.targetPool,
             sourcePool: runner.getSourcePool?.(),
             receiptPosition: source.maxGlobalPosition,
-            sourceHeadPosition: item.sourceHeadGlobalPosition,
           });
         }
       }
@@ -898,22 +927,18 @@ async function findPendingProjectionFreshness(
     for (const group of selectedGroups.filter((candidate) => candidate.handlerKind !== "reaction")) {
       for (const runner of group.subscriptionRunners) {
         if (unlistedOutputContexts.has(runner.sourceContextName)) {
-          // The reaction has finished, so all it wrote is at or below where its context's events end now.
-          const status = await runner.refreshStatus();
-          const required = input.destinationTargets.get(runner) ?? status.sourceHeadGlobalPosition ?? null;
+          // The reactions have finished and committed all they wrote, so it is at or below the last
+          // committed position now, whatever else is still in flight below that. A checkpoint moves
+          // only over positions that are settled, so one that gets there has passed all of it.
+          let required = input.unlistedOutputEnds.get(runner.sourceContextName);
+          if (required === undefined) {
+            required = await readLastCommitted(runner.sourceContextName, input.projectionGroups);
+            input.unlistedOutputEnds.set(runner.sourceContextName, required);
+          }
           input.destinationTargets.set(runner, required);
+          const status = await runner.refreshStatus({ sourceHead: false });
           if (required === null || BigInt(status.lastGlobalPosition) < BigInt(required)) {
-            pending.push({
-              targetContextName: group.targetContextName,
-              projectionName: group.projectionName,
-              sourceContextName: runner.sourceContextName,
-              checkpointKey: runner.checkpointKey ?? null,
-              requiredGlobalPosition: required ?? status.lastGlobalPosition,
-              sourceHeadGlobalPosition: status.sourceHeadGlobalPosition ?? null,
-              lastGlobalPosition: status.lastGlobalPosition,
-              state: status.state,
-              lastError: status.lastError ?? null,
-            });
+            pending.push(describePending(group, runner, status, required ?? status.lastGlobalPosition));
           }
           continue;
         }
@@ -926,20 +951,14 @@ async function findPendingProjectionFreshness(
           : application?.requiredGlobalPosition;
         if (required !== undefined) input.destinationTargets.set(runner, required);
         if (required === null) continue;
-        const status = await runner.refreshStatus();
-        const item = {
-          targetContextName: group.targetContextName,
-          projectionName: group.projectionName,
-          sourceContextName: runner.sourceContextName,
-          checkpointKey: runner.checkpointKey ?? null,
-          requiredGlobalPosition:
-            required ??
+        const status = await runner.refreshStatus({ sourceHead: false });
+        const item = describePending(
+          group,
+          runner,
+          status,
+          required ??
             positions.reduce((highest, position) => (BigInt(position) > BigInt(highest) ? position : highest)),
-          sourceHeadGlobalPosition: status.sourceHeadGlobalPosition ?? null,
-          lastGlobalPosition: status.lastGlobalPosition,
-          state: status.state,
-          lastError: status.lastError ?? null,
-        };
+        );
         if (required === undefined || BigInt(status.lastGlobalPosition) < BigInt(required)) pending.push(item);
         else if (application?.failed) failed.push(item);
       }
@@ -947,6 +966,27 @@ async function findPendingProjectionFreshness(
   }
 
   return { pending, failed, candidates };
+}
+
+/** One subscription the read waits for. Its lag is measured from what the read needs, not from the source head. */
+function describePending(
+  group: ReadConsistencyProjectionGroup,
+  runner: ReadConsistencySubscriptionRunner,
+  status: Awaited<ReturnType<ReadConsistencySubscriptionRunner["refreshStatus"]>>,
+  requiredGlobalPosition: string,
+) {
+  const reached = BigInt(status.lastGlobalPosition) >= BigInt(requiredGlobalPosition);
+  return {
+    targetContextName: group.targetContextName,
+    projectionName: group.projectionName,
+    sourceContextName: runner.sourceContextName,
+    checkpointKey: runner.checkpointKey ?? null,
+    requiredGlobalPosition,
+    lastGlobalPosition: status.lastGlobalPosition,
+    state:
+      status.state === "behind" || status.state === "caught-up" ? (reached ? "caught-up" : "behind") : status.state,
+    lastError: status.lastError ?? null,
+  };
 }
 
 export function attachReadConsistencyMiddleware(

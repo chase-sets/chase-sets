@@ -376,6 +376,8 @@ export interface DiscoveryPublicListing extends DiscoveryMarketListing {
   seller_average_rating?: string | null;
   seller_review_count?: number;
   seller_founder_number?: number | null;
+  /** The card's printing, as on a search item. Only the listing and account reads carry it. */
+  card_variant?: string | null;
 }
 
 // Role-split reputation (m108): as-seller counters reflect reviews authored

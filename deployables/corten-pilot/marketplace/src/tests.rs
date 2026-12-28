@@ -596,8 +596,11 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             }
             // Sellers whose storage locations (`stock_dark`) or recent imports (`batches_dark`)
             // cannot be read for now.
-            // `stock_empty` and `batches_empty` have none yet, and `stock_many` has enough to search.
-            "stock_dark" | "stock_empty" | "stock_many" | "batches_dark" | "batches_empty" => actor(&["inventory.view", "inventory.manage"]),
+            // `stock_empty` and `batches_empty` have none yet, `stock_many` has enough to search, and
+            // `stock_printings` has cards that differ only in their printing.
+            "stock_dark" | "stock_empty" | "stock_many" | "stock_printings" | "batches_dark" | "batches_empty" => {
+                actor(&["inventory.view", "inventory.manage"])
+            }
             // Sellers whose proceeds turnaround cannot be read for now (`turnaround_dark`), has
             // nothing recorded yet (`turnaround_empty`), had every channel fee netted
             // (`turnaround_net`), or has a fee Inventory could not split across refused units
@@ -3209,6 +3212,7 @@ const GUEST_CART_BULK: &str = "/api/marketplace/guest/cart/bulk";
 /// Add matching products to Buy Cart, as the stand-in answers it. The preview's words say what it
 /// finds: `broken` fails, `lots` is over the limit, `none` names no product in full; any other is
 /// Card 1 and Card 3, with Card 2 needing its options, each line's product named for the words.
+/// `printings` finds that search's cards, one of them needing its options.
 /// The add keeps its attempt, Card 1 added and Card 3 merged, at position 14: `partial`'s Card 3
 /// has no listing, `refused`'s add is refused, and `lost`'s answer is lost with nothing kept. The
 /// `stale` session's add asks for a sign-in.
@@ -3279,6 +3283,20 @@ fn bulk_cart(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
             ))
             .into_response(),
             "none" => Json(preview(0, false, Vec::new(), skipped)).into_response(),
+            _ if words.starts_with("printings") => {
+                let printing = |n: u32| {
+                    let (title, subtitle, printing) = printed(n as usize);
+                    let mut row = line(n);
+                    row["title"] = json!(title);
+                    row["subtitle"] = json!(subtitle);
+                    row["card_variant"] = json!(printing);
+                    row["image_url"] = Value::Null;
+                    row
+                };
+                let mut skipped = printing(3);
+                skipped["message"] = json!("Choose a condition.");
+                Json(preview(4, false, [1, 2, 4, 5].map(printing).to_vec(), json!([skipped]))).into_response()
+            }
             _ => Json(preview(2, false, vec![line(1), line(3)], skipped)).into_response(),
         });
     }
@@ -3363,7 +3381,8 @@ fn report_attempt(body: &str) -> Option<Response> {
 
 /// A listing's public page and its reports, as the stand-in answers them: `psa-8` (old slug
 /// `old-psa-8`) is a PSA 8 Charizard from Chase Sets in Chicago; `away` is the same, its seller
-/// away until a day; `down` fails; any other is unknown. A report is received, except from the
+/// away until a day; `printed-1` to `printed-6` sell the search's `printings`; `down` fails; any
+/// other is unknown. A report is received, except from the
 /// visitor `anon_repeat` (reported already) and `anon_busy` (too many). A report needs its
 /// `attemptId`; one explained as `lost` is never answered, and `clash` is another report's attempt.
 fn public_listings(method: &Method, path: &str, headers: &HeaderMap, body: &str) -> Option<Response> {
@@ -3436,6 +3455,16 @@ fn public_listings(method: &Method, path: &str, headers: &HeaderMap, body: &str)
             Json(row).into_response()
         }
         "away" => Json(listing("away", true)).into_response(),
+        slug if slug.starts_with("printed-") => {
+            let (title, subtitle, printing) = printed(slug["printed-".len()..].parse().unwrap());
+            let mut row = listing(slug, false);
+            row["listing_id"] = json!(slug);
+            row["item_title"] = json!(title);
+            row["item_subtitle"] = json!(subtitle);
+            row["card_variant"] = json!(printing);
+            row["google_shopping_structured_data_payload"] = Value::Null;
+            Json(row).into_response()
+        }
         "down" => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         _ => refusal(StatusCode::NOT_FOUND, "not_found", "Listing not found."),
     })
@@ -3447,6 +3476,7 @@ const STOCKED_NEXT: &str = "1777593600000000~USD~749.00~lst_psa_8";
 /// An account's public page, its chips and its reviews' reports, as the stand-in answers them:
 /// `chase-sets` (old slug `old-chase`, id `acc_chase`) is an active seller with 23 reviews and
 /// two listings; `stocked` has 1500 listings, of which two pages of one and an empty one are read;
+/// `printings` sells that search's cards;
 /// `quiet` has nothing yet and its chips fail; `closed` is closed; `down` fails;
 /// any other is unknown. A review's report needs an account (a visitor is a 401): `other` reported
 /// it already, `stale` sent too many, and `rev_refused` cannot be reported. It needs its
@@ -3543,6 +3573,19 @@ fn public_accounts(method: &Method, uri: &Uri, session: &str, body: &str) -> Opt
             Json(a).into_response()
         }
         "quiet" | "acc_quiet" => Json(account("quiet", "acc_quiet", "active")).into_response(),
+        "printings" | "acc_printings" => {
+            let mut a = account("printings", "acc_printings", "active");
+            let listings = (1..=6).map(|n| {
+                let (title, _, printing) = printed(n);
+                let mut row = listing(&format!("printed-{n}"), &format!("printed-{n}"), "STL-1");
+                row["item_title"] = json!(title);
+                row["card_variant"] = json!(printing);
+                row
+            });
+            a["listings"] = listings.collect();
+            a["active_listing_count"] = json!(6);
+            Json(a).into_response()
+        }
         "closed" => Json(account("closed", "acc_closed", "closed")).into_response(),
         "down" => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         _ => refusal(StatusCode::NOT_FOUND, "not_found", "Account not found."),
@@ -4568,7 +4611,8 @@ const INTAKE_API: &str = "/api/inventory/stock-intake";
 /// cards in two sets, of which the first is in stock, the third needs more choices than a condition
 /// and the fourth has none to make. `intake_none` has no location, `intake_two` two, and
 /// `intake_lost`'s cards are added without an answer. 13 copies of anything are refused. The market value
-/// of card N is N dollars, but `cat_4` has none; `intake_dark`'s costs cannot be worked out.
+/// of card N is N dollars, but `cat_4` has none; `intake_dark`'s costs cannot be worked out. The
+/// words `printings` find that search's six cards.
 fn stock_intake_api(
     stand: &Stand,
     session: &str,
@@ -4594,14 +4638,27 @@ fn stock_intake_api(
     if uri.path() == "/api/marketplace/items" {
         let (limit, offset): (u64, u64) = (sent["limit"].parse().unwrap(), sent["offset"].parse().unwrap());
         let words = sent.get("search").map_or("", String::as_str);
-        let total = if words == "nothing" { 0 } else { 120 };
+        let total = match words {
+            "nothing" => 0,
+            "printings" => 6,
+            _ => 120,
+        };
         let items: Vec<Value> = (offset + 1..=(offset + limit).min(total))
             .map(|n| {
-                json!({
+                let mut card = json!({
                     "catalog_item_id": format!("cat_{n}"), "slug": format!("card-{n}"), "title": format!("Card {n}"),
                     "subtitle": "Time Spiral", "language_code": "en", "image_urls": [], "product_asset_sets": [],
                     "image_fallback": null, "display_badges": [{ "kind": "rarity", "label": "Rare" }], "market_summary": null,
-                })
+                });
+                if words == "printings" {
+                    let (title, subtitle, printing) = printed(n as usize);
+                    card["title"] = json!(title);
+                    card["subtitle"] = json!(subtitle);
+                    card["card_variant"] = json!(printing);
+                    card["display_badges"] =
+                        json!([{ "kind": "variant", "label": printing.unwrap_or("Sealed") }, { "kind": "rarity", "label": "Rare" }]);
+                }
+                card
             })
             .collect();
         let sets = json!([
@@ -9643,6 +9700,160 @@ async fn the_header_search_says_which_printing_each_suggestion_is() {
         lines,
         ["Magic 2011 #161 \u{b7} Nonfoil", "Magic 2011 #161 \u{b7} Foil", "Foil", "Magic 2011 Etched Foil", "Magic 2011"]
     );
+}
+
+const LONGEST: &str = "Premium Parallel Set - Master Ball";
+
+/// How many lines of a page say a printing (`views::printing_line`).
+fn printing_lines(html: &str) -> usize {
+    html.matches(r#"class="printing-line__line"#).count()
+}
+
+#[tokio::test]
+async fn what_a_buyer_is_about_to_pay_for_says_its_printing_and_checkout_is_not_sent_it() {
+    let pilot = Pilot::new().await;
+    // The bulk add's sheet: each line, and the card left out.
+    let (_, _, html) = pilot.send(get_patch("/search/cart?q=printings")).await;
+    let sheet = text(&html);
+    for words in [
+        "Acidic Slime Magic 2011 #161 Nonfoil",
+        "Acidic Slime Magic 2011 #161 Foil",
+        "Pikachu Scarlet &amp; Violet 151 #25 Premium Parallel Set - Master Ball",
+        "Pikachu Standard Set Choose a condition.",
+    ] {
+        assert!(sheet.contains(words), "{words}: {sheet}");
+    }
+    assert_eq!(printing_lines(&html), 4, "not where the line above says it: {html}");
+    // A line that was not added, where only its name is said.
+    let sent = "q=printings%3A%3Apartial&attempt=bulk-attempt-printings-0123456789";
+    let (_, _, html) = pilot.send(post(BULK, "watcher", sent, true)).await;
+    assert!(text(&html).contains("Acidic Slime, Foil: No listings are available."), "{html}");
+    let adds = bulk_adds(&pilot);
+    assert!(adds.len() == 1 && !adds[0].body.contains("Foil"), "{:?}", adds[0].body);
+
+    // A listing's own page.
+    for (n, words, lines) in [
+        (1, "Acidic Slime Magic 2011 #161 Nonfoil", 1),
+        (2, "Acidic Slime Magic 2011 #161 Foil", 1),
+        (4, "Pikachu Scarlet &amp; Violet 151 #25 Premium Parallel Set - Master Ball", 1),
+        (5, "Charizard Base Set Shadowless Holo Rare", 0),
+        (6, "Surging Sparks Elite Trainer Box Surging Sparks", 0),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/listings/printed-{n}"), None)).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(text(&html).contains(words), "{words}: {html}");
+        assert_eq!(printing_lines(&html), lines, "{n}: {html}");
+    }
+
+    // Checkout start, from its address, then for a visitor whose Buy could not go on as a guest.
+    let start = format!("{START_LISTING}&cardVariant=Foil");
+    let (_, _, html) = pilot.send(get(&start, Some("buyer"))).await;
+    assert!(text(&html).contains("Charizard Base Set 4/102 Foil"), "{html}");
+    let key = "entryAttemptKey=chkentry_01JBXQ5V7Z3N4M8K2R6T9PRINT";
+    let (status, _, html) = pilot.send(post(&start, "buyer", key, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    let (buy, body) = ("/listings/printed-2/buy", format!("attempt={KEY}"));
+    let (_, headers, _) = pilot.send(visitor_post(buy, None, &body)).await;
+    let to = headers[header::LOCATION].to_str().unwrap();
+    let (status, _, html) = pilot.send(visitor_post(to, None, &body)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{html}");
+    assert!(text(&html).contains("Acidic Slime Magic 2011 #161 Foil"), "{html}");
+    let (status, _, html) = pilot.send(followed_post(&headers, buy, None, &body)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+
+    // An offer keeps it on the way to checkout start.
+    let body = format!("product={}&price=24.5&currency=USD&quantity=1", crate::api::segment(VAULT));
+    let (_, headers, _) = pilot.send(post("/items/charizard/offer", "buyer", &body, false)).await;
+    assert!(!query(headers[header::LOCATION].to_str().unwrap()).contains_key("cardVariant"), "{headers:?}");
+    let (_, headers, _) = pilot.send(post("/items/master-ball/offer", "buyer", &body, false)).await;
+    let start = headers[header::LOCATION].to_str().unwrap();
+    assert_eq!(query(start)["cardVariant"], LONGEST);
+    let (_, _, html) = pilot.send(get(start, Some("buyer"))).await;
+    assert!(text(&html).contains(LONGEST) && printing_lines(&html) == 1, "{html}");
+    let key = "entryAttemptKey=chkentry_01JBXQ5V7Z3N4M8K2R6T9OFFER";
+    let (status, _, html) = pilot.send(post(start, "buyer", key, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    let entries = entry_calls(&pilot).0;
+    assert_eq!(entries.len(), 3);
+    for entry in entries {
+        assert!(!entry.body.contains("Foil") && !entry.body.contains(LONGEST), "Checkout is not sent it: {}", entry.body);
+    }
+}
+
+#[tokio::test]
+async fn a_sellers_page_says_which_printing_each_card_for_sale_is() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/accounts/printings", None)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    for name in ["Acidic Slime, Nonfoil", "Acidic Slime, Foil", "Pikachu, Premium Parallel Set - Master Ball"] {
+        assert_eq!(html.matches(&format!(r#": {name}""#)).count(), 2, "both links of {name}: {html}");
+    }
+    assert!(html.contains(r#": Surging Sparks Elite Trainer Box""#), "{html}");
+    assert_eq!(printing_lines(&html), 5, "one for each card, none for the box: {html}");
+}
+
+#[tokio::test]
+async fn stock_says_which_printing_a_card_is_from_the_search_to_the_shelf() {
+    let pilot = Pilot::new().await;
+    let label = |words: &str| format!(r#"aria-label="{words}""#);
+    let (_, _, html) = pilot.send(get(INVENTORY_SCREEN, Some("stock_printings"))).await;
+    for name in ["Acidic Slime, Nonfoil", "Acidic Slime, Foil", "Pikachu, Premium Parallel Set - Master Ball"] {
+        for words in [name.to_owned(), format!("Create listing: {name}"), format!("Record sale for {name}")] {
+            assert!(html.contains(&label(&words)), "{words}: {html}");
+        }
+    }
+    assert_eq!(printing_lines(&html), 4, "not where the line above says it, nor for the box: {html}");
+    let (_, _, html) = pilot.send(get("/account/inventory?sale=inv_p2", Some("stock_printings"))).await;
+    let about = html.split(r#"id="sale-description""#).nth(1).and_then(|p| p.split("</p>").next()).expect("the sale");
+    assert!(about.contains("Acidic Slime, Foil"), "{about}");
+    for (n, words, lines) in [
+        (2, "Acidic Slime Magic 2011 #161 Foil", 1),
+        (4, "Pikachu Scarlet &amp; Violet 151 #25 Premium Parallel Set - Master Ball", 1),
+        (6, "Surging Sparks Elite Trainer Box Surging Sparks", 0),
+    ] {
+        let (_, _, html) = pilot.send(get(&format!("/account/inventory/items/inv_p{n}"), Some("stock_printings"))).await;
+        assert!(text(&html).contains(words), "{words}: {html}");
+        assert_eq!(printing_lines(&html), lines, "{n}: {html}");
+    }
+
+    // Both forms that choose from the catalog: the matches, a pasted id, and the one chosen.
+    for (page, session) in [(LISTING_NEW, "lister"), (INVENTORY_SCREEN, "seller")] {
+        let (_, _, html) = pilot.send(get(&format!("{page}?q=slime&redraw=1"), Some(session))).await;
+        for words in [
+            "Choose: Acidic Slime, Magic 2011 #161, Nonfoil",
+            "Choose: Acidic Slime, Magic 2011 #161, Foil",
+            "Choose: Acidic Slime, Foil",
+            "Choose: Acidic Slime, Magic 2011 Etched Foil",
+            "Choose: Slime Box, Magic 2011",
+        ] {
+            assert!(html.contains(&label(words)), "{page}, {words}: {html}");
+        }
+        assert_eq!(printing_lines(&html), 3, "{page}: {html}");
+        let (_, _, html) = pilot.send(get(&format!("{page}?q=cat_2&redraw=1"), Some(session))).await;
+        assert!(html.contains(&label("Choose: Acidic Slime, Magic 2011 #161, Foil")), "{page}: {html}");
+        let (_, _, html) = pilot.send(get(&format!("{page}?choose=cat_2"), Some(session))).await;
+        assert!(text(&html).contains("Acidic Slime Magic 2011 #161 Foil"), "{page}: {html}");
+        for sealed in ["q=cat_5&redraw=1", "choose=cat_5"] {
+            let (_, _, html) = pilot.send(get(&format!("{page}?{sealed}"), Some(session))).await;
+            assert!(html.contains("Slime Box") && !html.contains("booster-box"), "{page}, {sealed}: {html}");
+        }
+    }
+
+    // Counting a set in: the line, the count's name and the link for a card added on its own.
+    let (_, _, html) = pilot.send(get("/account/inventory/add?q=printings", Some("intake_two"))).await;
+    let words = text(&html);
+    for expected in [
+        "Acidic Slime Magic 2011 #161 \u{b7} Rare Nonfoil",
+        "Acidic Slime Magic 2011 #161 \u{b7} Rare Foil",
+        "Pikachu Scarlet &amp; Violet 151 #25 \u{b7} Rare Premium Parallel Set - Master Ball",
+        "Charizard Base Set Shadowless Holo Rare \u{b7} Rare",
+        "Surging Sparks \u{b7} Sealed \u{b7} Rare",
+        "Add separately Pikachu, Standard Set",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    assert!(html.contains(&label("Copies of Acidic Slime, Foil")), "{html}");
+    assert_eq!(printing_lines(&html), 4, "{html}");
 }
 
 #[tokio::test]
@@ -16487,6 +16698,17 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
             Json(json!({ "catalog_item_id": "cat_retired", "title": "Withdrawn Promo", "subtitle": null, "status": "archived", "product_schema": null }))
                 .into_response(),
         ),
+        // A card's printing, and a sealed product, which keeps a key of its form in the same field.
+        ("GET", "/api/inventory/catalog-items/cat_2") => Some(
+            Json(json!({ "catalog_item_id": "cat_2", "title": "Acidic Slime", "subtitle": "Magic 2011 #161", "status": "active",
+                "blueprint_id": "bpr_seed_magic_card_print", "card_variant": "Foil", "product_schema": null }))
+            .into_response(),
+        ),
+        ("GET", "/api/inventory/catalog-items/cat_5") => Some(
+            Json(json!({ "catalog_item_id": "cat_5", "title": "Slime Box", "subtitle": "Magic 2011", "status": "active",
+                "blueprint_id": "bpr_seed_magic_sealed_product", "card_variant": "booster-box", "product_schema": null }))
+            .into_response(),
+        ),
         ("GET", "/api/inventory/catalog-items/cat_card") => {
             let option = |id: &str, label: &str| json!({ "optionId": id, "code": id, "label": label, "displayOrder": 0 });
             Some(
@@ -20480,7 +20702,17 @@ fn inventory_item(id: &str, title: Option<&str>, available: i64, cost: Option<(&
     })
 }
 
-/// The inventory items, as the stand-in answers them: two items (`stock_many` has three more), a page
+/// Card `n` of the search's `printings`, in stock as `inv_pN`.
+fn printed_stock(n: usize) -> Value {
+    let (title, subtitle, printing) = printed(n);
+    let mut item = inventory_item(&format!("inv_p{n}"), Some(title), 2, None);
+    item["item_subtitle"] = json!(subtitle);
+    item["card_variant"] = json!(printing);
+    item
+}
+
+/// The inventory items, as the stand-in answers them: two items (`stock_many` has three more, and
+/// `stock_printings` has the search's `printings` instead), a page
 /// of those the search finds as the address asks; a read waiting for 43 is still catching up. A create at `loc_refused` is refused; a sale with the
 /// note `Refused` is refused, and one of 5 records 2 and takes stock from `ord_1`.
 fn inventory_items(stand: &Stand, method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Option<Response> {
@@ -20498,6 +20730,8 @@ fn inventory_items(stand: &Stand, method: &Method, uri: &Uri, headers: &HeaderMa
             let session = headers.get(header::COOKIE).and_then(|c| c.to_str().ok()).unwrap_or_default();
             let all = if session.contains("chase_sets_session=stock_empty") {
                 vec![]
+            } else if session.contains("chase_sets_session=stock_printings") {
+                (1..=6).map(printed_stock).collect()
             } else {
                 let mut all = vec![
                     inventory_item("inv_1", Some("Charizard"), 2, Some(("4.25", Some("USD")))),
@@ -20528,6 +20762,13 @@ fn inventory_items(stand: &Stand, method: &Method, uri: &Uri, headers: &HeaderMa
             _ => Json(inventory_detail()).into_response(),
         },
         ("GET", "/inv_gone") => refusal(StatusCode::NOT_FOUND, "inventory_item_not_found", "Inventory item not found."),
+        ("GET", id) if id.starts_with("/inv_p") => {
+            let mut item = printed_stock(id["/inv_p".len()..].parse().unwrap());
+            item["ship_from_code"] = json!("MAIN");
+            item["holds"] = json!([]);
+            item["ledger"] = json!([]);
+            Json(item).into_response()
+        }
         ("POST", "/inv_1/adjustments") => {
             let attempt = headers.get("inventory-mutation-attempt").and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned();
             match sent["reason"].as_str() {
@@ -35798,7 +36039,16 @@ fn ebay_new_listings(id: &str, body: &str) -> Response {
         refused("lst_4", "Muk 13/62", "already-listed", Value::Null),
         refused("lst_5", "Zapdos 15/62", "unanswered", Value::Null),
     ]});
+    let slab = |id: &str, title: &str, listed: Value| {
+        let mut slab = item(id, title, Value::Null, 0);
+        slab["onEbay"] = json!({"certificate":"12345678","title":listed});
+        slab
+    };
     view["problems"] = json!([
+        {"problem":"matches","count":2,"items":[
+            slab("lst_11", "Dragonite 4/62", json!("Dragonite <b>PSA 9</b>")),
+            slab("lst_10", "Ditto 3/62", Value::Null),
+        ]},
         {"problem":"location","count":2,"items":[item("lst_6", "Lapras 10/62", Value::Null, 0), item("lst_7", "Hitmonlee 7/62", Value::Null, 0)]},
         {"problem":"setup","count":1,"items":[item("lst_9", "Magmar 39/62", Value::Null, 0)]},
         {"problem":"sealed","count":1,"items":[item("lst_8", "Fossil Booster Box", Value::Null, 0)]},
@@ -35827,7 +36077,10 @@ async fn new_ebay_listings_are_one_button_away_and_say_what_holds_the_rest_back(
         "eBay already has a listing for this card that Chase Sets doesn’t manage.",
         "eBay didn’t answer, so nothing was listed.",
         "12 listings have no photo yet",
-        "4 more cards can’t be listed yet",
+        "6 more cards can’t be listed yet",
+        "May already be on eBay: 2",
+        "Certificate 12345678 was on eBay as “Dragonite &lt;b&gt;PSA 9&lt;/b&gt;” at your last check. If you ended that listing, check your eBay listings again.",
+        "Certificate 12345678 was on eBay at your last check.",
         "Stored somewhere eBay doesn’t know about: 2",
         "eBay location gone or turned off: 1",
         "Sealed products: 1",

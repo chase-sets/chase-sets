@@ -129,6 +129,16 @@ describeDb("Checkout account status visibility on Postgres", () => {
     };
   }
 
+  it("keeps every Sell List Offer readable whatever price a buyer offers", async () => {
+    await pool.query("UPDATE checkout_marketplace_seller_options SET price_amount = 0.01 WHERE listing_id = 'lst_one'");
+    await pool.query("UPDATE checkout_sell_offer_pages SET price_amount = 9999999999.99 WHERE offer_id = 'off_one'");
+    const expected = { offer_id: "off_one", offer_to_listing_price_bps: 2_147_483_647 };
+    expect(await getCheckoutSellOfferMatch(pool, "acc_seller", "off_one")).toMatchObject(expected);
+    expect(
+      await listCheckoutSellOfferMatches(pool, { sellerAccountId: "acc_seller", productIds: ["cat_one::"] }),
+    ).toEqual([expect.objectContaining(expected)]);
+  });
+
   it.each([false, true])(
     "selected and suggested Sell List Offers follow standing before quoting (owner quote port: %s)",
     async (withQuotePort) => {
