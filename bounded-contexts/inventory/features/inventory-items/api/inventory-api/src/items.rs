@@ -79,8 +79,17 @@ const LEDGER: &str = "SELECT ledger_entry_id, item_id, account_id, occurred_at, 
     FROM inventory_item_ledger WHERE item_id = $1 AND account_id = $2 \
     ORDER BY occurred_at DESC, ledger_entry_id DESC LIMIT 50";
 
-const NAMES: &str = "SELECT catalog_item_id, language_code, title, subtitle, product_schema \
+const NAMES: &str = "SELECT catalog_item_id, language_code, title, subtitle, blueprint_id, card_variant, product_schema \
     FROM inventory_catalog_items WHERE catalog_item_id = ANY($1::text[])";
+
+/// `CARD_BLUEPRINT_IDS`
+pub const CARD_BLUEPRINTS: [&str; 5] = [
+    "bpr_seed_pokemon_card_single",
+    "bpr_seed_magic_card_print",
+    "bpr_seed_one_piece_card_print",
+    "bpr_seed_lorcana_card_print",
+    "bpr_seed_yugioh_card_print",
+];
 
 const ALLOCATION: &str = "SELECT account_id, inventory_item_id, mode, partitions, set_at, allocation_revision \
     FROM inventory_channel_stock_allocations WHERE account_id = $1 AND inventory_item_id = $2";
@@ -253,6 +262,12 @@ fn enriched(mut item: Row, card: Option<&Row>) -> Result<Row, Failed> {
     item.insert("language_code".into(), known("language_code"));
     item.insert("item_title".into(), known("title"));
     item.insert("item_subtitle".into(), known("subtitle"));
+    let is_card = |blueprint: &str| CARD_BLUEPRINTS.contains(&blueprint);
+    let is_card = known("blueprint_id").as_str().is_some_and(is_card);
+    let variant = known("card_variant");
+    let printing = variant.as_str().map(js::trim);
+    let printing = printing.filter(|printing| is_card && !printing.is_empty());
+    item.insert("card_variant".into(), json!(printing));
     let words = Some(words).filter(|words| !words.is_empty());
     item.insert("product_summary".into(), json!(words));
     Ok(item)
@@ -378,7 +393,11 @@ mod tests {
     #[test]
     fn only_a_card_says_which_printing_it_is() {
         for (blueprint, variant, told) in [
-            (json!("bpr_seed_magic_card_print"), json!(" Foil "), json!("Foil")),
+            (
+                json!("bpr_seed_magic_card_print"),
+                json!(" Foil "),
+                json!("Foil"),
+            ),
             (json!("bpr_seed_magic_card_print"), json!(" "), Value::Null),
             (json!("bpr_seed_magic_card_print"), Value::Null, Value::Null),
             (
