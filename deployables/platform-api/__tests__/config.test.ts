@@ -437,6 +437,7 @@ describe("platform api config", () => {
       pollIntervalMs: 75,
       exactDependencyMode: "enabled",
       routeTuning: defaultCriticalReadConsistencyRouteTuning,
+      handledEventsOnly: false,
       wakeBeforeWaitEnabled: true,
       readinessNotificationsEnabled: false,
     });
