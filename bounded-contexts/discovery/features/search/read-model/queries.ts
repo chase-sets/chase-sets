@@ -110,6 +110,8 @@ export type DiscoveryBulkCartPreviewLine = Readonly<{
   slug: string;
   title: string;
   subtitle: string | null;
+  /** The card's printing, as on a search item. */
+  card_variant: string | null;
   image_url: string | null;
   image_srcset: string | null;
   image_loading_url: string | null;
@@ -125,6 +127,7 @@ export type DiscoveryBulkCartPreviewSkippedItem = Readonly<{
   catalog_item_id: string;
   slug: string;
   title: string;
+  card_variant: string | null;
   reason: "product-options-required" | "invalid-product-selection";
   message: string;
 }>;
@@ -1379,6 +1382,7 @@ function resolvePreviewLine(
       slug: item.slug,
       title: item.title,
       subtitle: item.subtitle,
+      card_variant: item.card_variant,
       image_url: thumbnailImage.src,
       image_srcset: thumbnailImage.srcSet,
       image_loading_url: null,
@@ -1395,6 +1399,7 @@ function resolvePreviewLine(
     catalog_item_id: item.catalog_item_id,
     slug: item.slug,
     title: item.title,
+    card_variant: item.card_variant,
     reason: "invalid-product-selection",
     message: `${dimension.dimensionName} does not match this item.`,
   });
@@ -1413,6 +1418,7 @@ function resolvePreviewLine(
           catalog_item_id: item.catalog_item_id,
           slug: item.slug,
           title: item.title,
+          card_variant: item.card_variant,
           reason: "product-options-required",
           message: `${dimension.dimensionName} is required before this item can be added.`,
         };
@@ -1446,6 +1452,7 @@ function resolvePreviewLine(
     slug: item.slug,
     title: item.title,
     subtitle: item.subtitle,
+    card_variant: item.card_variant,
     image_url: thumbnailImage.src,
     image_srcset: thumbnailImage.srcSet,
     image_loading_url: null,

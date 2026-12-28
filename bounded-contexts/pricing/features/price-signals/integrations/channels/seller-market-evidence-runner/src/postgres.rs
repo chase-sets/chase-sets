@@ -2,7 +2,7 @@ use crate::{
     ADMITTED, ASK, ASKS, CAPTURE, CHANNELS, CHANNELS_ORDER, CLOSED, ERASE, FORGET_ACCOUNT,
     FORGET_SUBJECT, IDENTITY, IDENTITY_ORDER, IS_ERASED, IS_WITHDRAWN, OUTDATE, READS, SALE, SALES,
     SELLER, Seller, Stop, WITHDRAW, WITHDRAWN, account, capture, columns, expired, products,
-    resolvable, subject,
+    replaces, resolvable, subject,
 };
 pub use chase_sets_projection_runner::postgres::{
     BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Error, GroupApplied, GroupRecovered,
@@ -162,8 +162,9 @@ async fn admitted(handler: &Handler<'_>, row: &Fact) -> Result<(), Error> {
             captured,
             _,
             _,
-            listings,
-            ..,
+            status,
+            coverage,
+            _,
         ] = &values;
         let key: [&(dyn ToSql + Sync); 4] = [request, listed, account, item];
         if let Some(sales) = columns(product, "sales", &SALE).map_err(stopped)? {
@@ -184,7 +185,7 @@ async fn admitted(handler: &Handler<'_>, row: &Fact) -> Result<(), Error> {
             )
             .await?;
         }
-        if listings.as_deref() == Some("observed") {
+        if replaces(status.as_deref(), coverage.as_deref()) {
             run(handler, OUTDATE, &[account, item, currency, captured]).await?;
         }
     }
