@@ -196,15 +196,20 @@ const secondSliver = {
     const first = await sync();
     expect([...new Set(asked)].sort()).toEqual(["api.scryfall.com", "mtgjson.com"]);
     expect(first.units).toMatchObject([{ providerUnitCount: 3, skippedProviderUnitCount: 0 }]);
-    // The card, and the set as a reference record.
+    // The card, and the set itself, which a bulk promotion of cards leaves alone.
     expect(await candidates()).toMatchObject([
       { name: "Fury Sliver", status: "ready" },
       { name: "Time Spiral", status: "ready" },
     ]);
     const [promoted] = await candidates();
-    expect((await promoteAll()).result).toMatchObject({ requested: 2, promoted: 2, failed: 0 });
+    expect((await promoteAll()).result).toMatchObject({
+      requested: 2,
+      promoted: 1,
+      skippedNotEligible: 1,
+      failed: 0,
+    });
     const decided = await candidates();
-    expect(decided.map((candidate) => candidate.status)).toEqual(["promoted", "promoted"]);
+    expect(decided.map((candidate) => candidate.status)).toEqual(["promoted", "ready"]);
     const itemStream = `catalog.item-${catalogMergeCandidateTargetId(promoted!.candidate_id)}`;
     const created = await itemsCreated();
     expect(created).toEqual([...seeded, itemStream].sort());
@@ -237,7 +242,7 @@ const secondSliver = {
     expect(await candidates()).toMatchObject([
       { candidate_id: promoted!.candidate_id, status: "promoted" },
       { name: "Second Sliver", status: "ready" },
-      { name: "Time Spiral", status: "promoted" },
+      { name: "Time Spiral", status: "ready" },
     ]);
     expect(await itemsCreated()).toEqual(created);
     expect(await history(itemStream)).toEqual(itemHistory);
