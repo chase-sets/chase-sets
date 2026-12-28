@@ -107,6 +107,7 @@ export const checkedServerExports = new Map([
       "resolveOfferPaymentEnforcement",
     ]),
   ],
+  ["bounded-contexts/notifications", new Set(["platformEmailTemplateRenderer"])],
   ["bounded-contexts/ordering", new Set(["productionTaxQuoteProviderMissingMessage"])],
   ["bounded-contexts/payments", new Set(["cardAuthenticationPolicy", "quoteMarketplaceCheckoutFee"])],
   [
