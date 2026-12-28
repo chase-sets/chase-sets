@@ -15,10 +15,7 @@ describe("event-core Postgres schema", () => {
 
     expect(eventCorePostgresSchemaSql).not.toContain("CREATE INDEX CONCURRENTLY");
     expect(eventStoreEventsReadIndexStatements.map((statement) => statement.name)).toEqual([
-      "event_store_events_stream_idx",
-      "event_store_events_global_idx",
       "event_store_events_tenant_global_idx",
-      "event_store_events_type_idx",
       "event_store_events_type_global_idx",
       "event_store_events_tenant_type_global_idx",
       "event_store_events_stream_prefix_global_idx",

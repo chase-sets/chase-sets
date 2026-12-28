@@ -36,7 +36,9 @@ export async function reserveListingCensus(
   bindingId: string,
   intent: "scan" | "review" | "manage" | "adopt",
   limits: CensusLimits,
-): Promise<{ reservationId: string } | { deferred: CensusDeferral }> {
+  // A check that may start later waits out the time between two scans instead of being refused.
+  mayWait = false,
+): Promise<{ reservationId: string; waitSeconds: number } | { deferred: CensusDeferral }> {
   await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [budgetLock]);
   const { rows } = await db.query<{ app_calls: number; seller_checks: number; since_scan: number | null }>(
     `SELECT
@@ -54,14 +56,15 @@ export async function reserveListingCensus(
     intent,
     limits,
   );
-  if (deferred) return { deferred };
+  const waits = mayWait && deferred === "seller-cooldown";
+  if (deferred && !waits) return { deferred };
   const reservationId = randomUUID();
   await db.query(
     `INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,calls)
    VALUES($1,$2,$3,$4)`,
     [reservationId, bindingId, intent, limits.callsPerCheck],
   );
-  return { reservationId };
+  return { reservationId, waitSeconds: waits ? Math.ceil(limits.cooldownSeconds - usage.since_scan!) : 0 };
 }
 
 // Takes one call before a request. Runs outside any transaction so a call

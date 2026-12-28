@@ -118,7 +118,7 @@ const nativeProof = {
         "../search-paging/Cargo.toml": "1f3c6c851de4b2a458e5674ec009628616b80039875e710db073679dd93b7f10",
         "../search-paging/src/lib.rs": "4a22971aa2f60fe18b62cbea18ff43af9cd1e7cbc6e4e095f93871f5ac803286",
         "../search-paging/src/cursor.rs": "998c3375484757d088f7ddd357f75f88f373aa7aa022e5cff4ef45b6fe0b1610",
-        "../search-paging/src/bulk_cart.rs": "9ccee571bae5bba596e89b1331eafdce4b866acff6cf189ea41ec102392f33b4",
+        "../search-paging/src/bulk_cart.rs": "6b5413ebc1cc41b7fc367b71f8b9394acb7d77536b329ebe4ca7049484a35a2e",
         "../search-paging/src/lexical.rs": "20c57a78a4e0a98f2c45e231e7d925f8ee81190803f6216cc0287766f9fb8076",
         "../search-paging/src/lexical/correction.rs":
           "ebdd11abeb9defcea5bdb726ea7b4d5aad6d595e656c27527f45f9ccf1f0d42b",
@@ -148,7 +148,7 @@ const nativeProof = {
           "5d37d437918b54c8de2bb46e8de4b03c85c09ad0b70af48f4b780b519560f557",
         "../search-postgres-parameters/src/rows.rs": "d2ef2aeae02b940840d6e9557b284f631245c52072084ca0b0218808610d7781",
         "../../api/search-request/Cargo.toml": "5a1575ab66b326b642f06a2a7ee84ccd6812c6dd81d685bc1c6241ec26ceb1cd",
-        "../../api/search-request/src/lib.rs": "b4f55f1a8df0b36d81db531a7ddadc169600adf27913b824977316a6fca3bed9",
+        "../../api/search-request/src/lib.rs": "9090c78fcfcb3f8191a0199bb799e9c0913b5e1c5adb889170e48324b8cff29e",
         "../../api/search-request/src/http.rs": "b05fc876aef88d827214329bc7172a6605fc90c920e8f63d7108e7c02edf659a",
         "../../api/search-request/src/read.rs": "08675d4c409d976892663a862cfa0d235cba0787e92dd67d99f4b7f97fafc636",
       },
@@ -352,7 +352,7 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "d25fb28ceecba3d55bd0765b83f550fbdcde0c76326dacbcff87181c481c9d92",
+  manifest: "555a71fafbd09c1f7260329b7b8c26326ef6ae74fed2918898e49802b3ca3d46",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "9f2f5b5403b6b85c1603ea96175bc6901f892944ca75a4bbb458efc195c69461",
@@ -361,9 +361,9 @@ const categoryHost = {
     // Which groups and checkpoints the idle check reads in each context.
     "src/projections/idle.rs": "9bdcccb9cf34b4a9598cf40356795f0b2b3297eecfeba2e9ecc93aa51883271c",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "1c31fe39ebc75c2111dbecbaaab46f707a0c925d09ebc562778dee27ae4f8661",
+    "src/projections/shared.rs": "7d9e7231e6fcf976d4dd384e5832dfdbe011a59bfca0b12bcafbc1795d759160",
     // The registry of scheduled jobs served through the shared runner's job pass.
-    "src/projections/jobs.rs": "441f6d98de3118d5abf771ef83279683f4f4cb734fd4dbdc78986d5371817acb",
+    "src/projections/jobs.rs": "055971861e17dd0ce54bf56d63ff42074b5670ecb6031b66018ed3306b76eb1c",
     // Every retention sweep, run by the one job that crosses contexts.
     "src/projections/retention.rs": "a5576b0993e68385b1930ee3360ab512e7b580861521b1cf33e1f0d766affd4e",
     // Runs the retention job against the parity test's databases.
@@ -381,9 +381,9 @@ const categoryHost = {
     "src/projections/work_signals.rs": "69c370f1c129532e20eb13140f6117a9163ba308bbc93df121411678d5d3bf91",
     // Runs the work signal cleanup against the parity test's databases.
     "examples/work_signal_cleanup_runner_parity.rs": "27ac405cf996c7fef9dadfa472536fe0ff90bafbd069bfde47679bc00e692a8e",
-    "src/projections/tests.rs": "fde1d2c54112fbe8330f6e7130de37beea518577b123684777dafafea3cb369b",
+    "src/projections/tests.rs": "929e311792b22b8e4fcc856d8eff1e4325c2e3bc8966c8b80d7cc94f43369fdf",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
-    "src/bin/native-group-census.rs": "9a1f8f7c8df899c671819685d8220293ff014f05e31015075cf2cee3337fbc46",
+    "src/bin/native-group-census.rs": "5d2907bbf6b6a5b1501907fad589139928b4aa9173dd0f906ba5040399190da8",
   },
 };
 const searchWriter = {
@@ -633,7 +633,7 @@ const marketWriter = {
     "src/postgres/checkout.rs": "adbcef116d9ea02de3679c0ff3ae80e76ed79318134855ed6c56d8b0196f25b2",
     "src/postgres/identity.rs": "fef303a32e36bebff56cf131b3795bc0e847264862b64b126cf78cc4f1b63c73",
     "src/postgres/inventory.rs": "de733170bb9fa4700df7665953382ed306b308941983199a06d7f8037ff0e7b3",
-    "src/postgres/market.rs": "02cb9bfc57fa599676ccbf89d0d38092194c66470c168a4d1e0806fa3844def0",
+    "src/postgres/market.rs": "a900c6dc0ece8f3c475771d7ba82c9034a9c3510fdb8f24410f981f4a893ddcc",
     "src/postgres/marketplace.rs": "e00f4fec5bd458b9c8674d6a78519a5cda39d64de4252bb16738a21b068e8433",
     "src/postgres/ordering.rs": "70b2102985f7a3238b9b9f368d55fb0fb8e27a5aeab0dbcb2fe3cecf7514dc70",
   },

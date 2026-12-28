@@ -141,9 +141,9 @@ pub const IDENTITY: [(&str, Check); 8] = [
     ("requestId", plain),
     (GENERATION, |v| integer(v, 0.0)),
     ("draftKey", plain),
-    ("anchorShipmentId", |v| ulid(v, "shp_")),
-    ("anchorOrderId", |v| ulid(v, "ord_")),
-    ("proposedMemberOrderId", |v| ulid(v, "ord_")),
+    ("anchorShipmentId", shipment_id),
+    ("anchorOrderId", order_id),
+    ("proposedMemberOrderId", order_id),
     ("groupId", |v| ulid(v, "ogr_")),
     ("quoteFingerprint", plain),
 ];
@@ -241,16 +241,37 @@ pub fn integer(value: &Value, minimum: f64) -> bool {
 
 /// `parseStrictTypedUlid`: 26 upper-case Crockford digits whose time fits.
 pub fn ulid(value: &Value, prefix: &str) -> bool {
-    value
-        .as_str()
-        .and_then(|text| text.strip_prefix(prefix))
-        .is_some_and(|body| {
-            body.len() == 26
-                && body.as_bytes()[0] <= b'7'
-                && body.bytes().all(|b| {
-                    b.is_ascii_digit() || (b.is_ascii_uppercase() && !b"ILOU".contains(&b))
-                })
-        })
+    body(value, prefix).is_some_and(|body| crockford(body) && body.as_bytes()[0] <= b'7')
+}
+
+/// `parseShipmentId`: 26 Crockford digits, whatever time they tell, or a seed's name.
+pub fn shipment_id(value: &Value) -> bool {
+    body(value, "shp_").is_some_and(|body| crockford(body) || seeded(body))
+}
+
+/// `parseOrderId`: a ULID, or a seed's name.
+pub fn order_id(value: &Value) -> bool {
+    ulid(value, "ord_") || body(value, "ord_").is_some_and(seeded)
+}
+
+fn body<'a>(value: &'a Value, prefix: &str) -> Option<&'a str> {
+    value.as_str()?.strip_prefix(prefix)
+}
+
+fn crockford(body: &str) -> bool {
+    body.len() == 26
+        && body
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b.is_ascii_uppercase() && !b"ILOU".contains(&b)))
+}
+
+fn seeded(body: &str) -> bool {
+    body.strip_prefix("seed_").is_some_and(|name| {
+        (1..=128).contains(&name.len())
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_digit() || b.is_ascii_lowercase() || b == b'_')
+    })
 }
 
 /// `YYYY-MM-DDTHH:MM:SS` with up to three digits of a second and a zone, on a
@@ -358,7 +379,39 @@ mod tests {
             format!("ord_I{}", &body[1..]),
         ] {
             assert!(!ulid(&json!(bad), "ord_"), "{bad}");
+            assert!(!order_id(&json!(bad)), "{bad}");
         }
+    }
+
+    #[test]
+    fn an_order_and_a_shipment_may_be_named_by_a_seed() {
+        let digits = "01ARYZ6S41TSV4RRFFQ69G5FAV";
+        assert!(order_id(&json!(format!("ord_{digits}"))));
+        assert!(shipment_id(&json!(format!("shp_{digits}"))));
+        // Derived from its order, a shipment's digits may tell a time no ULID holds.
+        assert!(shipment_id(&json!(format!("shp_Z{}", &digits[1..]))));
+        let longest = format!("seed_{}", "a".repeat(128));
+        for name in ["seed_1", "seed_a_9", longest.as_str()] {
+            assert!(order_id(&json!(format!("ord_{name}"))), "{name}");
+            assert!(shipment_id(&json!(format!("shp_{name}"))), "{name}");
+        }
+        for bad in [
+            "seed_".to_owned(),
+            "seed_A".to_owned(),
+            "seed_a-b".to_owned(),
+            "seed_a\n".to_owned(),
+            format!("{longest}a"),
+            "1".to_owned(),
+            format!("I{}", &digits[1..]),
+            digits[1..].to_owned(),
+        ] {
+            assert!(!order_id(&json!(format!("ord_{bad}"))), "{bad}");
+            assert!(!shipment_id(&json!(format!("shp_{bad}"))), "{bad}");
+        }
+        for other in [json!(null), json!(1), json!("ord_seed_1")] {
+            assert!(!shipment_id(&other), "{other}");
+        }
+        assert!(!order_id(&json!("shp_seed_1")));
     }
 
     #[test]

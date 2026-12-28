@@ -335,7 +335,7 @@ describe("catalog item routes", () => {
 
   it("returns the server-owned publication precondition refusal", async () => {
     const commandHandler = vi.fn(async () => {
-      throw new CatalogItemPublicationPreconditionError("Missing required field values: fld_name, fld_set.", [
+      throw new CatalogItemPublicationPreconditionError("Missing required field values: Card name, Set.", [
         "fld_name",
         "fld_set",
       ]);
@@ -355,7 +355,7 @@ describe("catalog item routes", () => {
       error: {
         code: "publication-precondition",
         reason_code: "publication-precondition",
-        message: "Missing required field values: fld_name, fld_set.",
+        message: "Missing required field values: Card name, Set.",
         missingFieldIds: ["fld_name", "fld_set"],
       },
     });

@@ -47,6 +47,11 @@ export const listingErrorContract = {
     code: "listing_request_id_invalid",
     copy: "marketplace.features.listings.api.route.error.idInvalid",
   },
+  "query-invalid": {
+    status: 400,
+    code: "invalid_query",
+    copy: "marketplace.features.listings.api.route.error.queryInvalid",
+  },
   "inventory-snapshot-invalid": {
     status: 400,
     code: "listing_inventory_snapshot_invalid",

@@ -135,6 +135,9 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
    once its order names each of its Dimensions and each allows an Option. One published before that
    was asked may have a list without Options. That list stays without.
 6. When someone else changed the record first, the change is 409 `conflict` and nothing is written.
+   A revision of an Option may say in `expected` what its caller read: `code`, `label`,
+   `numericValue` and `appliesWhen`. If the Option says anything else by now, that is 409 `conflict`
+   too. The order of clauses and of ids does not count, and no number is the same as null.
 7. A name needs an English text. A language is written as a BCP 47 tag, in ASCII letters. One that
    is none is refused, unless its text is blank: then it is left out like any blank text.
 8. A display template that is published, or revised while it is in use, may only name Fields,
@@ -180,7 +183,7 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
     is left out, and it is kept as 14 digits. No other is linked, and a lookup of one finds nothing.
 19. A draft is published with a Blueprint in use, a value for each Field that one requires, and what it
     is shown as resolved from what it is now. Otherwise it is 409, and `error.code` says why:
-    `publication-precondition` with `missingFieldIds`, or `display-identity-degraded`, `-outdated` or
+    `publication-precondition` with `missingFieldIds`, whose names the message lists, or `display-identity-degraded`, `-outdated` or
     `-unavailable` with `missingTokens`. An item that is no draft is 400.
 20. `expectedVersion` of a publication is a whole number from 0, `any` or `no_stream`, and may be left
     out. Anything else is 400, and so is a body that is null. Another version is 409 `conflict`.

@@ -566,6 +566,41 @@ async function printings(page, js, theme) {
     await expect(like.getByText("Standard Set Foil", { exact: true })).toBeVisible();
     await show(like);
     if (js) await capture(page, "printing-similar-" + width, theme);
+
+    // Where money is spent: the bulk add, a listing, its seller's page and checkout start.
+    const start = new URLSearchParams({
+      source: "buy-now",
+      listingId: "printed-4",
+      itemTitle: "Pikachu",
+      itemSubtitle: "Scarlet & Violet 151 #25",
+      quantity: "1",
+      priceAmount: "749.00",
+      priceCurrencyCode: "USD",
+      sellerName: "Chase Sets",
+      cardVariant: longest,
+    });
+    for (const [place, path] of [
+      ["bulk", "/search/cart?q=printings"],
+      ["listing", "/listings/printed-4"],
+      ["seller", "/accounts/printings"],
+      ["checkout-start", "/checkout/buy/readiness?" + start],
+    ]) {
+      await visit(page, path);
+      // The bulk add is a sheet over results that say it too.
+      const region = page.locator(place === "bulk" ? "#bulk-cart" : "main");
+      const said = region.getByText(longest, { exact: true });
+      await expect(said).toHaveCount(1);
+      await expect(said).toBeVisible();
+      const fits = await said.evaluate((el) => {
+        const words = document.createRange();
+        words.selectNodeContents(el);
+        const [text, box] = [words.getBoundingClientRect(), el.getBoundingClientRect()];
+        return text.right <= box.right + 1 && document.documentElement.scrollWidth <= innerWidth + 1;
+      });
+      assert(fits, "the longest printing is whole on " + place + " at " + width);
+      if (place !== "listing") await show(said);
+      if (js) await capture(page, "printing-" + place + "-" + width, theme);
+    }
   }
   await page.setViewportSize({ width: 390, height: 844 });
   if (!js) return;
@@ -2388,6 +2423,68 @@ async function accountPages(js, theme, forcedColors = "none") {
   await page.context().close();
 }
 
+/** The passkeys a person has: each says when it was added and used, asks before it goes, and stays when it is the only way in. */
+async function ownPasskeys(js, theme, forcedColors = "none") {
+  const page = await open(js, "reduce", theme, forcedColors);
+  const as = (value) => page.context().addCookies([{ name: "chase_sets_session", value, url: origin }]);
+  const main = page.locator("main");
+  const removes = main.getByRole("button", { name: "Remove passkey", exact: true });
+  const center = (part) => part.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  const inside = async (part, name) => {
+    const [box, width] = [await part.boundingBox(), page.viewportSize().width];
+    assert(box && box.x >= 0 && box.x + box.width <= width, name + " is inside the screen at " + width);
+  };
+  for (const [width, height] of [
+    [320, 844],
+    [1280, 900],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await as("guard");
+    await visit(page, "/account/security");
+    await expect(removes).toHaveCount(2);
+    for (const remove of await removes.all()) {
+      await inside(remove, "Remove passkey");
+      assert((await remove.boundingBox()).height >= 44, "Remove passkey is an easy target");
+    }
+    await center(removes.last());
+    await capture(page, "account-passkeys-" + width, theme, js);
+    await removes.last().tap();
+    const asks = page.getByRole("dialog", { name: /^Remove the passkey added / });
+    await expect(asks).toBeVisible();
+    assert(await asks.evaluate((el) => el.matches(":modal")), "removing a passkey asks in a modal");
+    await inside(asks, "The question");
+    if (js) await auditPanel(page, asks, "Remove a passkey", theme);
+    await capture(page, "account-passkey-remove-" + width, theme, js);
+    await asks.getByRole("button", { name: "Cancel", exact: true }).tap();
+    await expect(asks).toBeHidden();
+    await removes.last().tap();
+    await asks.getByRole("button", { name: "Remove passkey", exact: true }).tap();
+    await expect(main.getByText("Your passkey was removed. You're signed out everywhere else.")).toBeInViewport({
+      ratio: 1,
+    });
+
+    // A removal that was not confirmed says so first, and the same one can be sent again.
+    await visit(page, "/account/security");
+    await page
+      .locator("#remove-passkey-dialog-crd_key input[name=passkey_id]")
+      .evaluate((el) => (el.value = "crd_down"));
+    await center(removes.last());
+    await removes.last().tap();
+    await asks.getByRole("button", { name: "Remove passkey", exact: true }).tap();
+    await expect(main.getByText(/^We couldn't confirm that your passkey was removed/)).toBeInViewport({ ratio: 1 });
+    await inside(main.getByRole("button", { name: "Try again", exact: true }), "Try again");
+    await capture(page, "account-passkey-unconfirmed-" + width, theme, js);
+
+    await as("guard_email");
+    await visit(page, "/account/security");
+    await expect(removes).toHaveCount(0);
+    const stays = main.getByText(/^This is the only way you can sign in/);
+    await center(stays);
+    await capture(page, "account-passkey-only-" + width, theme, js);
+  }
+  await page.context().close();
+}
+
 /** The browser makes a passkey and the page hands it on. WebAuthn takes a named host, so this one is localhost. */
 async function addPasskey() {
   const host = origin.replace("127.0.0.1", "localhost");
@@ -2779,6 +2876,9 @@ try {
   await accountPages(true, "light");
   await accountPages(false, "dark");
   await accountPages(true, "dark", "active");
+  await ownPasskeys(true, "light");
+  await ownPasskeys(false, "dark");
+  await ownPasskeys(true, "dark", "active");
   await addPasskey();
   await shippingAddresses(true, "light");
   await shippingAddresses(false, "dark");

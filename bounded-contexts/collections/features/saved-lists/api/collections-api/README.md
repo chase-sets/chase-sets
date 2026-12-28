@@ -82,3 +82,7 @@ at once. It is skipped without these:
    `platform-api-native-parity:` and the same digits.
 3. `PLATFORM_API_NATIVE_PARITY_PG_MAJOR`: `16` or `18`.
 4. `PLATFORM_API_NATIVE_PARITY_BINARY`: the absolute path of the built `chase-sets-platform-api`.
+
+With `PLATFORM_API_NATIVE_PARITY_HANDLED_EVENTS=true` both hosts wait for handled events alone. A read
+that the spec expects to wait may then be answered at once by both, or by the TypeScript API alone
+where the native host has no address of the source.

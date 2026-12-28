@@ -28,6 +28,7 @@ import { createNoopSettlementOperationsRecorder, type SettlementOperationsRecord
 import type { PayoutDestinationFrictionPolicy, SensitiveActionVerifier } from "../../features/payouts/api/runtime";
 import type { ProviderWebhookTelemetry } from "@chase-sets/http/provider-errors";
 import type { WalletFundingRefundAttentionPort } from "../../features/wallets/api/funding-refund-attention-port";
+import type { ClosedAccountsPort } from "../../features/wallets/read-model/closed-account-balances";
 import {
   validateMarketplaceLabelPostageActivation,
   type MarketplaceLabelPostageActivation,
@@ -59,6 +60,8 @@ export type SettlementHostPorts = Readonly<{
    * Unbound, a refund failure fact waits and credits nothing.
    */
   walletFundingRefundAttention?: WalletFundingRefundAttentionPort;
+  /** Identity's closed accounts, for Money Health's list of those whose wallet is not empty. Unbound, it says so. */
+  closedAccounts?: ClosedAccountsPort;
 }>;
 
 export type SettlementServices = Readonly<{
@@ -165,6 +168,7 @@ export function createSettlementServices(
     payoutDestinationFrictionPolicy: ports.payoutDestinationFrictionPolicy,
     sensitiveActionVerifier: ports.sensitiveActionVerifier,
     webhookTelemetry: ports.webhookTelemetry,
+    closedAccounts: ports.closedAccounts,
   });
   const liabilityReconciliation = createLiabilityReconciliationRuntime({ db, moneyMovementGateway });
   const accountLinkage = createAccountLinkageRuntime({ eventStore, db, policies });

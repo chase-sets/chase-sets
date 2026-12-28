@@ -1,4 +1,5 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { cardVariantColumnSql } from "../../features/search/read-model/card-variant";
 import type { DiscoverySitemapEntityCounts, DiscoverySitemapEntityKind } from "../client-support/contracts";
 import { buyerVisibleListingPredicateSql, buyerVisibleListingQuantitySql } from "./listing-visibility";
 import { pickDiscoveryPublicListingFields } from "./public-listing";
@@ -26,6 +27,8 @@ export type DiscoveryPublicListingRow = Readonly<{
   product_id: string;
   item_title: string | null;
   item_subtitle: string | null;
+  /** Absent on a read that has no use for it. */
+  card_variant?: string | null;
   selected_options: unknown;
   product_summary: string | null;
   graded_card: unknown | null;
@@ -199,7 +202,8 @@ export async function getDiscoveryPublicListingBySlug(
      -- away/at-capacity messaging instead of a bare "not found" (m127
      -- #4883). Search/browse stays gated on availability via the unchanged
      -- buyerVisibleListingPredicateSql choke point elsewhere.
-     SELECT *
+     SELECT *,
+       ${cardVariantColumnSql("candidate_listing.catalog_catalog_item_id")}
      FROM candidate_listing
      WHERE status = 'active'
        AND seller_account_status = 'active'
@@ -377,6 +381,7 @@ export async function getDiscoveryPublicAccountBySlug(
          COALESCE(account.badges, '[]'::jsonb) AS seller_badges,
          account.founder_number AS seller_founder_number,
          NULL::jsonb AS google_shopping_structured_data_payload,
+         ${cardVariantColumnSql("listing.catalog_catalog_item_id")},
          concat_ws('~', (extract(epoch FROM listing.updated_at) * 1000000)::bigint,
            listing.price_currency_code, listing.price_amount, listing.listing_id) AS listing_cursor
        FROM discovery_market_accounts AS account

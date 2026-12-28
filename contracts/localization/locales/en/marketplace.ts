@@ -134,6 +134,8 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.api.route.error.photoMultipartRequired": "Upload listing photos using the photo form.",
   "marketplace.features.listings.api.route.error.photoReplacementRequired": "Choose a replacement photo.",
   "marketplace.features.listings.api.route.error.idInvalid": "Check the ID and try again.",
+  "marketplace.features.listings.api.route.error.queryInvalid":
+    "Use whole numbers for the page, and a full date and time with its time zone.",
   "marketplace.features.listings.api.route.error.inventorySnapshotInvalid":
     "Check the inventory details and try again.",
   "marketplace.features.listings.api.route.error.listingNotFound": "Listing not found.",
