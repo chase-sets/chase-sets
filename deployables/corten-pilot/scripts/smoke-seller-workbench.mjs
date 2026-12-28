@@ -1046,6 +1046,15 @@ async function afterSale(width, theme) {
     ["desk-offers", "trader", "/account/desk/offers", true],
     ["offer-matches", "trader", "/account/offers/matches"],
     ["offer-match", "trader", "/account/offers/matches/off_ready"],
+    ["desk-offers-limit", "trader_full", "/account/desk/offers", true],
+    ["sell-list-limit", "trader_full", "/account/sell-list", true],
+    ["offer-matches-limit", "trader_full", "/account/offers/matches", true],
+    ["offer-match-limit", "trader_full", "/account/offers/matches/off_ready", true],
+    ["item-cheapest-full", "shopper", "/items/cheapest-full", true],
+    ["item-all-full", "shopper", "/items/all-full", true],
+    ["repricing-reasons", "pricer", "/account/desk/repricing/pol_7", true],
+    // Channels has the change and its read does not yet, so the page reads itself again until it does.
+    ["sync-saved", "channeler", "/account/channels/publication/conn_active?version=4&until=99999999999"],
     ["turnaround", "seller", "/account/desk/turnaround"],
   ]) {
     await context.addCookies([
