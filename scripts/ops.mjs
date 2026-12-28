@@ -80,10 +80,6 @@ export const SUBCOMMANDS = {
     script: "google-shopping-launch-readiness-evidence.mjs",
     description: "Google Shopping launch readiness gate evidence.",
   },
-  "checkout:order-readiness-trace": {
-    script: "checkout-order-readiness-trace.mjs",
-    description: "Redacted staging checkout order-readiness trace for payment-start blockers.",
-  },
   "guest-buy-now:freshness-probe": {
     script: "guest-buy-now-freshness-probe.mjs",
     description: "Guest buy-now freshness probe against a deployed environment.",
@@ -243,10 +239,6 @@ export const SUBCOMMANDS = {
     script: "staging-wake-drills.mjs",
     description: "Run staging wake recovery drills.",
   },
-  "wake:mixed-version-drill": {
-    script: "staging-mixed-version-wake-drill.mjs",
-    description: "Evaluate staging mixed-version wake drill evidence.",
-  },
   "worktree:add": {
     script: "worktree-add.mjs",
     description: "Add a pooled worktree with strict name/branch validation.",
@@ -270,7 +262,6 @@ export const ROOT_SCRIPT_COMMANDS = {
   "replay:projection": "Inspect or rebuild deployable projection groups.",
   "smoke:platform": "Run platform smoke checks for deployed hosts.",
   "wake:drills": "Run staging wake recovery drills.",
-  "wake:mixed-version-drill": "Run staging mixed-version wake drills.",
   "stripe:money-smoke": "Run Stripe money smoke evidence tooling.",
 };
 
