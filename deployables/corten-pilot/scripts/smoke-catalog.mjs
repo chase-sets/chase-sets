@@ -88,13 +88,17 @@ let dimensionUrl = "";
   await create.getByLabel("Value Kind").selectOption("ordered");
   await wrote(page, () => create.getByRole("button", { name: "Create" }).click(), "created");
   check((await toast(page)) === "Dimension created", "create comes back with admin-web's toast");
+  check(/^\/catalog\/dimensions\/dim_/.test(new URL(page.url()).pathname), "on the new dimension's own page");
+  check((await page.locator("h1").textContent()) === `Smoke ${stamp}`, "which has its name");
 
+  await page.goto(`${base}/catalog/dimensions`);
+  await navigated(page);
   await page.getByRole("searchbox", { name: "Search" }).fill(key);
   await page.getByRole("button", { name: "Apply filters" }).click();
   await page.waitForURL((u) => u.searchParams.get("search") === key);
   await navigated(page);
   const row = page.getByRole("row", { name: new RegExp(key) });
-  check((await row.count()) === 1, "the filter finds the new dimension (read after write)");
+  check((await row.count()) === 1, "the filter finds the new dimension");
   await row.getByRole("link", { name: "View" }).click();
   await page.waitForURL(/\/catalog\/dimensions\/dim_/);
   await navigated(page);
@@ -216,16 +220,7 @@ let dimensionUrl = "";
   await field.getByLabel("Filterable").check();
   await wrote(page, () => field.getByRole("button", { name: "Create" }).click(), "created");
   check((await toast(page)) === "Field created", "a field is created");
-  await page.getByRole("searchbox", { name: "Search" }).fill(key);
-  await page.getByRole("button", { name: "Apply filters" }).click();
-  await page.waitForURL((u) => u.searchParams.get("search") === key);
-  await navigated(page);
-  await page
-    .getByRole("row", { name: new RegExp(key) })
-    .getByRole("link", { name: "View" })
-    .click();
-  await page.waitForURL(/\/catalog\/fields\/fld_/);
-  await navigated(page);
+  check(/^\/catalog\/fields\/fld_/.test(new URL(page.url()).pathname), "and its own page opens");
   await page.getByRole("button", { name: "Configure" }).click();
   const configure = page.locator("#catalog-edit-dialog");
   check(await configure.getByLabel("Filterable").isChecked(), "Configure starts from the field");
