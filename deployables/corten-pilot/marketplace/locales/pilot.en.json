@@ -1380,6 +1380,7 @@
   },
   "sell_list": {
     "one_photo": "Choose one photo to add.",
+    "photo_again": "Choose the photo again.",
     "results": "Results",
     "declined": "Declined",
     "completed": "Completed",

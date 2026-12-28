@@ -1,0 +1,598 @@
+use super::*;
+use crate::{
+    amounts::{fee_share, of_capture, of_page, remaining},
+    payment::{Completed, Payment, Status},
+    refund::{Refund, Standing, Terms},
+    release::Release,
+};
+use serde_json::json;
+
+const AT: &str = "2026-12-24T12:00:00.000Z";
+const LATER: &str = "2026-12-24T13:00:00.000Z";
+
+pub(crate) fn fact(kind: &str, payload: Value) -> Fact {
+    Fact {
+        id: "evt_1".into(),
+        stream: "payments.payment-pay_1".into(),
+        version: 1,
+        position: 1,
+        kind: kind.into(),
+        payload,
+        recorded_at: AT.into(),
+        occurred_at: AT.into(),
+        trace_id: None,
+    }
+}
+
+fn object(value: Value) -> Data {
+    value.as_object().unwrap().clone()
+}
+
+fn with(mut value: Value, more: Value) -> Value {
+    value.as_object_mut().unwrap().extend(object(more));
+    value
+}
+
+fn orders(ids: &[&str]) -> Vec<String> {
+    ids.iter().map(|id| (*id).to_owned()).collect()
+}
+
+/// A payment of two orders, 20.00 and 10.00, with 5.00 of it from wallet balance.
+fn created() -> Value {
+    json!({
+        "paymentId": "pay_1",
+        "buyerAccountId": "acc_1",
+        "orderIds": ["ord_1", "ord_2"],
+        "orderRefundCaps": [
+            { "orderId": "ord_1", "amount": "20.00" },
+            { "orderId": "ord_2", "amount": "10.00" },
+        ],
+        "amount": "30.00",
+        "balanceCreditAmount": "5.00",
+        "processorAmount": "25.00",
+        "sellerPayouts": [
+            { "orderId": "ord_1", "sellerPayoutAmount": "18.00" },
+            { "orderId": "ord_2", "sellerPayoutAmount": "9.00" },
+        ],
+        "currencyCode": "usd",
+        "processorName": "stripe",
+        "processorPaymentReference": "pi_1",
+        "createdAt": AT,
+    })
+}
+
+fn captured() -> Fact {
+    fact(CAPTURED, json!({ "paymentId": "pay_1", "capturedAt": AT }))
+}
+
+fn paid(root: Value, more: impl IntoIterator<Item = Fact>) -> Payment {
+    let mut history = vec![fact(payment::CREATED, root), captured()];
+    history.extend(more);
+    payment::fold(&history).unwrap().unwrap()
+}
+
+/// What a payment decides, taken as its next fact.
+fn next(payment: &mut Payment, event: Option<Event>) -> Value {
+    let (kind, fact) = event.unwrap();
+    payment.evolve(kind, fact.as_object().unwrap()).unwrap();
+    fact
+}
+
+fn refused<T: std::fmt::Debug>(decided: Result<T, Refusal>) -> String {
+    match decided {
+        Err(Refusal::Rule(words)) => words,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_payment_stands_where_its_facts_leave_it() {
+    assert_eq!(payment::fold(&[]), Ok(None));
+    let recorded = || fact(payment::RECORDED, created());
+    let attached = json!({ "paymentId": "pay_1", "processorPaymentReference": "pi_2" });
+    let attached = || fact(payment::ATTACHED, attached.clone());
+    let stands = |history: &[Fact]| {
+        let payment = payment::fold(history).unwrap().unwrap();
+        (payment.status, payment.captured)
+    };
+    assert_eq!(stands(&[recorded()]), (Status::ProviderPending, false));
+    let again = [recorded(), attached(), fact(payment::CREATED, created())];
+    assert_eq!(stands(&again), (Status::PendingConfirmation, false));
+    let failed = [recorded(), fact(payment::REJECTED, attached().payload)];
+    assert_eq!(stands(&failed), (Status::Failed, false));
+    let whole = [fact(payment::CREATED, created()), captured()];
+    assert_eq!(stands(&whole), (Status::Captured, true));
+    // Neither begins twice, and nothing else begins one.
+    for history in [
+        vec![captured()],
+        vec![recorded(), fact(payment::CREATED, created())],
+        vec![fact(payment::CREATED, created()), attached()],
+        vec![
+            fact(payment::CREATED, created()),
+            fact("payments.new-fact", json!({})),
+        ],
+    ] {
+        assert_eq!(payment::fold(&history), Err(Stop::Data));
+    }
+}
+
+#[test]
+fn stripe_gives_back_what_it_charged_before_wallet_balance_is() {
+    let mut payment = paid(created(), []);
+    let first = payment.request("rfd_1", &orders(&["ord_1"]), 2000, AT);
+    let first = next(&mut payment, first.unwrap());
+    assert_eq!(
+        first,
+        json!({
+            "paymentId": "pay_1", "refundId": "rfd_1", "orderIds": ["ord_1"],
+            "amount": "20.00", "requestedAt": AT,
+        })
+    );
+    assert_eq!(payment.remaining(&orders(&["ord_1"]), "rfd_2"), 0);
+    assert_eq!(payment.remaining(&orders(&["ord_1"]), "rfd_1"), 2000);
+    assert_eq!(payment.holding(&orders(&["ord_1"]), "rfd_2"), ["rfd_1"]);
+    assert!(payment.holding(&orders(&["ord_2"]), "rfd_2").is_empty());
+    // 5.00 of the second is all that Stripe still has.
+    let second = payment.request("rfd_2", &orders(&["ord_2"]), 1000, AT);
+    let second = next(&mut payment, second.unwrap());
+    assert_eq!(second["balanceCreditRefundAmount"], "5.00");
+    // Asked for again it is the same refund, and only the same one.
+    let same = payment.request("rfd_2", &orders(&["ord_2"]), 1000, LATER);
+    assert_eq!(same, Ok(None));
+    assert_eq!(
+        refused(payment.request("rfd_2", &orders(&["ord_2"]), 900, LATER)),
+        "Refund request does not match the existing payment refund request."
+    );
+}
+
+#[test]
+fn a_refund_is_refused_in_the_incumbent_s_words() {
+    let payment = paid(created(), []);
+    let ask =
+        |of: &Payment, ids: &[&str], cents| refused(of.request("rfd_9", &orders(ids), cents, AT));
+    let pending = payment::fold(&[fact(payment::CREATED, created())]);
+    let pending = pending.unwrap().unwrap();
+    let words = [
+        ask(&pending, &["ord_1"], 100),
+        ask(&payment, &["ord_3"], 100),
+        ask(&payment, &["ord_1"], 0),
+        ask(&payment, &["ord_1"], 3001),
+        ask(&payment, &["ord_1"], 2001),
+    ];
+    let source = plain(include_str!("../../../../payments/domain/domain.ts"));
+    let [rest @ .., nothing, over, past] = &words[..] else {
+        panic!("{words:?}");
+    };
+    // The money rule says its own.
+    assert_eq!(nothing, "Refund amount must be greater than zero.");
+    for words in rest.iter().chain([over, past]) {
+        assert!(source.contains(&format!("\"{words}\"")), "{words}");
+    }
+}
+
+#[test]
+fn a_refund_wholly_from_wallet_balance_is_recorded_as_done() {
+    let root = with(
+        created(),
+        json!({ "balanceCreditAmount": "30.00", "processorAmount": "0.00" }),
+    );
+    let mut payment = paid(root, []);
+    let ids = orders(&["ord_1"]);
+    let request = payment.request("rfd_1", &ids, 2000, AT).unwrap();
+    assert_eq!(
+        next(&mut payment, request)["balanceCreditRefundAmount"],
+        "20.00"
+    );
+    let done = Completed {
+        refund: "rfd_1",
+        orders: &ids,
+        cents: 2000,
+        credit: 2000,
+        reference: "balance-credit-refund:rfd_1",
+        status: "balance-credit-refunded",
+        at: AT,
+    };
+    let more = Completed {
+        credit: 1000,
+        ..done
+    };
+    assert_eq!(
+        refused(payment.refund(more)),
+        "Wallet balance refund does not match the refund request."
+    );
+    let refunded = payment.refund(done).unwrap();
+    assert_eq!(
+        next(&mut payment, refunded),
+        json!({
+            "paymentId": "pay_1", "refundId": "rfd_1", "orderIds": ["ord_1"],
+            "buyerAccountId": "acc_1", "amount": "20.00", "refundedAmount": "20.00",
+            "orderRefundAmounts": [{ "orderId": "ord_1", "amount": "20.00" }],
+            "refundedOrderAmounts": [{ "orderId": "ord_1", "amount": "20.00" }],
+            "orderRefundCaps": [
+                { "orderId": "ord_1", "amount": "20.00" },
+                { "orderId": "ord_2", "amount": "10.00" },
+            ],
+            "currencyCode": "usd", "processorName": "stripe",
+            "processorPaymentReference": "pi_1",
+            "sellerPayouts": [{ "orderId": "ord_1", "sellerPayoutAmount": "18.00" }],
+            "processorRefundReference": "balance-credit-refund:rfd_1",
+            "processorStatus": "balance-credit-refunded",
+            "refundedAt": AT, "balanceCreditRefundAmount": "20.00",
+        })
+    );
+    assert_eq!(payment.status, Status::PartiallyRefunded);
+    assert_eq!(payment.refund(done), Ok(None));
+    assert_eq!(
+        payment.remaining(&orders(&["ord_1", "ord_2"]), "rfd_2"),
+        1000
+    );
+}
+
+#[test]
+fn a_payment_without_caps_holds_each_of_its_orders_to_all_of_it() {
+    let payment = paid(with(created(), json!({ "orderRefundCaps": [] })), []);
+    assert_eq!(payment.remaining(&orders(&["ord_2"]), "rfd_1"), 3000);
+    assert_eq!(payment.remaining(&orders(&["ord_3"]), "rfd_1"), 0);
+}
+
+const IDS: &[&str] = &["ord_1"];
+
+fn terms(ids: &[String]) -> Terms<'_> {
+    Terms {
+        refund: "rfd_1",
+        payment: "pay_1",
+        orders: ids,
+        currency: "usd",
+        reason: "Why.",
+        processor: "stripe",
+    }
+}
+
+#[test]
+fn a_refund_is_asked_for_once_and_only_as_it_was() {
+    let ids = orders(IDS);
+    let asked = refund::request(None, terms(&ids), 500, None, AT).unwrap();
+    let (kind, asked) = asked.unwrap();
+    assert_eq!(kind, refund::REQUESTED);
+    assert_eq!(
+        asked,
+        json!({
+            "refundId": "rfd_1", "paymentId": "pay_1", "orderIds": ["ord_1"], "amount": "5.00",
+            "currencyCode": "usd", "reason": "Why.", "processorName": "stripe", "requestedAt": AT,
+        })
+    );
+    let refund = Refund::begun(asked.as_object().unwrap()).unwrap();
+    let again = refund::request(Some(&refund), terms(&ids), 500, None, LATER);
+    assert_eq!(again, Ok(None));
+    let other = "Refund request does not match the existing refund.";
+    let less = refund::request(Some(&refund), terms(&ids), 400, None, LATER);
+    assert_eq!(refused(less), other);
+    let why = Terms {
+        reason: "Else.",
+        ..terms(&ids)
+    };
+    assert_eq!(refused(refund.issued_for(why)), other);
+    assert_eq!(refund.issued_for(terms(&ids)), Ok(()));
+
+    let issued = refund.issue("re_1", "done", 500, LATER).unwrap().unwrap();
+    assert_eq!(issued.0, refund::ISSUED);
+    assert_eq!(
+        issued.1,
+        json!({
+            "refundId": "rfd_1", "paymentId": "pay_1", "orderIds": ["ord_1"], "amount": "5.00",
+            "currencyCode": "usd", "reason": "Why.", "processorName": "stripe",
+            "processorRefundReference": "re_1", "processorStatus": "done",
+            "balanceCreditRefundAmount": "5.00", "issuedAt": LATER,
+        })
+    );
+    let history = [
+        fact(refund::REQUESTED, asked),
+        fact(refund::ISSUED, issued.1),
+    ];
+    let refund = refund::fold(&history).unwrap().unwrap();
+    assert_eq!(refund.standing, Standing::Issued);
+    assert_eq!(refund.issue("re_1", "done", 500, LATER), Ok(None));
+}
+
+fn release() -> Value {
+    json!({
+        "factSchemaVersion": 1,
+        "supportRequestId": " sup_1 ",
+        "remedyId": "rmd_1",
+        "idempotencyKey": "key",
+        "causationId": "evt_9",
+        "policyVersion": "v3",
+        "occurredAt": AT,
+        "coverageId": "cov_1",
+        "refundAmount": "12.00",
+        "currencyCode": "USD",
+        "allocation": {
+            "sellerFundedAmount": "4.00", "platformFundedAmount": "8.00",
+            "currencyCode": "usd", "fundingKind": "split",
+        },
+        "refundTrigger": "immediate",
+    })
+}
+
+#[test]
+fn a_released_refund_says_who_pays_for_it() {
+    let read = |value: Value| Release::read(value.as_object().unwrap());
+    let released = read(release()).unwrap();
+    assert_eq!((&*released.request, released.cents), ("sup_1", 1200));
+    let ids = orders(IDS);
+    let asked = refund::request(None, terms(&ids), 1200, Some(&released), AT).unwrap();
+    let (_, asked) = asked.unwrap();
+    assert_eq!(
+        asked["causation"],
+        json!({
+            "remedyId": "rmd_1", "coverageId": "cov_1",
+            "allocation": {
+                "sellerFundedAmount": "4.00", "platformFundedAmount": "8.00",
+                "currencyCode": "usd", "fundingKind": "split",
+            },
+            "reasonCode": "platform-coverage-remedy-refund-released",
+            "refundTrigger": "immediate", "refundTriggerEvidenceRef": "evt_9",
+            "policyVersion": "v3",
+        })
+    );
+    let refund = Refund::begun(asked.as_object().unwrap()).unwrap();
+    let again = refund::request(Some(&refund), terms(&ids), 1200, Some(&released), LATER);
+    assert_eq!(again, Ok(None));
+    assert!(refund::request(Some(&refund), terms(&ids), 1200, None, LATER).is_err());
+
+    for (more, why) in [
+        (json!({ "factSchemaVersion": 2 }), "another version"),
+        (
+            json!({ "coverageId": null }),
+            "platform money without its coverage",
+        ),
+        (
+            json!({ "refundAmount": "12.01" }),
+            "an amount that is not the allocation",
+        ),
+        (json!({ "refundTrigger": "whenever" }), "an unknown trigger"),
+        (json!({ "remedyId": " " }), "no remedy"),
+    ] {
+        assert_eq!(read(with(release(), more)), Err(Stop::Poison), "{why}");
+    }
+    // A time the incumbent may read and this does not stalls.
+    let soon = with(release(), json!({ "occurredAt": "soon" }));
+    assert_eq!(read(soon), Err(Stop::Time));
+}
+
+#[test]
+fn the_last_order_takes_what_rounding_left_of_the_fee() {
+    let ids = orders(&["ord_1", "ord_2", "ord_3"]);
+    let totals: Vec<_> = ids.iter().map(|id| (id.clone(), 1000)).collect();
+    let share = |id: &str, totals: &[(String, i64)]| fee_share(id, &ids, totals, 100);
+    assert_eq!(
+        ["ord_1", "ord_2", "ord_3"].map(|id| share(id, &totals)),
+        [33, 33, 34]
+    );
+    // An order whose total is not known has no part in it.
+    assert_eq!(
+        ["ord_1", "ord_2", "ord_3"].map(|id| share(id, &totals[..2])),
+        [50, 50, 0]
+    );
+    assert_eq!(share("ord_1", &[]), 0);
+    assert_eq!(fee_share("ord_1", &ids, &totals, 0), 0);
+}
+
+#[test]
+fn what_is_left_of_an_order_is_its_cap_less_what_went_back() {
+    let amounts = json!([{ "orderId": "ord_1", "amount": "5.00" }, { "orderId": 7 }, null]);
+    let refunded = of_page(Some(&amounts));
+    assert_eq!(refunded, [("ord_1".to_owned(), "5.00".to_owned())]);
+    assert_eq!(of_capture(Some(&amounts)), Err(Stop::Data));
+    assert_eq!(of_capture(None), Ok(Vec::new()));
+    let caps = vec![("ord_1".to_owned(), "20.00".to_owned())];
+    assert_eq!(remaining(&caps, &refunded, "ord_1", 9), Ok(1500));
+    assert_eq!(remaining(&caps, &refunded, "ord_2", 9), Ok(0));
+    assert_eq!(remaining(&Vec::new(), &refunded, "ord_1", 700), Ok(200));
+    assert_eq!(remaining(&Vec::new(), &refunded, "ord_1", 300), Ok(0));
+}
+
+#[test]
+fn a_refund_is_named_after_what_asks_for_it() {
+    assert_eq!(cancelled_refund("ord_1").as_deref(), Ok("rfd_cancelled_1"));
+    assert_eq!(support_refund(" sup_1").as_deref(), Ok("rfd_support_1"));
+    assert_eq!(remedy_refund("rmd_1").as_deref(), Ok("rfd_1"));
+    assert_eq!(cancelled_refund(" "), Err(Stop::Poison));
+    assert_eq!(support_effect("sup_1"), "sre_1");
+}
+
+/// The incumbent's, whose line ends depend on the checkout.
+pub(crate) fn plain(source: &str) -> String {
+    source.replace("\r\n", "\n")
+}
+
+/// One space for each run of whitespace, so two layouts of a statement compare.
+pub(crate) fn flat(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// FNV-1a, to notice when a text this was written from changes.
+fn fnv(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// Where a part of a source begins and ends, and its hash.
+type Pin = (&'static str, &'static str, u64);
+
+/// These groups and their job must follow a change of any of these.
+#[test]
+fn what_this_was_written_from_has_not_changed() {
+    let (from_start, to_end) = ("", "");
+    let pins: &[(&str, &str, &[Pin])] = &[
+        (
+            "refund-effect-waits.ts",
+            include_str!("../../refund-effect-waits.ts"),
+            &[(
+                from_start,
+                "/** One refund effect whose decision has waited longer",
+                0x9435_b2d3_9190_6851,
+            )],
+        ),
+        (
+            "refund-effect-retry.ts",
+            include_str!("../../refund-effect-retry.ts"),
+            &[(
+                "/** The code of a refund reservation that came before",
+                to_end,
+                0x47bd_14dd_99ad_68a9,
+            )],
+        ),
+        (
+            "order-cancellation-refund-effect-projection.ts",
+            include_str!("../../ordering/order-cancellation-refund-effect-projection.ts"),
+            &[(from_start, to_end, 0x6830_6946_2746_d55d)],
+        ),
+        (
+            "support-refund-effect-projection.ts",
+            include_str!("../../support/support-refund-effect-projection.ts"),
+            &[(from_start, to_end, 0x96b7_1110_e727_71e4)],
+        ),
+        (
+            "refunds runtime.ts",
+            include_str!("../../../api/runtime.ts"),
+            &[
+                (
+                    "export async function prepareRefund(",
+                    "export { refundEffectOperationKey };",
+                    0x8fd8_3f4e_6b24_6399,
+                ),
+                (
+                    "    async issueRefund(",
+                    "    async resumeParkedRefund(",
+                    0xffcf_fd95_f4f1_74b2,
+                ),
+            ],
+        ),
+        (
+            "refunds domain.ts",
+            include_str!("../../../domain/domain.ts"),
+            &[("export const decideRefund", to_end, 0xf175_4526_02a8_c2b4)],
+        ),
+        (
+            "causation.ts",
+            include_str!("../../../domain/causation.ts"),
+            &[(from_start, to_end, 0x2776_a5a2_49f5_f9c8)],
+        ),
+        (
+            "payments domain.ts",
+            include_str!("../../../../payments/domain/domain.ts"),
+            &[
+                (
+                    "function normalizeOrderMoneyAmounts(",
+                    "export const decidePayment",
+                    0xcaf2_83c5_dd3e_5420,
+                ),
+                (
+                    "    case \"RequestPaymentRefund\": {",
+                    "    case \"RecordPaymentDispute\"",
+                    0x0be3_eaed_ba5f_09dc,
+                ),
+                ("export const evolvePayment", to_end, 0xafec_fceb_6eee_e18a),
+            ],
+        ),
+        (
+            "queries.ts",
+            include_str!("../../../../payments/read-model/queries.ts"),
+            &[
+                (
+                    "function mapOrderMoneyAmounts(",
+                    "function mapPaymentCreationReservationRow(",
+                    0xe7d0_20ca_5299_6e30,
+                ),
+                (
+                    "export async function getCapturedPaymentByOrderId(",
+                    "export async function findPaymentIdByProcessorReference(",
+                    0x3931_d16c_035d_2fad,
+                ),
+                (
+                    "export async function enqueueWebhookProviderOperation(",
+                    "export async function recordPaymentProviderOperationSucceeded(",
+                    0x9645_2dcf_edfa_cfef,
+                ),
+            ],
+        ),
+        (
+            "platform-coverage-facts.ts",
+            include_str!("../../../../../../../contracts/event-core/platform-coverage-facts.ts"),
+            &[(from_start, to_end, 0xc566_745b_ef96_8dfd)],
+        ),
+    ];
+    let mut changed = Vec::new();
+    for (name, source, parts) in pins {
+        let source = plain(source);
+        for (from, to, pinned) in *parts {
+            let start = source
+                .find(from)
+                .unwrap_or_else(|| panic!("{name}: {from}"));
+            let rest = &source[start..];
+            let end = match to.is_empty() {
+                true => rest.len(),
+                false => rest.find(to).unwrap_or_else(|| panic!("{name}: {to}")),
+            };
+            let found = fnv(&rest[..end]);
+            if found != *pinned {
+                changed.push(format!("{name} from {from:?}: {found:#x}"));
+            }
+        }
+    }
+    assert!(changed.is_empty(), "{changed:#?}");
+}
+
+#[test]
+fn the_subscriptions_are_the_incumbent_s() {
+    let graph = include_str!("../../../../../tests/worker-graph.contract.json");
+    let graph: Value = serde_json::from_str(graph).unwrap();
+    let mut found = Vec::new();
+    every(&graph, &mut found);
+    for (replay, order) in [
+        (CANCELLED_REPLAY, CANCELLED_ORDER),
+        (CAPTURED_REPLAY, CAPTURED_ORDER),
+        (REQUESTS_REPLAY, REQUESTS_ORDER),
+        (LABELS_REPLAY, LABELS_ORDER),
+    ] {
+        let is_it = |of: &&&Data| of["checkpointKey"] == replay.checkpoint;
+        let of = found.iter().find(is_it).unwrap();
+        assert_eq!(of["subscriptionName"], replay.subscription);
+        assert_eq!(of["projectionName"], replay.projection);
+        assert_eq!(of["sourceContextName"], replay.source);
+        assert_eq!(of["targetContextName"], replay.target);
+        assert_eq!(of["subscriptionVersion"], replay.version);
+        assert_eq!(of["handlerKind"], "projection");
+        assert_eq!(of["checkpointBatchSize"], replay.checkpoint_stride.get());
+        assert_eq!(of["order"], order);
+        let mut kinds: Vec<_> = of["handlers"].as_object().unwrap().keys().collect();
+        let mut ours = replay.event_types.to_vec();
+        kinds.sort();
+        ours.sort_unstable();
+        assert_eq!(kinds, ours);
+        assert_eq!(
+            replay.lease,
+            format!("projection-group:payments.{}", replay.projection)
+        );
+    }
+    let context = include_str!("../../../../../context.json");
+    for table in CANCELLATION_TABLES.iter().chain(SUPPORT_TABLES) {
+        assert!(context.contains(&format!("\"{table}\"")), "{table}");
+    }
+}
+
+/// Each member of the graph that has a checkpoint.
+fn every<'a>(value: &'a Value, found: &mut Vec<&'a Data>) {
+    match value {
+        Value::Object(of) => {
+            if of.contains_key("checkpointKey") && of.contains_key("handlers") {
+                found.push(of);
+            }
+            of.values().for_each(|value| every(value, found));
+        }
+        Value::Array(items) => items.iter().for_each(|value| every(value, found)),
+        _ => {}
+    }
+}

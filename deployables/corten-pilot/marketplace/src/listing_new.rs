@@ -440,6 +440,7 @@ pub(crate) async fn catalog(caller: &crate::api::Caller<'_>, draft: &Draft) -> C
                 title: item.title,
                 subtitle: item.subtitle,
                 category: None,
+                card_variant: None,
                 slug: None,
             }]),
             Ok(_) => Catalog::NoMatch,

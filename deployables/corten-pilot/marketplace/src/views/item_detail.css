@@ -80,6 +80,13 @@
   font-size: 1rem;
   overflow-wrap: anywhere;
 }
+.printing {
+  margin: 0;
+  color: var(--color-text);
+  font-size: 1rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
 .catalog-label {
   margin: var(--space-2) 0 0;
   color: var(--color-text-secondary);

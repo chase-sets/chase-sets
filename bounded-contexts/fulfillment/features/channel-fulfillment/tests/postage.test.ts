@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import { PDFDocument } from "pdf-lib";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { buildTransportEvent, createInMemoryEventStore } from "@chase-sets/event-core/test-support";
@@ -155,7 +155,8 @@ function memoryOperations(clock: () => Date, shipped: (packageId: string) => Pro
         request.recordIds.slice(1).includes(row.subject_id) &&
         held.batch === request.batch &&
         held.combinedInto === lead;
-      if (row.operation_id === request.purchaseOperationId || (member && active.has(row.status)))
+      const given = row.operation_id === request.purchaseOperationId && row.status === "effect-applied";
+      if (given || (member && active.has(row.status)))
         save({ ...row, status: "failed-safe", closed_reason: "label-voided", completed_at: at });
     }
   };
@@ -318,6 +319,33 @@ function memoryOperations(clock: () => Date, shipped: (packageId: string) => Pro
       giveUp(claim.request_json as ChannelLabelVoidRequest, claim.subject_id, now);
       return voided as ClaimedPostageOperation;
     },
+    async giveBackUncharged({ claim, from, providerLabelId, closedReason, request, now }) {
+      const closing = await operations.transition({
+        claim,
+        from,
+        to: "reserved",
+        providerInvoked: true,
+        providerLabelId,
+        closedReason,
+      });
+      if (!closing) return null;
+      const keyDigest = channelLabelVoidDigest(closing.operation_id);
+      const { operation } = await operations.reserve({
+        tenantId: closing.tenant_id,
+        sellerAccountId: closing.seller_account_id,
+        subjectKind: closing.subject_kind,
+        subjectId: closing.subject_id,
+        keyDigest,
+        requestHash: keyDigest,
+        targetKey: `void:${closing.operation_id}`,
+        operationKind: "void-label",
+        providerName: closing.provider_name,
+        providerMode: closing.provider_mode,
+        request,
+        now,
+      });
+      return operation;
+    },
     openVoids: async ({ providerName, providerMode, limit }) =>
       [...rows.values()]
         .filter(
@@ -479,6 +507,8 @@ type FakeShipment = {
   mode: PostageProviderMode;
   label: BoughtPostageLabel | null;
   buying: boolean;
+  /** Its label was sold without the insurance asked for. */
+  uninsured?: boolean;
 };
 
 /**
@@ -497,6 +527,7 @@ function fakeProvider(mode: PostageProviderMode = "test", liveShipments = false)
   let sellsLive = liveShipments;
   let behavior: (subjectId: string) => Outcome = () => "buy";
   let retrieveDown = false;
+  let insures = true;
   let documentsDown = false;
   const documentReads: string[] = [];
   let refund: Refund = "refunded";
@@ -508,6 +539,7 @@ function fakeProvider(mode: PostageProviderMode = "test", liveShipments = false)
     rates[serviceLevel]! + Number(insuranceAmount ?? 0);
   const charge = (shipment: FakeShipment, insuranceAmount?: string | null, tracking = true) => {
     charges.push(shipment.subjectId);
+    shipment.uninsured = Boolean(insuranceAmount) && !insures;
     shipment.label = {
       providerName: "sandbox-usps",
       providerMode: shipment.mode,
@@ -522,6 +554,17 @@ function fakeProvider(mode: PostageProviderMode = "test", liveShipments = false)
       purchasedAt: "2026-12-14T12:00:00.000Z",
     };
     return shipment.label;
+  };
+  /** Its label, unless that came without its insurance: then only the label's name, to give it back by. */
+  const answer = (shipment: FakeShipment) => {
+    if (!shipment.uninsured) return shipment.label!;
+    const { providerShipmentId, providerLabelId, trackingIdentifier } = shipment.label!;
+    throw new PostageLabelProviderError({
+      kind: "capability",
+      capability: "insurance",
+      message: "Not insured.",
+      boughtLabel: { providerShipmentId, providerLabelId, trackingIdentifier },
+    });
   };
   const provider: PostageLabelProvider = {
     providerName: "sandbox-usps",
@@ -553,7 +596,7 @@ function fakeProvider(mode: PostageProviderMode = "test", liveShipments = false)
       const shipment = shipments.get(request.providerShipmentId);
       if (!shipment) throw new PostageLabelProviderError({ kind: "provider", message: "Not found" });
       if (shipment.mode !== mode) throw new PostageLiveModeError({ message: "A shipment in another mode." });
-      if (shipment.label) return shipment.label;
+      if (shipment.label) return answer(shipment);
       if (mode !== "test" && !sellsLive) throw new PostageLiveModeError({ message: "Live key." });
       if (shipment.buying)
         throw new PostageLabelProviderError({ kind: "provider", message: "SHIPMENT.PURCHASE.IN_PROGRESS" });
@@ -567,7 +610,10 @@ function fakeProvider(mode: PostageProviderMode = "test", liveShipments = false)
           quotedAmountCents: request.maxPostage.amountCents,
           currentAmountCents: request.maxPostage.amountCents + 50,
         });
-      if (outcome === "buy") return charge(shipment, request.insuranceAmount);
+      if (outcome === "buy") {
+        charge(shipment, request.insuranceAmount);
+        return answer(shipment);
+      }
       if (outcome === "dropped") throw new Error("connect ECONNREFUSED");
       if (outcome === "lost") {
         charge(shipment, request.insuranceAmount);
@@ -588,12 +634,19 @@ function fakeProvider(mode: PostageProviderMode = "test", liveShipments = false)
       }
       await outcome;
       shipment.buying = false;
-      return charge(shipment, request.insuranceAmount);
+      charge(shipment, request.insuranceAmount);
+      return answer(shipment);
     }),
-    retrieveUspsShipment: vi.fn(async ({ providerShipmentId }) => {
+    retrieveUspsShipment: vi.fn(async ({ providerShipmentId, insuranceAmount }) => {
       const shipment = shipments.get(providerShipmentId);
       if (retrieveDown || !shipment) throw new PostageLabelProviderError({ kind: "provider", message: "Unavailable" });
-      return shipment.label && standing ? { ...shipment.label, refund: standing } : shipment.label;
+      return (
+        shipment.label && {
+          ...shipment.label,
+          ...(standing ? { refund: standing } : {}),
+          ...(insuranceAmount && shipment.uninsured ? { lacksInsurance: true as const } : {}),
+        }
+      );
     }),
     readLabelDocument: vi.fn(async ({ providerShipmentId, labelDocumentUrl, maxBytes }) => {
       documentReads.push(providerShipmentId);
@@ -628,6 +681,7 @@ function fakeProvider(mode: PostageProviderMode = "test", liveShipments = false)
     shipmentsFor: (subjectId: string) => [...shipments.values()].filter((s) => s.subjectId === subjectId).length,
     setBehavior: (next: (subjectId: string) => Outcome) => void (behavior = next),
     setRetrieveDown: (down: boolean) => void (retrieveDown = down),
+    setInsures: (next: boolean) => void (insures = next),
     setStandingRefund: (next: UspsShipmentRefund["status"] | undefined) => void (standing = next),
     setDocumentsDown: (down: boolean) => void (documentsDown = down),
     documentReads,
@@ -3997,6 +4051,200 @@ describe("label purchases no request of the seller's finished", () => {
     expect(money.charges).toEqual([]);
     expect(money.released.size).toBe(1);
     expect(provider.buys).toEqual(["shp_1"]);
+  });
+
+  describe("a label sold without the insurance asked for", () => {
+    let warn: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    });
+    afterEach(() => warn.mockRestore());
+
+    /** Real labels, a wallet that records each charge, and a carrier that insures nothing. */
+    const uninsured = () => {
+      const money = chargedWallet();
+      const release = vi.fn(money.funding.release);
+      const test = setup({
+        funding: { ...money.funding, release },
+        mode: "production",
+        liveShipments: true,
+        combine: true,
+      });
+      test.provider.setInsures(false);
+      return { ...test, money, release };
+    };
+    const closed = { status: "failed-safe", closed_reason: "label-uninsured", provider_label_id: "pl_shp_1" };
+    /** What every one of them comes to: nothing charged, its hold back once and its refund asked for once. */
+    const givenBack = ({ money, provider }: ReturnType<typeof uninsured>) => {
+      expect(money.charges).toEqual([]);
+      expect(money.released.size).toBe(1);
+      expect(money.available()).toBe(100_000);
+      expect(money.refunded.size).toBe(0);
+      expect(provider.buys).toHaveLength(1);
+      expect(provider.refundAsks).toEqual(["shp_1"]);
+    };
+
+    it("is given back as it is bought: nothing is charged and the order can have another", async () => {
+      const test = uninsured();
+      const { accept, buyAll, ledger, postage, provider } = test;
+      const id = await accept("parcel");
+      const { preview, batch } = await buyAll([id]);
+      expect(batch.packages[0]).toMatchObject({
+        state: "not-bought",
+        reason: "uninsured",
+        message:
+          "Order order-1's label came without the insurance you reviewed, so we gave it back. You were not charged.",
+        nextAction: "Review again to buy a new label.",
+      });
+      expect(batch.packages[0]).not.toHaveProperty("labelUrl");
+      expect(batch.packages[0]).not.toHaveProperty("void");
+      expect(ledger.at(id)).toMatchObject([closed, { operation_kind: "void-label", status: "effect-applied" }]);
+      givenBack(test);
+      // Whoever watches the postage account is told which label it was, and nothing about the buyer.
+      expect(warn.mock.calls).toEqual([
+        [
+          "A label was sold without the insurance asked for.",
+          { recordId: id, operationId: ledger.at(id)[0]!.operation_id, providerShipmentId: "shp_1" },
+        ],
+      ]);
+      // It is no label of the seller's, so there is nothing of it to print or to void.
+      expect(await postage.documents(actor, context, preview.attempt)).toMatchObject({ labelCount: 0 });
+      expect(await postage.void(actor, context, preview.attempt, id)).toEqual({ error: "not_voidable" });
+
+      provider.setInsures(true);
+      expect((await buyAll([id])).batch).toMatchObject({ boughtCount: 1 });
+      expect(test.money.charges).toMatchObject([{ recordId: id, amountCents: 999 }]);
+    });
+
+    it.each(["check", "pass"] as const)("is given back when a %s finds it after a lost answer", async (finder) => {
+      const test = uninsured();
+      const { accept, buyAll, ledger, postage, provider, advance, check } = test;
+      const id = await accept("parcel");
+      provider.setBehavior(() => "lost");
+      const { preview } = await buyAll([id]);
+      expect(ledger.at(id)).toMatchObject([{ status: "ambiguous" }]);
+      advance(6 * minutes);
+      if (finder === "check")
+        expect((await check(preview.attempt, id)).packages[0]).toMatchObject({
+          state: "not-bought",
+          reason: "uninsured",
+        });
+      else expect(await postage.settlePurchases()).toEqual({ ...nothing, checked: 1, finished: 1 });
+      expect(ledger.at(id)).toMatchObject([closed, { operation_kind: "void-label", status: "effect-applied" }]);
+      givenBack(test);
+      expect(warn).toHaveBeenCalledTimes(1);
+      advance(10 * minutes);
+      expect(await postage.settlePurchases()).toEqual(nothing);
+    });
+
+    it("is given back when the seller's Check is what buys it", async () => {
+      const test = uninsured();
+      const { accept, buyAll, ledger, provider, check } = test;
+      const id = await accept("parcel");
+      provider.setBehavior(() => "dropped");
+      const { preview } = await buyAll([id]);
+      provider.setBehavior(() => "buy");
+      expect((await check(preview.attempt, id)).packages[0]).toMatchObject({
+        state: "not-bought",
+        reason: "uninsured",
+      });
+      expect(ledger.at(id)).toMatchObject([closed, { operation_kind: "void-label", status: "effect-applied" }]);
+      expect(test.money.charges).toEqual([]);
+      expect(test.money.released.size).toBe(1);
+      expect(provider.charges).toEqual([id]);
+      expect(provider.refundAsks).toEqual(["shp_1"]);
+    });
+
+    it("gives its hold back once when two passes and the seller find it together", async () => {
+      const test = uninsured();
+      const { accept, buyAll, postage, provider, advance, check } = test;
+      const id = await accept("parcel");
+      provider.setBehavior(() => "lost");
+      const { preview } = await buyAll([id]);
+      advance(6 * minutes);
+      await Promise.all([postage.settlePurchases(), postage.settlePurchases(), check(preview.attempt, id)]);
+      givenBack(test);
+      expect(test.release).toHaveBeenCalledTimes(1);
+    });
+
+    it("finishes closing after the wallet did not answer, without buying, charging or refunding again", async () => {
+      const test = uninsured();
+      const { accept, buyAll, ledger, postage, advance } = test;
+      const id = await accept("parcel");
+      test.release.mockRejectedValueOnce(new Error("wallet unavailable"));
+      const { batch } = await buyAll([id]);
+      // Its money is not back yet, so it is not said to be closed.
+      expect(batch.packages[0]).toMatchObject({ state: "buying" });
+      expect(ledger.at(id)).toMatchObject([
+        { status: "reserved", closed_reason: "label-uninsured", claim_token: null },
+        { operation_kind: "void-label", status: "effect-applied" },
+      ]);
+      advance(6 * minutes);
+      expect(await postage.settlePurchases()).toEqual({ ...nothing, checked: 1, finished: 1 });
+      expect(ledger.at(id)[0]).toMatchObject(closed);
+      givenBack(test);
+    });
+
+    it("stays uncharged while the carrier decides its refund, and when it refuses", async () => {
+      const test = uninsured();
+      const { accept, buyAll, ledger, postage, provider } = test;
+      const id = await accept("parcel");
+      provider.setRefund("unanswered");
+      const { batch } = await buyAll([id]);
+      expect(batch.packages[0]).toMatchObject({ state: "not-bought", reason: "uninsured" });
+      expect(ledger.at(id)).toMatchObject([closed, { status: "reserved" }]);
+      provider.setRefund("submitted");
+      expect(await postage.settleVoids()).toEqual({ checked: 1, failed: 0 });
+      expect(ledger.at(id)).toMatchObject([closed, { status: "provider-succeeded" }]);
+      provider.setRefund("rejected");
+      expect(await postage.settleVoids()).toEqual({ checked: 1, failed: 0 });
+      // The platform bears it: the seller was never charged.
+      expect(ledger.at(id)).toMatchObject([
+        closed,
+        { status: "failed-safe", closed_reason: "provider-refund-rejected" },
+      ]);
+      expect(await postage.settleVoids()).toEqual({ checked: 0, failed: 0 });
+      expect(test.money.charges).toEqual([]);
+      expect(test.money.available()).toBe(100_000);
+    });
+
+    it.each([
+      ["refunded", "label-refunded-at-provider"],
+      ["submitted", "label-uninsured"],
+      ["rejected", "label-uninsured"],
+    ] as const)("is never charged when its refund already stands as %s", async (standing, closedReason) => {
+      const { accept, buyAll, ledger, postage, provider, advance, money } = uninsured();
+      const id = await accept("parcel");
+      provider.setBehavior(() => "lost");
+      await buyAll([id]);
+      provider.setStandingRefund(standing);
+      provider.setRefund(standing);
+      advance(6 * minutes);
+      expect(await postage.settlePurchases()).toMatchObject({ checked: 1, finished: 1, failed: 0 });
+      expect(ledger.at(id)[0]).toMatchObject({ status: "failed-safe", closed_reason: closedReason });
+      expect(money.charges).toEqual([]);
+      expect(money.released.size).toBe(1);
+    });
+
+    it("lets every order of a combined package have another label", async () => {
+      const test = uninsured();
+      const { accept, buyAll, ledger, provider } = test;
+      const lead = await accept("parcel");
+      const other = await accept("parcel");
+      const { batch } = await buyAll([lead, other]);
+      expect(batch.packages).toMatchObject([{ state: "not-bought", reason: "uninsured" }]);
+      expect(ledger.at(other)).toMatchObject([{ status: "failed-safe", closed_reason: "combined-package-not-bought" }]);
+      givenBack(test);
+      provider.setInsures(true);
+      expect((await buyAll([lead, other])).batch).toMatchObject({ boughtCount: 1 });
+      expect(test.money.charges).toHaveLength(1);
+    });
+
+    it("charges a label nobody asked to insure", async () => {
+      const { accept, buyAll, money } = uninsured();
+      expect((await buyAll([await accept()])).batch).toMatchObject({ boughtCount: 1 });
+      expect(money.charges).toMatchObject([{ amountCents: 73 }]);
+    });
   });
 
   it("records and charges a label the carrier sold when its answer was lost, without buying", async () => {
