@@ -842,9 +842,14 @@ function displayIdentityFor(
   return result;
 }
 
+// The four lookups below find the items a blueprint, category, field or reference record change refreshes. They skip
+// an item without a page: its own `created` event, still ahead in this projection, writes one from the rows as they
+// are by then. A rebuild meets those changes first while `catalog_items` may already be full, and refreshing every
+// item for each of them would never fit the pass.
 async function findCatalogItemIdsByField(db: PgQueryable, fieldId: string): Promise<string[]> {
   const result = await db.query<{ catalog_item_id: string }>(
-    `SELECT catalog_item_id FROM catalog_items WHERE field_values @> $1::jsonb`,
+    `SELECT catalog_item_id FROM catalog_items WHERE field_values @> $1::jsonb
+       AND catalog_item_id IN (SELECT catalog_item_id FROM catalog_admin_catalog_item_list_pages)`,
     [JSON.stringify([{ fieldId }])],
   );
 
@@ -872,6 +877,7 @@ async function findCatalogItemIdsByReferenceRecords(
        JOIN reference_frontier
          ON field_value->'value'->>'referenceId' = reference_frontier.reference_record_id
          OR field_value->'value'->>'reference_record_id' = reference_frontier.reference_record_id
+       WHERE item.catalog_item_id IN (SELECT catalog_item_id FROM catalog_admin_catalog_item_list_pages)
        GROUP BY item.catalog_item_id
      )
      SELECT catalog_item_id
@@ -937,7 +943,8 @@ async function findReferenceRecordIdsByRelatedReferenceGraph(
 
 async function findCatalogItemIdsByBlueprint(db: PgQueryable, blueprintId: string): Promise<string[]> {
   const result = await db.query<{ catalog_item_id: string }>(
-    `SELECT catalog_item_id FROM catalog_items WHERE blueprint_id = $1`,
+    `SELECT catalog_item_id FROM catalog_items WHERE blueprint_id = $1
+       AND catalog_item_id IN (SELECT catalog_item_id FROM catalog_admin_catalog_item_list_pages)`,
     [blueprintId],
   );
 
@@ -946,7 +953,8 @@ async function findCatalogItemIdsByBlueprint(db: PgQueryable, blueprintId: strin
 
 async function findCatalogItemIdsByCategory(db: PgQueryable, categoryId: string): Promise<string[]> {
   const result = await db.query<{ catalog_item_id: string }>(
-    `SELECT catalog_item_id FROM catalog_items WHERE category_ids @> $1::jsonb`,
+    `SELECT catalog_item_id FROM catalog_items WHERE category_ids @> $1::jsonb
+       AND catalog_item_id IN (SELECT catalog_item_id FROM catalog_admin_catalog_item_list_pages)`,
     [JSON.stringify([categoryId])],
   );
 

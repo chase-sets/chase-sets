@@ -41,6 +41,7 @@ export const catalogWakeRegistryEntry = registryEntry({
     "marketplace:marketplace-catalog-item-projection",
     "marketplace:marketplace-catalog-picture-projection",
     "marketplace:marketplace-listing-projection",
+    "ordering:ordering-catalog-card-variant-projection",
     "ordering:ordering-marketplace-supply-input-projection",
     "pricing:pricing-catalog-input-projection",
   ],

@@ -482,28 +482,27 @@ export async function listPasskeyCredentials(db: PgQueryable, userId: string) {
   return result.rows;
 }
 
+const EMAIL_SIGN_IN_WAYS = ["password", "magic-link", "passkey"] as const;
+
 /**
- * Whether a User can still sign in by email without the passkey `credentialId`:
- * with an email link to an address they confirmed, their password or another
- * passkey. The last two are asked for with an email too.
+ * How a User can still sign in by email without the passkey `credentialId`:
+ * with their password, an email link to an address they confirmed or another
+ * passkey. The first and the last are asked for with an email too.
  */
-export async function hasAnotherWayToSignIn(
+export async function otherWaysToSignIn(
   db: PgQueryable,
   params: Readonly<{ userId: string; credentialId: string }>,
-): Promise<boolean> {
-  const result = await db.query(
-    `SELECT 1
+): Promise<readonly (typeof EMAIL_SIGN_IN_WAYS)[number][]> {
+  const result = await db.query<Record<(typeof EMAIL_SIGN_IN_WAYS)[number], boolean>>(
+    `SELECT EXISTS (SELECT 1 FROM identity_password_credentials WHERE user_id = $1 AND set_aside_at IS NULL) AS "password",
+            bool_or(emails.is_verified) AS "magic-link",
+            EXISTS (SELECT 1 FROM identity_passkey_credentials WHERE user_id = $1 AND credential_id <> $2) AS "passkey"
      FROM auth_identity_user_emails AS emails
      WHERE emails.user_id = $1
-       AND (
-         emails.is_verified
-         OR EXISTS (SELECT 1 FROM identity_password_credentials WHERE user_id = $1 AND set_aside_at IS NULL)
-         OR EXISTS (SELECT 1 FROM identity_passkey_credentials WHERE user_id = $1 AND credential_id <> $2)
-       )
-     LIMIT 1`,
+     HAVING count(*) > 0`,
     [params.userId, params.credentialId],
   );
-  return result.rows.length > 0;
+  return EMAIL_SIGN_IN_WAYS.filter((way) => result.rows[0]?.[way]);
 }
 
 /**
@@ -523,7 +522,7 @@ export async function removePasskeyCredential(
     [userId, credentialId],
   );
   if (stored.rows.length === 0) return "removed";
-  if (!params.hasSocialLogin && !(await hasAnotherWayToSignIn(db, { userId, credentialId }))) return "only-way";
+  if (!params.hasSocialLogin && (await otherWaysToSignIn(db, { userId, credentialId })).length === 0) return "only-way";
   await db.query(`DELETE FROM identity_passkey_lookup WHERE user_id = $1 AND credential_id = $2`, [
     userId,
     credentialId,

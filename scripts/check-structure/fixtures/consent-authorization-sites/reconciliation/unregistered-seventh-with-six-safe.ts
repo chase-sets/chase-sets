@@ -1,3 +1,0 @@
-function seventhProbe() {
-  authorizeConsentForActor(context);
-}

@@ -233,6 +233,7 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::stack::Stack,
     platform::ui::icon::Icon,
     platform::ui::missing_picture::MissingPicture,
+    platform::ui::missing_picture::lost::COMPONENT,
     Button,
     Badge,
     platform::ui::chip::Chip,
@@ -779,6 +780,7 @@ pub fn Frame<'a, H: Render, C: Render>(
                 <div page id={SellerTabsId}>
                     if shell { <market_nav::SellerShortcuts p={p} req={req} viewer={viewer} /> }
                 </div>
+                <platform::ui::missing_picture::LostPictures words={p.shell_picture_lost()} />
                 <Toasts>
                     <Toaster
                         close={p.shell_toast_close()}

@@ -1,6 +1,6 @@
 //! Identity's `evolveAccount`, for the native reactions that decide over an
 //! account's stream. See the README for what it keeps.
-use chase_sets_reported_content_facts::strict_ulid;
+use chase_sets_reported_content_facts::{strict_ulid, support_request_id};
 use serde_json::{Map, Value};
 
 #[cfg(test)]
@@ -90,14 +90,16 @@ fn enforcement(data: &Value, status: Status) -> Result<Option<Enforcement<'_>>, 
     if data.as_object().is_some_and(Map::is_empty) {
         return Ok(None);
     }
-    let id = |value: &'_ Value, prefix| value.as_str().is_some_and(|id| strict_ulid(id, prefix));
     let record = &closed(data, &["enforcement"])?["enforcement"];
     let record = closed(
         record,
         &["version", "enforcementActionId", "reason", "reference"],
     )?;
     refuse(record["version"].as_f64() != Some(1.0))?;
-    refuse(!id(&record["enforcementActionId"], "enf"))?;
+    let id = record["enforcementActionId"].as_str();
+    let id = id
+        .filter(|id| strict_ulid(id, "enf"))
+        .ok_or(Refused::Throws)?;
     let allowed: &[&str] = match status {
         Status::Active => &REVERSAL_REASONS,
         Status::Suspended | Status::Closed => &REASONS,
@@ -109,15 +111,14 @@ fn enforcement(data: &Value, status: Status) -> Result<Option<Enforcement<'_>>, 
         reference => {
             let reference = closed(reference, &["kind", "supportRequestId"])?;
             refuse(reference["kind"] != "support-request")?;
-            refuse(!id(&reference["supportRequestId"], "sup"))?;
-            reference["supportRequestId"].as_str()
+            let request = reference["supportRequestId"].as_str();
+            refuse(!request.is_some_and(support_request_id))?;
+            request
         }
     };
     Ok(Some(Enforcement {
         status,
-        id: record["enforcementActionId"]
-            .as_str()
-            .ok_or(Refused::Throws)?,
+        id,
         reason,
         request,
     }))

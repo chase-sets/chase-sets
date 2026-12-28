@@ -287,6 +287,8 @@ pub struct SignInScreen {
     pub method: Option<Method>,
     pub context: Option<(&'static str, &'static str)>,
     pub error: Option<String>,
+    /// The passkey sent, when Auth has no such one.
+    pub unknown_passkey: Option<String>,
     pub social_error: Option<&'static str>,
     pub notice: Option<Notice>,
     pub verifying: Option<Verifying>,
@@ -303,6 +305,7 @@ impl SignInScreen {
             identifier,
             method,
             error: None,
+            unknown_passkey: None,
             notice: None,
             verifying: None,
             ask,
@@ -322,6 +325,9 @@ pub(crate) fn refusal(p: Pilot, intent: &str, error: &ApiError) -> (StatusCode, 
         Refusal::InvitationRequired => p.sign_in_error_invitation(),
         Refusal::DisposableEmail => p.sign_in_error_temporary_email(),
         Refusal::ConsentUnavailable => p.sign_in_error_closed(),
+        Refusal::PasskeyUnknown => p.sign_in_error_passkey_unknown(),
+        Refusal::PasskeyRefused => p.sign_in_error_passkey_refused(),
+        Refusal::PasskeyUnconfirmed => p.sign_in_error_passkey_unconfirmed(),
         Refusal::RateLimited => p.sign_in_error_limited(),
         Refusal::Failed => p.sign_in_error_failed(),
     };
@@ -455,6 +461,7 @@ pub(crate) async fn write(
     let failed = |mut screen: SignInScreen, error: ApiError| {
         let (status, message) = refusal(p, intent, &error);
         screen.error = Some(message);
+        screen.unknown_passkey = form.credential().unknown_to_auth(&error);
         render(&req, status, &screen)
     };
     let started = match intent {

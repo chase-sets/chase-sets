@@ -82,6 +82,21 @@
       "projectionHandlerSetNames": ["ordering-marketplace-supply-input-projection"]
     },
     {
+      "sourceContextName": "catalog",
+      "projectionName": "ordering-catalog-card-variant-projection",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": [
+        "catalog.catalog-item.blueprint-assigned",
+        "catalog.catalog-item.field-value-set",
+        "catalog.catalog-item.field-value-cleared"
+      ],
+      "batchSize": 500,
+      "checkpointBatchSize": 500,
+      "order": 32,
+      "projectionHandlerSetNames": ["ordering-catalog-card-variant-projection"]
+    },
+    {
       "sourceContextName": "inventory",
       "projectionName": "ordering-inventory-supply-input-projection",
       "subscriptionVersion": 1,
@@ -273,6 +288,13 @@
       "sourceContextNames": ["marketplace", "catalog"],
       "ownedTables": ["ordering_market_listing_inputs"],
       "requiredDuringBootstrap": true,
+      "resetStrategy": "replay-only"
+    },
+    {
+      "projectionName": "ordering-catalog-card-variant-projection",
+      "sourceContextNames": ["catalog"],
+      "ownedTables": ["ordering_catalog_card_variants"],
+      "requiredDuringBootstrap": false,
       "resetStrategy": "replay-only"
     },
     {
