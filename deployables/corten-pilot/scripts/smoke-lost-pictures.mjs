@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
+import { screenshotOnceDrawn } from "./visual-evidence.mjs";
 
 const [origin, app] = process.argv.slice(2);
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
@@ -16,12 +17,13 @@ const PAGES = {
     ["item", "/items/charizard"],
     ["item-gallery", "/items/luna-plush"],
     ["public-listing", "/listings/halo-signal"],
-    ["cart", "/account/cart", "delivered"],
+    ["bulk-cart", "/search/cart?q=orbit"],
+    ["cart", "/account/cart", "collector"],
     ["listings", "/account/listings", "lister"],
     ["listing", "/account/listings/lst_active", "lister"],
     ["listing-catalog-picture", "/account/listings/lst_bare", "lister"],
     ["sell-list", "/account/sell-list", "trader"],
-    ["stock-intake", "/account/inventory/add?q=printings", "intake_two"],
+    ["stock-intake", "/account/inventory/add?q=orbit", "intake_two"],
     ["payment-start", "/account/payments/new?orderIds=ord_pay", "payer"],
   ],
   admin: [
@@ -76,7 +78,7 @@ async function open({ width = 390, mode = "light", js = true, session = null, sc
   return { page, theme, fail, run };
 }
 
-/** The pictures a reader sees that have nothing of their own to show instead. */
+/** The pictures a reader sees, without the ones that only decorate what is behind them. */
 const pictures = (page) => page.locator("main img:visible:not([data-own-fallback])");
 
 /** Opens an address, lets the parts it still reads arrive, and asks for the lazy pictures too. */
@@ -87,6 +89,7 @@ async function visit(page, address, theme) {
   await page.evaluate(async (theme) => {
     // An account's saved choice can differ from the one asked for here.
     document.documentElement.dataset.theme = theme;
+    for (const fold of document.querySelectorAll("main details")) fold.open = true;
     await document.fonts.ready;
   }, theme);
   await reach(page);
@@ -134,6 +137,7 @@ async function allLost(page, name) {
     assert(one.file.includes(`>${WORDS}</text>`), `${name}: the outline has the words`);
   }
   assert(drawn.length > 0, `${name}: has a picture`);
+  await expect(page.locator("main img[data-own-fallback]:visible"), `${name}: decoration is hidden`).toHaveCount(0);
 }
 
 // The pictures were still loading: the page keeps its shape and its words when they fail.
@@ -157,7 +161,7 @@ for (const [name, address, session] of PAGES) {
       assert.equal(await page.evaluate(() => globalThis.moved), 0, `${at}: nothing moves on the way either`);
       assert.equal(await page.locator("main").ariaSnapshot(), read, `${at}: read out as before`);
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${at}: overflow`);
-      await page.screenshot({
+      await screenshotOnceDrawn(page, {
         path: fileURLToPath(
           new URL(`../../../artifacts/corten-pilot/lost-pictures/${app}-${name}-${width}-${mode}.png`, import.meta.url),
         ),
@@ -221,7 +225,7 @@ if (app === "marketplace") {
   await visit(page, "/account/inventory/add", theme);
   await fail();
   const search = page.getByRole("searchbox").first();
-  await search.fill("printings");
+  await search.fill("orbit");
   await search.press("Enter");
   await expect(pictures(page).first()).toBeAttached();
   await reach(page);

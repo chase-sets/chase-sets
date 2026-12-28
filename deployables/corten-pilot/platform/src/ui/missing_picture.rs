@@ -25,8 +25,8 @@ pub fn MissingPicture<'a>(caption: Option<&'a str>) -> impl Render {
 
 /// The outline for every picture whose file does not load, with its words where there is room for
 /// them. Each layout draws it once, and the app lists `lost::COMPONENT` with `MissingPicture`. Without
-/// JavaScript the browser shows such a picture its own way. A picture with something of its own to show
-/// instead says so with `data-own-fallback`.
+/// JavaScript the browser shows such a picture its own way. One that only decorates what is behind it
+/// says so with `data-own-fallback`, and is hidden instead.
 #[component(css = MissingPicture)]
 pub fn LostPictures<'a>(words: &'a str) -> impl Render {
     html! {

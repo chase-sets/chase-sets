@@ -48,7 +48,11 @@ function draw(img, outline) {
 export function watch(outline, signal) {
   /** @param {HTMLImageElement} img */
   const lose = (img) => {
-    if ("lostPicture" in img.dataset || "ownFallback" in img.dataset) return;
+    if ("lostPicture" in img.dataset) return;
+    if ("ownFallback" in img.dataset) {
+      img.style.visibility = "hidden";
+      return;
+    }
     img.dataset.lostPicture = "";
     img.classList.add(...outline.classList);
     img.loading = "eager";

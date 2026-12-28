@@ -4629,7 +4629,7 @@ const INTAKE_API: &str = "/api/inventory/stock-intake";
 /// and the fourth has none to make. `intake_none` has no location, `intake_two` two, and
 /// `intake_lost`'s cards are added without an answer. 13 copies of anything are refused. The market value
 /// of card N is N dollars, but `cat_4` has none; `intake_dark`'s costs cannot be worked out. The
-/// words `printings` find that search's six cards.
+/// words `printings` find that search's six cards, and `orbit`'s cards have a picture.
 fn stock_intake_api(
     stand: &Stand,
     session: &str,
@@ -4674,6 +4674,9 @@ fn stock_intake_api(
                     card["card_variant"] = json!(printing);
                     card["display_badges"] =
                         json!([{ "kind": "variant", "label": printing.unwrap_or("Sealed") }, { "kind": "rarity", "label": "Rare" }]);
+                }
+                if words == "orbit" {
+                    card["image_urls"] = json!(["/fake-cdn/orbit.svg"]);
                 }
                 card
             })
