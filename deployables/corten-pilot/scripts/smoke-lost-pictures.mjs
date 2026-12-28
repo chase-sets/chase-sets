@@ -201,9 +201,13 @@ const [first, address, session] = PAGES[0];
   await page.addInitScript(() => {
     const decode = HTMLImageElement.prototype.decode;
     const answered = new Promise((resolve) => (globalThis.answer = resolve));
-    HTMLImageElement.prototype.decode = function () {
+    HTMLImageElement.prototype.decode = async function () {
       globalThis.asked = true;
-      return decode.call(this).finally(() => answered);
+      try {
+        await decode.call(this);
+      } finally {
+        await answered;
+      }
     };
   });
   await fail();
