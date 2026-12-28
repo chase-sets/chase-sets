@@ -526,8 +526,7 @@ CREATE TABLE IF NOT EXISTS fulfillment_label_address_override_audit_pages (
 CREATE TABLE IF NOT EXISTS fulfillment_postage_label_operations (
   operation_key text PRIMARY KEY,
   operation_id text NOT NULL UNIQUE,
-  operation_kind text NOT NULL
-    CHECK (operation_kind IN ('purchase-usps-label', 'purchase-return-label', 'void-label', 'orphan-label-void')),
+  operation_kind text NOT NULL CHECK (operation_kind IN ('purchase-usps-label', 'void-label', 'orphan-label-void')),
   subject_kind text NOT NULL CONSTRAINT fulfillment_postage_label_operations_subject_kind_check
     CHECK (subject_kind IN ('shipment', 'return-shipment', 'channel-fulfillment-record')),
   subject_id text NOT NULL,
