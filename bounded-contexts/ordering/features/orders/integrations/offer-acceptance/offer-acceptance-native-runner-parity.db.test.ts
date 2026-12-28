@@ -1091,8 +1091,8 @@ it.skipIf(!config)(
         await accepted(offer("b10", { ...tight, sellerAccountId: "acc_tight", buyerAccountId: "acc_z_buyer" }));
         await accepted(offer("b8", tight));
         // The places Marketplace reserved before it accepted them.
-        const later = "2126-01-01T00:00:00.000Z";
-        const place = (attempt: string, source: string, seller: string, expires = later, key = "key") =>
+        const unexpired = "2126-01-01T00:00:00.000Z";
+        const place = (attempt: string, source: string, seller: string, expires = unexpired, key = "key") =>
           insert("ordering_offer_order_admissions", {
             attempt_id: attempt,
             source_id: source,
@@ -1105,8 +1105,8 @@ it.skipIf(!config)(
         await place("att_b4_again", "off_b4", "acc_busy");
         await place("att_b5_expired", "off_b5", "acc_busy", at);
         await place("att_b7_no_cap", "off_b7", "acc_free");
-        await place("att_b8", "bat_b8", "acc_tight", later, "one");
-        await place("att_b8", "bat_b8", "acc_tight", later, "two");
+        await place("att_b8", "bat_b8", "acc_tight", unexpired, "one");
+        await place("att_b8", "bat_b8", "acc_tight", unexpired, "two");
         await place("att_b8_other_seller", "bat_b8", "acc_other");
         await place("att_other_source", "off_unaccepted", "acc_tight");
         await drained("b");
