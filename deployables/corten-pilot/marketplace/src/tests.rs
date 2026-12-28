@@ -9599,7 +9599,11 @@ async fn an_item_a_set_and_the_items_like_it_say_their_printing_and_never_a_seal
     assert!(like.contains("Blastoise \u{2014} Base Set 2/102, Standard Set Foil\""), "{like}");
     // The set page's tiles are the home shelf's.
     let (_, _, html) = pilot.send(get("/sets/base-set", None)).await;
-    assert!(text(&html).contains("Set Card 1 Base Set 1/102 Shadowless $12.50 Set Card 2 Base Set 2/102"), "{}", text(&html));
+    let words = text(&html);
+    assert!(
+        words.contains("Set Card 1 Base Set 1/102 Shadowless $12.50 No image yet Set Card 2 Base Set 2/102 Browse all"),
+        "{words}"
+    );
     assert!(html.contains(r#"aria-label="View details for Set Card 1 — Base Set 1/102, Shadowless""#), "{html}");
 }
 
