@@ -432,7 +432,7 @@ export function createOutboundOperationStore(
     reserveConnectorClaimedOperations: async (
       input: ReserveConnectorClaimedOperationsInput,
     ): Promise<ClaimedOperationReservation<ClaimedSubjectOperation> | null> => {
-      const { capabilities, ...reservation } = input;
+      const { capabilities, letterMessages, ...reservation } = input;
       assertReserveClaimedOutboundOperationsInput(reservation, true);
       if (
         reservation.claimant.claimantKind !== "connector" ||
@@ -443,7 +443,7 @@ export function createOutboundOperationStore(
         throw new OutboundSyncError("invalid-input", "connector claim capabilities are invalid.");
       }
       return withPgTransaction(dependencies.db, (db) =>
-        reserveClaimedOutboundOperations(dependencies, db, reservation, now, capabilities),
+        reserveClaimedOutboundOperations(dependencies, db, reservation, now, capabilities, letterMessages),
       );
     },
   };
@@ -475,6 +475,7 @@ async function reserveClaimedOutboundOperations(
   input: ReserveClaimedOutboundOperationsInput,
   now: () => string,
   capabilities: ReserveConnectorClaimedOperationsInput["capabilities"],
+  letterMessages?: boolean,
 ): Promise<ClaimedOperationReservation<ClaimedSubjectOperation> | null>;
 async function reserveClaimedOutboundOperations(
   dependencies: OutboundSyncRuntimeDependencies,
@@ -482,6 +483,7 @@ async function reserveClaimedOutboundOperations(
   input: ReserveClaimedOutboundOperationsInput,
   now: () => string,
   capabilities?: ReserveConnectorClaimedOperationsInput["capabilities"],
+  letterMessages?: boolean,
 ): Promise<ClaimedOperationReservation<ClaimedSubjectOperation> | null> {
   const connection = await readConnection(db, input.connectionId, true);
   if (!connection) throw new OutboundSyncError("connection-not-found");
@@ -524,6 +526,7 @@ async function reserveClaimedOutboundOperations(
       ...reservation,
       attemptId: `coa_${randomUUID()}`,
       operationKinds: admittedWriteBackKinds,
+      letterMessages,
     });
     if (writeBack) return { ...reservation, operations: [writeBack] };
   }

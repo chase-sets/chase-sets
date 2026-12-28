@@ -70,7 +70,10 @@ three months of orders. One that sold here, left that list and was not cancelled
 delivered or completed is read by its number once a day, at most 25 in a pass,
 until 120 days after its sale. While automatic
 sales are on, a connector that says `shipping` also answers how a waiting order
-ships and where to; one read without that answer is read once more. If the worker crashes before completion, the
+ships and where to; one read without that answer is read once more. A letter can
+carry the buyer's shipped message only to a connector that says
+`letterMessages`; every other connector is handed the same letter without it and
+still marks the order shipped. If the worker crashes before completion, the
 window holds through lease expiry plus at least a minute. Order rereads during
 recovery need a new window. The stricter staged and per-pull request pacing
 still applies within a dispatch.
