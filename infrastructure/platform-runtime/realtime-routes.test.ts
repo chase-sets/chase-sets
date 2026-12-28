@@ -220,9 +220,9 @@ describe("realtime SSE routes", () => {
     try {
       await reader.read();
       lost.abort();
-      await expect
-        .poll(() => Promise.race([reader.read().then((next) => next.done), Promise.resolve(false)]))
-        .toBe(true);
+      while (!(await reader.read()).done) {
+        // A frame sent before the end.
+      }
       expect(limiter.activeConnectionCount?.()).toBe(0);
     } finally {
       abort.abort();
