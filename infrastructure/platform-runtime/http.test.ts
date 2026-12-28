@@ -294,10 +294,7 @@ describe("createForwardedAuthHeaders", () => {
         fetchImpl,
         options,
       )("http://api.internal/api/auth", { headers: initHeaders });
-      const variants = [
-        createForwardedAuthHeaders(request, initHeaders, options),
-        new Headers(captured?.headers),
-      ];
+      const variants = [createForwardedAuthHeaders(request, initHeaders, options), new Headers(captured?.headers)];
       for (const headers of variants) {
         expect(headers.get("x-forwarded-for")).toBe(row.expected);
         expect(headers.has("x-real-ip")).toBe(false);
