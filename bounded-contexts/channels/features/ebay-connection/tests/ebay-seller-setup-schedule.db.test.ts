@@ -17,7 +17,7 @@ import { createEbaySellerSetupRuntime } from "../api/setup-runtime";
 import { createEbaySellerSetupReconciliation } from "../api/setup-reconciliation";
 import { ebaySellerSetupReconciliationPolicy } from "../domain/setup-reconciliation";
 import { createEbaySellerSetupReconciliationProjector } from "../read-model/setup-reconciliation-projection";
-import { readEbaySetupJson, type SetupRead } from "../api/setup-listing";
+import { EbaySelectedItemAbsent, readEbaySetupJson, type SetupRead } from "../api/setup-listing";
 import type { ChannelHealthObservation } from "../../connection-health/domain/contracts";
 
 const f = fixture("setup_reconciliation");
@@ -201,9 +201,14 @@ async function harness(accountId = owner) {
   };
 }
 
+/** An empty list of payment policies, which eBay does not explain. */
+const unlistedPayment: SetupRead = async (url, token, signal) =>
+  url.includes("payment_policy?") ? { total: 0 } : setupRead(url, token, signal);
 /** eBay's answers once the chosen payment policy is gone. */
-const withoutPayment: SetupRead = async (url, token, signal) =>
-  url.includes("payment_policy") ? { total: 0 } : setupRead(url, token, signal);
+const withoutPayment: SetupRead = async (url, token, signal) => {
+  if (url.endsWith("/payment_policy/payment-1")) throw new EbaySelectedItemAbsent();
+  return unlistedPayment(url, token, signal);
+};
 const paymentGone = { item: "payment", key: "payment-1", reason: "missing" };
 
 describe("ebay-seller-setup-schedule", () => {
@@ -442,6 +447,27 @@ describe("ebay-seller-setup-schedule", () => {
     expect(await facts()).toEqual([2, 1, 2]);
     await expect(runner.sweep()).rejects.toThrow("seller-setup-attempt-budget-exhausted");
   });
+
+  it("reaches a seller behind any number of due ones it cannot claim", async () => {
+    const h = await harness();
+    await h.start();
+    // Their Connections have no stream, so none of them can be claimed. All became due in the same microsecond.
+    await f.db().query(
+      `WITH ghost AS (SELECT 'chn_ghost_'||lpad(n::text,2,'0') AS id FROM generate_series(1,25) n),
+       bound AS (INSERT INTO channels_ebay_seller_bindings
+         (binding_id,account_id,environment,subject_fingerprint,subject_key_id,iv,ciphertext,tag,
+          current_connection_id,credential_reference,capabilities)
+         SELECT id,'acc_ghost','sandbox','v1:ebay-subject-root-v1:'||repeat(md5(id),2),'synthetic',
+           decode(repeat('00',12),'hex'),'\\x00',decode(repeat('00',16),'hex'),id,id,'[]' FROM ghost),
+       started AS (INSERT INTO channels_ebay_setup_lifecycle (connection_id) SELECT id FROM ghost RETURNING connection_id)
+       INSERT INTO channels_ebay_setup_cycles (connection_id,setup_generation,account_id,selected_at,policy_revision,due_at)
+       SELECT connection_id,1,'acc_ghost',now(),'fallback',$1::timestamptz FROM started`,
+      ["2026-11-20T00:00:00.123456Z"],
+    );
+    expect(await h.runner().sweep()).toBe(1);
+    expect(await h.runner().readEligibility(h.target)).toMatchObject({ result: "current" });
+    expect(await h.runner().sweep()).toBe(0);
+  });
 });
 
 describe("ebay-seller-setup-reconciliation-pagination", () => {
@@ -574,6 +600,125 @@ describe("ebay-seller-setup-attention-recovery", () => {
     expect(await runner.sweep()).toBe(1);
     expect(await h.attention.listOpenAttention(h.target)).toMatchObject([{ health: [{ reasonCode: "seller-setup" }] }]);
     expect(await h.health.readConnectionHealth(h.target)).toMatchObject({ systemPaused: false });
+  });
+
+  it("never calls a policy gone because eBay's list left it out", async () => {
+    const h = await harness();
+    await h.start();
+    h.read.mockImplementation(unlistedPayment);
+    expect(await h.runner().sweep()).toBe(1);
+    const fact = await h.runner().readEligibility(h.target);
+    expect(fact).toMatchObject({ result: "unknown" });
+    expect(fact).not.toHaveProperty("problems");
+    expect(await h.observations()).toEqual([]);
+    expect(await h.setup(unlistedPayment).load(h.target)).toMatchObject({ problems: [], rechecking: false });
+  });
+
+  it("keeps a known problem through a policy revision until a new check decides", async () => {
+    const h = await harness();
+    await h.start();
+    const runner = h.runner();
+    h.read.mockImplementation(withoutPayment);
+    expect(await runner.sweep()).toBe(1);
+    await h.publishPolicy();
+    h.advance(cadence);
+    const problems = async () => (await h.setup(withoutPayment).load(h.target)).problems;
+    const claim = (await runner.claim(h.target))!;
+    expect(claim.scheduleGeneration).toBe(3);
+    expect(await problems()).toEqual([paymentGone]);
+    h.read.mockRejectedValue(new DOMException("synthetic outage", "NetworkError"));
+    expect(await runner.process(claim)).toBe(true);
+    expect(await runner.readEligibility(h.target)).toMatchObject({ result: "unknown", problems: [paymentGone] });
+    h.read.mockImplementation(setupRead);
+    h.advance(60);
+    expect(await runner.sweep()).toBe(1);
+    expect(await problems()).toEqual([]);
+  });
+
+  it("checks right away when the seller fixed it on eBay and opens the page", async () => {
+    const h = await harness();
+    await h.start();
+    const runner = h.runner();
+    h.read.mockImplementation(withoutPayment);
+    expect(await runner.sweep()).toBe(1);
+    const checkedAt = h.now().getTime();
+    const due = async () => (await h.rows())[0]!.due_at!.getTime();
+    expect(await h.setup(withoutPayment).load(h.target)).toMatchObject({ problems: [paymentGone], rechecking: false });
+    expect(await due()).toBe(checkedAt + cadence * 1000);
+    h.advance(20);
+    // Opened again and again, it still asks eBay at most once a minute.
+    for (let open = 0; open < 2; open++)
+      expect(await h.setup().load(h.target)).toMatchObject({ problems: [], rechecking: true });
+    expect(await due()).toBe(checkedAt + 60_000);
+    h.advance(40);
+    h.read.mockImplementation(setupRead);
+    expect(await runner.sweep()).toBe(1);
+    expect(await runner.readEligibility(h.target)).toMatchObject({ result: "current" });
+    expect(await h.attention.listOpenAttention(h.target)).toMatchObject([{ health: [] }]);
+    expect(await h.setup().load(h.target)).toMatchObject({ problems: [], rechecking: false });
+    expect(await due()).toBe(h.now().getTime() + cadence * 1000);
+  });
+
+  it.each(["the save", "the check"])("leaves no old problem behind when %s commits first", async (first) => {
+    const h = await harness();
+    await h.start();
+    h.read.mockImplementation(withoutPayment);
+    const observed = signal();
+    const settle = signal();
+    const sweep = h
+      .runner({
+        ebayConnection: {
+          environment: "sandbox",
+          async withSellerSetupCredential(target, work, transaction) {
+            const result = await h.r.service.withSellerSetupCredential(target, work, transaction);
+            observed.resolve();
+            await settle.promise;
+            return result;
+          },
+        },
+      })
+      .sweep();
+    await observed.promise;
+    // The save is inside its transaction, reading eBay's lists, while the check goes on to record.
+    const reading = signal();
+    const save = signal();
+    const saving = h
+      .setup(async (...request) => {
+        reading.resolve();
+        await save.promise;
+        return setupRead(...request);
+      })
+      .select(h.target, choice(1), context());
+    await reading.promise;
+    try {
+      if (first === "the save") {
+        save.resolve();
+        await saving;
+        settle.resolve();
+        expect(await sweep).toBe(0);
+      } else {
+        settle.resolve();
+        expect(await sweep).toBe(1);
+        expect(await h.attention.listOpenAttention(h.target)).toMatchObject([
+          { health: [{ reasonCode: "seller-setup" }] },
+        ]);
+        h.advance(1);
+        save.resolve();
+        await saving;
+      }
+    } finally {
+      settle.resolve();
+      save.resolve();
+    }
+    expect(await h.setup().load(h.target)).toMatchObject({
+      selection: { setupGeneration: 2 },
+      problems: [],
+      rechecking: false,
+    });
+    for (const open of await h.attention.listOpenAttention(h.target)) expect(open.health).toEqual([]);
+    await h.project((await h.events(`channels.ebay-seller-setup-${h.target.connectionId}`)).at(-1)!);
+    expect(await h.rows()).toMatchObject([{ retired: true }, { setup_generation: "2", retired: false, attempt: 0 }]);
+    expect(await h.runner().readEligibility(h.target)).toBeNull();
   });
 
   it("keeps what eBay last said while eBay does not answer, and never calls that a problem", async () => {

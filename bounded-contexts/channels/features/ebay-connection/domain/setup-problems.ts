@@ -38,6 +38,30 @@ export function findSetupProblems(selection: SetupSelection, lists: Lists): Setu
   return problems;
 }
 
+/**
+ * What is wrong now, from what the last check recorded and what eBay lists at this moment. The check
+ * asked eBay about each missing item itself, so a list alone never adds one, but a list that shows
+ * the item working again overrules what was recorded.
+ */
+export function currentSetupProblems(
+  recorded: readonly SetupProblem[],
+  selection: SetupSelection,
+  lists: Lists,
+): Readonly<{ problems: readonly SetupProblem[]; over: boolean }> {
+  const listed = findSetupProblems(selection, lists);
+  const same = (one: SetupProblem) => (other: SetupProblem) => one.item === other.item && one.key === other.key;
+  const unusable = listed.filter(({ reason }) => reason === "unusable");
+  const standing = recorded.filter(
+    (problem) =>
+      lists[problem.item === "location" ? "locations" : problem.item].status !== "complete" ||
+      listed.some(same(problem)),
+  );
+  return {
+    problems: [...standing.filter((problem) => !unusable.some(same(problem))), ...unusable],
+    over: standing.length < recorded.length,
+  };
+}
+
 function coversOnlyMotors({ categoryTypes }: SetupItem): boolean {
   return (
     Array.isArray(categoryTypes) &&

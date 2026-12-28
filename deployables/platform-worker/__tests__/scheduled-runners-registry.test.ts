@@ -494,6 +494,8 @@ describe("static worker job registry", () => {
       "sandbox",
       expect.any(Date),
       10,
+      null,
+      null,
     ]);
     expect(denied).not.toHaveBeenCalled();
     expect(input.controlPlane.claimScheduledRunner).not.toHaveBeenCalled();

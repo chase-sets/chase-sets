@@ -24,7 +24,7 @@ import {
   type SetupSelection,
 } from "../domain/setup-selection";
 import { readSetupSelection, resolveEbaySetupPolicy } from "../read-model/setup-selection";
-import { readSetupLists, type SetupLists, type SetupRead } from "./setup-listing";
+import { readSetupLists, type SetupRead } from "./setup-listing";
 import {
   createdLocationKey,
   createEbayLocation,
@@ -38,8 +38,8 @@ import { createEbayListingMatches } from "./listing-matches";
 import type { ChannelStockAllocationBufferPolicyValue } from "../../listing-composition/domain/allocation";
 import type { ConnectionHealthServices } from "../../connection-health/domain/contracts";
 import { healthDigest } from "../../connection-health/domain/identity";
-import { findSetupProblems, type SetupProblem } from "../domain/setup-problems";
-import { readSetupProblems } from "../read-model/setup-problems";
+import { currentSetupProblems, findSetupProblems } from "../domain/setup-problems";
+import { checkSetupAgain, readSetupProblems } from "../read-model/setup-problems";
 import { setupHealthAnswer } from "./setup-health";
 
 /** Saving holds a transaction open during this read, and the database ends one that is idle for 15 seconds. */
@@ -99,17 +99,6 @@ export function createEbaySellerSetupRuntime(deps: {
     )
       throw new EbaySetupError("invalid-selection");
     return authority;
-  }
-  /** The last check's findings, and what eBay shows now about the policies and locations it lists. */
-  async function currentProblems(db: PgQueryable, target: Target, selection: SetupSelection | null, lists: SetupLists) {
-    if (!selection) return [];
-    const problems: SetupProblem[] = [...(await readSetupProblems(db, target, selection.setupGeneration))];
-    for (const problem of findSetupProblems(selection, lists)) {
-      // Only the check asks eBay for a location by its key, which is what proves that it is gone.
-      if (problem.item === "location" && problem.reason === "missing") continue;
-      if (!problems.some(({ item, key }) => item === problem.item && key === problem.key)) problems.push(problem);
-    }
-    return problems;
   }
   /** Clears the seller's attention item when everything just chosen can be used. */
   async function reportFixed(
@@ -194,10 +183,16 @@ export function createEbaySellerSetupRuntime(deps: {
           { environment: envelope.environment, accessToken: material.accessToken },
           deps.read,
         );
+        const { problems, over } = selection
+          ? currentSetupProblems(await readSetupProblems(db, target, selection.setupGeneration), selection, lists)
+          : { problems: [], over: false };
+        // New listings follow the check, so it has to see for itself that the seller fixed this on eBay.
+        if (selection && over) await checkSetupAgain(db, target, selection.setupGeneration, now());
         return {
           selection,
           lists,
-          problems: await currentProblems(db, target, selection, lists),
+          problems,
+          rechecking: over,
           canCreateLocations: capabilities.includes("inventoryPublication"),
         };
       });

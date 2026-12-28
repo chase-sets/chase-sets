@@ -33,6 +33,9 @@ export type SetupClaim = Readonly<{
   recovered: boolean;
 }>;
 
+/** A Connection whose check is due, and since when, to the microsecond the database keeps. */
+export type DueSetup = SetupTarget & Readonly<{ since: string }>;
+
 export async function lockSellerSetupPolicy(db: PgQueryable) {
   // Like Connection Health, protect the effective document, including a fallback with no row.
   await db.query("LOCK TABLE platform_policy_documents IN SHARE MODE");
@@ -101,18 +104,26 @@ const claimPredicate = `connection_id=$1 AND account_id=$2 AND setup_generation=
 
 export function createSellerSetupSchedule(pool: PgTransactionalPool, now: () => Date) {
   return {
-    /** Connections of this environment whose check is due, longest waiting first. */
-    async due(environment: ChannelEnvironment, limit: number): Promise<readonly SetupTarget[]> {
-      const { rows } = await pool.query<{ connection_id: string; account_id: string }>(
-        `SELECT cycle.connection_id,cycle.account_id FROM channels_ebay_setup_cycles cycle
+    /** Connections of this environment whose check is due, longest waiting first, beginning after `after`. */
+    async due(
+      environment: ChannelEnvironment,
+      at: Date,
+      limit: number,
+      after: DueSetup | null,
+    ): Promise<readonly DueSetup[]> {
+      const { rows } = await pool.query<{ connection_id: string; account_id: string; since: string }>(
+        `SELECT cycle.connection_id,cycle.account_id,COALESCE(cycle.lease_until,cycle.due_at)::text AS since
+          FROM channels_ebay_setup_cycles cycle
           JOIN channels_ebay_seller_bindings binding
             ON binding.current_connection_id=cycle.connection_id AND binding.account_id=cycle.account_id
           WHERE binding.environment=$1 AND NOT cycle.retired AND cycle.due_at IS NOT NULL
             AND COALESCE(cycle.lease_until,cycle.due_at)<=$2
+            AND ($4::timestamptz IS NULL
+              OR (COALESCE(cycle.lease_until,cycle.due_at),cycle.connection_id)>($4::timestamptz,$5::text))
           ORDER BY COALESCE(cycle.lease_until,cycle.due_at),cycle.connection_id LIMIT $3`,
-        [environment, now(), limit],
+        [environment, at, limit, after?.since ?? null, after?.connectionId ?? null],
       );
-      return rows.map((row) => ({ connectionId: row.connection_id, accountId: row.account_id }));
+      return rows.map((row) => ({ connectionId: row.connection_id, accountId: row.account_id, since: row.since }));
     },
     async claim(target: SetupTarget): Promise<SetupClaim | null> {
       return withPgTransaction(pool, async (db) => {
@@ -132,9 +143,10 @@ export function createSellerSetupSchedule(pool: PgTransactionalPool, now: () => 
         const { revision: policyRevision } = policyAt(at);
         let scheduleGeneration = Number(cycle.schedule_generation);
         if (cycle.policy_revision !== policyRevision) {
-          // The controller-owned tuple is fixed. Carry the current due time and consumed attempts across revisions.
+          // The controller-owned tuple is fixed. Carry the current due time, consumed attempts and what eBay
+          // last said across revisions: only a new answer decides that a problem is over.
           await db.query(
-            `UPDATE channels_ebay_setup_cycles SET policy_revision=$3,schedule_generation=schedule_generation+1,eligibility=NULL
+            `UPDATE channels_ebay_setup_cycles SET policy_revision=$3,schedule_generation=schedule_generation+1
               WHERE connection_id=$1 AND setup_generation=$2`,
             [target.connectionId, current.selected, policyRevision],
           );

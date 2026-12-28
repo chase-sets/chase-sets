@@ -207,7 +207,7 @@ async function fixture({ attempt = 0, disconnected = false, gone = false, delay 
     if (sql.startsWith("SELECT cycle.connection_id,")) {
       expect(args[0]).toBe("sandbox");
       return (cycle.lease_until ?? cycle.due_at) <= (args[1] as Date)
-        ? rows({ connection_id: target.connectionId, account_id: target.accountId })
+        ? rows({ connection_id: target.connectionId, account_id: target.accountId, since: "synthetic" })
         : rows();
     }
     if (sql.startsWith("SELECT eligibility FROM channels_ebay_setup_cycles")) {
@@ -237,7 +237,6 @@ async function fixture({ attempt = 0, disconnected = false, gone = false, delay 
       Object.assign(cycle, {
         policy_revision: args[2],
         schedule_generation: String(Number(cycle.schedule_generation) + 1),
-        eligibility: null,
       });
       return rows();
     }
@@ -384,6 +383,11 @@ async function fixture({ attempt = 0, disconnected = false, gone = false, delay 
     if (transport.mock.calls.length === 1 && firstStatus !== 200) return new Response(null, { status: firstStatus });
     const type = policyTypes.find((type) => url.pathname === `/sell/account/v1/${type}_policy`);
     if (type && gone && type === "payment") return Response.json({ total: 0 });
+    if (gone && url.pathname === "/sell/account/v1/payment_policy/payment-1")
+      return Response.json(
+        { errors: [{ errorId: 20404, domain: "API_ACCOUNT", category: "REQUEST" }] },
+        { status: 400 },
+      );
     if (type) return Response.json({ total: 1, [`${type}Policies`]: [policyItem(type)] });
     if (url.pathname === "/sell/inventory/v1/location")
       return Response.json({ total: 1, limit: 100, locations: [location] });
@@ -489,7 +493,7 @@ it.each(["current", "attention-required", "disconnected"] as const)(
     await expect(f.runner.runOnce()).resolves.toMatchObject({ processed: Number(active) });
     await expect(f.runner.runOnce()).resolves.toMatchObject({ processed: 0 });
     expect(f.writes).toEqual(active ? ["claim", "settle"] : []);
-    expect(f.transport).toHaveBeenCalledTimes(active ? 4 : 0);
+    expect(f.transport).toHaveBeenCalledTimes(mode === "attention-required" ? 5 : active ? 4 : 0);
     expect(f.cycle.eligibility).toEqual(active ? expect.objectContaining({ result: mode }) : null);
   },
 );

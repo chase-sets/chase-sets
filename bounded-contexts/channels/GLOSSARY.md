@@ -694,11 +694,15 @@ seller chose. `attention-required` names each problem: a chosen policy or
 location is gone, a policy covers only motor vehicles, or eBay has turned a
 location off. Other edits on eBay, such as a new name or handling time, are not
 problems. `unknown` means eBay did not answer in full; it keeps the problems of
-the last full answer and is never a problem itself.
+the last full answer and is never a problem itself. A list that leaves out a
+chosen policy or location is `unknown` too: only eBay's own "not found" answer
+for that one item says it is gone.
 
 The check runs for every connected seller of the configured eBay environment,
-one connection per worker pass, longest waiting first. A policy problem stops
-every new eBay listing and a location problem stops new listings from that
-location. Neither stops price, stock or end updates or changes the seller
+one connection per worker pass, longest waiting first. When the seller opens the
+eBay setup page and eBay lists a recorded problem as working again, the check is
+due at once. A policy problem stops every new eBay listing and a location problem
+stops new listings from that location; listings the seller already asked for
+wait. Neither stops price, stock or end updates or changes the seller
 lifecycle. Connection Health hears of a problem once, when it starts, and again
 when it is gone, so the seller's attention item opens and clears with it.

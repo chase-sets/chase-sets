@@ -477,26 +477,43 @@ describe("listing on eBay what it does not have yet", () => {
     expect(s.ebay.published).toEqual(["itmalpha"]);
   });
 
-  it("sends nothing new while a chosen policy is gone, and keeps what is on eBay up to date", async () => {
+  it("sends nothing new while a chosen policy is gone, keeps what was asked for and what is on eBay", async () => {
     const s = await readyShop(["alpha", "beta"]);
     await s.list(["lst_alpha"]);
     await s.process();
     await s.list(["lst_beta"]);
     await s.setupCheck("attention-required", [paymentGone]);
-    expect(await s.view()).toMatchObject({ needs: "setup", ready: { count: 0 }, waiting: { count: 0 } });
     await expect(s.list("ready")).rejects.toThrow("generation-conflict");
     expect(await s.process()).toBe(1);
     expect(s.ebay.published).toEqual(["itmalpha"]);
     expect([...s.ebay.items.keys()]).toEqual(["itmalpha"]);
+    // The seller asked for it, so it waits without using up a try.
+    expect(await s.view()).toMatchObject({ needs: "setup", ready: { count: 0 }, waiting: { count: 1 } });
+    expect(await s.rows()).toMatchObject([{ listing_id: "lst_beta", attempts: 0, waits: 600 }]);
     // Price, stock and end updates ask only this.
     expect(await ebayPublicationScope(s.db, owner, s.target.connectionId, "lst_alpha")).toBe("current");
     // An outage does not repair the policy.
     await s.setupCheck("unknown", [paymentGone]);
     expect(await s.view()).toMatchObject({ needs: "setup" });
     await s.setupCheck("current");
-    await s.list("ready");
+    await s.due();
     await s.process();
     expect(s.ebay.published).toEqual(["itmalpha", "itmbeta"]);
+    expect(await s.rows()).toEqual([]);
+  });
+
+  it("gives up looking for a lost answer but not on the listing while the setup is broken", async () => {
+    const s = await readyShop(["alpha"]);
+    await s.list("ready");
+    await s.setupCheck("attention-required", [paymentGone]);
+    // eBay was asked to publish it once and never showed it.
+    await s.db.query("UPDATE channels_ebay_new_listings SET publishing_at=now(),attempts=11");
+    expect(await s.process()).toBe(1);
+    expect(await s.rows()).toMatchObject([{ listing_id: "lst_alpha", attempts: 11, waits: 600 }]);
+    await s.setupCheck("current");
+    await s.due();
+    await s.process();
+    expect(s.ebay.published).toEqual(["itmalpha"]);
   });
 
   it("lists as usual while eBay never answered the setup check", async () => {
@@ -513,6 +530,21 @@ describe("listing on eBay what it does not have yet", () => {
     expect(await s.view()).toMatchObject({ needs: null, ready: { count: 0 }, problems: [{ problem: "setup" }] });
     await s.setupCheck("attention-required", [{ item: "location", key: "warehouse-2", reason: "missing" }]);
     expect(await s.view()).toMatchObject({ needs: null, ready: { count: 1 }, problems: [] });
+    // One already asked for waits for its location, and is named with it.
+    await s.list("ready");
+    await s.setupCheck("attention-required", [{ item: "location", key: "warehouse-1", reason: "missing" }]);
+    await s.process();
+    expect(await s.view()).toMatchObject({
+      needs: null,
+      ready: { count: 0 },
+      waiting: { count: 0 },
+      problems: [{ problem: "setup", count: 1 }],
+    });
+    expect(s.ebay.published).toEqual([]);
+    await s.setupCheck("current");
+    await s.due();
+    await s.process();
+    expect(s.ebay.published).toEqual(["itmalpha"]);
   });
 
   it("still finds a listing that may be live when a policy goes meanwhile", async () => {

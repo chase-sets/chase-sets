@@ -15,6 +15,7 @@ import {
   createSellerSetupSchedule,
   lockCurrentSetup,
   lockSellerSetupPolicy,
+  type DueSetup,
   type SetupClaim,
 } from "../read-model/setup-reconciliation-schedule";
 import type { SetupTarget } from "../read-model/setup-reconciliation-connection";
@@ -23,8 +24,8 @@ import { readEbaySetupJson, type SetupRead } from "./setup-listing";
 import { setupHealthAnswer } from "./setup-health";
 import { observeSelectedSetup, type SetupObservation } from "./setup-observation";
 
-/** Due Connections one pass may look past before it finds one it can check. */
-const candidates = 10;
+/** Due Connections read at a time while a pass looks for one it can check. */
+const dueAtOnce = 10;
 const unanswered: SetupObservation = { result: "unknown", problems: [] };
 
 export function createEbaySellerSetupReconciliation(
@@ -188,18 +189,23 @@ export function createEbaySellerSetupReconciliation(
     async sweep() {
       const { environment } = deps.ebayConnection;
       if (!environment) return 0;
+      const at = now();
       let failure: unknown;
-      for (const target of await schedule.due(environment, candidates)) {
-        let work: SetupClaim | null;
-        try {
-          work = await schedule.claim(target);
-        } catch (error) {
-          // One Connection that cannot be claimed must not keep every later one from its check.
-          failure ??= error;
-          continue;
+      let waiting: readonly DueSetup[] = [];
+      // However many cannot be claimed, they must not keep a later one from its check.
+      do {
+        waiting = await schedule.due(environment, at, dueAtOnce, waiting.at(-1) ?? null);
+        for (const { accountId, connectionId } of waiting) {
+          let work: SetupClaim | null;
+          try {
+            work = await schedule.claim({ accountId, connectionId });
+          } catch (error) {
+            failure ??= error;
+            continue;
+          }
+          if (work) return (await process(work)) ? 1 : 0;
         }
-        if (work) return (await process(work)) ? 1 : 0;
-      }
+      } while (waiting.length === dueAtOnce);
       if (failure) throw failure;
       return 0;
     },

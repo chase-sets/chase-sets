@@ -72,6 +72,8 @@ const shownItems = 100;
 const nothing = { count: 0, items: [] };
 /** Tries before the seller is told eBay does not answer, a little over four hours in. */
 const maximumAttempts = 12;
+/** How often a listing that waits for a working eBay setup is looked at. */
+const setupWaitSeconds = 600;
 const parallelListings = 5;
 /** New listings start for this long, so what eBay has is recorded well inside the lease. */
 const startForMs = 45_000;
@@ -170,7 +172,7 @@ export function createEbayNewListings(deps: {
     const photos = (await deps.readPhotos?.(target.accountId)) ?? new Map<string, readonly string[]>();
     return deps.ebayConnection.withSellerSetupCredential(target, async (db, envelope) => {
       const { needs, listing } = await readState(target, db, envelope);
-      if (!listing || needs) {
+      if (!listing || (needs && wanted)) {
         if (wanted) throw new EbaySetupError(needs === "access" ? "read-only" : "generation-conflict");
         return { needs, ready: nothing, waiting: nothing, refused: nothing, problems: [], withoutPhoto: 0 };
       }
@@ -205,11 +207,21 @@ export function createEbayNewListings(deps: {
         );
         rows = new Map((await readNewListingRows(db, target)).map((row) => [row.listingId, row]));
       }
+      const waiting = judged.filter(({ listingId }) => rows.get(listingId)?.waiting);
+      if (needs)
+        return {
+          needs,
+          ready: nothing,
+          waiting: group(waiting.map(({ item }) => item)),
+          refused: nothing,
+          problems: [],
+          withoutPhoto: 0,
+        };
       const settled = judged.filter(({ listingId }) => !rows.get(listingId)?.waiting);
       return {
         needs,
         ready: group(ready.filter(({ listingId }) => !rows.has(listingId)).map(({ item }) => item)),
-        waiting: group(judged.filter(({ listingId }) => rows.get(listingId)?.waiting).map(({ item }) => item)),
+        waiting: group(waiting.filter(({ judgement }) => !needsSetup(judgement)).map(({ item }) => item)),
         refused: group(
           settled.flatMap(({ listingId, item, judgement }) => {
             const row = rows.get(listingId);
@@ -219,7 +231,8 @@ export function createEbayNewListings(deps: {
           }),
         ),
         problems: newListingProblems.flatMap((problem) => {
-          const items = settled.flatMap(({ item, judgement }) =>
+          // One the seller already asked for waits for its location too, so it is named there.
+          const items = (problem === "setup" ? judged : settled).flatMap(({ item, judgement }) =>
             judgement.kind === "problem" && judgement.problem === problem ? [item] : [],
           );
           return items.length ? [{ problem, ...group(items) }] : [];
@@ -319,6 +332,12 @@ export function createEbayNewListings(deps: {
       refuseNewListing(deps.db, claim, listingId, { reason, message });
     // eBay may have published the listing without its answer arriving.
     let unknown = row.publishingAt !== null;
+    // The seller asked for it and only their eBay setup is in the way, so it stays asked for.
+    const waitForSetup = () => postponeNewListing(deps.db, claim, listingId, setupWaitSeconds, true);
+    if (!unknown && needsSetup(judgement)) {
+      await waitForSetup();
+      return null;
+    }
     // Until the last try, such a listing may be up without eBay showing it to us yet.
     const unsettled = unknown && row.attempts < maximumAttempts;
     try {
@@ -344,7 +363,8 @@ export function createEbayNewListings(deps: {
       unknown = false;
       if (judgement.kind !== "ready") {
         // The seller sees why on the same page, or nothing when it sold meanwhile.
-        await dropNewListing(deps.db, claim, listingId);
+        if (needsSetup(judgement)) await waitForSetup();
+        else await dropNewListing(deps.db, claim, listingId);
         return null;
       }
       if (row.attempts > maximumAttempts) {
@@ -467,6 +487,10 @@ export function createEbayNewListings(deps: {
   return { newListings, processNewListings };
 }
 export type EbayNewListingServices = ReturnType<typeof createEbayNewListings>;
+
+function needsSetup(judgement: NewListingJudgement) {
+  return judgement.kind === "problem" && judgement.problem === "setup";
+}
 
 /** The seller's eBay access or setup cannot be used right now, which a later try may find fixed. */
 function unusable(error: unknown): null {

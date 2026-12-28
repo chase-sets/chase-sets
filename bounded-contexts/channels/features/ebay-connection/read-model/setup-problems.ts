@@ -19,3 +19,17 @@ export async function readSetupProblems(
   );
   return (rows[0] && decodeChannelSellerSetupEligibility(rows[0].eligibility).problems) ?? [];
 }
+
+/**
+ * Makes the check of this selection due now, because eBay no longer shows a problem it recorded.
+ * Never sooner than a minute after the last one, so opening the page again and again asks eBay no more often.
+ */
+export async function checkSetupAgain(db: PgQueryable, target: SetupTarget, setupGeneration: number, at: Date) {
+  await db.query(
+    `UPDATE channels_ebay_setup_cycles
+      SET due_at=LEAST(due_at,GREATEST($4::timestamptz,(eligibility->>'observedAt')::timestamptz+interval '1 minute'))
+      WHERE connection_id=$1 AND account_id=$2 AND setup_generation=$3 AND NOT retired AND due_at IS NOT NULL
+        AND lease_id IS NULL AND eligibility IS NOT NULL`,
+    [target.connectionId, target.accountId, setupGeneration, at],
+  );
+}

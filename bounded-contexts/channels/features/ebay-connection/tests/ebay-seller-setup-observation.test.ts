@@ -10,6 +10,7 @@ import {
   sellerSetupNextSchedule,
   sellerSetupWorkId,
 } from "../domain/setup-reconciliation";
+import { currentSetupProblems, type SetupProblem } from "../domain/setup-problems";
 import { choice, grant, location, policy, setupRead } from "./setup-fixtures";
 
 const baseline = {
@@ -63,7 +64,6 @@ describe("bounded eBay seller setup observation", () => {
   });
 
   it.each<[string, SetupRead, object]>([
-    ["is gone", answering("payment_policy", { total: 0 }), { item: "payment", key: "payment-1", reason: "missing" }],
     [
       "covers only vehicles",
       answering("return_policy", {
@@ -128,6 +128,41 @@ describe("bounded eBay seller setup observation", () => {
     },
   );
 
+  const notFound = {
+    errorId: 20404,
+    domain: "API_ACCOUNT",
+    category: "REQUEST",
+    message: "paymentPolicyId not found.",
+  };
+  it.each<[string, boolean, () => Response]>([
+    ["not found with status 400", true, () => Response.json({ errors: [notFound] }, { status: 400 })],
+    ["not found with status 404", true, () => Response.json({ errors: [notFound] }, { status: 404 })],
+    ["the policy itself", false, () => Response.json(policy("payment"))],
+    ["another error", false, () => Response.json({ errors: [{ ...notFound, errorId: 20403 }] }, { status: 400 })],
+    [
+      "another part of eBay",
+      false,
+      () => Response.json({ errors: [{ ...notFound, domain: "API_INVENTORY" }] }, { status: 404 }),
+    ],
+    ["two errors", false, () => Response.json({ errors: [notFound, notFound] }, { status: 400 })],
+    ["a bare 404", false, () => new Response(null, { status: 404 })],
+    ["not found with status 500", false, () => Response.json({ errors: [notFound] }, { status: 500 })],
+  ])("takes an empty policy list for a deletion only when eBay answers %s: %s", async (_answer, gone, answer) => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/payment_policy/payment-1")) return answer();
+      if (url.includes("payment_policy")) return Response.json({ total: 0 });
+      return Response.json(await setupRead(url, token, AbortSignal.timeout(1000)));
+    });
+    vi.stubGlobal("fetch", fetch);
+    await expect(observeSelectedSetup(baseline, grant(token))).resolves.toEqual(
+      gone
+        ? { result: "attention-required", problems: [{ item: "payment", key: "payment-1", reason: "missing" }] }
+        : { result: "unknown", problems: [] },
+    );
+    expect(fetch).toHaveBeenCalledTimes(5);
+  });
+
   it.each([25805, 25806])("requires captured deletion class %s with otherwise complete evidence", async (errorId) => {
     const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
       const url = String(input);
@@ -150,6 +185,39 @@ describe("bounded eBay seller setup observation", () => {
         : { result: "unknown", problems: [] },
     );
     expect(fetch).toHaveBeenCalledTimes(5);
+  });
+});
+
+it("overrules what the check recorded only where eBay's full list shows the item working again", () => {
+  const complete = (...items: ReturnType<typeof parsePolicyItem>[]) => ({ status: "complete", items });
+  const lists = {
+    fulfillment: complete(parsePolicyItem("fulfillment", policy("fulfillment"))),
+    payment: complete(parsePolicyItem("payment", policy("payment"))),
+    return: complete(parsePolicyItem("return", policy("return"))),
+    locations: complete(parseLocationItem(location())),
+  };
+  const problem = (item: SetupProblem["item"], reason: SetupProblem["reason"]): SetupProblem => ({
+    item,
+    key: item === "location" ? "warehouse-1" : `${item}-1`,
+    reason,
+  });
+  const gone = problem("payment", "missing");
+  expect(currentSetupProblems([gone], baseline, lists)).toEqual({ problems: [], over: true });
+  expect(currentSetupProblems([], baseline, lists)).toEqual({ problems: [], over: false });
+  // An empty list neither confirms nor starts a deletion, and a partial one says nothing.
+  const empty = { ...lists, payment: complete() };
+  expect(currentSetupProblems([gone], baseline, empty)).toEqual({ problems: [gone], over: false });
+  expect(currentSetupProblems([], baseline, empty)).toEqual({ problems: [], over: false });
+  const partial = { ...lists, payment: { status: "incomplete", items: [] } };
+  expect(currentSetupProblems([gone], baseline, partial)).toEqual({ problems: [gone], over: false });
+  const vehicles = parsePolicyItem("payment", { ...policy("payment"), categoryTypes: [{ name: "MOTORS_VEHICLES" }] });
+  expect(currentSetupProblems([gone], baseline, { ...lists, payment: complete(vehicles) })).toEqual({
+    problems: [problem("payment", "unusable")],
+    over: false,
+  });
+  expect(currentSetupProblems([problem("location", "unusable"), gone], baseline, empty)).toEqual({
+    problems: [gone],
+    over: true,
   });
 });
 

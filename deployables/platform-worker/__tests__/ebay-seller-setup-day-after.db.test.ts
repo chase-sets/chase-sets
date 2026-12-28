@@ -89,6 +89,13 @@ describe("ebay-seller-setup-day-after", () => {
             ],
           });
         }
+        if (gone && url.pathname === "/sell/account/v1/payment_policy/payment-1") {
+          reads(url.href);
+          return Response.json(
+            { errors: [{ errorId: 20404, domain: "API_ACCOUNT", category: "REQUEST" }] },
+            { status: 400 },
+          );
+        }
         if (url.pathname === "/sell/inventory/v1/location" && url.search === "?offset=0&limit=100") {
           reads(url.href);
           return Response.json({
@@ -193,6 +200,7 @@ describe("ebay-seller-setup-day-after", () => {
       });
       reads.mockClear();
       gone = mode === "attention-required";
+      const checkReads = gone ? 5 : 4;
       const firstDue = Date.parse(activation.occurredAt) + cadence;
       const pending = await snapshot();
       vi.setSystemTime(firstDue - 1);
@@ -201,7 +209,7 @@ describe("ebay-seller-setup-day-after", () => {
       expect(await snapshot()).toEqual(pending);
       vi.setSystemTime(firstDue);
       await expect(runner.runOnce()).resolves.toMatchObject({ processed: 1 });
-      expect(reads).toHaveBeenCalledTimes(4);
+      expect(reads).toHaveBeenCalledTimes(checkReads);
       expect(await facts()).toHaveLength(1);
       expect(await channels.ebaySellerSetupReconciliation.readEligibility(target)).toMatchObject({
         result: gone ? "attention-required" : "current",
@@ -227,13 +235,13 @@ describe("ebay-seller-setup-day-after", () => {
         expect(await snapshot()).toEqual(beforeNext);
         expect(await channels.ebaySellerSetupReconciliation.readEligibility(target)).toBeNull();
       } else {
-        expect(transport).toHaveBeenCalledTimes(4);
-        expect(reads).toHaveBeenCalledTimes(4);
+        expect(transport).toHaveBeenCalledTimes(checkReads);
+        expect(reads).toHaveBeenCalledTimes(checkReads);
         expect(await facts()).toHaveLength(2);
         // A problem is reported when it starts, not again every day.
         expect((await snapshot()).observations).toHaveLength(gone ? 1 : 2);
         await expect(runner.runOnce()).resolves.toMatchObject({ processed: 0 });
-        expect(reads).toHaveBeenCalledTimes(4);
+        expect(reads).toHaveBeenCalledTimes(checkReads);
       }
       expect(await events()).toEqual(beforeLifecycle);
       expect(input.controlPlane.claimScheduledRunner).not.toHaveBeenCalled();

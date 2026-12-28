@@ -178,6 +178,7 @@ describe("ebay-sandbox-setup-route", () => {
       selection: null,
       lists: await readSetupLists(grant(), setupRead),
       problems: [],
+      rechecking: false,
       canCreateLocations: true,
     };
     test.load.mockResolvedValue(setup);
