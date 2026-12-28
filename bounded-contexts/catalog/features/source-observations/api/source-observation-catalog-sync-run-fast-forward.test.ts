@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { createCatalogScopeSyncStateRuntime } from "./source-observation-catalog-sync-run-runtime";
+import { describe, expect, it, vi } from "vitest";
+import {
+  CatalogSyncCreditLimitRequiredError,
+  createCatalogScopeSyncStateRuntime,
+  createCatalogSyncRunFanoutRuntime,
+} from "./source-observation-catalog-sync-run-runtime";
 import { catalogSyncUnitScopeKeys } from "./source-observation-settled-sync-units";
 import { catalogSyncRunIdempotencyKey, selectedCatalogSyncRunUnits } from "./source-observation-job-serialization";
 import type { CatalogSyncProviderParticipationPreview } from "./providers/catalog-sync-scope-planner";
@@ -173,6 +177,46 @@ describe("Catalog scope sync fast-forward across profile content corrections", (
     await expect(
       scopeSyncState.resolveCatalogScopeSyncFastForwardJobId(["scope"], unit(), false, "2026-12-19T23:59:59.000Z"),
     ).resolves.toBe("job_prior");
+  });
+
+  describe("importing again without a batch's credit limit", () => {
+    const start = async (providerKey: string, choice: { importAgainSince?: string; creditLimitApplied?: true }) => {
+      const reached = new Error("reached the run");
+      const enqueueIntegrationJob = vi.fn();
+      const { services } = createCatalogSyncRunFanoutRuntime({
+        catalogSyncRunStore: {} as never,
+        enqueueIntegrationJob,
+        scopeSyncState: {
+          previewCatalogSyncScope: async () => ({
+            scope,
+            startAllowed: true,
+            blockers: [],
+            units: [{ ...unit({ providerKey }), eligibility: "eligible", selected: true }],
+          }),
+          findReusableCatalogSyncRun: async () => {
+            throw reached;
+          },
+        } as never,
+      });
+      const error = await services
+        .enqueueCatalogSyncRun({ scope, context: { tenantId: "tenant" } as never, ...choice })
+        .catch((caught: unknown) => caught);
+      expect(enqueueIntegrationJob).not.toHaveBeenCalled();
+      return error === reached ? "started" : error;
+    };
+    const importAgainSince = "2026-12-28T10:00:00.000Z";
+
+    it("refuses a provider that spends credits", async () => {
+      await expect(start("scrydex", { importAgainSince })).resolves.toBeInstanceOf(CatalogSyncCreditLimitRequiredError);
+    });
+
+    it.each([
+      ["a batch that applied its limit", "scrydex", { importAgainSince, creditLimitApplied: true as const }],
+      ["a free provider", "tcgdex", { importAgainSince }],
+      ["an ordinary sync, which skips what is imported", "scrydex", {}],
+    ])("starts for %s", async (_case, providerKey, choice) => {
+      await expect(start(providerKey, choice)).resolves.toBe("started");
+    });
   });
 
   it("finds what was settled under a unit's own product form when the scope names none", () => {

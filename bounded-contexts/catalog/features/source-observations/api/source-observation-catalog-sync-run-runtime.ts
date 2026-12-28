@@ -26,6 +26,7 @@ import { type CatalogIntegrationRolloutControlPolicy } from "./governance/catalo
 import {
   catalogSyncAcceptedScopeMappingFromRow,
   normalizeCatalogSyncScope,
+  catalogSyncProviderConsumesCredits,
   catalogSyncUnitIsFreeToRepeat,
   previewCatalogSyncProviderParticipation,
   type CatalogSyncAcceptedScopeMapping,
@@ -100,6 +101,14 @@ export function recordCatalogScopeSyncFailureForLinkedJob(
     completedAt: job.completedAt,
     updatedAt: recordedAt,
   });
+}
+
+/** Importing again spends provider credits, and only a Scope Sync Batch checks them against a limit. */
+export class CatalogSyncCreditLimitRequiredError extends Error {
+  constructor() {
+    super("Importing again from a provider that spends credits needs a Scope Sync Batch.");
+    this.name = "CatalogSyncCreditLimitRequiredError";
+  }
 }
 
 async function isActiveExtensionScope(db: PgQueryable, scope: CatalogSyncScope, lock = false) {
@@ -606,6 +615,7 @@ export function createCatalogSyncRunFanoutRuntime(deps: CatalogSyncRunFanoutRunt
     context: EventStoreContext;
     dispatchKey?: string;
     importAgainSince?: string;
+    creditLimitApplied?: true;
   }): Promise<CatalogSyncRun> {
     const preview = await deps.scopeSyncState.previewCatalogSyncScope(input);
     if (!preview.startAllowed) {
@@ -619,6 +629,13 @@ export function createCatalogSyncRunFanoutRuntime(deps: CatalogSyncRunFanoutRunt
     const selectedUnits = selectedCatalogSyncRunUnits(preview);
     if (selectedUnits.length === 0) {
       throw new Error("Catalog sync scope has no selected eligible provider units.");
+    }
+    if (
+      input.importAgainSince &&
+      !input.creditLimitApplied &&
+      selectedUnits.some((unit) => catalogSyncProviderConsumesCredits(unit.providerKey))
+    ) {
+      throw new CatalogSyncCreditLimitRequiredError();
     }
 
     const browser = selectedUnits.some((unit) => unit.childExecutionScope.execution);

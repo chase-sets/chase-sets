@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { RowLeaseLostError, RowLeaseWaitTimeoutError } from "@chase-sets/event-core-postgres/row-lease";
 import type { SourceObservationRouteServices } from "../route";
 import { SourceObservationIntegrationJobLifecycleCommandError } from "../runtime";
+import { CatalogSyncCreditLimitRequiredError } from "../source-observation-catalog-sync-run-runtime";
 import {
   buildApp,
   bulkJobFixture,
@@ -410,6 +411,28 @@ describe("source observation routes: integration and bulk review jobs", () => {
         },
       },
       context,
+    });
+  });
+
+  it("sends an operator to a batch to import again what spends credits", async () => {
+    const app = buildApp({
+      enqueueCatalogSyncRun: vi.fn().mockRejectedValue(new CatalogSyncCreditLimitRequiredError()),
+    } as unknown as SourceObservationRouteServices);
+    const response = await app.request("/source-observations/catalog-sync-scope/runs", {
+      method: "POST",
+      body: JSON.stringify({
+        scope: {
+          productDomain: "one-piece",
+          reference: { kind: "set", scopeRecordId: "scope_one_piece_op01" },
+        },
+        importAgain: true,
+        previewedAt: "2026-12-28T10:00:00.000Z",
+      }),
+      headers: { "content-type": "application/json" },
+    });
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toMatchObject({
+      error: { code: "credit_limit_required", message: expect.stringContaining("scope sync batch") },
     });
   });
 

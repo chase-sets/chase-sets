@@ -331,6 +331,7 @@ describe("Scope Sync Batch worker", () => {
       scope: again.plan.scope,
       context,
       importAgainSince: "2026-12-28T10:00:00.000Z",
+      creditLimitApplied: true,
     });
   });
 

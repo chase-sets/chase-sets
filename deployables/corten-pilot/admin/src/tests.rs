@@ -13875,6 +13875,14 @@ async fn the_sync_draws_the_run_the_address_names_and_the_scopes_state_with_retr
     assert!(html.contains("Child enqueue failed") && html.contains("1/2"), "{html}");
     assert!(html.contains("Skipped: already imported") && !html.contains("Reused settled child job"), "{html}");
     assert!(html.contains(r#"type="checkbox" name="importAgain" value="true""#), "{html}");
+    // A provider that spends credits is imported again only in a batch, which has a credit limit: its preview is one press away.
+    let batch = html.split(r#"data-catalog-sync-import-again-batch"#).nth(1).and_then(|rest| rest.split("</form>").next());
+    let batch = batch.unwrap_or_default();
+    for field in
+        [r#"name="scopeRecordIds" value="sr_sv1""#, r#"name="importAgain" value="true""#, r#"name="intent" value="preview""#]
+    {
+        assert!(batch.contains(field), "{field}: {html}");
+    }
     let read_at = html.split(r#"name="previewedAt" value=""#).nth(1).and_then(|rest| rest.split('"').next()).unwrap_or_default();
     assert!(read_at.parse::<jiff::Timestamp>().is_ok(), "when the page was read: {read_at:?}");
     // The scope's state, read with the scope the surface names; Retry provider only for the failed unit.

@@ -4,6 +4,7 @@ import { RowLeaseWaitTimeoutError } from "@chase-sets/event-core-postgres/row-le
 import type { CatalogAuthoringEnv } from "../../../../support/authoring-support/api";
 import type { IntegrationJobServices, SourceObservationIntegrationJobAction } from "../runtime";
 import { isSourceObservationIntegrationJobLifecycleCommandError } from "../runtime";
+import { CatalogSyncCreditLimitRequiredError } from "../source-observation-catalog-sync-run-runtime";
 import {
   isIntegrationJobValidationError,
   parseCatalogSyncScope,
@@ -252,6 +253,17 @@ export function integrationJobRoutes(services: IntegrationJobRouteServices) {
             },
           },
           503,
+        );
+      }
+      if (error instanceof CatalogSyncCreditLimitRequiredError) {
+        return c.json(
+          {
+            error: {
+              code: "credit_limit_required",
+              message: t("catalog.features.sourceObservations.api.route.import.again.credit.limit.required"),
+            },
+          },
+          409,
         );
       }
       if (!isCatalogSyncScopeValidationError(error)) {

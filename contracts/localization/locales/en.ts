@@ -1913,6 +1913,7 @@ export const englishTranslations = {
   "catalog.features.sourceObservations.api.route.catalog.sync.run.not.found": "Catalog sync run was not found.",
   "catalog.features.sourceObservations.api.route.impact.lifecycle.operation.invalid": "Lifecycle impact operation must be activation, rollback, deprecate, or retire.",
   "catalog.features.sourceObservations.api.route.impact.profile.version.required": "Provider key and profile version are required for impact analysis.",
+  "catalog.features.sourceObservations.api.route.import.again.credit.limit.required": "Scrydex spends credits, so its units are imported again only in a scope sync batch, which has a credit limit. Preview a batch for this set, or leave out the Scrydex units here.",
   "catalog.features.sourceObservations.api.route.import.again.invalid": "importAgain must be true or false.",
   "catalog.features.sourceObservations.api.route.integration.job.invalid.action": "Unknown integration job action.",
   "catalog.features.sourceObservations.api.route.integration.job.lifecycle.unsupported": "Integration job lifecycle command is not available for this job state.",

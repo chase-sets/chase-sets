@@ -1167,6 +1167,8 @@ export type IntegrationJobServices = Readonly<{
     dispatchKey?: string;
     /** The operator chose to import again at this time: nothing a unit settled before it is reused. */
     importAgainSince?: string;
+    /** Set by a batch, whose confirmed plan held the credits against its limit. Without it, importing again refuses providers that spend them. */
+    creditLimitApplied?: true;
   }) => Promise<CatalogSyncRun>;
   getCatalogSyncRun: (input: { syncRunId: string; context: EventStoreContext }) => Promise<CatalogSyncRun | null>;
   getCatalogScopeSyncState: (input: {
