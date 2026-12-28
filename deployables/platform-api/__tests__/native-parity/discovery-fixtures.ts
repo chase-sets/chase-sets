@@ -514,13 +514,15 @@ async function seedTables(db: PgTransactionalPool) {
     ["discovery_market_accounts", accountRows],
     ["discovery_item_detail_pages", itemRows],
     [
+      // For the printing beside a listing. A draft, because a search would price it, and one of its
+      // listings has a price that is no number.
       "discovery_search_items",
       [
         {
           catalog_item_id: item(items.rich),
           slug: "charizard",
           title: "Charizard",
-          status: "active",
+          status: "draft",
           blueprint_id: "bpr_seed_pokemon_card_single",
           field_filter_values: [{ fieldId: "fld_seed_card_variant", valueLabel: "Parallel Set - Reverse Foil" }],
         },
