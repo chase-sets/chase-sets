@@ -664,7 +664,10 @@ impl ItemScreen {
         let visible: Vec<&Listing> =
             buyable.iter().copied().filter(|l| schema.is_none() || matches(&l.selected_options, &picks)).collect();
         let explicit_listing = address.listing.as_ref().and_then(|id| visible.iter().copied().find(|l| &l.listing_id == id));
-        let selected_listing = explicit_listing.or(visible.first().copied());
+        // Best available is one that can be bought, so a seller with no room for another order is
+        // passed over; with nobody left, the first is shown as what it is.
+        let open = visible.iter().copied().find(|l| !l.seller_at_capacity);
+        let selected_listing = explicit_listing.or(open).or(visible.first().copied());
         let single = (!complete && visible.len() == 1).then(|| visible[0]);
         let explicit_product = complete.then(|| product_id(&item.catalog_item_id, schema, &picks));
         let offers: Vec<&Offer> = item_offers
