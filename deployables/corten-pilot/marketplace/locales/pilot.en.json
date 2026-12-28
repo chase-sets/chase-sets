@@ -469,7 +469,12 @@
     "location_off": "The eBay location you paired with {name} is turned off on eBay.",
     "stops_all": "Until you change it, no new cards can be listed on eBay. Cards already there still get price and quantity updates.",
     "stops_some": "Until you change it, no new cards stored there can be listed on eBay. Cards already there still get price and quantity updates.",
-    "fix": "Choose one eBay can use below, then select “{button}”."
+    "fix": "Choose one eBay can use below, then select “{button}”.",
+    "fix_on_ebay": "If you fix it on eBay instead, open this page again afterwards. We’ll see the change and check it.",
+    "rechecking": "eBay shows your setup working again",
+    "rechecking_hint": "We’re checking it now, and new cards can be listed again in a few minutes. You don’t have to do anything else.",
+    "gone": "No longer on eBay",
+    "not_shown": "eBay isn’t showing this right now"
   },
   "ebay_slab": {
     "add": "Add to inventory",
@@ -491,6 +496,9 @@
     "needs_matches": "First, check what you already have on eBay, so nothing is listed twice.",
     "needs_matches_action": "Check existing eBay listings",
     "needs_setup": "eBay can’t use one of the policies in your eBay setup, so nothing new can be listed. Cards already on eBay still get price and quantity updates.",
+    "setup_waiting_one": "{count} card is waiting for your eBay setup",
+    "setup_waiting_other": "{count} cards are waiting for your eBay setup",
+    "setup_waiting_hint": "We’ll list them once it works again. You don’t have to ask again.",
     "needs_settings": "First, start syncing this connection, so eBay always has your current price and quantity.",
     "needs_settings_action": "Go to sync settings",
     "refresh": "Refresh",
@@ -526,7 +534,7 @@
     "problem_location_hint": "Add the storage location to your eBay setup.",
     "problem_location_action": "Go to eBay setup",
     "problem_setup": "eBay location gone or turned off",
-    "problem_setup_hint": "Choose an eBay location you can use for this storage location in your eBay setup.",
+    "problem_setup_hint": "Choose an eBay location you can use for this storage location in your eBay setup. Cards you already asked us to list go up on their own after that.",
     "problem_price": "No price eBay accepts",
     "problem_price_hint": "eBay needs a price of at least $0.99. Open a card to change its price.",
     "problem_condition": "No condition",

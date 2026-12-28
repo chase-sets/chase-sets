@@ -32851,7 +32851,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         let conflict = || (StatusCode::CONFLICT, Json(json!({ "error": { "code": "generation-conflict" } }))).into_response();
         let generation = match id {
             "conn_active" | "ebay_checking" | "ebay_sold" | "ebay_sold_behind" | "ebay_sold_locked" | "ebay_sold_quiet" => 3,
-            "ebay_gone" | "ebay_shut" => 3,
+            "ebay_gone" | "ebay_shut" | "ebay_fixed" | "ebay_unlisted" => 3,
             "ebay_pending" | "ebay_partial" | "ebay_empty" | "ebay_real_empty" => 0,
             "ebay_create" | "ebay_choice" | "ebay_retired" | "ebay_no_create" | "ebay_unusable" | "ebay_slow" => 0,
             "ebay_broken" => return Some(conflict()),
@@ -32894,6 +32894,8 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         };
         let payments = if id == "ebay_empty" || id == "ebay_real_empty" {
             complete(json!([]))
+        } else if id == "ebay_gone" || id == "ebay_unlisted" {
+            complete(json!([{ "paymentPolicyId": "pp_2", "name": "Pay now", "marketplaceId": "EBAY_US" }]))
         } else {
             complete(json!([{ "paymentPolicyId": "pp_1", "name": "Immediate pay", "marketplaceId": "EBAY_US" }]))
         };
@@ -32932,6 +32934,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
                     "ebay_shut" => json!([{ "item": "location", "key": "wh_1", "reason": "unusable" }]),
                     _ => json!([]),
                 },
+                "rechecking": id == "ebay_fixed",
                 "lists": {
                     "fulfillment": complete(json!([
                         { "fulfillmentPolicyId": "fp_1", "name": "Ground shipping", "marketplaceId": "EBAY_US" },
@@ -32963,6 +32966,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             let id = connection.strip_prefix("connections/")?;
             let (status, available) = match id {
                 "conn_active" | "ebay_checking" | "ebay_worn" | "ebay_gone" | "ebay_shut" => ("active", true),
+                "ebay_fixed" | "ebay_unlisted" => ("active", true),
                 "ebay_sold" | "ebay_sold_behind" | "ebay_sold_locked" | "ebay_sold_quiet" => ("active", true),
                 "ebay_paused" | "ebay_sold_denied" => ("paused", true),
                 "ebay_pending" | "ebay_partial" | "ebay_empty" | "ebay_broken" => ("pending-setup", true),
@@ -34841,6 +34845,9 @@ fn ebay_new_listings(id: &str, body: &str) -> Response {
     });
     if let Some(needs @ ("access" | "checking" | "matches" | "settings" | "setup")) = id.strip_prefix("ebay_needs_") {
         view["needs"] = json!(needs);
+        if needs == "setup" {
+            view["waiting"] = json!({"count":2,"items":[item("lst_1", "Dragonite 4/62", Value::Null, 0)]});
+        }
         return Json(view).into_response();
     }
     if id == "ebay_nothing" {
@@ -34952,6 +34959,8 @@ async fn an_ebay_setup_that_stopped_working_says_what_is_wrong_and_opens_the_for
         "eBay no longer has the location you paired with Main shelf.",
         "no new cards can be listed on eBay. Cards already there still get price and quantity updates.",
         "select “Replace selection”",
+        "If you fix it on eBay instead, open this page again afterwards.",
+        "Payment policy: No longer on eBay",
     ] {
         assert!(words.contains(expected), "{expected}: {words}");
     }
@@ -34961,6 +34970,14 @@ async fn an_ebay_setup_that_stopped_working_says_what_is_wrong_and_opens_the_for
         fold.split('>').next().unwrap().contains("open")
     };
     assert!(form(&html), "the form is open: {html}");
+
+    // eBay shows it working again, and one it left out of its list is not called gone.
+    let html = read("ebay_fixed").await;
+    let words = text(&html);
+    assert!(words.contains("eBay shows your setup working again") && words.contains("We’re checking it now"), "{words}");
+    assert!(!words.contains("needs a change") && !words.contains("eBay is connected") && !form(&html), "{words}");
+    let words = text(&read("ebay_unlisted").await);
+    assert!(words.contains("Payment policy: eBay isn’t showing this right now") && !words.contains("pp_1"), "{words}");
 
     let html = read("ebay_shut").await;
     let words = text(&html);
@@ -34999,6 +35016,9 @@ async fn new_ebay_listings_name_the_one_thing_to_do_first() {
         assert!(text(&html).contains(words) && html.contains(link), "{id}: {html}");
         assert!(!html.contains(r#"name="listings""#), "{id}: {html}");
         assert_eq!(text(&html).contains("Nothing to list right now"), id == "ebay_nothing", "{id}");
+        let waits = "2 cards are waiting for your eBay setup We’ll list them once it works again.";
+        assert_eq!(text(&html).contains(waits), id == "ebay_needs_setup", "{id}: {html}");
+        assert!(!text(&html).contains("This takes a few minutes"), "{id}: {html}");
     }
     let (status, _, html) = pilot.send(get("/account/channels/ebay/ebay_down/new-listings", Some("channeler"))).await;
     assert_eq!(status, StatusCode::CONFLICT, "{html}");

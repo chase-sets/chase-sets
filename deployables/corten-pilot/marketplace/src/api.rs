@@ -12236,6 +12236,8 @@ pub struct EbaySetup {
     pub lists: EbaySetupLists,
     /// What eBay will not take a new listing with, as Channels found it.
     pub problems: Vec<EbaySetupProblem>,
+    /// eBay shows something working again that the last check found broken, so it is checked now.
+    pub rechecking: bool,
     /// The seller lets Chase Sets create eBay inventory locations.
     #[serde(rename = "canCreateLocations")]
     pub can_create_locations: bool,

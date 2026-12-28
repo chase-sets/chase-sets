@@ -799,14 +799,15 @@ fn policy_word(t: ChannelsMsg, kind: &str) -> &'static str {
     }
 }
 
-/// The name of `list`'s item whose `key` is `id`, or `id` when eBay gives none.
-fn item_name<'a>(list: &'a EbaySetupList, key: &str, id: &'a str) -> &'a str {
-    list.items
-        .iter()
-        .find(|item| item_text(item, key) == id)
-        .map(|item| item_text(item, "name"))
-        .filter(|name| !name.is_empty())
-        .unwrap_or(id)
+/// The name of the chosen policy or location `id`, or `id` when eBay has it without a name. One eBay
+/// does not list says so, as `gone` when the check found that out.
+fn item_name(p: Pilot, list: &EbaySetupList, key: &str, id: &str, gone: bool) -> String {
+    match list.items.iter().find(|item| item_text(item, key) == id).map(|item| item_text(item, "name")) {
+        Some("") => id.to_owned(),
+        Some(name) => name.to_owned(),
+        None if gone => p.ebay_setup_check_gone().to_string(),
+        None => p.ebay_setup_check_not_shown().to_string(),
+    }
 }
 
 /// eBay seller setup (`EbaySellerSetup`): why it cannot be chosen yet, the current selection by
@@ -829,6 +830,9 @@ fn EbaySetupPart<'a>(
         _ => None,
     };
     let broken = matches!(&setup.state, SetupState::Loaded { setup: read, .. } if !read.problems.is_empty());
+    let gone = |read: &EbaySetup, item: &str, key: &str| {
+        read.problems.iter().any(|problem| problem.item == item && problem.key == key && problem.reason == "missing")
+    };
     html! {
         <section class={Section} aria-labelledby="ebay-setup">
             <h2 id="ebay-setup" class={PartTitle {}}>{t.ebay_setup_title()}</h2>
@@ -860,7 +864,12 @@ fn EbaySetupPart<'a>(
             if let SetupState::Loaded { setup: read, locations, .. } = &setup.state {
                 if let Some(selection) = current {
                     if broken {
-                        <EbaySetupProblems t={t} p={p} setup={read} selection={selection} locations={locations} />
+                        <EbaySetupProblems t={t} p={p} setup={read} selection={selection} locations={locations} choose={!empty} />
+                    } else if read.rechecking {
+                        <div class={Callout::INFO} role="status">
+                            <p class={Strong}>{p.ebay_setup_check_rechecking()}</p>
+                            <p>{p.ebay_setup_check_rechecking_hint()}</p>
+                        </div>
                     } else {
                         <div class={Callout::SUCCESS} role="status">
                             <p class={Strong}>{t.ebay_setup_activated()}</p>
@@ -870,7 +879,13 @@ fn EbaySetupPart<'a>(
                     <ul class={Scopes}>
                         for ((kind, key), list) in POLICY_TYPES.into_iter().zip(read.lists.policies()) {
                             for choice in selection.policies.iter().filter(|c| c.policy_type == kind) {
-                                <li>{format!("{}: {}", policy_word(t, kind), item_name(list, key, &choice.policy_id))}</li>
+                                <li>
+                                    {format!(
+                                        "{}: {}",
+                                        policy_word(t, kind),
+                                        item_name(p, list, key, &choice.policy_id, gone(read, kind, &choice.policy_id))
+                                    )}
+                                </li>
                             }
                         }
                         for pair in &selection.location_pairs {
@@ -881,7 +896,13 @@ fn EbaySetupPart<'a>(
                                         .iter()
                                         .find(|l| l.storage_location_id == pair.storage_location_id)
                                         .map_or(pair.storage_location_id.as_str(), |l| l.name.as_str()),
-                                    item_name(&read.lists.locations, "merchantLocationKey", &pair.merchant_location_key)
+                                    item_name(
+                                        p,
+                                        &read.lists.locations,
+                                        "merchantLocationKey",
+                                        &pair.merchant_location_key,
+                                        gone(read, "location", &pair.merchant_location_key)
+                                    )
                                 )}
                             </li>
                         }
@@ -917,7 +938,8 @@ fn EbaySetupPart<'a>(
     }
 }
 
-/// What eBay will not take a new listing with, and the one thing that fixes it: choosing again.
+/// What eBay will not take a new listing with, and the one thing that fixes it: choosing again, or
+/// making one on eBay first when nothing is left there to `choose`.
 #[component(css = ChannelsPage)]
 fn EbaySetupProblems<'a>(
     t: ChannelsMsg,
@@ -925,6 +947,7 @@ fn EbaySetupProblems<'a>(
     setup: &'a EbaySetup,
     selection: &'a EbaySetupSelection,
     locations: &'a [SetupLocation],
+    choose: bool,
 ) -> impl Render {
     let policies = setup.problems.iter().any(|problem| problem.item != "location");
     html! {
@@ -961,7 +984,8 @@ fn EbaySetupProblems<'a>(
                 }
             </ul>
             <p>{if policies { p.ebay_setup_check_stops_all() } else { p.ebay_setup_check_stops_some() }}</p>
-            <p>{p.ebay_setup_check_fix(t.ebay_setup_replace())}</p>
+            if choose { <p>{p.ebay_setup_check_fix(t.ebay_setup_replace())}</p> }
+            <p>{p.ebay_setup_check_fix_on_ebay()}</p>
         </div>
     }
 }
@@ -1683,7 +1707,12 @@ pub fn EbayNewListingsPage<'a>(
                 } else if listings.is_empty() {
                     <EmptyState title={p.ebay_new_empty()}><p>{p.ebay_new_empty_hint()}</p></EmptyState>
                 }
-                if listings.waiting.count > 0 {
+                if listings.waiting.count > 0 && listings.needs.as_deref() == Some("setup") {
+                    <section class={Card}>
+                        <h2 class={PartTitle {}}>{p.ebay_new_setup_waiting(listings.waiting.count)}</h2>
+                        <p class={Muted}>{p.ebay_new_setup_waiting_hint()}</p>
+                    </section>
+                } else if listings.waiting.count > 0 {
                     <section class={Card}>
                         <div role="status"><h2 class={PartTitle {}}>{p.ebay_new_waiting(listings.waiting.count)}</h2></div>
                         <p class={Muted}>{p.ebay_new_waiting_hint()}</p>
