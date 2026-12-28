@@ -1,0 +1,13 @@
+/* It stands out from the muted line above it, as a tile's printing does. A long one takes as many lines as
+   it needs. */
+.line {
+  display: block;
+  color: var(--color-text);
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.lead {
+  font-size: 1rem;
+}
