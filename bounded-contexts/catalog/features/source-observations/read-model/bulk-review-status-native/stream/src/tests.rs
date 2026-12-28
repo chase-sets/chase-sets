@@ -1,7 +1,5 @@
 use super::*;
-use catalog_observation_bulk_review_status::{
-    STATUS_SQL, outcome::OUTCOME_EVENTS_SQL, read::ReadParam,
-};
+use catalog_observation_bulk_review_status::{STATUS_SQL, read::ReadParam};
 use chase_sets_durable_job_stream::EventHistoryError;
 use serde_json::json;
 use std::task::{Context, Poll, Waker};
@@ -12,6 +10,9 @@ const OWNER: Owner<'static> = Owner {
     user: "user_fixture",
 };
 const JOB: &str = "job/with%cursor";
+const EVENT_PAGE_SQL: &str = "SELECT sequence, event_name, snapshot, created_at \
+    FROM catalog_source_observation_bulk_review_job_events \
+    WHERE job_id = $1 AND sequence > $2 ORDER BY sequence ASC LIMIT 100";
 
 fn current(status: &str) -> Value {
     json!({
@@ -67,7 +68,7 @@ impl ReadEventPage for RecordingIo {
     ) -> Result<Vec<StoredJobEvent<Value>>, Self::Error> {
         assert_eq!(
             statement.split_whitespace().collect::<Vec<_>>(),
-            OUTCOME_EVENTS_SQL.split_whitespace().collect::<Vec<_>>(),
+            EVENT_PAGE_SQL.split_whitespace().collect::<Vec<_>>(),
         );
         assert_eq!(job_id, JOB);
         self.pages.push(after_sequence);

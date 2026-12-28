@@ -209,7 +209,12 @@ export type ContextSubscriptionRunner = Readonly<{
   nativeHost?: boolean;
   runOnce: (context?: ProjectionRunContext) => Promise<ProjectorRunResult>;
   getStatus: () => ContextSubscriptionStatus;
-  refreshStatus: () => Promise<ContextSubscriptionStatus>;
+  /**
+   * Reading the source head takes the source's exclusive append fence. A caller that compares the
+   * checkpoint with a position of its own turns that read off: the answer then says nothing new about
+   * the head, the lag or whether the subscription is caught up, and `getStatus` keeps what it had.
+   */
+  refreshStatus: (options?: Readonly<{ sourceHead?: boolean }>) => Promise<ContextSubscriptionStatus>;
   getSourcePool?: () => PgTransactionalPool;
   /** A recent source head shared by every subscription of the source; see readSharedSourceHeadGlobalPosition. */
   readSharedSourceHead?: () => Promise<GlobalPosition>;
@@ -854,12 +859,14 @@ export function createSubscriptionRunner(
       );
       return { blockedStreamCount, unappliedEventCount };
     },
-    refreshStatus: async () => {
+    refreshStatus: async ({ sourceHead = true } = {}) => {
       const recoveryState = await loadSubscriptionCheckpointRecoveryState(targetPool, checkpointKey);
       const storedCheckpoint = recoveryState.recoveryRequired ? null : recoveryState.checkpoint;
       const checkpoint = storedCheckpoint ?? ZERO_GLOBAL_POSITION;
       const errorSummary = await loadProjectionErrorSummary(targetPool, checkpointKey);
-      const sourceHeadGlobalPosition = await readSourceHeadGlobalPosition(sourcePool);
+      const sourceHeadGlobalPosition = sourceHead
+        ? await readSourceHeadGlobalPosition(sourcePool)
+        : status.sourceHeadGlobalPosition;
       const refreshedStatus = {
         ...status,
         initialized: storedCheckpoint !== null,
@@ -875,7 +882,7 @@ export function createSubscriptionRunner(
       if (refreshedStatus.state !== "running" && refreshedStatus.state !== "error") {
         refreshedStatus.state = deriveSubscriptionReplayState(checkpoint, sourceHeadGlobalPosition, errorSummary);
       }
-      Object.assign(status, refreshedStatus);
+      if (sourceHead) Object.assign(status, refreshedStatus);
       return refreshedStatus;
     },
     ...(subscription.inlineApply === true

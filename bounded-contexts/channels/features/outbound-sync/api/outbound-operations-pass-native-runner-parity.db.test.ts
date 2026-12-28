@@ -267,7 +267,8 @@ type Offer = Readonly<{
   held: boolean;
   marketplace: string;
   format: string;
-  available: number;
+  /** Null for one whose quantity eBay leaves out. */
+  available: number | null;
   sold: number | null;
   price: Readonly<{ value: string; currency: string }>;
 }>;
@@ -327,7 +328,7 @@ async function startEbay() {
           sku: offer.sku,
           marketplaceId: offer.marketplace,
           format: offer.format,
-          availableQuantity: offer.available,
+          ...(offer.available === null ? {} : { availableQuantity: offer.available }),
           pricingSummary: { price: offer.price },
           status: offer.status,
           listing: {
@@ -1151,6 +1152,16 @@ it.skipIf(!config)(
         await wants(["f-zero"]);
         await copy();
         await pass("f-back");
+        // One whose quantity eBay does not say is not one with nothing left.
+        await empty();
+        await managing("f", { "f-silent": { available: null } });
+        await copy();
+        await pass("f-silent");
+        await listed("listing_status='withdrawn'", "f-silent");
+        await wants(["f-silent"]);
+        shows("f-silent", { available: null });
+        await copy();
+        await pass("f-silent-withdrawn");
         console.info("d to f: refusals");
 
         // A seller whose permission is gone, and one eBay asks to slow down.
@@ -1892,6 +1903,8 @@ const RECEIPTS: readonly string[] = [
   "f-shown=ran 8 8 8 | interval completed | read f-zero, read f-zero-already, read f-over, read f-missing, read f-ends, read f-stays, read f-gone, read f-other | processed 8 | f-ends succeeded after 1, f-gone succeeded after 1, f-missing succeeded after 1, f-other succeeded after 1, f-over succeeded after 1, f-stays succeeded after 1, f-zero succeeded after 1, f-zero-already succeeded after 1 | ebay sandbox 8 asked 8 well | 8 channel-listing.publication-recorded",
   "f-withdrawn=ran 8 8 8 | interval completed | read f-zero, change f-zero to 0, read f-zero-already, read f-over, read f-missing, read f-ends, change f-ends to 0, end f-ends, read f-stays, change f-stays to 0, end f-stays, read f-gone, change f-gone to 0, end f-gone, read f-other | processed 8 | f-ends succeeded after 1, f-ends delist succeeded after 1, f-gone succeeded after 1, f-gone delist succeeded after 1, f-missing succeeded after 1, f-missing delist succeeded after 1, f-other succeeded after 1 stopped, f-other delist failed after 1 conflict stopped, f-over succeeded after 1, f-over delist succeeded after 1, f-stays succeeded after 1, f-stays delist pending after 1 provider-unavailable in 60s, f-zero succeeded after 1, f-zero delist succeeded after 1, f-zero-already succeeded after 1, f-zero-already delist succeeded after 1 | ebay sandbox 16 asked 14 well | 7 channel-listing.publication-recorded",
   "f-back=ran 1 1 1 | interval completed | read f-zero, change f-zero to 10, read f-zero | processed 1 | f-ends succeeded after 1, f-ends delist succeeded after 1, f-gone succeeded after 1, f-gone delist succeeded after 1, f-missing succeeded after 1, f-missing delist succeeded after 1, f-other succeeded after 1 stopped, f-other delist failed after 1 conflict stopped, f-over succeeded after 1, f-over delist succeeded after 1, f-stays succeeded after 1, f-stays delist pending after 1 provider-unavailable in 60s, f-zero succeeded after 1, f-zero delist succeeded after 1, f-zero succeeded after 1, f-zero-already succeeded after 1, f-zero-already delist succeeded after 1 | ebay sandbox 17 asked 15 well | 1 channel-listing.publication-recorded",
+  "f-silent=ran 1 1 1 | interval completed | read f-silent, change f-silent to 10, read f-silent | processed 1 | f-silent succeeded after 1 | ebay sandbox 1 asked 1 well | 1 channel-listing.publication-recorded",
+  "f-silent-withdrawn=ran 1 1 1 | interval completed | read f-silent, change f-silent to 0 | processed 1 | f-silent succeeded after 1, f-silent delist succeeded after 1 | ebay sandbox 2 asked 2 well | 1 channel-listing.publication-recorded",
   "g-forbidden=ran 1 1 1 | interval completed | read g-forbidden | processed 1 | g-forbidden failed after 1 authorization stopped | ebay sandbox 1 asked 0 well | 1 channel-listing.publication-recorded",
   "h-limited=ran 1 1 1 | interval completed | read h-limited | processed 1 | g-forbidden failed after 1 authorization stopped, h-limited pending after 1 rate-limited in 60s | ebay sandbox 2 asked 0 well 1/2 waits",
   "h-waits=ran 0 0 0 | interval completed | processed 0 | g-forbidden failed after 1 authorization stopped, h-limited pending after 1 rate-limited in 60s, i-waits pending after 0 | ebay sandbox 2 asked 0 well 1/2 waits",

@@ -198,7 +198,7 @@ describeDb("curve-objective rounds through live, preview and dry-run pages", () 
       await options.afterStatement?.(sql);
       return result;
     });
-    const services = createRepricingEngineRuntime({ db, eventStore, economics: { resolve } });
+    const services = createRepricingEngineRuntime({ db, eventStore, economics: { ...real, resolve } });
     const curveQueries = () => ({
       versions: statements.filter((sql) => sql.includes("pricing_demand_curve_versions")).length,
       points: statements.filter((sql) => sql.includes("pricing_demand_curve_points")).length,

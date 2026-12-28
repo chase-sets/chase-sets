@@ -81,7 +81,7 @@ describe("Catalog Source Observation detail read parity", () => {
     const { app, statements } = mounted(rows);
     const response = await app.request(route);
     expect(response.status).toBe(body === null ? 404 : 200);
-    await expect(response.json()).resolves.toEqual(body ?? missing);
+    await expect(response.json()).resolves.toEqual(body ? { ...body, picture_url: null } : missing);
     expect(statements).toEqual([
       {
         sql: expect.stringMatching(/^SELECT \*, .* FROM catalog_source_observations WHERE observation_id = \$1$/u),
