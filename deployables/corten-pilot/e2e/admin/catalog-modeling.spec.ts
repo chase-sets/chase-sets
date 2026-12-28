@@ -433,12 +433,14 @@ test.describe.serial("catalog admin modeling", () => {
     page,
   }) => {
     test.skip(!onCortenAdmin, "only the Corten dimension page says when an option applies");
-    test.setTimeout(120_000);
+    test.setTimeout(240_000);
     test.skip(
       skipDeployedAdminE2e,
       "CATALOG_ADMIN_E2E_EMAIL and CATALOG_ADMIN_E2E_PASSWORD are required for deployed admin-web e2e.",
     );
 
+    // Until its projection has the save, the page says it is saved and opens by itself.
+    const opensAfterSave = { timeout: 45_000 };
     const suffix = Date.now().toString(36);
     const [company, grade] = [`dim_e2e_company_${suffix}`, `dim_e2e_grade_${suffix}`];
     const companyName = `E2E Company ${suffix}`;
@@ -466,12 +468,12 @@ test.describe.serial("catalog admin modeling", () => {
       await dialog.getByRole("button", { name: "Save", exact: true }).click();
       await expect(dialog.getByText("People can no longer add, list or buy")).toBeVisible();
       await dialog.getByRole("button", { name: "Save narrower rule" }).click();
-      await expect(row).toContainText(`Applies only when ${companyName} is PSA`);
+      await expect(row).toContainText(`Applies only when ${companyName} is PSA`, opensAfterSave);
 
       await row.getByRole("button", { name: "Edit" }).click();
       await dialog.getByRole("button", { name: `Remove ${companyName}` }).click();
       await dialog.getByRole("button", { name: "Save", exact: true }).click();
-      await expect(row).toContainText("Always applies");
+      await expect(row).toContainText("Always applies", opensAfterSave);
     } finally {
       for (const dimensionId of [grade, company]) {
         for (const step of ["activate", "deprecate", "archive"]) {

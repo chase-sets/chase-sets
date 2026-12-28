@@ -21,6 +21,7 @@ type GoogleShoppingMcpServices = Pick<
 >;
 
 const GOOGLE_SHOPPING_PERMISSION = "google-shopping.manage";
+const MAX_REFRESH_WINDOW_DAYS = 36_500;
 
 function requireOperator(actor: ResolvedActor | null): ResolvedActor {
   if (!actor) {
@@ -43,6 +44,15 @@ function readOptionalPositiveInteger(args: Readonly<Record<string, unknown>>, ke
     throw new Error(`${key} must be a positive integer.`);
   }
   return parsed;
+}
+
+/** The cutoff is counted back from today, and there is no date that many days ago for a huge number. */
+function readRefreshWindowDays(args: Readonly<Record<string, unknown>>): number | undefined {
+  const days = readOptionalPositiveInteger(args, "refreshWindowDays");
+  if (days !== undefined && days > MAX_REFRESH_WINDOW_DAYS) {
+    throw new Error(`refreshWindowDays must be at most ${MAX_REFRESH_WINDOW_DAYS}.`);
+  }
+  return days;
 }
 
 function readDryRunMode(args: Readonly<Record<string, unknown>>): GoogleShoppingSyncMode {
@@ -109,7 +119,7 @@ export function createGoogleShoppingMcpHandlers(services: GoogleShoppingMcpServi
       {
         mode: readDryRunMode(args),
         limit: readOptionalPositiveInteger(args, "limit"),
-        refreshWindowDays: readOptionalPositiveInteger(args, "refreshWindowDays"),
+        refreshWindowDays: readRefreshWindowDays(args),
       },
       createActorEventStoreContext(scopedActor),
     );
@@ -134,7 +144,7 @@ export function createGoogleShoppingMcpHandlers(services: GoogleShoppingMcpServi
       filter: readFeedRowFilter(args),
       search: readMcpStringArgument(args, "search") ?? undefined,
       limit: readOptionalPositiveInteger(args, "limit"),
-      refreshWindowDays: readOptionalPositiveInteger(args, "refreshWindowDays"),
+      refreshWindowDays: readRefreshWindowDays(args),
     });
   };
 

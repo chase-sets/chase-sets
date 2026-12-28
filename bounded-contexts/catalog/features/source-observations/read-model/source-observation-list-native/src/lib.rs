@@ -1,5 +1,7 @@
 pub mod detail;
 pub mod evidence;
+#[cfg(test)]
+mod incumbent_tests;
 pub mod merge_candidates;
 pub mod product_contents;
 

@@ -248,6 +248,20 @@ pub fn strict_ulid(value: &str, prefix: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b.is_ascii_uppercase() && !b"ILOU".contains(&b)))
 }
 
+/// `parseSupportRequestId`: a ULID, 26 lowercase hex characters for a request that a
+/// released stock reservation opened, or a seed's name.
+pub fn support_request_id(value: &str) -> bool {
+    strict_ulid(value, "sup")
+        || value.strip_prefix("sup_").is_some_and(|body| {
+            let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+            let seeded = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_';
+            (body.len() == 26 && body.bytes().all(hex))
+                || body
+                    .strip_prefix("seed_")
+                    .is_some_and(|name| (1..=128).contains(&name.len()) && name.bytes().all(seeded))
+        })
+}
+
 /// The enforcement an event carries, as the handler binds it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Enforcement {
@@ -298,7 +312,7 @@ pub fn enforcement(
             let id = reference
                 .get("supportRequestId")
                 .and_then(Value::as_str)
-                .filter(|id| strict_ulid(id, "sup"))
+                .filter(|id| support_request_id(id))
                 .ok_or(REFUSED)?;
             Some(format!(
                 r#"{{"kind":"support-request","supportRequestId":{}}}"#,

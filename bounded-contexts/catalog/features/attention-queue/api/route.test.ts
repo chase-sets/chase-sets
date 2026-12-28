@@ -70,6 +70,7 @@ function cohortServices(size: number): CatalogAttentionQueueRouteServices {
     importJobs: { unitActivity: [], completeness: "complete" },
     pendingAliasCandidates: { total: 0, rows: [] },
     staleScopeRecords: { total: 0, rows: [] },
+    missingFields: [],
   };
   return {
     getCatalogAttentionQueueReadModel: async ({ window }) =>

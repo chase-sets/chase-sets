@@ -18,6 +18,9 @@ export const catalogScopeSyncBatchesEnglishTranslations = {
   "catalog.features.scopeSyncBatches.api.route.scope.record.id.required": "scopeRecordId is required.",
   "catalog.features.scopeSyncBatches.api.route.scope.kind.invalid": "selection.query.scopeKind is invalid.",
   "catalog.features.scopeSyncBatches.api.route.selection.mode.invalid": "selection.mode must be ids or matching-scope.",
+  "catalog.features.scopeSyncBatches.api.route.import.again.invalid": "importAgain must be true or false.",
+  "catalog.features.scopeSyncBatches.api.route.previewed.at.required":
+    "previewedAt is required to import again. Send the preview's resolvedAt.",
   "catalog.features.scopeSyncBatches.routes.admin.meta.title": "Scope Sync Batches | Catalog admin",
   "catalog.features.scopeSyncBatches.ui.page.catalog.operations": "Catalog operations",
   "catalog.features.scopeSyncBatches.ui.page.title": "Scope Sync Batches",
@@ -64,6 +67,9 @@ export const catalogScopeSyncBatchesEnglishTranslations = {
   "catalog.features.scopeSyncBatches.ui.page.scrydex.credit.limit": "Scrydex credit limit",
   "catalog.features.scopeSyncBatches.ui.page.circuit.breaker.failures": "Circuit-breaker failures",
   "catalog.features.scopeSyncBatches.ui.page.preview.batch": "Preview batch",
+  "catalog.features.scopeSyncBatches.ui.page.import.again": "Import again what is already imported",
+  "catalog.features.scopeSyncBatches.ui.page.import.again.description":
+    "Without this, scopes that are already imported are skipped. With it, their providers are asked again. Scrydex spends credits each time.",
   "catalog.features.scopeSyncBatches.ui.page.scope.record": "Scope Record",
   "catalog.features.scopeSyncBatches.ui.page.providers": "Providers",
   "catalog.features.scopeSyncBatches.ui.page.estimated.requests": "Estimated requests",
@@ -80,6 +86,11 @@ export const catalogScopeSyncBatchesEnglishTranslations = {
   "catalog.features.scopeSyncBatches.ui.page.plan.fingerprint": "Plan fingerprint",
   "catalog.features.scopeSyncBatches.ui.page.resolved.at": "Resolved at",
   "catalog.features.scopeSyncBatches.ui.page.scope.count": "Scope count",
+  "catalog.features.scopeSyncBatches.ui.page.already.imported": "Already imported",
+  "catalog.features.scopeSyncBatches.ui.page.already.imported.skipped":
+    "{count} of {scopes} scopes are already imported and will be skipped. The estimates still count them.",
+  "catalog.features.scopeSyncBatches.ui.page.already.imported.again":
+    "{count} of {scopes} scopes are already imported and will be imported again. The estimates count them.",
   "catalog.features.scopeSyncBatches.ui.page.provider.units.and.requests": "{providerKey} units / requests",
   "catalog.features.scopeSyncBatches.ui.page.preview.sample.caption": "Bounded Scope Sync Batch preview sample",
   "catalog.features.scopeSyncBatches.ui.page.confirm.and.enqueue": "Confirm and enqueue",
@@ -87,6 +98,9 @@ export const catalogScopeSyncBatchesEnglishTranslations = {
   "catalog.features.scopeSyncBatches.ui.page.state": "State",
   "catalog.features.scopeSyncBatches.ui.page.attempts": "Attempts",
   "catalog.features.scopeSyncBatches.ui.page.unit.reason": "Reason: {reason}",
+  "catalog.features.scopeSyncBatches.ui.page.unit.skipped": "Skipped: already imported, so no provider was asked.",
+  "catalog.features.scopeSyncBatches.ui.page.unit.partly.skipped":
+    "{skipped} of {total} provider units were already imported and skipped.",
   "catalog.features.scopeSyncBatches.ui.page.recovery": "Recovery",
   "catalog.features.scopeSyncBatches.ui.page.retry.unit": "Retry unit",
   "catalog.features.scopeSyncBatches.ui.page.batch.progress": "Batch progress",
