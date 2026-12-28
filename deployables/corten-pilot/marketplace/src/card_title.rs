@@ -182,7 +182,7 @@ pub fn slab_options(item: &CatalogItem, title: &str) -> Picks {
     }) else {
         return form;
     };
-    let mut picks = form.clone();
+    let mut picks = form;
     picks.insert(company.clone(), option.option_id.clone());
     for dimension in open.iter().filter(|d| &d.dimension_id != company) {
         // Gem Mint 10 and Pristine 10 are two grades, which a title tells apart in words. Two
