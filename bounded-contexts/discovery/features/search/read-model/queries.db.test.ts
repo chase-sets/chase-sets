@@ -251,6 +251,7 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
             suggestItems: (query, limit) => suggestDiscoveryItems(reader, query, fixtureVocabulary, limit),
             searchItems: unused,
             previewBulkAdd: unused,
+            listCardVariants: unused,
             rebuildSearchIndex: unused,
             projectors: [],
           });
@@ -312,6 +313,7 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
                 },
                 searchItems: unused,
                 previewBulkAdd: unused,
+                listCardVariants: unused,
                 rebuildSearchIndex: unused,
                 projectors: [],
               });
@@ -406,6 +408,7 @@ describe("searchDiscoveryItems keyset pagination continuity across rank/tiebreak
       suggestItems: (query, limit) => suggestDiscoveryItems(pool, query, vocabulary, limit),
       searchItems: unused,
       previewBulkAdd: unused,
+      listCardVariants: unused,
       rebuildSearchIndex: unused,
       projectors: [],
     });

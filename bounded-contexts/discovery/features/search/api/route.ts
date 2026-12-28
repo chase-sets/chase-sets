@@ -1,8 +1,11 @@
 import { Hono } from "hono";
+import { t } from "@chase-sets/localization";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
 import type { DiscoveryItemSearchServices } from "./runtime";
 import type { DiscoveryMarketActivityFilter } from "../read-model/queries";
 import { truncateDiscoverySearchQuery, truncateDiscoverySearchSuggestionQuery } from "../domain/normalization";
+
+const MAX_CARD_VARIANT_ITEMS = 250;
 
 export function discoveryItemSearchRoutes(services: DiscoveryItemSearchServices) {
   const app = new Hono<AuthenticatedApiEnv>();
@@ -26,6 +29,19 @@ export function discoveryItemSearchRoutes(services: DiscoveryItemSearchServices)
     const result = await services.previewBulkAdd(params);
 
     return c.json(result);
+  });
+
+  app.get("/card-variants", async (c) => {
+    const ids = (c.req.query("catalogItemIds") ?? "").split(",").map((id) => id.trim());
+    const catalogItemIds = [...new Set(ids.filter(Boolean))];
+    if (catalogItemIds.length === 0 || catalogItemIds.length > MAX_CARD_VARIANT_ITEMS) {
+      const message = t("discovery.features.search.api.route.card.variants.count");
+      return c.json({ error: { code: "validation_failed", message } }, 400);
+    }
+
+    const items = await services.listCardVariants(catalogItemIds);
+    c.header("Cache-Control", "public, max-age=60, stale-while-revalidate=300");
+    return c.json({ items });
   });
 
   app.get("/", async (c) => {
