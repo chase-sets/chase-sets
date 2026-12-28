@@ -10,6 +10,10 @@ import ts from "@chase-sets/typescript-compiler-api";
 // import a context's internal files. An entry is refused as soon as that is no longer true.
 export const checkedServerExports = new Map([
   [
+    "bounded-contexts/auth",
+    new Set(["createConnectorOAuthService", "parseReceiptLookupCredential", "resolveActorFromSessionId"]),
+  ],
+  [
     "bounded-contexts/channels",
     new Set([
       "CHANNELS_EBAY_ACCOUNT_DELETION_PATH",
@@ -26,12 +30,47 @@ export const checkedServerExports = new Map([
       "readAdmittedConnectorInboundEvents",
       "readConnectorLivenessAuthority",
       "readConnectorLivenessAuthorityInTransaction",
-      "reserveReadyToShipCanary",
+    ]),
+  ],
+  ["bounded-contexts/collections", new Set(["createSavedListAdditionTokens", "createSavedListRuntime"])],
+  ["bounded-contexts/customer-feedback", new Set()],
+  ["bounded-contexts/fulfillment", new Set()],
+  [
+    "bounded-contexts/identity",
+    new Set([
+      "createIdentityListingActivationAuthority",
+      "createIdentityOwnerEpochs",
+      "createLinkedPlatformAuthorizationStore",
+      "identitySeedIds",
+    ]),
+  ],
+  [
+    "bounded-contexts/inventory",
+    new Set(["createStorageLocationAuthority", "inventorySeedIds", "withInventoryMutationAttempt"]),
+  ],
+  [
+    "bounded-contexts/marketplace",
+    new Set([
+      "createManagedOfferWork",
+      "createMarketplaceApiClient",
+      "createMarketplaceOfferRuntime",
+      "marketplaceRealtimeManifest",
+      "marketplaceRealtimeTopicPolicyManifest",
+      "resolveOfferPaymentEnforcement",
     ]),
   ],
   [
     "bounded-contexts/pricing",
     new Set(["pricingRealtimeManifest", "processRepricingEvaluationJob", "repricingEnginePolicy"]),
+  ],
+  [
+    "bounded-contexts/settlement",
+    new Set([
+      "MARKETPLACE_LABEL_POSTAGE_POLICY_VERSION",
+      "createWalletRoutes",
+      "settlementPayoutFeePolicy",
+      "walletAdjustmentLimitsPolicy",
+    ]),
   ],
 ]);
 

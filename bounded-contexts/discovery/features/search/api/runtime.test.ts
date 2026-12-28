@@ -18,7 +18,7 @@ describe("Discovery search runtime telemetry", () => {
     const recordSearchQuery = vi.fn();
     let lexicalReads = 0;
     const db = interpretationDb((sql) => {
-      if (sql.startsWith("SELECT * FROM (")) {
+      if (sql.startsWith("SELECT *, (")) {
         lexicalReads++;
         return Array.from({ length: count }, (_, i) => ({
           catalog_item_id: `synthetic-lexical-${i}`,
@@ -63,7 +63,7 @@ describe("Discovery search runtime telemetry", () => {
   it.each([false, true])("bounded recovery outcomes: corrected, interpreted=%s", async (interpreted) => {
     const recordSearchQuery = vi.fn();
     const db = interpretationDb((sql, values) => {
-      if (sql.startsWith("SELECT * FROM") && values.some((value) => String(value).includes("| charizard")))
+      if (sql.startsWith("SELECT *, (") && values.some((value) => String(value).includes("| charizard")))
         return [{ catalog_item_id: "synthetic-corrected" }];
       return [];
     });
@@ -105,7 +105,7 @@ describe("Discovery search runtime telemetry", () => {
     const recordSearchQuery = vi.fn();
     const listReads: string[] = [];
     const db = interpretationDb((sql) => {
-      if (sql.startsWith("SELECT * FROM (")) {
+      if (sql.startsWith("SELECT *, (")) {
         listReads.push(sql);
         return sql.includes("OFFSET $") ? [] : [{ catalog_item_id: "synthetic-fresh" }];
       }
@@ -153,7 +153,7 @@ describe("Discovery search runtime telemetry", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
       const db = interpretationDb((sql) =>
-        sql.startsWith("SELECT * FROM (")
+        sql.startsWith("SELECT *, (")
           ? [{ catalog_item_id: "PRIVATE_ITEM_SENTINEL", title: "PRIVATE_TITLE_SENTINEL" }]
           : [],
       );
@@ -196,7 +196,7 @@ describe("Discovery search runtime telemetry", () => {
             }
             return { rows: [{ literal: false, prefix: false, candidates: ["charizard"] }] as Row[], rowCount: 1 };
           }
-          if (sql.startsWith("SELECT * FROM") && values.includes("(chraizard | charizard)")) {
+          if (sql.startsWith("SELECT *, (") && values.includes("(chraizard | charizard)")) {
             if (fault === "corrected-row-query") {
               faultCalls++;
               throw failure;
@@ -277,7 +277,7 @@ describe("Discovery search runtime telemetry", () => {
     const recordSearchQuery = vi.fn();
     const embed = vi.fn(async () => ({ vectors: [[1]], totalTokens: 1 }));
     const db = interpretationDb((sql, values) =>
-      sql.startsWith("SELECT * FROM") && values.includes("dim_seed_grade") ? [{ catalog_item_id: "zard-psa-10" }] : [],
+      sql.startsWith("SELECT *, (") && values.includes("dim_seed_grade") ? [{ catalog_item_id: "zard-psa-10" }] : [],
     );
     const runtime = createDiscoveryItemSearchRuntime(
       { ...deps(), db },
@@ -679,7 +679,7 @@ describe("Discovery search runtime Query Vocabulary", () => {
     const db: PgQueryable = {
       query: async <Row>(sql: string, values: readonly unknown[] = []) => {
         bindings.push(...values);
-        const page = sql.startsWith("SELECT * FROM (") ? rows(sql) : [];
+        const page = sql.startsWith("SELECT *, (") ? rows(sql) : [];
         return { rows: page as Row[], rowCount: page.length };
       },
     };

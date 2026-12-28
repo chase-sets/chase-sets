@@ -343,6 +343,12 @@ export const authEnglishTranslations = {
   "auth.support.apiSupport.passkeyRoutes.add.crossSite": "This request didn't come from Chase Sets.",
   "auth.support.apiSupport.passkeyRoutes.add.recentRequired": "Sign in again, then add your passkey right after.",
   "auth.support.apiSupport.passkeyRoutes.add.sessionRequired": "Only the person signed in can add a passkey.",
+  "auth.support.apiSupport.passkeyRoutes.remove.crossSite": "This request didn't come from Chase Sets.",
+  "auth.support.apiSupport.passkeyRoutes.remove.onlyWay":
+    "This passkey is the only way you can sign in. Set a password, add another passkey, or sign in once with an email link first.",
+  "auth.support.apiSupport.passkeyRoutes.remove.recentRequired": "Sign in again, then remove your passkey right after.",
+  "auth.support.apiSupport.passkeyRoutes.remove.sessionRequired":
+    "Only the person signed in can see or remove their passkeys.",
   "auth.support.apiSupport.passkeyRoutes.sign.in.before.adding.a.passkey":
     "Sign in before adding a passkey to an existing account.",
   "auth.support.apiSupport.passkeyRoutes.unknown.passkey.credential": "Unknown passkey credential.",

@@ -153,6 +153,25 @@ describe("the shell's menus", () => {
     expect(menus()[0].open).toBe(true);
   });
 
+  it("keeps the menu open for a press in a window one of its buttons opened, wherever that is drawn", () => {
+    document.querySelector("details p").innerHTML = `<button commandfor="look">Appearance</button>`;
+    document
+      .querySelector("main")
+      .insertAdjacentHTML("beforeend", `<dialog id="look" open><label>Dark</label><button>Close</button></dialog>`);
+    press("#look label");
+    press("#look button");
+    press("#look");
+    expect(menus()[0].open).toBe(true);
+    press("h1");
+    expect(menus()[0].open).toBe(false);
+  });
+
+  it("closes the menu for a press in a window something else opened", () => {
+    document.querySelector("main").insertAdjacentHTML("beforeend", `<dialog id="other" open><p>Other</p></dialog>`);
+    press("#other p");
+    expect(menus().map((menu) => menu.open)).toEqual([false, true]);
+  });
+
   it("closes on Escape and gives the focus back to the menu's button", () => {
     const button = document.querySelector("summary");
     button.tabIndex = 0;

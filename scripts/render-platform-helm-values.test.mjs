@@ -303,6 +303,25 @@ describe("render platform Helm values", () => {
       }
     }
   });
+  it("holds money added by card as Prepaid Balance on staging's API and worker together, and nowhere else", () => {
+    const setting = "SETTLEMENT_PREPAID_BALANCE_ENABLED";
+    const staging = buildPlatformHelmStagingValues({ repoRoot });
+    for (const name of ["platform-api", "platform-worker"]) {
+      // One entry that no override can turn into another value.
+      expect(
+        staging.components[name].env.filter((entry) => entry.name === setting),
+        name,
+      ).toEqual([{ name: setting, value: "true" }]);
+      expect(staging.components[name].envOverrides ?? {}, name).not.toHaveProperty(setting);
+    }
+    expect(staging.global?.envOverrides ?? {}).not.toHaveProperty(setting);
+    for (const [name, values] of Object.entries({
+      base: buildPlatformHelmValues({ repoRoot }),
+      production: buildPlatformHelmProductionValues({ repoRoot }),
+      preview: buildPlatformHelmPreviewValues({ repoRoot }),
+    }))
+      expect(JSON.stringify(values), name).not.toContain(setting);
+  });
   it("closes only production checkout and removes the reader-less Shopify switch", () => {
     const values = buildPlatformHelmValues({ repoRoot });
     const staging = buildPlatformHelmStagingValues({ repoRoot });
@@ -798,6 +817,7 @@ describe("render platform Helm values", () => {
     expect(stagingWorker.env).toEqual([
       ...baselineWorker.env.filter((entry) => !stagingEbayEnv.some(({ name }) => name === entry.name)),
       ...stagingEbayEnv,
+      { name: "SETTLEMENT_PREPAID_BALANCE_ENABLED", value: "true" },
       scalerEntry,
       ...doksWorkerCategoryHostEnv,
       ...doksWorkerSearchHostEnv,
@@ -1015,6 +1035,7 @@ describe("render platform Helm values", () => {
           ...(entry.name === "EBAY_APPLICATION_CLIENT_SECRET" ? { secretKey: "EBAY_SANDBOX_CERT_ID" } : {}),
         })),
         { name: "EBAY_OAUTH_RUNAME", secret: true, secretKey: "EBAY_SANDBOX_RUNAME" },
+        { name: "SETTLEMENT_PREPAID_BALANCE_ENABLED", value: "true" },
         {
           name: "EBAY_RECEIPT_LOOKUP_STAGING_ACTOR_JSON",
           secret: true,
@@ -1626,7 +1647,7 @@ spec:
     expect(
       Object.fromEntries(Object.entries(values.components).map(([name, component]) => [name, component.env.length])),
     ).toEqual({
-      "platform-api": 133,
+      "platform-api": 134,
       "platform-bootstrap": 60,
       "platform-worker": 134,
     });

@@ -246,6 +246,7 @@ const cortenPilotCheckPaths = [
   /^bounded-contexts\/[^/]+\/context\.json$/,
   /^bounded-contexts\/discovery\/features\/item-detail\/domain\/rail-analytics-vocabulary\.json$/,
   /^bounded-contexts\/catalog\/features\/dimensions\/api\/seed\.ts$/,
+  /^contracts\/catalog-seed\/ids\.ts$/,
   /^infrastructure\/platform-runtime\/mcp-activity-reasons\.ts$/,
 ];
 
@@ -2325,8 +2326,8 @@ const hostedDbAdmissionCorpusSeeds = [
     deltaReason: "DB-required footprint executes on the PR fast lane independently of the shared targeted lane",
   },
   {
-    name: "non-DB issue-readiness path",
-    changedFiles: ["scripts/issue-readiness.mjs"],
+    name: "non-DB label registry path",
+    changedFiles: ["scripts/label-registry.mjs"],
     eventName: "pull_request",
     expected: { db: false, e2e: false, integrationRisk: false, clusterPreview: false },
     expectedAffectedWorkspaces: [],
@@ -2354,7 +2355,7 @@ const hostedDbAdmissionCorpusSeeds = [
   },
   {
     name: "merge-group full-battery control",
-    changedFiles: ["scripts/issue-readiness.mjs"],
+    changedFiles: ["scripts/label-registry.mjs"],
     eventName: "merge_group",
     expected: { db: false, e2e: false, integrationRisk: false, clusterPreview: false },
     expectedAffectedWorkspaces: [],
@@ -4835,7 +4836,7 @@ describe("change-scope", () => {
     const baseDir = path.join(process.cwd(), "repo");
     const scope = classifyChanges({
       baseDir,
-      changedFiles: [".github/workflows/review-cadence-digest.yml"],
+      changedFiles: [".github/workflows/public-docs-stale-review.yml"],
       workspaces: [workspace(baseDir, "deployables", "public-web", "@test/public-web")],
     });
 
@@ -5222,6 +5223,14 @@ describe("change-scope", () => {
 
     expect(select(dimensions + "seed.ts")).toBe(true);
     expect(select(dimensions + "route.ts")).toBe(false);
+  });
+
+  it("requires the Corten pilot check when Catalog's seed ids change, whose printing field it tests", () => {
+    const seed = "contracts/catalog-seed/";
+    const select = (file) => classifyChanges({ changedFiles: [file], workspaces: [] }).cortenPilotCheckRequired;
+
+    expect(select(seed + "ids.ts")).toBe(true);
+    expect(select(seed + "ids.test.ts")).toBe(false);
   });
 
   it("requires the Corten pilot check when the agent activity reasons change, whose sentences it tests", () => {

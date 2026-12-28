@@ -1432,6 +1432,7 @@
   "scope_detail.candidate_review_jobs.failure.title": "Job failed",
   "scope_detail.candidate_review_jobs.failure.unknown": "No error details were recorded.",
   "scope_detail.candidate_review_jobs.catalog_items.none": "None",
+  "scope_detail.candidate_review_jobs.catalog_items.pending": "Listed when the job ends.",
   "scope_detail.candidate_review_jobs.next_page": "Older completed jobs",
   "scope_detail.candidate_review_jobs.first_page": "Newest completed jobs",
   "scope_detail.journey.title": "Scope journey",

@@ -1701,6 +1701,11 @@ describe("marketplace listing runtime", () => {
         feeLocks: [],
       });
       const owned = { accountId: "acc_seller", listingId: "lst_channel" };
+      // The seller can open it: its reference price answers what the evidence policy asks.
+      expect(await services.getListingReadiness(owned)).toMatchObject({
+        publicationScope: "channel-only",
+        evidenceReadiness: { ready: expect.any(Boolean), requirements: expect.any(Object) },
+      });
       for (const command of [
         () => services.publishListing(listingTestCommand("listing.publish", owned), context),
         () =>
@@ -3984,6 +3989,31 @@ describe("native Listing creation requires a resolved shipping measure", () => {
     expect(resolveListingTerms).not.toHaveBeenCalled();
     expect(allEvents).toHaveLength(0);
   });
+
+  it.each(["createListing", "createListingFromInventorySnapshot"] as const)(
+    "starts no photo in %s once nobody waits for the answer",
+    async (create) => {
+      const { allEvents, services, resolveMeasure, putObject } = createFixture();
+      resolveMeasure();
+      const photos = {
+        listingPhotoUploads: [
+          { body: new Uint8Array([1, 2, 3]), contentType: "image/png", originalFilename: "front.png", altText: null },
+        ],
+        signal: AbortSignal.abort(),
+      };
+
+      await expect(
+        create === "createListing"
+          ? services.createListing(listingTestCommand("listing.create", { ...createParams, ...photos }), context)
+          : services.createListingFromInventorySnapshot(
+              listingTestCommand("listing.create", { ...inventorySnapshot, ...photos }),
+              context,
+            ),
+      ).rejects.toMatchObject({ name: "ListingPhotosTooSlowError" });
+      expect(putObject).not.toHaveBeenCalled();
+      expect(createdEvents(allEvents)).toHaveLength(0);
+    },
+  );
 
   it("creates a channel-only Listing for supply without a shipping measure", async () => {
     const { allEvents, services, resolveListingTerms } = createFixture();

@@ -16,7 +16,7 @@ named here does not exist for this pilot.
 
 ## Evidence And Redaction Rules
 
-For production packages, use the shared [Operator-Package Target Reachability](../../.agents/skills/delivery/SKILL.md#operator-package-target-reachability) gate before package READY, at host signal and at window-open re-verification. The #7728 inventory includes Account Channels, connection and publication routes, the manual-sync download route, Admin `/catalog/catalog-items/<id>`, Seller Portal entry, all sign-in hops and tooling/API calls. Never claim a reservation or send a mutating download request to prove reachability. Preserve read-only Phase A, performer/custody and no-redelivery gates; routing evidence is neither authenticated data proof nor execution GO.
+For production packages, use the shared [Operator-Package Target Reachability](./operator-boundary.md#operator-package-target-reachability) gate before package READY, at host signal and at window-open re-verification. The #7728 inventory includes Account Channels, connection and publication routes, the manual-sync download route, Admin `/catalog/catalog-items/<id>`, Seller Portal entry, all sign-in hops and tooling/API calls. Never claim a reservation or send a mutating download request to prove reachability. Preserve read-only Phase A, performer/custody and no-redelivery gates; routing evidence is neither authenticated data proof nor execution GO.
 
 Evidence for phase-1 operator actions is the `phase1WatchLog` record referenced
 in #7728 and #7729. This runbook does not define its wire format; capture the
@@ -168,100 +168,6 @@ cancelled, when the seller puts them back from the same section, or on their own
 within about a minute of the run ending while a paired extension is checking in.
 If the run ended while coverage was dark, first check that TCGplayer sales made
 since the upload are reflected in stock, then put the listings back.
-
-### Ready to Ship Founder Canary
-
-**Live no-go.** The package for [#11555 Intake a qualified Ready to Ship canary through the claimed connector](https://github.com/chase-sets/chase-sets/issues/11555)
-does not authorize launch or intake. Do not open Chrome or sign in until the
-exact head has passed independent review and the founder window is separately
-admitted. A qualified receipt is not sale authority. Real sale effects require
-Todd to separately authorize that exact opaque page claim for the already-paired
-connection, after teardown and before the handoff expires. Require hosted
-exact-head DB proof for the owner claim before lifting this no-go. Never
-substitute a scheduled pull, generic connector claim, or direct ingest.
-
-1. In a clean Windows checkout of the independently reviewed head, confirm the
-   previous isolated profile is gone. Use the already-paired connection and
-   pairing IDs from its private Chase Sets pairing detail, not a new pairing.
-   Set `$t0` to the UTC start of the admitted window, before launching the
-   profile. Use a new run name. Preparation grants no extension of the 15-minute
-   window and does not start Chrome. Run from the repository root:
-
-   ```powershell
-   $probe = 'bounded-contexts/channels/features/connector-client/integrations/order-authority-probe/package.mjs'
-   $run = Join-Path (Get-Location).Path 'artifacts/9115/<new-run-name>'
-   node $probe --prepare-founder-canary --out $run --t0 $t0 --reviewed-head $reviewedHead `
-     --connection-id $connectionId --pairing-id $pairingId --cadence-ms 30000 `
-     --cadence-source 'https://github.com/chase-sets/chase-sets/issues/8607#issuecomment-5983720229'
-   node $probe --verify --out $run
-   ```
-
-   Stop on any refusal. The packager creates the root with a non-inherited
-   ACL granting full control only to the current Windows user, before creating
-   the key or any child directories. Do not elevate or try to fix a denied run.
-
-2. Only after the no-go is lifted, use the exact `launchCommand` from the
-   private `preparation.json`. Todd signs in privately in that isolated profile;
-   do not copy cookies or use another profile. Set Downloads inside that profile
-   and enable **Ask where to save each file**. In `chrome://extensions`, load
-   only `<run>/package` unpacked, confirm the recorded `extensionId`, and open
-   the recorded `captureUrl`. In that helper console only, invoke
-   `await orderAuthorityCapture.run()` once, with no arguments. Do not open the
-   portal console or capture screenshots, traces, raw responses, or identifiers.
-
-3. Attest the same seller and isolated session throughout. For both brackets,
-   confirm the fixed **Last 2 years** range before reading the count. Transcribe
-   the **Ready to Ship** quick-filter label, then the adjacent count once after
-   the display settles. The after-count must come from a fresh, settled Orders
-   view after the worker responds. Stop on any range change, stale count, label
-   mismatch, missing detail, or refusal. The worker requires one closed first
-   page and requests at most three matching details; there is no range
-   correction, fallback, pagination, or retry.
-
-4. Save `ready-to-ship-handoff.json` only in `<run>/custody` and the two scrubbed
-   files, `selector-receipt.json` and `selector-inventory.json`, only in
-   `<run>/receipt`. A refused run has no handoff. Do not move a download from
-   an unprotected location, export the handoff or key, or copy the whole run.
-   Verify the export with `node $probe --verify-export --out $run`.
-
-5. Remove the extension from that exact profile, confirm absence and record its
-   actual UTC time, close the isolated browser, and dispose of only that
-   profile. Confirm there are no processes for it and the directory is gone.
-   Record the observed removal and verify the two-file export again:
-
-   ```powershell
-   node $probe --record-removal --extension-absent --extension-absent-at $observedUtc --out $run
-   node $probe --verify-export --out $run
-   ```
-
-   The CLI checks directory absence and records the attestation; it cannot
-   verify the operator actually removed the extension or that Chrome exited.
-   Share only the verified receipt pair. Stop on decline, expiry, missed
-   teardown, or absent authorization; do not reopen or retry the page. The
-   earlier of five minutes after capture and the run deadline ends custody.
-
-6. Only in a separately authorized intake window, enable the platform API's
-   `CHANNELS_READY_TO_SHIP_CANARY_OWNER_USER_ID` for Todd's user. Leave it unset
-   otherwise. With the same pairing still active and the connector idle, Todd
-   separately approves the exact `canary.pageClaim` from the verified receipt:
-
-   ```powershell
-   node $probe --release-founder-canary --out $run --page-claim $approvedPageClaim `
-     --connection-id $connectionId --pairing-id $pairingId
-   ```
-
-   In the existing Chase Sets owner session, submit the private
-   `<run>/custody/ready-to-ship-owner-request.json` as the JSON body of one
-   `POST /api/channels/connections/<connectionId>/connector-pairing/ready-to-ship-canary`.
-   Do not put the body, credentials, or key on a command line, in logs, or in
-   evidence. Remove the private request file after submission or refusal.
-   The server checks the digest of the released sale bytes, claim, pairing
-   and expiry. The digest detects changes to this request; the founder session
-   supplies authority. A `204` confirms arming or acknowledges an identical
-   request without arming again. The paired connector's next eligible claim
-   gets one lease capped by the handoff deadline; it does not access TCGplayer.
-   Do not create a second release after a lost reply or expiry. A post or report
-   acknowledgement is transport evidence, not Inventory acceptance.
 
 ### Manual-Sync Round Trip
 
@@ -478,6 +384,88 @@ so an item sold elsewhere can still sell there. Tell sellers before turning it o
 release from before the switch does the same. Connections stay stored. A seller who disconnects
 while it is off is disconnected here only: tell them to remove access on eBay too.
 Account-deletion notices are still received and handled.
+
+### Custom labels for listings made on eBay
+
+`EBAY_LISTING_LABELS_ENABLED` lets sellers give the eBay listings they already have a custom label
+(SKU) from Chase Sets. It is off unless an environment sets it to `"true"`. The API and the worker
+each have their own, beside `EBAY_PRODUCTION_CONNECTION_ENABLED` and set in the same way:
+
+- The API's switch shows sellers the page and takes their confirmations.
+- The worker's switch is the one that lets anything go to eBay. With it off, a list is never read and
+  a confirmed one is never sent.
+
+To turn it on, set the worker's first and then the API's. To stop, set the worker's to `"false"`
+first, then the API's. A switch takes effect when its process restarts, so sending has stopped once
+no worker with the old setting runs any more.
+
+The seller reads a list, picks listings and confirms. The `channels.ebay-listing-labels` job reads
+eBay and stock again, leaves out what changed, and uploads one file through eBay's
+[Sell Feed API](https://developer.ebay.com/api-docs/sell/feed/overview.html). The file holds only
+listing numbers and labels, so it cannot change a price, quantity or policy. A file is uploaded at
+most once. If eBay's answer is lost, the job asks eBay about the task, and then looks at the listings.
+
+Limits:
+
+- A seller's listings are read for labels at most 12 times in 24 hours. A batch usually uses up to 6:
+  the list, the check before sending and up to 4 looks for the labels. A late retry or a failed
+  look adds one. These reads do not use up the seller's own 24 listing checks, but count toward the
+  daily limit for all sellers together.
+- A look that fails is tried again after 1, 2 and 4 hours and then once a day.
+- If a try stops after the check and before the upload, the next one goes by that check's full read
+  of eBay when it is at most 5 minutes old. That happens when making the task fails, when the
+  seller's eBay access can't be used at that moment, or when a hold on changes to eBay appears. Stock
+  and the seller's setup are always looked at again. A label the seller types on eBay in those
+  minutes is not noticed, and ours replaces it.
+- A confirmation older than an hour is not sent.
+- The connection is looked at in the transaction right before the upload. A seller who disconnects
+  in the moment between that and the upload may still get the labels they confirmed.
+
+#### The trial on one listing
+
+This has never run against eBay. The setting is for a whole environment, so do this while only one
+seller has eBay connected there. It must have passed before a second seller connects, or before the
+setting is on anywhere with more than one:
+
+1. Choose a connected seller who agreed to it, and one listing on their eBay without a custom label.
+   Note its title, price, quantity, photos, shipping and policies.
+2. On the seller's **eBay listings** page, open **Add custom labels**, read the list, tick only that
+   listing and confirm.
+3. Wait until the page says the label is on eBay. That can take a few minutes after eBay accepts it.
+4. Compare the listing in Seller Hub with the notes. Only the custom label may differ.
+5. Check eBay listings again in Chase Sets. The listing must now show the item it was matched to.
+
+The trial has to confirm what eBay's documentation leaves open. Write down each answer on
+[#14261 [channels] Bring a seller's existing eBay listings into inventory without retyping them](https://github.com/chase-sets/chase-sets/issues/14261),
+without the seller's data:
+
+- **The file.** eBay takes a file without a `Header` and `SiteID`. If it does not, the page says the
+  label was not sent or was refused, and the listing is unchanged.
+- **The task statuses.** Each `eBay's status for a label file` log line gives the status and the
+  seconds since the task was made and the upload began. Expect `QUEUED` or `IN_PROCESS`, then
+  `COMPLETED`, and then **Accepted by eBay** or **On eBay** on the page. `CREATED` after an upload
+  means that eBay has no file yet.
+- **The upload window.** The same line shows that the file followed its task within seconds and was
+  taken. That eBay takes no file more than an hour after the task was made comes from its
+  documentation alone, and the job relies on it: it calls a file that has not arrived after 65 minutes
+  not sent. A trial that works cannot show this, so note it as not confirmed.
+- **Only the label changed.** The comparison in step 4 found no other difference.
+
+If anything else changed, or an answer other than that last part of the window is missing, stop as
+described above. Never upload a file again by hand because its outcome is unknown: read the listing in
+Seller Hub first.
+
+With both switches off, sellers no longer see the page and nothing new is sent. The worker still
+follows files eBay already has. Labels already set stay on eBay, and the seller can change them in
+Seller Hub.
+
+A warning named `a step of an eBay label file did not work` gives the connection, the task, the step
+and eBay's error numbers. It never contains a token or eBay's full answer.
+
+Note of 2026-12-28: eBay will end the Trading API call this file is built on,
+[ReviseFixedPriceItem](https://developer.ebay.com/devzone/xml/docs/reference/ebay/ReviseFixedPriceItem.html),
+on June 30, 2027, and points to `updateListing` in its Listing API instead. We found no end date for
+the feed itself. Check that page again before relying on this after that date.
 
 ### Closed Chase Sets accounts
 

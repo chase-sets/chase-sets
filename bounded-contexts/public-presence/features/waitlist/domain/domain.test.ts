@@ -538,4 +538,34 @@ describe("waitlist signup domain", () => {
       }),
     ).toThrow("already been admitted");
   });
+
+  it("never admits a release check's own signup", () => {
+    const [recorded] = decideWaitlistSignup(initialWaitlistSignupState, {
+      type: "RecordWaitlistSignup",
+      email: "ops+smoke-production-1-1@chasesets.com",
+      role: "both",
+      interests: ["low-sales-fees"],
+      marketingConsentAcceptedAt: null,
+      source: {
+        pagePath: "/",
+        referrer: null,
+        utmSource: null,
+        utmMedium: null,
+        utmCampaign: null,
+        utmContent: null,
+        utmTerm: null,
+      },
+      recordedAt: "2026-07-01T00:00:00.000Z",
+    });
+    const state = evolveWaitlistSignup(initialWaitlistSignupState, recorded!);
+
+    expect(() =>
+      decideWaitlistSignup(state, {
+        type: "AdmitWaitlistSignup",
+        waveNumber: 1,
+        invitationId: "wvi_1_check",
+        admittedAt: "2026-07-31T00:00:00.000Z",
+      }),
+    ).toThrow("release check");
+  });
 });

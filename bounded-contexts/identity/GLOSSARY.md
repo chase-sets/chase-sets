@@ -308,7 +308,7 @@ An **Account Profile** is an Account's Profile as other users meet it. It is the
 
 An **Account Profile Report** records that one Account reported another Account's profile. Identity publishes it as `identity.account-profile.report-submitted` v1 and Platform Operations queues it as Reported Content. The reporting user, route and attempt stay Identity-private.
 
-An authenticated Account can submit one Account Profile Report per target Account. The response acknowledges receipt without identifying an eligible target or confirming that a report was recorded.
+An authenticated Account can submit one Account Profile Report per target Account. The response acknowledges receipt without identifying an eligible target or confirming that a report was recorded. A target that cannot be an Account id is refused instead.
 
 ### Contact Method
 

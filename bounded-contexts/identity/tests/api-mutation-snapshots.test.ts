@@ -525,6 +525,7 @@ describe("Identity API mutation snapshots", () => {
       "/internal/auth/users/usr_1/sms-code",
       "/internal/auth/users/usr_1/password-credential",
       "/internal/auth/users/usr_1/passkey-credential",
+      "/internal/auth/users/usr_1/passkey-credential/disable",
     ]) {
       const credential = await requestJson(app, path, {
         method: "POST",

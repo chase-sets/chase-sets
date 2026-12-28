@@ -249,6 +249,12 @@ describe("channel-listing-composition-scope-fence", () => {
           "Supply the public photos of a seller's active Marketplace listings for new eBay listings; absent, nothing new can be listed on eBay.",
       },
       {
+        portName: "ebayListingLabelsEnabled",
+        providedBy: "platform-api, platform-worker",
+        purpose:
+          "Let sellers give the eBay listings they already have custom labels; absent or false, no label is offered or sent.",
+      },
+      {
         portName: "liveExportShadowImports",
         providedBy: "inventory",
         purpose:
@@ -259,11 +265,6 @@ describe("channel-listing-composition-scope-fence", () => {
         providedBy: "inventory",
         purpose:
           "Hold outbound channel work while an account's switch to Chase Sets waits for the Live export that verifies it.",
-      },
-      {
-        portName: "readyToShipCanaryOwnerUserId",
-        providedBy: "platform-api",
-        purpose: "Name the one owner who may arm the ready-to-ship canary; unset keeps it closed.",
       },
       {
         portName: "readSoldStockCosts",

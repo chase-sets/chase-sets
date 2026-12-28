@@ -36,7 +36,9 @@ it.each([
 ] as const)(
   "keeps the suggestion, bulk preview, and item routes distinct in $runtimeProfile with $backend",
   async ({ runtimeProfile, backend }) => {
-    const items = [{ catalogItemId: "item-1", slug: "ember", title: "Ember", subtitle: null, category: null }];
+    const items = [
+      { catalogItemId: "item-1", slug: "ember", title: "Ember", subtitle: null, cardVariant: null, category: null },
+    ];
     const preview = {
       totalMatches: 0,
       eligibleCount: 0,

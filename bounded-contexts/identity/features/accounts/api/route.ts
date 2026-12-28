@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { submitAccountManagement } from "../../account-management/api/route-support";
 import type { AccountManagementServices } from "../../account-management/api/runtime";
 import { parseTypedIdBoundary } from "@chase-sets/http/typed-id";
+import { parseAccountId } from "@chase-sets/primitives/typed-ids";
 import { accountEnforcementReasonCodes, accountEnforcementReversalReasonCodes } from "@chase-sets/event-core";
 import type { IdentityApiEnv } from "../../../api";
 import { PLATFORM_ADMIN_ROLE_KEY } from "../../../support/runtime-support/common";
@@ -62,6 +63,11 @@ export function accountRoutes(services: AccountServices, accountManagement?: Acc
     const body = await c.req.json();
     const context = c.get("context");
     const accountId = parseTypedIdBoundary(body.accountId, "acc", "accountId");
+    try {
+      parseAccountId(accountId);
+    } catch (error) {
+      return c.json(validationFailed(error), 400);
+    }
     try {
       const result = await services.commandHandler({
         streamId: `identity.account-${accountId}`,

@@ -620,6 +620,9 @@ infrastructure/**/target
 !bounded-contexts/payments/features/refunds/integrations/transactional-email/refund-email-runner/**/*.rs
 !bounded-contexts/payments/features/refunds/integrations/transactional-email/refund-email-runner/**/Cargo.toml
 !bounded-contexts/payments/features/refunds/integrations/transactional-email/refund-email-runner/**/Cargo.lock
+!bounded-contexts/payments/features/refunds/integrations/refund-effect-runner/**/*.rs
+!bounded-contexts/payments/features/refunds/integrations/refund-effect-runner/**/Cargo.toml
+!bounded-contexts/payments/features/refunds/integrations/refund-effect-runner/**/Cargo.lock
 !bounded-contexts/payments/features/refunds/read-model/refund-runner/**/*.rs
 !bounded-contexts/payments/features/refunds/read-model/refund-runner/**/Cargo.toml
 !bounded-contexts/payments/features/refunds/read-model/refund-runner/**/Cargo.lock
@@ -1055,6 +1058,7 @@ bounded-contexts/payments/features/payments/integrations/order-input/order-input
 bounded-contexts/payments/features/payments/integrations/transactional-email/payment-email-runner/**/target
 bounded-contexts/payments/features/payments/read-model/payment-runner/**/target
 bounded-contexts/payments/features/refunds/integrations/transactional-email/refund-email-runner/**/target
+bounded-contexts/payments/features/refunds/integrations/refund-effect-runner/**/target
 bounded-contexts/payments/features/refunds/read-model/refund-runner/**/target
 bounded-contexts/payments/features/wallet-funding/api/wallet-funding-reconciliation-runner/**/target
 bounded-contexts/payments/features/wallet-funding/read-model/wallet-funding-runner/**/target
@@ -1174,6 +1178,10 @@ deployables/platform-worker/native/**/target
 !bounded-contexts/discovery/support/market-support/sitemap-backend/**/*.rs
 !bounded-contexts/discovery/support/market-support/sitemap-backend/**/Cargo.toml
 !bounded-contexts/discovery/support/market-support/sitemap-backend/**/Cargo.lock
+!bounded-contexts/inventory/features/inventory-items/api/inventory-api/**/*.rs
+!bounded-contexts/inventory/features/inventory-items/api/inventory-api/**/Cargo.toml
+!bounded-contexts/inventory/features/inventory-items/api/inventory-api/**/Cargo.lock
+!bounded-contexts/inventory/features/inventory-items/api/inventory-api/src/import_sources.json
 !bounded-contexts/marketplace/features/listings/domain/native-public-gallery/**/*.rs
 !bounded-contexts/marketplace/features/listings/domain/native-public-gallery/**/Cargo.toml
 !bounded-contexts/marketplace/features/listings/domain/native-public-gallery/**/Cargo.lock
@@ -1214,6 +1222,7 @@ bounded-contexts/discovery/features/item-detail/read-model/item-page-backend/**/
 bounded-contexts/discovery/support/market-support/account-detail-backend/**/target
 bounded-contexts/discovery/support/market-support/listing-detail-backend/**/target
 bounded-contexts/discovery/support/market-support/sitemap-backend/**/target
+bounded-contexts/inventory/features/inventory-items/api/inventory-api/**/target
 bounded-contexts/marketplace/features/listings/domain/native-public-gallery/**/target
 bounded-contexts/notifications/features/notification-center/api/notifications-api/**/target
 bounded-contexts/ordering/features/orders/api/ordering-api/**/target

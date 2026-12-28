@@ -8,6 +8,7 @@ import { looseFolds } from "./closed-folds.mjs";
 import { coveredStops } from "./covered-stops.mjs";
 import { fixturePicture } from "./fixture-pictures.mjs";
 import { axeRules, paintedContrast, unmarkedChoices } from "./forced-colors.mjs";
+import { menuWindowGivesFocusBack } from "./menu-windows.mjs";
 import { readerZone, timesAreTheReaders, zoneIsKnown } from "./reader-zone.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
@@ -513,6 +514,66 @@ async function setPage(page) {
       assert((await link.boundingBox()).height >= 40, "a set's links can be tapped at " + width);
   }
   await page.setViewportSize({ width: 390, height: 844 });
+}
+
+// Cards that differ only in their printing are told apart wherever they are offered, and the longest
+// printing's name is whole in the narrowest tile.
+async function printings(page, js, theme) {
+  const longest = "Premium Parallel Set - Master Ball";
+  const show = (at) => at.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  for (const [width, height] of WIDTHS) {
+    await page.setViewportSize({ width, height });
+    await visit(page, "/search?q=printings");
+    const tiles = page.locator("#results > li");
+    for (const [n, printing] of ["Nonfoil", "Foil", "Standard Set", longest].entries())
+      await expect(tiles.nth(n).getByText(printing, { exact: true })).toBeVisible();
+    const name = tiles.nth(3).getByText(longest, { exact: true });
+    const { lines, whole } = await name.evaluate((el) => {
+      const [box, tile] = [el.getBoundingClientRect(), el.closest("li").getBoundingClientRect()];
+      const words = document.createRange();
+      words.selectNodeContents(el);
+      const text = words.getBoundingClientRect();
+      return {
+        lines: Math.round(box.height / parseFloat(getComputedStyle(el).lineHeight)),
+        whole:
+          text.right <= tile.right + 1 && text.bottom <= box.bottom + 1 && getComputedStyle(el).overflow === "visible",
+      };
+    });
+    assert(whole, "the longest printing is whole at " + width);
+    if (width === 320) assert(lines > 1, "the longest printing takes more than a line at 320");
+    // The tiles in the long one's row end level. Cards rise into place one after another, so this
+    // waits for the row to settle.
+    await expect
+      .poll(() =>
+        tiles.evaluateAll((all) => {
+          const top = Math.round(all[3].getBoundingClientRect().top);
+          const row = all.filter((tile) => Math.abs(tile.getBoundingClientRect().top - top) <= 1);
+          const feet = row.map((tile) => tile.querySelector(".search-page__intents").getBoundingClientRect().bottom);
+          return row.length > 1 && Math.max(...feet) - Math.min(...feet) <= 1;
+        }),
+      )
+      .toBe(true);
+    if (js) await capture(page, "printing-browse-" + width, theme);
+    await show(tiles.nth(3));
+    if (js) await capture(page, "printing-browse-long-" + width, theme);
+
+    await visit(page, "/items/master-ball");
+    const head = page.locator(".item-detail__identity");
+    await expect(head.getByText(longest, { exact: true })).toBeVisible();
+    if (js) await capture(page, "printing-item-" + width, theme);
+    await visit(page, "/items/charizard");
+    const like = page.getByRole("region", { name: "More like this" });
+    await expect(like.getByText("Standard Set Foil", { exact: true })).toBeVisible();
+    await show(like);
+    if (js) await capture(page, "printing-similar-" + width, theme);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  if (!js) return;
+  await page.locator(".market-nav__search-slot input").fill("slime");
+  const suggested = page.locator('#header-search-list [role="option"]');
+  await expect(suggested.nth(1)).toContainText("Magic 2011 #161 \u00b7 Nonfoil");
+  await expect(suggested.nth(2)).toContainText("Magic 2011 #161 \u00b7 Foil");
+  await capture(page, "printing-suggestions-390", theme);
 }
 
 // An outline button is filled with `--background`. In the page that is a card's color, in both modes
@@ -1532,6 +1593,23 @@ async function refusedAppearance() {
   await page.context().close();
 }
 
+async function appearanceGivesFocusBack() {
+  const page = await open(true, "reduce", "light");
+  await page.context().addCookies([{ name: "chase_sets_session", value: "appearance-saved", url: origin }]);
+  const menu = page.locator("details[data-shell-menu]").filter({ has: page.getByLabel("Account menu") });
+  const opener = menu.getByRole("button", { name: "Appearance", exact: true });
+  const window = page.getByRole("dialog", { name: "Appearance" });
+  await menuWindowGivesFocusBack(page, "/account/security", {
+    button: menu.locator(":scope > summary"),
+    opener,
+    link: menu.getByRole("link", { name: "Payment methods", exact: true }),
+    window,
+    choice: window.getByLabel("System", { exact: true }),
+    focused: opener,
+  });
+  await page.context().close();
+}
+
 async function reviewMatches(js, theme) {
   const page = await open(js, theme === "dark" ? "no-preference" : "reduce", theme);
   const writes = [];
@@ -2310,6 +2388,68 @@ async function accountPages(js, theme, forcedColors = "none") {
   await page.context().close();
 }
 
+/** The passkeys a person has: each says when it was added and used, asks before it goes, and stays when it is the only way in. */
+async function ownPasskeys(js, theme, forcedColors = "none") {
+  const page = await open(js, "reduce", theme, forcedColors);
+  const as = (value) => page.context().addCookies([{ name: "chase_sets_session", value, url: origin }]);
+  const main = page.locator("main");
+  const removes = main.getByRole("button", { name: "Remove passkey", exact: true });
+  const center = (part) => part.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  const inside = async (part, name) => {
+    const [box, width] = [await part.boundingBox(), page.viewportSize().width];
+    assert(box && box.x >= 0 && box.x + box.width <= width, name + " is inside the screen at " + width);
+  };
+  for (const [width, height] of [
+    [320, 844],
+    [1280, 900],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await as("guard");
+    await visit(page, "/account/security");
+    await expect(removes).toHaveCount(2);
+    for (const remove of await removes.all()) {
+      await inside(remove, "Remove passkey");
+      assert((await remove.boundingBox()).height >= 44, "Remove passkey is an easy target");
+    }
+    await center(removes.last());
+    await capture(page, "account-passkeys-" + width, theme, js);
+    await removes.last().tap();
+    const asks = page.getByRole("dialog", { name: /^Remove the passkey added / });
+    await expect(asks).toBeVisible();
+    assert(await asks.evaluate((el) => el.matches(":modal")), "removing a passkey asks in a modal");
+    await inside(asks, "The question");
+    if (js) await auditPanel(page, asks, "Remove a passkey", theme);
+    await capture(page, "account-passkey-remove-" + width, theme, js);
+    await asks.getByRole("button", { name: "Cancel", exact: true }).tap();
+    await expect(asks).toBeHidden();
+    await removes.last().tap();
+    await asks.getByRole("button", { name: "Remove passkey", exact: true }).tap();
+    await expect(main.getByText("Your passkey was removed. You're signed out everywhere else.")).toBeInViewport({
+      ratio: 1,
+    });
+
+    // A removal that was not confirmed says so first, and the same one can be sent again.
+    await visit(page, "/account/security");
+    await page
+      .locator("#remove-passkey-dialog-crd_key input[name=passkey_id]")
+      .evaluate((el) => (el.value = "crd_down"));
+    await center(removes.last());
+    await removes.last().tap();
+    await asks.getByRole("button", { name: "Remove passkey", exact: true }).tap();
+    await expect(main.getByText(/^We couldn't confirm that your passkey was removed/)).toBeInViewport({ ratio: 1 });
+    await inside(main.getByRole("button", { name: "Try again", exact: true }), "Try again");
+    await capture(page, "account-passkey-unconfirmed-" + width, theme, js);
+
+    await as("guard_email");
+    await visit(page, "/account/security");
+    await expect(removes).toHaveCount(0);
+    const stays = main.getByText(/^This is the only way you can sign in/);
+    await center(stays);
+    await capture(page, "account-passkey-only-" + width, theme, js);
+  }
+  await page.context().close();
+}
+
 /** The browser makes a passkey and the page hands it on. WebAuthn takes a named host, so this one is localhost. */
 async function addPasskey() {
   const host = origin.replace("127.0.0.1", "localhost");
@@ -2701,6 +2841,9 @@ try {
   await accountPages(true, "light");
   await accountPages(false, "dark");
   await accountPages(true, "dark", "active");
+  await ownPasskeys(true, "light");
+  await ownPasskeys(false, "dark");
+  await ownPasskeys(true, "dark", "active");
   await addPasskey();
   await shippingAddresses(true, "light");
   await shippingAddresses(false, "dark");
@@ -2734,6 +2877,7 @@ try {
   await editAppearance(true);
   await editAppearance(false);
   await refusedAppearance();
+  await appearanceGivesFocusBack();
   for (const [js, motion, theme] of [
     [true, "no-preference", "dark"],
     [true, "reduce", "light"],
@@ -2794,6 +2938,7 @@ try {
     assert(await photos.nth(1).isChecked());
     await emptyCatalog(page, js, theme);
     await setPage(page);
+    await printings(page, js, theme);
     await outlineFill(page, theme);
     await categoryNames(page, js, theme);
     await visit(page, "/items/luna-plush");

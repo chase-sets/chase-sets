@@ -82,6 +82,15 @@
       "lockScope": "job:job:channels.ebay-listing-checks.lane-{lane}"
     },
     {
+      "id": "channels.ebay-listing-labels",
+      "schedule": { "kind": "durable", "laneCount": 1 },
+      "runnerExport": "createChannelsEbayListingLabelRunners",
+      "group": "jobs",
+      "order": 62,
+      "runtimeProfiles": ["proof", "public"],
+      "lockScope": "job:job:channels.ebay-listing-labels.lane-{lane}"
+    },
+    {
       "id": "channels-drift-reconciliation",
       "schedule": {
         "kind": "interval",
@@ -183,6 +192,7 @@
     "ebay-connection",
     "ebay-orders",
     "ebay-publication",
+    "ebay-listing-labels",
     "ebay-account-deletion",
     "connector-feed",
     "connections",
@@ -268,6 +278,11 @@
       "purpose": "Supply the public photos of a seller's active Marketplace listings for new eBay listings; absent, nothing new can be listed on eBay."
     },
     {
+      "portName": "ebayListingLabelsEnabled",
+      "providedBy": "platform-api, platform-worker",
+      "purpose": "Let sellers give the eBay listings they already have custom labels; absent or false, no label is offered or sent."
+    },
+    {
       "portName": "liveExportShadowImports",
       "providedBy": "inventory",
       "purpose": "Check each automatic TCGplayer Live export as an Inventory import that is never applied; absent, exports persist as snapshots only."
@@ -276,11 +291,6 @@
       "portName": "readInventoryCutoverHold",
       "providedBy": "inventory",
       "purpose": "Hold outbound channel work while an account's switch to Chase Sets waits for the Live export that verifies it."
-    },
-    {
-      "portName": "readyToShipCanaryOwnerUserId",
-      "providedBy": "platform-api",
-      "purpose": "Name the one owner who may arm the ready-to-ship canary; unset keeps it closed."
     },
     {
       "portName": "readSoldStockCosts",
@@ -1024,6 +1034,26 @@
       }
     },
     {
+      "id": "channels.ebay-listing-labels",
+      "owner": "channels",
+      "risk": "critical",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/channels/features/ebay-connection/api/route.ts:POST /connections/:id/listing-labels",
+        "api-client:bounded-contexts/channels/features/ebay-listing-labels/api/feed.ts:POST Hee98978c1102#1",
+        "api-client:bounded-contexts/channels/features/ebay-listing-labels/api/feed.ts:POST H2131e562d4de#1"
+      ],
+      "visibleDestination": { "description": "The page presents the listings that can get a label, the ones the seller confirmed and what became of each, read back in the same transaction as the request." },
+      "proof": {
+        "authoritativeResponse": "A confirmation names the exact list the seller was shown under the locked seller binding. The worker reads eBay and stock again and leaves out what changed, commits that a file is on its way before it uploads it once, and learns a lost answer from the task and the listings, never from a second upload.",
+        "tests": [
+          "bounded-contexts/channels/features/ebay-listing-labels/tests/feed-file.test.ts",
+          "bounded-contexts/channels/features/ebay-listing-labels/tests/listing-labels.test.ts",
+          "bounded-contexts/channels/features/ebay-listing-labels/tests/listing-labels.db.test.ts"
+        ]
+      }
+    },
+    {
       "id": "channels.ebay-order-checked",
       "owner": "channels",
       "risk": "important",
@@ -1293,22 +1323,6 @@
       }
     },
     {
-      "id": "channels.ready-to-ship-canary-arming",
-      "owner": "channels",
-      "risk": "critical",
-      "strategy": "snapshot-return",
-      "surfaces": [
-        "api-route:bounded-contexts/channels/features/connector-feed/api/routes.ts:POST /:id/connector-pairing/ready-to-ship-canary"
-      ],
-      "visibleDestination": {
-        "description": "The founder receives an arming acknowledgement only; no page payload, optimistic sale acceptance, or follow-up read is exposed."
-      },
-      "proof": {
-        "authoritativeResponse": "204 means the one-use page is committed against the live pairing. The reservation and Inventory sale are separate outcomes; stale, foreign, or repeated requests do not get a successful arming response.",
-        "tests": ["bounded-contexts/channels/features/tcgplayer-orders/tests/tcgplayer-orders.db.test.ts"]
-      }
-    },
-    {
       "id": "channels.connection-command-snapshots",
       "owner": "channels",
       "risk": "important",
@@ -1404,6 +1418,11 @@
       "classification": "slice",
       "purpose": "The ebay-publication slice sends price and quantity changes to the eBay listings a seller manages in Chase Sets, and holds back stock eBay sold before its order was read.",
       "expectedConsumers": ["Channels module composition and platform worker"]
+    },
+    "ebay-listing-labels": {
+      "classification": "slice",
+      "purpose": "The ebay-listing-labels slice gives a seller's existing eBay listings the custom labels that tie them to inventory, once the seller confirms each, and follows every label to its outcome.",
+      "expectedConsumers": ["Channels module composition, eBay connection routes and platform worker"]
     },
     "ebay-account-deletion": {
       "classification": "slice",

@@ -242,6 +242,7 @@ components:
         - "DATABASE_POOL_MAX"
         - "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED"
         - "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS"
+        - "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED"
         - "CATALOG_ASSET_PUBLIC_BASE_URL"
         - "CHASE_SETS_RUNTIME_PROFILE"
         - "STRIPE_PUBLISHABLE_KEY"
@@ -523,6 +524,8 @@ components:
         value: "8080"
       - name: "PROJECTION_INLINE_APPLY_ENABLED"
         value: "false"
+      - name: "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED"
+        value: "false"
       - name: "READ_CONSISTENCY_READINESS_NOTIFICATIONS_ENABLED"
         value: "false"
       - name: "READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED"
@@ -585,6 +588,8 @@ components:
       - name: "EBAY_OAUTH_RUNAME"
         secret: true
         secretKey: "EBAY_SANDBOX_RUNAME"
+      - name: "SETTLEMENT_PREPAID_BALANCE_ENABLED"
+        value: "true"
       - name: "EBAY_RECEIPT_LOOKUP_STAGING_ACTOR_JSON"
         secret: true
         secretKey: "EBAY_RECEIPT_LOOKUP_STAGING_ACTOR_JSON"
@@ -949,6 +954,8 @@ components:
       - name: "EBAY_OAUTH_RUNAME"
         secret: true
         secretKey: "EBAY_SANDBOX_RUNAME"
+      - name: "SETTLEMENT_PREPAID_BALANCE_ENABLED"
+        value: "true"
       - name: "PLATFORM_WORK_SIGNAL_SCALER_DATABASE_URL"
         secret: true
         secretKey: "PLATFORM_WORK_SIGNAL_SCALER_DATABASE_URL"

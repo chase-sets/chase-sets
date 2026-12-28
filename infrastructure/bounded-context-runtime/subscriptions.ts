@@ -40,6 +40,7 @@ import {
   withProjectionTransaction as runProjectionTransaction,
 } from "./projection-transactions";
 import {
+  advanceActiveProjectionGeneration,
   applyLagMetrics,
   areSubscribedReceiptEventsApplied,
   calculateOutstandingEventCount,
@@ -209,6 +210,7 @@ export type ContextSubscriptionRunner = Readonly<{
   runOnce: (context?: ProjectionRunContext) => Promise<ProjectorRunResult>;
   getStatus: () => ContextSubscriptionStatus;
   refreshStatus: () => Promise<ContextSubscriptionStatus>;
+  getSourcePool?: () => PgTransactionalPool;
   /** A recent source head shared by every subscription of the source; see readSharedSourceHeadGlobalPosition. */
   readSharedSourceHead?: () => Promise<GlobalPosition>;
   /** Unlike refreshStatus, counts only events this subscription handles, so other traffic never reads as backlog. */
@@ -838,6 +840,7 @@ export function createSubscriptionRunner(
         subscription.streamPrefixes,
       ),
     getStatus: () => ({ ...status }),
+    getSourcePool: () => sourcePool,
     readSharedSourceHead: () => readSharedSourceHeadGlobalPosition(sourcePool),
     readBacklog: async () => {
       // The checkpoint is read first: progress made during these reads can only overstate the backlog.
@@ -2081,9 +2084,15 @@ export async function rebuildLocalProjectionHandlerSets(
     for (const runner of sortSubscriptionRunners(runners)) {
       const runnerContext = contextFor(runner);
       runnerContext?.throwIfLeaseLost?.();
+      // Before the reset for a rebuild that dies halfway, and below for rows read before the replay ended.
+      await advanceActiveProjectionGeneration(pool, runner);
       await runner.reset(runnerContext);
     }
     await drainRunnerPassesWith(runners, contextFor);
+    for (const runner of runners) {
+      contextFor(runner)?.throwIfLeaseLost?.();
+      await advanceActiveProjectionGeneration(pool, runner);
+    }
   });
 }
 

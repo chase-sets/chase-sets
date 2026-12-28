@@ -5,7 +5,10 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
-use corten::{http::header, prelude::ToJson};
+use corten::{
+    http::{StatusCode, header},
+    prelude::ToJson,
+};
 
 use crate::api::{ApiError, Caller, Method, segment};
 use platform::receipt::Receipt;
@@ -393,6 +396,18 @@ pub struct ReviewJob {
 pub struct ReviewProgress {
     pub completed: u64,
     pub total: u64,
+    /// What a running job's finished candidates came to. Its result says so once it ends.
+    #[serde(default)]
+    pub counts: Option<ReviewCounts>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewCounts {
+    pub promoted: u64,
+    pub deferred: u64,
+    pub skipped_not_eligible: u64,
+    pub failed: u64,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
@@ -1456,6 +1471,18 @@ impl Kind {
     }
 }
 
+/// Why an item was not published, and the first of the required fields it has no value for.
+pub struct NotPublished {
+    pub error: ApiError,
+    pub missing_field: Option<String>,
+}
+
+impl From<reqwest::Error> for NotPublished {
+    fn from(error: reqwest::Error) -> Self {
+        NotPublished { error: error.into(), missing_field: None }
+    }
+}
+
 /// The catalog calls. A trait because the caller is the shared crate's.
 pub trait Catalog {
     /// A page of `kind`, with the list's query (`search=..&status=..&limit=50&offset=0`).
@@ -1468,6 +1495,8 @@ pub trait Catalog {
     /// refuses it when that revision has been replaced.
     async fn command_at(&self, method: Method, kind: Kind, rest: &str, body: &Value, revision: &str)
     -> Result<Written, ApiError>;
+    /// Publishes a catalog item.
+    async fn publish_item(&self, id: &str, body: &Value) -> Result<Written, NotPublished>;
     /// What a bulk change of `kind` would do: `body` is `{ action, selection }`.
     async fn bulk_preview(&self, kind: Kind, body: &Value) -> Result<Preview, ApiError>;
     /// Starts a bulk change of `kind`: its job (202), which runs it.
@@ -1515,6 +1544,22 @@ impl Catalog for Caller<'_> {
             .json(body);
         let (_, receipt): (Value, _) = self.write(req).await?;
         Ok(Written { receipt })
+    }
+
+    async fn publish_item(&self, id: &str, body: &Value) -> Result<Written, NotPublished> {
+        let path = format!("{API}/{}{}", Kind::Items.path(), under(id, &["publish"]));
+        let res = self.request(Method::POST, &path, CATALOG).json(body).send().await?;
+        let status = StatusCode::from_u16(res.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+        if status.is_success() {
+            return Ok(Written { receipt: Receipt::from_response(res.headers()) });
+        }
+        let body: Value = res.json().await.unwrap_or_default();
+        let text = |value: &Value| value.as_str().map(str::to_owned);
+        let error = &body["error"];
+        Err(NotPublished {
+            error: ApiError::Status { status, code: text(&error["code"]), message: text(&error["message"]).unwrap_or_default() },
+            missing_field: text(&error["missingFieldIds"][0]),
+        })
     }
 
     async fn bulk_preview(&self, kind: Kind, body: &Value) -> Result<Preview, ApiError> {

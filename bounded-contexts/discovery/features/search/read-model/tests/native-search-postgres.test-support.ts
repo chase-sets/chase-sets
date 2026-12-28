@@ -57,6 +57,7 @@ function mounted(db: PgQueryable, rescueEnabled: boolean) {
 type Page = {
   items: {
     catalog_item_id: string;
+    card_variant: string | null;
     market_summary?: { lowest_price_currency_code: string | null; lowest_price_amount: string | null };
   }[];
   nextCursor: string | null;
@@ -89,6 +90,13 @@ async function seedMore(db: PgQueryable) {
   );
   await db.query(
     "INSERT INTO discovery_search_catalog_dimension_options(option_id,dimension_id,code,label) VALUES ('opt_mint','dim_seed_condition','mint','mint')",
+  );
+  await db.query(
+    `UPDATE discovery_search_items AS item SET blueprint_id=printed.blueprint_id,
+ field_filter_values=field_filter_values || jsonb_build_array(jsonb_build_object('fieldId','fld_seed_card_variant','label','Card Variant','value',lower(printed.label),'valueLabel',printed.label))
+ FROM (VALUES ('cat_a','bpr_seed_lorcana_card_print','Nonfoil'),('cat_b','bpr_seed_magic_card_print','Foil'),
+ ('cat_c','bpr_seed_pokemon_sealed_product','booster-pack'),('cat_d','bpr_seed_pokemon_card_single','Standard Set')) AS printed(id,blueprint_id,label)
+ WHERE item.catalog_item_id=printed.id`,
   );
   await db.query(
     `UPDATE discovery_search_items SET dimension_filter_values=dimension_filter_values || '[{"dimensionId":"dim_seed_condition","optionId":"opt_mint","label":"condition","optionLabel":"mint"}]'::jsonb WHERE catalog_item_id='cat_a'`,
@@ -145,9 +153,12 @@ export async function compareNativeSearch(connection: string, seed: (db: PgQuery
           assert.deepEqual((await db.query("SELECT system_user = 'scram-sha-256:'||current_user AS scram")).rows, [
             { scram: true },
           ]);
+          // The refused write fails its transaction, which then could not commit.
+          await db.query("SAVEPOINT refused");
           await expect(db.query(`DELETE FROM ${schema}.discovery_search_items WHERE false`)).rejects.toMatchObject({
             code: "42501",
           });
+          await db.query("ROLLBACK TO SAVEPOINT refused");
         },
         { isolationLevel: "repeatable read" },
       );
@@ -216,7 +227,10 @@ export async function compareNativeSearch(connection: string, seed: (db: PgQuery
           }
           const ranked = "search=charizard&limit=2&includeTotal=true";
           const first = await compare(ranked);
-          expect(first.answer.items.map((i) => i.catalog_item_id)).toEqual(["cat_b", "cat_c"]);
+          expect(first.answer.items.map((i) => [i.catalog_item_id, i.card_variant])).toEqual([
+            ["cat_b", "Foil"],
+            ["cat_c", null],
+          ]);
           expect(first.answer.category_counts.length).toBeGreaterThan(0);
           const cursor = first.answer.nextCursor;
           assert(cursor);
@@ -235,12 +249,15 @@ export async function compareNativeSearch(connection: string, seed: (db: PgQuery
           expect(
             (await compare("dimension.form=raw&marketActivity=offers")).answer.items.map((i) => i.catalog_item_id),
           ).toEqual(["cat_b"]);
-          expect((await compare("search=SV+0007%2F198")).answer.retrievalMode).toBe("structured");
+          const structured = await compare("search=SV+0007%2F198");
+          expect(structured.answer.retrievalMode).toBe("structured");
+          expect(structured.answer.items.map((i) => i.card_variant)).toEqual(["Standard Set"]);
           expect((await compare("search=SV+0009")).answer.items).toHaveLength(0);
           expect((await compare("search=charzard")).answer.retrievalMode).toBe("corrected");
           expect((await compare("search=mint+charizard")).answer.interpretation).toBeDefined();
           const rescued = await compare("search=unmatched", true);
           expect(rescued.answer.retrievalMode).toBe("rescue");
+          expect(rescued.answer.items.map((i) => i.card_variant)).toEqual(["Nonfoil", "Foil"]);
           expect(rescued.kinds.has("SemanticCandidates")).toBe(true);
           expect([...completed].sort()).toEqual(
             [

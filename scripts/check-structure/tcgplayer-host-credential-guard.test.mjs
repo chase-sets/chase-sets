@@ -201,7 +201,7 @@ describe("TCGplayer host and credential boundary", () => {
     ],
     [
       ".github/workflows/catalog.yml",
-      "run: |\n  node \\\n    ./bounded-contexts/channels/features/connector-client/integrations/order-authority-probe/worker.js",
+      "run: |\n  node \\\n    ./bounded-contexts/channels/features/connector-client/domain/history-read.ts",
     ],
     [".github/workflows/catalog.yml", "uses: ./deployables/tcgplayer-operator-extension"],
   ])("denies a browser-only module dependency in %s", (file, source) => {

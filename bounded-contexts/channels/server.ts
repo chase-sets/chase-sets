@@ -37,7 +37,6 @@ export {
   listConnectorLivenessCandidates,
 } from "./features/connector-feed/read-model/liveness";
 export { connectorAuditMiddleware } from "./features/connector-feed/api/routes";
-export { reserveReadyToShipCanary } from "./features/outbound-sync/api/ready-to-ship-canary";
 export { ebayListingChecksWaitingSql } from "./features/ebay-connection/read-model/waiting-listing-checks";
 export { outboundWorkWaitingSql } from "./features/outbound-sync/read-model/waiting-work";
 export type { ConnectorAuditReason, ConnectorIdentity } from "./features/connector-feed/domain/contracts";
@@ -117,6 +116,7 @@ export {
   createChannelsEbayCredentialRefreshRunners,
   createChannelsEbaySellerSetupReconciliationRunners,
   createChannelsEbayListingCheckRunners,
+  createChannelsEbayListingLabelRunners,
   createChannelsOutboundRunners,
   createChannelsReconciliationRunners,
   accountScopedWorkerContext,

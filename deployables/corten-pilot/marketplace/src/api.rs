@@ -2902,6 +2902,8 @@ pub struct Item {
     pub subtitle: Option<String>,
     pub description: Option<String>,
     pub blueprint: Option<Blueprint>,
+    #[serde(default)]
+    pub blueprint_id: Option<String>,
     /// `active` or not.
     pub status: String,
     #[serde(default)]
@@ -3397,11 +3399,21 @@ pub struct SimilarItem {
     pub slug: String,
     pub title: String,
     pub subtitle: Option<String>,
+    /// Which printing of a card it is. Absent for anything else, and from an older API.
+    #[serde(default)]
+    pub card_variant: Option<String>,
     #[serde(default)]
     pub image_urls: Vec<String>,
     #[serde(default)]
     pub product_asset_sets: Vec<AssetSet>,
     pub image_fallback: Option<ImageFallback>,
+}
+
+impl SimilarItem {
+    /// Its printing, unless its subtitle says it.
+    pub fn printing(&self) -> Option<&str> {
+        crate::printing::unsaid(self.card_variant.as_deref(), self.subtitle.as_deref())
+    }
 }
 
 /// `DiscoverySimilarItemsResponse`, the part the page reads.
@@ -4120,6 +4132,9 @@ pub struct Suggestion {
     pub title: String,
     pub subtitle: Option<String>,
     pub category: Option<String>,
+    /// Which printing of a card it is, as in [`SimilarItem`].
+    #[serde(default)]
+    pub card_variant: Option<String>,
     /// The item's page's slug (`/items/{slug}`), which the header search's suggestion opens.
     #[serde(default)]
     pub slug: Option<String>,
@@ -5724,6 +5739,23 @@ pub struct SecurityUser {
     pub updated_at: String,
 }
 
+/// The signed-in user's passkeys (Auth's `GET /api/auth/passkeys`), newest first. `can_remove` is false
+/// while the one listed is their only way to sign in.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Passkeys {
+    pub items: Vec<Passkey>,
+    pub can_remove: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Passkey {
+    pub id: String,
+    pub added_at: String,
+    pub last_used_at: Option<String>,
+}
+
 /// A member of an account (Identity's `Membership`), the fields the team page shows.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
@@ -6247,6 +6279,11 @@ pub trait SecurityCalls {
     /// Add the passkey `credential` is of to the signed-in user, for the browser that sent `headers`. The
     /// write's receipt when there is one.
     async fn add_passkey(&self, headers: &HeaderMap, credential: &Credential<'_>) -> Result<Option<Receipt>, ApiError>;
+    /// The signed-in user's own passkeys.
+    async fn passkeys(&self) -> Result<Passkeys, ApiError>;
+    /// Remove the signed-in user's passkey `id`, for the browser that sent `headers`. The write's receipt
+    /// when there is one.
+    async fn remove_passkey(&self, headers: &HeaderMap, id: &str) -> Result<Option<Receipt>, ApiError>;
 }
 
 impl SecurityCalls for Caller<'_> {
@@ -6262,6 +6299,16 @@ impl SecurityCalls for Caller<'_> {
         // Without it Auth registers a new person.
         body.insert("addToSignedInUser".into(), true.into());
         let req = as_posted(self.request(Method::POST, "/api/auth/passkeys/register", AUTH), headers).json(&body);
+        self.write::<serde_json::Value>(req).await.map(|(_, receipt)| receipt)
+    }
+
+    async fn passkeys(&self) -> Result<Passkeys, ApiError> {
+        self.read("/api/auth/passkeys", AUTH).await
+    }
+
+    async fn remove_passkey(&self, headers: &HeaderMap, id: &str) -> Result<Option<Receipt>, ApiError> {
+        let path = format!("/api/auth/passkeys/{}/remove", segment(id));
+        let req = as_posted(self.request(Method::POST, &path, AUTH), headers).json(&serde_json::json!({}));
         self.write::<serde_json::Value>(req).await.map(|(_, receipt)| receipt)
     }
 
@@ -6806,6 +6853,9 @@ pub struct SellerListing {
     pub max_units_per_customer_account: Option<u64>,
     /// `draft`, `active`, `paused` or `withdrawn`.
     pub status: String,
+    /// `native` or `channel-only`. An API of an earlier release does not say.
+    #[serde(default)]
+    pub publication_scope: Option<String>,
     /// `ListingPauseReason`: `seller`, `inventory-capacity`, `policy-input-missing` or
     /// `channel-inbound-dark`. `None` when no reason was recorded.
     pub pause_reason: Option<String>,
@@ -6821,6 +6871,12 @@ pub struct SellerListing {
 }
 
 impl SellerListing {
+    /// It is sold on the seller's other channels only: Marketplace refuses to publish it and to change
+    /// its price, quantity or limits.
+    pub fn channel_only(&self) -> bool {
+        self.publication_scope.as_deref() == Some("channel-only")
+    }
+
     /// See [`left_in_stock`].
     pub fn left_in_stock(&self) -> Option<u64> {
         left_in_stock(&self.status, self.quantity_cap, self.visible_quantity)
@@ -12193,7 +12249,7 @@ pub struct EbayOrderToCheck {
     pub inventory_item_id: Option<String>,
     pub quantity: Option<u64>,
     pub sold_at: String,
-    /// `unmapped`, `refused`, `in-check`, `cancelled` or `quantity-changed`.
+    /// `unmapped`, `refused`, `in-check`, `cancelled`, `refunded` or `quantity-changed`.
     pub reason: String,
     /// Why Channels could not match an `unmapped` line.
     pub detail: Option<String>,

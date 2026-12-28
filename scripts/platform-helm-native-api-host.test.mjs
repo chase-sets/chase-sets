@@ -64,6 +64,7 @@ const crates = {
   checkout: "bounded-contexts/checkout/features/sessions/api/checkout-api",
   collections: "bounded-contexts/collections/features/saved-lists/api/collections-api",
   discovery: "bounded-contexts/discovery/features/item-detail/api/discovery-api",
+  inventory: "bounded-contexts/inventory/features/inventory-items/api/inventory-api",
   notifications: "bounded-contexts/notifications/features/notification-center/api/notifications-api",
   ordering: "bounded-contexts/ordering/features/orders/api/ordering-api",
   payments: "bounded-contexts/payments/features/payments/api/payments-api",
@@ -205,6 +206,7 @@ describe("the platform API's native host in its pod", () => {
       expect(shared).toEqual(
         expect.arrayContaining([
           "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS",
+          "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED",
           "CATALOG_ASSET_PUBLIC_BASE_URL",
           "STRIPE_PUBLISHABLE_KEY",
         ]),
