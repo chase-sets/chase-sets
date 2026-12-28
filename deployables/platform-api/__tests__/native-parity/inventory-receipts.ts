@@ -104,3 +104,19 @@ export async function seedReceipts(pool: PgTransactionalPool, items: Readonly<Re
     }
   }
 }
+
+/** Adds to an item's stock as the API does, and says where that is. */
+export async function addStock(pool: PgTransactionalPool, n: number, version: number, quantityDelta: number) {
+  const [stored] = await createPostgresEventStore({ pool }).appendToStream({
+    streamId: stockEvents(n),
+    expectedVersion: version,
+    context: {
+      tenantId: "tnt_identity",
+      audit: { performedByUserId: id("usr", 1), forAccountId: accounts.owner },
+    } as unknown as EventStoreContext,
+    events: [
+      { eventType: "inventory.item.adjusted", payload: { itemId: item(n), quantityDelta, reason: words } as never },
+    ],
+  });
+  return Number(stored!.globalPosition);
+}

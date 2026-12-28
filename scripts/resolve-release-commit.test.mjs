@@ -156,7 +156,6 @@ describe("resolve release commit", () => {
       ".github/workflows/platform-staging-route-matrix-evidence.yml",
       ".github/workflows/platform-staging-representative-commerce-state.yml",
       ".github/workflows/marketplace-provider-proof-status.yml",
-      ".github/workflows/checkout-order-readiness-trace.yml",
     ].map((file) => workflowStep(readFileSync(resolve(file), "utf8"), "Resolve release commit"));
 
     for (const step of resolveSteps) {

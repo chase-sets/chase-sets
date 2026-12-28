@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { resolveRolePermissions } from "@chase-sets/auth-context";
 import { createInMemoryEventStore, buildTransportEvent } from "@chase-sets/event-core/test-support";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
@@ -39,7 +40,10 @@ export const post = (body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
-export function withActor(requestContext = context) {
+export function withActor(
+  requestContext = context,
+  access: Partial<NonNullable<MarketplaceApiEnv["Variables"]["actor"]>> = {},
+) {
   const app = new Hono<MarketplaceApiEnv>();
   app.use("*", async (c, next) => {
     c.set("context", requestContext);
@@ -47,11 +51,12 @@ export function withActor(requestContext = context) {
       tenantId: requestContext.tenantId,
       accountId: requestContext.audit.forAccountId,
       userId: requestContext.audit.performedByUserId,
-      permissions: ["platform-policy.manage"],
+      permissions: [...resolveRolePermissions("owner"), "platform-policy.manage"],
       roleKey: "platform-admin",
       sessionId: "ses_test",
       membershipId: "mbr_test",
       authenticatedAt: now.toISOString(),
+      ...access,
     });
     await next();
   });
