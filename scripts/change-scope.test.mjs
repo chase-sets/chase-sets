@@ -4850,7 +4850,6 @@ describe("change-scope", () => {
     [".github/workflows/platform-pr.yml", true],
     [".github/workflows/platform-ephemeral-verification.yml", false],
     [".github/workflows/platform-production.yml", false],
-    [".github/workflows/platform-production-memory-probe.yml", false],
     [".github/workflows/platform-production-stale-helm-recovery.yml", false],
     [".github/workflows/platform-compose-boot-smoke.yml", false],
     [".github/workflows/platform-pr-scope.yml", false],

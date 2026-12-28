@@ -159,5 +159,23 @@ describeDb("what anyone may read of a product's Listings", () => {
     const { items } = await listSellerListings(pool, { accountId: "acc_photos", photoDelivery });
     expect(items.map((row) => row.evidence.map((entry) => entry.photoId))).toEqual([["lpho_1"]]);
     expect([...(await readSellerListingPhotos(pool, photoDelivery, "acc_photos")).keys()]).toEqual(["lst_photos"]);
+
+    // One of a photo's own pictures costs only that picture.
+    const { variants } = photo.assetSet;
+    await pool.query("UPDATE marketplace_listing_pages SET evidence = $1 WHERE listing_id = 'lst_photos'", [
+      JSON.stringify([
+        { ...photo, assetSet: { ...photo.assetSet, variants: [null, "picture", 1, [], ...variants] } },
+        { ...photo, photoId: "lpho_3", sortOrder: 1, assetSet: { ...photo.assetSet, variants: [null] } },
+      ]),
+    ]);
+    const [withPhotos, other] = await listItemListings(pool, productId, { photoDelivery });
+    expect(other?.listing_id).toBe("lst_other");
+    expect(withPhotos?.public_gallery.map(({ photoId, assets }) => [photoId, assets.length])).toEqual([["lpho_1", 1]]);
+    const [seller] = (await listSellerListings(pool, { accountId: "acc_photos", photoDelivery })).items;
+    expect(seller?.evidence.map(({ photoId, assetSet }) => [photoId, assetSet.variants.length])).toEqual([
+      ["lpho_1", 1],
+      ["lpho_3", 0],
+    ]);
+    expect((await readSellerListingPhotos(pool, photoDelivery, "acc_photos")).get("lst_photos")).toHaveLength(1);
   });
 });

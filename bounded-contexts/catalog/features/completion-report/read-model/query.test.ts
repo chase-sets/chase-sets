@@ -336,7 +336,7 @@ describeDb("Production Catalog completion facts from the database (db)", () => {
         sourceMappingFingerprint: "sha256:mapping",
         normalized: {
           ...pokemonObservation({ expansionName: "Mega Evolution", seriesName: "Mega Evolution" }),
-          imageBaseUrl: "https://assets.tcgdex.example/me01-001",
+          imageBaseUrl: "https://assets.tcgdex.net/me01-001",
         },
         sourcePayload: {},
       },

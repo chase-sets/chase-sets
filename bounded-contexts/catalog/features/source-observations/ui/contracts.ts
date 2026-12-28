@@ -74,6 +74,8 @@ export interface SourceObservationListItem {
 
 export interface SourceObservationDetail extends SourceObservationListItem {
   source_payload: JsonValue;
+  /** The picture a page may show; the addresses in `normalized` are the provider's and can lead anywhere. */
+  picture_url: string | null;
 }
 
 export interface CatalogMergeCandidateListItem {

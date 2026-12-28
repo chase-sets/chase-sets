@@ -8,10 +8,16 @@ import {
 const owner = resolveRolePermissions("owner");
 
 function agent(...scopes: readonly AgentOAuthScope[]) {
-  return { permissions: resolveAgentOAuthScopedPermissions(scopes, owner) };
+  return {
+    permissions: resolveAgentOAuthScopedPermissions(scopes, owner),
+    agentGrant: { grantId: "agt_1", scopes } as unknown as ResolvedActor["agentGrant"],
+  };
 }
 
-/** Who may read what an account lets its Offers do and be charged for, and who may change it. */
+/**
+ * Who may read what an account lets its Offers do and be charged for, and who may change it. A signed-in person may
+ * submit an Offer whatever their role, an agent only when it may change Offers, and a guest at checkout never.
+ */
 export const offerAccessCases: readonly Readonly<{
   who: string;
   access: Partial<ResolvedActor>;
@@ -44,6 +50,19 @@ export const offerAccessCases: readonly Readonly<{
     },
     reads: true,
     writes: true,
+  },
+  {
+    // The user stays the test's own: the policy and payment routes refuse a user their context does not name first.
+    who: "a guest at checkout",
+    access: {
+      sessionId: "guest:gct_1",
+      sessionProvenance: "guest-checkout",
+      membershipId: "guest:gct_1",
+      roleKey: "guest-buyer",
+      permissions: ["guest-checkout.manage"],
+    },
+    reads: false,
+    writes: false,
   },
   {
     who: "an agent allowed to read listings and the catalog",

@@ -339,22 +339,22 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
         'export const DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE = "projection-host-admission:"',
       ) &&
       categoryHostSource.includes(
-        "port: admittedHostPort( timedHostPort( createCategoryProjectionSocket(() => input.host.socket), observe, ), input.admission, ),",
+        'port: admittedHostPort( timedHostPort( createCategoryProjectionSocket(() => input.host.socket), observe, ), input.admission, "category", ),',
       ) &&
       // The search projection, when the host serves it, holds the same admission.
       categoryHostSource.includes(
-        'port: admittedHostPort( timedHostPort( createProjectionSocket(() => search.socket, "search"), observe, ), input.admission, ),',
+        'port: admittedHostPort( timedHostPort( createProjectionSocket(() => search.socket, "search"), observe, ), input.admission, "search", ),',
       ) &&
       // So does the Saved List picker projection.
       categoryHostSource.includes(
-        'port: admittedHostPort( timedHostPort( createProjectionSocket(() => picker.socket, "picker"), observe, ), input.admission, ),',
+        'port: admittedHostPort( timedHostPort( createProjectionSocket(() => picker.socket, "picker"), observe, ), input.admission, "picker", ),',
       ) &&
       // And every shared group, single- or multi-source.
       categoryHostSource.includes(
-        "port: admittedHostPort( timedHostPort( createProjectionSocket(() => served.socket, name, binding.cascadeBudget ?? 0), observe, ), input.admission, ),",
+        "port: admittedHostPort( timedHostPort( createProjectionSocket(() => served.socket, name, binding.cascadeBudget ?? 0), observe, ), input.admission, name, ),",
       ) &&
       categoryHostSource.includes(
-        "port: admittedGroupPort( timedGroupPort( createGroupProjectionSocket( () => served.socket, name, binding.members.length, binding.members.map((member) => member.cascadeBudget ?? 0), ), observe, ), input.admission, ),",
+        "port: admittedGroupPort( timedGroupPort( createGroupProjectionSocket( () => served.socket, name, binding.members.length, binding.members.map((member) => member.cascadeBudget ?? 0), ), observe, ), input.admission, name, ),",
       ) &&
       // The host's own start and restarts hold it too.
       categoryHostSource.includes("logger: input.logger, admission: { ...admission,") &&

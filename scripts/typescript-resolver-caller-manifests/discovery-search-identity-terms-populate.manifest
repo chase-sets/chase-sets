@@ -1,5 +1,6 @@
 ["caller","scripts/discovery-search-identity-terms-populate.mjs"]
 ["candidate","edges",{"from":"bounded-contexts/discovery/features/search/read-model/card-variant.ts","specifier":"@chase-sets/catalog-seed","resolved":"repo:/contracts/catalog-seed/index.ts"}]
+["candidate","edges",{"from":"bounded-contexts/discovery/features/search/read-model/card-variant.ts","specifier":"@chase-sets/event-core-postgres","resolved":"repo:/infrastructure/event-core-postgres/index.ts"}]
 ["candidate","edges",{"from":"bounded-contexts/discovery/features/search/read-model/facet-ordering.ts","specifier":"../../../support/item-support/reference-records","resolved":"repo:/bounded-contexts/discovery/support/item-support/reference-records.ts"}]
 ["candidate","edges",{"from":"bounded-contexts/discovery/features/search/read-model/market-signals.ts","specifier":"../../../support/market-support/listing-visibility","resolved":"repo:/bounded-contexts/discovery/support/market-support/listing-visibility.ts"}]
 ["candidate","edges",{"from":"bounded-contexts/discovery/features/search/read-model/market-signals.ts","specifier":"@chase-sets/event-core-postgres","resolved":"repo:/infrastructure/event-core-postgres/index.ts"}]

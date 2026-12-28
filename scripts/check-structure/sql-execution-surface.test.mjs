@@ -300,7 +300,7 @@ afterEach(() => {
 });
 
 describe("SQL execution fixture matrix through the real guard entrypoint", () => {
-  it("closes all ten wallet funding SQL obligations through the unchanged tracked-source owner", () => {
+  it("closes all twelve wallet funding SQL obligations through the unchanged tracked-source owner", () => {
     const queries = "bounded-contexts/payments/features/wallet-funding/read-model/queries.ts";
     const projection = "bounded-contexts/payments/features/wallet-funding/read-model/projection.ts";
     const runtime = "bounded-contexts/payments/features/wallet-funding/api/runtime.ts";
@@ -309,18 +309,20 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
       { role: "rolling creation amount", file: queries, lines: [8], receiver: "db" },
       { role: "per-attempt creation reservation", file: queries, lines: [45], receiver: "db" },
       { role: "creation reservation release", file: queries, lines: [53], receiver: "db" },
-      { role: "account funding history", file: queries, lines: [58], receiver: "db" },
-      { role: "provider funding correlation", file: queries, lines: [65], receiver: "db" },
+      { role: "returned money checks due", file: queries, lines: [73], receiver: "db" },
+      { role: "returned money check scheduling", file: queries, lines: [89], receiver: "db" },
+      { role: "account funding history", file: queries, lines: [98], receiver: "db" },
+      { role: "provider funding correlation", file: queries, lines: [105], receiver: "db" },
       { role: "projection current version", file: projection, lines: [31], receiver: "db" },
       { role: "projection version-fenced upsert", file: projection, lines: [42], receiver: "db" },
-      { role: "bounded non-refused sweep", file: runtime, lines: [1082], receiver: "deps.pool" },
-      { role: "sweep scheduling progress", file: runtime, lines: [1162], receiver: "deps.pool" },
+      { role: "bounded non-refused sweep", file: runtime, lines: [1217], receiver: "deps.pool" },
+      { role: "sweep scheduling progress", file: runtime, lines: [1297], receiver: "deps.pool" },
     ];
-    expect(obligations).toHaveLength(10);
+    expect(obligations).toHaveLength(12);
     const result = classify([queries, projection, runtime]);
     expect(result.violations).toEqual([]);
     expect(result.modules.map(({ outcome }) => outcome)).toEqual(["sql-executing", "sql-executing", "sql-executing"]);
-    expect(result.modules.flatMap(({ calls }) => calls)).toHaveLength(11);
+    expect(result.modules.flatMap(({ calls }) => calls)).toHaveLength(13);
     for (const { file, lines, receiver } of obligations) {
       for (const line of lines) expectSql(result, file, line, receiver);
     }

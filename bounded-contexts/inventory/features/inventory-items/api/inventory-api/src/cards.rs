@@ -64,7 +64,10 @@ pub async fn intake(db: &Pool, account: &str, asked: Option<&str>) -> Result<Ans
         let Some(card) = card.filter(|card| card["status"] == "active") else {
             continue;
         };
-        match choices(id, card.get("product_schema")).map_err(|_| rows::unread())? {
+        let schema = card.get("product_schema");
+        // A card whose choices cannot be read has no way to be counted in here, like one with two to make.
+        let ways = selection::ways(schema).unwrap_or_default();
+        match choices(id, schema, ways).map_err(|_| rows::unread())? {
             Ok(choices) => cards.push((id, choices)),
             Err(problem) => return Ok(refused(&problem)),
         }
@@ -92,9 +95,13 @@ pub async fn intake(db: &Pool, account: &str, asked: Option<&str>) -> Result<Ans
 
 type Choices = Result<Vec<Choice>, String>;
 
-fn choices(card: &str, schema: Option<&Value>) -> Result<Choices, selection::Misshapen> {
+fn choices(
+    card: &str,
+    schema: Option<&Value>,
+    ways: Vec<selection::Way>,
+) -> Result<Choices, selection::Misshapen> {
     let mut choices = Vec::new();
-    for way in selection::ways(schema)? {
+    for way in ways {
         let product = match selection::product(card, schema, &way.selection)? {
             Ok(product) => product,
             Err(problem) => return Ok(Err(problem)),
@@ -121,9 +128,9 @@ mod tests {
 
     #[test]
     fn a_choice_is_told_with_the_product_it_is() {
-        let choices = choices("cat_1", Some(&selection::tests::card()))
-            .unwrap()
-            .unwrap();
+        let card = selection::tests::card();
+        let ways = selection::ways(Some(&card)).unwrap();
+        let choices = choices("cat_1", Some(&card), ways).unwrap().unwrap();
         let told = choices
             .into_iter()
             .map(|choice| (choice.product, Value::Object(choice.told).to_string()));
