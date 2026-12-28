@@ -248,7 +248,7 @@ export async function readCatalogScopeSyncUnitState(
      WHERE scope_key = ANY($1::text[])
        AND provider_key = $2
        AND unit_key = $3
-     ORDER BY updated_at DESC
+     ORDER BY catalog_scope_sync_state.updated_at DESC
      LIMIT 1`,
       "last_started_at",
       "last_completed_at",

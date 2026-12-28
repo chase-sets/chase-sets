@@ -95,7 +95,7 @@ describe("readCatalogScopeSyncUnitState", () => {
     );
 
     expect(row?.state).toBe("settled");
-    expect(String(query.mock.calls[0]?.[0])).toContain("ORDER BY updated_at DESC");
+    expect(String(query.mock.calls[0]?.[0])).toContain("ORDER BY catalog_scope_sync_state.updated_at DESC");
     expect(query.mock.calls[0]?.[1]).toEqual([["scope_1", "scope_2"], "tcgdex", "unit_1"]);
   });
 

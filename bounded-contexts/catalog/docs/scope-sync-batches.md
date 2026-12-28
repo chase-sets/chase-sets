@@ -40,6 +40,8 @@ A provider unit that is skipped says so. The batch reports how many provider uni
 
 A sync of one set (`POST /source-observations/catalog-sync-scope/runs`, the Sync form on the set's page) has no credit limit. It may skip a selected Scrydex unit that is already imported, but it never asks Scrydex. When a selected Scrydex unit would be asked, for the first time or again, the request is refused with 409 `credit_limit_required` before a run or job exists. A repeated request while the same sync is still under way returns that run.
 
+A set's page and a batch find each other's imports, although the page names a language and a product form and a batch may name neither. The latest attempt of a provider unit counts, and it is skipped only when it would send the provider the same request. So after a batch has imported a set, a sync on the set's page skips its Scrydex units.
+
 The set's page offers the batch preview for that set instead, where the credit limit applies. The set's other providers can be synced on its page with the Scrydex units left out. There is no agent tool that syncs one set; agents use the batch tools.
 
 This does not cover an import of a single provider unit (`POST /source-observations/integration-jobs`), which starts one provider job and has no credit limit.

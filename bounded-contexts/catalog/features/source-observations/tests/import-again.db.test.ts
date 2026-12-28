@@ -387,24 +387,39 @@ const secondSliver = {
     await sync();
     asked.length = 0;
 
-    const run = await services.sourceObservations.enqueueCatalogSyncRun({
-      scope: {
-        scopeVersion: "catalog-sync-scope-v2",
-        productDomain: "magic",
-        productForm: "single-card",
-        languageCode: "en",
-        reference: { kind: "set", scopeRecordId },
-        providerParticipation: null,
-      },
-      context,
-    });
+    const start = async () => {
+      const run = await services.sourceObservations.enqueueCatalogSyncRun({
+        scope: {
+          scopeVersion: "catalog-sync-scope-v2",
+          productDomain: "magic",
+          productForm: "single-card",
+          languageCode: "en",
+          reference: { kind: "set", scopeRecordId },
+          providerParticipation: null,
+        },
+        context,
+      });
+      return run.childJobs.map((child) => [child.unitKey, child.syncRunLinkState]);
+    };
 
-    expect(run.status).toBe("completed");
-    expect(run.childJobs.map((child) => [child.unitKey, child.syncRunLinkState])).toEqual([
+    expect(await start()).toEqual([
       ["mtgjson:mtg:single-card:reference-data", "reused-settled-child-job"],
       ["scryfall:mtg:single-card:reference-data", "reused-settled-child-job"],
     ]);
     expect(asked).toEqual([]);
+    expect(await preview()).toMatchObject({ alreadyImportedScopes: 1 });
+
+    // The latest attempt counts, wherever it was made: a batch that failed since then is not a finished import.
+    await pool.query(
+      `UPDATE catalog_scope_sync_state SET state = 'failed', updated_at = now()
+        WHERE scope_record_id = $1 AND language_code IS NULL AND unit_key = 'scryfall:mtg:single-card:reference-data'`,
+      [scopeRecordId],
+    );
+    expect(await preview()).toMatchObject({ alreadyImportedScopes: 0 });
+    expect(await start()).toEqual([
+      ["mtgjson:mtg:single-card:reference-data", "reused-settled-child-job"],
+      ["scryfall:mtg:single-card:reference-data", "attached-to-child-payload"],
+    ]);
   }, 60_000);
 
   it("starts a run of its own on one set, also while an ordinary run that skips is under way", async () => {
