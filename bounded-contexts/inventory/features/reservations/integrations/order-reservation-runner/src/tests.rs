@@ -206,7 +206,7 @@ fn the_rules_are_the_incumbent_text() {
         (
             holding,
             "async function consumeInventoryHoldAtomically(",
-            "/** Fixed words only",
+            "/** Fixed words, or a refusal",
             0xfe61_52ce_b1c4_c99a,
         ),
         (
