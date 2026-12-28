@@ -340,6 +340,9 @@ export const authEnglishTranslations = {
     "Passkey does not match the requested account.",
   "auth.support.apiSupport.passkeyRoutes.passkey.registration.requires.a.user": "Passkey registration requires a user.",
   "auth.support.apiSupport.passkeyRoutes.passkeys.can.only.be.linked.to": "Passkeys can only be linked to your user.",
+  "auth.support.apiSupport.passkeyRoutes.add.crossSite": "This request didn't come from Chase Sets.",
+  "auth.support.apiSupport.passkeyRoutes.add.recentRequired": "Sign in again, then add your passkey right after.",
+  "auth.support.apiSupport.passkeyRoutes.add.sessionRequired": "Only the person signed in can add a passkey.",
   "auth.support.apiSupport.passkeyRoutes.sign.in.before.adding.a.passkey":
     "Sign in before adding a passkey to an existing account.",
   "auth.support.apiSupport.passkeyRoutes.unknown.passkey.credential": "Unknown passkey credential.",

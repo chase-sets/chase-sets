@@ -31,7 +31,7 @@
 //! | `GET /account?<place>`, `POST /account` | the account's own page and its profile's update (see `account_home`) |
 //! | `GET /account/sessions?<filters>`, `../{id}?<place>`, `POST ../{id}/revoke`, `../{id}/switch` | the user's sessions (see `sessions`) |
 //! | `GET /account/agents`, `../{id}?<place>`, `POST ../{id}/revoke`, `../mandate`, `../webhook`, `../webhook/disable`, `GET /account/agents/consent`, `POST ..`, `GET`, `POST /ucp/oauth/authorize` | the account's connected agents, their writes and an agent's consent (see `agents`) |
-//! | `GET /account/security?<place>`, `POST ..` | the user's password, names and API keys, and their writes (see `security`) |
+//! | `GET /account/security?<place>`, `POST ..` | the user's password, passkeys, names and API keys, and their writes (see `security`) |
 //! | `GET /account/team?<place>`, `POST ..` | the account's members and invitations, and their writes (see `team`) |
 //! | `GET /account/consents?<place>`, `POST ..` | the user's consent history, and withdrawing a consent (see `consents`) |
 //! | `GET /account/reviews`, `/received?<place>`, `/written?<place>`, `POST ..` | the account's review summary and lists, and reporting a review (see `reviews`) |
@@ -939,7 +939,7 @@ pub mod url {
         pub struct OAuthAuthorize;
     }
 
-    /// The user's security page (Identity's `account-security`): its password, names and API keys. Every
+    /// The user's security page (Identity's `account-security`): its password, passkeys, names and API keys. Every
     /// write posts to the page itself, which answers a key's create or rotate with its secret, so
     /// a reload asks the API again (which then says the secret cannot be shown) instead of
     /// loading another address. Every handler takes a `SecurityOwner` (`security.manage`).

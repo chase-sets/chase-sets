@@ -697,7 +697,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // An account that may change its shipping addresses (`watcher` may only read them).
             // `addresser_new` has saved none yet.
             "addresser" | "addresser_new" => actor(&["accounts.view", "accounts.manage"]),
-            // A user on its security page: its password, names and API keys. `guard_email` has no password.
+            // A user on its security page: its password, passkeys, names and API keys. `guard_email` has no password.
             "guard" | "guard_email" => Json(json!({ "actor": {
                 "userId": "usr_seller", "accountId": "acc_seller", "roleKey": "seller", "sessionId": "ses_here",
                 "permissions": ["security.manage"],
@@ -3761,6 +3761,14 @@ fn auth(method: &Method, path: &str, body: &str) -> Option<Response> {
             ("known@example.test", "created") => {
                 (StatusCode::CREATED, Json(json!({ "credentialId": "crd_2", "userId": "usr_known", "authResult": null })))
                     .into_response()
+            }
+            // The user signed in adds one: their session says who they are, so no email is sent.
+            ("", "late") => refusal(StatusCode::FORBIDDEN, "recent_sign_in_required", "No."),
+            ("", "other-session") => refusal(StatusCode::FORBIDDEN, "session_required", "No."),
+            ("", "signed-out") => (StatusCode::CONFLICT, Json(json!({ "error": "Sign in first." }))).into_response(),
+            ("", "broken") => refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Boom."),
+            ("", answer) if text("challengeId") == "cmd_1" && answer != "expired" => {
+                committed(StatusCode::CREATED, "identity", "42", json!({ "credentialId": "crd_3", "userId": "usr_seller" }))
             }
             _ => refusal(StatusCode::UNAUTHORIZED, "authentication_required", "Passkey challenge is invalid or expired."),
         },
@@ -14689,6 +14697,63 @@ async fn a_password_from_another_site_or_without_the_permission_is_not_sent() {
     let (status, _, _) = pilot.send(post(SECURITY, "addresser", body, false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert!(auth_calls(&pilot, PASSWORD_API).is_empty());
+}
+
+#[tokio::test]
+async fn the_security_page_adds_the_passkey_the_browser_created() {
+    const REGISTER: &str = "/api/auth/passkeys/register";
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get(SECURITY, Some("guard"))).await;
+    let form = html.split(r#"value="add-passkey""#).nth(1).expect("a passkey form").split("</form>").next().unwrap();
+    for field in ["challenge_id", "challenge", "external_credential_id", "webauthn_response"] {
+        assert!(input_named(form, field).is_some_and(|input| input.contains(r#"value="""#)), "{field}: {form}");
+    }
+    assert!(form.contains(r#"href="/sign-in?returnTo=%2Faccount%2Fsecurity""#), "{form}");
+
+    let credential = |response: &str| {
+        format!(
+            "intent=add-passkey&challenge_id=cmd_1&challenge=Y2hhbGxlbmdl&external_credential_id=cred_1&webauthn_response={response}"
+        )
+    };
+    let mut req = post(SECURITY, "guard", &credential("created"), false);
+    req.headers_mut().insert(header::ORIGIN, "http://localhost:7791".parse().unwrap());
+    let (status, headers, _) = pilot.send(req).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let to = headers["location"].to_str().unwrap().to_owned();
+    assert_eq!(query(&to)["done"], "passkey");
+    assert!(query(&to)["after_write"].contains("\"commitPosition\":\"42\""), "{to}");
+    let call = auth_calls(&pilot, REGISTER).pop().unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&call.body).unwrap(),
+        json!({
+            "challengeId": "cmd_1", "challenge": "Y2hhbGxlbmdl", "externalCredentialId": "cred_1",
+            "webauthnResponse": "created", "label": "Passkey",
+        })
+    );
+    assert_eq!(call.headers["origin"], "http://localhost:7791");
+    assert_eq!(call.headers["host"], "localhost:7791", "Auth checks the credential against the page's origin");
+    let (_, _, html) = pilot.send(get(&to, Some("guard"))).await;
+    assert!(text(&html).contains("Your passkey was added. You can sign in with it now."), "{}", text(&html));
+
+    for (response, status, says) in [
+        ("late", StatusCode::UNPROCESSABLE_ENTITY, "Sign in again, then add your passkey within 10 minutes."),
+        ("other-session", StatusCode::UNPROCESSABLE_ENTITY, "We couldn&#39;t add your passkey. Sign in again,"),
+        ("expired", StatusCode::UNPROCESSABLE_ENTITY, "That took too long. Add your passkey again."),
+        ("broken", StatusCode::BAD_GATEWAY, "We couldn&#39;t confirm that your passkey was added."),
+    ] {
+        let (answered, _, html) = pilot.send(post(SECURITY, "guard", &credential(response), false)).await;
+        assert_eq!(answered, status, "{response}: {html}");
+        assert!(text(&html).contains(says), "{response}: {}", text(&html));
+    }
+    let (status, headers, _) = pilot.send(post(SECURITY, "guard", &credential("signed-out"), false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert!(headers["location"].to_str().unwrap().contains("/sign-in?returnTo=%2Faccount%2Fsecurity"), "{headers:?}");
+
+    let sent = auth_calls(&pilot, REGISTER).len();
+    let (status, _, html) = pilot.send(post(SECURITY, "guard", "intent=add-passkey", false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(text(&html).contains("This browser couldn&#39;t create a passkey."), "without a script: {}", text(&html));
+    assert_eq!(auth_calls(&pilot, REGISTER).len(), sent, "nothing to send");
 }
 
 const SESSIONS_API: &str = "/api/auth/sessions";

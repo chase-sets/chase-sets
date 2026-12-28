@@ -1,7 +1,14 @@
 import { t } from "@chase-sets/localization";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { authSecurityLifetimesOf, createExpiryTimestamp } from "../../features/sessions/domain/auth-flow";
-import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
+import {
+  currentAuthSessionIdOf,
+  resolveRecentAuthenticationStatus,
+  ROLE_PERMISSIONS,
+  type ResolvedActor,
+} from "@chase-sets/auth-context";
+import { resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
+import { PASSWORD_CHANGE_RECENT_SIGN_IN_MAX_AGE_MINUTES } from "../../features/sign-in/api/password-change";
 import { insertCreatedAuthIdentityAccountMirror } from "../auth-support/identity-projection";
 import {
   consumeChallenge,
@@ -50,6 +57,30 @@ export function resolvePasskeyRegistrationUserId(
   };
 }
 
+/**
+ * Why `actor` may not add a passkey to the User it acts for. A passkey signs in
+ * as that User, so it takes the person's own recent sign-in, as a password set
+ * without the current one does: a guest checkout or a linked agent has none.
+ */
+function passkeyAdditionRefusal(request: Request, actor: ResolvedActor) {
+  const origin = request.headers.get("origin");
+  if (
+    (origin !== null && origin !== resolvePublicRequestOrigin(request)) ||
+    request.headers.get("sec-fetch-site") === "cross-site"
+  ) {
+    return { code: "cross_site_request", message: t("auth.support.apiSupport.passkeyRoutes.add.crossSite") };
+  }
+  if (!currentAuthSessionIdOf(actor) || actor.agentGrant) {
+    return { code: "session_required", message: t("auth.support.apiSupport.passkeyRoutes.add.sessionRequired") };
+  }
+  const { recentlyAuthenticated } = resolveRecentAuthenticationStatus(actor, {
+    maxAgeMinutes: PASSWORD_CHANGE_RECENT_SIGN_IN_MAX_AGE_MINUTES,
+  });
+  return recentlyAuthenticated
+    ? null
+    : { code: "recent_sign_in_required", message: t("auth.support.apiSupport.passkeyRoutes.add.recentRequired") };
+}
+
 export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
   app.post("/passkeys/challenge", async (c) => {
     const body = await c.req.json();
@@ -71,6 +102,12 @@ export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
   });
 
   app.post("/passkeys/register", async (c) => {
+    const actor = c.var.actor;
+    const refusal = actor ? passkeyAdditionRefusal(c.req.raw, actor) : null;
+    if (refusal) {
+      return c.json({ error: refusal }, 403);
+    }
+
     const body = await c.req.json();
     const identityMutations = createIdentityMutations(c);
     const challenge = await consumeChallenge(services.db, {
@@ -91,7 +128,6 @@ export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
       return c.json({ error: t("auth.support.apiSupport.passkeyRoutes.passkey.challenge.is.invalid.or.expired") }, 401);
     }
 
-    const actor = c.var.actor;
     if (!actor && challenge.user_id) {
       return c.json({ error: t("auth.support.apiSupport.passkeyRoutes.sign.in.before.adding.a.passkey") }, 409);
     }

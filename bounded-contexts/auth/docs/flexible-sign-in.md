@@ -44,6 +44,12 @@ A signed-in person sets or changes their own password with `POST /api/auth/passw
 
 No security notice is sent yet, because Auth has no message for it. Agent grants stay as they are; the person ends those under their agents.
 
+## Adding A Passkey
+
+A signed-in person adds a passkey with `POST /api/auth/passkeys/register`, the call registration uses. When the request carries somebody's sign-in, the passkey is added to that User, so it needs what setting a password without the current one needs: the person's own Auth Session, started within the same 10 minutes. Guest checkout, linked agents and posts from another origin are refused before the challenge is used. Adding one ends no Session.
+
+Nothing removes a sign-in method yet.
+
 ## Phone Code
 
 A phone-code journey starts with `/api/auth/phone-code/request`. Auth normalizes the phone number, stores a short-lived challenge, and enqueues a security notification through `notification_outbox` with an `sms` channel.

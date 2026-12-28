@@ -5,7 +5,9 @@
 //!
 //! The password is Auth's (`POST /api/auth/password`), which keeps no attempt: it takes the same
 //! passwords again as the same change. What was typed is sent once and never drawn, kept or put in an
-//! address.
+//! address. A passkey is Auth's too (`POST /api/auth/passkeys/register`): the shared passkey step
+//! (`platform::auth`'s `passkey.js`) creates it for the user's email. Without a script the form comes
+//! without one and says this browser could not create it.
 //!
 //! Every other write is an Identity account-management attempt, as the shipping addresses' are: the
 //! form's `SubmitKey` is the `Idempotency-Key`, an answer the pilot did not get is asked about at
@@ -23,14 +25,14 @@
 //! | Route | Answers |
 //! |---|---|
 //! | `GET /account/security?<place>` | the page, read after the write whose receipt it carries |
-//! | `POST /account/security` | set the password, update the user's names, or create, rotate or revoke a key (`intent`) |
+//! | `POST /account/security` | set the password, add a passkey, update the user's names, or create, rotate or revoke a key (`intent`) |
 use crate::recovery::attempt_text;
 use corten::{
     ClientIp,
     http::{HeaderMap, StatusCode},
     prelude::*,
 };
-use platform::receipt::Receipt;
+use platform::{auth::Credential, receipt::Receipt};
 use serde::Serialize;
 
 use crate::{
@@ -43,14 +45,16 @@ use crate::{
     views::{self, Layout},
 };
 
-/// The password form's `intent`.
+/// The password form's `intent`, and the passkey form's.
 pub const SET_PASSWORD: &str = "set-password";
+pub const ADD_PASSKEY: &str = "add-passkey";
 
 /// A write of Auth's that the page says is done, in its own words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, corten::UrlValue)]
 #[serde(rename_all = "kebab-case")]
 pub enum Done {
     Password,
+    Passkey,
 }
 
 /// What the page's address carries: the last write's receipt (`after_write`), the attempt that
@@ -68,7 +72,8 @@ pub struct Place {
 }
 
 /// Every form's fields: which write (`intent`, marketplace's), the attempt it was drawn with, the
-/// user's names, a new key's name and purpose, the key a rotate or revoke is for, and the passwords.
+/// user's names, a new key's name and purpose, the key a rotate or revoke is for, the passwords, and a
+/// new passkey's credential, which the passkey step fills in.
 #[derive(Clone, Debug, Default, Fields)]
 #[serde(default)]
 pub struct SecurityInput {
@@ -82,9 +87,23 @@ pub struct SecurityInput {
     pub api_key_id: String,
     pub current_password: String,
     pub new_password: String,
+    pub challenge_id: String,
+    pub challenge: String,
+    pub external_credential_id: String,
+    pub webauthn_response: String,
 }
 
 impl SecurityInput {
+    /// The new passkey's credential.
+    pub fn credential(&self) -> Credential<'_> {
+        Credential {
+            challenge_id: &self.challenge_id,
+            challenge: &self.challenge,
+            external_credential_id: &self.external_credential_id,
+            webauthn_response: &self.webauthn_response,
+        }
+    }
+
     pub fn of(user: &SecurityUser) -> Self {
         SecurityInput {
             display_name: user.display_name.clone(),
@@ -138,9 +157,11 @@ pub struct SecurityScreen {
     pub refused: Option<&'static str>,
     #[serde(skip)]
     pub posted: Option<Draft>,
-    /// What was wrong with the password form.
+    /// What was wrong with the password form, and with the passkey's.
     #[serde(skip)]
     pub password: Errors,
+    #[serde(skip)]
+    pub passkey: Errors,
 }
 
 impl SecurityScreen {
@@ -198,7 +219,7 @@ async fn check(caller: &crate::api::Caller<'_>, action: AccountAction, target: O
 }
 
 /// What the page says about the last write: the state, a secret it issued or lost, and a refusal's own
-/// words when it has no form to say them in, or what was wrong with the password form.
+/// words when it has no form to say them in, or what was wrong with the password form or the passkey's.
 struct Shown {
     said: Said,
     done: Option<Done>,
@@ -206,11 +227,20 @@ struct Shown {
     issued_by: Option<AccountAction>,
     refused: Option<&'static str>,
     password: Errors,
+    passkey: Errors,
 }
 
 impl Shown {
     fn said(said: Said) -> Self {
-        Shown { said, done: None, secret: KeySecret::None, issued_by: None, refused: None, password: Errors::new() }
+        Shown {
+            said,
+            done: None,
+            secret: KeySecret::None,
+            issued_by: None,
+            refused: None,
+            password: Errors::new(),
+            passkey: Errors::new(),
+        }
     }
 }
 
@@ -246,9 +276,9 @@ async fn render(
         }
         Err(error) => return read_failed(req, Some(viewer), error, None),
     };
-    let Shown { said, done, secret, issued_by, refused, password } = shown;
+    let Shown { said, done, secret, issued_by, refused, password, passkey } = shown;
     let issued_by = issued_by.filter(|_| matches!(secret, KeySecret::Issued { .. }));
-    let screen = SecurityScreen { user, keys, pending, said, done, issued_by, secret, refused, posted, password };
+    let screen = SecurityScreen { user, keys, pending, said, done, issued_by, secret, refused, posted, password, passkey };
     let t: SecurityMsg = req.t();
     // Reading the page again would lose a secret it shows: then the page says to reload instead.
     let again = pending && !matches!(screen.secret, KeySecret::Issued { .. });
@@ -277,6 +307,9 @@ pub(crate) async fn write(
     let (req, viewer, config, headers) = (&req, &viewer, &config, &headers);
     if input.intent == SET_PASSWORD {
         return set_password(req, viewer, config, headers, client, &input).await;
+    }
+    if input.intent == ADD_PASSKEY {
+        return add_passkey(req, viewer, config, headers, client, &input).await;
     }
     let (t, p): (SecurityMsg, Pilot) = (req.t(), req.t());
     let action = input.action();
@@ -421,6 +454,50 @@ async fn set_password(
         }
     }
     render(req, viewer, config, headers, None, Shown { password, ..Shown::said(Said::Editing) }, None, status).await
+}
+
+/// Add the passkey the browser created.
+async fn add_passkey(
+    req: &Req,
+    viewer: &Viewer,
+    config: &Shared,
+    headers: &HeaderMap,
+    client: Option<ClientIp>,
+    input: &SecurityInput,
+) -> HtmlResult {
+    let p: Pilot = req.t();
+    let credential = input.credential();
+    let (status, says) = if credential.is_missing() {
+        (StatusCode::UNPROCESSABLE_ENTITY, p.account_pages_security_passkey_missing())
+    } else {
+        let caller = config.platform.caller(headers, config.proto, None).client(client);
+        let error = match caller.add_passkey(headers, &credential).await {
+            Ok(receipt) => {
+                let after_write = receipt.map(|receipt| receipt.param());
+                return req
+                    .redirect(&url::Security { place: Place { after_write, done: Some(Done::Passkey), ..Place::default() } });
+            }
+            Err(error) => error,
+        };
+        match (error.status(), error.code()) {
+            // The session ended meanwhile, and the email has a user.
+            (Some(StatusCode::CONFLICT), _) => return sign_in(req),
+            (_, Some("recent_sign_in_required")) => (StatusCode::UNPROCESSABLE_ENTITY, p.account_pages_security_passkey_stale()),
+            // The challenge was used or ran out.
+            (Some(StatusCode::UNAUTHORIZED), _) => (StatusCode::UNPROCESSABLE_ENTITY, p.account_pages_security_passkey_expired()),
+            (Some(refused), _) if refused.is_client_error() => {
+                tracing::warn!("a new passkey was refused: {error}");
+                (StatusCode::UNPROCESSABLE_ENTITY, p.account_pages_security_passkey_refused())
+            }
+            _ => {
+                tracing::warn!("a new passkey was not confirmed: {error}");
+                (StatusCode::BAD_GATEWAY, p.account_pages_security_passkey_unsure())
+            }
+        }
+    };
+    let mut passkey = Errors::new();
+    passkey.add_form(says);
+    render(req, viewer, config, headers, None, Shown { passkey, ..Shown::said(Said::Editing) }, None, status).await
 }
 
 /// A write the API refused for who is asking: sign in again, or the page saying they may not.

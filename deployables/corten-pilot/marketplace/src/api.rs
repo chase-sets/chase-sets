@@ -7,7 +7,10 @@ use corten::http::{HeaderMap, StatusCode, header};
 use serde::{Deserialize, Serialize};
 
 pub use platform::api::{ApiError, Caller, Identity, Method, Platform, RequestBuilder, segment};
-use platform::receipt::Receipt;
+use platform::{
+    auth::{Credential, PASSKEY_LABEL},
+    receipt::Receipt,
+};
 
 const INVENTORY: &str = "inventory";
 const CHECKOUT: &str = "checkout";
@@ -6202,7 +6205,8 @@ pub fn as_posted(sent: RequestBuilder, headers: &HeaderMap) -> RequestBuilder {
 }
 
 /// The security page (Identity's `users/{user}` and `api-keys`), as the signed-in user, and its
-/// writes: account-management attempts like the address book's, but for the password, which is Auth's.
+/// writes: account-management attempts like the address book's, but for the password and a passkey,
+/// which are Auth's.
 pub trait SecurityCalls {
     async fn user(&self, user: &str) -> Result<SecurityUser, ApiError>;
     /// The signed-in user's keys: Identity lists only the caller's own keys to a user.
@@ -6229,12 +6233,22 @@ pub trait SecurityCalls {
     /// Set the signed-in user's password to `new`, with their `current` one or none, for the browser
     /// that sent `headers`. The write's receipt when there is one.
     async fn set_password(&self, headers: &HeaderMap, current: &str, new: &str) -> Result<Option<Receipt>, ApiError>;
+    /// Add the passkey `credential` is of to the signed-in user, for the browser that sent `headers`. The
+    /// write's receipt when there is one.
+    async fn add_passkey(&self, headers: &HeaderMap, credential: &Credential<'_>) -> Result<Option<Receipt>, ApiError>;
 }
 
 impl SecurityCalls for Caller<'_> {
     async fn set_password(&self, headers: &HeaderMap, current: &str, new: &str) -> Result<Option<Receipt>, ApiError> {
         let body = serde_json::json!({ "currentPassword": current, "newPassword": new });
         let req = as_posted(self.request(Method::POST, "/api/auth/password", AUTH), headers).json(&body);
+        self.write::<serde_json::Value>(req).await.map(|(_, receipt)| receipt)
+    }
+
+    async fn add_passkey(&self, headers: &HeaderMap, credential: &Credential<'_>) -> Result<Option<Receipt>, ApiError> {
+        let mut body = credential.json();
+        body.insert("label".into(), PASSKEY_LABEL.into());
+        let req = as_posted(self.request(Method::POST, "/api/auth/passkeys/register", AUTH), headers).json(&body);
         self.write::<serde_json::Value>(req).await.map(|(_, receipt)| receipt)
     }
 
