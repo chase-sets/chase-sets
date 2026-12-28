@@ -4,6 +4,7 @@ import {
   EVENT_STORE_MAX_PAYLOAD_BYTES,
   withPgTransaction,
 } from "@chase-sets/event-core-postgres";
+import type { ChannelSellerMarketEvidenceAdmittedPayload } from "@chase-sets/event-core/public-event-payloads";
 import { executeRetentionSweepBatch } from "@chase-sets/platform-runtime/retention-sweep";
 import type { TcgplayerMarketObservationRequest } from "@chase-sets/tcgplayer-market-observations";
 import {
@@ -185,7 +186,7 @@ describeDb("seller market evidence admission", () => {
     expect((await ingest(submission)).status).toBe(202);
     const events = await facts(request);
     expect(events.length).toBeGreaterThan(1);
-    const payloads = events.map((event) => event.payload as { requestId: string; products: any[] });
+    const payloads = events.map((event) => event.payload as ChannelSellerMarketEvidenceAdmittedPayload);
     for (const payload of payloads) {
       expect(Buffer.byteLength(JSON.stringify(payload))).toBeLessThanOrEqual(EVENT_STORE_MAX_PAYLOAD_BYTES);
       expect(payload.requestId).toBe(request.requestId);
@@ -614,8 +615,8 @@ describeDb("seller market evidence admission", () => {
     ]);
   async function storedSales(request: TcgplayerMarketObservationRequest) {
     return (await facts(request)).flatMap((event) =>
-      (event.payload as { products: any[] }).products.map((product) =>
-        product.sales.rows.map((sale: { soldAt: string }) => Date.parse(sale.soldAt)),
+      (event.payload as ChannelSellerMarketEvidenceAdmittedPayload).products.map((product) =>
+        product.sales.rows.map((sale) => Date.parse(sale.soldAt)),
       ),
     );
   }
