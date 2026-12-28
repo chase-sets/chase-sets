@@ -73,6 +73,20 @@ Route authors must follow the [Read-After-Write Route Author Checklist](./read-a
 
 Detail loaders may still use bounded not-found retry as a compatibility fallback, but the system-wide pattern is receipt propagation plus projection checkpoint gating. Synchronous write-drain is an explicit compatibility mode only, not the normal consistency contract.
 
+### Waiting for handled events only
+
+A checkpoint says how far a runner has looked, so a read can wait for a projection that handles nothing of the write. With `READ_CONSISTENCY_HANDLED_EVENTS_ENABLED=true` (off everywhere by default), a runner behind the receipt has to reach only the last event at or below the receipt's position that its subscription selects by event type and stream prefix. When there is none it is fresh at once and is not woken.
+
+The checkpoint rule stays in force for a runner when any of these holds:
+
+1. Its event types are not known or empty, or its stream prefixes are an empty list.
+2. It is a reaction, or the read depends on one: what a reaction appends comes after the receipt.
+3. Its projection group is not at the revision the API reads, has a rebuild open or failed, or its rows need recovery, or one of its streams is blocked.
+4. The source's gap-safe head has not reached the receipt, the runner is more than 1,000 positions behind it, or one of the rule's own queries (the health of the checkpoints, the scan of the source and, in the native host, the source's head) fails or outlasts 250 ms.
+5. The native host has no address for the source's database. It has one only for the contexts it answers and those they read.
+
+The TypeScript API and its native host apply the same rule and take the same setting. The native host's lists of event types are in `infrastructure/bounded-context-runtime/native-api-mounts/handled-events.json`, which a test compares with the TypeScript subscriptions.
+
 ## Fresh-Write Recovery Policy
 
 Read-model `404` responses are permanent by default. A route may treat a `404` as transient only when the current URL carries a valid, unexpired `afterWrite` receipt. Fresh-write receipts are short lived, with a small clock-skew allowance for redirects whose timestamp is slightly ahead of the route server. Malformed, far-future, and expired tokens must not trigger retries. Customer-facing routes that can plausibly be reached immediately after a write should prefer safe expired-token copy, such as asking the buyer to restart checkout and confirming that payment has not started, instead of showing a resource-centric not-found message. The same rule applies to `projection_freshness_timeout`: the API returns HTTP `503` when projection checkpoints do not catch up inside the bounded wait, and browser routes may render temporary recovery only while the same fresh-write receipt remains valid. Checkout session reads also bound their server-side API fetch below the outer platform gateway timeout so an opaque `502`, `503`, or `504` during a valid receipt window can become Checkout-owned temporary recovery instead of a generic platform error page.

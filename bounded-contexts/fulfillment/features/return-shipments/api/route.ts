@@ -1,8 +1,9 @@
 import { readCommandKey } from "@chase-sets/primitives/command-key";
-import { createId } from "@chase-sets/primitives/typed-ids";
+import { createId, parseStrictTypedUlid } from "@chase-sets/primitives/typed-ids";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { Hono } from "hono";
 import type { FulfillmentApiEnv } from "../../../api";
+import { FulfillmentDomainError } from "../domain/common";
 import type { ReturnIntakeDiscrepancy, ReturnIntakeEvidenceAttachment } from "../domain/facility-intake";
 import type { FulfillmentReturnShipmentServices } from "./runtime";
 import { unidentifiedReturnPackageStreamId } from "./runtime";
@@ -42,6 +43,16 @@ function isConcurrencyConflict(error: unknown): boolean {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Return intake request failed.";
+}
+
+/** The id a form gives its package, a new one when it gives none, or null when it is not one. */
+function readUnidentifiedPackageId(value: unknown) {
+  if (value === undefined || value === null) return createId("urp");
+  try {
+    return typeof value === "string" ? parseStrictTypedUlid(value, "urp") : null;
+  } catch {
+    return null;
+  }
 }
 
 export function createReturnIntakeRoutes(services: FulfillmentReturnShipmentServices) {
@@ -245,31 +256,38 @@ export function createReturnIntakeRoutes(services: FulfillmentReturnShipmentServ
     const context = requireContext(c);
     if (!context) return jsonError("authentication_required", "Authenticated command context is required.", 401);
     const body = (await c.req.json()) as Record<string, unknown>;
-    const unidentifiedPackageId = String(body.unidentifiedPackageId ?? createId("urp"));
+    const unidentifiedPackageId = readUnidentifiedPackageId(body.unidentifiedPackageId);
+    if (!unidentifiedPackageId) return jsonError("validation_failed", "The unidentified package id is not valid.", 400);
     try {
       const facilityId = requiredFacilityId(body.facilityId);
       const evidence = (Array.isArray(body.evidence) ? body.evidence : []) as readonly ReturnIntakeEvidenceAttachment[];
       await services.verifyEvidence(facilityId, evidence);
-      const result = await services.unidentifiedPackageCommandHandler({
-        streamId: unidentifiedReturnPackageStreamId(unidentifiedPackageId),
-        context,
-        command: {
-          type: "RecordUnidentifiedReturnPackage",
-          unidentifiedPackageId: unidentifiedPackageId as never,
-          facilityId,
-          stationId: String(body.stationId ?? ""),
-          operatorUserId: access.actor.userId,
-          receivedAt: String(body.receivedAt ?? new Date().toISOString()),
-          recordedAt: new Date().toISOString(),
-          packageCondition: String(body.packageCondition ?? ""),
-          sealCondition: String(body.sealCondition ?? ""),
-          measuredWeightOunces: body.measuredWeightOunces == null ? null : Number(body.measuredWeightOunces),
-          evidence,
-          custodyIdentifier: String(body.custodyIdentifier ?? ""),
-          notes: body.notes == null ? null : String(body.notes),
-          owner: String(body.owner ?? ""),
-          nextAction: String(body.nextAction ?? ""),
-        },
+      const record = () =>
+        services.unidentifiedPackageCommandHandler({
+          streamId: unidentifiedReturnPackageStreamId(unidentifiedPackageId),
+          context,
+          command: {
+            type: "RecordUnidentifiedReturnPackage",
+            unidentifiedPackageId,
+            facilityId,
+            stationId: String(body.stationId ?? ""),
+            operatorUserId: access.actor.userId,
+            receivedAt: String(body.receivedAt ?? new Date().toISOString()),
+            recordedAt: new Date().toISOString(),
+            packageCondition: String(body.packageCondition ?? ""),
+            sealCondition: String(body.sealCondition ?? ""),
+            measuredWeightOunces: body.measuredWeightOunces == null ? null : Number(body.measuredWeightOunces),
+            evidence,
+            custodyIdentifier: String(body.custodyIdentifier ?? ""),
+            notes: body.notes == null ? null : String(body.notes),
+            owner: String(body.owner ?? ""),
+            nextAction: String(body.nextAction ?? ""),
+          },
+        });
+      // Two sends of one form can arrive together: the later one then finds the first's record.
+      const result = await record().catch((error: unknown) => {
+        if (!isConcurrencyConflict(error)) throw error;
+        return record();
       });
       return c.json({ unidentifiedPackageId, version: result.version }, 201);
     } catch (error) {
@@ -312,7 +330,9 @@ export function createReturnIntakeRoutes(services: FulfillmentReturnShipmentServ
         version: result.version,
       });
     } catch (error) {
-      return jsonError("reconciliation_conflict", errorMessage(error), 409);
+      if (isConcurrencyConflict(error)) return jsonError("stale_intake", errorMessage(error), 409);
+      if (error instanceof FulfillmentDomainError) return jsonError("reconciliation_conflict", error.message, 409);
+      throw error;
     }
   });
 

@@ -9,11 +9,11 @@ import {
 } from "./target-validation";
 import { ListingRequestConflictError, ListingRequestIndeterminateError } from "./listing-request";
 import { ListingTargetCommandError } from "./target-contracts";
-import { ZodError } from "zod";
+import { z, ZodError } from "zod";
 import { listingRecoveryPreparationSchema, listingRecoveryReferenceSchema } from "../ui/contracts";
 import { listingRecoveryResult } from "./listing-recovery";
 import { MarketplaceListingDomainError } from "../domain/listing-error";
-import { toMarketplaceItemListingRow } from "../read-model/queries";
+import { MARKETPLACE_ITEM_LISTINGS_DEFAULT_PAGE_SIZE, toMarketplaceItemListingRow } from "../read-model/queries";
 import { authoredTextListingErrors, listingAttemptErrors, listingErrorResponse } from "./listing-errors";
 import { ListingPhotosBusyError } from "./listing-photo-line";
 import { MarketplaceAttemptError } from "../../mutation-recovery/api/attempt";
@@ -153,6 +153,26 @@ function rateLimitedResponse(message: string, retryAfterSeconds: number) {
     },
     headers: { "Retry-After": String(retryAfterSeconds) },
   };
+}
+
+type QueryRequest = Readonly<{ req: Readonly<{ query(name: string): string | undefined }> }>;
+
+/** A page's size and start, in whole numbers. The read itself keeps the size within its range. */
+function parsePage(c: QueryRequest, defaultLimit: number) {
+  const limit = Number(c.req.query("limit") ?? defaultLimit);
+  const offset = Number(c.req.query("offset") ?? 0);
+  if (!Number.isInteger(limit) || !Number.isSafeInteger(offset))
+    throw new MarketplaceListingRequestError("query-invalid", "The limit and the offset must be whole numbers.");
+  return { limit, offset };
+}
+
+const momentSchema = z.iso.datetime({ offset: true });
+
+/** The moment a caller names, or none. Anything else would compare as no time at all. */
+function parseMoment(value: string | undefined) {
+  if (value && !momentSchema.safeParse(value).success)
+    throw new MarketplaceListingRequestError("query-invalid", "The time must have a date, a time and a time zone.");
+  return value || undefined;
 }
 
 function parseLimitValue(value: unknown) {
@@ -736,8 +756,7 @@ export function createAccountListingRoutes(
         return access.response;
       }
 
-      const limit = Number(c.req.query("limit") ?? 50);
-      const offset = Number(c.req.query("offset") ?? 0);
+      const { limit, offset } = parsePage(c, 50);
       const status = c.req.query("status")?.trim();
       const search = c.req.query("search")?.trim();
       const [result, statusCounts] = await Promise.all([
@@ -760,7 +779,7 @@ export function createAccountListingRoutes(
         statusCounts,
       });
     } catch (error) {
-      return listingErrorResponse(error, []);
+      return listingErrorResponse(error, ["query-invalid"]);
     }
   });
 
@@ -771,8 +790,7 @@ export function createAccountListingRoutes(
         return access.response;
       }
 
-      const limit = Number(c.req.query("limit") ?? 50);
-      const offset = Number(c.req.query("offset") ?? 0);
+      const { limit, offset } = parsePage(c, 50);
       const catalogItemId = c.req.query("catalogItemId");
       const inventoryItemId = c.req.query("inventoryItemId")?.trim();
       if (inventoryItemId) {
@@ -798,7 +816,7 @@ export function createAccountListingRoutes(
         count: result.items.length,
       });
     } catch (error) {
-      return listingErrorResponse(error, []);
+      return listingErrorResponse(error, ["query-invalid"]);
     }
   });
 
@@ -1114,12 +1132,9 @@ export function createAccountListingRoutes(
         return access.response;
       }
 
-      const limit = Number(c.req.query("limit") ?? 100);
-      const offset = Number(c.req.query("offset") ?? 0);
       const result = await services.listSellerListingFeeLockReport({
         accountId: access.actor.accountId,
-        limit,
-        offset,
+        ...parsePage(c, 100),
       });
 
       return c.json({
@@ -1128,7 +1143,7 @@ export function createAccountListingRoutes(
         count: result.items.length,
       });
     } catch (error) {
-      return listingErrorResponse(error, []);
+      return listingErrorResponse(error, ["query-invalid"]);
     }
   });
 
@@ -1180,14 +1195,12 @@ export function createAccountListingRoutes(
         );
       }
 
-      return c.json({
-        ...listing,
-        evidence_readiness: await services.getListingEvidenceReadiness({
-          accountId: access.actor.accountId,
-          listingId: c.req.param("id"),
-          now: new Date().toISOString(),
-        }),
+      const { publicationScope, evidenceReadiness } = await services.getListingReadiness({
+        accountId: access.actor.accountId,
+        listingId: c.req.param("id"),
+        now: new Date().toISOString(),
       });
+      return c.json({ ...listing, publication_scope: publicationScope, evidence_readiness: evidenceReadiness });
     } catch (error) {
       return listingErrorResponse(error, ["listing-not-found"]);
     }
@@ -1204,11 +1217,11 @@ export function createAccountListingRoutes(
         await services.getListingEvidenceCoverage({
           accountId: access.actor.accountId,
           listingId: c.req.param("id"),
-          now: c.req.query("now") || undefined,
+          now: parseMoment(c.req.query("now")),
         }),
       );
     } catch (error) {
-      return listingErrorResponse(error, ["listing-not-found"]);
+      return listingErrorResponse(error, ["query-invalid", "listing-not-found"]);
     }
   });
 
@@ -2181,9 +2194,14 @@ export function createPublicListingRoutes(
         : await services.listItemListings(productId);
       // Anyone may call this route, so each item is copied key by key: a wider row from the service cannot leave here.
       const items = rows.map(toMarketplaceItemListingRow);
+      // A full answer may not be all there is; the summary counts the same Listings.
+      const total =
+        ids || items.length < MARKETPLACE_ITEM_LISTINGS_DEFAULT_PAGE_SIZE
+          ? items.length
+          : Math.max(items.length, (await services.getMarketSummaryForItem(productId)).active_listing_count);
       return c.json({
         items,
-        total: items.length,
+        total,
         count: items.length,
       });
     } catch (error) {
