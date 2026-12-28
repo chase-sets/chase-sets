@@ -260,8 +260,8 @@ export function inventoryImportBatchRoutes(services: InventoryImportBatchService
 
   app.get("/", async (c) => {
     const actor = c.get("actor");
-    const limit = pageNumber(c.req.query("limit"), 25, 1, 100);
-    const offset = pageNumber(c.req.query("offset"), 0, 0);
+    const limit = pageNumber(c.req.query("limit"), 25);
+    const offset = pageNumber(c.req.query("offset"), 0);
     if (limit === null || offset === null) {
       return c.json({ error: { code: "invalid_query", message: t("inventory.page.invalid") } }, 400);
     }

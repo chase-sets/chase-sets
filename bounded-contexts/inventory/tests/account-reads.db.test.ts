@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
@@ -94,15 +94,65 @@ describeDb("reading an account's inventory", () => {
     expect(await read("/storage-locations")).toMatchObject({ body: { total: 3, count: 3 } });
   });
 
-  it("exports every item, leaving out only an option that cannot be read", async () => {
+  it("exports every item, and says which options could not be read", async () => {
+    await pools.inventory.query(`INSERT INTO inventory_items
+      (item_id, account_id, catalog_catalog_item_id, product_id, selected_options, storage_location_id,
+       total_quantity, updated_at) VALUES
+      ('inv_4', 'acc_seller', 'cat_read', 'p1', '[{"dimensionId":"condition"}]', 'loc_a', 4, '2026-12-02Z'),
+      ('inv_5', 'acc_seller', 'cat_read', 'p1', '[{"dimensionId":"condition","optionId":" "}, 7]', 'loc_a', 5, '2026-12-01Z'),
+      ('inv_6', 'acc_seller', 'cat_read', 'p1', '{"condition":"nm"}', 'loc_a', 6, '2026-11-30Z'),
+      ('inv_7', 'acc_seller', 'cat_read', 'p1', '[]', 'loc_a', 7, '2026-11-29Z')`);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const response = await app.request("/import-batches/exports/native-csv");
+    const warned = warn.mock.calls;
+    warn.mockRestore();
+
     expect(response.status).toBe(200);
     const rows = (await response.text()).split("\n");
-    expect(rows[0]).toContain("option:condition,");
-    expect(rows.slice(1).map((row) => row.split(",").slice(0, 5))).toEqual([
-      ["cat_read", "loc_a", "1", "", "nm"],
-      ["cat_read", "loc_b", "2", "", "nm"],
-      ["cat_bad", "loc_a", "3", "", "lp"],
+    expect(rows[0]).toContain("option:condition,option:unreadable,");
+    expect(rows.slice(1).map((row) => row.split(",").slice(0, 6))).toEqual([
+      ["cat_read", "loc_a", "1", "", "nm", ""],
+      ["cat_read", "loc_b", "2", "", "nm", "unreadable"],
+      ["cat_bad", "loc_a", "3", "", "lp", ""],
+      ["cat_read", "loc_a", "4", "", "unreadable", ""],
+      ["cat_read", "loc_a", "5", "", "unreadable", "unreadable"],
+      ["cat_read", "loc_a", "6", "", "", "unreadable"],
+      ["cat_read", "loc_a", "7", "", "", ""],
+    ]);
+    expect(warned).toEqual([
+      [
+        "inventory.export.options-unreadable",
+        {
+          accountId: "acc_seller",
+          itemCount: 4,
+          items: [
+            { itemId: "inv_2", options: 1 },
+            { itemId: "inv_4", options: 1 },
+            { itemId: "inv_5", options: 2 },
+            { itemId: "inv_6", options: 1 },
+          ],
+        },
+      ],
+    ]);
+  });
+
+  it("refuses an exported row with an unreadable option when the file is imported again", async () => {
+    const services = inventoryModule.createServices(pools.inventory, {});
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await pools.inventory.query(
+      `UPDATE inventory_items SET catalog_catalog_item_id = 'cat_read', selected_options = '[{"dimensionId":"condition"}]'
+       WHERE item_id = 'inv_3'`,
+    );
+    const csvText = await services.importBatches.getNativeCsvExport({ accountId: "acc_seller" as never });
+    warn.mockRestore();
+    const batch = await services.importBatches.createBatch(
+      { accountId: "acc_seller" as never, sourceKey: "native-csv", csvText },
+      { tenantId: "tnt_seller", audit: { performedByUserId: "usr_seller", forAccountId: "acc_seller" } } as never,
+    );
+    expect(batch.rows.map((row) => [row.status, row.validation_errors])).toEqual([
+      ["accepted", []],
+      ["rejected", ["Selected options cannot include unknown dimensions."]],
+      ["rejected", ["Selected options must use an allowed option for Condition."]],
     ]);
   });
 
@@ -157,14 +207,12 @@ describeDb("reading an account's inventory", () => {
     expect(await read("/recovered-items?offset=50&status=sellable")).toMatchObject({ body: { items: [], total: 1 } });
   });
 
+  const notWhole = ["ten", "1.5", "0.5", "250.5", "-1.5", "Infinity", "-Infinity", "NaN"];
   it.each([
-    "/items?limit=ten",
-    "/items?offset=1.5",
-    "/recovered-items?limit=ten",
-    "/recovered-items?offset=1.5",
-    "/import-batches?limit=ten",
-    "/import-batches?offset=1.5",
-    "/channel-skus/items?group=needs-you&limit=ten",
+    ...["/items", "/recovered-items", "/import-batches"].flatMap((path) =>
+      notWhole.flatMap((number) => [`${path}?limit=${number}`, `${path}?offset=${number}`]),
+    ),
+    ...notWhole.map((number) => `/channel-skus/items?group=needs-you&limit=${number}`),
   ])("refuses a page that is not a whole number: %s", async (path) => {
     expect(await read(path)).toMatchObject({ status: 400, body: { error: { code: "invalid_query" } } });
   });
@@ -175,6 +223,10 @@ describeDb("reading an account's inventory", () => {
       body: { count: 3, limit: 1000, offset: -5 },
     });
     expect(await read("/items?limit=0")).toMatchObject({ status: 200, body: { count: 1 } });
+    expect(await read("/items?limit=-5")).toMatchObject({ status: 200, body: { count: 1 } });
+    expect(await read("/recovered-items?limit=-5&offset=-5")).toMatchObject({ status: 200 });
+    expect(await read("/import-batches?limit=-5")).toMatchObject({ status: 200 });
+    expect(await read("/channel-skus/items?group=needs-you&limit=-5")).toMatchObject({ status: 200 });
     expect(await read("/recovered-items?limit=1000")).toMatchObject({ status: 200 });
     expect(await read("/import-batches?limit=1000&offset=-5")).toMatchObject({ status: 200 });
     expect(await read("/channel-skus/items?group=needs-you&limit=1000")).toMatchObject({ status: 200 });

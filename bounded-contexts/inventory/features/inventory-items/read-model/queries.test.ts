@@ -173,6 +173,24 @@ describe("inventory item read model queries", () => {
       expect(calls[4]?.values).toEqual(["acc_1", 50, 0, null, null, null, null]);
     });
 
+    it("counts again when an account with nothing in stock is read past its first page", async () => {
+      const { calls, db } = recording();
+      for (const search of [undefined, null, "", "   ", "\0"]) {
+        calls.length = 0;
+        expect(await listInventoryItems(db, { accountId: "acc_1", offset: 50, search })).toEqual({
+          items: [],
+          total: 0,
+        });
+
+        expect(calls.map((call) => call.values)).toEqual([
+          ["acc_1", 50, 50, null, null, null, null],
+          ["acc_1", 1, 0, null, null, null, null],
+        ]);
+        expect(calls[1]?.sql).toBe(calls[0]?.sql);
+        expect(calls[0]?.sql).not.toContain("ILIKE");
+      }
+    });
+
     it("searches for no more than the first 100 characters", async () => {
       const { calls, db } = recording();
       await listInventoryItems(db, { accountId: "acc_1", search: "é".repeat(300) });

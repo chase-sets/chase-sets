@@ -141,8 +141,8 @@ export function inventoryRecoveredItemRoutes(recoveredItems: RecoveredItemServic
   const app = new Hono<InventoryApiEnv>();
 
   app.get("/", async (c) => {
-    const limit = pageNumber(c.req.query("limit"), 50, 1, 250);
-    const offset = pageNumber(c.req.query("offset"), 0, 0);
+    const limit = pageNumber(c.req.query("limit"), 50);
+    const offset = pageNumber(c.req.query("offset"), 0);
     if (limit === null || offset === null) {
       return c.json({ error: { code: "invalid_query", message: t("inventory.page.invalid") } }, 400);
     }
