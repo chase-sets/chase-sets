@@ -585,8 +585,11 @@ async function printings(page, js, theme) {
       ["checkout-start", "/checkout/buy/readiness?" + start],
     ]) {
       await visit(page, path);
-      const said = page.getByText(longest, { exact: true }).filter({ visible: true });
+      // The bulk add is a sheet over results that say it too.
+      const region = page.locator(place === "bulk" ? "#bulk-cart" : "main");
+      const said = region.getByText(longest, { exact: true });
       await expect(said).toHaveCount(1);
+      await expect(said).toBeVisible();
       const fits = await said.evaluate((el) => {
         const words = document.createRange();
         words.selectNodeContents(el);
