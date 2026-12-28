@@ -203,6 +203,7 @@ export type ContextSubscriptionRunner = Readonly<{
   projectionStatementTimeoutMs?: number;
   eventTypes?: readonly string[];
   streamPrefixes?: readonly string[];
+  sourcePool?: PgTransactionalPool;
   order: number;
   /** Applied only by the native projection host; runOnce, retryBlockedStream and reset refuse. */
   nativeHost?: boolean;
@@ -817,6 +818,7 @@ export function createSubscriptionRunner(
     projectionStatementTimeoutMs: subscription.projectionStatementTimeoutMs,
     eventTypes: subscriptionEventTypes,
     streamPrefixes: subscription.streamPrefixes,
+    sourcePool,
     order: subscription.order ?? 0,
     ...(nativeHost ? { nativeHost: true } : {}),
     readReceiptApplicationOutputs: (eventIds) =>

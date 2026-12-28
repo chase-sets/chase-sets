@@ -20,6 +20,13 @@ import {
   type ProjectionInlineApplyOutcomeSignal,
 } from "./inline-apply";
 import type { ContextProjectionGroup } from "./projection-groups";
+import {
+  findHandledEventRequirements,
+  requiredPositionFor,
+  type HandledEventCandidate,
+  type HandledEventRequirement,
+  type HandledEventWaits,
+} from "./handled-event-waits";
 
 export type ResolvedApiMount<TRouter = unknown> = BcApiMount &
   Readonly<{
@@ -69,6 +76,9 @@ type ReadConsistencySubscriptionRunner = Readonly<{
   checkpointKey?: string;
   inlineApply?: boolean;
   errorPolicy?: string;
+  eventTypes?: readonly string[];
+  streamPrefixes?: readonly string[];
+  sourcePool?: HandledEventCandidate["sourcePool"];
   areReceiptEventsApplied?: (eventIds: readonly string[]) => Promise<boolean>;
   readReceiptApplicationOutputs?: ContextProjectionGroup["subscriptionRunners"][number]["readReceiptApplicationOutputs"];
   readOutputApplicationStatus?: ContextProjectionGroup["subscriptionRunners"][number]["readOutputApplicationStatus"];
@@ -116,6 +126,7 @@ export type ReadConsistencyWorkSignalGateway = Readonly<{
 export type ReadConsistencyWaitOutcome = Readonly<{
   wakeRequestCount: number;
   workSignalErrorPresent: boolean;
+  handledEventWaits?: HandledEventWaits;
 }>;
 
 const WAKE_REQUEST_RACE_BUDGET_MS = 250;
@@ -169,6 +180,8 @@ export type ReadConsistencyProjectionGroup = Readonly<{
   handlerKind?: string;
   sideEffectOnly?: boolean;
   ownedTables?: readonly string[];
+  projectionRevision?: number;
+  targetPool?: HandledEventCandidate["targetPool"];
   subscriptionRunners: readonly ReadConsistencySubscriptionRunner[];
 }>;
 
@@ -212,6 +225,8 @@ export type ReadConsistencyAuditRecord = Readonly<{
   dependencies: readonly ResolvedReadConsistencyDependency[];
   wakeRequestCount: number;
   workSignalError: "present" | null;
+  /** Present when the read waited by handled events and something was behind. */
+  handledEventWaits?: HandledEventWaits;
   pending: readonly Readonly<{
     targetContextName: string;
     projectionName: string;
@@ -230,6 +245,8 @@ export type ReadConsistencyMiddlewareOptions = Readonly<{
   pollIntervalMs?: number;
   exactDependencyMode?: ReadConsistencyExactDependencyMode;
   routeTuning?: readonly ReadConsistencyRouteTuning[];
+  /** Wait only for events a projection selects; see `findHandledEventRequirements`. Off by default. */
+  handledEventsOnly?: boolean;
   workSignalGateway?: ReadConsistencyWorkSignalGateway;
   recordReadConsistencyAudit?: (record: ReadConsistencyAuditRecord) => void;
   nowMs?: () => number;
@@ -251,6 +268,7 @@ type ProjectionFreshnessTimeoutDetails = Readonly<{
   dependencies: readonly ResolvedReadConsistencyDependency[];
   wakeRequestCount: number;
   workSignalErrorPresent: boolean;
+  handledEventWaits?: HandledEventWaits;
 }>;
 
 export class ProjectionFreshnessTimeoutError extends Error {
@@ -526,6 +544,7 @@ export async function waitForProjectionFreshness(
     dependencies?: readonly ResolvedReadConsistencyDependency[];
     timeoutMs?: number;
     pollIntervalMs?: number;
+    handledEventsOnly?: boolean;
     workSignalGateway?: ReadConsistencyWorkSignalGateway;
     workSignalMetadata?: Readonly<Record<string, unknown>>;
     nowMs?: () => number;
@@ -543,16 +562,40 @@ export async function waitForProjectionFreshness(
   const wokenCheckpoints = new Set<string>();
   const reactionOutputs = new Map<ReadConsistencySubscriptionRunner, readonly string[]>();
   const destinationTargets = new Map<ReadConsistencySubscriptionRunner, string | null>();
-
-  while (true) {
-    const { pending, failed } = await findPendingProjectionFreshness({
+  const handledEventRequirements = new Map<ReadConsistencySubscriptionRunner, HandledEventRequirement>();
+  let handledEventWaits: HandledEventWaits | undefined;
+  const findPending = () =>
+    findPendingProjectionFreshness({
       projectionGroups: input.projectionGroups,
       targetContextNames,
       receipt: input.receipt,
       dependencies: input.dependencies,
       reactionOutputs,
       destinationTargets,
+      handledEventRequirements,
     });
+
+  while (true) {
+    const found = await findPending();
+    const { failed } = found;
+    let { pending } = found;
+
+    if (input.handledEventsOnly && !handledEventWaits && failed.length === 0 && pending.length > 0) {
+      const { requirements, waits } = await findHandledEventRequirements(found.candidates);
+      handledEventWaits = waits;
+      for (const [candidate, requirement] of requirements) {
+        handledEventRequirements.set(candidate.runner, requirement);
+      }
+      pending = pending.flatMap((item) => {
+        const candidate = found.candidates.find((one) => one.item === item);
+        const requirement = candidate && requirements.get(candidate);
+        if (!requirement) return [item];
+        const { judgedCheckpoint, requiredPosition } = requirement;
+        return BigInt(judgedCheckpoint) >= BigInt(requiredPosition)
+          ? []
+          : [{ ...item, lastGlobalPosition: judgedCheckpoint, requiredGlobalPosition: requiredPosition }];
+      });
+    }
 
     if (failed.length > 0) {
       throw new ProjectionFreshnessFailedError({
@@ -562,11 +605,12 @@ export async function waitForProjectionFreshness(
         dependencies: input.dependencies ?? [],
         wakeRequestCount,
         workSignalErrorPresent,
+        ...(handledEventWaits ? { handledEventWaits } : {}),
       });
     }
 
     if (pending.length === 0) {
-      return { wakeRequestCount, workSignalErrorPresent };
+      return { wakeRequestCount, workSignalErrorPresent, ...(handledEventWaits ? { handledEventWaits } : {}) };
     }
 
     // Check, then wake: only durable evidence of lagging checkpoints triggers
@@ -638,6 +682,7 @@ export async function waitForProjectionFreshness(
         dependencies: input.dependencies ?? [],
         wakeRequestCount,
         workSignalErrorPresent,
+        ...(handledEventWaits ? { handledEventWaits } : {}),
       });
     }
 
@@ -693,6 +738,7 @@ async function findPendingProjectionFreshness(
     dependencies?: readonly ResolvedReadConsistencyDependency[];
     reactionOutputs: Map<ReadConsistencySubscriptionRunner, readonly string[]>;
     destinationTargets: Map<ReadConsistencySubscriptionRunner, string | null>;
+    handledEventRequirements: ReadonlyMap<ReadConsistencySubscriptionRunner, HandledEventRequirement>;
   }>,
 ) {
   const targetContextNameSet = new Set(input.targetContextNames);
@@ -709,6 +755,8 @@ async function findPendingProjectionFreshness(
     lastError: string | null;
   }[] = [];
   const failed: typeof pending = [];
+  const candidates: (HandledEventCandidate &
+    Readonly<{ runner: ReadConsistencySubscriptionRunner; item: (typeof pending)[number] }>)[] = [];
   const selectedGroups = input.projectionGroups.filter(
     (group) =>
       targetContextNameSet.has(group.targetContextName) &&
@@ -722,6 +770,8 @@ async function findPendingProjectionFreshness(
   const outputPositionsByContext = new Map<string, Set<string>>();
   const unlistedOutputContexts = new Set<string>();
   let reactionsPending = false;
+  // What a reaction appends comes after the receipt, which therefore cannot say what its readers need.
+  const followsReaction = dependencies !== null && selectedGroups.some((group) => group.handlerKind === "reaction");
 
   if (dependencies) {
     for (const group of selectedGroups.filter((candidate) => candidate.handlerKind === "reaction")) {
@@ -782,7 +832,12 @@ async function findPendingProjectionFreshness(
         (candidate) => candidate.sourceContextName === source.sourceContextName,
       )) {
         const status = await runner.refreshStatus();
-        if (BigInt(status.lastGlobalPosition) >= BigInt(source.maxGlobalPosition)) {
+        const requiredGlobalPosition = requiredPositionFor(
+          input.handledEventRequirements.get(runner),
+          source.maxGlobalPosition,
+          status.lastGlobalPosition,
+        );
+        if (BigInt(status.lastGlobalPosition) >= BigInt(requiredGlobalPosition)) {
           continue;
         }
 
@@ -805,17 +860,34 @@ async function findPendingProjectionFreshness(
           }
         }
 
-        pending.push({
+        const item = {
           targetContextName: group.targetContextName,
           projectionName: group.projectionName,
           sourceContextName: source.sourceContextName,
           checkpointKey: runner.checkpointKey ?? null,
-          requiredGlobalPosition: source.maxGlobalPosition,
+          requiredGlobalPosition,
           sourceHeadGlobalPosition: status.sourceHeadGlobalPosition ?? null,
           lastGlobalPosition: status.lastGlobalPosition,
           state: status.state,
           lastError: status.lastError ?? null,
-        });
+        };
+        pending.push(item);
+        if (!followsReaction && group.handlerKind !== "reaction") {
+          candidates.push({
+            runner,
+            item,
+            checkpointKey: runner.checkpointKey,
+            targetContextName: group.targetContextName,
+            projectionName: group.projectionName,
+            projectionRevision: group.projectionRevision,
+            eventTypes: runner.eventTypes,
+            streamPrefixes: runner.streamPrefixes,
+            targetPool: group.targetPool,
+            sourcePool: runner.sourcePool,
+            receiptPosition: source.maxGlobalPosition,
+            sourceHeadPosition: item.sourceHeadGlobalPosition,
+          });
+        }
       }
     }
   }
@@ -872,7 +944,7 @@ async function findPendingProjectionFreshness(
     }
   }
 
-  return { pending, failed };
+  return { pending, failed, candidates };
 }
 
 export function attachReadConsistencyMiddleware(
@@ -1003,6 +1075,7 @@ export function attachReadConsistencyMiddleware(
           dependencies: exactDependencies ?? undefined,
           timeoutMs,
           pollIntervalMs,
+          handledEventsOnly: options.handledEventsOnly,
           workSignalGateway: options.workSignalGateway,
           workSignalMetadata: {
             mountPath,
@@ -1032,6 +1105,7 @@ export function attachReadConsistencyMiddleware(
             dependencies: error.details.dependencies,
             wakeRequestCount: error.details.wakeRequestCount,
             workSignalError: error.details.workSignalErrorPresent ? "present" : null,
+            ...(error.details.handledEventWaits ? { handledEventWaits: error.details.handledEventWaits } : {}),
             pending: error.details.pending.map((pending) => ({
               ...pending,
               globalPositionLag: globalPositionLag(pending.requiredGlobalPosition, pending.lastGlobalPosition),
@@ -1087,6 +1161,7 @@ export function attachReadConsistencyMiddleware(
         dependencies: exactDependencies ?? [],
         wakeRequestCount: waitOutcome.wakeRequestCount,
         workSignalError: waitOutcome.workSignalErrorPresent ? "present" : null,
+        ...(waitOutcome.handledEventWaits ? { handledEventWaits: waitOutcome.handledEventWaits } : {}),
         pending: [],
       });
       await next();
