@@ -133,5 +133,3 @@ export function createInventoryStockAuthority(
     },
   };
 }
-
-export type InventoryStockAuthority = ReturnType<typeof createInventoryStockAuthority>;

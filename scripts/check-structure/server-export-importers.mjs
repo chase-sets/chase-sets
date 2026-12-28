@@ -35,6 +35,10 @@ export const checkedServerExports = new Map([
   ],
   ["bounded-contexts/fulfillment", new Set()],
   [
+    "bounded-contexts/inventory",
+    new Set(["createStorageLocationAuthority", "inventorySeedIds", "withInventoryMutationAttempt"]),
+  ],
+  [
     "bounded-contexts/marketplace",
     new Set([
       "createManagedOfferWork",
