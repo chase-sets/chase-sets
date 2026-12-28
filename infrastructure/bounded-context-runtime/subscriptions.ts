@@ -209,6 +209,12 @@ export type ContextSubscriptionRunner = Readonly<{
   nativeHost?: boolean;
   runOnce: (context?: ProjectionRunContext) => Promise<ProjectorRunResult>;
   getStatus: () => ContextSubscriptionStatus;
+  /**
+   * Reading the source head takes the source's exclusive append fence. A caller that compares the
+   * checkpoint with a position of its own turns that read off: the answer then says nothing new about
+   * the head, the lag or whether the subscription is caught up, and `getStatus` keeps what it had.
+   */
+  refreshStatus: (options?: Readonly<{ sourceHead?: boolean }>) => Promise<ContextSubscriptionStatus>;
   getSourcePool?: () => PgTransactionalPool;
   /** A recent source head shared by every subscription of the source; see readSharedSourceHeadGlobalPosition. */
   readSharedSourceHead?: () => Promise<GlobalPosition>;
