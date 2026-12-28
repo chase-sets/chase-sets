@@ -81,6 +81,7 @@ describe("committed existing offer links", () => {
       eventStore: r.eventStore,
       ebayConnection: r.service,
       read: setupRead,
+      censusLimits: unlimited,
       storageLocationAuthority: {
         resolve: async ({ accountId, storageLocationId }) => ({
           accountId,
