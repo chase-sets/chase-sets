@@ -32,6 +32,16 @@ const STAFF_ACTIONS: ReadonlySet<EvidenceAccessAction> = new Set([
   "cleanup-request",
 ]);
 
+function isStaff(action: EvidenceAccessAction, actor: ResolvedActor): boolean {
+  const verb = action === "download" || action === "audit-read" ? "view" : "manage";
+  return actor.permissions.includes(`support.platform.${verb}`);
+}
+
+/** Whether a staff action is refused whatever the case says, so that the case need not be read. */
+export function isRefusedForAnyCase(action: EvidenceAccessAction, actor: ResolvedActor | null): boolean {
+  return STAFF_ACTIONS.has(action) && (!actor || !isStaff(action, actor));
+}
+
 export function decideEvidenceAccess(
   action: EvidenceAccessAction,
   actor: ResolvedActor | null,
@@ -63,7 +73,7 @@ export function decideEvidenceAccess(
   });
   if (!actor) return deny("authentication-required", 401);
   const verb = action === "download" || action === "audit-read" ? "view" : "manage";
-  const staff = actor.permissions.includes(`support.platform.${verb}`);
+  const staff = isStaff(action, actor);
   if (STAFF_ACTIONS.has(action) ? !staff : !actor.permissions.includes(`support.${verb}`))
     return deny("base-permission-required", 403);
   if (!state.supportRequestId) return deny("case-not-found", 404);
