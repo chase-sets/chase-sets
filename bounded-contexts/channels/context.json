@@ -91,6 +91,15 @@
       "lockScope": "job:job:channels.ebay-listing-labels.lane-{lane}"
     },
     {
+      "id": "channels.ebay-listing-comparison",
+      "schedule": { "kind": "interval", "intervalMs": 60000 },
+      "runnerExport": "createChannelsEbayListingComparisonRunners",
+      "group": "scheduled",
+      "order": 200,
+      "runtimeProfiles": ["proof", "public"],
+      "lockScope": "job:channels.ebay-listing-comparison"
+    },
+    {
       "id": "channels-drift-reconciliation",
       "schedule": {
         "kind": "interval",
@@ -281,6 +290,11 @@
       "portName": "ebayListingLabelsEnabled",
       "providedBy": "platform-api, platform-worker",
       "purpose": "Let sellers give the eBay listings they already have custom labels; absent or false, no label is offered or sent."
+    },
+    {
+      "portName": "ebayListingComparisonEnabled",
+      "providedBy": "platform-worker",
+      "purpose": "Compare the eBay listings sellers manage in Chase Sets with eBay to notice what changed there; absent or false, no listing is looked at."
     },
     {
       "portName": "liveExportShadowImports",
@@ -1247,7 +1261,8 @@
       "proof": {
         "authoritativeResponse": "The real decision transaction returns its revision and operation identity, and a stale revision is refused. The answer never asserts enqueue, application or health.",
         "tests": [
-          "bounded-contexts/channels/features/reconciliation/tests/channel-reconciliation-runtime.db.test.ts"
+          "bounded-contexts/channels/features/reconciliation/tests/channel-reconciliation-runtime.db.test.ts",
+          "bounded-contexts/channels/features/ebay-publication/tests/outside-changes.db.test.ts"
         ]
       }
     },
@@ -1416,7 +1431,7 @@
     },
     "ebay-publication": {
       "classification": "slice",
-      "purpose": "The ebay-publication slice sends price and quantity changes to the eBay listings a seller manages in Chase Sets, and holds back stock eBay sold before its order was read.",
+      "purpose": "The ebay-publication slice sends price and quantity changes to the eBay listings a seller manages in Chase Sets, holds back stock eBay sold before its order was read, and notices what someone changed on eBay itself.",
       "expectedConsumers": ["Channels module composition and platform worker"]
     },
     "ebay-listing-labels": {
@@ -1494,7 +1509,14 @@
     "runtime-support": {
       "classification": "support",
       "purpose": "Own the context-level Channels runtime service composition contract.",
-      "expectedConsumers": ["ebay-connection", "ebay-orders", "live-export-snapshot", "manual-sync", "tcgplayer-orders"]
+      "expectedConsumers": [
+        "ebay-connection",
+        "ebay-orders",
+        "ebay-publication",
+        "live-export-snapshot",
+        "manual-sync",
+        "tcgplayer-orders"
+      ]
     },
     "seed-support": {
       "classification": "support",

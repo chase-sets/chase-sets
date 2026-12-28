@@ -328,6 +328,11 @@ function boundedText(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 && value.length <= 200 ? value : null;
 }
 
+/** The currency of a refund Stripe lists, as lower-case text. Null when it cannot be read. */
+function listedCurrency({ currency }: Pick<StripeRefundResponse, "currency">): string | null {
+  return typeof currency === "string" && /^[a-z]{3}$/.test(currency) ? currency : null;
+}
+
 /**
  * The closed fields of Stripe's answer to a refund creation it did not accept. The message is left
  * out on purpose: it is free text, and nothing may be decided from it or stored from it.
@@ -2482,6 +2487,7 @@ export function createStripePaymentProcessorGateway(
         refundId: string | null;
         processorRefundReference: string;
         amount: string;
+        currencyCode: string | null;
         processorStatus: string;
       }[] = [];
       let cursor: string | undefined;
@@ -2505,6 +2511,7 @@ export function createStripePaymentProcessorGateway(
             refundId,
             processorRefundReference: id,
             amount: centsToMoneyAmount(BigInt(amount!)),
+            currencyCode: listedCurrency(refund),
             processorStatus: status,
           });
         }
@@ -2565,8 +2572,7 @@ export function createStripePaymentProcessorGateway(
                   Number.isSafeInteger(listed.amount) && listed.amount! > 0
                     ? centsToMoneyAmount(BigInt(listed.amount!))
                     : null,
-                currencyCode:
-                  typeof listed.currency === "string" && /^[a-z]{3}$/.test(listed.currency) ? listed.currency : null,
+                currencyCode: listedCurrency(listed),
               });
               if (listed.metadata?.refund_id === input.refundId) matches.push(listed);
             }
@@ -2614,6 +2620,41 @@ export function createStripePaymentProcessorGateway(
           failureBalanceTransactionReference: closedReference(refund.failure_balance_transaction, "txn"),
         },
       };
+    },
+    async retrievePaymentDisputes(input) {
+      const query = new URLSearchParams({ payment_intent: input.processorPaymentReference, limit: "100" });
+      const result = await stripeRequest<Readonly<{ data?: readonly StripeWebhookObject[]; has_more?: boolean }>>(
+        `/v1/disputes?${query}`,
+        { method: "GET" },
+      );
+      // A payment has a few disputes at most, so a list that goes on is not one to act on.
+      if (!Array.isArray(result.data) || result.has_more !== false) return null;
+      const disputes = [];
+      for (const dispute of result.data as readonly StripeWebhookObject[]) {
+        const providerDisputeId = normalizeOptionalText(dispute.id);
+        const status = normalizeOptionalText(dispute.status);
+        if (
+          !providerDisputeId ||
+          !status ||
+          stripeObjectReference(dispute.payment_intent) !== input.processorPaymentReference
+        )
+          return null;
+        // Read as its own report would be. Stripe reports these two ends as a closed dispute that was not won.
+        const ended = status === "prevented" || status === "charge_refunded";
+        const report = mapWebhookEvent({
+          id: providerDisputeId,
+          type: ended ? "charge.dispute.closed" : "charge.dispute.updated",
+          data: { object: dispute },
+        });
+        disputes.push({
+          providerDisputeId,
+          amount: report?.amount ?? null,
+          currencyCode: report?.currencyCode ?? null,
+          feeAmount: report?.disputeFeeAmount ?? null,
+          lifecycleState: disputeStatuses.has(status) ? (report?.disputeLifecycleState ?? null) : null,
+        });
+      }
+      return disputes;
     },
     async submitDisputeEvidence(input) {
       const providerDisputeId = normalizeOptionalText(input.providerDisputeId);
@@ -2913,4 +2954,17 @@ const definitiveRefundRefusalCodes: ReadonlySet<string> = new Set([
   "charge_not_refundable",
   "refund_disputed_payment",
   "amount_too_large",
+]);
+
+/** Every status Stripe documents for a dispute. One it adds later says nothing here about the money. */
+const disputeStatuses: ReadonlySet<string> = new Set([
+  "warning_needs_response",
+  "warning_under_review",
+  "warning_closed",
+  "needs_response",
+  "under_review",
+  "won",
+  "lost",
+  "prevented",
+  "charge_refunded",
 ]);

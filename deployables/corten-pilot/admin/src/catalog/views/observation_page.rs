@@ -90,7 +90,7 @@ pub fn observation_page<'a>(
                     let (input, errors) = refused.unwrap_or((&fresh, &none));
                     <ReviewForm t={t} action={&action} input={input} errors={errors} />
                 }
-                if let Some(image) = o.normalized.image_urls.first() {
+                if let Some(image) = &o.picture_url {
                     <Picture src={image} alt={t.obs_card_image()} />
                 }
                 <KeyValues items={&values} />
@@ -106,7 +106,7 @@ pub fn ObservationPage<C: Render>(children: C) -> impl Render {
     html! { <div class={Observation}>{children}</div> }
 }
 
-/// The observation's first image, at most 180 pixels wide. It is at the top of the page, so it is
+/// The observation's picture, at most 180 pixels wide. It is at the top of the page, so it is
 /// not lazy: the browser fetches it with the page (`Image width={180} fit="contain"`).
 #[component(css = ObservationPage)]
 pub fn Picture<'a>(src: &'a str, alt: &'a str) -> impl Render {

@@ -417,13 +417,29 @@ export function loadPlatformDatabaseConfig<TContextName extends string>(input: {
   };
 }
 
+/** In milliseconds, the longest that both a Node.js timer and a PostgreSQL timeout setting take. */
+const POOL_SETTING_MAX = 2_147_483_647;
+
+function getPoolSettingEnv(name: string) {
+  const value = getOptionalEnv(name);
+  if (!value) {
+    return undefined;
+  }
+
+  const parsed = Number(value);
+  if (Number.isInteger(parsed) && parsed >= 1 && parsed <= POOL_SETTING_MAX) {
+    return parsed;
+  }
+
+  throw new Error(`${name} must be a whole number from 1 to ${POOL_SETTING_MAX}.`);
+}
+
 export function loadPoolConfig(): PlatformPoolConfig {
   return {
-    max: getPositiveNumberEnv("DATABASE_POOL_MAX", 10),
-    idleTimeoutMillis: getPositiveNumberEnv("DATABASE_POOL_IDLE_TIMEOUT_MS", 30_000),
-    idleInTransactionSessionTimeoutMillis:
-      getOptionalPositiveNumberEnv("DATABASE_POOL_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS", Number.NaN) ?? undefined,
-    connectionTimeoutMillis: getPositiveNumberEnv("DATABASE_POOL_CONNECTION_TIMEOUT_MS", 5_000),
+    max: getPoolSettingEnv("DATABASE_POOL_MAX") ?? 10,
+    idleTimeoutMillis: getPoolSettingEnv("DATABASE_POOL_IDLE_TIMEOUT_MS") ?? 30_000,
+    idleInTransactionSessionTimeoutMillis: getPoolSettingEnv("DATABASE_POOL_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS"),
+    connectionTimeoutMillis: getPoolSettingEnv("DATABASE_POOL_CONNECTION_TIMEOUT_MS") ?? 5_000,
   };
 }
 

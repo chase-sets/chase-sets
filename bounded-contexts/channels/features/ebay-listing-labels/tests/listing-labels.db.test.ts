@@ -450,6 +450,57 @@ describe("custom labels for listings a seller already has", () => {
     expect((await s.list()).list.choices.map(({ listingId }) => listingId)).toEqual([number(1)]);
   });
 
+  it("keeps eBay's reason when its words are cut at a character of two halves", async () => {
+    const s = await shop(2);
+    s.ebay.refusals.set(number(1), "a".repeat(299) + "\u{1f0cf} and more");
+    await s.confirm((await s.list()).list, 1, 2);
+    await s.work();
+    await s.pass(10);
+    await s.work();
+    const { stage, labels } = await s.view();
+    expect(stage).toBe("done");
+    expect(Object.fromEntries(labels.map(({ listingId, status, message }) => [listingId, [status, message]]))).toEqual({
+      [number(1)]: ["refused", "a".repeat(299)],
+      [number(2)]: ["accepted", null],
+    });
+  });
+
+  it("ends a list when what was kept of it is damaged, and reads the next one", async () => {
+    const s = await shop(1);
+    const down = s.create({ post: async () => Promise.reject(new TypeError("synthetic network failure")) });
+    await s.ask({ intent: "read" });
+    await down.processListingLabels();
+    await s.db.query("UPDATE channels_ebay_label_runs SET checkpoint='{'");
+    for (let attempt = 0; attempt < 3; attempt++) {
+      expect(await s.view()).toMatchObject({ stage: "reading" });
+      await s.pass(20);
+      expect(await s.service.processListingLabels()).toBe(1);
+    }
+    expect(await s.view()).toMatchObject({ stage: "failed", reason: "incomplete", list: null });
+    expect(await s.service.processListingLabels()).toBe(0);
+    expect(s.calls("listings")).toBe(0);
+    expect((await s.list()).list.total).toBe(1);
+  });
+
+  it("sends nothing and says so when what was kept for a next try to send is damaged", async () => {
+    const s = await shop(1);
+    s.ebay.next.create = "lost-answer";
+    await s.confirm((await s.list()).list, 1);
+    await s.service.processListingLabels();
+    s.ebay.next.create = "works";
+    await s.db.query("UPDATE channels_ebay_label_runs SET checkpoint=left(checkpoint,40)");
+    await s.pass(60);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      expect(await s.view()).toMatchObject({ stage: "confirmed" });
+      expect(await s.service.processListingLabels()).toBe(1);
+      await s.pass(20);
+    }
+    expect(await s.view()).toMatchObject({ stage: "failed", reason: "incomplete" });
+    expect(await s.statuses()).toEqual({ [number(1)]: "not-sent" });
+    expect(await s.work()).toBe(0);
+    expect([s.calls("create"), s.ebay.files()]).toEqual([1, []]);
+  });
+
   it("looks a lost upload answer up through the task and never sends the file twice", async () => {
     const s = await shop(1);
     s.ebay.next.upload = "lost-answer";

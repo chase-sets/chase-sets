@@ -9,8 +9,6 @@ import { buildsOwnServiceBundle, productionLauncherFiles } from "./lib/service-b
 const repoRoot = fileURLToPath(new URL("../", import.meta.url));
 const guardFile = "scripts/lib/heavy-slot.mjs";
 const reviewedCheapNodeEntrypoints = new Set([
-  // Reads YAML and writes a deterministic JSON inventory; it does not build, test or bundle.
-  "scripts/workflow-inventory.mjs",
   "bounded-contexts/public-presence/features/developer-portal/integrations/compile-developer-articles.mjs",
   "bounded-contexts/public-presence/features/help/integrations/compile-help-articles.mjs",
   "bounded-contexts/public-presence/features/policies/integrations/compile-policy-publications.mjs",
@@ -80,7 +78,6 @@ const reviewedCheapNodeEntrypoints = new Set([
   "scripts/run-catalog-real-provider-proof.mjs",
   "scripts/sandbox.mjs",
   "scripts/staging-evidence-authority.mjs",
-  "scripts/staging-mixed-version-wake-drill.mjs",
   "scripts/staging-wake-drills.mjs",
   "scripts/stripe-cli.mjs",
   "scripts/stripe-money-smoke-test.mjs",

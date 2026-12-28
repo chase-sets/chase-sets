@@ -1192,7 +1192,7 @@ fn what_this_was_written_from_has_not_changed() {
         (
             "export async function recordPaymentProviderOperationSucceeded(",
             "export async function getPaymentProviderIdempotencyKey(",
-            0x8cbd_3e02_abe5_d961,
+            0xb0fd_eab6_a259_bff1,
         ),
         (
             "export async function listPaymentProviderOperationsNeedingReconciliation(",
@@ -1232,7 +1232,7 @@ fn what_this_was_written_from_has_not_changed() {
         (
             "  async function applyProviderPaymentResult(",
             "  return {\n    commandHandler,",
-            0xd4a4_c40b_1660_a138,
+            0xd6ee_ab58_0942_aa6e,
         ),
         (
             "    async scanPaymentsNeedingReconciliation(",
