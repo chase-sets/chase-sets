@@ -298,6 +298,7 @@ export function createConnectorTransport(
               leaseMs: resolved.leaseMs,
               maxLeaseExpiresAtMs,
               capabilities: value.capabilities ?? [],
+              letterMessages: value.letterMessages === true,
             });
       // Lets a connector confirm, between provider reads, that the server still authorizes them.
       const connectionState = admission.active ? ("active" as const) : ("inactive" as const);

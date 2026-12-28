@@ -52,9 +52,15 @@ export const connectorExecutors = (
             messageOrigin: messages?.origin,
             messageAccess: ports.messageAccess,
           }),
+          createTcgplayerShipWithoutTrackingExecutor({
+            ...ports,
+            providerOrigin: orders.origin,
+            sellerOrigin: seller?.origin,
+            messageOrigin: messages?.origin,
+            messageAccess: ports.messageAccess,
+          }),
         ]
       : []),
-    ...(orders ? [createTcgplayerShipWithoutTrackingExecutor({ ...ports, providerOrigin: orders.origin })] : []),
     ...stagedImportExecutors(ports.clock),
   ];
 };
