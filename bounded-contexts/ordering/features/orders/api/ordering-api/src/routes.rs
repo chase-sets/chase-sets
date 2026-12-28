@@ -52,16 +52,16 @@ const PURCHASE_LIST: Waits = Waits::Through {
         "ordering-marketplace-supply-input-projection",
         "ordering-inventory-supply-input-projection",
         "ordering-marketplace-offer-acceptance",
-        "ordering-order-projection",
         "ordering-catalog-card-variant-projection",
+        "ordering-order-projection",
     ],
     reaction: &OFFERS,
 };
 const SALE_LIST: Waits = Waits::Through {
     on: &[
         "ordering-marketplace-offer-acceptance",
-        "ordering-order-projection",
         "ordering-catalog-card-variant-projection",
+        "ordering-order-projection",
     ],
     reaction: &OFFERS,
 };
