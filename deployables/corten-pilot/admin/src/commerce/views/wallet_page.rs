@@ -423,7 +423,7 @@ fn Held<'a>(t: Com, screen: &'a WalletScreen, holds: &'a Holds) -> impl Render {
                 </div>
                 if holds.total > shown {
                     <p class={Muted}>
-                        {t.ww_held_more(crate::text::com::WwHeldMore { shown: shown, total: holds.total })}
+                        {t.ww_held_more(crate::text::com::WwHeldMore { shown, total: holds.total })}
                     </p>
                 }
             }
