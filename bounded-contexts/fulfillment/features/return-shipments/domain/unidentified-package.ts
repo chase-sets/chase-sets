@@ -135,7 +135,7 @@ export const decideUnidentifiedReturnPackage: AggregateDecider<
         assert(
           state.facilityId === command.facilityId.trim() &&
             state.custodyIdentifier === command.custodyIdentifier.trim(),
-          `This form already recorded package ${state.custodyIdentifier}. Open the station again to record another package.`,
+          "This form already recorded a different package. Open the station again to record another one.",
         );
         return [];
       }
