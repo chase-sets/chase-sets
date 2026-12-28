@@ -1606,6 +1606,18 @@ it.skipIf(!config)(
         await prepare();
         await both("g-handed-over");
         await forget();
+        // Listed in another currency than ours, or in none, it does not answer for the refund.
+        await handedOver("handcoin", 26);
+        await handedOver("handeuro", 25);
+        await handedOver("handyoung", 2);
+        stripe.says({
+          ...holds("handcoin", "succeeded", { currency: null }),
+          ...holds("handeuro", "succeeded", { currency: "eur", amount: 400 }),
+          ...holds("handyoung", "succeeded", { currency: "eur" }),
+        });
+        await prepare();
+        await both("g-handed-over-unclear");
+        await forget();
         for (let i = 10; i < 22; i++) await handedOver("handmany" + i, 25, {});
         // An operator sees no more than a hundred parked refunds and fifty of each kind that wait to be decided.
         await inc.query(
@@ -2070,6 +2082,7 @@ const RECEIPTS = [
   "g-reserved=ran 27 10 10 payments.refund.rfd_effconflict=refund-key-conflict payments.refund.rfd_effrefused=refund-refused payments.refund.rfd_effundone=refund-undone payments.refund.rfd_effstopped=refund-undone payments.refund.rfd_effdown=processor-unavailable payments.refund.rfd_effbusy=processor-unavailable payments.refund.rfd_effbroke=processor-balance payments.refund.rfd_effdenied=processor-access payments.refund.rfd_effodd=processor-rejected payments.refund.rfd_efflost=request-failed payments.refund.rfd_effgarbled=request-failed payments.refund.rfd_efffailed=refund-refused payments.refund.rfd_effresumedlong=refund-window-over payments.refund.rfd_effold=refund-window-over payments.refund.rfd_effunpaid=request-failed payments.refund.rfd_effaway=processor-unavailable payments.refund.rfd_effnotits=refund-mismatch | 0 0 27 17 17 | REFUND rfd_effcancel, REFUND rfd_effwaits, REFUND rfd_effconflict, REFUND rfd_effrefused, REFUND rfd_effundone, REFUND rfd_effstopped, REFUND rfd_effdown, REFUND rfd_effbusy, REFUND rfd_effbroke, REFUND rfd_effdenied, REFUND rfd_effodd, REFUND rfd_efflost, REFUND rfd_effgarbled, REFUND rfd_effsupport, REFUND rfd_effwords, REFUND rfd_effother, REFUND rfd_effresumed, GET cs_effsession, REFUND rfd_effsession, GET cs_effunpaid, GET cs_effaway, REFUND rfd_effpart, REFUND rfd_effwhole | refund-rfd_effrefused+payments.refund-failed refund-rfd_effundone+payments.refund-failed refund-rfd_effstopped+payments.refund-failed",
   "g-reserved-twice=ran 10 0 0 payments.refund.rfd_effnotits=refund-mismatch payments.refund.rfd_effdown=processor-unavailable payments.refund.rfd_effbusy=processor-unavailable payments.refund.rfd_effbroke=processor-balance payments.refund.rfd_effdenied=processor-access payments.refund.rfd_effodd=processor-rejected payments.refund.rfd_efflost=request-failed payments.refund.rfd_effgarbled=request-failed payments.refund.rfd_effunpaid=request-failed payments.refund.rfd_effaway=processor-unavailable | 0 0 10 0 17 | REFUND rfd_effdown, REFUND rfd_effbusy, REFUND rfd_effbroke, REFUND rfd_effdenied, REFUND rfd_effodd, REFUND rfd_efflost, REFUND rfd_effgarbled, GET cs_effunpaid, GET cs_effaway | ",
   "g-handed-over=ran 0 0 0 | 0 0 0 0 7 | LIST pi_handaway, LIST pi_handgone, LIST pi_handdone, LIST pi_handwaits, LIST pi_handless, LIST pi_handfailed, LIST pi_handdown, LIST pi_handpart | ",
+  "g-handed-over-unclear=ran 0 0 0 | 0 0 0 0 2 | LIST pi_handcoin, LIST pi_handeuro, LIST pi_handyoung | ",
   "g-told=ran 0 0 0 | 0 0 0 0 167 |  | ",
   "g-cards=ran 6 2 2 payments.revoked-grant-detach.pm_unattached=stripe-unavailable payments.revoked-grant-detach.pm_unread=stripe-unavailable payments.revoked-grant-detach.pm_unheard=stripe-unreachable payments.revoked-grant-detach.pm_unknown=missing-at-stripe | 0 0 6 2 4 | GET pm_attached, POST pm_attached/detach, GET pm_detached, GET pm_unattached, POST pm_unattached/detach, GET pm_unread, GET pm_unheard, POST pm_unheard/detach, GET pm_unknown | ",
   "g-cards-twice=ran 4 3 3 payments.revoked-grant-detach.pm_unknown=missing-at-stripe | 0 0 4 3 1 | GET pm_unattached, POST pm_unattached/detach, GET pm_unread, GET pm_unheard, GET pm_unknown | ",
