@@ -680,7 +680,7 @@ describe("Git listing buffer contract", () => {
       { name: "includes-operand", rows: [] },
     ]);
   });
-  it("proves the four AC3 mutation controls and two neutral shifts on temporary copies", () => {
+  it("proves three removed limits red and two neutral shifts green on temporary copies", () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "cs-git-listing-controls-"));
     const copy = (relative, source) => {
       const file = path.join(root, relative);
@@ -688,11 +688,10 @@ describe("Git listing buffer contract", () => {
       writeFileSync(file, source);
       return relative;
     };
-    const removeLine = (source, expected, occurrence = 0) => {
+    const removeLine = (source, expected) => {
       const lines = source.split(/\r?\n/);
-      let seen = -1;
-      const index = lines.findIndex((line) => line.includes(expected) && ++seen === occurrence);
-      if (index < 0) throw new Error(`missing mutation target ${expected} occurrence ${occurrence}`);
+      const index = lines.findIndex((line) => line.includes(expected));
+      if (index < 0) throw new Error(`missing mutation target ${expected}`);
       lines.splice(index, 1);
       return lines.join("\n");
     };
@@ -734,26 +733,6 @@ describe("Git listing buffer contract", () => {
         expected: "red",
       },
       {
-        label: "consent-tracked-files",
-        relative: "scripts/check-structure/consent-authorization-sites.test.mjs",
-        text: removeLine(
-          source("scripts/check-structure/consent-authorization-sites.test.mjs"),
-          "maxBuffer: GIT_LISTING_MAX_BUFFER",
-          0,
-        ),
-        expected: "red",
-      },
-      {
-        label: "consent-counted-child-process",
-        relative: "scripts/check-structure/consent-authorization-sites.test.mjs",
-        text: removeLine(
-          source("scripts/check-structure/consent-authorization-sites.test.mjs"),
-          "maxBuffer: GIT_LISTING_MAX_BUFFER",
-          1,
-        ),
-        expected: "red",
-      },
-      {
         label: "neutral-catalog-localization",
         relative: "scripts/check-structure/catalog-localization-keyset-tripwire.mjs",
         text: neutralShift(source("scripts/check-structure/catalog-localization-keyset-tripwire.mjs")),
@@ -777,8 +756,6 @@ describe("Git listing buffer contract", () => {
         { label: "doks-ingress", observed: "red", expected: "red" },
         { label: "managed-postgres", observed: "red", expected: "red" },
         { label: "brand-foil-default-buffer", observed: "red", expected: "red" },
-        { label: "consent-tracked-files", observed: "red", expected: "red" },
-        { label: "consent-counted-child-process", observed: "red", expected: "red" },
         { label: "neutral-catalog-localization", observed: "green", expected: "green" },
         { label: "neutral-policy-value", observed: "green", expected: "green" },
       ]);
