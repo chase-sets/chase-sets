@@ -154,7 +154,11 @@ mod tests {
             ("scopeRecordIdx=1&scopeRecordId=b%2B+c", Some("b+ c")),
             ("kind=a", None),
         ] {
-            assert_eq!(ListQuery::parse(raw).filter().scope_record_id, scope, "{raw}");
+            assert_eq!(
+                ListQuery::parse(raw).filter().scope_record_id,
+                scope,
+                "{raw}"
+            );
         }
     }
 
