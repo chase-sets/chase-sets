@@ -455,6 +455,9 @@ export const pricingEnglishTranslations = {
   "pricing.features.bulkRepriceIngestion.ui.bulkRepricePage.unavailable":
     "Bulk reprice is not available for your account yet.",
   "pricing.features.bulkRepriceIngestion.ui.bulkRepricePage.unchanged": "Unchanged",
+  "pricing.features.bulkRepriceIngestion.ui.bulkRepricePage.unconfirmed": "Not confirmed",
+  "pricing.features.bulkRepriceIngestion.ui.bulkRepricePage.unconfirmed.check":
+    "We couldn't confirm the price for some rows. Check those listings before you upload them again. The results file shows which rows.",
   "pricing.features.bulkRepriceIngestion.ui.bulkRepricePage.upload": "Upload CSV",
   "pricing.features.bulkRepriceIngestion.ui.bulkRepricePage.upload.a.csv":
     "Upload a CSV of seller SKUs or listing IDs with new prices. Unchanged rows are skipped automatically.",

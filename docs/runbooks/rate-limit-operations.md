@@ -49,6 +49,8 @@ Staging keeps rate limits active so deploy smoke exercises the same limiter beha
 | --- | --- |
 | `auth.sign-in.ip-failures` | 5 failed attempts / 5 minutes |
 | `auth.sign-in.identifier-failures` | 5 failed attempts / 5 minutes |
+| `auth.password-change.user-failures` | 5 wrong current passwords / 5 minutes |
+| `auth.password-change.ip-failures` | 5 wrong current passwords / 5 minutes |
 | `auth.register.ip` | 3 attempts / 1 hour |
 | `auth.magic-link.request.identifier` | 3 attempts / 1 hour |
 | `auth.magic-link.request.ip` | 10 attempts / 1 hour |

@@ -17,7 +17,7 @@ import { createEventStoreError } from "@chase-sets/event-core/event-store";
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { ResolvedActor } from "@chase-sets/auth-context";
-import { decideEvidenceAccess, type EvidenceAccessAction } from "../domain/evidence-access-policy";
+import { decideEvidenceAccess, isRefusedForAnyCase, type EvidenceAccessAction } from "../domain/evidence-access-policy";
 import { createEvidenceAccessAudit, EvidenceAccessError, type EvidenceAccessAuditPage } from "./evidence-access-audit";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { ProjectionCheckpointStore } from "@chase-sets/event-core/projector";
@@ -985,14 +985,16 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
     if (!/^sup_[A-Za-z0-9_-]{1,80}$/.test(supportRequestId)) throw new EvidenceAccessError(404);
     let state = initialSupportRequestState;
     let authorityUnavailable = false;
-    try {
-      const events = await readCompleteStream(deps.eventStore, {
-        streamId: `support.support-request-${supportRequestId}`,
-      });
-      const codec = createPassthroughDomainEventCodec<SupportRequestEvent>();
-      state = events.reduce((current, event) => evolveSupportRequest(current, codec.decode(event)), state);
-    } catch {
-      authorityUnavailable = true;
+    if (!isRefusedForAnyCase(action, actor)) {
+      try {
+        const events = await readCompleteStream(deps.eventStore, {
+          streamId: `support.support-request-${supportRequestId}`,
+        });
+        const codec = createPassthroughDomainEventCodec<SupportRequestEvent>();
+        state = events.reduce((current, event) => evolveSupportRequest(current, codec.decode(event)), state);
+      } catch {
+        authorityUnavailable = true;
+      }
     }
     const decision = decideEvidenceAccess(action, actor, state);
     const access =
