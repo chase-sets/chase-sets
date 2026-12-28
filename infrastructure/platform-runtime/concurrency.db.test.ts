@@ -3979,7 +3979,11 @@ describe("projection-group-recovery-marker Postgres", () => {
         await pools.marker.query(
           "ALTER TABLE event_projection_group_generations DROP COLUMN target_projection_revision",
         );
-        await pools.marker.query(eventSubscriptionSchemaSql);
+        // Upgrade it the way a release does, from the migration ledger.
+        await pools.marker.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [
+          "20261228_event_store_table_upgrades",
+        ]);
+        await bootstrapContextDatabase({ contextName: "marker", schemaSql: "" }, pools.marker);
       } else {
         await pools.marker.query("UPDATE event_projection_group_generations SET target_projection_revision = $1", [
           target,
