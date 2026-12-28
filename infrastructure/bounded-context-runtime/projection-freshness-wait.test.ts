@@ -1042,4 +1042,144 @@ describe("bounded context projection freshness waits", () => {
     });
     expect(query).toHaveBeenCalledTimes(1);
   });
+
+  describe("when the lookup of a source's last committed position does not answer", () => {
+    type WakeRequests = readonly { sourceContextName: string; requiredPosition: string }[];
+
+    function group(sourceContextName: string, query: () => Promise<unknown>, checkpoints: string[]) {
+      return {
+        targetContextName: "marketplace",
+        projectionName: `marketplace-${sourceContextName}-projection`,
+        subscriptionRunners: [
+          {
+            sourceContextName,
+            checkpointKey: `marketplace-${sourceContextName}-projection:${sourceContextName}:v1`,
+            getSourcePool: () => ({ query }) as never,
+            refreshStatus: async () => ({
+              lastGlobalPosition: checkpoints.length > 1 ? checkpoints.shift()! : checkpoints[0],
+              state: "behind",
+              lastError: null,
+            }),
+          },
+        ],
+      };
+    }
+
+    function receipt(...sourceContextNames: string[]) {
+      return {
+        observedAtMs: 1,
+        sources: sourceContextNames.map((sourceContextName) => ({
+          sourceContextName,
+          maxGlobalPosition: "50",
+          eventIds: ["evt_50"],
+        })),
+      };
+    }
+
+    function gateway() {
+      const woken: WakeRequests[] = [];
+      const waiting: WakeRequests[] = [];
+      return {
+        woken,
+        waiting,
+        requestWake: async (input: { requests: WakeRequests }) => {
+          woken.push(input.requests);
+          return input.requests.length;
+        },
+        registerWaiters: async (input: { requests: WakeRequests }) => {
+          waiting.push(input.requests);
+        },
+      };
+    }
+
+    it("wakes nothing for a source whose lookup fails, still wakes the others, and polls on", async () => {
+      const failing = vi.fn(async () => {
+        throw new Error("source database unavailable");
+      });
+      const workSignalGateway = gateway();
+
+      const outcome = await waitForProjectionFreshness({
+        projectionGroups: [
+          group("marketplace", failing, ["1", "1", "50"]),
+          group("inventory", async () => ({ rows: [{ last: "40" }] }), ["1", "1", "50"]),
+        ],
+        targetContextNames: ["marketplace"],
+        receipt: receipt("marketplace", "inventory"),
+        timeoutMs: 1_000,
+        pollIntervalMs: 1,
+        workSignalGateway,
+      });
+
+      expect(outcome).toEqual({ wakeRequestCount: 1, workSignalErrorPresent: true });
+      const checkedOnly = [[expect.objectContaining({ sourceContextName: "inventory", requiredPosition: "40" })]];
+      expect(workSignalGateway.woken).toEqual(checkedOnly);
+      expect(workSignalGateway.waiting).toEqual(checkedOnly);
+      expect(failing).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not call the gateway when no position could be checked", async () => {
+      const workSignalGateway = gateway();
+
+      await expect(
+        waitForProjectionFreshness({
+          projectionGroups: [group("marketplace", () => Promise.reject(new Error("unavailable")), ["1", "50"])],
+          targetContextNames: ["marketplace"],
+          receipt: receipt("marketplace"),
+          timeoutMs: 1_000,
+          pollIntervalMs: 1,
+          workSignalGateway,
+        }),
+      ).resolves.toEqual({ wakeRequestCount: 0, workSignalErrorPresent: true });
+
+      expect(workSignalGateway.woken).toEqual([]);
+      expect(workSignalGateway.waiting).toEqual([]);
+    });
+
+    it("polls on once a slow lookup has used the wake budget, and wakes with the checked position later", async () => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      let answer!: (result: unknown) => void;
+      const lookup = new Promise<unknown>((resolve) => {
+        answer = resolve;
+      });
+      const workSignalGateway = gateway();
+      const settled = vi.fn();
+      const wait = waitForProjectionFreshness({
+        projectionGroups: [group("marketplace", () => lookup, ["1", "50"])],
+        targetContextNames: ["marketplace"],
+        receipt: receipt("marketplace"),
+        timeoutMs: 2_500,
+        pollIntervalMs: 75,
+        workSignalGateway,
+      });
+      void wait.then(settled, settled);
+
+      // 250 ms for the wake and one poll interval.
+      await vi.advanceTimersByTimeAsync(325);
+      expect(settled).toHaveBeenCalledWith({ wakeRequestCount: 0, workSignalErrorPresent: true });
+      expect(workSignalGateway.woken).toEqual([]);
+
+      answer({ rows: [{ last: "40" }] });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(workSignalGateway.woken).toEqual([[expect.objectContaining({ requiredPosition: "40" })]]);
+    });
+
+    it("gives up at the wait's own timeout while a lookup is still open", async () => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      const workSignalGateway = gateway();
+      const settled = vi.fn();
+      void waitForProjectionFreshness({
+        projectionGroups: [group("marketplace", () => new Promise(() => {}), ["1"])],
+        targetContextNames: ["marketplace"],
+        receipt: receipt("marketplace"),
+        timeoutMs: 100,
+        pollIntervalMs: 75,
+        workSignalGateway,
+      }).catch(settled);
+
+      await vi.advanceTimersByTimeAsync(100);
+      expect(settled).toHaveBeenCalledWith(expect.any(ProjectionFreshnessTimeoutError));
+      expect(settled.mock.calls[0][0].details).toMatchObject({ wakeRequestCount: 0, workSignalErrorPresent: true });
+      expect(workSignalGateway.woken).toEqual([]);
+    });
+  });
 });

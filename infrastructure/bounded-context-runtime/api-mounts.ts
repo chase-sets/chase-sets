@@ -171,12 +171,14 @@ function collectWakeRequests(
  * committed one to that one, so a forged receipt cannot poison the shared coalesced wake intent with
  * an unreachable position. Every other position comes from a database. `committed` keeps the answer
  * by source: one look per wait is enough, because a real receipt's position is already committed.
+ * A source whose look fails joins `unanswered` and gets no request for the rest of the wait.
  */
 async function lowerReceiptPositions(
   requests: readonly ReadConsistencyWakeRequest[],
   receipt: FreshWriteReceipt,
   projectionGroups: readonly ReadConsistencyProjectionGroup[],
-  committed: Map<string, string | null>,
+  committed: Map<string, Promise<string | null>>,
+  unanswered: Set<string>,
 ): Promise<readonly ReadConsistencyWakeRequest[]> {
   const lowered: ReadConsistencyWakeRequest[] = [];
   for (const request of requests) {
@@ -184,16 +186,22 @@ async function lowerReceiptPositions(
     const isReceipts = receipt.sources.some(
       (source) => source.sourceContextName === sourceContextName && source.maxGlobalPosition === requiredPosition,
     );
-    let last = isReceipts ? committed.get(sourceContextName) : null;
-    if (last === undefined) {
-      last = await readLastCommitted(sourceContextName, projectionGroups);
-      committed.set(sourceContextName, last);
+    if (!isReceipts) {
+      lowered.push(request);
+      continue;
     }
-    lowered.push(
-      last !== null && BigInt(last) < BigInt(requiredPosition) ? { ...request, requiredPosition: last } : request,
-    );
+    const look = committed.get(sourceContextName) ?? readLastCommitted(sourceContextName, projectionGroups);
+    committed.set(sourceContextName, look);
+    try {
+      const last = await look;
+      lowered.push(
+        last !== null && BigInt(last) < BigInt(requiredPosition) ? { ...request, requiredPosition: last } : request,
+      );
+    } catch {
+      unanswered.add(sourceContextName);
+    }
   }
-  return lowered;
+  return lowered.filter((request) => !unanswered.has(request.sourceContextName));
 }
 
 /** Null when no subscription of the source knows its database. */
@@ -601,7 +609,8 @@ export async function waitForProjectionFreshness(
   const reactionOutputs = new Map<ReadConsistencySubscriptionRunner, readonly string[]>();
   const destinationTargets = new Map<ReadConsistencySubscriptionRunner, string | null>();
   const unlistedOutputEnds = new Map<string, string | null>();
-  const committedPositions = new Map<string, string | null>();
+  const committedPositions = new Map<string, Promise<string | null>>();
+  const unansweredSources = new Set<string>();
   const handledEventRequirements = new Map<ReadConsistencySubscriptionRunner, HandledEventRequirement>();
   let handledEventWaits: HandledEventWaits | undefined;
   const findPending = () =>
@@ -659,14 +668,7 @@ export async function waitForProjectionFreshness(
     // bounded durable poll below remains the unconditional fallback, so a
     // wake landing between the check and the registration cannot strand the
     // request.
-    const requests = input.workSignalGateway
-      ? await lowerReceiptPositions(
-          collectWakeRequests(pending),
-          input.receipt,
-          input.projectionGroups,
-          committedPositions,
-        )
-      : [];
+    const requests = input.workSignalGateway ? collectWakeRequests(pending) : [];
 
     const newlyPendingRequests = requests
       .filter((request) => !wokenCheckpoints.has(request.checkpointKey))
@@ -691,10 +693,19 @@ export async function waitForProjectionFreshness(
         const wakeStartedAt = nowMs();
         const gateway = input.workSignalGateway;
         const gatewayWork = (async () => {
+          const checked = await lowerReceiptPositions(
+            eligible,
+            input.receipt,
+            input.projectionGroups,
+            committedPositions,
+            unansweredSources,
+          );
+          if (unansweredSources.size > 0) workSignalErrorPresent = true;
+          if (checked.length === 0) return;
           wakeRequestCount +=
-            (await gateway.requestWake?.({ requests: eligible, metadata: input.workSignalMetadata })) ?? 0;
+            (await gateway.requestWake?.({ requests: checked, metadata: input.workSignalMetadata })) ?? 0;
           await gateway.registerWaiters?.({
-            requests: eligible,
+            requests: checked,
             timeoutMs,
             metadata: input.workSignalMetadata,
           });
@@ -703,9 +714,9 @@ export async function waitForProjectionFreshness(
           workSignalErrorPresent = true;
         });
 
-        // Bound the request-path cost: a slow control database must never
-        // hold a freshness wait past its own budget. A batch that loses the
-        // race keeps completing in the background.
+        // Bound the request-path cost: a slow control or source database must
+        // never hold a freshness wait past its own budget. A batch that loses
+        // the race keeps completing in the background.
         const raceBudgetMs = Math.min(
           Math.max(0, WAKE_REQUEST_RACE_BUDGET_MS - wakeBudgetUsedMs),
           Math.max(0, timeoutMs - (nowMs() - startedAt)),
@@ -735,6 +746,7 @@ export async function waitForProjectionFreshness(
     }
 
     const waitMs = Math.min(pollIntervalMs, Math.max(0, timeoutMs - elapsedMs));
+    // Matched in this process only and never stored, so these positions need no check.
     await waitForNextFreshnessCheck({
       gateway: input.workSignalGateway,
       requests,
