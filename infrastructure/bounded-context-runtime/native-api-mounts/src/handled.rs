@@ -312,7 +312,9 @@ fn scan(after: i64, through: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chase_sets_event_store::Limits;
     use serde_json::json;
+    use std::{collections::HashMap, sync::Arc, time::Duration};
 
     const TYPESCRIPT: &str = include_str!("../../handled-event-waits.ts");
 
@@ -458,5 +460,84 @@ mod tests {
             }
             assert_eq!(lists_handled_events(context, "none"), Some(false));
         }
+    }
+
+    /// `API_MOUNTS_TEST_DATABASE_URL` is a new, disposable database, by an address this crate
+    /// connects to: `localhost`, `sslmode=verify-full` and `sslrootcert`.
+    #[tokio::test]
+    #[ignore = "requires a disposable PostgreSQL that speaks TLS; run explicitly for changes to these statements"]
+    async fn locked_checkpoints_end_at_the_limit_and_leave_the_connection_as_it_was() {
+        let url = std::env::var("API_MOUNTS_TEST_DATABASE_URL").unwrap();
+        let pool = || {
+            let limits = Limits {
+                connections: 1,
+                idle: Duration::from_secs(60),
+                wait: Duration::from_secs(5),
+                idle_transaction: None,
+            };
+            Pool::new(url.clone(), limits)
+        };
+        let (db, other) = (pool(), pool());
+        let (checkpoint, _) = HANDLED["checkout"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .find(|(_, said)| !said.is_null())
+            .unwrap();
+        let selection = Selection::of("checkout", checkpoint).unwrap();
+        let row = wanted(checkpoint, "checkout", "one", selection.revision);
+        let tables = format!(
+            "CREATE TABLE event_store_events (global_position bigserial PRIMARY KEY, event_type text, stream_id text); \
+             CREATE TABLE event_projection_blocked_streams (projection_key text, state text); \
+             CREATE TABLE event_projection_poison_events (projection_key text, state text); \
+             CREATE TABLE event_subscription_checkpoints AS SELECT '{checkpoint}'::text AS checkpoint_key, 1::bigint AS last_global_position; \
+             CREATE TABLE event_projection_recovery_markers AS \
+             SELECT 'subscription'::text AS projection_kind, checkpoint_key AS projection_key, last_global_position FROM event_subscription_checkpoints; \
+             CREATE TABLE event_projection_group_revisions AS SELECT * FROM (VALUES {row}) \
+             AS one (checkpoint_key, target_context_name, projection_name, projection_revision); \
+             CREATE TABLE event_projection_group_generations AS \
+             SELECT target_context_name, projection_name, 'active'::text AS state, NULL::bigint AS rebuilding_generation FROM event_projection_group_revisions; \
+             INSERT INTO event_store_events (event_type, stream_id) VALUES ('nobody.s', 'one'), ('nobody.s', 'two')"
+        );
+        db.session().await.unwrap().batch(&tables).await.unwrap();
+
+        let kept = Arc::new(crate::Limits::new(db.clone()));
+        let databases = HashMap::from([("checkout", db.clone())]);
+        let hosted = Hosted::new(databases, HashMap::new(), kept);
+        let behind = [Behind {
+            at: 0,
+            context: "checkout",
+            projection: "one",
+            checkpoint: checkpoint.as_str(),
+            source: "checkout",
+            receipt: "2",
+        }];
+        let has_nothing_to_apply = Requirement {
+            judged: 1,
+            required: 1,
+        };
+        let skipped = (BTreeMap::from([(0, has_nothing_to_apply)]), false);
+        let session = async || {
+            let mut db = db.session().await.unwrap();
+            let sql = "SELECT pg_backend_pid(), current_setting('statement_timeout')";
+            let rows = db.batch(sql).await.unwrap();
+            [0, 1].map(|at| rows[0].get(at).unwrap().to_owned())
+        };
+        let before = session().await;
+        assert_eq!(requirements(&hosted, &db, &behind).await, skipped);
+
+        let mut holder = other.session().await.unwrap();
+        holder.begin().await.unwrap();
+        let lock = "LOCK TABLE event_subscription_checkpoints IN ACCESS EXCLUSIVE MODE";
+        holder.batch(lock).await.unwrap();
+        // The lock is let go only after the answer, so nothing but the limit can end the query. What
+        // has no requirement waits for its checkpoint.
+        let locked = requirements(&hosted, &db, &behind).await;
+        assert_eq!(locked, (BTreeMap::new(), true));
+        assert_eq!(session().await, before);
+        holder.rollback().await.unwrap();
+
+        assert_eq!(requirements(&hosted, &db, &behind).await, skipped);
+        assert_eq!(session().await, before);
     }
 }
