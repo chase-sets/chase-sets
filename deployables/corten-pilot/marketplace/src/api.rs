@@ -4861,6 +4861,8 @@ pub trait Packing {
 pub struct PackingAttempt {
     pub status: String,
     pub command_kind: Option<String>,
+    /// The shipment's latest event, at or after the attempt's own.
+    pub commit_receipt: Option<CommitReceipt>,
 }
 
 impl PackingAttempt {
@@ -4872,6 +4874,12 @@ impl PackingAttempt {
     /// Settled without applying anything (`failed-safe`, `conflict`).
     pub fn refused(&self) -> bool {
         matches!(self.status.as_str(), "failed-safe" | "conflict")
+    }
+
+    /// The receipt a read waits for to show the shipment as it is now.
+    pub fn receipt(&self) -> Option<Receipt> {
+        let latest = self.commit_receipt.as_ref()?;
+        Receipt::of_event("fulfillment", &latest.global_position, &latest.event_id)
     }
 }
 

@@ -201,6 +201,31 @@ fn plans_option_labels_orders_and_reorders_as_the_incumbent_coerces_them() {
     assert_eq!(binds[5], text("0"));
     assert_eq!(binds[6], text("0.1"));
     assert_eq!(option.refresh, Refresh::Dimension("d".into()));
+    assert_eq!(option.statements[0].sql, sql::OPTION);
+
+    // Null and absent keep what is stored; anything else is written, an empty list included.
+    for (applies_when, written) in [
+        (Value::Null, None),
+        (json!([]), Some("[]")),
+        (
+            json!([{"dimensionId": "e", "optionIds": ["p"]}]),
+            Some(r#"[{"dimensionId":"e","optionIds":["p"]}]"#),
+        ),
+    ] {
+        let revised = plan(&fact(
+            "catalog.dimension.option-revised",
+            "catalog.dimension-d",
+            json!({"optionId": "o", "code": "c", "label": "L", "appliesWhen": applies_when}),
+        ))
+        .unwrap();
+        let statement = &revised.statements[0];
+        assert_eq!(statement.binds.get(8), written.map(text).as_ref());
+        let sql = match written {
+            Some(_) => sql::OPTION_WITH_APPLICABILITY,
+            None => sql::OPTION,
+        };
+        assert_eq!(statement.sql, sql);
+    }
 
     let reordered = plan(&fact(
         "catalog.dimension.options-reordered",

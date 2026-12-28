@@ -52,6 +52,7 @@ pub struct SchemaRow {
     applies_when: Vec<Clause>,
     option_id: Option<String>,
     option_label: Option<String>,
+    option_applies_when: Option<Vec<Clause>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -59,6 +60,14 @@ pub struct SchemaRow {
 struct Clause {
     dimension_id: String,
     option_ids: Vec<String>,
+}
+
+/// Every clause's dimension has one of the clause's options chosen.
+fn applies<'a>(clauses: &[Clause], choice: impl Fn(&str) -> Option<&'a str>) -> bool {
+    clauses.iter().all(|clause| {
+        choice(&clause.dimension_id)
+            .is_some_and(|id| clause.option_ids.iter().any(|allowed| allowed == id))
+    })
 }
 
 #[derive(Serialize)]
@@ -202,7 +211,8 @@ const SCHEMA_SQL: &str = "SELECT
        option.code AS option_code,
        option.label AS option_label,
        option.display_order AS option_display_order,
-       option.numeric_value
+       option.numeric_value,
+       option.applies_when AS option_applies_when
      FROM discovery_search_catalog_blueprint_dimensions AS rule
      INNER JOIN discovery_search_catalog_dimensions AS dimension
        ON dimension.dimension_id = rule.dimension_id
@@ -258,15 +268,18 @@ fn resolve_line(
     choices: &HashMap<&str, Option<&str>>,
 ) -> Result<Line, SkippedItem> {
     let mut keys = Vec::new();
-    let mut selected_options = Vec::new();
+    let mut selected_options: Vec<SelectedOption> = Vec::new();
+    let mut guards = Vec::new();
     let mut descriptions = Vec::new();
     let choice = |id: &str| choices.get(id).copied().flatten();
+    let does_not_match = |identity, rule: &SchemaRow| SkippedItem {
+        identity,
+        reason: SkipReason::Invalid,
+        message: format!("{} does not match this item.", rule.dimension_name),
+    };
     for dimension in dimensions {
         let rule = dimension.rule;
-        let active = rule.applies_when.iter().all(|clause| {
-            choice(&clause.dimension_id)
-                .is_some_and(|id| clause.option_ids.iter().any(|allowed| allowed == id))
-        });
+        let active = applies(&rule.applies_when, choice);
         let selected = if active {
             choice(&rule.dimension_id)
         } else {
@@ -279,17 +292,17 @@ fn resolve_line(
                     .iter()
                     .find(|row| row.option_id.as_deref() == Some(id))
                 else {
-                    return Err(SkippedItem {
-                        identity: item.identity,
-                        reason: SkipReason::Invalid,
-                        message: format!("{} does not match this item.", rule.dimension_name),
-                    });
+                    return Err(does_not_match(item.identity, rule));
                 };
                 let label = option
                     .option_label
                     .as_deref()
                     .expect("accepted options have a label");
                 descriptions.push(format!("{}: {label}", rule.dimension_name));
+                guards.push((
+                    rule,
+                    option.option_applies_when.as_deref().unwrap_or_default(),
+                ));
                 selected_options.push(SelectedOption {
                     dimension_id: rule.dimension_id.clone(),
                     option_id: id.to_owned(),
@@ -309,6 +322,18 @@ fn resolve_line(
             None => "-",
         };
         keys.push(format!("{}:{id}", rule.dimension_id));
+    }
+    let selected = |id: &str| {
+        let chosen = selected_options
+            .iter()
+            .find(|entry| entry.dimension_id == id);
+        chosen.map(|entry| entry.option_id.as_str())
+    };
+    if let Some((rule, _)) = guards
+        .iter()
+        .find(|(_, clauses)| !applies(clauses, selected))
+    {
+        return Err(does_not_match(item.identity, rule));
     }
     let (image_url, image_srcset) = thumbnail(&item);
     Ok(Line {

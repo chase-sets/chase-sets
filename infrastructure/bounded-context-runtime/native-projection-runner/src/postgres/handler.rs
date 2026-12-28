@@ -538,13 +538,19 @@ impl<'a> Handler<'a> {
     /// the incumbent's throw is. Any failed read, or a handler with no source
     /// session, is transient, so the group retries the fact.
     pub async fn source_stream(&self) -> Result<Vec<Fact>, Error> {
+        let (_, fact) = self.source.ok_or(Error::State)?;
+        self.source_history(&fact.stream).await
+    }
+
+    /// `source_stream` of another stream of the source context.
+    pub async fn source_history(&self, stream: &str) -> Result<Vec<Fact>, Error> {
         self.guard()?;
-        let (source, fact) = self.source.ok_or(Error::State)?;
+        let (source, _) = self.source.ok_or(Error::State)?;
         let read = async {
             let mut history = Vec::new();
             loop {
                 let from = next_version(&history)?;
-                let page = source.stream(&fact.stream, from, STREAM_PAGE).await?;
+                let page = source.stream(stream, from, STREAM_PAGE).await?;
                 let full = page.len() as i64 == STREAM_PAGE;
                 history.extend(page);
                 if !full {

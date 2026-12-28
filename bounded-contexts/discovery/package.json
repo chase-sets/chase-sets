@@ -27,6 +27,7 @@
   "dependencies": {
     "@chase-sets/google-shopping-export": "workspace:*",
     "@chase-sets/product-measures": "workspace:*",
+    "@chase-sets/product-selection": "workspace:*",
     "@chase-sets/bounded-context-module": "workspace:*",
     "@chase-sets/bounded-context-runtime": "workspace:*",
     "@chase-sets/auth-context": "workspace:*",
