@@ -43,10 +43,11 @@ use crate::{
         ListingReference, OrderCapacity, PreferenceCalls as _, SellerListingList as _, SellerListings as _, SellerMetrics,
         SellerSetting, segment,
     },
-    app::{Shared, read_failed, sign_in, url},
+    app::{Config, Shared, read_failed, sign_in, url},
     auth::{ListingManager, Viewer},
     clock::Clock,
     listing_recovery::{self, Change, Next},
+    printing,
     text::{Pilot, SellerListingsMsg},
     views::{self, Layout},
 };
@@ -229,14 +230,21 @@ struct Reads {
     capacity: OrderCapacity,
 }
 
-async fn reads(caller: &Api<'_>, query: &str) -> Result<Reads, ApiError> {
+async fn reads(config: &Config, caller: &Api<'_>, query: &str) -> Result<Reads, ApiError> {
     let (page, fees, availability, capacity) = tokio::join!(
-        caller.seller_listing_page(query),
+        listing_page(config, caller, query),
         caller.fee_lock_report(),
         caller.listing_availability(),
         caller.order_capacity(),
     );
     Ok(Reads { page: page?, fees: fees?, availability: availability?, capacity: capacity? })
+}
+
+/// A page of the listings, each with its printing.
+async fn listing_page(config: &Config, caller: &Api<'_>, query: &str) -> Result<ListingPage, ApiError> {
+    let mut page = caller.seller_listing_page(query).await?;
+    printing::fill(config, &mut page.items).await;
+    Ok(page)
 }
 
 /// The setting the address says was just written, over a read that does not have it yet
@@ -338,7 +346,7 @@ async fn render(
         }
     };
     let (fresh, metrics, open_orders, zone, recovery) =
-        tokio::join!(reads(&caller, &query), plain.seller_metrics(), plain.open_order_count(), zone, recovery);
+        tokio::join!(reads(config, &caller, &query), plain.seller_metrics(), plain.open_order_count(), zone, recovery);
     LISTINGS.read(&fresh, receipt.is_some());
     let saved = recovery.as_ref().is_some_and(ListingRecovery::saved);
     let action = naming(&filters, place.listing_recovery.clone().filter(|_| !saved));
@@ -362,7 +370,7 @@ async fn render(
                 <Layout req={req} viewer={Some(viewer)} title={t.route_listings_marketplace()} head={()}>{view}</Layout>
             });
         }
-        (Err(error), None) if receipt.is_some() && error.catching_up() => match self::reads(&plain, &query).await {
+        (Err(error), None) if receipt.is_some() && error.catching_up() => match self::reads(config, &plain, &query).await {
             Ok(mut reads) => {
                 overlay(place, &mut reads);
                 reads
@@ -836,7 +844,7 @@ pub(crate) async fn live(
             async move {
                 let caller = config.platform.caller(&headers, config.proto, None);
                 let query = filters.query();
-                let (page, fees) = tokio::join!(caller.seller_listing_page(&query), caller.fee_lock_report());
+                let (page, fees) = tokio::join!(listing_page(&config, &caller, &query), caller.fee_lock_report());
                 let (page, fees) = match (page, fees) {
                     (Ok(page), Ok(fees)) => (page, fees),
                     (Err(error), _) | (_, Err(error)) => {

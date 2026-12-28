@@ -3,7 +3,7 @@ import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec"
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { RowLeaseLostError, RowLeaseWaitTimeoutError } from "@chase-sets/event-core-postgres/row-lease";
-import { resolveLocalizedTextMap } from "@chase-sets/localization/core";
+import { coerceLocalizedTextMap, resolveLocalizedTextMap } from "@chase-sets/localization/core";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import { CatalogDomainError, type CatalogValue } from "../../../support/runtime-support/common";
 import { withScopeCreationLease } from "../../provider-scope-discovery/api/proposal-bulk-creation";
@@ -39,11 +39,12 @@ export type SetKeyHolder = Readonly<{
   productDomain: CatalogScopeProductDomain | null;
 }>;
 
+/** The first events of a record may say nothing of its attributes and relationships. */
 type RecordFacts = Readonly<{
   typeKey: string | null;
   key: string | null;
-  attributes: Readonly<Record<string, CatalogValue>>;
-  relationships: readonly ReferenceRelationship[];
+  attributes: Readonly<Record<string, CatalogValue>> | undefined;
+  relationships: readonly ReferenceRelationship[] | undefined;
 }>;
 
 type HolderRow = Readonly<{
@@ -250,7 +251,7 @@ async function readUnprojectedRecords(deps: SetKeyDeps): Promise<ReadonlyMap<str
         reference_record_id: id,
         type_key: data.typeKey,
         key: data.key,
-        name: resolveLocalizedTextMap(data.name),
+        name: resolveLocalizedTextMap(coerceLocalizedTextMap(data.name)),
         attributes: data.attributes,
         relationships: data.relationships,
         product_domain: null,
@@ -280,12 +281,12 @@ async function productDomainOf(
   record: RecordFacts,
   seen: ReadonlySet<string> = new Set(),
 ): Promise<CatalogScopeProductDomain | null> {
-  const explicit = record.attributes["product-domain"];
+  const explicit = record.attributes?.["product-domain"];
   const own = normalizeCatalogScopeProductDomain(typeof explicit === "string" ? explicit : null);
   if (record.typeKey === "product-line") {
     return catalogScopeProductDomainForProductLineKey(record.key ?? "") ?? own;
   }
-  for (const { relationshipType, referenceId } of record.relationships) {
+  for (const { relationshipType, referenceId } of record.relationships ?? []) {
     if (relationshipType !== "part-of" || seen.has(referenceId)) {
       continue;
     }

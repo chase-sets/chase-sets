@@ -99,6 +99,7 @@ async fn marketplace_link_catalog_matches_registered_routes() {
             search_results_cache: Default::default(),
             search_categories_cache: Default::default(),
             search_category_cache: Default::default(),
+            printings_wait: Default::default(),
         },
         RecordMatch,
     )

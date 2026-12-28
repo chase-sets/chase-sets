@@ -28,12 +28,13 @@ use platform::{
     },
 };
 
-use super::product_options::options;
+use super::{printing_line::PrintingLine, product_options::options};
 use crate::{
     api::{AcceptanceTerms, OfferMatch, OfferMatches, segment},
     app::url,
     clock::Clock,
     offer_matches::{OfferForm, OfferScreen},
+    printing::named,
     text::{OfferMatchesMsg, Pilot},
 };
 
@@ -247,13 +248,16 @@ fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, offer: &'a OfferMatc
     let (ready, tone) = readiness(t, offer);
     let available = if inventory { offer.inventory_available_quantity } else { offer.seller_available_quantity };
     let f = OfferForm::FIELDS;
-    let (who, title) = (buyer(offer), offer.item_title.as_str());
+    let (who, name) = (buyer(offer), named(&offer.item_title, offer.card_variant.as_deref()));
     html! {
         <div class={Main}>
-            <p class={Strong}><a href={&open}>{title}</a></p>
+            <p class={Strong}>
+                <a href={&open} aria-label={(name != offer.item_title).then_some(name.as_str())}>{&offer.item_title}</a>
+            </p>
             if let Some(subtitle) = &offer.item_subtitle {
                 <p class={Hint}>{subtitle}</p>
             }
+            <PrintingLine printing={offer.card_variant.as_deref()} said={offer.item_subtitle.as_deref()} lead={false} />
             if offer.product_summary.is_some() {
                 <p class={Tags}>
                     for option in options(offer.product_summary.as_deref()) {
@@ -334,7 +338,7 @@ fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, offer: &'a OfferMatc
                 <a
                     class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }}
                     href={&open}
-                    aria-label={p.offer_matches_open_for(crate::text::pilot::OfferMatchesOpenFor { buyer: who, title }).to_string()}
+                    aria-label={p.offer_matches_open_for(crate::text::pilot::OfferMatchesOpenFor { buyer: who, title: &name }).to_string()}
                 >
                     {t.list_open()}
                 </a>
@@ -348,7 +352,7 @@ fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, offer: &'a OfferMatc
                         class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}
                         type="submit"
                         disabled={!offer.can_fulfill || !submitted}
-                        aria-label={p.offer_matches_add_for(crate::text::pilot::OfferMatchesAddFor { buyer: who, title }).to_string()}
+                        aria-label={p.offer_matches_add_for(crate::text::pilot::OfferMatchesAddFor { buyer: who, title: &name }).to_string()}
                     >
                         {t.list_add_to_sell_list()}
                     </button>
@@ -356,7 +360,7 @@ fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, offer: &'a OfferMatc
                 <a
                     class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }}
                     href={&open}
-                    aria-label={p.offer_matches_open_for(crate::text::pilot::OfferMatchesOpenFor { buyer: who, title }).to_string()}
+                    aria-label={p.offer_matches_open_for(crate::text::pilot::OfferMatchesOpenFor { buyer: who, title: &name }).to_string()}
                 >
                     {t.list_open()}
                 </a>
@@ -367,7 +371,7 @@ fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, offer: &'a OfferMatc
                         class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }}
                         type="submit"
                         disabled={!submitted}
-                        aria-label={p.offer_matches_decline_for(crate::text::pilot::OfferMatchesDeclineFor { buyer: who, title }).to_string()}
+                        aria-label={p.offer_matches_decline_for(crate::text::pilot::OfferMatchesDeclineFor { buyer: who, title: &name }).to_string()}
                     >
                         {t.list_decline()}
                     </button>
@@ -454,6 +458,7 @@ fn InventoryMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen)
                 if let Some(subtitle) = &offer.item_subtitle {
                     <p class={Muted}>{subtitle}</p>
                 }
+                <PrintingLine printing={offer.card_variant.as_deref()} said={offer.item_subtitle.as_deref()} lead={false} />
                 if offer.product_summary.is_some() {
                     <p class={Tags}>
                         for option in options(offer.product_summary.as_deref()) {
@@ -532,6 +537,11 @@ fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, screen: &'a 
                     if let Some(subtitle) = &offer.item_subtitle {
                         <p class={Muted}>{subtitle}</p>
                     }
+                    <PrintingLine
+                        printing={offer.card_variant.as_deref()}
+                        said={offer.item_subtitle.as_deref()}
+                        lead={false}
+                    />
                     if offer.product_summary.is_some() {
                         <p class={Tags}>
                             for option in options(offer.product_summary.as_deref()) {
