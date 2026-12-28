@@ -1,7 +1,7 @@
 {
   "dir": "deployables/platform-api/native",
   "holds": "The native platform API host opens a pool for each database its contexts use and hands it to them.",
-  "manifest": "af75b75e1dfa80ea2aea80f84c6da9146deb239962a77fab00ed59e49d207d63",
+  "manifest": "1dea22bc77a294059700ff843c4df20104100e674b77f7c21eb831d0eabb86f5",
   "through": [
     "chase-sets-api-mounts",
     "chase-sets-auth-request-actor",
@@ -12,6 +12,7 @@
     "chase-sets-discovery-api",
     "chase-sets-event-store",
     "chase-sets-inventory-api",
+    "chase-sets-marketplace-api",
     "chase-sets-notifications-api",
     "chase-sets-ordering-api",
     "chase-sets-payments-api",
@@ -23,14 +24,14 @@
     "src/config.rs": "021eb7456c1286ca414b396479add3f196410eb7dc61831e1213a56b57d8f29d",
     "src/errors.rs": "32d2688096e3ede1e564c0594c41e8d1c4cc848a3c4d31e4761d795b50034b03",
     "src/incumbent_tests.rs": "f12b6d99bdb964826477b8ef293d42d2e4fa1fcec49376059f66473332b11037",
-    "src/lib.rs": "00adb8fb8dfcc31c8267c3dd0a0ee8284f6764360c94f740138fb3b208bc1017",
+    "src/lib.rs": "d9cc25b66e173ddfee885851d27b1f23373d66cd6d1db398882d1642bf6329d6",
     "src/main.rs": "68cf7260f78e34dc4d4eedea2dd6cb572490e9de3f26da40f1d733c1190963d3",
     "src/native.rs": "fb545a2a4d64d62a1bb4de37a6ec08b749b0b24a87498139d5e569a5dad925d1",
     "src/observe.rs": "a45c03a4800dd9e57ebcba306ff2c0ec61f83bff8aff24170bdac083777d8cef",
     "src/ownership.rs": "952d3997dc41bf82c2363fdb2558688bf7018badb7980d0c5fc5b92d549abd89",
     "src/relay.rs": "ffe522ce21a7a4597dc950b62aae8a425c64d59b9ca7e0818b4be2b8c2a9dd9b",
     "src/wakes.rs": "7442d55ba325dfe4cb612227ad04e9dd861cb4d7d0d54e9b40fd2616edf82013",
-    "tests/native.rs": "0cd7792ad61f19d44975b49b1476fec604d9bea90fba5045aa1c1b42c7807eab",
+    "tests/native.rs": "654bfbfd1d9c6781a2ed4607ab79672dba07ad91a5993d39f5fcad532ca13ed9",
     "tests/relay.rs": "91e9d3be227aecad4b0af2f7739746cea5005db9a0d55328a918378528bc5a19",
     "tests/wire/mod.rs": "dbe4dee33481fffe979d31881df5f7c198e70fb2a9aface125c9965ace1490b5"
   }

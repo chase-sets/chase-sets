@@ -208,6 +208,33 @@ export async function listCatalogScopeSyncState(
   return result.rows;
 }
 
+/** The durable unit states under these keys, and whether the job each one points at is still there and completed. */
+export async function listCatalogScopeSyncUnitCompletion(
+  db: PgQueryable,
+  scopeKeys: readonly string[],
+): Promise<
+  readonly (Pick<
+    CatalogScopeSyncUnitStateRow,
+    "scope_key" | "provider_key" | "unit_key" | "child_execution_scope" | "state"
+  > &
+    Readonly<{ job_completed: boolean }>)[]
+> {
+  const result = await db.query<
+    Pick<
+      CatalogScopeSyncUnitStateRow,
+      "scope_key" | "provider_key" | "unit_key" | "child_execution_scope" | "state"
+    > & { job_completed: boolean }
+  >(
+    `SELECT state.scope_key, state.provider_key, state.unit_key, state.child_execution_scope, state.state,
+            COALESCE(job.status = 'completed', false) AS job_completed
+     FROM catalog_scope_sync_state state
+     LEFT JOIN catalog_source_observation_integration_durable_jobs job ON job.job_id = state.last_job_id
+     WHERE state.scope_key = ANY($1::text[])`,
+    [scopeKeys],
+  );
+  return result.rows;
+}
+
 export async function readCatalogScopeSyncUnitState(
   db: PgQueryable,
   input: Readonly<{ scopeKey: string; providerKey: string; unitKey: string }>,

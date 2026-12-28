@@ -67,6 +67,14 @@ describe("ebay-sandbox-oauth-config-threading", () => {
       );
     }
   });
+  it("hands the listing comparison setting to the worker, off unless a deployment sets it", () => {
+    const worker = "deployables/platform-worker";
+    expect(read(`${worker}/src/main.ts`)).toContain(
+      "ebayListingComparisonEnabled: config.ebayListingComparisonEnabled",
+    );
+    expect(read(`${worker}/src/config.ts`)).toContain('getBooleanEnv("EBAY_LISTING_COMPARISON_ENABLED", false)');
+    expect(read(`${worker}/.env.example`).split(/\r?\n/)).toContain("EBAY_LISTING_COMPARISON_ENABLED=false");
+  });
   it("connects real seller accounts only from production's API and worker", () => {
     const base = buildPlatformHelmValues();
     for (const [id, component] of Object.entries(buildPlatformHelmProductionValues().components)) {

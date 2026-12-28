@@ -50,6 +50,11 @@ About the wait:
    A context that is not in it waits for checkpoints as before, so a new one is right before it is
    added to that test's list. A reaction, `Waits::Through` and a source whose database the
    `Context` does not name wait for checkpoints too.
+7. Some routes give up at a time of their own instead of the host's. `route-waits.json` lists them with
+   their limits. A context's rules do not repeat them, so a route has them from its first day. The list
+   is the TypeScript API's `CRITICAL_READ_CONSISTENCY_ROUTE_TUNING`, and a test there writes and
+   compares it: `pnpm exec vitest run __tests__/native-route-waits.test.ts -u` in
+   `deployables/platform-api`.
 
 One test of these statements needs a database and is ignored without being asked for:
 `cargo test locked_checkpoints -- --ignored`. It wants a new, disposable PostgreSQL 16 or 18 that

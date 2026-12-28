@@ -383,6 +383,18 @@ describe("connector authority and producer boundary", () => {
       expect(refused.calls).toEqual([]);
     }
   });
+  it("tells the producer whether the connector can send a letter's buyer a message", async () => {
+    const h = harness();
+    const capabilities = ["tcgplayer-ship-without-tracking"];
+    await h.services.claim(h.input, { capabilities, letterMessages: true }, h.identify, true);
+    expect(h.reserve).toHaveBeenLastCalledWith(expect.objectContaining({ capabilities, letterMessages: true }));
+    await h.services.claim(h.input, { capabilities }, h.identify, true);
+    expect(h.reserve).toHaveBeenLastCalledWith(expect.objectContaining({ capabilities, letterMessages: false }));
+    for (const letterMessages of [false, "granted", null])
+      await expect(h.services.claim(h.input, { capabilities, letterMessages }, h.identify)).rejects.toMatchObject({
+        code: "invalid-input",
+      });
+  });
   it("accepts heartbeat-only backpressure and can only reduce the server claim limit", async () => {
     const large = harness(false, true, 3_600_000, 1_000_000);
     for (const body of [{}, { maxOperations: 1_000_000 }]) {

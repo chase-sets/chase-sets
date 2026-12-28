@@ -37,6 +37,12 @@ const fn read(path: &'static str, waits: Waits) -> Rule {
 }
 
 const DOCUMENTS: Waits = Waits::On(&["platform-policy-document-projection"]);
+/// The path of the accounts to choose from is also one that `/agreements/:id` stands for, and a read
+/// waits for what every route of `context.json` names that takes its path.
+const ACCOUNTS_AND_DOCUMENTS: Waits = Waits::On(&[
+    "commercial-terms-account-projection",
+    "platform-policy-document-projection",
+]);
 
 pub static CONTEXT: Context = Context {
     mount: &Mount {
@@ -46,7 +52,7 @@ pub static CONTEXT: Context = Context {
             read(SCHEDULES, Waits::All),
             read(SCHEDULE, DOCUMENTS),
             read(AGREEMENTS, Waits::All),
-            read(ACCOUNTS, DOCUMENTS),
+            read(ACCOUNTS, ACCOUNTS_AND_DOCUMENTS),
             read(AGREEMENT, DOCUMENTS),
             read(CHECKOUT_FEE, Waits::All),
             read(CHECKOUT_DOCUMENT, Waits::All),

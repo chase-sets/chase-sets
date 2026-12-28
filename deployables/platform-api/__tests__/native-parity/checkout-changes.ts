@@ -1,11 +1,13 @@
 import { expect, vi } from "vitest";
 import { CHASE_SETS_READ_TARGET_CONTEXT_HEADER } from "@chase-sets/http/responses";
+import { CRITICAL_READ_CONSISTENCY_ROUTE_TUNING } from "../../src/config";
 import type { Bench } from "./bench";
 import { accounts, id, type CallerName } from "./callers";
 import type { Ask } from "./compare";
 import { sides, type Side } from "./databases";
 import * as fresh from "./freshness";
 import type { Seen, Subscribed } from "./freshness";
+import { patience } from "./hosts";
 import { commands, noted, offers, paymentId, summaries } from "./checkout-fixtures";
 import {
   addresses,
@@ -138,6 +140,24 @@ export async function readAfterWrite(bench: Bench) {
     await compare.same(`readiness does not wait for ${source}`, 200, after(readiness, { [source]: 99 }));
 }
 
+/** Some reads have limits of their own, whatever the hosts are told for the others. */
+export async function ownLimits(bench: Bench) {
+  const { compare } = bench;
+  for (const path of [list, guestList]) {
+    const limit = CRITICAL_READ_CONSISTENCY_ROUTE_TUNING.find(({ routePath }) => routePath === path)?.timeoutMs;
+    expect(limit, path).toBeGreaterThan(patience.timeoutMs);
+    for (const side of sides) {
+      const ask = afterIn(bench)(path, { checkout: noted.checkout + 1_000 });
+      const start = performance.now();
+      const { status } = await compare.alone(`${path} gives up`, side, ask, "front", 503);
+      const took = performance.now() - start;
+      // A timer may end a little before its time.
+      const isTooEarly = status === 503 && took < limit! - 5;
+      compare.note(`how long ${path} waits`, isTooEarly ? `${Math.round(took)} ms at ${side}` : null);
+    }
+  }
+}
+
 /** With the setting on, a read waits for the events a projection selects and for no others. */
 export async function handledEvents(bench: Bench) {
   const { compare, databases } = bench;
@@ -148,6 +168,10 @@ export async function handledEvents(bench: Bench) {
   const cancelled = "checkout.session.cancelled";
   const unhandled = "checkout.parity.noted";
   const groups = "event_projection_group_generations";
+
+  // This starts with the setting off and no group run yet, also where the whole suite has it on.
+  await bench.waitForHandledEvents(false);
+  for (const table of ["event_projection_group_revisions", groups]) await everywhere(bench, `DELETE FROM ${table}`);
 
   const start = await fresh.append(bench, "checkout", "checkout.parity-start", [unhandled]);
   await fresh.applied(bench, "checkout", "checkout", start, own);

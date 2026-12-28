@@ -12,6 +12,7 @@ const contexts: readonly PlatformApiContextName[] = [
   "collections",
   "discovery",
   "inventory",
+  "marketplace",
   "notifications",
   "ordering",
   "payments",

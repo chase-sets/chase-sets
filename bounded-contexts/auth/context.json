@@ -315,6 +315,14 @@
               "readModelTable": "identity_sessions"
             }
           ]
+        },
+        {
+          "routePath": "/passkeys",
+          "methods": ["GET", "HEAD"],
+          "dependencies": [
+            { "readModelTable": "auth_identity_users" },
+            { "readModelTable": "auth_identity_user_emails" }
+          ]
         }
       ]
     }
@@ -1022,6 +1030,34 @@
           "kinds": "refreshable-catching-up",
           "behavior": "Session detail reloads carry the Auth command receipt to the Auth API so the read-consistency gate waits for the session projection before showing switched or revoked session state."
         }
+      }
+    },
+    {
+      "id": "auth.account-security-passkeys-fresh-read",
+      "owner": "auth",
+      "risk": "important",
+      "freshnessSlo": {
+        "flowClass": "important-self-refresh",
+        "p95Ms": 2500,
+        "p99Ms": 5000
+      },
+      "source": {
+        "routeId": "account-security",
+        "actions": ["Add a passkey", "Remove a passkey"],
+        "command": "Auth passkey registration and removal, which enable or disable the user's passkey method in Identity"
+      },
+      "destination": {
+        "routeId": "account-security",
+        "apiContextName": "auth",
+        "apiRoutePath": "/passkeys",
+        "readModelTables": ["auth_identity_users", "auth_identity_user_emails"],
+        "transientRecovery": {
+          "kinds": "refreshable-catching-up",
+          "behavior": "The Corten marketplace's security page carries the Identity receipt to Auth's passkey list, which waits only for Auth's copy of the user. The passkeys themselves are Auth's own rows and need no wait. If the wait times out, the page says it cannot show the passkeys and the rest of it still works."
+        }
+      },
+      "proof": {
+        "tests": ["bounded-contexts/auth/features/sessions/api/session-freshness.test.ts"]
       }
     },
     {

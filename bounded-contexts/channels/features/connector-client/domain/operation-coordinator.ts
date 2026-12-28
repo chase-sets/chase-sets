@@ -1741,6 +1741,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
             ...(marketEvidence ? { marketEvidence } : {}),
             ...(buyerMessages ? { buyerMessages } : {}),
             ...((available || unconfirmed) && wanted.length ? { capabilities: wanted } : {}),
+            ...(available && wanted.includes("tcgplayer-ship-without-tracking") ? { letterMessages: true } : {}),
             ...(available && readyToShipCanary && !spent?.has("tcgplayer-order-pull")
               ? { readyToShipCanary: true }
               : {}),

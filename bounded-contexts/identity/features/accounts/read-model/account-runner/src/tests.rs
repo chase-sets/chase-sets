@@ -412,7 +412,34 @@ fn an_enforcement_the_parser_refuses_poisons() {
         assert_eq!(plan(&fact(kinds(i), data.clone())), refused, "{data}");
     }
     assert!(strict_ulid(ENF, "enf"));
-    assert!(strict_ulid(SUP, "sup"));
+    for request in [
+        SUP,
+        "sup_0123456789abcdef0123456789",
+        "sup_seed_case_1",
+        &format!("sup_seed_{}", "z".repeat(128)),
+    ] {
+        assert!(support_request_id(request), "{request}");
+    }
+    for request in [
+        ENF,
+        "sup_",
+        "sup_0123456789abcdef012345678",
+        "sup_0123456789abcdef0123456789a",
+        "sup_0123456789ABCDEFGHJKMNPQRf",
+        "sup_seed_",
+        "sup_seed_Case",
+        "sup_seed_a-b",
+        &format!("sup_seed_{}", "z".repeat(129)),
+    ] {
+        assert!(!support_request_id(request), "{request}");
+    }
+    let typed = include_str!("../../../../../../../contracts/primitives/typed-ids.ts");
+    for rule in [
+        r"return /^sup_(?:[0-9a-f]{26}|seed_[a-z0-9_]{1,128})$/.test(value)",
+        r#": parseStrictTypedUlid(value, "sup");"#,
+    ] {
+        assert!(typed.contains(rule), "{rule}");
+    }
     assert!(!strict_ulid("enf_", "enf"));
     assert!(!strict_ulid("enf01J0000000000000000000000A", "enf"));
 }

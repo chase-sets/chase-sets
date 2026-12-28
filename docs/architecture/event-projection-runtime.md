@@ -77,7 +77,7 @@ Detail loaders may still use bounded not-found retry as a compatibility fallback
 
 ### Waiting for handled events only
 
-A checkpoint says how far a runner has looked, so a read can wait for a projection that handles nothing of the write. With `READ_CONSISTENCY_HANDLED_EVENTS_ENABLED=true` (off everywhere by default), a runner behind the receipt has to reach only the last event at or below the receipt's position that its subscription selects by event type and stream prefix. When there is none it is fresh at once and is not woken.
+A checkpoint says how far a runner has looked, so a read can wait for a projection that handles nothing of the write. With `READ_CONSISTENCY_HANDLED_EVENTS_ENABLED=true` (off by default, on in staging), a runner behind the receipt has to reach only the last event at or below the receipt's position that its subscription selects by event type and stream prefix. When there is none it is fresh at once and is not woken.
 
 The checkpoint rule stays in force for a runner when any of these holds:
 
@@ -87,7 +87,7 @@ The checkpoint rule stays in force for a runner when any of these holds:
 4. The source's gap-safe head has not reached the receipt, the runner is more than 1,000 positions behind it, or one of the rule's own queries (the health of the checkpoints, the source's head and the scan of the source) fails or outlasts 250 ms.
 5. The native host has no address for the source's database. It has one only for the contexts it answers and those they read.
 
-The TypeScript API and its native host apply the same rule and take the same setting. The native host's lists of event types are in `infrastructure/bounded-context-runtime/native-api-mounts/handled-events.json`, which a test compares with the TypeScript subscriptions.
+The TypeScript API and its native host apply the same rule and take the same setting. The native host's lists of event types are in `infrastructure/bounded-context-runtime/native-api-mounts/handled-events.json`, which a test compares with the TypeScript subscriptions. It also keeps the critical route defaults, but it reads neither `READ_CONSISTENCY_ROUTE_TUNING_JSON` nor `READ_CONSISTENCY_EXACT_DEPENDENCY_MODE`: before setting one of them, hand the routes it is for back to the TypeScript API.
 
 ## Fresh-Write Recovery Policy
 
