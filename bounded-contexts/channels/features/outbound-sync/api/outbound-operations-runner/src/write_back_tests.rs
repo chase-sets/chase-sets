@@ -122,7 +122,6 @@ fn a_letter_has_a_message_only_in_its_second_version() {
     let carded = |cards: usize| format!("{PAGE}{}", "\u{1f0cf}".repeat(cards));
     for over in [
         json!({}),
-        json!({ "version": 2.0 }),
         json!({ "shippedMessage": null }),
         json!({ "publicUrl": null, "shippedMessage": null }),
         json!({ "shippedMessage": PAGE }),

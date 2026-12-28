@@ -1766,7 +1766,7 @@ it.skipIf(!config)(
         // Each append tells whoever waits for it.
         await empty();
         await joined("v-gone", "disconnected", null);
-        await shipped("v-gone", "v-ended", true, null);
+        await shipped("v-gone", "v-ended", "tracked", null);
         await managing("v", { "v-changed": { price: usd("14.00") }, "v-ended": { shown: "ENDED" } });
         await copy();
         type Wake = Readonly<{ payload: { sourceContextName: string; eventTypes: string[] } }>;

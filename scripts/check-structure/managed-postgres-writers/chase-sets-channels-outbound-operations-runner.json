@@ -35,6 +35,6 @@
     "src/stock.rs": "335e8087aad2e2c61ec1f9cbe46e8993021c6d9d18502efb1c57473d3a873abf",
     "src/tests.rs": "602ca7bd662be7131d41dde38142b8e22f2a6ab20a6b0df34ad1dc42c6448f3c",
     "src/write_back.rs": "2ca979523a473729694ffd3bc4b04d7a08c5047291480c46b6f7ef7c12e9a288",
-    "src/write_back_tests.rs": "f23f60891bd4b8c47a0ee81cde3c1efa624f5e9d062f645df1d8b7eada7429a3"
+    "src/write_back_tests.rs": "3f494e7f4b3c15fc6b315b1a9228ffc6838d02923adf3d4a3c9ae2fa0d406105"
   }
 }
