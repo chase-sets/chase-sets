@@ -336,7 +336,7 @@ fn the_statements_and_readers_are_the_incumbents() {
             handlers,
             "const IDENTITY_SOURCES = [",
             None,
-            (11443, 0x1324_26d9_1160_4d69),
+            (11628, 0x4f59_6e8f_0d25_fe58),
         ),
         (
             include_str!(
@@ -359,6 +359,12 @@ fn the_statements_and_readers_are_the_incumbents() {
             "export function parseTypedId",
             Some("export type EventId"),
             (1007, 0x245c_6d08_cc98_70df),
+        ),
+        (
+            include_str!("../../../../../../../contracts/primitives/typed-ids.ts"),
+            "export function parseSupportRequestId",
+            Some("\n}\n"),
+            (216, 0xb8f4_3e48_aa69_7ba7),
         ),
     ];
     for (source, from, to, expected) in sections {
