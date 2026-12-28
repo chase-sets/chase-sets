@@ -1931,7 +1931,9 @@ it.skipIf(!config)(
             descriptor("27502", "275020", null),
             descriptor("27503", null, certificate),
           ];
-          return elsewhere(listingId, title, made, { sellerProduct: { title, itemCondition: { conditionDescriptors } } });
+          return elsewhere(listingId, title, made, {
+            sellerProduct: { title, itemCondition: { conditionDescriptors } },
+          });
         };
         byTool("i", "up", "71000001");
         byTool("i", "held", "71000002", { listing: { listingOnHold: true } });
