@@ -1,3 +1,5 @@
+import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
+
 export const savedListReadModelSchemaSql = `
 CREATE TABLE IF NOT EXISTS collections_saved_list_summaries (
   list_id text PRIMARY KEY,
@@ -98,8 +100,12 @@ CREATE TABLE IF NOT EXISTS collections_catalog_dimension_options (
   code text NOT NULL DEFAULT '',
   label_i18n jsonb NOT NULL DEFAULT '{"defaultLocale":"en","values":{}}'::jsonb,
   label text NOT NULL DEFAULT '',
+  applies_when jsonb NOT NULL DEFAULT '[]'::jsonb,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE collections_catalog_dimension_options
+  ADD COLUMN IF NOT EXISTS applies_when jsonb NOT NULL DEFAULT '[]'::jsonb;
 
 CREATE INDEX IF NOT EXISTS collections_catalog_dimension_options_dimension_idx
   ON collections_catalog_dimension_options (dimension_id, option_id);
@@ -108,3 +114,15 @@ CREATE INDEX IF NOT EXISTS collections_catalog_dimension_options_search_idx
   ON collections_catalog_dimension_options
   USING gin (to_tsvector('simple', label || ' ' || code));
 `;
+
+export const savedListReadModelSchemaMigrations: readonly BcSchemaMigration[] = [
+  {
+    migrationId: "20261227_collections_catalog_dimension_option_applies_when",
+    description: "Mirror each Option's applicability; existing rows take none, which means the Option always applies.",
+    statements: [
+      "SET LOCAL lock_timeout = '5s';",
+      `ALTER TABLE collections_catalog_dimension_options
+  ADD COLUMN IF NOT EXISTS applies_when jsonb NOT NULL DEFAULT '[]'::jsonb`,
+    ],
+  },
+];

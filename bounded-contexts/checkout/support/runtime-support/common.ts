@@ -21,6 +21,7 @@ export type CheckoutVersionChoice = Readonly<{
   code: string;
   label_i18n?: unknown;
   label: string;
+  appliesWhen?: CheckoutVersionApplicabilityClause[];
 }>;
 
 export type CheckoutVersionDimension = Readonly<{

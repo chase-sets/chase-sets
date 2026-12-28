@@ -185,7 +185,7 @@
         "marketplace.listing.auto-unlisted",
         "marketplace.listing.operator-unlisted"
       ],
-      "order": 60,
+      "order": 59,
       "projectionHandlerSetNames": ["reported-content-queue-projection"]
     },
     {
@@ -194,7 +194,7 @@
       "subscriptionVersion": 1,
       "subscriptionName": "platform-operations.reported-content-queue-projection",
       "eventTypes": ["platform-operations.reported-content.action-recorded", "platform-operations.reported-content.acknowledged"],
-      "order": 61,
+      "order": 59,
       "projectionHandlerSetNames": ["reported-content-queue-projection"]
     },
     {
