@@ -180,7 +180,10 @@ export const decideCategory: AggregateDecider<CategoryState, CategoryCommand, Ca
       ];
     case "ArchiveCategory":
       requireCreatedCategory(state);
-      assert(state.status === "deprecated", "Only deprecated categories can be archived.");
+      assert(
+        state.status === "draft" || state.status === "deprecated",
+        "Only draft or deprecated categories can be archived.",
+      );
 
       return [
         {

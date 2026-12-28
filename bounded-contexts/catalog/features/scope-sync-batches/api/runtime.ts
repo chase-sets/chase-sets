@@ -1,15 +1,22 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createId } from "@chase-sets/primitives/typed-ids";
-import type {
-  CatalogSyncAcceptedScopeMapping,
-  CatalogSyncProviderParticipationPreview,
-  CatalogSyncScope,
+import {
+  catalogSyncUnitIsFreeToRepeat,
+  type CatalogSyncAcceptedScopeMapping,
+  type CatalogSyncProviderParticipationPreview,
+  type CatalogSyncScope,
 } from "../../source-observations/api/catalog-sync-scope-planner";
 import type { CatalogSyncRun, SourceObservationIntegrationJob } from "../../source-observations/api/runtime";
 import { cardRequestProductLine } from "../../source-observations/api/providers/tcgplayer/sealed-request-coordinates";
 import type { IntegrationJobServices } from "../../source-observations/api/source-observation-runtime-contracts";
-import type { ScopeSyncBatchBudget, ScopeSyncBatchPreview, ScopeSyncBatchSelection } from "../domain/batch";
+import { catalogScopesHoldConflictedMergeCandidates } from "../../source-observations/read-model/queries";
+import type {
+  ScopeSyncBatchBudget,
+  ScopeSyncBatchPlannedScope,
+  ScopeSyncBatchPreview,
+  ScopeSyncBatchSelection,
+} from "../domain/batch";
 import { createScopeSyncBatchStore, type ScopeSyncBatchSnapshot } from "../read-model/store";
 import { createScopeSyncBatchConfirmationCheck } from "./count-capture-planner";
 import { resolveHeldSetExport } from "./held-set-resolution";
@@ -76,13 +83,26 @@ export function createScopeSyncBatchRuntime(deps: {
     const settled = hasRefresh
       ? null
       : await store.findCompletedByFingerprint(current.preview.planFingerprint, input.context);
-    if (settled && (await remainsSettled(settled, input.context))) return settled;
+    if (settled && (await remainsSettled(settled, input.context)) && !(await holdsRecheckableConflicts(current.plans)))
+      return settled;
     return (deps.counts?.reserveBatch ?? store.create)({
       batchId: createId("job"),
       preview: current.preview,
       plans: current.plans,
       context: input.context,
     });
+  }
+
+  // A blocked candidate is checked again only when its set is, so a settled batch does not answer for it.
+  async function holdsRecheckableConflicts(plans: readonly ScopeSyncBatchPlannedScope[]): Promise<boolean> {
+    return catalogScopesHoldConflictedMergeCandidates(
+      deps.db,
+      plans
+        .filter((plan) =>
+          plan.participationPreview.units.some((unit) => unit.selected && catalogSyncUnitIsFreeToRepeat(unit)),
+        )
+        .map((plan) => plan.scopeRecordId),
+    );
   }
 
   async function remainsSettled(batch: ScopeSyncBatchSnapshot, context: EventStoreContext): Promise<boolean> {

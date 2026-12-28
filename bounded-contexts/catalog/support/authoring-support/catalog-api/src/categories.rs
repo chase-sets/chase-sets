@@ -3,10 +3,10 @@
 use crate::{
     Refused, Stop,
     authored::{Command, Events, Kind, Written, events, paths},
-    command::Commands,
+    command::{Commands, Status},
     must, sent,
     table::Table,
-    text,
+    text, uses,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -21,6 +21,7 @@ pub static TABLE: Table = Table {
     id: "category_id",
     plural: "Categories",
     begin: ("publish", "published"),
+    drafts_end: true,
     order: "display_order ASC, key ASC, category_id ASC",
     searched: &["key", "name"],
     equal: &[("parent_category_id", "parentCategoryId")],
@@ -57,6 +58,7 @@ impl Kind for Category {
         "parentCategoryId",
         "displayOrder",
     ];
+    const DRAFTS_END: bool = true;
 
     fn sent(body: &Value) -> Result<Self, Refused> {
         let name = text::localized(body.get("name"))?;
@@ -78,17 +80,23 @@ impl Kind for Category {
         must(is_another, "A Category cannot be its own parent.")
     }
 
-    /// `assertParentIsNotBelow`. What a Category is under is read from its own stream, so every
+    /// A draft is archived while nothing published uses it.
+    ///
+    /// `assertParentIsNotBelow`: what a Category is under is read from its own stream, so every
     /// stored change counts, whatever the read models have applied. Two changes made at the same
     /// moment do not see each other, and can still close a loop.
     async fn check(
         commands: &Commands<'_>,
         id: &str,
-        _now: Option<&Written<Self>>,
+        now: Option<&Written<Self>>,
         command: &Command<Self>,
     ) -> Result<(), Stop> {
-        let (Command::Create(_, about) | Command::Revise(about)) = command else {
-            return Ok(());
+        let about = match (command, now) {
+            (Command::Create(_, about) | Command::Revise(about), _) => about,
+            (Command::Archive, Some(now)) if now.status == Status::Draft => {
+                return uses::none(commands.db, uses::CATEGORY, &now.id).await;
+            }
+            _ => return Ok(()),
         };
         // One that is its own parent is for `suits` to refuse.
         let mut above = about.parent.clone().filter(|parent| parent != id);

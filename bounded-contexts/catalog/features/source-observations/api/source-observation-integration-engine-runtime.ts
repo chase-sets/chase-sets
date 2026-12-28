@@ -146,6 +146,7 @@ export function createSourceObservationIntegrationEngineRuntime({
         deps,
         profile: version.profile,
         normalized,
+        projectedSetsOnly: true,
       });
       const result = await resolveCatalogProviderDuplicatePrevention({
         db: deps.db,

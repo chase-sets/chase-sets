@@ -1,7 +1,7 @@
 import type { Bench } from "./bench";
 import { id } from "./callers";
 import { ids } from "./catalog-authored";
-import { changing, lives } from "./catalog-changes";
+import { changing, drafts, lives } from "./catalog-changes";
 import { blueprint, category, component, dimension, field, inGoodCondition, option, words } from "./catalog-fixtures";
 
 type Body = Readonly<Record<string, unknown>>;
@@ -363,6 +363,11 @@ export async function blueprints(bench: Bench) {
       name: "Later",
     });
   await lives(change, "blueprints", made, "publish");
+
+  const ending = [id("bpr", 980), id("bpr", 981)] as const;
+  for (const blueprintId of ending)
+    await change(`${blueprintId} to archive`, 201, create, { ...about, blueprintId, key: blueprintId });
+  await drafts(bench, "blueprints", [...ending, id("dtp", 951)]);
 }
 
 export async function categories(bench: Bench) {
@@ -440,7 +445,7 @@ export async function categories(bench: Bench) {
   await change("revised at the other host", 200, revise, about, { door: "back" });
 
   // Nothing is under itself, however far down.
-  const [child, last, absent] = [id("ctg", 980), id("ctg", 981), id("ctg", 982)];
+  const [child, last, absent] = [id("ctg", 970), id("ctg", 971), id("ctg", 972)];
   const under = (name: string, status: number, categoryId: string, parentCategoryId: string, own: Body = {}) =>
     change(name, status, create, { ...about, categoryId, key: categoryId, parentCategoryId, ...own });
   const move = (name: string, status: number, categoryId: string, parentCategoryId: unknown, own: Body = {}) =>
@@ -458,15 +463,15 @@ export async function categories(bench: Bench) {
   await move("put under the one below it", 400, made, child);
   await move("put under the last one below it", 400, made, last, { displayOrder: "1" });
   await under("created again under the last one below it", 400, made, last);
-  await under("under one that is not there", 201, id("ctg", 983), absent);
-  await move("one that is not there, put under the one below it", 400, absent, id("ctg", 983));
-  await under("one that is not there, created under the one below it", 400, absent, id("ctg", 983));
+  await under("under one that is not there", 201, id("ctg", 973), absent);
+  await move("one that is not there, put under the one below it", 400, absent, id("ctg", 973));
+  await under("one that is not there, created under the one below it", 400, absent, id("ctg", 973));
   await move("one that is not there, put under itself", 400, absent, absent);
   await move("the last one, put elsewhere", 200, last, category.active);
   await move("put under what was the last one below it", 200, made, last);
-  await under("created under one that is under itself", 201, id("ctg", 984), category.nameless);
+  await under("created under one that is under itself", 201, id("ctg", 974), category.nameless);
   await move("one under itself, left there", 400, category.nameless, category.nameless);
-  await move("one under itself, put under the one below it", 400, category.nameless, id("ctg", 984));
+  await move("one under itself, put under the one below it", 400, category.nameless, id("ctg", 974));
   await move("one under itself, put elsewhere", 200, category.nameless, null);
   await move("one that is over, put under itself", 400, category.archived, category.archived);
 
@@ -481,4 +486,37 @@ export async function categories(bench: Bench) {
       name: "Later",
     });
   await lives(change, "categories", made, "publish");
+
+  const [unused, used, parent] = [id("ctg", 980), id("ctg", 981), id("ctg", 982)];
+  for (const categoryId of [unused, used, parent])
+    await change(`${categoryId} to archive`, 201, create, { ...about, categoryId, key: categoryId });
+  await drafts(bench, "categories", [unused, used, id("dtp", 952)]);
+  const archived = (name: string, status: number) =>
+    change(`a draft archived ${name}`, status, ["POST", `/categories/${parent}/archive`]);
+  for (let n = 983; n < 987; n += 1) {
+    const child = { ...about, categoryId: id("ctg", n), key: `under a draft ${n}`, name: `Under a draft ${n}` };
+    await change(`${n} under a draft`, 201, create, { ...child, parentCategoryId: parent });
+    await change(`${n} under a draft, published`, 200, ["POST", `/categories/${child.categoryId}/publish`]);
+  }
+  await bench.sync();
+  await archived("with more under it than are named", 400);
+
+  // A draft that is over is still a place to be under, and its own place still counts.
+  const [below, kept, moved] = [id("ctg", 987), id("ctg", 988), id("ctg", 989)];
+  const end = (name: string, status: number, categoryId: string) =>
+    change(name, status, ["POST", `/categories/${categoryId}/archive`]);
+  await under("created under a draft that was archived", 201, below, unused);
+  await move("a draft that was archived, put under the one below it", 400, unused, below);
+  await move("a draft that was archived, put under itself", 400, unused, unused);
+  await move("a draft that was archived, put elsewhere", 400, unused, null);
+  await end("a draft archived under one that is", 200, below);
+  await under("a draft to keep", 201, kept, made);
+  await under("created under the draft to keep", 201, moved, kept);
+  await change("published under the draft to keep", 200, ["POST", `/categories/${moved}/publish`]);
+  await bench.sync();
+  await end("a draft archived with one published under it", 400, kept);
+  await move("the draft to keep, put under the one below it", 400, kept, moved);
+  await move("the published one, put under an archived one", 200, moved, below);
+  await bench.sync();
+  await end("a draft archived after what was under it moved", 200, kept);
 }

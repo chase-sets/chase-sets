@@ -229,6 +229,10 @@ impl Item {
         self.status == "active"
     }
 
+    pub fn is_draft(&self) -> bool {
+        self.status == "draft"
+    }
+
     /// What publishing asks of the item.
     pub fn to_publish(&self) -> Option<State> {
         let said = |member: &Option<Value>| member.clone().filter(|value| !value.is_null());
@@ -525,7 +529,10 @@ impl Command {
         };
         match self {
             Self::AssignBlueprint(_) => is("draft", "Blueprint may only be assigned while draft.")?,
-            Self::Archive => is("active", "Only active items can be archived.")?,
+            Self::Archive => must(
+                now.is_draft() || now.is_active(),
+                "Only draft or active items can be archived.",
+            )?,
             Self::Remove => is("draft", "Only draft items can be removed.")?,
             Self::Revise(_) => is_open("revised")?,
             _ => is_open("modified")?,
@@ -732,21 +739,23 @@ mod tests {
         ] {
             assert_eq!(active.refuses(command), told);
         }
-        assert_eq!(
-            drafted().refuses(Command::Archive),
-            "Only active items can be archived."
-        );
-        assert_eq!(active.does(Command::Archive), json!({}));
+        let mut unpublished = drafted();
+        for life in [&mut active, &mut unpublished] {
+            assert_eq!(life.does(Command::Archive), json!({}));
+        }
         let mut removed = drafted();
         assert_eq!(removed.does(Command::Remove), json!({}));
         let mut retired = published();
         retired.sees(RETIRED, json!({}));
         for (life, status, who) in [
             (&mut active, "archived", "Archived"),
+            (&mut unpublished, "archived", "Archived"),
             (&mut retired, "archived", "Archived"),
             (&mut removed, "removed", "Removed draft"),
         ] {
             assert_eq!(life.told()["status"], status);
+            let told = "Only draft or active items can be archived.";
+            assert_eq!(life.refuses(Command::Archive), told);
             // This comes before anything a command says is looked at.
             for command in changes() {
                 let told = format!("{who} items cannot be modified.");

@@ -10,9 +10,7 @@ import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as pricingModule } from "../../../index";
 import { PROVIDER_OBSERVATION_LAUNCH_POLICY_VALUE } from "../domain/provider-observation-policy";
 import {
-  countProviderCompetingSellersAt,
   latestProviderMarketCapture,
-  listProviderListingAskDepth,
   listProviderListingAskGroups,
   listProviderListingSnapshots,
   listProviderSaleEvidence,
@@ -26,9 +24,7 @@ if (!databaseBaseUrl && process.env.CI)
 const describeDb = databaseBaseUrl ? describe : describe.skip;
 
 const providerObservationQueries = {
-  countProviderCompetingSellersAt,
   latestProviderMarketCapture,
-  listProviderListingAskDepth,
   listProviderListingAskGroups,
   listProviderListingSnapshots,
   listProviderWeeklySaleBuckets,
@@ -64,8 +60,6 @@ describeDb("typed provider observation persistence and frozen queries", () => {
     ["weeklyOrderReversed", "F7:weekly"],
     ["snapshotOrderReversed", "F7:snapshots"],
     ["captureFilterRemoved", "F7:groups"],
-    ["competingCountRows", "F7:counts"],
-    ["productHistogramRows", "F7:depth"],
   ] as const)("turns the frozen query shapes red under the %s mutant", async (key, label) => {
     await expectSourceMutantRed<ProviderObservationQueries>(
       captureSourceMutants[key],
@@ -211,49 +205,6 @@ async function orderingScenario(pool: PgTransactionalPool, queries: ProviderObse
       coverage: "complete",
     })),
   );
-  // Distinct capture ordinals, not rows: at 7.00 ordinal 1 lists in both
-  // conditions, so a row count reads 4 where three sellers compete.
-  expect(
-    [
-      await queries.countProviderCompetingSellersAt(pool, { ...params, deliveredAmount: "5.00" }),
-      await queries.countProviderCompetingSellersAt(pool, { ...params, deliveredAmount: "7.00" }),
-      await queries.countProviderCompetingSellersAt(pool, {
-        ...params,
-        deliveredAmount: "5.00",
-        providerCondition: "B",
-      }),
-      await queries.countProviderCompetingSellersAt(pool, {
-        ...params,
-        deliveredAmount: "7.00",
-        providerCondition: "A",
-      }),
-    ],
-    "F7:counts",
-  ).toEqual([
-    { count: 3, coverage: "complete" },
-    { count: 3, coverage: "complete" },
-    { count: 2, coverage: "complete" },
-    { count: 2, coverage: "complete" },
-  ]);
-  expect(await queries.listProviderListingAskDepth(pool, params), "F7:depth").toEqual({
-    captureId: params.captureId,
-    coverage: "complete",
-    conditions: [
-      {
-        providerCondition: "A",
-        points: [
-          { deliveredAmount: "4.00", cumulativeSellerCount: 1 },
-          { deliveredAmount: "7.00", cumulativeSellerCount: 2 },
-        ],
-      },
-      { providerCondition: "B", points: [{ deliveredAmount: "5.00", cumulativeSellerCount: 2 }] },
-    ],
-    product: [
-      { deliveredAmount: "4.00", cumulativeSellerCount: 1 },
-      { deliveredAmount: "5.00", cumulativeSellerCount: 3 },
-      { deliveredAmount: "7.00", cumulativeSellerCount: 3 },
-    ],
-  });
   await pool.query(`INSERT INTO pricing_external_market_captures
       (capture_id,provider_key,catalog_item_id,external_key,signal_pass_started_at,signal_policy_revision_id,
        products_per_pass,capture_started_at,capture_completed_at,authenticated_request,recorded_signal_count,

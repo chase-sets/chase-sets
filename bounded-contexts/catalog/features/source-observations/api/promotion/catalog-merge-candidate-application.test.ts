@@ -1157,16 +1157,9 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
           },
           guard,
           preparePlan: async () => 0,
-          commandHandler: async ({ command }) => {
-            const events = decideCatalogItem(item, command);
-            const previousLength = itemEvents.length;
-            recordItem(events);
-            return {
-              version: itemEvents.length,
-              state: item,
-              newEvents: events,
-              storedEvents: rows(itemStream).slice(previousLength),
-            };
+          applyCommands: async (commands) => {
+            for (const command of commands) recordItem(decideCatalogItem(item, command));
+            return item;
           },
         };
       },

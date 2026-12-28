@@ -16,7 +16,7 @@ Use this procedure when a package physically arrives at a platform return facili
 2. Confirm exactly one expected package resolves for this facility.
 3. Compare the package summary and safe-handling instructions before opening or moving the package.
 4. Record the actual receipt time, station, package condition, seal condition, measured weight when available, and the internal custody identifier.
-5. Capture at least one clear custody image. Evidence must be JPEG, PNG, or WebP, no larger than 10 MB, and must pass the security scan.
+5. Capture at least one clear custody image. Evidence must be JPEG, PNG, or WebP, no larger than 10 MB and 24 megapixels, and must pass the security scan. A photo that holds more than one image, as HDR and motion photos can, is refused: turn that camera setting off and take it again.
 6. Record the observed state, owner, and next action. Complete intake only when the evidence and physical package agree.
 
 ## Damaged package
@@ -64,6 +64,7 @@ Use this procedure when a package physically arrives at a platform return facili
 
 ## Evidence privacy and retention
 
+- Each photo is drawn again from its pixels before it is stored: upright, and without its camera, time, or location metadata. The recorded digest and size describe the stored photo, not the camera's file.
 - Evidence objects are written privately and read only through the permission- and facility-scoped API.
 - Responses use `private, no-store`, content sniffing is disabled, and expired evidence is no longer served.
 - The `return-intake/` object-storage prefix must have a 365-day lifecycle deletion rule. Changing the retention window requires Privacy and Security approval.

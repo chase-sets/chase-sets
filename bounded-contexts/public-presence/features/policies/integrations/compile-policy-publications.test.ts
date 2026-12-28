@@ -606,9 +606,11 @@ describe("public policy corpus compiler", () => {
     // Re-derived for the byte-identical Stripe charge-path citation move to 2007-2027.
     // Re-derived for the byte-identical moves of the Stripe charge-path citation to 2068-2088 and the Payments glossary
     // citation to 119-121, after lines were added above them for #9567.
+    // Re-derived for the byte-identical moves of the Stripe charge-path citation to 1979-1999 and the on-demand transfer
+    // citation to 997-1053, after the Stripe adapters' shared plumbing moved to stripe-config.
     expect(
       fingerprint(baseline.find(({ relativePath }) => relativePath === "terms-of-service-publication.ts")?.content),
-    ).toBe("sha256:12a269b5da6f0ed4f09df7e39414ee4cc891c5a08ad49bcbbb9d56832e14c331");
+    ).toBe("sha256:a52784591df51c88cb43d69e2bf92578c5e4deb5210422242563aff25175a76a");
 
     for (const module of changed) {
       const before = baseline.find((candidate) => candidate.relativePath === module.relativePath)?.content;
