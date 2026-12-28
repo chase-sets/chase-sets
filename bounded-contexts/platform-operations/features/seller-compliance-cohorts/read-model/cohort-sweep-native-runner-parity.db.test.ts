@@ -10,7 +10,12 @@ import {
   createMultiContextTestPools,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { ProjectionRunContext } from "@chase-sets/event-core/projector";
-import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import {
+  EVENT_STORE_GLOBAL_APPEND_ADVISORY_LOCK_KEY,
+  withPgTransaction,
+  type PgQueryable,
+  type PgTransactionalPool,
+} from "@chase-sets/event-core-postgres";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import {
   createPostgresPlatformControlPlane,
@@ -693,6 +698,27 @@ it.skipIf(!config)(
         await fresh("a-same");
         expect(await written(native)).toEqual(await written(inc));
         expect(await counts(native)).toEqual(await counts(inc));
+        // An append that outlasts the head read's five seconds ends the pass with
+        // nothing written, and the job runs when it is next due.
+        await comeDue();
+        const append = await pools.admin.connect();
+        try {
+          await append.query("BEGIN");
+          await append.query("SELECT pg_advisory_xact_lock_shared($1::bigint)", [
+            EVENT_STORE_GLOBAL_APPEND_ADVISORY_LOCK_KEY,
+          ]);
+          const startedAt = performance.now();
+          note("a-long-append", await probe());
+          const ms = performance.now() - startedAt;
+          expect(ms).toBeGreaterThan(5_000);
+          expect(ms).toBeLessThan(10_000);
+        } finally {
+          await append.query("ROLLBACK");
+          append.release();
+        }
+        expect(await written(native)).toEqual(await written(inc));
+        await fresh("a-after-append");
+        expect(await written(native)).toEqual(await written(inc));
         console.info("a: schedule and its own instants");
 
         // The sales are emptied for a rebuild and return. The incumbent keeps the
@@ -893,6 +919,8 @@ const RECEIPTS: string[] = [
   "a-inert=ran 2 2 0 | processed 1, failed 0 | 0 of 0",
   "a-activated=ran 2 2 1 | processed 1, failed 0 | entered 1, 1 of 1",
   "a-same=ran 1 1 0 | processed 0, failed 0 | 1 of 1",
+  "a-long-append=item refused",
+  "a-after-append=ran 1 1 0 | processed 0, failed 0 | 1 of 1",
   "b-emptied=item refused | failed: Cohort seller snapshot range is invalid. | 1 of 1",
   "b-returned=ran 1 1 0 | failed: Cohort seller snapshot range is invalid. | 1 of 1",
   "c-entered=ran 3 3 2 | processed 2 | disclosure-band-changed 1, entered 2, 2 of 2",
