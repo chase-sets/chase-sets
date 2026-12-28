@@ -38,9 +38,12 @@ fn labels_are_kept_with_the_incumbents_statements() {
         .replace("census_reservation::text", "census_reservation");
     let json = |sql: &str| sql.replace("::text::jsonb", "::jsonb");
     let late = LATE.replace("$2::text::uuid", "$2");
+    let old = "label.asked_at<now()-interval '90 days'";
+    let defined = format!("export const oldLabelSql = \"{old}\";");
     found(
-        STORE_TS,
+        &STORE_TS.replace("${oldLabelSql}", old),
         &[
+            &defined,
             &claim,
             &late,
             &json(WRITE),

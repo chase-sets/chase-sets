@@ -16,7 +16,7 @@
     "src/tests.rs": "c80cb93b25919c7bb1d9ecb1c0ce4b9c5681e8b37c8f5293b0e79e1d0aaccd91",
     "src/tests/feeding.rs": "5066cd084536ff3fee684f077bf2e098db2c64a42d33add8eb56690d4632e67f",
     "src/tests/files.rs": "d453f12333182bcd4e8787cae474cb45047212b84025e1ad534cc8e263db08ad",
-    "src/tests/job.rs": "ca07004d86d33d11c1189cc7ef69a884d5bf354c3e45d0d4ac32ec88c0dc9c92",
+    "src/tests/job.rs": "3abf11648853c6c3eb518822d513203b5edd7e34cc268485a0c738e11c43d19b",
     "src/tests/judging.rs": "7e2eaa0780345c74f5bec78573f784e3807667162c63c5cd4fd2ffab16dd7928",
     "src/xml.rs": "2c891392c6a2192915e879bfef0a520201e68e6291feed2668eecf0b3791307f"
   }

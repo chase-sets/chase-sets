@@ -1,3 +1,5 @@
+import { oldLabelSql } from "./store";
+
 const kept = "EXISTS (SELECT 1 FROM channels_ebay_seller_bindings AS binding WHERE binding.current_connection_id = ";
 const works = (connection: string) =>
   `JOIN channels_connection_facts AS connection ON connection.connection_id = ${connection} AND connection.status = 'active'`;
@@ -16,6 +18,6 @@ export const ebayListingLabelsWaitingSql = `SELECT 1 WHERE ${[
     " WHERE label.look_at <= now())",
   "(extract(epoch FROM now())::bigint % 600 < 5" +
     ` AND (EXISTS (SELECT 1 FROM channels_ebay_label_runs AS run WHERE NOT ${kept}run.connection_id))` +
-    " OR EXISTS (SELECT 1 FROM channels_ebay_listing_labels AS label WHERE label.asked_at < now() - interval '90 days'" +
+    ` OR EXISTS (SELECT 1 FROM channels_ebay_listing_labels AS label WHERE ${oldLabelSql}` +
     ` OR NOT ${kept}label.connection_id))))`,
 ].join(" OR ")}`;
