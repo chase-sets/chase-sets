@@ -196,9 +196,15 @@ const secondSliver = {
     const first = await sync();
     expect([...new Set(asked)].sort()).toEqual(["api.scryfall.com", "mtgjson.com"]);
     expect(first.units).toMatchObject([{ providerUnitCount: 3, skippedProviderUnitCount: 0 }]);
-    expect(await candidates()).toMatchObject([{ name: "Fury Sliver", status: "ready" }]);
+    // The card, and the set as a reference record.
+    expect(await candidates()).toMatchObject([
+      { name: "Fury Sliver", status: "ready" },
+      { name: "Time Spiral", status: "ready" },
+    ]);
     const [promoted] = await candidates();
-    expect((await promoteAll()).result).toMatchObject({ requested: 1, promoted: 1, failed: 0 });
+    expect((await promoteAll()).result).toMatchObject({ requested: 2, promoted: 2, failed: 0 });
+    const decided = await candidates();
+    expect(decided.map((candidate) => candidate.status)).toEqual(["promoted", "promoted"]);
     const itemStream = `catalog.item-${catalogMergeCandidateTargetId(promoted!.candidate_id)}`;
     const created = await itemsCreated();
     expect(created).toEqual([...seeded, itemStream].sort());
@@ -219,7 +225,7 @@ const secondSliver = {
     const again = await sync({ importAgain: true });
     expect([...new Set(asked)].sort()).toEqual(["api.scryfall.com", "mtgjson.com"]);
     expect(again.units).toMatchObject([{ providerUnitCount: 3, skippedProviderUnitCount: 0 }]);
-    expect(await candidates()).toEqual([{ ...promoted!, status: "promoted" }]);
+    expect(await candidates()).toEqual(decided);
     expect(await itemsCreated()).toEqual(created);
     expect(await history(itemStream)).toEqual(itemHistory);
     expect(await history(catalogMergeCandidateStreamId(promoted!.candidate_id))).toEqual(candidateHistory);
@@ -231,6 +237,7 @@ const secondSliver = {
     expect(await candidates()).toMatchObject([
       { candidate_id: promoted!.candidate_id, status: "promoted" },
       { name: "Second Sliver", status: "ready" },
+      { name: "Time Spiral", status: "promoted" },
     ]);
     expect(await itemsCreated()).toEqual(created);
     expect(await history(itemStream)).toEqual(itemHistory);
