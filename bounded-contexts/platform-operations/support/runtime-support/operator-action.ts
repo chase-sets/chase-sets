@@ -2,7 +2,7 @@ import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { AppendToStreamInput, EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
-import { parseStrictTypedUlid, type TypedUlid } from "@chase-sets/primitives/typed-ids";
+import { createId, parseStrictTypedUlid, type TypedUlid } from "@chase-sets/primitives/typed-ids";
 
 /** The header in which a page sends the id it made for an operator's action. */
 export const OPERATOR_ACTION_ID_HEADER = "Idempotency-Key";
@@ -63,14 +63,18 @@ export async function recordOperatorAction(
     actionId: string | undefined;
     /** What the page had shown, as `readSeenAction` reads it. */
     seen: number | undefined;
-    newActionId: () => string;
+    /** The prefix of the feature's action ids. */
+    prefix: "raa" | "rca";
     asked: Readonly<{ action: string; note: string | null; operatorUserId: string | null }>;
     /** Checks the action, does what comes before recording it, and returns its events, the action first. */
     prepare: (actionId: string) => Promise<AppendToStreamInput["events"]>;
     /** Whether `prepare` changes something itself, so that the action is recorded once it has run. */
     prepareActs: boolean;
-    /** The refusal when the id already names another action, or the page had not shown the latest one. */
-    refuse: (code: "action-id-reused" | "action-outdated") => Error;
+    /**
+     * The refusal when the id is not one of the feature's, already names another action, or the page had
+     * not shown the latest one.
+     */
+    refuse: (code: "invalid-request" | "action-id-reused" | "action-outdated") => Error;
     context: EventStoreContext;
   }>,
 ): Promise<{ actionId: string; recordedAt: string }> {
@@ -91,8 +95,10 @@ export async function recordOperatorAction(
     return { actionId, recordedAt: String(events[0]?.payload.recordedAt) };
   };
 
-  const actionId = input.actionId ?? input.newActionId();
-  if (input.actionId === undefined && seen === undefined) {
+  const given = readOperatorActionId(input.actionId, input.prefix);
+  if (given === null) throw input.refuse("invalid-request");
+  const actionId = given ?? createId(input.prefix);
+  if (given === undefined && seen === undefined) {
     return append(actionId, "any", await input.prepare(actionId));
   }
 
@@ -110,6 +116,7 @@ export async function recordOperatorAction(
       recordCommittedEvents(recorded, "platform-operations");
       return { actionId, recordedAt: String(recordedAt) };
     }
+    // Read from the stream each time, so an action recorded since `prepare` ran refuses this one too.
     if (seen !== undefined && !(events && input.prepareActs) && hasUnseenAction(history, seen)) {
       throw input.refuse("action-outdated");
     }

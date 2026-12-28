@@ -1,7 +1,6 @@
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { createId } from "@chase-sets/primitives/typed-ids";
 import { recordOperatorAction } from "../../../support/runtime-support/operator-action";
 import { RiskAlertActionRejectedError, type RiskAlertAction } from "./contracts";
 import { getRiskAlertQueueItem, getRiskAlertQueueMetrics, listRiskAlertQueue } from "../read-model/queries";
@@ -74,7 +73,7 @@ export function createRiskAlertRuntime(
         streamId: `platform-operations.risk-alert-${alertId}`,
         actionId: params.actionId,
         seen: params.seen,
-        newActionId: () => createId("raa"),
+        prefix: "raa",
         asked: { action, note, operatorUserId },
         prepare,
         // It places the payout hold.

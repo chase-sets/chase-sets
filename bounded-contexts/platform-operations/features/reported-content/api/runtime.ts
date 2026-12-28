@@ -7,7 +7,6 @@ import {
   parsePlatformOperationsReportedContentActionRecordedPayload,
 } from "@chase-sets/event-core/public-event-payloads";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { createId } from "@chase-sets/primitives/typed-ids";
 import { recordOperatorAction } from "../../../support/runtime-support/operator-action";
 import { parseReportedContentAcknowledgement } from "./acknowledgement";
 import {
@@ -153,7 +152,7 @@ export function createReportedContentRuntime(deps: ReportedContentRuntimeDeps): 
         streamId: `platform-operations.reported-content-${targetType}-${targetId}`,
         actionId: params.actionId,
         seen: params.seen,
-        newActionId: () => createId("rca"),
+        prefix: "rca",
         asked: { action, note, operatorUserId },
         prepare,
         prepareActs: false,
