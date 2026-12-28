@@ -301,6 +301,7 @@ fn Choose<'a>(t: Pilot, input: &'a PostageInput, choice: &'a Choice, can_buy: bo
         }
         <form method="post" action={url::Postage{batch:None}} class={Panel}>
             <h2 class={PartTitle {}}>{t.postage_ready(&ready.order_count.to_string())}</h2>
+            <p class={Muted}>{t.postage_scope()}</p>
             for id in &carried { <input type="hidden" name={f.order} value={*id}> }
             if !carried.is_empty() { <p class={Muted}>{t.postage_carried(carried.len() as u64)}</p> }
             if ready.items.is_empty() && carried.is_empty() {

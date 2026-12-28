@@ -126,7 +126,7 @@ describeDb("promotion target exclusion through real Catalog services", () => {
     for (const command of refresh.plan.commands.slice(0, commandCount))
       await services.items.commandHandler({ streamId: `catalog.item-${x}`, command, context });
     await record("refresh-B", "product:synthetic-493958", {
-      card: { ...fixture.card, localId: "002", name: "Synthetic different card" },
+      card: { ...fixture.card, name: "Synthetic respelled card" },
     });
     const checkpoints = async () =>
       (

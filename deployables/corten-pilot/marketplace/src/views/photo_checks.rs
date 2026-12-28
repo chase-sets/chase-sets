@@ -62,13 +62,11 @@ pub fn PhotoChecks<'a>(p: Pilot, coverage: &'a Coverage, requirements: &'a Requi
                 }
                 if count {
                     <li>
-                        <span class={What}>
-                            {p.listing_page_photo_count(pilot::ListingPagePhotoCount {
-                                present: c.active_photo_count,
-                                required: c.minimum_photo_count,
-                            })}
-                        </span>
+                        <span class={What}>{p.listing_page_photo_count(c.minimum_photo_count)}</span>
                         <Mark p={p} done={enough} />
+                        if !enough && c.active_photo_count > 0 {
+                            <span class={Why}>{p.listing_page_photo_count_added(c.active_photo_count)}</span>
+                        }
                     </li>
                 }
             </ul>

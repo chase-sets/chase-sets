@@ -1108,6 +1108,7 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
       detach: async () => {
         throw new Error("Synthetic promotion target exclusion does not detach references");
       },
+      sharedReferences: exclusion.sharedReferences,
       async acquire(request) {
         const session = await exclusion.acquire(request);
         let committed = 0;
