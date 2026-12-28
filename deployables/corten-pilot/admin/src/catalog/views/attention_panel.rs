@@ -50,6 +50,7 @@ fn kind(t: Cat, kind: AttentionKind) -> &'static str {
         AttentionKind::ImportJob => t.attention_kind_import_job(),
         AttentionKind::AliasCandidate => t.attention_kind_alias_candidate(),
         AttentionKind::StaleScopeSync => t.attention_kind_stale_scope_sync(),
+        AttentionKind::MissingRequiredField => t.attention_kind_missing_required_field(),
     }
 }
 
@@ -194,7 +195,6 @@ fn AttentionCoverage<'a>(t: Cat, query: &'a ScopeQuery, queue: &'a AttentionQueu
     let kinds: Vec<(AttentionKind, &KindCoverage)> = queue
         .coverage
         .kinds()
-        .into_iter()
         .filter(|(k, c)| c.total > 0 || c.total_kind == TotalKind::LowerBound || paged == Some(*k))
         .collect();
     let all = page_href(query, None, 0);
@@ -494,6 +494,9 @@ fn field_label(t: Cat, key: &str) -> &str {
         "mappingId" => t.attention_drawer_field_mapping_id(),
         "candidateId" => t.attention_drawer_field_candidate_id(),
         "jobId" => t.attention_drawer_field_job_id(),
+        "fieldId" => t.attention_drawer_field_field_id(),
+        "blueprintId" => t.attention_drawer_field_blueprint_id(),
+        "setId" => t.attention_drawer_field_set_id(),
         "providerKey" => t.attention_drawer_provider(),
         "unitKey" => t.attention_drawer_unit(),
         other => other,

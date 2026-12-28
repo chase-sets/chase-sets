@@ -21,6 +21,7 @@
     "bounded-contexts/catalog/features/alias-equivalence/read-model/resolved-aliases.ts",
     "bounded-contexts/catalog/features/attention-queue/read-model/dismissal-projection.ts",
     "bounded-contexts/catalog/features/attention-queue/read-model/dismissal-queries.ts",
+    "bounded-contexts/catalog/features/attention-queue/read-model/missing-field-queries.ts",
     "bounded-contexts/catalog/features/blueprints/read-model/admin-projection.ts",
     "bounded-contexts/catalog/features/blueprints/read-model/projection.ts",
     "bounded-contexts/catalog/features/blueprints/read-model/queries.ts",
