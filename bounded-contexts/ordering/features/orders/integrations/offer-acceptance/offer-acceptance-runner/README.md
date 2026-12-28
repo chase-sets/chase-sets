@@ -167,5 +167,5 @@ Beside the grants every group needs, the target role of either needs:
   `ordering_inventory_hold_inputs`, `ordering_inventory_pending_hold_claims`,
   `ordering_order_pages`, `ordering_order_line_pages`,
   `ordering_listing_purchase_limit_claims`, `ordering_postage_policy_pages`,
-  `ordering_catalog_card_variants` and `platform_policy_documents`
+  `ordering_catalog_card_variants` and
   `platform_policy_documents`
