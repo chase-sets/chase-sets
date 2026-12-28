@@ -12993,6 +12993,7 @@ async fn pick_list_keeps_counts_through_search_pictures_and_shows_where_each_cop
     let (status, _, html) = pilot.send(get(uri, Some("shipper"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("SHOP-31") && html.contains("Start picking"), "{html}");
+    assert!(text(&html).contains("This list is for orders from your other sales channels."), "{html}");
     // Every saved list names its orders: two by name, then how many more, with the rest disclosed.
     let saved = text(&html);
     assert!(saved.contains("Orders SHOP-31 and SHOP-32") && saved.contains("Orders SHOP-41, SHOP-42 and 3 more"), "{saved}");
@@ -37894,6 +37895,7 @@ async fn buying_labels_reviews_one_total_and_buys_with_one_confirm() {
     let (status, _, choose) = pilot.send(get(uri, Some("shipper"))).await;
     assert_eq!(status, StatusCode::OK, "{choose}");
     assert!(choose.contains("SHOP-51") && choose.contains("Review labels") && choose.contains(r#"value="review""#), "{choose}");
+    assert!(text(&choose).contains("For a Chase Sets order, open it in Shipping to buy its label."), "{choose}");
     let shown = text(&choose);
     assert!(shown.contains("1 unfinished batch") && shown.contains("Orders SHOP-41, SHOP-42 and 3 more"), "{shown}");
     assert!(shown.contains("3 of 5 bought") && shown.contains("1 label being checked") && shown.contains("Open batch"));
