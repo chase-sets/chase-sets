@@ -167,8 +167,9 @@ pub fn bulk_job_reads_app(port: impl BulkJobReads) -> App {
                         Ok(actor) => actor,
                         Err(response) => return response,
                     };
-                    let scope = request::failed_scope(uri.query().unwrap_or_default());
-                    let Some(read) = plan_failed(scope.as_deref(), actor.owner()) else {
+                    let query = request::ListQuery::parse(uri.query().unwrap_or_default());
+                    let Some(read) = plan_failed(query.filter().scope_record_id, actor.owner())
+                    else {
                         return error(
                             StatusCode::BAD_REQUEST,
                             "scope_required",
