@@ -115,7 +115,7 @@ export const savedList = {
   },
 } as unknown as SavedListRequest;
 
-type Option = Readonly<{ optionId: string; code: string; label: string }>;
+type Option = Readonly<{ optionId: string; code: string; label: string; appliesWhen?: unknown }>;
 export const option = (optionId: string, code: string, label: string): Option => ({ optionId, code, label });
 export const dimension = (
   dimensionId: string,
@@ -168,6 +168,8 @@ const catalog: Readonly<Record<string, unknown>> = {
   odd_optionless: { ...schemaOf(condition), dimensions: [{ ...condition, allowedOptions: undefined }] },
   odd_ruleless: { ...schemaOf(condition), dimensions: [{ ...condition, appliesWhen: undefined }] },
   odd_rule: schemaOf({ ...condition, ...when("dim_gone", "opt_gone") }),
+  // Near Mint only as a foil.
+  cat_guarded: schemaOf({ ...condition, allowedOptions: [{ ...nearMint, ...when("dim_finish", "opt_foil") }] }, finish),
 };
 export const catalogItems = Object.keys(catalog);
 
