@@ -1967,7 +1967,9 @@ async function checkoutShortOfStock(js, theme, forcedColors = "none") {
     await expect(notice).toBeFocused();
     await expect(notice).toBeInViewport({ ratio: 1 });
     await expect(notice).toContainText("Not enough left in stock");
-    await expect(notice.getByRole("listitem").first()).toHaveText("Lugia \u00b7 Neo Genesis 9/111 Holo Rare");
+    await expect(notice.getByRole("listitem").first()).toHaveText(
+      "Lugia \u00b7 Neo Genesis 9/111 Holo Rare, " + longest,
+    );
     await expect(page.locator("[data-commit]")).toHaveCount(0);
     const bar = page.locator(".checkout-page__bar");
     const onward = bar.getByText(wayOn, { exact: true });
@@ -2476,7 +2478,7 @@ async function offerToPayment(js, theme, forcedColors = "none") {
     ["purchase-confirming", "/account/purchases/ord_paying", link("Go to payment")],
     ["purchase-paid", "/account/purchases/ord_paid", main.getByText("You paid", { exact: true })],
     ["purchase-paid-together", "/account/purchases/ord_packed", main.getByText(/^You paid for 3 purchases together/)],
-    ["offers-ordered", "/account/offers/submitted", link("Open order for Mewtwo")],
+    ["offers-ordered", "/account/offers/submitted", link("Open order for Mewtwo, " + longest)],
     ["offer-ordered", "/account/offers/submitted/off_taken", link("Open order")],
   ]) {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -2505,7 +2507,7 @@ async function offerToPayment(js, theme, forcedColors = "none") {
   // The links lead through: the offer, its order, and what a paid order was paid with.
   await page.setViewportSize({ width: 390, height: 844 });
   await visit(page, "/account/offers/submitted");
-  await link("Open order for Mewtwo").tap();
+  await link("Open order for Mewtwo, " + longest).tap();
   await expect(page).toHaveURL(/\/account\/purchases\/ord_open$/);
   await visit(page, "/account/purchases/ord_paid");
   await expect(link("View payment")).toHaveAttribute("href", "/account/payments/pay_alone");
