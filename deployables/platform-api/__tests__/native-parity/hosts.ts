@@ -27,12 +27,11 @@ const photos = "https://photos.example.test";
 
 export type TypeScriptApi = Awaited<ReturnType<typeof startTypeScriptApi>>;
 
-/** Items are compared by what is stored of their meaning only where there is a provider. Nothing here asks it. */
-const searchEmbeddingProvider = {
-  model: "parity",
-  dimensions: 1_024,
-  embed: () => Promise.reject(new Error("no provider is asked here")),
-};
+/**
+ * Items are compared by what is stored of their meaning only where a provider is set. Only a search
+ * for words would ask it, and no spec may send one.
+ */
+const searchEmbeddingConfig = { apiKey: "parity", rescueValue: "off" };
 
 /** The TypeScript API as `main.ts` composes it, on these databases, without its background work. */
 export function composeTypeScriptApi(urls: ContextUrls) {
@@ -51,7 +50,7 @@ export function composeTypeScriptApi(urls: ContextUrls) {
       paymentProcessorPublicConfiguration: processorGateway.getPublicConfiguration(),
       moneyMovementGateway: createFakeMoneyMovementGateway(),
       listingPhotoDelivery: { baseUrl: photos, allowLocal: false },
-      searchEmbeddingProvider,
+      searchEmbeddingConfig,
     },
   });
   // As the worker does, a tail without an event for the group is saved at once.

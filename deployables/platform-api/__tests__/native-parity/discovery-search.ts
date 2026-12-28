@@ -91,7 +91,7 @@ export async function previews(bench: Bench) {
   type Preview = Readonly<{ totalMatches: number; eligibleCount: number; skippedCount: number }>;
   const all = many + 10;
   for (const [query, lines, skipped, total] of [
-    ["", 196, 4, all],
+    ["", 198, 2, all],
     ["search=pikachu", 0, 2, 2],
     [`search=pikachu&${raw}`, 2, 0, 2],
     [`search=pikachu&${form("+opt_raw+")}&${raw}`, 2, 0, 2],
@@ -106,7 +106,7 @@ export async function previews(bench: Bench) {
     [`${raw}&dimension.dim_finish=opt_blank`, 0, 1, 1],
     ["search=blastoise", 0, 1, 1],
     ["dimension.dim_odd=opt_odd", 1, 0, 1],
-    ["dimension.=opt_raw&dimension.dim_form=", 196, 4, all],
+    ["dimension.=opt_raw&dimension.dim_form=", 198, 2, all],
     ["category=pokemon", 3, 2, 5],
     ["category=Pok%C3%A9mon&category=cards", 0, 3, 3],
     ["c%61tegory=sealed", 1, 0, 1],
@@ -130,7 +130,8 @@ export async function previews(bench: Bench) {
     ["priceMin=+0.50+&priceMax=0.5", 0, 1, 1],
     ["priceMin=01&search=pikachu", 0, 2, 2],
     [`priceMin=10&${raw}`, 1, 0, 1],
-    [`priceMax=10&${slab}&${ten}`, 1, 0, 1],
+    [`priceMax=10&${slab}`, 0, 1, 1],
+    [`priceMax=10&${slab}&${ten}`, 0, 0, 0],
     ["inStock=true", 0, 1, 1],
     [`inStock=true&${raw}`, 2, 0, 2],
     ["inStock=1&search=pikachu", 0, 2, 2],
@@ -146,8 +147,9 @@ export async function previews(bench: Bench) {
     ["search=many+3", 37, 0, 37],
     ["search=zard", 0, 1, 1],
     ["search=etb", 1, 0, 1],
-    ["search=cel+20/189", 0, 1, 1],
-    ["search=20/189", 0, 1, 1],
+    ["search=cel+020/189", 0, 1, 1],
+    ["search=020/189", 0, 1, 1],
+    ["search=cel+20/189", 0, 0, 0],
     ["search=the+of", 0, 0, 0],
     ["search=%E3%82%B6%E3%83%BC%E3%83%89", 1, 0, 1],
     ["search=%22pikachu%22+-mouse", 0, 0, 0],
@@ -219,7 +221,7 @@ export async function similar(bench: Bench) {
     const answers = await compare.same(name, 200, at(alike(reference, query), "nobody"));
     expected(bench, name, answers, wanted, modeAndCount);
   }
-  for (const reference of ["nothing", "searched-408", item(searched.hidden), item(known.rich), "Searched-401", "%27--"])
+  for (const reference of ["nothing", "searched-408", item(searched.hidden), item(known.rich), "Searched-401", "'--"])
     await compare.same(`items like ${reference}`, 404, at(alike(reference), "nobody"));
   for (const caller of ["owner", "agent", "unknown session"] as const)
     await compare.same(`items like one for ${caller}`, 200, at(alike(pikachu), caller));
@@ -260,7 +262,7 @@ export async function sets(bench: Bench) {
       [told.reference_record_id, told.game, told.item_count, told.items.length].join(),
     );
   }
-  for (const slug of ["a-series", "retired-set", "draft-set", "lost-scarlet", "Scarlet-Violet", "%27--", "nothing"])
+  for (const slug of ["a-series", "retired-set", "draft-set", "lost-scarlet", "Scarlet-Violet", "'--", "nothing"])
     await compare.same(`the set ${slug}`, 404, at(`/sets/${slug}`, "nobody"));
   await compare.same("a set that is part of null", 500, at("/sets/broken-set", "nobody"));
 }

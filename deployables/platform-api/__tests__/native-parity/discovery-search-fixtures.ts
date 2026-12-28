@@ -294,11 +294,11 @@ export async function seedSearch(db: PgQueryable) {
     [
       "discovery_slug_redirects",
       [
-        ["old-scarlet", "ref-sv1", ""],
+        ["old-scarlet", "ref-sv1", "a-name-in-between"],
         ["older-scarlet", "ref-nobody", "scarlet-violet"],
         // The set that has the name now comes before the one that had it.
-        ["other-set", "ref-sv1", ""],
-        ["lost-scarlet", "ref-nobody", ""],
+        ["other-set", "ref-sv1", "scarlet-violet"],
+        ["lost-scarlet", "ref-nobody", "nowhere"],
       ].map(([slug, entity_id, target_slug]) => ({ entity_kind: "reference-record", slug, entity_id, target_slug })),
     ],
   ] as const satisfies readonly (readonly [string, readonly Row[]])[])

@@ -32,9 +32,9 @@ const ITEM_PAGES: Waits = Waits::On(&[
     "discovery-market-projection",
 ]);
 const SUGGESTIONS: Waits = Waits::On(&[
+    "discovery-search-item-projection",
     "discovery-item-detail-projection",
     "discovery-market-projection",
-    "discovery-search-item-projection",
 ]);
 
 const fn read(path: &'static str, access: Access, refusals: Refusals, waits: Waits) -> Rule {
