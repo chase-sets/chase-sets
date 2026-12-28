@@ -20,9 +20,10 @@ fn keeps_null_distinct_from_a_missing_payload_or_row() {
     assert!(detail::body(vec![Value::Null]).is_err());
     assert!(detail::body(vec![json!({"observation_id": "id"})]).is_err());
     let row = json!({"source_payload": null, "normalized": {"price": 1}});
+    let expected = json!({"source_payload": null, "normalized": {"price": 1}, "picture_url": null});
     assert_eq!(
         detail::body(vec![row.clone(), json!({"source_payload": "second"})]),
-        Ok(Some(row))
+        Ok(Some(expected))
     );
 }
 
@@ -51,6 +52,7 @@ fn redacts_substrings_in_nested_keys_not_values_and_preserves_punctuation() {
                 "credential": {"refreshToken": "<redacted>"},
             },
             "normalized": {"inventory": true},
+            "picture_url": null,
         })))
     );
 }
@@ -87,6 +89,7 @@ fn refuses_unknown_hosts_credentials_ports_queries_and_fragments() {
         ("scrydex", "https://images.example/card.png"),
         ("scrydex", "https://user@images.scrydex.com/card.png"),
         ("scrydex", "https://images.scrydex.com:443/card.png"),
+        ("scrydex", "https://images.scrydex.com:444/card.png"),
         ("scrydex", "https://images.scrydex.com/card.png?x=1"),
         ("scrydex", "https://images.scrydex.com/card.png#x"),
         ("lorcast", "https://cards.lorcast.io/card.png?abc"),
@@ -97,7 +100,7 @@ fn refuses_unknown_hosts_credentials_ports_queries_and_fragments() {
             "normalized": {"imageUrls": [url]},
             "source_payload": null,
         });
-        let expected = if url.ends_with("?123") {
+        let expected = if url.ends_with("?123") || url.contains(":443/") {
             Value::String(url.into())
         } else {
             Value::Null
