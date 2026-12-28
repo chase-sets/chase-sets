@@ -31,11 +31,8 @@ async function landed(page, what, shown) {
 }
 
 async function settled(page) {
-  const start = Date.now();
-  while ((await page.getByText("Refresh in a moment").count()) && Date.now() - start < 90_000) {
-    await page.waitForTimeout(2_000);
-    await page.reload();
-  }
+  const saved = page.getByRole("heading", { name: "Your change is saved" });
+  await saved.waitFor({ state: "hidden", timeout: 90_000 });
 }
 
 async function navigated(page) {

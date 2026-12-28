@@ -20,13 +20,10 @@ function check(ok, what) {
 }
 
 // After a write the page waits for the write's projection; when the API's freshness wait runs
-// out it answers "preparing" (503) and asks for a refresh. Do what it asks, for up to 90 s.
+// out it answers that the change is saved (503) and opens the page itself. Wait for that, up to 90 s.
 async function settled(page) {
-  const start = Date.now();
-  while ((await page.getByText("Refresh in a moment").count()) && Date.now() - start < 90_000) {
-    await page.waitForTimeout(2_000);
-    await page.reload();
-  }
+  const saved = page.getByRole("heading", { name: "Your change is saved" });
+  await saved.waitFor({ state: "hidden", timeout: 90_000 });
 }
 
 async function navigated(page) {
@@ -69,9 +66,9 @@ async function create(page) {
 }
 
 /** The list searched for `text`, read until `rows` rows are in (the projection may lag). */
-async function listed(page, text, rows) {
+async function listed(page, text, rows, more = "") {
   for (let i = 0; i < 30; i += 1) {
-    await page.goto(`${base}/catalog/catalog-items?search=${encodeURIComponent(text)}`);
+    await page.goto(`${base}/catalog/catalog-items?search=${encodeURIComponent(text)}&${more}`);
     await navigated(page);
     if ((await page.locator("#catalog-rows tbody tr").count()) === rows) return true;
     await page.waitForTimeout(2_000);
@@ -180,9 +177,7 @@ const ids = [];
 
   // Both drafts, removed.
   check(await listed(page, first, 1), "the list again");
-  await page.goto(`${base}/catalog/catalog-items?status=draft&tag=${tag}`);
-  await navigated(page);
-  check((await page.locator("#catalog-rows tbody tr").count()) === 1, "the tag filter finds the tagged item");
+  check(await listed(page, first, 1, `status=draft&tag=${tag}`), "the tag filter finds the tagged item");
   await page.getByRole("checkbox", { name: "Select all rows" }).check();
   await page.getByRole("button", { name: "Remove drafts from selected" }).click();
   await preview.getByText("1 ready, 0 blocked.").waitFor();

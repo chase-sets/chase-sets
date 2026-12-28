@@ -20,15 +20,12 @@ function check(ok, what) {
 }
 
 // After a write the page waits for the write's projection; when the API's freshness wait runs
-// out it answers "preparing" (503) and asks for a refresh. Do what it asks, for up to 90 s.
+// out it answers that the change is saved (503) and opens the page itself. Wait for that, up to 90 s.
 let pending = 0;
 async function settled(page) {
-  const start = Date.now();
-  while ((await page.getByText("Refresh in a moment").count()) && Date.now() - start < 90_000) {
-    pending += 1;
-    await page.waitForTimeout(2_000);
-    await page.reload();
-  }
+  const saved = page.getByRole("heading", { name: "Your change is saved" });
+  if (await saved.count()) pending += 1;
+  await saved.waitFor({ state: "hidden", timeout: 90_000 });
 }
 
 // A redirect with JavaScript is a Navigation API navigation: wait for it to finish.
@@ -46,7 +43,16 @@ async function wrote(page, click, done) {
   await navigated(page);
 }
 
-const toast = (page) => page.locator("#ui-toast").textContent();
+const toast = (page) => page.locator("#ui-toast:not([hidden])").first().textContent();
+/** Table cells as a reader hears them: the label each has on a phone is aria-hidden. */
+const heard = (cells) =>
+  cells.evaluateAll((all) =>
+    all.map((cell) => {
+      const copy = cell.cloneNode(true);
+      copy.querySelectorAll('[aria-hidden="true"]').forEach((e) => e.remove());
+      return copy.textContent.trim();
+    }),
+  );
 const browser = await chromium.launch();
 
 async function context(javaScriptEnabled) {
@@ -78,7 +84,8 @@ let dimensionUrl = "";
     sheets.some((s) => s.includes("/sections/catalog")),
     "the page links the area's stylesheet",
   );
-  check(!sheets.some((s) => s.includes("/sections/commerce")), "and not the postage area's");
+  // A sheet that areas share names them all, joined with "+".
+  check(!sheets.some((s) => /\/sections\/commerce[^+]*$/.test(s)), "and not the postage area's");
 
   await page.getByRole("button", { name: "New Dimension" }).click();
   const create = page.locator("#catalog-create-dialog");
@@ -112,6 +119,8 @@ let dimensionUrl = "";
   // Add Label posts the form back with a row more; the dialog stays open on it.
   await page.getByRole("button", { name: "Add Option" }).click();
   const add = page.locator("#catalog-add-option-dialog");
+  // The form's rule for when the option applies has an Add of its own before this one.
+  const submit = add.getByRole("button", { name: "Add", exact: true }).last();
   await add.getByLabel("Code").fill("nm");
   await add.getByLabel("Label", { exact: true }).fill("Near mint");
   await add.getByRole("button", { name: "Add Label" }).click();
@@ -120,12 +129,12 @@ let dimensionUrl = "";
   check((await add.getByLabel("Code").inputValue()) === "nm", "what was typed stays");
   await add.getByLabel("Locale").nth(1).fill("fr");
   await add.getByLabel("Label", { exact: true }).nth(1).fill("Quasi neuf");
-  await wrote(page, () => add.getByRole("button", { name: "Add", exact: true }).click(), "option_added");
+  await wrote(page, () => submit.click(), "option_added");
   check((await toast(page)) === "Option added", "the option is added");
 
   await page.getByRole("button", { name: "Add Option" }).click();
   await add.getByLabel("Code").fill("nm");
-  await add.getByRole("button", { name: "Add", exact: true }).click();
+  await submit.click();
   await add.locator(".form-error").waitFor();
   check(
     (await add.locator(".form-error").textContent()) === "Option codes must be unique within a dimension.",
@@ -133,8 +142,8 @@ let dimensionUrl = "";
   );
   await add.getByLabel("Code").fill("lp");
   await add.getByLabel("Numeric Value (optional)").fill("2");
-  await wrote(page, () => add.getByRole("button", { name: "Add", exact: true }).click(), "option_added");
-  const codes = async () => page.locator("table[aria-label^='Options of'] tbody tr td:first-child").allTextContents();
+  await wrote(page, () => submit.click(), "option_added");
+  const codes = () => heard(page.locator("table[aria-label^='Options of'] tbody tr td:first-child"));
   check(JSON.stringify(await codes()) === '["nm","lp"]', `both options are listed (${await codes()})`);
 
   // Reorder. A refusal is the dialog form's message; the Catalog API takes a reorder,
@@ -166,7 +175,7 @@ let dimensionUrl = "";
   await edit.getByLabel("Label", { exact: true }).first().fill("Near Mint");
   await wrote(page, () => edit.getByRole("button", { name: "Save" }).click(), "option_revised");
   check(
-    (await page.getByRole("row", { name: /^nm / }).locator("td").nth(1).textContent()) === "Near Mint",
+    (await heard(page.getByRole("row", { name: /^nm / }).locator("td")))[1] === "Near Mint",
     "the option is revised",
   );
 
@@ -178,7 +187,8 @@ let dimensionUrl = "";
   check((await toast(page)) === "Option deprecated", "the option is deprecated");
   await wrote(
     page,
-    () => page.getByRole("row", { name: /^nm / }).getByRole("button", { name: "Reactivate" }).click(),
+    // By keyboard: the toast can lie over the last row's buttons.
+    () => page.getByRole("row", { name: /^nm / }).getByRole("button", { name: "Reactivate" }).press("Enter"),
     "option_reactivated",
   );
   check((await toast(page)) === "Option reactivated", "and reactivated");
@@ -267,6 +277,8 @@ let dimensionUrl = "";
   await settled(page);
   await page.getByRole("button", { name: "Add Option" }).click();
   const add = page.locator("#catalog-add-option-dialog");
+  // The form's rule for when the option applies has an Add of its own before this one.
+  const submit = add.getByRole("button", { name: "Add", exact: true }).last();
   await add.getByLabel("Code").fill("nm");
   const [relabel] = await Promise.all([
     page.waitForResponse((r) => r.request().method() === "POST"),
@@ -278,15 +290,12 @@ let dimensionUrl = "";
     "with the dialog open and a row more",
   );
   check((await page.locator("#catalog-add-option-dialog").getAttribute("open")) !== null, "the dialog is drawn open");
-  await page.locator("#catalog-add-option").getByRole("button", { name: "Add", exact: true }).click();
+  await page.locator("#catalog-add-option").getByRole("button", { name: "Add", exact: true }).last().click();
   await page.waitForURL((u) => u.searchParams.get("done") === "option_added");
   await settled(page);
   await page.getByRole("button", { name: "Add Option" }).click();
   await add.getByLabel("Code").fill("nm");
-  const [refused] = await Promise.all([
-    page.waitForResponse((r) => r.request().method() === "POST"),
-    add.getByRole("button", { name: "Add", exact: true }).click(),
-  ]);
+  const [refused] = await Promise.all([page.waitForResponse((r) => r.request().method() === "POST"), submit.click()]);
   check(refused.status() === 422, "a refused post answers 422 with the whole page");
   check(
     (await page.locator("#catalog-add-option .form-error").textContent()) ===
