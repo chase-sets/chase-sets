@@ -275,6 +275,7 @@
     "back": "Back to {channel}",
     "compared": "Last compared {at}.",
     "incomplete": "Last checked {at}. Not everything could be checked, so more may show up here after your stock is next read from {channel}.",
+    "incomplete_ebay": "Last checked {at}. Some of your eBay listings haven't been checked in the last 12 hours, so more may show up here.",
     "not_yet": "Your listings haven't been compared yet. They are compared each time your stock is read from {channel}.",
     "not_yet_ebay": "Your listings haven't been compared with eBay yet.",
     "none": "Nothing needs an answer. When someone changes a price or quantity on {channel}, it shows up here.",

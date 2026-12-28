@@ -92,6 +92,23 @@ describe("what someone changed on eBay", () => {
       expect(await verdict(unsure)).toEqual({ kind: "unclear" });
   });
 
+  it("expects a listing Chase Sets took off sale to be gone, but not up under another number", async () => {
+    const off = { ...managed, wanted: { ...managed.wanted!, price: null, quantity: 0 } };
+    for (const gone of [
+      { status: "UNPUBLISHED", listingStatus: "ENDED" },
+      { status: "UNPUBLISHED", extra: { listing: undefined } },
+      { listingStatus: "ENDED" },
+    ])
+      for (const listing of [off, { ...off, sent: false }])
+        for (const unread of [0, 1])
+          expect(await verdict(gone, { listing, sales: { unread, known: true } })).toEqual({ kind: "same" });
+    expect(await verdict({ listingId: "124" }, { listing: off })).toMatchObject({ kind: "relisted" });
+    // Without knowing what Chase Sets wanted, a listing that is gone did end.
+    expect(await verdict({ listingStatus: "ENDED" }, { listing: { ...managed, wanted: null } })).toMatchObject({
+      kind: "ended",
+    });
+  });
+
   it("waits with an end that a sale may explain", async () => {
     const gone = { status: "UNPUBLISHED", listingStatus: "ENDED", sold: null };
     expect(await verdict(gone, { sales: { unread: 1, known: false } })).toEqual({ kind: "unclear" });
@@ -115,8 +132,15 @@ describe("what someone changed on eBay", () => {
       { extra: { marketplaceId: "EBAY_GB" } },
       { extra: { listing: { listingId: "123", listingStatus: "ACTIVE", listingOnHold: true } } },
       { extra: { pricingSummary: { price: { currency: "EUR", value: "15.00" } } } },
+      { extra: { availableQuantity: undefined } },
+      { extra: { availableQuantity: null } },
+      { extra: { availableQuantity: "2" } },
+      { extra: { availableQuantity: -1 } },
     ])
       expect(await verdict(changes)).toEqual({ kind: "unclear" });
+    // Also where none is what Chase Sets expects: someone may have put it back on sale.
+    const off = { ...managed, wanted: { ...managed.wanted!, price: null, quantity: 0 } };
+    expect(await verdict({ extra: { availableQuantity: undefined } }, { listing: off })).toEqual({ kind: "unclear" });
     expect(await verdict({ price: "12.00" }, { stock: null })).toEqual({ kind: "unclear" });
     // What Chase Sets sent last did not arrive, so the difference is its own.
     expect(await verdict({ price: "12.00" }, { listing: { ...managed, sent: false } })).toEqual({ kind: "unclear" });

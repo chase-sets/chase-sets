@@ -41,7 +41,9 @@ pub fn ListingDifferencesPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen
                 <h1 class={PageTitle {}}>{p.listing_differences_title(channel)}</h1>
                 if let Some(at) = &compared {
                     <p class={Muted}>
-                        if found.incomplete {
+                        if found.incomplete && ebay {
+                            {p.listing_differences_incomplete_ebay(at)}
+                        } else if found.incomplete {
                             {p.listing_differences_incomplete(pilot::ListingDifferencesIncomplete { at, channel })}
                         } else {
                             {p.listing_differences_compared(at)}

@@ -576,6 +576,9 @@ connection's **Listings that differ on eBay** page:
   again, so the page tells the seller to change the price here to keep it.
 - A listing that ended on eBay is no longer managed here and is never put back by itself. The seller
   lists it again from Chase Sets, or checks their eBay listings if they already did so on eBay.
+- A listing that is gone while Chase Sets wants it off sale, for example because it sold out, is not
+  reported: Chase Sets may have ended it itself. The seller reads that it ended once the item is for
+  sale here again and eBay answers that the listing is gone.
 
 Limits:
 
@@ -587,8 +590,8 @@ Limits:
   turning this on for a seller with many listings.
 - When eBay asks for fewer calls, or the seller's access can't be used, that seller's listings are
   left alone for an hour. The page then says that not everything could be checked.
-- A listing whose SKU changed, that eBay put on hold, or that eBay's answer does not describe is
-  not judged.
+- A listing whose SKU changed, that eBay put on hold, or that eBay answers for without a readable
+  price or quantity is not judged. It is read again at its next look.
 
 This has never run against eBay. Before a second seller connects, prove it on one listing whose
 owner agreed to it, and write each answer on
@@ -596,7 +599,8 @@ owner agreed to it, and write each answer on
 without the seller's data:
 
 1. Turn the setting on and wait for the first look. The page must say when it compared, and list
-   nothing.
+   nothing. Note whether eBay's answer still has `availableQuantity` once a listing has none left. If
+   it does not, sold-out listings can't be judged and the page keeps saying some were not checked.
 2. Ask the seller to change the price in Seller Hub. Note whether eBay lets them, since Chase Sets
    made or moved the listing through the Inventory API. The page must show both prices, and nothing
    may change on eBay by itself.

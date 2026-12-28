@@ -33008,6 +33008,7 @@ fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<R
         | "ebay_differs"
         | "ebay_ended"
         | "ebay_new"
+        | "ebay_partly"
         | "conn_now"
         | "conn_hours"
         | "conn_day"
@@ -33152,8 +33153,8 @@ fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<R
 /// changed listings and one that may have sold, of 60, and two that match nothing here;
 /// `conn_hours` has one changed listing with no title, from a comparison that could not check everything; `conn_day` has never been compared;
 /// `conn_failure` cannot be read or answered (503); every other has none. On eBay, `ebay_differs` has two changed
-/// listings and one that ended, `ebay_ended` only an ended one, not yet compared, and `ebay_new` has never been compared. The key `old` changed since
-/// the page was read, and `lost` is refused.
+/// listings and one that ended, `ebay_ended` only an ended one, not yet compared, `ebay_new` has never been compared, and
+/// `ebay_partly` could not check everything. The key `old` changed since the page was read, and `lost` is refused.
 fn listing_differences_api(method: &str, id: &str, body: &str) -> Response {
     if id == "conn_failure" {
         return refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable", "unavailable");
@@ -33189,16 +33190,16 @@ fn listing_differences_api(method: &str, id: &str, body: &str) -> Response {
             }
             _ => Vec::new(),
         };
-        let ended: Vec<Value> = if id == "ebay_new" {
+        let ended: Vec<Value> = if matches!(id, "ebay_new" | "ebay_partly") {
             Vec::new()
         } else {
             vec![
                 json!({ "key": "k_ended", "title": "Umbreon", "detail": "Neo Discovery", "endedAt": "2026-12-22T18:05:00.000Z" }),
             ]
         };
-        let compared = if id == "ebay_differs" { json!("2026-12-22T17:05:00.000Z") } else { Value::Null };
+        let compared = if matches!(id, "ebay_differs" | "ebay_partly") { json!("2026-12-22T17:05:00.000Z") } else { Value::Null };
         return Json(json!({ "providerKey": "ebay", "comparedAt": compared, "total": rows.len(), "otherCount": 0,
-                            "incomplete": compared.is_null(), "rows": rows,
+                            "incomplete": id != "ebay_differs", "rows": rows,
                             "ended": { "total": ended.len(), "rows": ended } }))
         .into_response();
     }
@@ -34642,6 +34643,11 @@ async fn what_changed_on_ebay_says_how_to_keep_it_and_what_ended_there() {
     assert!(!html.contains("k_ended"), "{html}");
     let (_, _, html) = pilot.send(get("/account/channels/ebay_new/differences", Some("channeler"))).await;
     assert!(text(&html).contains("Your listings haven&#39;t been compared with eBay yet."), "{html}");
+    // Its listings are read by themselves there, not with the seller's stock.
+    let (_, _, html) = pilot.send(get("/account/channels/ebay_partly/differences", Some("channeler"))).await;
+    let words = text(&html);
+    assert!(words.contains("Some of your eBay listings haven&#39;t been checked in the last 12 hours"), "{words}");
+    assert!(!words.contains("your stock is next read"), "{words}");
 
     // The connection counts both.
     let (_, _, html) = pilot.send(get("/account/channels/ebay_differs", Some("channeler"))).await;

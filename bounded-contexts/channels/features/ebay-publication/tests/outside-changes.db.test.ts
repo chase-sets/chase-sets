@@ -13,6 +13,7 @@ import type { ChannelReconciliationServices } from "../../reconciliation/domain/
 import { readConnectionAttention } from "../../connection-attention/read-model/query";
 import { accountScopedWorkerContext } from "../../../support/runtime-support/worker-jobs";
 import { createEbayOutsideChanges } from "../api/outside-changes";
+import { createEbayPublicationRuntime } from "../api/runtime";
 import { fakeEbay } from "./fake-ebay";
 
 const f = fixture("outside_changes");
@@ -197,6 +198,30 @@ async function shop({ enabled = true, delisted = false } = {}) {
     target,
     wants,
     look,
+    /** Sends the delist as the outbound worker does, to an eBay that does not let a listing stay at zero. */
+    endFromHere: async () => {
+      ebay.set({ quantity: 2 });
+      ebay.fail("change", { status: 400, body: { errors: [{ errorId: 25002 }] } });
+      const { descriptors } = createEbayPublicationRuntime({
+        db,
+        ebayConnection: r.service,
+        listingComposition: {
+          resolveChannelPublishableQuantity: (input) => resolveChannelPublishableQuantity(db, input),
+        },
+        outboundSync,
+        transport: ebay.transport,
+      });
+      const publication = descriptors[0]?.publication;
+      if (!publication || !("delistListing" in publication)) throw new Error("eBay publication is missing");
+      const sent = await publication.delistListing({
+        operationId: "operation",
+        connectionId,
+        channelListingId: "channel-a",
+        listingRevision: 9,
+      });
+      ebay.fail("change", null);
+      return sent;
+    },
     /** Two looks, which is what it takes before anyone is told. */
     lookTwice: async () => {
       await look();
@@ -284,6 +309,17 @@ describe("a price or quantity someone changed on eBay", () => {
     s.ebay.sell();
     await s.lookTwice();
     expect(await s.differences()).toMatchObject({ total: 0, incomplete: false });
+  });
+
+  it("is not an answer from eBay that leaves the quantity out", async () => {
+    const s = await shop();
+    s.ebay.set({ extra: { availableQuantity: undefined } });
+    await s.lookTwice();
+    expect(await s.differences()).toMatchObject({ comparedAt: null, incomplete: true, total: 0, rows: [] });
+    expect(await s.waits()).toEqual([360]);
+    s.ebay.set({ extra: {}, quantity: 0 });
+    await s.lookTwice();
+    expect((await s.differences()).rows).toMatchObject([{ onChannel: { quantity: 0 }, inChaseSets: { quantity: 2 } }]);
   });
 
   it("is also noticed on a listing Chase Sets took off sale", async () => {
@@ -386,6 +422,35 @@ describe("a listing that ended on eBay", () => {
     expect(await s.settle("keep", [key])).toEqual({ settled: 1, changed: 0 });
     expect((await s.differences()).ended).toEqual({ total: 0, rows: [] });
     expect(await readConnectionAttention(s.db, { accountId: owner })).toEqual([]);
+  });
+
+  it("is not one Chase Sets ended itself, until the item is for sale here again", async () => {
+    const s = await shop({ delisted: true });
+    expect(await s.endFromHere()).toMatchObject({ kind: "succeeded" });
+    expect(s.ebay.offer).toMatchObject({ status: "UNPUBLISHED", listingStatus: "ENDED" });
+    await s.lookTwice();
+    expect(await s.lastEvent()).toBe("channels.channel-listing.desired-state-changed");
+    expect((await s.scan()).assigned).toHaveLength(1);
+    const { rows: sales } = await s.db.query("SELECT ended_at FROM channels_ebay_sale_links");
+    expect(sales).toEqual([{ ended_at: null }]);
+    expect(await s.differences()).toMatchObject({ total: 0, incomplete: false, ended: { total: 0 } });
+    expect(await readConnectionAttention(s.db, { accountId: owner })).toEqual([]);
+    // Stock is back, and eBay answered the change that there is no such listing.
+    await s.wants(4, 1500);
+    await s.db.query("UPDATE channels_channel_listing_links SET publish_state='failed',failure_reason='not-found'");
+    await s.lookTwice();
+    expect(await s.lastEvent()).toBe("channels.channel-listing.existing-ended");
+    expect((await s.differences()).ended).toMatchObject({ total: 1 });
+  });
+
+  it("is noticed when the seller relists one that Chase Sets ended", async () => {
+    const s = await shop({ delisted: true });
+    await s.endFromHere();
+    await s.lookTwice();
+    s.ebay.set({ status: "PUBLISHED", listingStatus: "ACTIVE", listingId: "456", quantity: 1 });
+    await s.lookTwice();
+    expect(await s.lastEvent()).toBe("channels.channel-listing.existing-ended");
+    expect(await s.scan()).toMatchObject({ assigned: [], heldItems: ["item-a"] });
   });
 
   it("waits while its last sale has not been read", async () => {

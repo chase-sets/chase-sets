@@ -59,6 +59,8 @@ export function compareEbayListing(
   const { listing, seen, sales, stock } = input;
   const unclear = { kind: "unclear" } as const;
   if (seen.ended) {
+    // Off sale is what Chase Sets wanted, and it ends a listing itself when eBay does not let it stay at zero.
+    if (listing.wanted && !listing.wanted.price) return { kind: "same" };
     // The last one sold ends a listing too. Its order takes the stock out first.
     return sales.unread > 0 ? unclear : { kind: "ended", fingerprint: lookDigest(["ended"]) };
   }
@@ -67,7 +69,7 @@ export function compareEbayListing(
     return { kind: "relisted", fingerprint: lookDigest(["relisted", seen.listingId]) };
   const { wanted } = listing;
   if (seen.sku === null || ebayVariation(seen.sku) !== listing.variation) return unclear;
-  if (!listing.sent || !wanted || !seen.price || stock === null) return unclear;
+  if (!listing.sent || !wanted || !seen.price || seen.available === null || stock === null) return unclear;
   const observed = { price: seen.price, quantity: seen.available };
   const expected = {
     price: wanted.price ?? observed.price,

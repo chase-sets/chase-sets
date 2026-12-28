@@ -119,8 +119,10 @@ export async function readEbayOffer(
   return liveOffer(await call(transport, grant, `offer/${encodeURIComponent(offerId)}`, "GET"));
 }
 
-export type EbayListingNow = LiveEbayOffer &
+export type EbayListingNow = Omit<LiveEbayOffer, "available"> &
   Readonly<{
+    /** Null when eBay's answer has no readable quantity, which is not the same as none. */
+    available: number | null;
     /** eBay itself says this offer has no listing any more. False also when eBay's answer says neither. */
     ended: boolean;
   }>;
@@ -139,6 +141,7 @@ export async function readEbayListingNow(
   const { listingStatus } = record(offer.listing);
   return {
     ...liveOffer(offer),
+    available: count(offer.availableQuantity),
     ended:
       offer.status === "UNPUBLISHED" ||
       (offer.status === "PUBLISHED" && (listingStatus === "ENDED" || listingStatus === "EBAY_ENDED")),
