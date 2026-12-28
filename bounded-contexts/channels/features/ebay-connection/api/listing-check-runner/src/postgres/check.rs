@@ -1,7 +1,7 @@
 //! One check a seller asked for: what they have on eBay, beside their stock here
 //! (`processListingCheck`).
 use super::{
-    Pass, Stop, context, get, now,
+    Pass, Stop, budget, by, context, get, now,
     sales::{self, Since},
     state::{self, State, commit, record},
     stock::{Identity, matching},
@@ -23,10 +23,8 @@ use chase_sets_projection_runner::{
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
-use std::{
-    cell::Cell, collections::HashMap, future::poll_fn, pin::pin, task::Poll, time::Duration,
-};
-use tokio::time::{Instant, sleep_until, timeout_at};
+use std::{cell::Cell, collections::HashMap, time::Duration};
+use tokio::time::{Instant, timeout_at};
 
 /// How often a seller's inventory may change under one check.
 const RESTARTS: i32 = 3;
@@ -71,9 +69,6 @@ pub(crate) const INTERRUPT: &str = "UPDATE channels_ebay_listing_checks SET leas
     request=CASE WHEN attempts<3 AND $3='incomplete' THEN request ELSE NULL END,
     checkpoint=CASE WHEN attempts<3 AND $3='incomplete' THEN checkpoint ELSE NULL END
    WHERE binding_id=$1 AND lease_id=$2::text::uuid AND due_at>clock_timestamp() RETURNING state";
-pub(crate) const SPEND: &str = "UPDATE channels_ebay_listing_census_reservations SET used=used+1
-   WHERE reservation_id=$1::text::uuid AND used<calls RETURNING used";
-pub(crate) const SETTLE: &str = "UPDATE channels_ebay_listing_census_reservations SET calls=used WHERE reservation_id=$1::text::uuid";
 
 /// Why a check does not go on, and what went wrong here where something did.
 #[derive(Debug)]
@@ -280,22 +275,6 @@ async fn read(pass: &Pass<'_, '_>, job: &Claim, before: &State) -> Result<Read, 
     })
 }
 
-/// What `reading` comes to by `until`. It is not left while it has a transaction open.
-async fn by<T>(until: Instant, open: &Cell<bool>, reading: impl Future<Output = T>) -> Option<T> {
-    let mut reading = pin!(reading);
-    let mut end = pin!(sleep_until(until));
-    poll_fn(|cx| {
-        if let Poll::Ready(read) = reading.as_mut().poll(cx) {
-            return Poll::Ready(Some(read));
-        }
-        if end.as_mut().poll(cx).is_ready() && !open.get() {
-            return Poll::Ready(None);
-        }
-        Poll::Pending
-    })
-    .await
-}
-
 /// Keeps how far a check got, each time in a transaction of its own.
 struct Keeping<'a, 'b, 'c> {
     pass: &'a Pass<'b, 'c>,
@@ -342,7 +321,7 @@ impl Keep for Keeping<'_, '_, '_> {
         };
         // A call eBay may have counted stays counted, whatever comes of the check.
         self.on(async |handler: &mut Handler<'_>| {
-            Ok(handler.rows(SPEND, &[reservation]).await?.len() == 1)
+            Ok(budget::spend(handler, reservation).await?)
         })
         .await
     }
@@ -571,7 +550,7 @@ impl Claim {
     /// Gives back the calls it did not use.
     async fn settle(&self, handler: &Handler<'_>) -> Result<(), Error> {
         if let Some(reservation) = &self.reservation {
-            handler.run(SETTLE, &[reservation]).await?;
+            budget::settle(handler, reservation).await?;
         }
         Ok(())
     }

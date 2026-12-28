@@ -27,8 +27,8 @@ pub use connection::{Connection, Status, read as read_connection};
 pub use credential::{Envelope, Refresh, Sealed, TokenSet};
 pub use keyring::{Closed, Keyring};
 pub use provider::{
-    ANSWER, Answered, CALLING, Call, Ebay, Listings, REFRESHING, REVOCATION, Reply, component,
-    error_ids,
+    ANSWER, Answered, CALLING, Call, Ebay, Feed, Listings, REFRESHING, REVOCATION, Reply, Unread,
+    component, error_ids,
 };
 
 /// The one provider whose Connections these jobs touch.
