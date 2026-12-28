@@ -184,7 +184,7 @@ fn the_typescript_is_the_one_this_follows() {
             WALLET_QUERIES,
             "export async function getAccountActiveSupportHoldAmount(",
             "\n}\n",
-            0x6b6c_eb92_2873_73ea,
+            0x008d_1cf8_38ec_7c21,
         ),
         (
             ADJUSTMENT_QUERIES,
