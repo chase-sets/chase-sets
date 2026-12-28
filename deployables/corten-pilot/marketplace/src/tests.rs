@@ -4219,6 +4219,7 @@ async fn lost_pictures() {
     server.abort();
     assert!(status.success(), "lost pictures: {status}");
 }
+
 /// The routes and states every release keeps pictures of (`scripts/capture-routes.mjs`).
 const ROUTE_CONTRACT: &str = include_str!("../../../../packages/design-system/ROUTE_VISUAL_CONTRACT.json");
 

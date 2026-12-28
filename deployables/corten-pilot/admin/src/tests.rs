@@ -1483,6 +1483,7 @@ async fn operator_pages() {
 async fn lost_pictures() {
     only_reads(&exercise_browser("../scripts/smoke-lost-pictures.mjs", "admin").await, &[]);
 }
+
 /// A refused intake form in a browser, with and without its script: what was typed stays, and the
 /// page starts at the refusal.
 #[tokio::test]

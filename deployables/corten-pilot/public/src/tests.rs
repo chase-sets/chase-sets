@@ -272,6 +272,7 @@ async fn lost_pictures() {
         assert!(status.success(), "lost pictures, {pictures}: {status}");
     }
 }
+
 /// Draws the landing page's states in the route visual contract and keeps the pictures
 /// (`scripts/capture-routes.mjs`): once Catalog has promoted art, and before.
 #[tokio::test]

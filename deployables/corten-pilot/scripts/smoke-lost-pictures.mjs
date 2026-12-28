@@ -230,6 +230,13 @@ if (app === "marketplace") {
   await expect(pictures(page).first()).toBeAttached();
   await reach(page);
   await allLost(page, "a search's new rows");
+  // Drawn again, a lost picture gets its own file back, which fails once more.
+  await pictures(page).evaluateAll((imgs) => imgs.forEach((img) => img.setAttribute("data-before", "")));
+  await search.press("Enter");
+  await expect(page.locator("[data-before]")).toHaveCount(0);
+  await expect(pictures(page).first()).toBeAttached();
+  await reach(page);
+  await allLost(page, "the same rows drawn again");
 
   await page.goto("/search?q=orbit");
   await page.evaluate(() => (globalThis.sameDocument = true));
