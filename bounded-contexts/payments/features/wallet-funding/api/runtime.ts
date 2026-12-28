@@ -11,6 +11,7 @@ import { ProcessorRefundRejectedError } from "@chase-sets/http/provider-errors";
 import type {
   PaymentProcessorGateway,
   PaymentProcessorWebhookEvent,
+  ProcessorPaymentDispute,
   ProcessorPaymentReconciliationResult,
   ProcessorRefundLookup,
 } from "@chase-sets/payment-processing";
@@ -30,8 +31,10 @@ import { buildWalletFundingProjectionHandlers } from "../read-model/projection";
 import {
   fundingIdForProcessorReference,
   listWalletFundings,
+  listWalletFundingsDueForReturnedMoneyCheck,
   releaseWalletFundingCreation,
   reserveWalletFundingCreation,
+  scheduleReturnedMoneyCheck,
   walletFundingRemainingAmount,
 } from "../read-model/queries";
 import {
@@ -134,6 +137,42 @@ type ProviderObservation = Readonly<{
 
 /** How long a funding may wait for its payment before reconciliation ends it. */
 const FUNDING_WAIT_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * How many captured fundings one pass asks the processor about again. When more are due, each waits
+ * longer for its turn and none is passed over.
+ */
+const RETURNED_MONEY_CHECKS_PER_PASS = 25;
+/** A pass that this many payments got no answer for leaves the rest to the next one. */
+const RETURNED_MONEY_UNANSWERED_PER_PASS = 3;
+const RETURNED_MONEY_CHECK_HOURS = 24;
+const RETURNED_MONEY_RETRY_HOURS = 1;
+
+/** What asking the processor again found that its own report had not brought. */
+type FoundReturnedMoney = Readonly<{
+  fundingId: WalletFundingId;
+  refundId?: string;
+  report: "dispute-opened" | "dispute-won" | "dispute-lost" | "refund-failed" | "refund-cancelled";
+}>;
+
+/** The one way a dispute is recorded, whether the processor reported it or was asked. */
+function disputeCommand(
+  dispute: Readonly<{
+    disputeId: string | null | undefined;
+    amount: string | null | undefined;
+    feeAmount: string | null | undefined;
+    lifecycleState: ProcessorPaymentDispute["lifecycleState"] | null | undefined;
+    at: string;
+  }>,
+) {
+  const { disputeId, amount, feeAmount, lifecycleState, at } = dispute;
+  fundingRule(
+    disputeId && amount && feeAmount !== null && feeAmount !== undefined && lifecycleState,
+    "funding_dispute_evidence_incomplete",
+  );
+  const lifecycle = lifecycleState === "won" || lifecycleState === "lost" ? lifecycleState : ("opened" as const);
+  return { type: "RecordDispute" as const, disputeId, lifecycle, amount, feeAmount, at };
+}
 
 function walletFundingAggregate(eventStore: EventStore) {
   const aggregate = createAggregateCommandHandler<WalletFundingState, WalletFundingCommand, WalletFundingEvent>({
@@ -633,6 +672,89 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
         : {}),
     };
   }
+  /** What follows once the processor's word on a refund is on record. */
+  async function finishObservedRefund(fundingId: WalletFundingId, refundId: string, context: EventStoreContext) {
+    // A check that cannot finish now is not lost: its marker stays and reconciliation reads again.
+    await checkSuccessAfterFailure(fundingId, refundId, context).catch(() => undefined);
+    await settle(fundingId, refundId, context);
+  }
+  /**
+   * Asks the processor whether it took a captured funding's money back, or gave a paid refund's back,
+   * without its report arriving, and records what it finds as that report would have been. Each is
+   * recorded once, whether the report comes before, meanwhile, later or never. Throws when the
+   * processor does not say; what was recorded by then stands.
+   */
+  async function checkReturnedMoney(
+    fundingId: WalletFundingId,
+    context: EventStoreContext,
+    found: (report: FoundReturnedMoney) => void,
+    note: (classification: string) => void,
+  ) {
+    const { processorPaymentReference, refunds } = await stateFor(fundingId);
+    fundingRule(processorPaymentReference, "funding_provider_reference_required");
+    const { processorGateway } = deps;
+    const disputes = await processorGateway.retrievePaymentDisputes?.({ processorPaymentReference });
+    fundingRule(disputes, "funding_returned_money_unknown");
+    for (const dispute of disputes) {
+      try {
+        const recorded = await command(
+          fundingId,
+          disputeCommand({
+            disputeId: dispute.providerDisputeId,
+            amount: dispute.currencyCode === "usd" ? dispute.amount : null,
+            feeAmount: dispute.feeAmount,
+            lifecycleState: dispute.lifecycleState,
+            at: now(),
+          }),
+          context,
+        );
+        for (const event of recorded.newEvents)
+          if (event.type === "payments.wallet-funding-dispute-recorded")
+            found({ fundingId, report: `dispute-${event.data.lifecycle}` });
+      } catch (error) {
+        // One dispute that cannot be recorded keeps none of the others back.
+        if (!(error instanceof PaymentsDomainError)) throw error;
+        note(error.code);
+      }
+    }
+    // Every other refund still waits for the processor, and is asked about in each pass.
+    const paid = Object.values(refunds).filter((operation) => operation.status === "committed");
+    if (paid.length === 0 || !processorGateway.retrievePaymentRefunds) return;
+    const held = await processorGateway.retrievePaymentRefunds({
+      refundId: paid[0]!.refundId,
+      paymentId: fundingId,
+      processorPaymentReference,
+    });
+    fundingRule(held, "funding_returned_money_unknown");
+    // The list leaves out a refund that failed or was cancelled, so only one that is missing is read.
+    const standing = new Set(held.refunds.map((refund) => refund.processorRefundReference));
+    for (const { refundId, processorRefundReference } of paid) {
+      if (!processorRefundReference || standing.has(processorRefundReference)) continue;
+      const lookup = await processorGateway.retrieveWalletFundingRefund?.({
+        fundingId,
+        refundId,
+        processorPaymentReference,
+        processorRefundReference,
+      });
+      fundingRule(
+        lookup?.outcome === "found" &&
+          lookup.refund.fundingId === fundingId &&
+          lookup.refund.refundId === refundId &&
+          lookup.refund.processorPaymentReference === processorPaymentReference,
+        "funding_returned_money_unknown",
+      );
+      const { status } = lookup.refund;
+      if (status !== "failed" && status !== "cancelled") continue;
+      const recorded = await command(
+        fundingId,
+        { type: "ObserveRefund", observation: lookedUp(lookup.refund) },
+        context,
+      );
+      if (recorded.newEvents.some((event) => event.type === "payments.wallet-funding-refund-failed"))
+        found({ fundingId, refundId, report: `refund-${status}` });
+      await finishObservedRefund(fundingId, refundId, context);
+    }
+  }
   async function executeRefund(fundingId: WalletFundingId, refundId: string, context: EventStoreContext) {
     let state = await stateFor(fundingId);
     let operation = state.refunds[refundId];
@@ -1009,36 +1131,20 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
         const operation = observed.state.refunds[event.refundId];
         if (operation && !refundObservationConflict(operation, observation)) {
           // Settlement may change a reservation only after its terminal evidence is durable.
-          const finish = async () => {
-            // A check that cannot finish now is not lost: its marker stays and reconciliation reads again.
-            await checkSuccessAfterFailure(fundingId, observation.refundId, context).catch(() => undefined);
-            await settle(fundingId, observation.refundId, context);
-          };
+          const finish = () => finishObservedRefund(fundingId, observation.refundId, context);
           if (transaction) transaction.afterCommit(finish);
           else await finish();
         }
       } else if (event.kind === "payment-disputed") {
-        fundingRule(
-          event.providerObjectReference &&
-            event.amount &&
-            event.disputeFeeAmount !== null &&
-            event.disputeFeeAmount !== undefined &&
-            event.disputeLifecycleState,
-          "funding_dispute_evidence_incomplete",
-        );
         await command(
           fundingId,
-          {
-            type: "RecordDispute",
+          disputeCommand({
             disputeId: event.providerObjectReference,
-            lifecycle:
-              event.disputeLifecycleState === "won" || event.disputeLifecycleState === "lost"
-                ? event.disputeLifecycleState
-                : "opened",
             amount: event.amount,
             feeAmount: event.disputeFeeAmount,
+            lifecycleState: event.disputeLifecycleState,
             at: event.occurredAt,
-          },
+          }),
           context,
         );
       } else if (event.kind === "payment-early-fraud-warning") {
@@ -1165,6 +1271,30 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
           );
         }
       }
+      // Added funds the processor may have taken back since, or a paid refund it may have failed. Its
+      // own report normally says so; this finds the ones whose report never arrived.
+      const returnedMoney = { checked: 0, unanswered: 0, found: [] as FoundReturnedMoney[] };
+      const due = deps.processorGateway.retrievePaymentDisputes
+        ? await listWalletFundingsDueForReturnedMoneyCheck(deps.pool, RETURNED_MONEY_CHECKS_PER_PASS)
+        : [];
+      for (const fundingId of due) {
+        if (returnedMoney.unanswered === RETURNED_MONEY_UNANSWERED_PER_PASS) break;
+        returnedMoney.checked += 1;
+        let nextInHours = RETURNED_MONEY_CHECK_HOURS;
+        try {
+          await checkReturnedMoney(
+            fundingId,
+            context,
+            (report) => returnedMoney.found.push(report),
+            (classification) => note(fundingId, classification),
+          );
+        } catch {
+          returnedMoney.unanswered += 1;
+          nextInHours = RETURNED_MONEY_RETRY_HOURS;
+          note(fundingId, "funding-returned-money-unknown");
+        }
+        await scheduleReturnedMoneyCheck(deps.pool, fundingId, nextInHours);
+      }
       // `attention` and `attentionCount` are what this pass could not finish, an ordinary pending
       // refund included. What waits for a person is counted apart, by the operator read itself, so
       // the job and that read never disagree: matters on record that no operator has acknowledged,
@@ -1177,6 +1307,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
       );
       return {
         checked: candidates.rows.length,
+        returnedMoney,
         attention,
         attentionCount,
         operatorAttentionCount: operator.total,

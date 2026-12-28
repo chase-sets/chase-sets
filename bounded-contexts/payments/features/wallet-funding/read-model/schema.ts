@@ -46,4 +46,12 @@ export const walletFundingSchemaMigrations: readonly BcSchemaMigration[] = [
       "CREATE INDEX CONCURRENTLY IF NOT EXISTS payments_wallet_funding_creation_account_idx ON payments_wallet_funding_creation_reservations (account_id, created_at) WHERE NOT released",
     ],
   },
+  {
+    migrationId: "20261228_payments_wallet_funding_returned_money_check",
+    description: "Remember when the processor is next asked whether it took a captured wallet funding back.",
+    statements: [
+      `ALTER TABLE payments_wallet_funding_creation_reservations
+         ADD COLUMN IF NOT EXISTS returned_money_check_at timestamptz NULL`,
+    ],
+  },
 ];

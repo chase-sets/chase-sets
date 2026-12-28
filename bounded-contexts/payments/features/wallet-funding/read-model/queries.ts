@@ -54,6 +54,31 @@ export async function releaseWalletFundingCreation(db: PgQueryable, fundingId: W
     fundingId,
   ]);
 }
+/** A card payment can be disputed for up to 540 days, so one that nothing happened to for longer is left alone. */
+const RETURNED_MONEY_CHECK_DAYS = 540;
+/**
+ * Captured fundings whose payment the processor is due to be asked about again, longest due first. A
+ * rebuilt page counts as just changed, so a rebuild only makes the asking go on for longer.
+ */
+export async function listWalletFundingsDueForReturnedMoneyCheck(db: PgQueryable, limit: number) {
+  const rows = await db.query<{ funding_id: WalletFundingId }>(
+    `SELECT c.funding_id FROM payments_wallet_funding_creation_reservations c
+     JOIN payments_wallet_funding_pages p ON p.funding_id = c.funding_id
+     WHERE p.state->>'capturedAt' IS NOT NULL
+       AND p.updated_at > now() - make_interval(days => $1)
+       AND COALESCE(c.returned_money_check_at, c.created_at) <= now()
+     ORDER BY COALESCE(c.returned_money_check_at, c.created_at), c.funding_id LIMIT $2`,
+    [RETURNED_MONEY_CHECK_DAYS, limit],
+  );
+  return rows.rows.map((row) => row.funding_id);
+}
+export async function scheduleReturnedMoneyCheck(db: PgQueryable, fundingId: WalletFundingId, inHours: number) {
+  await db.query(
+    `UPDATE payments_wallet_funding_creation_reservations
+     SET returned_money_check_at = now() + make_interval(hours => $2) WHERE funding_id = $1`,
+    [fundingId, inHours],
+  );
+}
 export async function listWalletFundings(db: PgQueryable, accountId: string) {
   const rows = await db.query<{ funding_id: WalletFundingId; state: WalletFundingState }>(
     "SELECT funding_id, state FROM payments_wallet_funding_pages WHERE account_id = $1 ORDER BY funding_id DESC LIMIT 100",
