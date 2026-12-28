@@ -18,7 +18,7 @@ import {
   type StorageLocationState,
 } from "../domain/domain";
 import { buildStorageLocationProjectionHandlers } from "../read-model/projection";
-import { getStorageLocation, listStorageLocations } from "../read-model/queries";
+import { countStorageLocations, getStorageLocation, listStorageLocations } from "../read-model/queries";
 
 export type StorageLocationServices = Readonly<{
   commandHandler: CommandHandler<StorageLocationCommand, StorageLocationState, StorageLocationEvent>;
@@ -45,6 +45,9 @@ export type StorageLocationServices = Readonly<{
     context: EventStoreContext,
   ) => Promise<{ storageLocationId: string; version: number }>;
   listStorageLocations: (params: Parameters<typeof listStorageLocations>[1]) => ReturnType<typeof listStorageLocations>;
+  countStorageLocations: (
+    params: Parameters<typeof countStorageLocations>[1],
+  ) => ReturnType<typeof countStorageLocations>;
   getStorageLocation: (storageLocationId: string, accountId?: string) => ReturnType<typeof getStorageLocation>;
   projectors: readonly ProjectionHandlerSet[];
 }>;
@@ -151,6 +154,7 @@ export function createStorageLocationRuntime(deps: InventoryRuntimeDeps): Storag
       };
     },
     listStorageLocations: (params) => listStorageLocations(deps.db, params),
+    countStorageLocations: (params) => countStorageLocations(deps.db, params),
     getStorageLocation: (storageLocationId, accountId) => getStorageLocation(deps.db, storageLocationId, accountId),
     projectors: [
       createProjectionHandlerSet({

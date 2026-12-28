@@ -34,6 +34,7 @@ use platform::{
 use super::{
     Fold, on_public,
     photo_checks::{PhotoChecks, view},
+    printing_line::PrintingLine,
     product_options::options,
     product_picture, srcset_on_marketplace,
     take_home_line::TakeHomeLine,
@@ -168,6 +169,7 @@ pub fn SellerListingPage<'a>(
                 if let Some(subtitle) = &l.item_subtitle {
                     <p class={Muted}>{subtitle}</p>
                 }
+                <PrintingLine printing={l.card_variant.as_deref()} said={l.item_subtitle.as_deref()} lead={true} />
                 <p class={Badges}>
                     for option in options(l.product_summary.as_deref()) {
                         <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{option}</span>
@@ -194,7 +196,7 @@ pub fn SellerListingPage<'a>(
             if editable && !l.channel_only() {
                 <div class={Part}><Changes t={t} p={p} id={id} screen={screen} /></div>
             }
-            <Photos p={p} id={id} screen={screen} editable={editable} />
+            <Photos t={t} p={p} id={id} screen={screen} editable={editable} />
             <FeeHistory t={t} p={p} clock={clock} listing={l} fees={&screen.fees} />
         </div>
     }
@@ -785,9 +787,10 @@ fn Limit<'a>(label: &'a str, name: FieldName<String>, value: &'a str, errors: &'
 }
 
 /// The photos: which are still needed, the ones buyers see, and, before the listing is on sale, the
-/// forms that add and change them. With none to show, the catalog's picture, which says it is not one.
+/// forms that add and change them. A listing that needs none says they are optional, not unwanted.
+/// With none to show, the catalog's picture, which says it is not one.
 #[component(css = SellerListingPage)]
-fn Photos<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen, editable: bool) -> impl Render {
+fn Photos<'a>(t: SellerListingMsg, p: Pilot, id: &'a str, screen: &'a ListingScreen, editable: bool) -> impl Render {
     let f = ListingForm::FIELDS;
     let l = &screen.listing;
     let readiness = &l.evidence_readiness;
@@ -802,6 +805,12 @@ fn Photos<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen, editable: bool) 
                 <PhotoChecks p={p} coverage={&readiness.coverage} requirements={&readiness.requirements} />
             }
             if forms {
+                if photos.is_empty() && !readiness.needs_photos() && !l.channel_only() {
+                    <div>
+                        <p class={Strong}>{t.evidence_ready_title()}</p>
+                        <p class={Hint}>{t.evidence_ready_description()}</p>
+                    </div>
+                }
                 if !photos.is_empty() {
                     <ul class={Cards}>
                         for (index, photo) in photos.iter().enumerate() {
@@ -833,7 +842,7 @@ fn Photos<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen, editable: bool) 
                 </ul>
             }
             if let Some(picture) = l.catalog_picture.as_ref().filter(|_| photos.is_empty() && gallery.is_empty()) {
-                <Reference p={p} picture={picture} title={l.item_title.as_deref().unwrap_or(&l.catalog_catalog_item_id)} />
+                <Reference p={p} picture={picture} title={&l.name()} />
             }
         </section>
     }

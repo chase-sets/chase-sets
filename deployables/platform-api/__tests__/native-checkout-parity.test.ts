@@ -15,6 +15,7 @@ describeParity(
     "every caller on every route": async () => (await reads()).callers,
     "rows nobody can read": async () => (await changes()).unread,
     "reads after a write": async () => (await changes()).readAfterWrite,
+    "how long a read waits": async () => (await changes()).ownLimits,
     "reads that wait for handled events alone": async () => (await changes()).handledEvents,
     "relayed requests": async () => (await changes()).relayed,
     "everything stored": async () => (await changes()).stored,

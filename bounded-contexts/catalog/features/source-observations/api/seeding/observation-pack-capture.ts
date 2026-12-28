@@ -8,6 +8,7 @@ import {
 } from "./observation-pack";
 import type { ProviderAdapter, ProviderImportScope } from "../provider-adapters/provider-adapter";
 import { BoundedHttpObjectError, readBoundedHttpObject } from "../providers/bounded-http-object";
+import { isKnownPictureUrl } from "../providers/picture-hosts";
 
 const MAX_CAPTURE_ASSET_BYTES = 50 * 1024 * 1024;
 const CAPTURE_ASSET_DEADLINE_MS = 30_000;
@@ -20,6 +21,9 @@ export type ObservationPackCaptureDefinition = Readonly<{
   identity: Omit<ObservationPackIdentityInput, "integrationProfileKey" | "integrationProfileVersion" | "ingestionUnit">;
 }>;
 
+/** An image reference that is on no known picture host is not asked for. The pack goes without it and it is counted. */
+export type CapturedObservationPack = ObservationPackBundle & Readonly<{ refusedImageReferences: number }>;
+
 export async function captureObservationPack(input: {
   definition: ObservationPackCaptureDefinition;
   profile: Readonly<{ profileKey: string; profileVersion: string }>;
@@ -28,7 +32,7 @@ export async function captureObservationPack(input: {
   capturedAt: string;
   fetch?: typeof globalThis.fetch;
   credentialValues?: readonly string[];
-}): Promise<ObservationPackBundle> {
+}): Promise<CapturedObservationPack> {
   const units = await input.adapter.listIntegrationUnits();
   if (!units.some((unit) => unit.unitKey === input.definition.unitKey)) {
     throw new Error("Configured provider adapter does not expose the selected ingestion unit.");
@@ -78,8 +82,15 @@ export async function captureObservationPack(input: {
     throw new Error("Provider transport returned no source image references for the bounded capture.");
   }
 
+  const knownReferences = [...imageReferencesByUrl.entries()].filter(([url]) =>
+    isKnownPictureUrl(input.definition.providerKey, url),
+  );
+  if (knownReferences.length === 0) {
+    throw new Error("Provider transport returned no source image reference on a known picture host.");
+  }
+
   const assets: ObservationPackAssetInput[] = [];
-  for (const [sourceReference, envelopeContentHashes] of [...imageReferencesByUrl.entries()].sort(([left], [right]) =>
+  for (const [sourceReference, envelopeContentHashes] of knownReferences.sort(([left], [right]) =>
     left.localeCompare(right),
   )) {
     const object = await readBoundedHttpObject({
@@ -119,7 +130,7 @@ export async function captureObservationPack(input: {
     assets,
   });
   assertCredentialValuesAbsent(bundle, input.credentialValues ?? []);
-  return bundle;
+  return { ...bundle, refusedImageReferences: imageReferencesByUrl.size - knownReferences.length };
 }
 
 function assertCredentialValuesAbsent(bundle: ObservationPackBundle, values: readonly string[]): void {

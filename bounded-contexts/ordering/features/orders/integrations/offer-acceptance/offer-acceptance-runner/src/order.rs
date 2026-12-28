@@ -8,6 +8,7 @@ use crate::{
 };
 use chase_sets_projection_runner::package_plan::{self, Line, Policy};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 /// `ORDER_PROTECTION_PERCENTAGE_BPS`.
 const PROTECTION_BPS: i64 = 100;
@@ -75,6 +76,8 @@ pub struct Terms {
     pub policy: Policy,
     pub rates: Rates,
     pub now: String,
+    /// Catalog's known printing labels, read once before capacity is claimed.
+    pub card_variants: HashMap<String, String>,
 }
 
 /// `calculateOrderFulfillmentEconomics`: the allowance pays the protection
@@ -195,7 +198,15 @@ pub fn events(group: &Group, draft: &Draft, ids: &Ids, terms: &Terms) -> Result<
         "shippingDestinationSnapshot": group.destination,
         "shippingOriginSnapshot": draft.origin,
         "lines": numbered()
-            .map(|(line, (id, _))| order_line(line, id))
+            .map(|(line, (id, _))| {
+                let mut line = order_line(line, id);
+                if let Some(catalog) = line.get("catalogItemId").and_then(Value::as_str)
+                    && let Some(variant) = terms.card_variants.get(catalog)
+                {
+                    line["cardVariant"] = json!(variant);
+                }
+                line
+            })
             .collect::<Vec<_>>(),
         "reservationRequests": numbered()
             .map(|(line, (_, reservation))| json!({

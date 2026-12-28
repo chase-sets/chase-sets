@@ -1145,6 +1145,15 @@
       ],
       "streamPrefixes": null
     },
+    "ordering-catalog-card-variant-projection:catalog:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "catalog.catalog-item.blueprint-assigned",
+        "catalog.catalog-item.field-value-cleared",
+        "catalog.catalog-item.field-value-set"
+      ],
+      "streamPrefixes": null
+    },
     "ordering-fulfillment-cancellation-inputs:fulfillment:v1": {
       "projectionRevision": 1,
       "eventTypes": [

@@ -1,3 +1,0 @@
-function untrackedProbe() {
-  authorizeConsentForActor(context);
-}

@@ -147,7 +147,7 @@ export async function listAgreementHistory(db: PgQueryable, agreementId: string)
        recorded_at
      FROM platform_policy_document_history
      WHERE document_id = $1
-     ORDER BY recorded_at DESC, history_id DESC`,
+     ORDER BY recorded_at DESC, platform_policy_document_history.history_id DESC`,
     [agreementId],
   );
 

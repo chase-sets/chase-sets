@@ -152,7 +152,7 @@
 /* Keep line actions below the product until both the controls and the order rail fit. */
 .cart-item {
   display: grid;
-  grid-template-columns: clamp(4.5rem, 22vw, 6rem) minmax(0, 1fr);
+  grid-template-columns: clamp(4.5rem, 20vw, 6rem) minmax(0, 1fr);
   gap: var(--space-3);
   min-width: 0;
   padding: var(--space-3);
@@ -265,6 +265,26 @@
   color: var(--color-text-secondary);
   font-size: 0.75rem;
   font-weight: 400;
+}
+/* The price stands beside the title, and the set and printing below take the whole width, so a phone
+   shows a line's quantity above the checkout bar. */
+@media (width >= 22.5rem) {
+  .identity {
+    display: grid;
+    grid-template-columns: minmax(5.5rem, 1fr) auto;
+  }
+  .heading {
+    display: contents;
+  }
+  .heading > :not(:first-child),
+  .identity > .muted {
+    grid-column: 1 / -1;
+  }
+  .price {
+    grid-area: 1 / 2;
+    text-align: end;
+    overflow-wrap: normal;
+  }
 }
 .foot {
   grid-column: 1 / -1;
