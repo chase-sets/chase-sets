@@ -173,6 +173,7 @@ async fn the_exact_read_forwards_the_raw_query_and_keeps_the_json_contract() {
                         title: "Ember".into(),
                         subtitle: None,
                         category: None,
+                        card_variant: Some("Foil".into()),
                     }],
                     count: 1,
                 })
@@ -186,7 +187,7 @@ async fn the_exact_read_forwards_the_raw_query_and_keeps_the_json_contract() {
     assert_eq!(
         json_body(response).await,
         json!({
-            "items":[{"catalogItemId":"item-1","slug":"ember","title":"Ember","subtitle":null,"category":null}],
+            "items":[{"catalogItemId":"item-1","slug":"ember","title":"Ember","subtitle":null,"category":null,"cardVariant":"Foil"}],
             "count":1
         })
     );

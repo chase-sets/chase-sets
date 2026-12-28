@@ -197,6 +197,10 @@ const cases = [
 
 type Query = { text: string; values: readonly unknown[] };
 
+// The page's list statement, by relevance or in another order.
+const isPage = (text: string) =>
+  /^SELECT (?:catalog_item_id, slug,|\*, \(SELECT [^;]*?\) AS card_variant FROM \(\s*SELECT \*,)/.test(text);
+
 async function read(input: Case, request = input.request) {
   const calls: Query[] = [];
   const db: PgQueryable = {
@@ -204,7 +208,7 @@ async function read(input: Case, request = input.request) {
       calls.push({ text, values });
       const found = text.startsWith("SELECT COUNT(*) AS count")
         ? [{ count: "19" }]
-        : /^SELECT (?:catalog_item_id, slug,|\* FROM \(\s*SELECT \*,)/.test(text)
+        : isPage(text)
           ? input.rows.map((record) => ({
               catalog_item_id: record.id,
               title: record.title,
@@ -224,7 +228,7 @@ async function read(input: Case, request = input.request) {
     loadMarketSummaries: false,
     loadFacets: input.allowFacets,
   });
-  const page = calls.find(({ text }) => /^SELECT (?:catalog_item_id, slug,|\* FROM \(\s*SELECT \*,)/.test(text));
+  const page = calls.find(({ text }) => isPage(text));
   assert(page, input.name);
   const orderAt = page.text.lastIndexOf("\n    ORDER BY ");
   assert.notEqual(orderAt, -1, input.name);
