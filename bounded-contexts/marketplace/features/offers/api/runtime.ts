@@ -107,6 +107,7 @@ export class MarketplaceOfferAcceptanceReadinessError extends Error {
       | "seller_order_capacity_reached"
       | "offer_order_admission_unavailable",
     public readonly details: Readonly<Record<string, unknown>> = {},
+    options?: ErrorOptions,
   ) {
     super(
       code === "offer_already_accepted"
@@ -130,6 +131,7 @@ export class MarketplaceOfferAcceptanceReadinessError extends Error {
                 : code === "offer_order_admission_unavailable"
                   ? t("marketplace.features.offers.api.runtime.offer.order.admission.unavailable")
                   : "The selected Listing is no longer eligible for this Offer.",
+      options,
     );
     this.name = "MarketplaceOfferAcceptanceReadinessError";
   }
@@ -1097,16 +1099,22 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
           )),
         );
       }
-      const admission = await orderAdmission.admit({
-        attemptId: admissionAttemptId,
-        sellerAccountId: params.sellerAccountId,
-        offers: [
-          placeFor(current.state, params.offerId, params.listingId),
-          ...batchOffers
-            .filter(({ state }) => state.status === "submitted")
-            .map(({ state, offerId, listingId }) => placeFor(state, offerId, listingId)),
-        ],
-      });
+      const admission = await orderAdmission
+        .admit({
+          attemptId: admissionAttemptId,
+          sellerAccountId: params.sellerAccountId,
+          offers: [
+            placeFor(current.state, params.offerId, params.listingId),
+            ...batchOffers
+              .filter(({ state }) => state.status === "submitted")
+              .map(({ state, offerId, listingId }) => placeFor(state, offerId, listingId)),
+          ],
+        })
+        .catch(async (cause: unknown) => {
+          // Nothing is accepted yet, but the place may have been stored before the answer was lost.
+          await orderAdmission.cancel({ attemptId: admissionAttemptId }).catch(() => undefined);
+          throw new MarketplaceOfferAcceptanceReadinessError("offer_order_admission_unavailable", {}, { cause });
+        });
       if (admission.status === "refused") {
         // A concurrent request can have accepted this very Offer and taken the last place.
         const accepted = acceptedResult(await repository.load(offerStreamId), params);

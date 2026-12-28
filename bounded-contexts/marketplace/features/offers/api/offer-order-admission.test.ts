@@ -256,6 +256,23 @@ describe("a place among the seller's open orders before an Offer is accepted", (
     await expect(f.accept()).rejects.toMatchObject({ code: "managed_offer_conflict" });
   });
 
+  it("accepts nothing, says to try again, and gives its place back when Ordering cannot answer", async () => {
+    const f = await fixture();
+    const failure = new Error("connection terminated");
+    f.port.admit.mockRejectedValueOnce(failure);
+    f.port.cancel.mockRejectedValueOnce(failure);
+    const before = await f.store.readAll();
+    await expect(f.accept()).rejects.toMatchObject({
+      code: "offer_order_admission_unavailable",
+      message: "We can't accept offers right now. Try again in a few minutes.",
+      cause: failure,
+    });
+    expect(await f.store.readAll()).toEqual(before);
+    const { attemptId } = f.port.admit.mock.calls[0]![0];
+    expect(f.port.cancel.mock.calls).toEqual([[{ attemptId }]]);
+    await expect(f.accept()).resolves.toMatchObject({ offerId: f.params.offerId });
+  });
+
   it.each([
     ["is not mounted", { kind: "not-mounted" } as const],
     ["was never bound", null],
