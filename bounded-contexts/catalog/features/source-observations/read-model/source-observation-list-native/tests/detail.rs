@@ -101,11 +101,12 @@ fn refuses_unknown_hosts_credentials_ports_queries_and_fragments() {
             "normalized": {"imageUrls": [url]},
             "source_payload": null,
         });
-        let expected = if url.ends_with("?123") || url.contains(":443/") || url.contains("https://:@") {
-            Value::String(url.into())
-        } else {
-            Value::Null
-        };
+        let expected =
+            if url.ends_with("?123") || url.contains(":443/") || url.contains("https://:@") {
+                Value::String(url.into())
+            } else {
+                Value::Null
+            };
         let mut expected_row = row;
         expected_row["picture_url"] = expected;
         assert_eq!(
