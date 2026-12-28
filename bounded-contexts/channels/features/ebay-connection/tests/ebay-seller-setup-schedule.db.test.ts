@@ -211,6 +211,22 @@ const withoutPayment: SetupRead = async (url, token, signal) => {
 };
 const paymentGone = { item: "payment", key: "payment-1", reason: "missing" };
 
+/** Sellers whose check is due first and cannot be claimed, all since the same microsecond. */
+async function unclaimable(count: number) {
+  await f.db().query(
+    `WITH ghost AS (SELECT 'chn_ghost_'||lpad(n::text,2,'0') AS id FROM generate_series(1,$2::integer) n),
+       bound AS (INSERT INTO channels_ebay_seller_bindings
+         (binding_id,account_id,environment,subject_fingerprint,subject_key_id,iv,ciphertext,tag,
+          current_connection_id,credential_reference,capabilities)
+         SELECT id,'acc_ghost','sandbox','v1:ebay-subject-root-v1:'||repeat(md5(id),2),'synthetic',
+           decode(repeat('00',12),'hex'),'\\x00',decode(repeat('00',16),'hex'),id,id,'[]' FROM ghost),
+       started AS (INSERT INTO channels_ebay_setup_lifecycle (connection_id) SELECT id FROM ghost RETURNING connection_id)
+       INSERT INTO channels_ebay_setup_cycles (connection_id,setup_generation,account_id,selected_at,policy_revision,due_at)
+       SELECT connection_id,1,'acc_ghost',now(),'fallback',$1::timestamptz FROM started`,
+    ["2026-11-20T00:00:00.123456Z", count],
+  );
+}
+
 describe("ebay-seller-setup-schedule", () => {
   it("joins producer envelopes, anchors on first activation, and never moves the anchor on active reselection", async () => {
     const h = await harness();
@@ -448,22 +464,21 @@ describe("ebay-seller-setup-schedule", () => {
     await expect(runner.sweep()).rejects.toThrow("seller-setup-attempt-budget-exhausted");
   });
 
+  it("tries a bounded number in one pass and goes on behind them in the next", async () => {
+    const h = await harness();
+    await h.start();
+    await unclaimable(75);
+    const runner = h.runner();
+    expect(await runner.sweep()).toBe(0);
+    expect(h.read).not.toHaveBeenCalled();
+    expect(await runner.sweep()).toBe(1);
+    expect(await runner.readEligibility(h.target)).toMatchObject({ result: "current" });
+  });
+
   it("reaches a seller behind any number of due ones it cannot claim", async () => {
     const h = await harness();
     await h.start();
-    // Their Connections have no stream, so none of them can be claimed. All became due in the same microsecond.
-    await f.db().query(
-      `WITH ghost AS (SELECT 'chn_ghost_'||lpad(n::text,2,'0') AS id FROM generate_series(1,25) n),
-       bound AS (INSERT INTO channels_ebay_seller_bindings
-         (binding_id,account_id,environment,subject_fingerprint,subject_key_id,iv,ciphertext,tag,
-          current_connection_id,credential_reference,capabilities)
-         SELECT id,'acc_ghost','sandbox','v1:ebay-subject-root-v1:'||repeat(md5(id),2),'synthetic',
-           decode(repeat('00',12),'hex'),'\\x00',decode(repeat('00',16),'hex'),id,id,'[]' FROM ghost),
-       started AS (INSERT INTO channels_ebay_setup_lifecycle (connection_id) SELECT id FROM ghost RETURNING connection_id)
-       INSERT INTO channels_ebay_setup_cycles (connection_id,setup_generation,account_id,selected_at,policy_revision,due_at)
-       SELECT connection_id,1,'acc_ghost',now(),'fallback',$1::timestamptz FROM started`,
-      ["2026-11-20T00:00:00.123456Z"],
-    );
+    await unclaimable(25);
     expect(await h.runner().sweep()).toBe(1);
     expect(await h.runner().readEligibility(h.target)).toMatchObject({ result: "current" });
     expect(await h.runner().sweep()).toBe(0);
@@ -657,6 +672,43 @@ describe("ebay-seller-setup-attention-recovery", () => {
     expect(await h.attention.listOpenAttention(h.target)).toMatchObject([{ health: [] }]);
     expect(await h.setup().load(h.target)).toMatchObject({ problems: [], rechecking: false });
     expect(await due()).toBe(h.now().getTime() + cadence * 1000);
+  });
+
+  it.each([
+    ["finishes", 2],
+    ["never finishes", 4],
+  ] as const)("checks once more when the seller fixes it while a check runs that %s", async (end, attempts) => {
+    const h = await harness();
+    await h.start();
+    const runner = h.runner();
+    h.read.mockImplementation(withoutPayment);
+    expect(await runner.sweep()).toBe(1);
+    h.advance(cadence);
+    // Late in its tries, so the usual next one would be hours away.
+    await f.db().query("UPDATE channels_ebay_setup_cycles SET attempt=$1", [attempts - 1]);
+    const claim = (await runner.claim(h.target))!;
+    expect(await h.setup().load(h.target)).toMatchObject({ problems: [], rechecking: true });
+    if (end === "finishes") expect(await runner.process(claim)).toBe(true);
+    else {
+      h.advance(61);
+      expect(await runner.sweep()).toBe(1);
+    }
+    expect(await runner.readEligibility(h.target)).toMatchObject({ problems: [paymentGone] });
+    expect((await h.rows())[0]!.due_at!.getTime()).toBe(h.now().getTime() + 60_000);
+    h.read.mockImplementation(setupRead);
+    h.advance(60);
+    expect(await runner.sweep()).toBe(1);
+    expect(await runner.readEligibility(h.target)).toMatchObject({ result: "current" });
+    expect((await h.rows())[0]!.due_at!.getTime()).toBe(h.now().getTime() + cadence * 1000);
+  });
+
+  it("does not say it is checking when no check will run", async () => {
+    const h = await harness();
+    await h.start();
+    h.read.mockImplementation(withoutPayment);
+    expect(await h.runner().sweep()).toBe(1);
+    await f.db().query("UPDATE channels_ebay_setup_cycles SET due_at=NULL");
+    expect(await h.setup().load(h.target)).toMatchObject({ problems: [paymentGone], rechecking: false });
   });
 
   it.each(["the save", "the check"])("leaves no old problem behind when %s commits first", async (first) => {

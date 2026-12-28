@@ -35,9 +35,11 @@ import {
 } from "./setup-location";
 import type { EbayConnectionServices } from "./runtime";
 import { createEbayListingMatches } from "./listing-matches";
+import { checkNewSetup } from "./new-setup-check";
 import type { ChannelStockAllocationBufferPolicyValue } from "../../listing-composition/domain/allocation";
 import type { ConnectionHealthServices } from "../../connection-health/domain/contracts";
 import { healthDigest } from "../../connection-health/domain/identity";
+import type { CensusLimits } from "../domain/legacy-listings";
 import { currentSetupProblems, findSetupProblems } from "../domain/setup-problems";
 import { checkSetupAgain, readSetupProblems } from "../read-model/setup-problems";
 import { setupHealthAnswer } from "./setup-health";
@@ -56,6 +58,7 @@ export function createEbaySellerSetupRuntime(deps: {
   read?: SetupRead;
   write?: SetupWrite;
   resolveBuffer?: (db: PgQueryable) => Promise<ChannelStockAllocationBufferPolicyValue>;
+  censusLimits?: CensusLimits;
   now?: () => Date;
 }) {
   const epochs = deps.connectionEpochs ?? createConnectionEpochs(deps.db);
@@ -183,16 +186,19 @@ export function createEbaySellerSetupRuntime(deps: {
           { environment: envelope.environment, accessToken: material.accessToken },
           deps.read,
         );
+        const recorded = selection ? await readSetupProblems(db, target, selection.setupGeneration) : [];
         const { problems, over } = selection
-          ? currentSetupProblems(await readSetupProblems(db, target, selection.setupGeneration), selection, lists)
+          ? currentSetupProblems(recorded, selection, lists)
           : { problems: [], over: false };
         // New listings follow the check, so it has to see for itself that the seller fixed this on eBay.
-        if (selection && over) await checkSetupAgain(db, target, selection.setupGeneration, now());
+        const rechecking =
+          selection !== null && over && (await checkSetupAgain(db, target, selection.setupGeneration, now()));
         return {
           selection,
           lists,
-          problems,
-          rechecking: over,
+          // With no check to come, what was recorded still stops listings.
+          problems: over && !rechecking ? recorded : problems,
+          rechecking,
           canCreateLocations: capabilities.includes("inventoryPublication"),
         };
       });
@@ -293,6 +299,10 @@ export function createEbaySellerSetupRuntime(deps: {
               context,
             );
             if (!findSetupProblems(selection, lists).length) await reportFixed(db, target, selection, at, context);
+            // Last, because a check only counts for the connection as this save leaves it.
+            if (command.expectedSetupGeneration > 0) {
+              await checkNewSetup(target, db, envelope, context, deps.censusLimits);
+            }
             return { selection, status: result.state.status };
           },
           db,

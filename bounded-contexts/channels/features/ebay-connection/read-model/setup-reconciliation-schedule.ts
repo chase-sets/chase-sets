@@ -159,7 +159,8 @@ export function createSellerSetupSchedule(pool: PgTransactionalPool, now: () => 
           throw new Error("seller-setup-attempt-budget-exhausted");
         const leaseId = randomUUID();
         const { rows } = await db.query<{ lease_until: Date }>(
-          `UPDATE channels_ebay_setup_cycles SET attempt=$6,lease_id=$7,lease_until=$8
+          `UPDATE channels_ebay_setup_cycles SET attempt=$6,lease_id=$7,lease_until=$8,
+              due_at=CASE WHEN due_at=lease_until THEN $8 ELSE due_at END
             WHERE connection_id=$1 AND setup_generation=$2 AND policy_revision=$3 AND schedule_generation=$4 AND attempt=$5
               AND NOT retired AND COALESCE(lease_until,due_at)<=$9 RETURNING lease_until`,
           [
@@ -205,7 +206,8 @@ export function createSellerSetupSchedule(pool: PgTransactionalPool, now: () => 
       const next = sellerSetupNextSchedule(fact.result, claim.attempt, completedAt);
       const result = await db.query(
         `WITH decision AS MATERIALIZED (SELECT clock_timestamp() AS at)
-          UPDATE channels_ebay_setup_cycles SET attempt=$9,schedule_generation=$10,due_at=$11,
+          UPDATE channels_ebay_setup_cycles SET attempt=$9,schedule_generation=$10,
+          due_at=CASE WHEN due_at=lease_until THEN LEAST($11,$15::timestamptz) ELSE $11 END,
           lease_id=NULL,lease_until=NULL,eligibility=$12::jsonb
           FROM decision WHERE ${claimPredicate} AND lease_until>decision.at
             AND ($13::timestamptz IS NULL OR $13<=decision.at)
@@ -218,6 +220,8 @@ export function createSellerSetupSchedule(pool: PgTransactionalPool, now: () => 
           JSON.stringify(fact),
           window.from,
           window.until,
+          // Someone fixed the setup while this check ran, so the next one follows a minute later.
+          new Date(completedAt.getTime() + 60_000),
         ],
       );
       return result.rows.length === 1;

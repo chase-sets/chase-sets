@@ -482,7 +482,8 @@ describe("committed existing offer links", () => {
     });
     await duringRead.listingMatches(target, command);
     expect(await duringRead.processListingCheck()).toBe(1);
-    expect(await duringRead.listingMatches(target)).toMatchObject({ state: "failed", reason: "generation-conflict" });
+    // The save started the check of the new setup, which the old one neither ends nor marks failed.
+    expect(await duringRead.listingMatches(target)).toEqual({ state: "checking", checked: 0, total: null });
     expect(await scope("listing-a")).toBe("stale");
 
     await jobs.listingMatches(target, command);

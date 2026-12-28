@@ -701,8 +701,10 @@ for that one item says it is gone.
 The check runs for every connected seller of the configured eBay environment,
 one connection per worker pass, longest waiting first. When the seller opens the
 eBay setup page and eBay lists a recorded problem as working again, the check is
-due at once. A policy problem stops every new eBay listing and a location problem
+due at once, or once more after a check that is already running. A policy problem stops every new eBay listing and a location problem
 stops new listings from that location; listings the seller already asked for
 wait. Neither stops price, stock or end updates or changes the seller
-lifecycle. Connection Health hears of a problem once, when it starts, and again
-when it is gone, so the seller's attention item opens and clears with it.
+lifecycle. Saving a new selection leaves the last listing check behind, so the
+save also starts a new one when the seller had asked for a check before.
+Connection Health hears of a problem once, when it starts, and again when it is
+gone, so the seller's attention item opens and clears with it.

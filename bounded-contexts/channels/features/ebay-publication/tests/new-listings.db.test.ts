@@ -21,6 +21,14 @@ const options = JSON.stringify([
 ]);
 const photo = (listingId: string) => `https://photos.example/${listingId}.webp`;
 
+const unlimited = {
+  cooldownSeconds: 0,
+  sellerChecksPerDay: 10000,
+  appCallsPerDay: 1000000,
+  callsPerCheck: 33,
+  windowSeconds: 86400,
+};
+
 type Step = "item" | "offers" | "draft" | "publish";
 type Offer = { offerId: string; sku: string; listingId: string | null };
 
@@ -30,6 +38,8 @@ function fakeEbay() {
   const offers: Offer[] = [];
   const failures = new Map<Step, "unreachable" | "lost-answer" | string>();
   const published: string[] = [];
+  /** SKUs whose offers were asked for. */
+  const looked: (string | null)[] = [];
   /** What happens here while eBay stores a draft, and how eBay still shows an offer it already published. */
   const meanwhile: { drafting: (() => Promise<unknown>) | null; shows: "listing" | "draft" | "nothing" } = {
     drafting: null,
@@ -59,6 +69,7 @@ function fakeEbay() {
     if (path === "offer" && init?.method === "GET")
       return answer("offers", () => {
         const sku = url.searchParams.get("sku");
+        looked.push(sku);
         const found = meanwhile.shows === "nothing" ? [] : offers.filter((offer) => offer.sku === sku);
         return found.length
           ? Response.json({
@@ -89,11 +100,11 @@ function fakeEbay() {
       return Response.json({ listingId: offer.listingId });
     });
   }) as typeof fetch;
-  return { items, offers, failures, published, meanwhile, transport };
+  return { items, offers, failures, published, looked, meanwhile, transport };
 }
 
 /** A seller whose eBay is connected and set up, with cards for sale here. */
-async function shop(cards: readonly string[]) {
+async function shop(cards: readonly string[], censusLimits = unlimited) {
   const db = f.db();
   await db.query(`TRUNCATE channels_inventory_item_facts,channels_listing_publication_facts,
     channels_catalog_item_category_facts,channels_connection_facts,channels_connection_publication_settings,
@@ -108,6 +119,7 @@ async function shop(cards: readonly string[]) {
     eventStore: r.eventStore,
     ebayConnection: r.service,
     read: setupRead,
+    censusLimits,
     storageLocationAuthority: {
       resolve: async ({ accountId, storageLocationId }) => ({
         accountId,
@@ -156,18 +168,14 @@ async function shop(cards: readonly string[]) {
     readPhotos: async () => photos,
     transport: ebay.transport,
   });
+  /** What eBay answers when a listing check reads the seller's inventory. */
+  const found: { read: (url: string) => Promise<unknown> } = { read: async () => ({ total: 0 }) };
   const matches = createEbayListingMatches({
     db,
     eventStore: r.eventStore,
     ebayConnection: r.service,
-    censusLimits: {
-      cooldownSeconds: 0,
-      sellerChecksPerDay: 10000,
-      appCallsPerDay: 1000000,
-      callsPerCheck: 33,
-      windowSeconds: 86400,
-    },
-    read: async () => ({ total: 0 }),
+    censusLimits: unlimited,
+    read: (url) => found.read(url),
     post: async () => ({
       status: 200,
       body: {
@@ -223,6 +231,19 @@ async function shop(cards: readonly string[]) {
     setupCheck,
     startCheck,
     check,
+    found,
+    /** Saves the seller's eBay setup again, over the one saved `previous` times before. */
+    choose: (previous: number) => setup.select(target, choice(previous), context()),
+    runCheck: () => matches.processListingCheck(),
+    checks: async () =>
+      (
+        await db.query<{ state: string; intent: string | null; starts: number; lasts: number }>(
+          `SELECT state,request->'action'->>'intent' AS intent,ceil(extract(epoch FROM due_at-now()))::integer AS starts,
+             extract(epoch FROM deadline_at-due_at)::integer AS lasts
+           FROM channels_ebay_listing_checks WHERE connection_id=$1`,
+          [connectionId],
+        )
+      ).rows,
     view: () => service.newListings(target),
     list: (listings: unknown) => service.newListings(target, { context: context(), value: { listings } }),
     process: () => service.processNewListings(),
@@ -250,8 +271,8 @@ async function shop(cards: readonly string[]) {
 type Shop = Awaited<ReturnType<typeof shop>>;
 const ids = (group: { items: readonly { listingId: string }[] }) => group.items.map(({ listingId }) => listingId);
 
-async function readyShop(cards: readonly string[]): Promise<Shop> {
-  const s = await shop(cards);
+async function readyShop(cards: readonly string[], censusLimits = unlimited): Promise<Shop> {
+  const s = await shop(cards, censusLimits);
   await s.settings();
   await s.check();
   return s;
@@ -261,6 +282,9 @@ describe("listing on eBay what it does not have yet", () => {
   it("asks for each missing step before it offers anything", async () => {
     const s = await shop(["alpha"]);
     expect(await s.view()).toMatchObject({ needs: "matches", ready: { count: 0 } });
+    // The first check is the seller's to start.
+    await s.choose(1);
+    expect(await s.checks()).toEqual([]);
     await expect(s.list("ready")).rejects.toThrow("generation-conflict");
     await s.startCheck();
     expect(await s.view()).toMatchObject({ needs: "checking" });
@@ -510,10 +534,119 @@ describe("listing on eBay what it does not have yet", () => {
     await s.db.query("UPDATE channels_ebay_new_listings SET publishing_at=now(),attempts=11");
     expect(await s.process()).toBe(1);
     expect(await s.rows()).toMatchObject([{ listing_id: "lst_alpha", attempts: 11, waits: 600 }]);
+    // eBay said there is none, so it is not asked again until the setup works.
+    expect(s.ebay.looked).toEqual(["itmalpha"]);
+    await s.due();
+    expect(await s.process()).toBe(1);
+    expect(await s.rows()).toMatchObject([{ attempts: 11, waits: 600, publishing_at: null }]);
+    expect(s.ebay.looked).toEqual(["itmalpha"]);
     await s.setupCheck("current");
     await s.due();
     await s.process();
     expect(s.ebay.published).toEqual(["itmalpha"]);
+  });
+
+  it("checks eBay again and lists what was asked for once the seller chooses a new setup", async () => {
+    const s = await readyShop(["alpha", "beta"]);
+    await s.list(["lst_alpha"]);
+    await s.process();
+    await s.list(["lst_beta"]);
+    await s.setupCheck("attention-required", [paymentGone]);
+    await s.process();
+    await s.choose(1);
+    const waiting = { ready: { count: 0 }, waiting: { count: 1, items: [{ listingId: "lst_beta" }] } };
+    expect(await s.view()).toMatchObject({ needs: "checking", ...waiting });
+    expect(await s.checks()).toMatchObject([{ state: "checking", intent: "scan" }]);
+    // A repeat of the same save changes nothing, and a later one replaces the check.
+    await expect(s.choose(1)).rejects.toMatchObject({ code: "generation-conflict" });
+    await s.choose(2);
+    expect(await s.checks()).toHaveLength(1);
+    await s.due();
+    await s.process();
+    expect(s.ebay.published).toEqual(["itmalpha"]);
+    s.found.read = async (url) =>
+      url.includes("inventory_item")
+        ? { total: 1, inventoryItems: [{ sku: "itmalpha", product: { title: "alpha" } }] }
+        : {
+            total: 1,
+            offers: [
+              {
+                sku: "itmalpha",
+                offerId: "900",
+                listing: { listingId: "listing-900", listingStatus: "ACTIVE" },
+                status: "PUBLISHED",
+                availableQuantity: 2,
+                pricingSummary: { price: { currency: "USD", value: "20.00" } },
+                format: "FIXED_PRICE",
+                marketplaceId: "EBAY_US",
+                merchantLocationKey: "warehouse-1",
+              },
+            ],
+          };
+    expect([await s.runCheck(), await s.runCheck()]).toEqual([1, 0]);
+    expect(await s.view()).toMatchObject({ needs: null, waiting: { count: 1 } });
+    expect(await ebayPublicationScope(s.db, owner, s.target.connectionId, "lst_alpha")).toBe("current");
+    await s.due();
+    await s.process();
+    expect(s.ebay.published).toEqual(["itmalpha", "itmbeta"]);
+    expect(await s.rows()).toEqual([]);
+  });
+
+  it("keeps the cards waiting and asks the seller when the new check finds a listing nobody knows", async () => {
+    const s = await readyShop(["alpha"]);
+    await s.list("ready");
+    await s.choose(1);
+    s.found.read = async (url) =>
+      url.includes("inventory_item")
+        ? { total: 1, inventoryItems: [{ sku: "unknown", product: { title: "Mystery" } }] }
+        : {
+            total: 1,
+            offers: [
+              {
+                sku: "unknown",
+                offerId: "77",
+                listing: { listingId: "777", listingStatus: "ACTIVE" },
+                status: "PUBLISHED",
+                availableQuantity: 1,
+                pricingSummary: { price: { currency: "USD", value: "15.00" } },
+                format: "FIXED_PRICE",
+                marketplaceId: "EBAY_US",
+                merchantLocationKey: "warehouse-1",
+              },
+            ],
+          };
+    expect(await s.runCheck()).toBe(1);
+    expect(await s.view()).toMatchObject({ needs: "review", waiting: { count: 1 } });
+    await s.process();
+    expect(s.ebay.published).toEqual([]);
+  });
+
+  it("starts the new check a little later when eBay was read moments ago", async () => {
+    const s = await readyShop(["alpha"], { ...unlimited, cooldownSeconds: 120 });
+    await s.choose(1);
+    const [check] = await s.checks();
+    expect(check).toMatchObject({ state: "checking", lasts: 900 });
+    expect(check!.starts).toBeGreaterThan(60);
+    expect(check!.starts).toBeLessThanOrEqual(120);
+    expect(await s.runCheck()).toBe(0);
+  });
+
+  it("saves the setup and leaves the check to the seller when none are left today", async () => {
+    const s = await readyShop(["alpha"], { ...unlimited, sellerChecksPerDay: 1 });
+    await s.list("ready");
+    await expect(s.choose(1)).resolves.toMatchObject({ selection: { setupGeneration: 2 } });
+    expect(await s.checks()).toMatchObject([{ state: "complete" }]);
+    expect(await s.view()).toMatchObject({ needs: "matches", waiting: { count: 1 } });
+  });
+
+  it("does not replace a check that is moving listings on eBay", async () => {
+    const s = await readyShop(["alpha"]);
+    await s.db.query(
+      `UPDATE channels_ebay_listing_checks SET state='checking',request='{"action":{"intent":"adopt"}}',
+         lease_id=gen_random_uuid(),due_at=now()+interval '1 minute'`,
+    );
+    await s.choose(1);
+    expect(await s.checks()).toMatchObject([{ state: "checking", intent: "adopt" }]);
   });
 
   it("lists as usual while eBay never answered the setup check", async () => {

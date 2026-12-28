@@ -26,6 +26,8 @@ import { observeSelectedSetup, type SetupObservation } from "./setup-observation
 
 /** Due Connections read at a time while a pass looks for one it can check. */
 const dueAtOnce = 10;
+/** Due Connections a pass tries to claim. The next pass goes on behind them. */
+const triedPerPass = 50;
 const unanswered: SetupObservation = { result: "unknown", problems: [] };
 
 export function createEbaySellerSetupReconciliation(
@@ -40,6 +42,8 @@ export function createEbaySellerSetupReconciliation(
 ) {
   const now = deps.now ?? (() => new Date());
   const schedule = createSellerSetupSchedule(deps.db, now);
+  // Where the last pass stopped when none of the Connections it tried could be claimed.
+  let resumeAfter: DueSetup | null = null;
   async function process(work: SetupClaim): Promise<boolean> {
     let result: SetupObservation | null = unanswered;
     if (!work.recovered) {
@@ -191,10 +195,11 @@ export function createEbaySellerSetupReconciliation(
       if (!environment) return 0;
       const at = now();
       let failure: unknown;
-      let waiting: readonly DueSetup[] = [];
+      let after = resumeAfter;
+      resumeAfter = null;
       // However many cannot be claimed, they must not keep a later one from its check.
-      do {
-        waiting = await schedule.due(environment, at, dueAtOnce, waiting.at(-1) ?? null);
+      for (let tried = 0; tried < triedPerPass; tried += dueAtOnce) {
+        const waiting = await schedule.due(environment, at, dueAtOnce, after);
         for (const { accountId, connectionId } of waiting) {
           let work: SetupClaim | null;
           try {
@@ -205,7 +210,10 @@ export function createEbaySellerSetupReconciliation(
           }
           if (work) return (await process(work)) ? 1 : 0;
         }
-      } while (waiting.length === dueAtOnce);
+        after = waiting.length === dueAtOnce ? waiting.at(-1)! : null;
+        if (!after) break;
+      }
+      resumeAfter = after;
       if (failure) throw failure;
       return 0;
     },
