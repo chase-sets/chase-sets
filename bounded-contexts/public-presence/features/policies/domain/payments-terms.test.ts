@@ -74,7 +74,7 @@ describe("payments terms artifact", () => {
       expect(section.draftText).not.toMatch(/does not itself hold|does not hold|does not.*custody, or transmit/);
       expect(section.reviewManifest.productTruthRefs).toEqual(
         expect.arrayContaining([
-          "infrastructure/stripe-payments/index.ts:1979-1999",
+          "infrastructure/stripe-payments/index.ts:1984-2004",
           "infrastructure/stripe-connect/index.ts:997-1053",
         ]),
       );
@@ -369,8 +369,8 @@ describe("payments terms artifact", () => {
     expect(section.reviewManifest.productTruthRefs).toEqual([
       "bounded-contexts/commercial-terms/features/checkout-processing-fee/domain/policy.ts:42-53",
       "bounded-contexts/identity/features/accounts/api/wallet-funding-eligibility.ts:6-23",
-      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:60-64",
-      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:120-149",
+      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:78-82",
+      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:244-283",
     ]);
     expect(section.reviewManifest.assumptions).toContainEqual({
       assertion: rolloutStatement,

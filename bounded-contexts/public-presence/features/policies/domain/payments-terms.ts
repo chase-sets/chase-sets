@@ -85,7 +85,7 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
           "Connected Account Agreement, without naming the selected agreement type or its mechanics.",
         decisionRefs: [5685, 5924, 5923],
         productTruthRefs: [
-          "infrastructure/stripe-payments/index.ts:1979-1999",
+          "infrastructure/stripe-payments/index.ts:1984-2004",
           "infrastructure/stripe-connect/index.ts:997-1053",
           "infrastructure/stripe-connect/index.ts:805-893 (embedded Account Session onboarding surface)",
           "infrastructure/stripe-connect/index.ts:977-1008 (hosted Account Link onboarding surface)",
@@ -521,8 +521,8 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
         productTruthRefs: [
           "bounded-contexts/commercial-terms/features/checkout-processing-fee/domain/policy.ts:42-53",
           "bounded-contexts/identity/features/accounts/api/wallet-funding-eligibility.ts:6-23",
-          "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:60-64",
-          "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:120-149",
+          "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:78-82",
+          "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:244-283",
         ],
         openQuestions: [
           "Bank withdrawal of older unspent Prepaid Balance is parked: it stays gated behind a written Stripe " +
