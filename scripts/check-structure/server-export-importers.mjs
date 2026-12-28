@@ -30,6 +30,17 @@ export const checkedServerExports = new Map([
     ]),
   ],
   [
+    "bounded-contexts/marketplace",
+    new Set([
+      "createManagedOfferWork",
+      "createMarketplaceApiClient",
+      "createMarketplaceOfferRuntime",
+      "marketplaceRealtimeManifest",
+      "marketplaceRealtimeTopicPolicyManifest",
+      "resolveOfferPaymentEnforcement",
+    ]),
+  ],
+  [
     "bounded-contexts/pricing",
     new Set(["pricingRealtimeManifest", "processRepricingEvaluationJob", "repricingEnginePolicy"]),
   ],
