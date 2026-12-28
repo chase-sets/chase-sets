@@ -68,8 +68,7 @@ const sentences: Readonly<Record<string, string>> = {
   "invalid-request": "The request was incomplete. Reload the page and choose the action again.",
   "unknown-target-type":
     "Only listings, reviews and account profiles can be acted on here. Open the item from the moderation queue.",
-  "invalid-target-id":
-    "This ID isn't one the queue can act on. Open the item from the moderation queue and try again.",
+  "invalid-target-id": "This ID isn't one the queue can act on. Open the item from the moderation queue and try again.",
   "unknown-action": "The queue doesn't know this action. Reload the page and choose one of the actions shown.",
   "action-not-allowed":
     "This action isn't available for this kind of item. Choose one of the actions shown on its page.",
