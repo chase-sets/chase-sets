@@ -62,7 +62,7 @@ pub fn target_type(t: Ops, value: &str) -> String {
 }
 
 /// What a target's page is about. The read has no name for the target, only its type and its id.
-fn detail_title<'a>(t: Ops, value: &'a str) -> &'a str {
+fn detail_title(t: Ops, value: &str) -> &str {
     match value {
         "listing" => t.reported_detail_title_listing(),
         "review" => t.reported_detail_title_review(),
