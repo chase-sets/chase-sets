@@ -19105,8 +19105,8 @@ async fn a_seller_at_the_open_order_limit_is_told_before_accepting_an_offer() {
     assert!(words.contains("You can fill now 0") && words.contains("At your order limit"), "{words}");
     assert!(words.contains("Not enough stock"), "a shortage is still said: {words}");
     // What comes next on an offer's page agrees with the notice, and names the limit only once it is reached.
-    let accept = "Accept this match to create the sale";
-    let first = "Ship an order or raise your limit first, then accept this offer.";
+    let accept = "Add it to your Sell List to review the final fees";
+    let first = "Ship an order or raise your limit first. Then add this offer to your Sell List";
     for (session, says, never) in [("trader_full", first, accept), ("trader", accept, first)] {
         let (_, _, html) = pilot.send(get("/account/offers/matches/off_ready", Some(session))).await;
         let words = text(&html);
