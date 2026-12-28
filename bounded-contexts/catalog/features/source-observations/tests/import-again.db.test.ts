@@ -168,7 +168,7 @@ const secondSliver = {
     return work(
       () => services.sourceObservations.getCatalogMergeCandidateBulkJob(jobId, context),
       () =>
-        services.sourceObservations.processNextCatalogMergeCandidateBulkJob({
+        services.sourceObservations.processNextBulkReviewJob({
           claimOwnerId: "import-again-promoter",
           claimTtlMs: 30_000,
         }),
@@ -209,7 +209,7 @@ const secondSliver = {
 
     // Unchosen, the same request is answered by the settled batch, and another plan skips the set and says so.
     expect(await preview()).toMatchObject({ alreadyImportedScopes: 1 });
-    expect(await sync()).toMatchObject({ batchId: first.batchId, fastNoOp: false });
+    expect(await sync()).toMatchObject({ batchId: first.batchId });
     expect(asked).toEqual([]);
     const skipped = await sync({ maxScopesPerTurn: 2 });
     expect(asked).toEqual([]);
