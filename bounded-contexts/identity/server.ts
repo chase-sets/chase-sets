@@ -25,6 +25,8 @@ import {
 } from "@chase-sets/platform-runtime/http";
 import { attachResponseMetadata } from "@chase-sets/http/responses";
 import { IdentityApiError } from "./support/request-support/api-error";
+export type { AccountWallet, AccountWalletReader } from "./features/accounts/api/account-closure";
+export { createIdentityClosedAccountsReader } from "./features/accounts/read-model/closed-accounts";
 export { createIdentityWalletFundingEligibilityResolver } from "./features/accounts/api/wallet-funding-eligibility";
 export { createCommittedManualPayoutReviewBadgeReader } from "./support/runtime-support/payout-review-badge";
 export {

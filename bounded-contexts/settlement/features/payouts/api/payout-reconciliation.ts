@@ -33,6 +33,7 @@ import {
   type SettlementProviderOperationRow,
   type SettlementPayoutRow,
 } from "../read-model/queries";
+import { createClosedAccountBalances } from "../../wallets/read-model/closed-account-balances";
 import { listBalanceCreditShortfalls } from "../../wallets/read-model/queries";
 import {
   calculateCanonicalMoneyOrThrow,
@@ -70,6 +71,7 @@ type PayoutReconciliationMember =
   | "listReconciliationRuns"
   | "listNegativeBalanceAccounts"
   | "listBalanceCreditShortfalls"
+  | "listClosedAccountBalances"
   | "getPlatformBalanceForecast";
 
 /**
@@ -149,7 +151,7 @@ function createPayoutReconciliationProgressCheckpoint(
  * serves the operator reconciliation and money-health reads.
  */
 export function createPayoutReconciliation(
-  deps: Pick<PayoutRuntimeDeps, "db" | "wallets" | "payoutReadiness" | "moneyMovementGateway">,
+  deps: Pick<PayoutRuntimeDeps, "db" | "wallets" | "payoutReadiness" | "moneyMovementGateway" | "closedAccounts">,
   primitives: Pick<
     PayoutPrimitives,
     | "commandHandler"
@@ -970,6 +972,8 @@ export function createPayoutReconciliation(
     listReconciliationRuns: (params) => listSettlementReconciliationRuns(deps.db, params),
     listNegativeBalanceAccounts: (params = {}) => deps.wallets.listNegativeBalanceAccounts(params),
     listBalanceCreditShortfalls: (params = {}) => listBalanceCreditShortfalls(deps.db, params),
+    listClosedAccountBalances: async (params) =>
+      deps.closedAccounts ? createClosedAccountBalances(deps.db, deps.closedAccounts)(params) : null,
     async getPlatformBalanceForecast(params) {
       const currencyCode = normalizeCurrencyCode(params?.currencyCode ?? "usd");
       const [platformBalance, payouts] = await Promise.all([
