@@ -148,24 +148,24 @@ function parse(file, content) {
   return ts.createSourceFile(file, content, ts.ScriptTarget.Latest);
 }
 
-// The names one file takes from `specifier`, or null when it takes the whole module (a namespace, `export *`
-// or a dynamic import), because that would hide which exports it uses.
+// The names one file takes from `specifier`, and whether it also takes the whole module (a namespace,
+// `export *` or a dynamic import), which hides the exports it uses that way.
 export function collectImportedNames(file, content, specifier) {
   const names = new Set();
-  let opaque = false;
+  let wholeModule = false;
   function visit(node) {
     if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier?.text === specifier) {
       const bindings = ts.isImportDeclaration(node) ? node.importClause?.namedBindings : node.exportClause;
       if (bindings?.elements)
         for (const { propertyName, name } of bindings.elements) names.add((propertyName ?? name).text);
-      else opaque = true;
+      else wholeModule = true;
     } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-      if (node.arguments[0]?.text === specifier) opaque = true;
+      if (node.arguments[0]?.text === specifier) wholeModule = true;
     }
     ts.forEachChild(node, visit);
   }
   visit(parse(file, content));
-  return opaque ? null : names;
+  return { names, wholeModule };
 }
 
 // The values server.ts exports, or null when an `export *` hides them.
@@ -214,9 +214,9 @@ export function createServerExportImporterCheck({ repoRoot, testOnlyExports = te
     for (const { specifier, production, tests } of contexts) {
       if (!content.includes(specifier)) continue;
       const isTest = isTestFile(relativeFile);
-      const names = collectImportedNames(relativeFile, content, specifier);
-      if (names) for (const name of names) (isTest ? tests : production).add(name);
-      else if (!isTest) {
+      const { names, wholeModule } = collectImportedNames(relativeFile, content, specifier);
+      for (const name of names) (isTest ? tests : production).add(name);
+      if (wholeModule && !isTest) {
         violations.push(`${relativeFile}: import the names it needs from ${specifier}, so unused exports show`);
       }
     }
