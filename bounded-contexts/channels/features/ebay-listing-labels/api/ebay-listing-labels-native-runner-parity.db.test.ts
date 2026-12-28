@@ -971,6 +971,10 @@ it.skipIf(!config)(
         await passed(inc, seconds, ...some);
         await copy();
       };
+      /** The same, where each job goes on from what it kept itself. */
+      const onward = async (seconds: number, ...some: readonly string[]) => {
+        for (const side of [inc, native]) await passed(side, seconds, ...some);
+      };
       const asks = async (side: Side, seller: string, value: unknown) => {
         const target = targetOf(seller);
         await timed(side, () =>
@@ -1294,10 +1298,10 @@ it.skipIf(!config)(
           (said.variables as { input: { pagination: { pageCursor?: string } } }).input.pagination.pageCursor;
         ebay.refuses("search c-pages", down, (asked) => cursor(asked) === "after-4");
         await lists("c-pages", "c-pages");
-        await later(20, "c-pages");
+        await onward(20, "c-pages");
         await pass("c-pages-no-further", "c-pages");
         ebay.refuses("search c-pages");
-        await later(20, "c-pages");
+        await onward(20, "c-pages");
         await pass("c-pages-read", "c-pages");
         // A cursor that ran out starts the listings over.
         await selling("c-cursor", five);
@@ -1318,7 +1322,7 @@ it.skipIf(!config)(
         );
         await lists("c-cursor", "c-cursor");
         ebay.refuses("search c-cursor");
-        await later(20, "c-cursor");
+        await onward(20, "c-cursor");
         await pass("c-cursor-read", "c-cursor");
         // Nobody waits longer than a quarter of an hour for a list.
         await selling("c-late", { card: {} });

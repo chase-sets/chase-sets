@@ -36,7 +36,7 @@ const FRESH: f64 = 300.0;
 const AGAIN: f64 = 20.0;
 
 /// What was read so far, and which of those listings eBay calls single
-/// (`LabelCheckpoint`). It is stored as text, with its members in the incumbent's order.
+/// (`LabelCheckpoint`). It is stored as text that either runtime can parse.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Kept {
     #[serde(flatten)]
