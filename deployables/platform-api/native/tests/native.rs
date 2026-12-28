@@ -44,11 +44,18 @@ static LISTS: Context = Context {
             rule(Method::POST, "/api/lists/slow", Access::Open),
             rule(Method::GET, "/api/lists/handed-back", Access::Open),
         ],
-        relayed: &[Relayed {
-            method: Method::GET,
-            path: "/api/lists/forecast",
-            asked: None,
-        }],
+        relayed: &[
+            Relayed {
+                method: Method::GET,
+                path: "/api/lists/forecast",
+                asked: None,
+            },
+            Relayed {
+                method: Method::GET,
+                path: "/api/lists/{listId}",
+                asked: Some(Asked::Header("x-after")),
+            },
+        ],
         projections: &[],
     },
     reads: &[],
@@ -360,6 +367,11 @@ async fn only_the_routes_listed_are_answered_here() {
     ] {
         let (status, _, body) = ask(host, request(line, &[], ""), &[]).await;
         assert_eq!(status, 502, "{line}: {body}");
+    }
+    let one = |headers: &[&str]| ask(host, request("GET /api/lists/a", headers, ""), &[]);
+    assert_eq!(one(&["x-before: 1"]).await.0, 200);
+    for header in ["X-After: 1", "x-after:"] {
+        assert_eq!(one(&[header]).await.0, 502, "{header}");
     }
 }
 
