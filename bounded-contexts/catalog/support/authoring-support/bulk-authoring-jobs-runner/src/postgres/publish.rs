@@ -108,6 +108,8 @@ async fn refresh(handler: &Handler<'_>, found: &mut Found) -> Result<(), Stop> {
         return Err(Error::Database.into());
     }
     found.row.stored = Some(stored);
-    found.readiness = found.row.readiness(found.resolved.as_ref(), found.collation);
+    found.readiness = found
+        .row
+        .readiness(found.resolved.as_ref(), found.collation);
     Ok(())
 }

@@ -362,17 +362,17 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
             ("an item's blueprint", 343, 0xf432_ea5d_c3a0_57ef),
             (
                 "an item's categories and its publication",
-                1399,
-                0x8cdc_83e0_6197_87c5
+                2133,
+                0xc883_6a0b_e7c0_e0e0
             ),
             ("an item's tags", 421, 0xfef8_abd9_9266_07b6),
-            ("an item's end and its state", 8498, 0x0e57_5d05_cd54_76a0),
+            ("an item's end and its state", 8558, 0x1d39_a78f_5066_7225),
             ("the publish command", 5867, 0x0110_bfb1_4d86_c79c),
             ("publication readiness", 5322, 0xf933_2590_a4ea_0d1e),
             (
                 "items published, removed and edited together",
-                22861,
-                0x815e_0190_0c90_20ca
+                23154,
+                0xfca1_0a36_d352_0264
             ),
             ("dimension filters", 1599, 0x5db9_dda9_bd18_1dbf),
             ("field filters", 1773, 0xbe06_31fe_4ad0_4df2),

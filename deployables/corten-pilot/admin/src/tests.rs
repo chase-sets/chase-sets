@@ -4911,7 +4911,7 @@ async fn a_draft_without_a_blueprint_is_led_to_choose_one_first() {
     let first = "Choose a blueprint first. It decides which details to fill in";
     assert_eq!(html.matches(first).count(), 2, "on the page and in the publish dialog: {html}");
     // Choosing it is the page's one main action.
-    let main: Vec<_> = html.split("<button").filter(|b| b.contains("button__default") && !b.contains("aria-hidden")).collect();
+    let main: Vec<_> = html.split("<button").filter(|b| b.contains("button__primary")).collect();
     assert!(main.iter().any(|b| b.contains(">Choose a blueprint</button>")), "{html}");
     assert!(!main.iter().any(|b| b.contains(">Publish</button>")), "{html}");
     assert!(html.contains(r#"commandfor="item-publish-dialog">Publish</button>"#), "it can still be opened: {html}");
