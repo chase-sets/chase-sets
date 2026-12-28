@@ -3,19 +3,15 @@ export { createMarketplaceApiClient, MarketplaceApiError } from "./client";
 export { createMarketplaceRequestApiClient } from "./support/request-support/api-client";
 export { hashMarketplaceRequest } from "./features/mutation-recovery/api/attempt";
 export { marketplaceOfferCanonicalRequest } from "./features/mutation-recovery/domain/contracts";
-export { marketplaceListingCanonicalRequest } from "./features/mutation-recovery/domain/contracts";
 export { createMarketplaceOfferAcceptanceTermsSource } from "./features/offers/api/acceptance-terms-source";
 export { createMarketplaceChannelInboundClampCapability } from "./features/channel-inbound-clamp/api/capability";
 export { listingCommandRefusal, type MarketplaceListingServices } from "./features/listings/api/runtime";
-export {
-  MARKETPLACE_CHANNEL_INBOUND_CLAMP_MAX_LISTINGS,
-  MARKETPLACE_CHANNEL_INBOUND_CLAMP_PAGE_SIZE,
-  MarketplaceChannelInboundClampError,
-  type MarketplaceChannelInboundClampCapability,
-  type MarketplaceChannelInboundClampInput,
-  type MarketplaceChannelInboundClampPort,
-  type MarketplaceChannelInboundClampRecoveryResult,
-  type MarketplaceChannelInboundClampResult,
+export type {
+  MarketplaceChannelInboundClampCapability,
+  MarketplaceChannelInboundClampInput,
+  MarketplaceChannelInboundClampPort,
+  MarketplaceChannelInboundClampRecoveryResult,
+  MarketplaceChannelInboundClampResult,
 } from "./features/channel-inbound-clamp/domain/contracts";
 export {
   readMarketplaceChannelInboundClampSource,
@@ -33,20 +29,12 @@ export type {
   MarketplaceListingEvidenceCoverage,
 } from "./features/listings/ui/contracts";
 export type { ListingPhotoStorage } from "./support/runtime-support";
-export {
-  buildListingEvidenceSnapshot,
-  LISTING_EVIDENCE_SNAPSHOT_SCHEMA_VERSION,
-} from "./features/listings/domain/evidence-snapshot";
 export type {
-  BuildListingEvidenceSnapshotInput,
   ListingEvidenceSnapshot,
   ListingEvidenceSnapshotAsset,
   ListingEvidenceSnapshotItem,
 } from "./features/listings/domain/evidence-snapshot";
-export {
-  toPublicListingGallery,
-  toPublicListingEvidenceSnapshotGallery,
-} from "./features/listings/domain/evidence-gallery";
+export { toPublicListingEvidenceSnapshotGallery } from "./features/listings/domain/evidence-gallery";
 export type {
   MarketplaceListingPublicGalleryImage,
   MarketplaceListingPublicGalleryImageAsset,
@@ -61,19 +49,7 @@ export type {
   EvidenceSlotCoverage,
   EvaluateEvidenceCoverageOptions,
 } from "./features/listings/domain/evidence-coverage";
-export {
-  marketplaceRealtimeManifest,
-  marketplaceRealtimeRegistration,
-  marketplaceRealtimeRouteTopics,
-  marketplaceRealtimeTopicPolicyManifest,
-  marketplaceRealtimeTopics,
-} from "./support/realtime-support/topics";
-export {
-  LISTING_EVIDENCE_LAUNCH_POLICY_VALUE,
-  evaluateListingEvidencePolicy,
-  listingEvidencePolicyHash,
-  marketplaceListingEvidencePolicy,
-} from "./features/listing-evidence-policy/domain/policy";
+export { marketplaceRealtimeManifest, marketplaceRealtimeTopicPolicyManifest } from "./support/realtime-support/topics";
 export type {
   ListingEvidenceEvaluationFacts,
   ListingEvidencePolicyEvaluation,
@@ -81,14 +57,7 @@ export type {
   ListingEvidencePolicyValue,
   ResolvedListingEvidenceRequirements,
 } from "./features/listing-evidence-policy/domain/policy";
-export { marketplaceListingGatePolicy } from "./features/listings/domain/listing-gate-policy";
-export { marketplaceListingBulkPriceUpdatePolicy } from "./features/listings/domain/bulk-price-update-policy";
-export { marketplaceListingReportAutoUnlistPolicy } from "./features/reports/domain/listing-report-auto-unlist-policy";
-export { marketplaceOfferPaymentConsentPolicy } from "./features/offer-payment-consent/domain/policy";
 export { resolveOfferPaymentEnforcement } from "./features/offer-payment-consent/api/enforcement";
-export type { MarketplaceListingGatePolicyValue } from "./features/listings/domain/listing-gate-policy";
-export { marketplaceSellerBehavioralMetricsPolicy } from "./features/seller-metrics/domain/behavioral-metrics-policy";
-export type { MarketplaceSellerBehavioralMetricsPolicyValue } from "./features/seller-metrics/domain/behavioral-metrics-policy";
 /**
  * Platform-wide 0%-locked-fee listing cohort summary: Platform Operations'
  * offer-economics monitor imports this (via a cross-context port
