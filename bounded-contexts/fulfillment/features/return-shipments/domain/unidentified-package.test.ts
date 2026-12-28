@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { FulfillmentDomainError } from "./common";
 import {
   decideUnidentifiedReturnPackage,
   evolveUnidentifiedReturnPackage,
@@ -83,7 +84,7 @@ describe("UnidentifiedReturnPackage", () => {
     expect(again()).toEqual([]);
     expect(again({ custodyIdentifier: " CUST-U-1 " })).toEqual([]);
     // The refusal never repeats what the first form stored.
-    const refusal = new Error(
+    const refusal = new FulfillmentDomainError(
       "This form already recorded a different package. Open the station again to record another one.",
     );
     expect(() => again({ custodyIdentifier: "CUST-U-2" })).toThrow(refusal);
