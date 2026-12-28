@@ -383,6 +383,10 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
             ])
         } else if cookie.contains("chase_sets_session=wallet-viewer") {
             actor(&["wallet-adjustments.view"])
+        } else if cookie.contains("chase_sets_session=wallet-holds") {
+            actor(&["wallet-adjustments.view", "payout-review-holds.manage"])
+        } else if cookie.contains("chase_sets_session=wallet-payouts") {
+            actor(&["wallet-adjustments.view", "payouts.platform.view"])
         } else if cookie.contains("chase_sets_session=moderator") {
             actor(&["reported-content.view"])
         } else if cookie.contains("chase_sets_session=reader") {
@@ -527,6 +531,9 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
     }
     if let Some(rest) = uri.path().strip_prefix(WALLET_API) {
         return wallet_api(&method, rest, cookie, &body);
+    }
+    if let Some(rest) = uri.path().strip_prefix(HOLDS_API) {
+        return holds_api(&method, rest, &body);
     }
     if let Some(rest) = uri.path().strip_prefix(SETTLEMENT) {
         return settlement(&method, rest, uri.query().unwrap_or_default(), cookie);
@@ -14000,7 +14007,9 @@ fn wallet_api(method: &Method, rest: &str, cookie: &str, body: &str) -> Response
         let receipt = percent_encoding::utf8_percent_encode(RECEIPT, percent_encoding::NON_ALPHANUMERIC).to_string();
         [("chase-sets-commit-position", "42".to_owned()), ("chase-sets-commit-receipt", receipt)]
     };
-    match (method.clone(), path) {
+    // An account like acc_1 whose holds do not answer.
+    let path = path.replacen("/accounts/acc_holds_down/", "/accounts/acc_1/", 1);
+    match (method.clone(), path.as_str()) {
         (Method::GET, "/accounts/acc_1/summary") => Json(json!({
             "account_id": "acc_1", "currency_code": "USD", "pending_balance_amount": "10.00",
             "available_balance_amount": "-4.50", "total_credited_amount": "300.00", "total_debited_amount": "304.50",
@@ -14073,6 +14082,101 @@ fn wallet_api(method: &Method, rest: &str, cookie: &str, body: &str) -> Response
 }
 
 const WALLET_PAGE: &str = "/commerce/wallet-workbench/acc_1";
+const HOLDS_API: &str = "/api/settlement/accounts/acc_1/support-holds";
+
+/// Settlement's holds on an account's sales. Its list is the same after a release, as before the
+/// release projection has read it.
+fn holds_api(method: &Method, rest: &str, body: &str) -> Response {
+    let sent: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    let hold = |id: &str, version: i64, flow: &str, status: &str, resolution: Value, releasable: bool| {
+        json!({ "support_request_id": id, "hold_version": version, "order_id": format!("ord_{id}"), "buyer_account_id": "acc_b",
+            "seller_account_id": "acc_1", "flow_type": flow, "status": status, "resolution_type": resolution, "active": true,
+            "opened_at": "2026-10-20T12:00:00.000Z", "updated_at": "2026-10-20T12:00:00.000Z", "releasable": releasable })
+    };
+    match (method.clone(), rest) {
+        (Method::GET, "") => Json(json!({
+            "items": [
+                hold("warning", 4, "stripe-early-fraud-warning", "opened", Value::Null, true),
+                hold("dispute", 9, "stripe-chargeback", "under_review", Value::Null, false),
+                hold("request", 6, "item-not-as-described", "closed", json!("full-refund"), true),
+            ],
+            "total": 104
+        }))
+        .into_response(),
+        (Method::POST, "/warning/release") if sent["holdVersion"] != 4 => {
+            refusal(StatusCode::CONFLICT, "hold_changed", "This hold changed since you saw it. Read it again.")
+        }
+        (Method::POST, "/warning/release") => {
+            Json(json!({ "outcome": "released", "support_request_id": "warning", "hold_version": 4 })).into_response()
+        }
+        _ => refusal(StatusCode::NOT_FOUND, "not_found", "This account has no such hold."),
+    }
+}
+
+#[tokio::test]
+async fn the_wallet_workbench_lists_what_holds_the_sales_and_releases_one_hold_with_a_reason() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(WALLET_PAGE, Some("wallet-holds"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    for text in [
+        "Holds on sales",
+        "Fraud warning",
+        "Payment dispute",
+        "under review",
+        "Support request",
+        "full refund",
+        "It has to finish before the hold can be released.",
+        "Showing the 3 longest of 104 holds.",
+        r#"commandfor="wallet-release-warning""#,
+        r#"commandfor="wallet-release-request""#,
+        r#"name="supportRequestId" value="warning""#,
+        r#"name="holdVersion" value="4""#,
+    ] {
+        assert!(html.contains(text), "{text}: {html}");
+    }
+    assert!(!html.contains("wallet-release-dispute"), "a dispute that is still running has no Release: {html}");
+
+    // Reading holds is not releasing them, and the wallet alone shows neither.
+    let (_, _, html) = pilot.send(get(WALLET_PAGE, Some("wallet-payouts"))).await;
+    assert!(html.contains("Fraud warning") && !page_body(&html).contains("show-modal"), "{html}");
+    let before = pilot.calls_to(HOLDS_API).len();
+    let (status, _, html) = pilot.send(get(WALLET_PAGE, Some("wallet-viewer"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!html.contains("Holds on sales") && pilot.calls_to(HOLDS_API).len() == before, "{html}");
+    let release = "intent=release-support-hold&supportRequestId=warning&holdVersion=4&releaseReason=The+buyer+confirmed+it.";
+    for session in ["wallet-viewer", "wallet-payouts", "wallet-admin"] {
+        let (status, _, _) = pilot.send(post_as(session, WALLET_PAGE, release, false)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{session}");
+    }
+    assert!(pilot.calls_to(HOLDS_API).iter().all(|c| c.method == Method::GET), "no refused release reached the API");
+
+    // A released hold leaves the page at once, though the list still has it.
+    let (status, _, html) = pilot.send(post_as("wallet-holds", WALLET_PAGE, release, false)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let sent = pilot.calls_to(HOLDS_API).into_iter().find(|c| c.method == Method::POST).unwrap();
+    assert_eq!(sent.path, format!("{HOLDS_API}/warning/release"));
+    assert_eq!(
+        serde_json::from_str::<Value>(&sent.body).unwrap(),
+        json!({ "holdVersion": 4, "reason": "The buyer confirmed it." })
+    );
+    assert!(html.contains("Hold released") && html.contains("Showing the 2 longest of 103 holds."), "{html}");
+    assert!(!html.contains("Fraud warning") && html.contains("Payment dispute"), "{html}");
+
+    // A hold that changed is drawn as it is now, with the reason still typed.
+    let (status, _, html) =
+        pilot.send(post_as("wallet-holds", WALLET_PAGE, &release.replace("holdVersion=4", "holdVersion=3"), false)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    assert!(html.contains("Hold not released") && html.contains("This hold changed since you saw it."), "{html}");
+    assert!(html.contains(r#"name="holdVersion" value="4""#) && html.contains(">The buyer confirmed it.</textarea>"), "{html}");
+}
+
+#[tokio::test]
+async fn the_wallet_workbench_stands_when_its_holds_cannot_be_read() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/commerce/wallet-workbench/acc_holds_down", Some("wallet-holds"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("The holds could not be loaded right now.") && html.contains("Adjustment history"), "{html}");
+}
 
 #[tokio::test]
 async fn the_wallet_workbench_shows_the_balance_the_history_with_its_commands_and_the_ledger() {

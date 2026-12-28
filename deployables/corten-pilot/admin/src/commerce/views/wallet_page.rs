@@ -1,5 +1,6 @@
 //! The Wallet Workbench (`SettlementWalletWorkbenchPage`). Top to bottom: the header, the balance (its
-//! four figures one to a row on a phone, two from 40rem and four from 64rem), the guided credit or
+//! four figures one to a row on a phone, two from 40rem and four from 64rem), what holds the account's
+//! sales with each hold's Release (to those who may read or release holds), the guided credit or
 //! debit (its steps, the form, and the preview with Confirm & submit), the adjustment history with
 //! each row's Approve, Reject or Reverse, and the ledger. The tables stack on a phone.
 //! Every command asks first in a dialog, as admin-web's `AlertDialog` does, so a bare Enter cannot
@@ -28,8 +29,8 @@ use crate::{
     commerce::{
         money, money_display,
         wallet::{
-            APPROVE_INTENT, Adjustment, CommandForm, DETAIL_REQUIRED, Kind, PREVIEW, REASONS, REJECT_INTENT, REQUEST,
-            REVERSE_INTENT, Refusal, STATUSES, WalletScreen, url,
+            APPROVE_INTENT, Adjustment, CommandForm, DETAIL_REQUIRED, Hold, Holds, Kind, PREVIEW, REASONS, REJECT_INTENT,
+            RELEASE_HOLD, RELEASE_REASON_MAX, REQUEST, REVERSE_INTENT, Refusal, STATUSES, WalletScreen, url,
         },
     },
     text::Com,
@@ -76,6 +77,21 @@ fn elevation_label(t: Com, reason: &str) -> &'static str {
         "negative-balance" => t.wa_copy_creates_or_deepens_a_negative_balance(),
         _ => t.wa_copy_reversal_of_settled_funds(),
     }
+}
+
+/// What placed a hold, by its flow; a support request's flow is the kind of request.
+fn hold_label(t: Com, flow_type: &str) -> &'static str {
+    match flow_type {
+        "stripe-early-fraud-warning" => t.ww_held_fraud_warning(),
+        "stripe-chargeback" => t.ww_held_dispute(),
+        "stripe-radar-review" => t.ww_held_review(),
+        _ => t.ww_held_support_request(),
+    }
+}
+
+/// A processor's or a support request's own word for where it stands, as words.
+fn plain(word: &str) -> String {
+    word.replace(['_', '-'], " ")
 }
 
 /// A refusal's title and whether it is a warning (else it is danger), as admin-web's
@@ -289,6 +305,129 @@ fn Reversal<'a>(t: Com, screen: &'a WalletScreen, row: &'a Adjustment, label: &'
                 <textarea name={f.explanation} rows="3"></textarea>
             </label>
         </Ask>
+    }
+}
+
+/// A hold's Release: it asks for the reason, and sends the version of the hold drawn here.
+#[component(css = WalletPage)]
+fn Release<'a>(t: Com, screen: &'a WalletScreen, hold: &'a Hold) -> impl Render {
+    html! {
+        let f = CommandForm::FIELDS;
+        let action = url::Wallet { id: &screen.account_id, view: screen.route_view() };
+        let id = dialog_id("release", &hold.support_request_id);
+        let reason = if screen.form.support_request_id == hold.support_request_id { screen.form.release_reason.as_str() } else { "" };
+        <Ask
+            id={&id}
+            label={t.ww_held_release()}
+            opener={outline()}
+            danger={false}
+            title={t.ww_held_release_title()}
+            description={t.ww_held_release_description()}
+            confirm={t.ww_held_release()}
+            cancel={t.wa_approval_cancel()}
+            action={&action}
+            intent={RELEASE_HOLD}
+            adjustment=""
+            disabled={false}
+        >
+            <input type="hidden" name={f.support_request_id} value={&hold.support_request_id}>
+            <input type="hidden" name={f.hold_version} value={hold.hold_version}>
+            <label class={Field}>
+                <span>{t.ww_held_release_reason()}</span>
+                <textarea name={f.release_reason} rows="3" maxlength={RELEASE_REASON_MAX} required>{reason}</textarea>
+                <span class={Hint}>{t.ww_held_release_reason_description()}</span>
+            </label>
+        </Ask>
+    }
+}
+
+/// What holds the account's sales, and what the last release did.
+#[component(css = WalletPage)]
+fn Held<'a>(t: Com, screen: &'a WalletScreen, holds: &'a Holds) -> impl Render {
+    html! {
+        let release = screen.outcome.as_ref().filter(|o| o.intent == RELEASE_HOLD);
+        let shown = holds.items.len() as u64;
+        <section class={Card} aria-labelledby="wallet-holds">
+            <h2 class={PartTitle {}} id="wallet-holds">{t.ww_held_title()}</h2>
+            if let Some(outcome) = release {
+                if let Some(refusal) = &outcome.refusal {
+                    <div class={Callout::WARNING} role="alert">
+                        <p class={Strong}>{t.ww_held_not_released_title()}</p>
+                        <p>{&refusal.message}</p>
+                    </div>
+                } else {
+                    <div class={Callout::INFO} role="status">
+                        <p class={Strong}>{t.ww_held_released_title()}</p>
+                        <p>{t.ww_held_released_description()}</p>
+                    </div>
+                }
+            }
+            if holds.unavailable {
+                <div class={Callout::WARNING}>
+                    <p>{t.ww_held_unavailable()}</p>
+                </div>
+            } else if holds.items.is_empty() {
+                <p class={Muted}>{t.ww_held_none()}</p>
+            } else {
+                <p class={Muted}>{t.ww_held_description()}</p>
+                <div class={crate::views::TableSheet::PLAIN.tight()}>
+                    <KitTable layout={TableLayout::Stack}>
+                        <table class={Table}>
+                            <thead>
+                                <tr>
+                                    <th scope="col">{t.ww_held_order()}</th>
+                                    <th scope="col">{t.ww_reason()}</th>
+                                    <th scope="col">{t.ww_status()}</th>
+                                    <th scope="col">{t.ww_held_since()}</th>
+                                    <th scope="col">{t.ww_actions()}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                for hold in &holds.items {
+                                    <tr>
+                                        <td>
+                                            <CellLabel>{t.ww_held_order()}</CellLabel>
+                                            <span class={Words}>{&hold.order_id}</span>
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.ww_reason()}</CellLabel>
+                                            <span class={(Strong, Block)}>{hold_label(t, &hold.flow_type)}</span>
+                                            <span class={(Muted, Words, Block)}>{&hold.support_request_id}</span>
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.ww_status()}</CellLabel>
+                                            <span class={Block}>{plain(&hold.status)}</span>
+                                            if let Some(resolution) = &hold.resolution_type {
+                                                <span class={(Muted, Block)}>{plain(resolution)}</span>
+                                            }
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.ww_held_since()}</CellLabel>
+                                            {when(t, &hold.opened_at)}
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.ww_actions()}</CellLabel>
+                                            if !hold.releasable {
+                                                <span class={Muted}>{t.ww_held_not_releasable()}</span>
+                                            } else if screen.can_release {
+                                                <Release t={t} screen={screen} hold={hold} />
+                                            } else {
+                                                "\u{2014}"
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </KitTable>
+                </div>
+                if holds.total > shown {
+                    <p class={Muted}>
+                        {t.ww_held_more(crate::text::com::WwHeldMore { shown: shown, total: holds.total })}
+                    </p>
+                }
+            }
+        </section>
     }
 }
 
@@ -553,6 +692,9 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
                     </div>
                 }
             </section>
+            if let Some(holds) = &screen.holds {
+                <Held t={t} screen={screen} holds={holds} />
+            }
             if screen.can_create {
                 <Request t={t} screen={screen} sign_in={&sign_in} />
             }
