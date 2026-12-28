@@ -6,6 +6,7 @@ import { BuyerOfferPolicyError } from "../domain/domain";
 import type { BuyerOfferPolicyServices } from "./runtime";
 import { MarketplaceAttemptError } from "../../mutation-recovery/api/attempt";
 import { marketplaceReceiptResponse } from "../../mutation-recovery/api/receipt";
+import { refuseOfferAccess } from "../../offers/api/access";
 
 export function createBuyerOfferPolicyRoutes(services: BuyerOfferPolicyServices) {
   const app = new Hono<MarketplaceApiEnv>();
@@ -16,6 +17,8 @@ export function createBuyerOfferPolicyRoutes(services: BuyerOfferPolicyServices)
     if (context.audit.forAccountId !== actor.accountId || context.audit.performedByUserId !== actor.userId) {
       return c.json({ error: { code: "authorization_forbidden" } }, 403);
     }
+    const refused = refuseOfferAccess(c);
+    if (refused) return refused;
     await next();
   });
   app.onError((error, c) => {

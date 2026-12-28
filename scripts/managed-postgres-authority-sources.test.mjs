@@ -418,19 +418,6 @@ const scrydexOptionRefreshDelta = ["name:Run bounded Scrydex force refresh#4"].f
   })),
 );
 // #9962 adds the read-only preview-pool census workflow's provider authority grants.
-const productionMemoryProbeDelta = [
-  ["name:Configure production read context#6", "DIGITALOCEAN_ACCESS_TOKEN", "digitalocean-ops"],
-  ["name:Configure production read context#6", "SPACES_ACCESS_ID", "spaces-evidence"],
-  ["name:Configure production read context#6", "SPACES_SECRET_KEY", "spaces-evidence"],
-  ["name:Capture production web memory#7", "PROMETHEUS_QUERY_TOKEN", "spaces-evidence"],
-].map(([stepAnchor, secretName, purpose]) => ({
-  file: ".github/workflows/platform-production-memory-probe.yml",
-  jobId: "capture",
-  stepAnchor,
-  secretName,
-  purpose,
-}));
-
 const previewPoolCensusDelta = [
   ["name:Configure staging Kubernetes context (read-only)#5", "DIGITALOCEAN_ACCESS_TOKEN", "digitalocean-ops"],
   ["name:Configure staging Kubernetes context (read-only)#5", "SPACES_ACCESS_ID", "spaces-evidence"],
@@ -787,6 +774,8 @@ const reviewedResetBuilderRemovals = new Set([1558, 1559, 1560, 1561, 1562, 1563
 const reviewedResetDispatchRemovals = new Set([1423, 1424, 1425]);
 // The merge-group image boot smoke never logged in to a registry; it no longer receives the registry credentials.
 const reviewedImageBootSmokeRemovals = new Set([359, 360]);
+// The retired checkout order-readiness trace workflow's three export-boundary grants.
+const reviewedOrderReadinessTraceRemovals = new Set([10, 11, 12]);
 // #9268 reviewed step insertions: positional `#N` anchors at or after each inserted step's final 1-based position
 // shift by one, applied in order. Reviewed record identity (file, job, step name, secret, purpose) never changes.
 // An inserted `uses` step also shifts that action's occurrence anchors at or after its occurrence; no suffix is #1.
@@ -1955,6 +1944,7 @@ describe("managed Postgres authority source generator", () => {
       ...reviewedResetBuilderRemovals,
       ...reviewedResetDispatchRemovals,
       ...reviewedImageBootSmokeRemovals,
+      ...reviewedOrderReadinessTraceRemovals,
     ]);
     for (const index of reviewedRemovals) expect(original.grants[index]).toBeDefined();
     const retainedOriginalGrants = original.grants.filter((_, index) => !reviewedRemovals.has(index));
@@ -1985,7 +1975,6 @@ describe("managed Postgres authority source generator", () => {
         ...scrydexCoordinatePreviewDelta,
         ...scrydexOptionRefreshDelta,
         ...previewPoolCensusDelta,
-        ...productionMemoryProbeDelta,
         ...credentialHealthDelta,
         ...stagingClusterAddonsDelta,
         ...collectionsAnonymousOwnerRedactionDelta,

@@ -72,6 +72,26 @@ const skuReadClaims = `CREATE TABLE IF NOT EXISTS channel_connector_sku_read_cla
 const sessionRecoveredReservations =
   "ALTER TABLE channel_connector_pairings ADD COLUMN IF NOT EXISTS session_recovered_reservations text[] NOT NULL DEFAULT '{}'";
 const marketProductChecksColumn = `ALTER TABLE channel_seller_market_evidence_requests ADD COLUMN IF NOT EXISTS product_checks jsonb`;
+/**
+ * When a connection may be asked again, set from its last answer, and whether a request was for
+ * cards never read before. Both stay null where the previous release issued or answered.
+ */
+const marketRequestPaceColumns = `ALTER TABLE channel_seller_market_evidence_requests
+  ADD COLUMN IF NOT EXISTS next_request_at timestamptz, ADD COLUMN IF NOT EXISTS first_read boolean`;
+/**
+ * What each card's last read found, so that later reads fetch and store only what is new. It goes
+ * with the connection's pseudonym, which disconnect and account closure delete.
+ */
+const marketProductReads = `CREATE TABLE IF NOT EXISTS channel_seller_market_evidence_products (
+    connection_id text NOT NULL
+      REFERENCES channel_seller_market_evidence_subjects (connection_id) ON DELETE CASCADE,
+    provider_product_id bigint NOT NULL,
+    catalog_item_id text NOT NULL,
+    read_at timestamptz NOT NULL,
+    latest_sale_at timestamptz,
+    full_read_after timestamptz NOT NULL,
+    PRIMARY KEY (connection_id, provider_product_id, catalog_item_id)
+  )`;
 const sellerMarketEvidence = [
   `CREATE TABLE IF NOT EXISTS channel_seller_market_evidence_requests (
     request_id uuid PRIMARY KEY,
@@ -107,6 +127,8 @@ const sellerMarketEvidence = [
     reason text NOT NULL CHECK (reason IN ('disconnected'))
   )`,
   marketProductChecksColumn,
+  marketRequestPaceColumns,
+  marketProductReads,
 ] as const;
 export const connectorFeedSchemaSql =
   [
@@ -181,5 +203,10 @@ export const connectorFeedSchemaMigrations: readonly BcSchemaMigration[] = [
     description:
       "Open SKU links from an export only once the paired connector can read the SKUs, and bind each SKU read result to the work issued.",
     statements: ["SET LOCAL lock_timeout = '5s'", skuReadsGranted, skuReadClaims],
+  },
+  {
+    migrationId: "20270101_channels_market_refresh_pace",
+    description: "Remember each card's last market read and pace a seller's next request from the last answer.",
+    statements: ["SET LOCAL lock_timeout = '5s'", marketRequestPaceColumns, marketProductReads],
   },
 ];

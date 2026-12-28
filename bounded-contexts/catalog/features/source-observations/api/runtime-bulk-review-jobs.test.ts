@@ -40,7 +40,7 @@ describe("source observation runtime: bulk review jobs", () => {
       completed: 1,
       total: 30,
     });
-    expect(harness.job.result?.outcomes).toHaveLength(1);
+    expect(harness.job.result).toBeNull();
     expect(harness.appendedEvents).toHaveLength(1);
 
     await expect(
@@ -56,13 +56,8 @@ describe("source observation runtime: bulk review jobs", () => {
       completed: 2,
       total: 30,
     });
-    expect(harness.job.result).toMatchObject({
-      requested: 30,
-      rejected: 2,
-      skipped: 0,
-      failed: 0,
-    });
-    expect(harness.job.result?.outcomes).toHaveLength(2);
+    // What became of each unit is stored on the unit until the last one ends.
+    expect(harness.job.result).toBeNull();
     expect(harness.appendedEvents).toHaveLength(2);
     expect(recordBulkReviewWorkUnit).toHaveBeenCalledTimes(2);
     expect(recordBulkReviewWorkUnit.mock.calls).toEqual([

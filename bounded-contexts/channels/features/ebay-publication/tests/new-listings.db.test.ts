@@ -14,10 +14,15 @@ import { createEbayNewListings } from "../api/new-listings";
 
 const f = fixture("new_listings");
 const paymentGone = { item: "payment", key: "payment-1", reason: "missing" } as const;
-const { form, condition } = catalogSeedIds.dimensions;
+const { form, condition, gradingCompany, grade } = catalogSeedIds.dimensions;
 const options = JSON.stringify([
   { dimensionId: form.dimensionId, optionId: form.optionIds.raw },
   { dimensionId: condition.dimensionId, optionId: condition.optionIds.nearMint },
+]);
+const slabOptions = JSON.stringify([
+  { dimensionId: form.dimensionId, optionId: form.optionIds.graded },
+  { dimensionId: gradingCompany.dimensionId, optionId: gradingCompany.optionIds.psa },
+  { dimensionId: grade.dimensionId, optionId: grade.optionIds.mint9 },
 ]);
 const photo = (listingId: string) => `https://photos.example/${listingId}.webp`;
 
@@ -103,6 +108,75 @@ function fakeEbay() {
   return { items, offers, failures, published, looked, meanwhile, transport };
 }
 
+/** A PSA 9 slab as eBay's Listing API reports it, listed there without Chase Sets. */
+function listedElsewhere(certificate: string, changes: { product?: string; quantity?: number } = {}) {
+  const descriptor = (id: string, value: string | null, additionalInformation: string | null = null) => ({
+    conditionDescriptor: { conditionDescriptorId: id },
+    conditionDescriptorValues: value ? [{ conditionDescriptorValueId: value }] : null,
+    additionalInformation,
+  });
+  return {
+    listingId: "110001",
+    listing: {
+      __typename: "SingleSkuListing",
+      listingId: "110001",
+      marketplace: "EBAY_US",
+      listingOnHoldPolicies: null,
+      listingTerms: { listingFormat: "FIXED_PRICE", lotSize: null },
+      sellerProduct: {
+        title: "Dragonite Fossil PSA 9",
+        itemCondition: {
+          conditionDescriptors: [
+            descriptor("27501", "275010"),
+            descriptor("27502", "275022"),
+            descriptor("27503", null, certificate),
+          ],
+        },
+      },
+      items: [
+        {
+          sku: null,
+          itemSellerProduct: changes.product
+            ? { productIdentifiers: { ebayProduct: { productId: changes.product } } }
+            : null,
+          itemTerms: {
+            availability: { quantityAvailable: changes.quantity ?? 1 },
+            pricingTerms: { fixedPrice: { original: { value: "150.00", currency: "USD" } } },
+          },
+        },
+      ],
+    },
+  };
+}
+
+/** The same slab listed through eBay's Inventory API by another tool. */
+function otherTool(listing: { listingStatus: string; listingOnHold?: boolean }, availableQuantity = 1) {
+  const sku = "other-tool-1";
+  return {
+    item: {
+      sku,
+      condition: "LIKE_NEW",
+      conditionDescriptors: [
+        { name: "27501", values: ["275010"] },
+        { name: "27502", values: ["275022"] },
+        { name: "27503", additionalInfo: "12345678" },
+      ],
+      product: { title: "Dragonite from another tool" },
+    },
+    offer: {
+      sku,
+      offerId: "700",
+      status: "PUBLISHED",
+      format: "FIXED_PRICE",
+      marketplaceId: "EBAY_US",
+      merchantLocationKey: "elsewhere",
+      availableQuantity,
+      pricingSummary: { price: { currency: "USD", value: "150.00" } },
+      listing: { listingId: "110002", ...listing },
+    },
+  };
+}
+
 /** A seller whose eBay is connected and set up, with cards for sale here. */
 async function shop(cards: readonly string[], censusLimits = unlimited) {
   const db = f.db();
@@ -168,8 +242,21 @@ async function shop(cards: readonly string[], censusLimits = unlimited) {
     readPhotos: async () => photos,
     transport: ebay.transport,
   });
+  /** What the seller has on eBay that Chase Sets did not make, by the API that reports it. */
+  const outside: { listings: ReturnType<typeof listedElsewhere>[]; offers: ReturnType<typeof otherTool>[] } = {
+    listings: [],
+    offers: [],
+  };
   /** What eBay answers when a listing check reads the seller's inventory. */
-  const found: { read: (url: string) => Promise<unknown> } = { read: async () => ({ total: 0 }) };
+  const found: { read: (url: string) => Promise<unknown> } = {
+    read: async (url) => {
+      const { offers } = outside;
+      if (!offers.length) return { total: 0 };
+      return url.includes("/inventory_item")
+        ? { total: offers.length, inventoryItems: offers.map(({ item }) => item) }
+        : { total: offers.length, offers: offers.map(({ offer }) => offer) };
+    },
+  };
   const matches = createEbayListingMatches({
     db,
     eventStore: r.eventStore,
@@ -180,7 +267,17 @@ async function shop(cards: readonly string[], censusLimits = unlimited) {
       status: 200,
       body: {
         data: {
-          sellerListingSearch: { activeListings: { __typename: "SellerListings", listings: null, pagination: null } },
+          sellerListingSearch: {
+            activeListings: {
+              __typename: "SellerListings",
+              ...(outside.listings.length
+                ? {
+                    listings: outside.listings,
+                    pagination: { nextCursor: null, totalElements: outside.listings.length },
+                  }
+                : { listings: null, pagination: null }),
+            },
+          },
         },
       },
     }),
@@ -220,6 +317,44 @@ async function shop(cards: readonly string[], censusLimits = unlimited) {
     await startCheck();
     expect(await matches.processListingCheck()).toBe(1);
   };
+  /** The seller says none of the listings Chase Sets could not recognize are cards kept here. */
+  const dismissUnknown = async () => {
+    const seen = await matches.listingMatches(target);
+    await matches.listingMatches(target, {
+      context: context(),
+      value: { intent: "review", proof: Reflect.get(seen, "proof"), choices: [], confirmUnknown: true },
+    });
+    expect(await matches.processListingCheck()).toBe(1);
+  };
+  const addSlab = async (card: string, certificationNumber: string) => {
+    await db.query(
+      `INSERT INTO channels_inventory_item_facts
+       (item_id,account_id,catalog_item_id,storage_location_id,total_quantity,updated_at,item_stream_version)
+       VALUES ($1,$2,'printing','storage-1',1,now(),1)`,
+      [`itm_${card}`, owner],
+    );
+    await db.query(
+      `INSERT INTO channels_listing_publication_facts
+       (listing_id,account_id,inventory_item_id,catalog_item_id,price_amount,price_currency_code,quantity_cap,selected_options,
+        selected_option_key,listing_status,item_title,graded_card,updated_at,listing_stream_version)
+       VALUES ($1,$2,$3,'printing','150.00','USD',1,$4,'psa-9','active',$5,$6,now(),1)`,
+      [
+        `lst_${card}`,
+        owner,
+        `itm_${card}`,
+        slabOptions,
+        `${card} 4/62`,
+        JSON.stringify({
+          gradingCompany: "PSA",
+          grade: "9",
+          certificationNumber,
+          population: null,
+          conditionDescriptors: [],
+        }),
+      ],
+    );
+    photos.set(`lst_${card}`, [photo(`lst_${card}`)]);
+  };
   return {
     db,
     ...r,
@@ -228,6 +363,10 @@ async function shop(cards: readonly string[], censusLimits = unlimited) {
     photos,
     hold,
     settings,
+    outside,
+    matches,
+    dismissUnknown,
+    addSlab,
     setupCheck,
     startCheck,
     check,
@@ -735,6 +874,160 @@ describe("listing on eBay what it does not have yet", () => {
     expect(looked.reduce((sum, count) => sum + count, 0)).toBe(2);
     expect([...s.ebay.published].sort()).toEqual(["itmalpha", "itmbeta"]);
     expect(await s.sales()).toHaveLength(2);
+  });
+
+  it.each([
+    ["a listing the seller dismissed as unknown", { product: undefined }],
+    ["a listing of a product that was not in stock", { product: "567" }],
+  ])("does not list a slab added after the check found it on eBay in %s", async (_, { product }) => {
+    const s = await shop(["alpha"]);
+    await s.settings();
+    s.outside.listings.push(listedElsewhere("12345678", product ? { product } : {}));
+    await s.check();
+    if (!product) await s.dismissUnknown();
+    expect(await s.view()).toMatchObject({ needs: null, ready: { count: 1 } });
+    await s.addSlab("slab", "# 1234 5678");
+    await s.addSlab("twin", "87654321");
+    await s.list("ready");
+    await s.process();
+    expect([...s.ebay.published].sort()).toEqual(["itmalpha", "itmtwin"]);
+    expect((await s.view()).problems).toEqual([
+      {
+        problem: "matches",
+        count: 1,
+        items: [
+          expect.objectContaining({
+            listingId: "lst_slab",
+            onEbay: { title: "Dragonite Fossil PSA 9", certificate: "12345678" },
+          }),
+        ],
+      },
+    ]);
+    await expect(s.list(["lst_slab"])).rejects.toThrow("generation-conflict");
+  });
+
+  it("lists the slab once a new check no longer finds it for sale on eBay", async () => {
+    const s = await shop([]);
+    await s.settings();
+    s.outside.listings.push(listedElsewhere("12345678"));
+    await s.check();
+    await s.dismissUnknown();
+    await s.addSlab("slab", "12345678");
+    expect(await s.view()).toMatchObject({ ready: { count: 0 }, problems: [{ problem: "matches", count: 1 }] });
+    // Checking again while the listing is up changes nothing.
+    await s.check();
+    expect(await s.view()).toMatchObject({ ready: { count: 0 }, problems: [{ problem: "matches", count: 1 }] });
+    s.outside.listings.length = 0;
+    expect(await s.view()).toMatchObject({ ready: { count: 0 } });
+    await s.check();
+    expect(await s.view()).toMatchObject({ ready: { count: 1 }, problems: [] });
+    await s.list("ready");
+    await s.process();
+    expect(s.ebay.published).toEqual(["itmslab"]);
+  });
+
+  it.each([
+    ["for sale", otherTool({ listingStatus: "ACTIVE" }), false],
+    ["on hold", otherTool({ listingStatus: "ACTIVE", listingOnHold: true }), false],
+    ["ended", otherTool({ listingStatus: "ENDED" }), true],
+    ["sold out", otherTool({ listingStatus: "OUT_OF_STOCK" }, 0), true],
+  ])("counts another tool's listing of the slab only while it is up: %s", async (_, listing, free) => {
+    const s = await shop([]);
+    await s.settings();
+    s.outside.offers.push(listing);
+    await s.check();
+    await s.dismissUnknown();
+    await s.addSlab("slab", "12345678");
+    expect(await s.view()).toMatchObject(
+      free
+        ? { needs: null, ready: { count: 1 }, problems: [] }
+        : {
+            needs: null,
+            ready: { count: 0 },
+            problems: [{ problem: "matches", items: [{ onEbay: { title: "Dragonite from another tool" } }] }],
+          },
+    );
+  });
+
+  it("decides again at the moment it would publish", async () => {
+    const s = await shop([]);
+    await s.settings();
+    await s.check();
+    await s.addSlab("slab", "12345678");
+    await s.list("ready");
+    // The seller lists the slab on eBay themselves and checks, all while eBay stores our draft.
+    s.ebay.meanwhile.drafting = async () => {
+      s.ebay.meanwhile.drafting = null;
+      s.outside.listings.push(listedElsewhere("12345678"));
+      await s.check();
+    };
+    await s.process();
+    expect(s.ebay.published).toEqual([]);
+    await s.due();
+    await s.process();
+    expect(s.ebay.published).toEqual([]);
+    expect(await s.rows()).toEqual([]);
+    expect(await s.view()).toMatchObject({ ready: { count: 0 }, problems: [{ problem: "matches", count: 1 }] });
+  });
+
+  it("does not publish a slab whose certificate turns out to be on eBay while eBay stores the draft", async () => {
+    const s = await shop([]);
+    await s.settings();
+    s.outside.listings.push(listedElsewhere("12345678"));
+    await s.check();
+    await s.dismissUnknown();
+    await s.addSlab("slab", "87654321");
+    await s.list("ready");
+    s.ebay.meanwhile.drafting = async () => {
+      s.ebay.meanwhile.drafting = null;
+      await s.db.query(
+        "UPDATE channels_listing_publication_facts SET graded_card=jsonb_set(graded_card,'{certificationNumber}','\"12345678\"')",
+      );
+    };
+    await s.process();
+    await s.process();
+    expect(s.ebay.offers).toHaveLength(1);
+    expect(s.ebay.published).toEqual([]);
+    expect(await s.rows()).toEqual([]);
+    expect(await s.view()).toMatchObject({ ready: { count: 0 }, problems: [{ problem: "matches", count: 1 }] });
+  });
+
+  it("still recognizes its own listing when the answer was lost and a check saw it first", async () => {
+    const s = await shop([]);
+    await s.settings();
+    await s.check();
+    await s.addSlab("slab", "12345678");
+    await s.list("ready");
+    s.ebay.failures.set("publish", "lost-answer");
+    await s.process();
+    s.ebay.failures.clear();
+    s.outside.listings.push(listedElsewhere("12345678"));
+    await s.check();
+    await s.due();
+    await s.process();
+    expect(s.ebay.published).toEqual(["itmslab"]);
+    expect(await s.rows()).toEqual([]);
+    expect(await s.sales()).toEqual([expect.objectContaining({ external_listing_id: "listing-900" })]);
+  });
+
+  it("asks for a new check when the last one kept no list, and sends nothing until then", async () => {
+    const s = await readyShop(["alpha"]);
+    await s.list("ready");
+    const seen = await s.matches.listingMatches(s.target);
+    await s.matches.listingMatches(s.target, {
+      context: context(),
+      value: { intent: "review", proof: Reflect.get(seen, "proof"), choices: ["a".repeat(64)] },
+    });
+    expect(await s.matches.processListingCheck()).toBe(1);
+    expect(await s.matches.listingMatches(s.target)).toMatchObject({ confirmationFailed: true });
+    expect(await s.view()).toMatchObject({ needs: "matches", ready: { count: 0 } });
+    await s.process();
+    expect(s.ebay.published).toEqual([]);
+    expect((await s.rows())[0]).toMatchObject({ attempts: 0 });
+    await s.check();
+    await s.due();
+    await s.process();
+    expect(s.ebay.published).toEqual(["itmalpha"]);
   });
 
   it("forgets what was waiting when eBay is disconnected", async () => {

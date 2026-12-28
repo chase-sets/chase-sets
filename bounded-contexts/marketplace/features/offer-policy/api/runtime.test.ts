@@ -879,6 +879,70 @@ describe("Buyer Offer Policy authoritative runtime", () => {
     expect((await runtime.execute("bop_one", resume, context)).status).toBe("active");
     expect((await runtime.get("bop_one", "acc_buyer")).status).toBe("stopped");
   });
+  it("keeps showing, and lets the account pause, the policies it can read when others cannot be read", async () => {
+    let unavailable = "";
+    const { runtime, store, db } = await fixture(true, (inner) => ({
+      ...inner,
+      readStream: async (request) => {
+        if (request.streamId === unavailable) throw new Error("The database is not available.");
+        return inner.readStream(request);
+      },
+    }));
+    const active = await activate(runtime);
+    const unreadable = (streamId: string, expectedVersion: number) =>
+      store.appendToStream({
+        streamId,
+        expectedVersion,
+        context,
+        events: [{ eventType: "marketplace.unreadable", payload: {} }],
+      });
+    await unreadable("marketplace.offer-policy-bop_damaged", 0);
+    await unreadable("marketplace.offer-off_one", 2);
+    await runtime.execute(
+      "bop_foreign",
+      {
+        attemptId: String("create_foreign").padEnd(22, "_"),
+        type: "CreateBuyerOfferPolicy",
+        expectedVersion: 0,
+        operationId: "create_foreign",
+      },
+      { ...context, audit: { ...context.audit, forAccountId: "acc_other" as never } },
+    );
+    const rows = ["bop_damaged", "bop_empty", "bop_foreign", "bop_one"].map((policyId) => ({
+      state: { ...initialBuyerOfferPolicyState, policyId },
+      last_stream_version: 1,
+    }));
+    db.query.mockResolvedValue({ rows, rowCount: rows.length } as never);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const list = await runtime.list("acc_buyer", "", 4, ["off_one"]);
+    expect(list.items.map((item) => [item.policyId, item.status])).toEqual([["bop_one", "active"]]);
+    expect(list.items[0]).toEqual({ ...active, offerVersions: {} });
+    expect(list.offerVersions).toEqual({});
+    expect(list.nextCursor).toBe("bop_one");
+    const logged = JSON.stringify(warn.mock.calls);
+    for (const id of ["bop_damaged", "bop_empty", "bop_foreign", "off_one"]) expect(logged).toContain(id);
+    warn.mockRestore();
+
+    unavailable = "marketplace.offer-policy-bop_one";
+    await expect(runtime.list("acc_buyer")).rejects.toMatchObject({ code: "history_incomplete" });
+    unavailable = "marketplace.offer-off_one";
+    await expect(runtime.list("acc_buyer")).rejects.toMatchObject({ code: "history_incomplete" });
+    unavailable = "";
+
+    expect(
+      await runtime.execute(
+        "bop_one",
+        {
+          attemptId: String("pause").padEnd(22, "_"),
+          type: "PauseBuyerOfferPolicy",
+          expectedVersion: list.items[0]!.version,
+          operationId: "pause",
+        },
+        context,
+      ),
+    ).toMatchObject({ status: "paused" });
+  });
   it("account list is bounded keyset and owner-scoped without per-row totals", async () => {
     const { runtime, db } = await fixture();
     await runtime.list("acc_buyer", "bop_before", 10);

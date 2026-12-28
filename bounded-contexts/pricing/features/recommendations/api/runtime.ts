@@ -519,7 +519,7 @@ async function listRefreshCandidates(db: PgQueryable, accountId: string, asOf: s
        GROUP BY item_id
      ) AS active_holds ON active_holds.item_id = item.item_id
      LEFT JOIN (
-       SELECT inventory_item_id, SUM(quantity_cap)::integer AS listed_quantity
+       SELECT inventory_item_id, SUM(quantity_cap) AS listed_quantity
        FROM pricing_market_listing_inputs
        WHERE status IN ('active', 'draft')
          AND inventory_item_id IS NOT NULL
