@@ -56,6 +56,8 @@ Replayable create-style jobs must also store the deterministic target id they wi
 
 Large single-parent jobs should use context-owned work-unit tables when one runner turn cannot use available worker capacity. The parent durable job remains the public SSE/status aggregate. Work units store deterministic unit ids, small private payloads, claim owner, fencing token, claim expiry, attempt count, and terminal outcome. Lane runners claim units with `FOR UPDATE SKIP LOCKED`; parent progress and event append are recorded in the same transaction as the unit terminal transition.
 
+Keep what one unit writes to its parent the same size however many units there are. While another unit is open, add one to the stored count under the parent's row lock, and store no result. The unit that leaves none open reads them all once and stores the complete result. Progress events carry counts, and only the final event carries the result.
+
 Same-job parallelism must have two budgets:
 
 - Workflow active-claim cap: limits total active units for one durable workflow so it cannot consume the worker job group.

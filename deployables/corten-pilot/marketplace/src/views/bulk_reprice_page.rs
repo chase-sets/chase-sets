@@ -3,7 +3,7 @@
 //! template and Recommendations, what an upload or Cancel was refused for, then the part a running
 //! job relays live: the upload form (off while a job runs) and the job's progress with Cancel or
 //! Download results. Every action is a form or a link and works without a script. One column on a
-//! phone; the job's four counts are the kit's Stats.
+//! phone; the job's counts are the kit's Stats, and rows whose price could not be confirmed say what to do.
 use corten::{SubmitKey, prelude::*};
 use platform::{
     buttons::{ghost, outline, primary},
@@ -81,6 +81,7 @@ pub fn bulk_reprice_part<'a>(t: RepricingMsg, p: Pilot, screen: &'a BulkScreen) 
 #[component(css = BulkRepricePage)]
 fn BulkPart<'a>(t: RepricingMsg, p: Pilot, screen: &'a BulkScreen) -> impl Render {
     let active = screen.active();
+    let unconfirmed = screen.job.as_ref().and_then(|job| job.result.as_ref()).map_or(0, |r| r.unconfirmed);
     let f = UploadForm::FIELDS;
     html! {
         <div id={BulkPartId} class={Part} data-bulk-reprice-active={if active { "true" } else { "false" }}>
@@ -131,7 +132,16 @@ fn BulkPart<'a>(t: RepricingMsg, p: Pilot, screen: &'a BulkScreen) -> impl Rende
                                 note=""
                                 tone={StatTone::Neutral}
                             />
+                            <Stat
+                                label={t.bulk_unconfirmed()}
+                                value={t.number(unconfirmed).to_string()}
+                                note=""
+                                tone={StatTone::Neutral}
+                            />
                         </dl>
+                        if unconfirmed > 0 {
+                            <p class={Callout::WARNING}>{t.bulk_unconfirmed_check()}</p>
+                        }
                     </div>
                     <div class={(Card, JobRow)}>
                         <p class={Strong} data-tone={if job.status == "failed" { "danger" } else { "primary" }}>

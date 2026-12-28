@@ -175,6 +175,26 @@ pub(crate) const REVISIONS: &str = "WITH orphan AS (
   ) DELETE FROM inventory_switch_revisions r USING orphan o
   WHERE (r.account_id,r.source,r.kind,r.record_id,r.revision)=(o.account_id,o.source,o.kind,o.record_id,o.revision)";
 
+/// `endReplacedConnectorShadowChecks`.
+pub const REPLACED: &str = "WITH replaced AS MATERIALIZED (
+       SELECT job.job_id
+       FROM inventory_import_batch_jobs AS job
+       JOIN inventory_import_connector_shadows AS shadow
+         ON shadow.job_id = job.job_id AND shadow.account_id = job.payload->>'accountId'
+       WHERE ($1::text IS NULL OR (shadow.account_id = $1 AND shadow.connection_id = $2))
+         AND job.status IN ('queued', 'running')
+         AND EXISTS (
+           SELECT 1 FROM inventory_import_connector_shadows AS newer
+           WHERE newer.account_id = shadow.account_id AND newer.connection_id = shadow.connection_id
+             AND newer.export_sequence > shadow.export_sequence)
+       ORDER BY job.job_id ASC
+       FOR NO KEY UPDATE OF job
+     )
+     UPDATE inventory_import_batch_jobs AS job
+     SET status = 'failed', error_message = 'import_check_replaced_by_newer_export',
+         claim_owner_id = NULL, claimed_until = NULL, completed_at = now(), updated_at = now()
+     FROM replaced WHERE job.job_id = replaced.job_id";
+
 /// `removeSupersededConnectorShadows`.
 pub const SHADOWS: &str = "WITH candidates AS MATERIALIZED (
        SELECT shadow.batch_id, shadow.account_id, shadow.job_id, shadow.input_id, shadow.superseded_at
@@ -184,7 +204,8 @@ pub const SHADOWS: &str = "WITH candidates AS MATERIALIZED (
          AND NOT EXISTS (
            SELECT 1 FROM inventory_import_batch_jobs AS job
            WHERE job.payload->>'batchId' = shadow.batch_id AND job.payload->>'accountId' = shadow.account_id
-             AND job.status IN ('queued', 'running'))
+             AND (job.status IN ('queued', 'running')
+               OR (job.status = 'failed' AND job.completed_at > now() - interval '5 minutes')))
        ORDER BY shadow.superseded_at ASC, shadow.batch_id ASC
        LIMIT $3
      ), staged AS MATERIALIZED (
@@ -398,10 +419,13 @@ async fn ledgers(handler: &Handler<'_>) -> Result<Outcome, Error> {
     }
 }
 
-/// Of every connection, as the periodic pass has it.
+/// Of every connection, as the periodic pass has it: ends the checks a newer export
+/// replaced, then deletes those that are over.
 async fn connector_shadows(handler: &Handler<'_>) -> Result<Outcome, Error> {
-    let statement = handler.prepare(SHADOWS).await?;
     let every: Option<&str> = None;
+    let statement = handler.prepare(REPLACED).await?;
+    handler.execute(&statement, &[&every, &every]).await?;
+    let statement = handler.prepare(SHADOWS).await?;
     let deleted = handler
         .execute(&statement, &[&every, &every, &SHADOWS_AT_ONCE])
         .await?;
