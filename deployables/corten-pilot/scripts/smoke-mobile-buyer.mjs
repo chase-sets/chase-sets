@@ -506,7 +506,7 @@ async function emptyCatalog(page, js, theme) {
     const none = page.getByText("There are no offers to accept right now.", { exact: true });
     await none.scrollIntoViewIfNeeded();
     await expect(page.getByText("Want to buy it? Make an offer", { exact: true })).toBeVisible();
-    if (js) await capture(page, "catalog-sell-unwanted", theme);
+    if (js) await capture(page, "catalog-sell-unwanted-" + width, theme);
     await page.getByRole("link", { name: "Make an offer", exact: true }).click();
     await expect(page).toHaveURL(/#make-offer$/);
     assert(!new URL(page.url()).searchParams.has("market"), "the offer is on the Buy side");
