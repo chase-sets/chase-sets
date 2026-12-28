@@ -120,7 +120,7 @@ fn the_typescript_is_the_one_this_follows() {
             SEARCH_ROUTES,
             "app.get(\"/suggest\"",
             "\n  app.get(\"/\", ",
-            0x8f27_0d3c_99eb_8760,
+            0xcaa6_979f_1f1f_bc44,
         ),
         (
             SEARCH_ROUTES,
@@ -138,7 +138,7 @@ fn the_typescript_is_the_one_this_follows() {
             SEARCH_RUNTIME,
             "previewBulkAdd: async ",
             "\n    rebuildSearchIndex",
-            0x7859_39a5_f28d_b7b6,
+            0x25c0_2129_9e20_ac93,
         ),
         (SEARCH_ROUTES, "const MAX_CARD_VARIANT_ITEMS", "\n", 0),
         (
@@ -212,7 +212,7 @@ fn the_typescript_is_the_one_this_follows() {
             PRINTING,
             "const { blueprints, fields }",
             "",
-            0xf8a5_f406_68b2_f178,
+            0xb4a6_f6c0_fff9_04e3,
         ),
         (
             SUGGESTIONS,
