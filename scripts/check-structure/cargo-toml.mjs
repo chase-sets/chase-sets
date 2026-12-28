@@ -99,7 +99,8 @@ export function parseCargoToml(text) {
     }
   }
   function value() {
-    if (text.startsWith('"""', at) || text.startsWith("'''", at)) fail("multi-line strings are not read here");
+    if (text.startsWith('"""', at) || text.startsWith("'''", at))
+      fail("multi-line strings are not read here, use a one-line string");
     const string = take(STRING);
     if (string) return string[2] ?? basicString(string[1]);
     if (takeText("[")) {

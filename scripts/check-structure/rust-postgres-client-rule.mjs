@@ -1,8 +1,12 @@
-// Rust opens PostgreSQL connections only through the connector in CONNECTOR_DIR, which verifies TLS and is
-// itself pinned by hash in managed-postgres-client-policy.mjs. This rule reads every other tracked Rust
-// source, Cargo manifest and Cargo lockfile and refuses whatever could open a connection another way, or
-// that it cannot read. It does not try to stop code that hides a call on purpose, such as a macro that
-// glues a name together or a hand-written wire protocol. Review does that.
+// Rust opens PostgreSQL connections only through the connector in CONNECTOR_DIR, which verifies TLS. This rule
+// reads every tracked Rust source but the connector's own, and every tracked Cargo manifest and lockfile. It
+// refuses the driver's items outside DRIVER_ITEMS, outside crates that use the driver, the client crates it
+// knows by name, and any of these files it cannot read. It runs beside the hashes in
+// managed-postgres-client-policy.mjs, which stay and also pin the connector.
+//
+// It does not find a crate with a driver of its own under a name CLIENT_CRATE does not match, code that links
+// libpq by hand, or code that hides a call on purpose, such as a macro that glues a name together or a
+// hand-written wire protocol. Review does that.
 import path from "node:path";
 import { parseCargoToml } from "./cargo-toml.mjs";
 
@@ -36,9 +40,11 @@ const REFUSED_NAMES = new Set([
   "postgres_native_tls",
   "postgres_openssl",
 ]);
-const CLI = new RegExp("(?<![\\w-])(?:" + CLI_NAMES + ")(?![\\w-])", "u");
+// Strings are read as written, so the letter of an escape such as \n may stand right before the name.
+const CLI = new RegExp("(?<!(?:^|[^\\\\])[\\w-])(?:" + CLI_NAMES + ")(?![\\w-])", "u");
 
-// Crate names of PostgreSQL clients, pools, TLS connectors and libpq bindings, known or by their name.
+// Names of PostgreSQL clients, pools, TLS connectors and libpq bindings. A client with a driver of its own and
+// a name this does not match is not found.
 const CLIENT_CRATE = /postgres|pgsql|libpq|^(?:pg|pgwire|pq|sqlx|diesel|sea-orm|rbatis|rbdc|quaint)(?:-|$)/u;
 const DEPENDENCY_CRATES = new Set([DRIVER, "postgres-types"]);
 const LOCKED_CRATES = new Set([...DEPENDENCY_CRATES, "postgres-protocol"]);
@@ -50,8 +56,6 @@ const CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index";
 // Rust sources
 
 const NEVER_ENDS = { '"': "a string never ends", "'": "a character literal never ends" };
-const KEYWORD =
-  /^(?:as|async|await|break|const|continue|dyn|else|enum|extern|false|fn|for|if|impl|in|let|loop|match|mod|move|mut|pub|ref|return|static|struct|trait|true|type|unsafe|use|where|while|yield)$/u;
 const RUST_TOKEN = new RegExp(
   [
     /[\s\u0085\u200E\u200F]+|\/\/[^\n]*/, // whitespace and line comments
@@ -116,8 +120,9 @@ export function rustSourceViolations(file, text, trackedRust) {
     trackedRust.has(path.posix.normalize(path.posix.join(path.posix.dirname(file), tokens[i].text)));
 
   const isDriverItem = (i) => tokens[i]?.kind === "name" && DRIVER_ITEMS.has(tokens[i].text);
-  function refuseDriverUse(i) {
+  function refuseDriverUse(i, isItem = true) {
     const found = tokens[i];
+    const reviewable = isItem && found?.kind === "name" && found.text !== "self";
     report(
       (found ?? tokens.at(-1)).index,
       "tokio_postgres may only be used as tokio_postgres::<item> with one of " +
@@ -125,11 +130,12 @@ export function rustSourceViolations(file, text, trackedRust) {
         "; found " +
         (found ? JSON.stringify(found.text) : "the end of the file") +
         ". " +
-        USE_CONNECTOR,
+        USE_CONNECTOR +
+        (reviewable ? " If " + found.text + " cannot open one, add it to DRIVER_ITEMS in this rule." : ""),
     );
   }
   function checkDriver(i) {
-    if (!isPathSeparator(i + 1)) return refuseDriverUse(i + 1);
+    if (!isPathSeparator(i + 1)) return refuseDriverUse(i + 1, false);
     if (!is(i + 3, "{")) return isDriverItem(i + 3) || refuseDriverUse(i + 3);
     // Every branch of the use tree must itself start with an allowed item.
     let depth = 1;
@@ -143,34 +149,16 @@ export function rustSourceViolations(file, text, trackedRust) {
     }
   }
 
-  // The repository has modules of its own called postgres, and Rust lets such a module take the crate's
-  // name. A path that starts at postgres is therefore refused unless this file declares or imports one.
-  // `use super::*` counts as an import only with a tracked postgres.rs beside this file.
-  const openBraces = [];
-  const postgresPaths = [];
-  let hasPostgresModule = false;
-  function followsPath(i) {
-    return isPathSeparator(i - 2) && tokens[i - 3]?.kind === "name" && !KEYWORD.test(tokens[i - 3].text);
-  }
-  function checkPostgres(i) {
-    const inUseTree = (is(i - 1, "{") || is(i - 1, ",")) && followsPath(openBraces.at(-1));
-    if (inUseTree || followsPath(i)) {
-      const importsItself = isPathSeparator(i + 1) && is(i + 3, "{") && is(i + 4, "self") && !is(i + 5, "as");
-      hasPostgresModule ||= importsItself || is(i + 1, ";") || is(i + 1, ",") || is(i + 1, "}");
-    } else if (is(i - 1, "mod")) hasPostgresModule = true;
-    else if (isPathSeparator(i - 2) || is(i - 1, "crate")) postgresPaths.push({ index: tokens[i].index, crate: true });
-    else if (isPathSeparator(i + 1) || is(i + 1, "as") || is(i - 1, "use"))
-      postgresPaths.push({ index: tokens[i].index, crate: false });
-  }
-
   // include! and #[path] compile a file by name. Only tracked .rs files are read by this rule.
   function checkPathAttribute(i) {
     const open = is(i + 1, "!") ? i + 2 : i + 1;
-    if (!is(open, "[") || !(is(open + 1, "path") || is(open + 1, "cfg_attr"))) return;
-    for (let j = open + 1, depth = 1; j < tokens.length && depth > 0; j += 1) {
-      if (is(j, "[")) depth += 1;
-      if (is(j, "]")) depth -= 1;
-      if (is(j, "path") && is(j + 1, "=") && !isTrackedRust(j + 2))
+    if (!is(open, "[")) return;
+    // One entry for each open bracket: whether an attribute may stand directly in it. Only cfg_attr holds others.
+    const levels = [true];
+    for (let j = open + 1; j < tokens.length && levels.length > 0; j += 1) {
+      if (is(j, "(") || is(j, "[") || is(j, "{")) levels.push(levels.at(-1) && is(j - 1, "cfg_attr"));
+      else if (is(j, ")") || is(j, "]") || is(j, "}")) levels.pop();
+      else if (levels.at(-1) && is(j, "path") && is(j + 1, "=") && !isTrackedRust(j + 2))
         report(tokens[j].index, "#[path] must name a tracked .rs file next to this one, as a plain string.");
     }
   }
@@ -183,17 +171,11 @@ export function rustSourceViolations(file, text, trackedRust) {
           token.index,
           "a string names the PostgreSQL command line client " + CLI.exec(token.text)[0] + ". " + USE_CONNECTOR,
         );
-    } else if (token.kind === "mark") {
-      if (token.text === "{") openBraces.push(i);
-      else if (token.text === "}") openBraces.pop();
-      else if (token.text === "#") checkPathAttribute(i);
-    } else if (token.kind === "name") {
+    } else if (is(i, "#")) checkPathAttribute(i);
+    else if (token.kind === "name") {
       if (token.text === "tokio_postgres") checkDriver(i);
       else if (REFUSED_NAMES.has(token.text))
         report(token.index, token.text + " can open or weaken a PostgreSQL connection. " + USE_CONNECTOR);
-      else if (token.text === "postgres") checkPostgres(i);
-      else if (token.text === "super" && isPathSeparator(i + 1) && is(i + 3, "*"))
-        hasPostgresModule ||= trackedRust.has(path.posix.join(path.posix.dirname(file), "postgres.rs"));
       else if (token.text === "include" && is(i + 1, "!") && !isTrackedRust(i + 3))
         report(
           token.index,
@@ -201,12 +183,6 @@ export function rustSourceViolations(file, text, trackedRust) {
         );
     }
   }
-  for (const { index, crate } of postgresPaths)
-    if (crate || !hasPostgresModule)
-      report(
-        index,
-        "this path starts at the postgres crate, not at a module this file declares or imports. " + USE_CONNECTOR,
-      );
   if (error) report(error.index, "cannot read this Rust source: " + error.message + ".");
   return violations;
 }
@@ -286,6 +262,7 @@ export function manifestViolations(file, text, trackedRust) {
       [manifest.lib, "path"],
       ...targets.map((target) => [target, "path"]),
       [manifest.package, "build"],
+      [manifest.project, "build"], // Cargo's older name for [package].
     ]) {
       const target = table?.[key];
       if (target === undefined || typeof target === "boolean") continue;
@@ -312,15 +289,23 @@ export function lockfileViolations(file, text) {
       if (CLIENT_CRATE.test(name) && !LOCKED_CRATES.has(name) && !connectorTls && !own)
         refuse(name + " is a PostgreSQL client, pool or connector. " + USE_CONNECTOR);
       if (CRATES_IO_ONLY.has(name) && entry.source !== CRATES_IO) refuse(name + " must come from crates.io.");
-      if (name !== CONNECTOR && entry.dependencies?.some((dependency) => dependency.split(" ")[0] === DRIVER_TLS))
+      const uses = (crate) => entry.dependencies?.some((dependency) => dependency.split(" ")[0] === crate);
+      if (entry.source !== undefined && name !== DRIVER_TLS && uses(DRIVER))
+        refuse(name + " uses " + DRIVER + " itself, where this rule cannot read how it connects. " + USE_CONNECTOR);
+      if (name !== CONNECTOR && uses(DRIVER_TLS))
         refuse("only " + CONNECTOR + " may depend on " + DRIVER_TLS + "; " + name + " does too.");
     }
   });
 }
 
+function cargoConfigViolations() {
+  return [{ line: 1, message: "a Cargo config can replace crates and is not read here. Use Cargo.toml instead." }];
+}
+
 // ---------------------------------------------------------------------------
 
 function checkFor(file) {
+  if (/(?:^|\/)\.cargo\/config\.toml$/u.test(file)) return cargoConfigViolations;
   if (file.endsWith(".rs")) return file === CONNECTOR_SOURCE ? undefined : rustSourceViolations;
   const name = path.posix.basename(file);
   if (name === "Cargo.toml") return manifestViolations;

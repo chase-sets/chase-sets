@@ -92,32 +92,6 @@ describe("Rust sources", () => {
     ["diesel", "use diesel::prelude::*;", /^diesel can/],
     ["native-tls", "use postgres_native_tls::MakeTlsConnector;", /^postgres_native_tls can/],
     ["openssl", "use postgres_openssl::MakeTlsConnector;", /^postgres_openssl can/],
-    ["the blocking driver", "use postgres::Client;", /starts at the postgres crate/],
-    ["the blocking driver in a call", "fn a() { postgres::Client::connect(u, t); }", /starts at the postgres crate/],
-    ["the blocking driver in a use list", "use {postgres::Client, std::fmt};", /starts at the postgres crate/],
-    ["an alias of the blocking driver", "use postgres as pg;", /starts at the postgres crate/],
-    [
-      "an alias of the blocking driver in a use list",
-      "use {postgres as pg, std::fmt};",
-      /starts at the postgres crate/,
-    ],
-    ["the blocking driver by its own name", "use postgres;", /starts at the postgres crate/],
-    [
-      "the blocking driver beside a module of that name",
-      "mod postgres; use ::postgres::Client;",
-      /starts at the postgres crate/,
-    ],
-    ["the blocking driver as an extern crate", "mod postgres; extern crate postgres;", /starts at the postgres crate/],
-    [
-      "a module path that imports nothing",
-      "use a::postgres::Row; fn b() { postgres::Client::connect(u, t); }",
-      /starts at the postgres crate/,
-    ],
-    [
-      "a parent import without a postgres module",
-      "use super::*; fn a() { postgres::connect(u); }",
-      /starts at the postgres crate/,
-    ],
     ["a command line client", 'fn a() { Command::new("psql"); }', /command line client psql/],
     [
       "a command line client by its path",
@@ -129,12 +103,20 @@ describe("Rust sources", () => {
       'fn a() { sh(r"exec pg_restore -d x"); }',
       /command line client pg_restore/,
     ],
+    ["a command line client after a newline", String.raw`fn a() { sh("set -e\npsql -c a"); }`, /client psql/],
+    ["a command line client after a tab", String.raw`fn a() { sh("set -e\n\tpg_dump a"); }`, /client pg_dump/],
+    ["a command line client after a Windows newline", String.raw`fn a() { sh("a\r\npsql"); }`, /client psql/],
     ["an included data file", 'include!("tables.txt");', /^include! must/],
     ["an included file that is not tracked", 'include!("missing.rs");', /^include! must/],
     ["an included build output", 'include!(concat!(env!("OUT_DIR"), "/tables.rs"));', /^include! must/],
     ["an included file a macro names", "macro_rules! a { ($f:literal) => { include!($f); }; }", /^include! must/],
     ["a module from a data file", '#[path = "tables.txt"] mod tables;', /^#\[path\] must/],
     ["a conditional module from a data file", '#[cfg_attr(test, path = "tables.txt")] mod tables;', /^#\[path\] must/],
+    [
+      "a module from a data file two conditions deep",
+      '#[cfg_attr(unix, cfg_attr(any(test), path = "tables.txt"))] mod tables;',
+      /^#\[path\] must/,
+    ],
     ["an inner path attribute", '#![path = "tables.txt"]', /^#\[path\] must/],
     ["a string that never ends", 'fn a() { b("c); }', /a string never ends/],
     ["a raw string that never ends", 'fn a() { b(r#"c"); }', /a raw string never ends/],
@@ -165,18 +147,6 @@ describe("Rust sources", () => {
       `const A: &str = "tokio_postgres::connect sqlx \\" NoTls"; const B: &[u8] = br#"postgres::"#;`,
     ],
     ["a longer name", 'use tokio_postgres_like::connect; fn sqlx_a() {} const C: &str = "psqlx my-psql";'],
-    ["a declared postgres module", "pub mod postgres; use postgres::Client; fn a() { postgres::connect(u); }"],
-    ["an imported postgres module", "use crate::postgres; fn a() { postgres::connect(u); }"],
-    ["a postgres module from a use tree", "use a::{b, postgres}; fn c() { postgres::connect(u); }"],
-    [
-      "a postgres module imported with its items",
-      "use a::{postgres::{self, Row}, b}; fn c() { postgres::connect(u); }",
-    ],
-    [
-      "a postgres module inside a path",
-      "use a::postgres::*; use a::{b, postgres::Row}; fn c() { $r::postgres::run(); }",
-    ],
-    ["postgres as a plain name", "struct A { postgres: u8 } fn a(postgres: u8) -> u8 { postgres }"],
     ["an included tracked source", 'include!("tables.rs"); include!["../src/tables.rs"];'],
     [
       "included data that is not code",
@@ -184,6 +154,7 @@ describe("Rust sources", () => {
     ],
     ["a module from a tracked source", '#[path = "tables.rs"] mod a; #[cfg_attr(test, path = "tables.rs")] mod b;'],
     ["path used as a plain name", '#[route(path = "/a")] fn a(path: &str) { let path = "b"; }'],
+    ["path as an argument of a conditional attribute", '#[cfg_attr(test, route(path = "/a"))] fn a() {}'],
     ["an inner attribute on the first line", "#![forbid(unsafe_code)]\nfn a() {}"],
     [
       "numbers, ranges and labels",
@@ -194,12 +165,6 @@ describe("Rust sources", () => {
     expect(inSource(text)).toEqual([]);
   });
 
-  it("accepts a parent's postgres module only when it is a tracked file beside the source", () => {
-    const text = "use super::*; fn a() { postgres::run(); }";
-    expect(inSource(text, new Set(["crates/reader/src/postgres.rs"]))).toEqual([]);
-    expect(inSource(text, new Set(["crates/other/src/postgres.rs"]))).toHaveLength(1);
-  });
-
   it("names the line of each violation and says what to do", () => {
     const violations = inSource(
       'use std::fmt;\n/* a\nb */\nuse tokio_postgres::{\n    Row,\n    Config,\n};\nconst A: &str = "\n\npsql";\nuse sqlx;',
@@ -207,6 +172,14 @@ describe("Rust sources", () => {
     expect(violations.map(({ line }) => line)).toEqual([6, 8, 11]);
     for (const { message } of violations)
       expect(message).toContain("Open connections through chase-sets-managed-postgres.");
+  });
+
+  it("says how to allow a driver item, but only where an item stands", () => {
+    const hint = "add it to DRIVER_ITEMS";
+    expect(inSource("use tokio_postgres::Socket;")[0].message).toContain(hint);
+    expect(inSource("use tokio_postgres::{Row, Socket};")[0].message).toContain(hint);
+    for (const text of ["use tokio_postgres as pg;", "use tokio_postgres::{self};", "use tokio_postgres::*;"])
+      expect(inSource(text)[0].message).not.toContain(hint);
   });
 
   it("still reports what it found before the point where it could not read on", () => {
@@ -254,6 +227,13 @@ describe("Cargo manifests", () => {
     "SQLx",
   ])("refuses the crate %s", (crate) => {
     expectOne(inManifest(`[dependencies]\n${crate} = "1"`), /is a PostgreSQL client, pool or connector/, 2);
+  });
+
+  // The source rule leaves paths that start at postgres alone, because the repository has modules of that name.
+  it("refuses the blocking driver under its own name and under another", () => {
+    expectOne(inManifest('[dependencies]\npostgres = "0.19"'), /^postgres is a PostgreSQL client/, 2);
+    const renamed = '[dependencies]\ndb = { package = "postgres", version = "0.19" }';
+    expectOne(inManifest(renamed), /^postgres is a PostgreSQL client/, 2);
   });
 
   it.each([
@@ -338,6 +318,8 @@ describe("Cargo manifests", () => {
       3,
     ],
     ["a build script from a data file", '[package]\nbuild = "build.txt"', /^build must name a tracked \.rs file/, 2],
+    ["a build script in a [project] table", '[project]\nbuild = "x.txt"', /^build must name a tracked \.rs file/, 2],
+    ["a multi-line string", '[package]\ndescription = """\na"""', /use a one-line string/, 2],
     ["an unparsable manifest", "[dependencies]\nserde = ", /cannot read this Cargo file/, 2],
   ])("refuses %s", (_name, text, message, line) => {
     expectOne(inManifest(text), message, line);
@@ -407,9 +389,9 @@ describe("Cargo lockfiles", () => {
     locked("tokio-postgres"),
     locked("postgres-protocol"),
     locked("postgres-types"),
-    locked("tokio-postgres-rustls"),
+    locked("tokio-postgres-rustls", { needs: ["tokio-postgres"] }),
     locked("rustls"),
-    locked("chase-sets-reader-postgres", { from: "" }),
+    locked("chase-sets-reader-postgres", { from: "", needs: ["tokio-postgres 0.7.1"] }),
     locked("corten-run", { from: "git+https://github.com/corten-run/corten?rev=abc#abc" }),
   ].join("\n");
 
@@ -419,6 +401,17 @@ describe("Cargo lockfiles", () => {
 
   it.each([
     ["another client", locked("sqlx-core"), /^sqlx-core is a PostgreSQL client/],
+    ["the blocking driver", locked("postgres"), /^postgres is a PostgreSQL client/],
+    [
+      "a published crate that uses the driver",
+      locked("refinery-core", { needs: ["tokio", "tokio-postgres"] }),
+      /^refinery-core uses tokio-postgres itself/,
+    ],
+    [
+      "a crate from git that uses the driver",
+      locked("a", { from: "git+https://example.com/a#b", needs: ["tokio-postgres 0.7.1"] }),
+      /^a uses tokio-postgres itself/,
+    ],
     ["another client from a path", locked("diesel", { from: "" }), /^diesel is a PostgreSQL client/],
     ["a published crate that looks like ours", locked("chase-sets-postgres"), /is a PostgreSQL client/],
     [
@@ -541,6 +534,17 @@ describe("the tracked files", () => {
     expect(count).toBe(0);
     expect(violations.map(({ path }) => path)).toEqual(["a.rs", "b.rs", "c.rs"]);
     for (const { message } of violations) expect(message).toMatch(/^cannot read this file as UTF-8 text/);
+  });
+
+  it("refuses a Cargo config in any directory, but no other config.toml", () => {
+    const paths = [".cargo/config.toml", "a/.cargo/config.toml", "a/config.toml", "a.cargo/config.toml"];
+    const { violations } = scanRustPostgresClients({
+      entries: paths.map((path) => entry(path)),
+      readBytes: () => Buffer.from(""),
+    });
+    expect(violations).toEqual(
+      paths.slice(0, 2).map((path) => ({ path, line: 1, message: expect.stringMatching(/^a Cargo config/) })),
+    );
   });
 
   it("refuses a link even when it can be read, and does not take it for a tracked source", () => {
