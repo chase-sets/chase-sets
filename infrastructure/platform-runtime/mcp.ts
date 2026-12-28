@@ -7,6 +7,7 @@ import {
   type OperatorAuthorityDecision,
 } from "@chase-sets/auth-context";
 import type { BcApiModule, BcMcpCapabilities, BcMcpHandlers } from "@chase-sets/bounded-context-module";
+import { internalErrorResponse } from "@chase-sets/http/responses";
 import { parseTypedIdBoundary } from "@chase-sets/http/typed-id";
 import { readCommandKey } from "@chase-sets/primitives/command-key";
 import type { TypedUlid } from "@chase-sets/primitives/typed-ids";
@@ -54,6 +55,7 @@ import {
 } from "./idempotency";
 import { agentGrantIdFromActor, type AgentGrantRateLimiter } from "./agent-guardrails";
 import { resolveClientAddress, resolvePublicRequestOrigin } from "./http";
+import { isInternalFailure, loggableFailure } from "./internal-failure";
 import { createMcpHttpOriginPolicyMiddleware, type McpHttpOriginPolicyOptions } from "./mcp-http";
 import { mcpWidgetResourceContent, type McpWidgetResourceProvider } from "./mcp-widget-resources";
 import { UCP_MCP_APP_RESOURCE_MIME_TYPE, UCP_MCP_RESOURCES } from "./ucp-contracts";
@@ -1331,7 +1333,7 @@ async function callTool(
     try {
       handler = await handler.admit({ actor, tool, arguments: args, request, protocol });
     } catch (error) {
-      const reason = error instanceof Error ? error.message : "Tool admission refused.";
+      const { answer, reason } = describeMcpFailure(`tool ${tool.name}`, error, "Tool admission refused.");
       await audit(options.audit, {
         outcome: "denied",
         method: "tools/call",
@@ -1342,7 +1344,7 @@ async function callTool(
         reason,
         sensitiveInputFields: tool.audit.sensitiveInputFields,
       });
-      return mcpToolErrorResult(reason);
+      return mcpToolErrorResult(answer);
     }
   }
 
@@ -1471,9 +1473,9 @@ async function callTool(
 
     return response;
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
+    const { answer, reason } = describeMcpFailure(`tool ${tool.name}`, error);
     const auditReason = tool.guardrails.idempotencyAuthority === "owner" ? "owner-command-failed" : reason;
-    const response = mcpToolErrorResult(reason);
+    const response = mcpToolErrorResult(answer);
     if (reservedIdempotency) {
       await options.idempotencyStore.complete({
         ...reservedIdempotency,
@@ -1497,6 +1499,21 @@ async function callTool(
   } finally {
     await Promise.resolve(limit.lease?.release()).catch(() => undefined);
   }
+}
+
+/** What the caller reads and what the audit keeps. An internal failure is logged and told in general words. */
+function describeMcpFailure(
+  subject: string,
+  error: unknown,
+  unknownReason = String(error),
+): Readonly<{ answer: string; reason: string }> {
+  if (isInternalFailure(error)) {
+    console.error(`MCP ${subject} failed:`, loggableFailure(error));
+    return { answer: internalErrorResponse().error.message, reason: "internal-error" };
+  }
+
+  const reason = error instanceof Error ? error.message : unknownReason;
+  return { answer: reason, reason };
 }
 
 function enforceMcpAgentGrantRateLimit(
@@ -1671,7 +1688,7 @@ async function readResource(
       contents: [content],
     });
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
+    const { answer, reason } = describeMcpFailure(`resource ${resource.uriTemplate}`, error);
     await audit(options.audit, {
       outcome: "failed",
       method: "resources/read",
@@ -1682,7 +1699,7 @@ async function readResource(
       reason,
     });
 
-    return jsonRpcError(null, -32000, reason);
+    return jsonRpcError(null, -32000, answer);
   }
 }
 
