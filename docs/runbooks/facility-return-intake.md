@@ -54,7 +54,7 @@ Use this procedure when a package physically arrives at a platform return facili
 
 - Keep the package at the scanned station or controlled holding area.
 - Record the temporary outage-log entry and retain the package evidence locally under the facility's approved outage procedure.
-- When service returns, reload first and scan once. If an intake already exists, use it; otherwise enter the original physical receipt timestamp and complete intake.
+- When service returns, reload first and scan once. If an intake already exists, use it; otherwise enter the original physical receipt timestamp, add the retained photos, and complete intake. The photos keep their own later upload time.
 
 ## Correction
 

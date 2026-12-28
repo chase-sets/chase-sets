@@ -55,6 +55,8 @@ export type RecordUnidentifiedReturnPackageCommand = Readonly<{
   stationId: string;
   operatorUserId: string;
   receivedAt: string;
+  /** When the operator finished the record. The event's own time keeps it. */
+  recordedAt: string;
   packageCondition: string;
   sealCondition: string;
   measuredWeightOunces: number | null;
@@ -135,8 +137,9 @@ export const decideUnidentifiedReturnPackage: AggregateDecider<
         command.receivedAt,
         "Unidentified package receipt must record a timestamp.",
       );
+      const recordedAt = ensureIsoTimestamp(command.recordedAt, "Unidentified package record must have a timestamp.");
       assert(command.evidence.length > 0, "An unidentified package requires at least one evidence attachment.");
-      const evidence = command.evidence.map((attachment) => normalizeReturnIntakeEvidence(attachment, receivedAt));
+      const evidence = command.evidence.map((attachment) => normalizeReturnIntakeEvidence(attachment, recordedAt));
       assert(
         new Set(evidence.map((attachment) => attachment.attachmentId)).size === evidence.length,
         "Evidence ids must be unique.",
