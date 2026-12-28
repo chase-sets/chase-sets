@@ -21,7 +21,7 @@
     "src/contents.rs": "5f9a7dd6037e7254d3362e07c902f572b724977f3d722a9435d910d81cd727ef",
     "src/dimensions.rs": "705de487eb916c6d2833f680963522096128905fe7d3d1f054e38b2875194311",
     "src/fields.rs": "8ed6384095691a1f1dc474fd0dc57036222602e6ff1d274edbb7816d4e57a22f",
-    "src/incumbent_tests.rs": "0cd8527b2cd2254ca3fd03eb081ca50bd67ffc0fcef153cc75618b982ffd9026",
+    "src/incumbent_tests.rs": "ef70b5f1a3f0e430246714068bdec632a21b959d7c87a8c775ec888b4bb16aaa",
     "src/item.rs": "1721fff4afc37f54276c41d912da56b64c016f94f51d1698abbea11541dca9a8",
     "src/items.rs": "926f127970090c0ddbc4831f81b723ea085d2a0e1c91c4b2505c4a7bb55cb19c",
     "src/lib.rs": "b19edfb5c82882e0e5fc62fc0730d235fee182af1e75b0c14d33f8bc8eb72150",
