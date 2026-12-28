@@ -13,6 +13,7 @@ import { createFulfillmentShipmentRuntime } from "../../features/shipments/api/r
 import { createFulfillmentReturnShipmentRuntime } from "../../features/return-shipments/api/runtime";
 import type { ReturnFacilityDirectory } from "../../features/return-shipments/domain/facility-directory";
 import type {
+  ReturnIntakeEvidenceCanonicalizer,
   ReturnIntakeEvidenceSecurityScanner,
   ReturnIntakeEvidenceStorage,
 } from "../../features/return-shipments/api/evidence";
@@ -60,6 +61,7 @@ export type FulfillmentHostPorts = Partial<ChannelPackagePlanPorts & ChannelPick
     notificationOutbox?: NotificationOutbox;
     returnFacilityDirectory?: ReturnFacilityDirectory;
     returnIntakeEvidenceStorage?: ReturnIntakeEvidenceStorage;
+    returnIntakeEvidenceCanonicalizer?: ReturnIntakeEvidenceCanonicalizer;
     returnIntakeEvidenceSecurityScanner?: ReturnIntakeEvidenceSecurityScanner;
   }>;
 
@@ -81,6 +83,7 @@ export function createFulfillmentServices(
     postageLabelProvider: ports?.postageLabelProvider,
     facilityDirectory: ports?.returnFacilityDirectory,
     evidenceStorage: ports?.returnIntakeEvidenceStorage,
+    evidenceCanonicalizer: ports?.returnIntakeEvidenceCanonicalizer,
     evidenceSecurityScanner: ports?.returnIntakeEvidenceSecurityScanner,
   });
   const shipments = createFulfillmentShipmentRuntime({

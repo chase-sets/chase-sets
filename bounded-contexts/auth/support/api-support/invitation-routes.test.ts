@@ -538,6 +538,31 @@ describe("invitation auth routes", () => {
     expect(String(message?.templateData.invitationLink)).toContain("invitationId=ivt_1");
   });
 
+  it.each([
+    ["the marketplace", "https://marketplace.example", "https://marketplace.example"],
+    ["a local marketplace", "http://localhost:7791", "http://localhost:7791"],
+    ["the requesting site when the marketplace is not set", "", "https://admin.test"],
+    ["the requesting site when the marketplace is not https", "http://marketplace.example", "https://admin.test"],
+  ])("links an invitation requested from admin to %s", async (_name, configured, origin) => {
+    vi.stubEnv("CHASE_SETS_MARKETPLACE_ORIGIN", configured);
+    try {
+      const services = createServices();
+      mockCreateIdentityAuthRequestClient.mockReturnValue(createIdentityMutations());
+      const response = await buildApp(services).request("https://admin.test/invitations/acceptance-link/request", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ invitationId: "ivt_1", landingPath: "/invite/ivt_1" }),
+      });
+      expect(response.status).toBe(200);
+      const message = services.notificationOutbox.enqueueNotification.mock.calls[0]![0].message;
+      const url = new URL(String(message.templateData.invitationLink));
+      expect(`${url.origin}${url.pathname}`).toBe(`${origin}/invite/ivt_1`);
+      expect(url.searchParams.get("token")).toBe("invite_token");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("waits for the forwarded invitation projection version before reading, then emails", async () => {
     const services = createServices();
     const awaitInvitationProjectionFreshness = vi.fn(async (_receipt: FreshWriteReceipt) => "fresh" as const);

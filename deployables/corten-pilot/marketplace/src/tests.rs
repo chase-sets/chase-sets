@@ -643,9 +643,11 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             }
             // A seller who may read its listings but not change them (the last two's payouts are
             // pending and restricted).
-            "lookout" | "lookout_pending" | "lookout_restricted" | "lookout_moved" | "lookout_changed" => {
+            "lookout" | "lookout_pending" | "lookout_restricted" | "lookout_moved" | "lookout_changed" | "lookout_dark" => {
                 actor(&["listings.view"])
             }
+            // One that also has an address book.
+            "lookout_book" => actor(&["listings.view", "accounts.view"]),
             // The account's orders: `shopper` buys and may cancel, `merchant` sells too, `looker`
             // may only read its purchases.
             "shopper" => actor(&["orders.view", "orders.manage"]),
@@ -2705,6 +2707,8 @@ fn sell_list_page(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
                 "slc_chk_hold" => &["risk-hold"],
                 "slc_chk_block" => &["risk-block", "label-not-ready"],
                 "slc_chk_label" => &["label-not-ready"],
+                "slc_chk_provider" => &["provider-not-ready"],
+                "slc_chk_stale" => &["seller-evidence-stale"],
                 "slc_chk_ship" => &["ship-from-not-ready", "label-not-ready"],
                 "slc_chk_payout_down" => &["payout-unavailable"],
                 _ if seller == "blocked" => &["payout-setup-required"],
@@ -30331,14 +30335,12 @@ async fn seller_checkout_checks_each_field_before_it_sends_anything_and_checkout
 async fn checkouts_reasons_for_a_seller_not_ready_fall_on_their_fields() {
     let pilot = Pilot::new().await;
     let cases = [
-        ("chk_hold", "This sale review needs support review. Return to the Sell List for next steps.", None),
-        (
-            "chk_block",
-            "This sale review cannot continue. Return to the Sell List for support-safe recovery.",
-            Some("labelPreference"),
-        ),
-        ("chk_label", "Label readiness is unavailable. Refresh the Sell List before seller checkout.", Some("labelPreference")),
-        ("chk_ship", "Seller readiness needs review. Return to the Sell List before seller checkout.", None),
+        ("chk_hold", "Support has to review this sale before you can confirm it.", None),
+        ("chk_block", "You can’t confirm this sale. Contact support if you think that’s wrong.", Some("labelPreference")),
+        ("chk_label", "Shipping isn’t turned on for this label choice yet.", Some("labelPreference")),
+        ("chk_provider", "Shipping isn’t turned on for this label choice yet.", Some("labelPreference")),
+        ("chk_ship", "This doesn’t match your shipping setup Nothing was sold.", None),
+        ("chk_stale", "We couldn’t confirm everything this sale needs. Go back to your Sell List", None),
         (
             "chk_payout_down",
             "Payout setup is temporarily unavailable. Try again after payout setup is ready.",
@@ -30356,6 +30358,67 @@ async fn checkouts_reasons_for_a_seller_not_ready_fall_on_their_fields() {
         }
     }
     assert!(handoff_calls(&pilot).is_empty(), "nothing was handed off");
+}
+
+/// Checkout takes a sale only from the shipping setup's address and label choice, with shipping
+/// turned on: the page starts from those, and says before a confirm what has to come first.
+#[tokio::test]
+async fn seller_checkout_starts_from_the_shipping_setup_and_says_what_it_still_needs() {
+    let pilot = Pilot::new().await;
+    let at = sell_checkout("chk_one", "srs_1");
+    // `lister`'s ships from somewhere other than any saved address, and decides labels later.
+    let (status, _, html) = pilot.send(get(&at, Some("lister"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"value="9 Dock Street""#), "{html}");
+    assert!(html.contains(r#"<option value="seller-label-later" selected>"#), "{html}");
+    assert!(!html.contains(r#"type="submit" disabled"#), "{html}");
+    // The form capitalizes the state; Checkout still gets the setup's own address.
+    let form = sell_form(&[
+        ("shipFromName", "Lister Cards"),
+        ("shipFromLine1", "9 Dock Street"),
+        ("shipFromPostalCode", "60202"),
+        ("labelPreference", "seller-label-later"),
+    ]);
+    pilot.send(post("/checkout/sell/session/chk_one", "lister", &form, false)).await;
+    let sent = last_body(&pilot, "/api/marketplace/account/sell-list/readiness");
+    assert_eq!((&sent["shipFrom"]["line1"], &sent["shipFrom"]["state"]), (&json!("9 Dock Street"), &json!("il")), "{sent}");
+    assert_eq!(sent["label"], json!({ "preference": "seller-label-later" }));
+
+    for (session, words, next, to) in [
+        ("lookout_pending", "Save your shipping setup first", "Shipping setup", "/sell/shipping-setup"),
+        ("lookout_restricted", "Shipping isn’t turned on for you yet", "Contact support", "/contact"),
+        ("lookout_dark", "We couldn’t check your shipping setup", "Try again", "readinessSourceRevision=rev_7"),
+    ] {
+        let (status, _, html) = pilot.send(get(&at, Some(session))).await;
+        assert_eq!(status, StatusCode::OK, "{session}: {html}");
+        assert!(text(&html).contains(words), "{session}: {html}");
+        assert!(html.contains(r#"type="submit" disabled"#), "{session}: no confirm that cannot succeed: {html}");
+        assert!(hrefs(&html, next).iter().any(|href| href.ends_with(to)), "{session}: {html}");
+    }
+    // The page a refusal leaves opens the ship-from and links to the setup.
+    let (_, _, html) = pilot.send(post("/checkout/sell/session/chk_ship", "trader", &sell_form(&[]), false)).await;
+    assert_eq!(hrefs(&html, "Open shipping setup"), ["/sell/shipping-setup"], "{html}");
+}
+
+/// The form has a saved address chosen and its fields filled. Typing over the fields is a new
+/// address, and choosing another saved address takes that one, whatever the fields still say.
+#[tokio::test]
+async fn a_ship_from_typed_over_a_saved_address_is_sent_as_typed() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get(&sell_checkout("chk_one", "srs_1"), Some("lookout_book"))).await;
+    assert!(html.contains(r#"name="shipFromDrawnAddressId" value="adr_home""#), "{html}");
+    let ship_from = async |changes: &[(&str, &str)]| {
+        pilot.send(post("/checkout/sell/session/chk_one", "lookout_book", &sell_form(changes), false)).await;
+        last_body(&pilot, "/api/marketplace/account/sell-list/readiness")["shipFrom"].clone()
+    };
+    let drawn = ("shipFromDrawnAddressId", "adr_home");
+    let chosen = ("shipFromAddressId", "adr_home");
+    let typed = ship_from(&[drawn, chosen, ("shipFromLine1", "9 Elm Street")]).await;
+    assert_eq!(typed["line1"], json!("9 Elm Street"), "{typed}");
+    let kept = ship_from(&[drawn, chosen]).await;
+    assert_eq!(kept["line1"], json!("42 Binder Lane"), "{kept}");
+    let picked = ship_from(&[("shipFromDrawnAddressId", "__manual"), chosen, ("shipFromLine1", "9 Elm Street")]).await;
+    assert_eq!(picked["line1"], json!("42 Binder Lane"), "the address chosen, not the fields left from before: {picked}");
 }
 
 #[tokio::test]
@@ -37170,7 +37233,10 @@ fn script_types_match_the_server() {
 }
 
 /// Fulfillment's seller shipping setup (`/api/marketplace/{account|guest}/seller-shipping-setup`).
-/// `shipper` has one saved whose prepaid label the platform supports; any other account has none.
+/// `shipper` has one saved whose prepaid label the platform supports, and so do `trader` and
+/// `lookout`, from the address their sales are confirmed with, and `lister`, from an address that is
+/// not a saved one, in small letters, with labels decided later. `lookout_restricted`'s awaits
+/// support, `lookout_dark`'s cannot be read, and any other account has none.
 /// The guest sell list `anon_ship` has one awaiting support, `anon_down`'s cannot be read, and any
 /// other has none. A save answers with what it sent, unless its city is `Unknown` (refused, 400),
 /// `Conflict` (409) or `Down` (503). Like the API, it refuses any query.
@@ -37193,10 +37259,22 @@ fn shipping_setup_api(session: &str, method: &Method, uri: &Uri, headers: &Heade
     };
     Some(match method.as_str() {
         "GET" => match (guest.as_deref(), session) {
-            (Some("anon_down"), _) => refusal(StatusCode::SERVICE_UNAVAILABLE, "source-unavailable", ""),
+            (Some("anon_down"), _) | (None, "lookout_dark") => refusal(StatusCode::SERVICE_UNAVAILABLE, "source-unavailable", ""),
             (Some("anon_ship"), _) => read(
                 json!({ "origin": origin, "labelPreference": "seller-label-later", "shipFromLocationId": "sfl_guest" }),
                 "missing",
+            ),
+            (None, "trader" | "lookout" | "lookout_restricted" | "lookout_book") => read(
+                json!({ "origin": { "name": "Demo Collector", "line1": "42 Binder Lane", "line2": null, "city": "Evanston",
+                    "state": "IL", "postalCode": "60201", "country": "US" },
+                    "labelPreference": "prepaid-label", "shipFromLocationId": "sfl_2" }),
+                if session == "lookout_restricted" { "missing" } else { "enabled" },
+            ),
+            (None, "lister") => read(
+                json!({ "origin": { "name": "Lister Cards", "line1": "9 Dock Street", "line2": null, "city": "Evanston",
+                    "state": "il", "postalCode": "60202", "country": "US" },
+                    "labelPreference": "seller-label-later", "shipFromLocationId": "sfl_3" }),
+                "enabled",
             ),
             (None, "shipper") => {
                 read(json!({ "origin": origin, "labelPreference": "prepaid-label", "shipFromLocationId": "sfl_1" }), "enabled")

@@ -227,11 +227,12 @@ async function checkpoints(db: PgQueryable) {
     )
   ).rows;
 }
-// Every column of the pages, times as the server renders them.
+// Every column of the pages but `response_version`, times as the server renders them. The incumbent's worker runs the
+// three subscriptions together, so how often a page changed depends on which fact it applied first.
 async function pages(db: PgQueryable) {
   return (
     await db.query<{ page: Record<string, unknown> }>(
-      "SELECT to_jsonb(q) AS page FROM platform_operations_reported_content_queue_pages q ORDER BY target_type,target_id",
+      "SELECT to_jsonb(q) - 'response_version' AS page FROM platform_operations_reported_content_queue_pages q ORDER BY target_type,target_id",
     )
   ).rows.map((row) => row.page);
 }
@@ -248,11 +249,12 @@ async function outbox(db: PgQueryable) {
     )
   ).rows;
 }
+// Each topic's head is its newest outbox row. Which fact that is depends on the order the incumbent applied them in.
 async function heads(db: PgQueryable) {
   return (
     await db.query(
-      `SELECT h.topic,o.source_global_position::text AS position,o.projection_name,h.updated_at::text AS updated_at
-        FROM realtime_projection_topic_heads h JOIN realtime_projection_outbox o ON o.outbox_id=h.outbox_id ORDER BY h.topic`,
+      `SELECT h.topic,h.outbox_id=(SELECT max(t.outbox_id) FROM realtime_projection_outbox_topics t WHERE t.topic=h.topic) AS newest
+        FROM realtime_projection_topic_heads h ORDER BY h.topic`,
     )
   ).rows;
 }
@@ -774,7 +776,8 @@ it.skipIf(!config)(
         console.info("c: Platform Operations' refusals quarantine the same streams");
 
         // Marketplace, an earlier member: an unlisting whose enforcement names another source, a report with an unknown
-        // member, and a historical threshold PostgreSQL rejects. Its blocked streams halt the last member on both.
+        // member, and a historical threshold PostgreSQL rejects. Its blocked streams do not hold back the operators'
+        // facts about other targets.
         await operatorUnlist("lst_e1", MONDAY, {
           listingEnforcement: enforcement("automatic-report-threshold", mint("rpt"), MONDAY),
         });
@@ -783,21 +786,32 @@ it.skipIf(!config)(
         await autoUnlist("lst_e3", { autoUnlistedAt: MONDAY, threshold: 2.5 });
         await report("lst_e4", "other", MONDAY);
         await act("listing", "lst_e4", "dismiss", TUESDAY);
+        await report("lst_e5", "other", MONDAY);
+        await acknowledge("lst_e5", MONDAY, "2026-11-16T15:30:00.000Z");
         note("e", await probe());
         await ts();
         await parity();
+        note("e-states", (await states("lst_e2", "lst_e4", "lst_e5")).join(" "));
+        note("e-acknowledged", JSON.stringify(await times("lst_e5")));
         // Identity, the first: an account that reports itself.
         await profile(seller(50), "other", MONDAY, { reporterAccountId: seller(50) });
         await profile(seller(50), "other", MONDAY);
         await profile(seller(51), "other", MONDAY);
+        await act("account-profile", seller(51), "dismiss", TUESDAY);
+        await report("lst_i1", "other", MONDAY);
+        await acknowledge("lst_i1", MONDAY, "2026-11-16T15:30:00.000Z");
         note("i", await probe());
         await ts();
         await parity();
+        note("i-states", (await states(seller(50), seller(51), "lst_i1")).join(" "));
+        note("i-acknowledged", JSON.stringify(await times("lst_i1")));
         note(
           "i-blocked",
           JSON.stringify((await quarantine(native)).blocked.map((b) => [b.projection_key, b.deferred_event_count])),
         );
-        console.info("e, i: Marketplace's and Identity's refusals quarantine their streams and halt the later members");
+        console.info(
+          "e, i: Marketplace's and Identity's refusals quarantine their streams and hold back no other member",
+        );
 
         // An operator's retry of a blocked stream of each member re-applies the same fact, which still fails; retry
         // counts match. A stream with nothing blocked, and a checkpoint outside the group, too.
@@ -895,8 +909,12 @@ const RECEIPTS = [
   "g-steps=reset,completed 9:9:0 1063:60:0 2036:35:0",
   "g-after=applied 9:0:0 1063:0:0 2036:0:0",
   "c=applied 9:0:0 1063:0:0 2040:4:2",
-  "e=applied 9:0:0 1068:5:3",
-  "i=applied 12:3:1",
+  "e=applied 9:0:0 1069:6:3 2042:2:2",
+  "e-states=absent dismissed:standard:null:false:1 needs-review:standard:null:true:1",
+  'e-acknowledged=["2026-11-16T15:00:00+00:00","2026-11-16T15:30:00+00:00",null,"2026-11-18T23:00:00+00:00"]',
+  "i=applied 12:3:1 1070:1:3 2044:2:2",
+  "i-states=absent dismissed:standard:null:false:1 needs-review:standard:null:true:1",
+  'i-acknowledged=["2026-11-16T15:00:00+00:00","2026-11-16T15:30:00+00:00",null,"2026-11-18T23:00:00+00:00"]',
   'i-blocked=[["reported-content-queue-projection:identity:v1",1],["reported-content-queue-projection:marketplace:v1",1],["reported-content-queue-projection:marketplace:v1",0],["reported-content-queue-projection:marketplace:v1",0],["reported-content-queue-projection:platform-operations:v1",1],["reported-content-queue-projection:platform-operations:v1",0]]',
   "r-retry=still blocked",
   "r-retry=still blocked",

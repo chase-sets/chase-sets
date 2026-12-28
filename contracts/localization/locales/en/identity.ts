@@ -310,6 +310,8 @@ export const identityEnglishTranslations = {
   "identity.features.invitations.api.route.invitation.not.found": "Invitation not found.",
   "identity.features.invitations.api.route.forbidden": "Forbidden.",
   "identity.features.invitations.api.route.role.key.invalid": "Role key is invalid. Valid role keys: {validRoleKeys}.",
+  "identity.features.invitations.api.route.expires.at.invalid":
+    "Invitation expiry must be a date and time, such as 2026-12-31T00:00:00Z.",
   "identity.features.invitations.api.route.account.id.invalid":
     "Account must be selected from the account list before creating an invitation.",
   "identity.features.invitations.api.route.account.not.found":

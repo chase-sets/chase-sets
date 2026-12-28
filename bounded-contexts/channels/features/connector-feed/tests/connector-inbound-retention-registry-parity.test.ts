@@ -4,7 +4,6 @@ import { connectorInboundKinds } from "../domain/transport";
 import {
   ConnectorInboundRetentionRegistryError,
   connectorInboundKindRetention,
-  connectorInboundRetentionClasses,
   resolveConnectorInboundRetentionClasses,
 } from "../domain/retention";
 import { connectorInboundSchemaSql } from "../read-model/inbound-schema";
@@ -24,11 +23,6 @@ describe("connector-inbound-retention-registry-parity", () => {
         inboundKinds: ["order", "channel-order-fulfillment-observation/v1"],
       },
     ]);
-    expect(connectorInboundRetentionClasses).toEqual({
-      export: { retentionClass: "inventory-snapshot", windowSeconds: 604_800 },
-      order: { retentionClass: "order-observation", windowSeconds: 7_776_000 },
-      "channel-order-fulfillment-observation/v1": { retentionClass: "order-observation", windowSeconds: 7_776_000 },
-    });
   });
 
   it.each([

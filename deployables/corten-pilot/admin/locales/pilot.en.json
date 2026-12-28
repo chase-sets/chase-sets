@@ -79,7 +79,14 @@
     "image_urls_one": "{count} image URL",
     "image_urls_other": "{count} image URLs",
     "references_one": "{count} reference",
-    "references_other": "{count} references"
+    "references_other": "{count} references",
+    "choose_blueprint": "Choose a blueprint",
+    "choose_category": "Choose a category",
+    "choose_component": "Choose a component",
+    "choose_dimension": "Choose a dimension",
+    "choose_field": "Choose a field",
+    "record": "{name} ({key})",
+    "record_draft": "{name} ({key}), draft"
   },
   "access": {
     "view": "View",
@@ -88,6 +95,9 @@
     "back": "Go back",
     "breadcrumbs": "Breadcrumbs",
     "refused": "The change was not made.",
+    "invitation_unsent": "The invitation is saved, but we may not have emailed it to {email}. Choose Resend to try again.",
+    "invitation_unsent_unlisted": "The invitation is saved, but we may not have emailed it. Choose Resend next to it once it appears below.",
+    "invitation_unsent_limited": "The invitation is saved, but we didn't email it. Too many invitation emails were asked for. Try again in an hour.",
     "showing": "Showing {shown} of {total}.",
     "showing_people": "Showing {shown} of {total} people.",
     "all_memberships": "See all memberships",

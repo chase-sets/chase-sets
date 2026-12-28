@@ -24,6 +24,17 @@ pub struct List<T> {
     pub total: u32,
 }
 
+/// A record another one names, as the lists of blueprints, categories, components, dimensions and
+/// fields give it: what a form offers it by.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Named {
+    #[serde(alias = "blueprint_id", alias = "category_id", alias = "component_id", alias = "dimension_id", alias = "field_id")]
+    pub id: String,
+    pub key: String,
+    pub name: String,
+    pub status: String,
+}
+
 /// The Catalog API's `Dimension`, the fields shown.
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
 pub struct Dimension {

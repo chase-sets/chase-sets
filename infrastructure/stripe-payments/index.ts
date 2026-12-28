@@ -1,4 +1,4 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
   DeferredPaymentNotSent,
   isPaymentConfirmationTokenId,
@@ -39,8 +39,15 @@ import {
   ProviderWebhookError,
   requestProviderJson,
 } from "@chase-sets/http/provider-errors";
-import { centsToMoneyAmount, moneyToCents, tryMoneyToCents } from "@chase-sets/primitives/money";
+import { centsToMoneyAmount, tryMoneyToCents } from "@chase-sets/primitives/money";
 import { STRIPE_API_VERSION, STRIPE_REQUEST_TIMEOUT_MS } from "@chase-sets/stripe-config";
+import {
+  isDefinitiveStripeFailure,
+  moneyToMinorUnits,
+  readStripeWebhookEvent,
+  stripeAuthorization,
+  stripeEventOccurredAt,
+} from "@chase-sets/stripe-config/wire";
 import {
   executeGovernedProviderWrite,
   PaymentCreateRejected,
@@ -290,10 +297,6 @@ function metadataOrderIds(object: StripeWebhookObject) {
     .filter(Boolean);
 }
 
-function encodeBasicAuth(secretKey: string) {
-  return Buffer.from(`${secretKey}:`).toString("base64");
-}
-
 function normalizeMoneyAmount(value: string, fieldName: string) {
   const cents = tryMoneyToCents(value);
   if (cents === null) {
@@ -303,10 +306,6 @@ function normalizeMoneyAmount(value: string, fieldName: string) {
     throw new Error(`${fieldName} must be greater than zero.`);
   }
   return centsToMoneyAmount(cents);
-}
-
-function moneyToMinorUnits(amount: string) {
-  return Number(moneyToCents(amount));
 }
 
 function normalizeOptionalText(value?: string | null) {
@@ -696,20 +695,6 @@ function cardAuthenticationMetadataEntries(
   };
 }
 
-function occurredAtFromEvent(event: StripeEventEnvelope) {
-  const created = event.created;
-  const timestamp =
-    typeof created === "number"
-      ? created * 1000
-      : typeof created === "string" && /^\d+$/.test(created.trim())
-        ? Number.parseInt(created.trim(), 10) * 1000
-        : typeof created === "string"
-          ? Date.parse(created)
-          : Date.now();
-
-  return new Date(Number.isFinite(timestamp) ? timestamp : Date.now()).toISOString();
-}
-
 function stripeTimestampToIso(value: number | string | null | undefined) {
   if (typeof value === "number" && Number.isFinite(value)) {
     return new Date(value * 1000).toISOString();
@@ -889,101 +874,13 @@ function parseStripeResponse<T>(response: Response, body: unknown, paymentCreate
   return body as T;
 }
 
-function parseStripeSignature(signatureHeader: string | null) {
-  if (!signatureHeader) {
-    throw new Error("Stripe-Signature header is required.");
-  }
-
-  const parts = signatureHeader.split(",");
-  const timestamp = parts
-    .find((part) => part.trim().startsWith("t="))
-    ?.split("=")[1]
-    ?.trim();
-  const signatures = parts
-    .filter((part) => part.trim().startsWith("v1="))
-    .map((part) => part.split("=")[1]?.trim())
-    .filter((signature): signature is string => Boolean(signature));
-
-  if (!timestamp || signatures.length === 0) {
-    throw new Error("Stripe webhook signature is malformed.");
-  }
-
-  return { timestamp, signatures };
-}
-
-function parseStripeWebhookEnvelope(rawBody: string): StripeEventEnvelope {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(rawBody);
-  } catch (error) {
-    throw new ProviderWebhookError(
-      "schema-mismatch",
-      "Stripe webhook payload is not valid JSON.",
-      null,
-      null,
-      false,
-      error,
-    );
-  }
-
-  if (
-    !parsed ||
-    typeof parsed !== "object" ||
-    typeof (parsed as { id?: unknown }).id !== "string" ||
-    typeof (parsed as { type?: unknown }).type !== "string"
-  ) {
-    throw new ProviderWebhookError(
-      "schema-mismatch",
-      "Stripe webhook envelope is missing its id or type.",
-      null,
-      null,
-      false,
-    );
-  }
-
-  return parsed as StripeEventEnvelope;
-}
-
-function verifyStripeSignature(
-  rawBody: string,
-  signatureHeader: string | null,
-  webhookSecrets: readonly string[],
-  toleranceSeconds: number,
-) {
-  const parsed = parseStripeSignature(signatureHeader);
-  const timestamp = Number.parseInt(parsed.timestamp, 10);
-  if (!Number.isFinite(timestamp)) {
-    throw new Error("Stripe webhook signature timestamp is malformed.");
-  }
-  const now = Math.floor(Date.now() / 1000);
-  if (Math.abs(now - timestamp) > toleranceSeconds) {
-    throw new Error("Stripe webhook signature timestamp is outside tolerance.");
-  }
-
-  const payload = `${parsed.timestamp}.${rawBody}`;
-  let verified = false;
-  for (const webhookSecret of webhookSecrets) {
-    const expectedBuffer = Buffer.from(createHmac("sha256", webhookSecret).update(payload).digest("hex"), "hex");
-    for (const signature of parsed.signatures) {
-      const receivedBuffer = Buffer.from(signature, "hex");
-      verified =
-        (expectedBuffer.length === receivedBuffer.length && timingSafeEqual(expectedBuffer, receivedBuffer)) ||
-        verified;
-    }
-  }
-
-  if (!verified) {
-    throw new Error("Stripe webhook signature verification failed.");
-  }
-}
-
 function mapWebhookEvent(event: StripeEventEnvelope): PaymentProcessorWebhookEvent | null {
   const paymentObject = event.data?.object;
   if (!paymentObject) {
     return null;
   }
 
-  const occurredAt = occurredAtFromEvent(event);
+  const occurredAt = stripeEventOccurredAt(event);
   if (event.type === "radar.early_fraud_warning.created") {
     const warningReference = normalizeOptionalText(paymentObject.id ?? null);
     const chargeReference = stripeObjectReference(paymentObject.charge);
@@ -1192,6 +1089,26 @@ function mapWebhookEvent(event: StripeEventEnvelope): PaymentProcessorWebhookEve
         occurredAt,
       };
     case "checkout.session.expired":
+      if (paymentObject.mode === "setup") {
+        return {
+          eventId: event.id,
+          kind: "saved-payment-setup-failed",
+          processorName: "stripe",
+          processorPaymentKind: "checkout-session",
+          processorPaymentReference,
+          internalPaymentId,
+          // A setup session's payment status is always "no_payment_required", which would hide that it expired.
+          processorStatus: normalizeOptionalText(paymentObject.status) ?? "expired",
+          failureCode: null,
+          failureMessage: "Payment method setup expired before confirmation.",
+          occurredAt,
+          processorSetupReference: processorPaymentReference,
+          setupIntentReference: normalizeOptionalText(paymentObject.setup_intent ?? null),
+          savedPaymentConsentId,
+          savedPaymentConsentText,
+          savedPaymentMethod: null,
+        };
+      }
       return {
         eventId: event.id,
         kind: "payment-cancelled",
@@ -1392,7 +1309,7 @@ export function createStripePaymentProcessorGateway(
   options: StripePaymentProcessorGatewayOptions,
 ): PaymentProcessorGateway {
   const apiBaseUrl = options.apiBaseUrl?.trim() || "https://api.stripe.com";
-  const authorization = `Basic ${encodeBasicAuth(options.secretKey)}`;
+  const authorization = stripeAuthorization(options.secretKey);
   const webhookToleranceSeconds = options.webhookToleranceSeconds ?? 300;
   const statementDescriptorSuffix = resolveStatementDescriptorSuffix(options.statementDescriptorSuffix);
   const webhookSecrets = [options.webhookSecret, ...(options.previousWebhookSecrets ?? [])];
@@ -1564,13 +1481,7 @@ export function createStripePaymentProcessorGateway(
           "status" in body &&
           body.status === "succeeded",
       }),
-      definitiveFailure: (error) =>
-        error instanceof ProviderAdapterError &&
-        error.providerStatus !== undefined &&
-        error.providerStatus >= 400 &&
-        error.providerStatus < 500 &&
-        error.providerStatus !== 409 &&
-        error.providerStatus !== 429,
+      definitiveFailure: isDefinitiveStripeFailure,
     });
   }
 
@@ -2763,19 +2674,7 @@ export function createStripePaymentProcessorGateway(
       };
     },
     async parseWebhook(input) {
-      try {
-        verifyStripeSignature(input.rawBody, input.signatureHeader, webhookSecrets, webhookToleranceSeconds);
-      } catch (error) {
-        throw new ProviderWebhookError(
-          "signature-invalid",
-          error instanceof Error ? error.message : "Stripe webhook signature verification failed.",
-          null,
-          null,
-          true,
-          error,
-        );
-      }
-      const event = parseStripeWebhookEnvelope(input.rawBody);
+      const event = readStripeWebhookEvent<StripeEventEnvelope>(input, webhookSecrets, webhookToleranceSeconds);
       const mapped = mapWebhookEvent(event);
       if (!mapped) {
         throw new ProviderWebhookError(

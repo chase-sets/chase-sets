@@ -1,5 +1,6 @@
 import type { ProductKey } from "@chase-sets/primitives/catalog-identity";
 import {
+  getApplicableProductSelectionOptions,
   getOrderedProductSelectionDimensions,
   getProductSelectionOptionLabel,
   isProductSelectionDimensionActive,
@@ -27,6 +28,8 @@ export type InventoryProductOption = Readonly<{
   code: string;
   label_i18n?: unknown;
   label: string;
+  /** Present only on an option that depends on other dimensions' options. */
+  appliesWhen?: InventoryProductApplicabilityClause[];
 }>;
 
 export type InventoryProductDimension = Readonly<{
@@ -57,6 +60,7 @@ export function toInventoryItemProductSchema(schema: InventoryProductSchema | nu
 // re-exports keep this module's established names stable for existing consumers.
 export const getOptionLabel = getProductSelectionOptionLabel;
 export const isDimensionActive = isProductSelectionDimensionActive;
+export const getApplicableOptions = getApplicableProductSelectionOptions;
 export const getOrderedDimensions = getOrderedProductSelectionDimensions;
 export const normalizeSelectedOptionsForSchema = normalizeProductSelection;
 

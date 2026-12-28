@@ -3,7 +3,6 @@ import { isDeepStrictEqual } from "node:util";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
-import type { CatalogItemServices } from "../../../catalog-items/api/runtime";
 import {
   decideCatalogItem,
   evolveCatalogItem,
@@ -111,7 +110,8 @@ export type PromotionTargetSession = Readonly<{
   targetId: string;
   evidence: PromotionTargetDiscovery;
   append: (input: AppendToStreamInput) => Promise<readonly StoredEvent[]>;
-  commandHandler: CatalogItemServices["commandHandler"];
+  /** Appends what the commands decide in one transaction: every event in order, or none. */
+  applyCommands: (commands: readonly CatalogItemCommand[], context: EventStoreContext) => Promise<CatalogItemState>;
   preparePlan: (plan: PromotionTargetPlan) => Promise<number>;
   guard: (streamId: string, version: number) => void;
 }>;
@@ -398,31 +398,26 @@ export function createPromotionTargetExclusion(ports: {
           const results = await append([entry]);
           return results.find((result) => result.streamId === entry.streamId)!.storedEvents;
         },
-        async commandHandler(commandInput) {
+        async applyCommands(commands, context) {
           if (!planPrepared) throw new Error("promotion-target-plan-not-bound");
-          if (commandInput.streamId !== `catalog.item-${targetId}`) throw new Error("promotion-target-wrong-target");
-          const history = await readCompleteStream(ports.eventStore, { streamId: commandInput.streamId });
+          const streamId = `catalog.item-${targetId}`;
+          const history = await readCompleteStream(ports.eventStore, { streamId });
           const codec = createPassthroughDomainEventCodec<CatalogItemEvent>();
-          const before = history.map(codec.decode).reduce(evolveCatalogItem, initialCatalogItemState);
-          const version = history.at(-1)?.streamVersion ?? 0;
-          if (commandInput.expectedVersion !== undefined && commandInput.expectedVersion !== version)
-            throw new Error("promotion-target-command-version-changed");
-          const newEvents = decideCatalogItem(before, commandInput.command);
-          const results = await append([
+          let state = history.map(codec.decode).reduce(evolveCatalogItem, initialCatalogItemState);
+          const events = commands.flatMap((command) => {
+            const decided = decideCatalogItem(state, command);
+            state = decided.reduce(evolveCatalogItem, state);
+            return decided;
+          });
+          await append([
             {
-              streamId: commandInput.streamId,
-              expectedVersion: version,
-              events: newEvents.map(codec.encode),
-              context: commandInput.context,
+              streamId,
+              expectedVersion: history.at(-1)?.streamVersion ?? 0,
+              events: events.map(codec.encode),
+              context,
             },
           ]);
-          const storedEvents = results.find((result) => result.streamId === commandInput.streamId)!.storedEvents;
-          return {
-            state: newEvents.reduce(evolveCatalogItem, before),
-            version: storedEvents.at(-1)?.streamVersion ?? version,
-            newEvents,
-            storedEvents,
-          };
+          return state;
         },
         async preparePlan(plan) {
           if (planPrepared || plan.catalogItemId !== targetId) throw new Error("promotion-target-plan-conflict");

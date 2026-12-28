@@ -6,9 +6,10 @@
 //! | \`GET /catalog/catalog-items/{id}?afterWrite&done\` | the page |
 //! | \`GET .../publish\`, \`POST .../publish\` | the publish form with the readiness now (Recheck); publishes |
 //! | \`POST .../lifecycle\` | archives |
-//! | \`POST .../blueprint\`, \`.../metadata\`, \`.../tags\`, \`.../image-urls\`, \`.../image-fallback\` | the item's values |
+//! | \`GET .../blueprint\`, \`POST .../blueprint\` | Assign Blueprint (drawn when opened); assigns |
+//! | \`POST .../metadata\`, \`.../tags\`, \`.../image-urls\`, \`.../image-fallback\` | the item's values |
 //! | \`GET .../fields\`, \`POST .../fields\`, \`POST .../fields/{field_id}/clear\` | Set Field Value (drawn when opened); sets; clears |
-//! | \`POST .../categories\`, \`.../categories/{category_id}/remove\` | assigns, removes a category |
+//! | \`GET .../categories\`, \`POST .../categories\`, \`.../categories/{category_id}/remove\` | Assign Category (drawn when opened); assigns; removes |
 //! | \`POST .../catalog-item-references\`, \`.../product-references\`, each \`/unlink\`, \`/release\` | external references |
 //! | \`GET .../contents?expected_version\`, \`POST .../contents\`, \`POST .../contents/{line_id}/remove\` | Add content line (drawn when opened); adds; removes |
 //!
@@ -38,8 +39,10 @@ use super::{
         ActionInput, ContentLineInput, FallbackInput, FieldValueInput, IdInput, ListInput, MetadataInput, PublishInput,
         ReferenceInput, VersionInput, contents_version, line_input, parts,
     },
-    not_offered, receipt,
-    views::{self, ContentChoices, Draft, FieldChoices, ItemBack, ItemFold, ItemScreen, Labels, choice_label, ids::item as ids},
+    not_offered, receipt, records,
+    views::{
+        self, Assign, ContentChoices, Draft, FieldChoices, ItemBack, ItemFold, ItemScreen, Labels, choice_label, ids::item as ids,
+    },
 };
 use crate::{
     api::{ApiError, Caller, Method},
@@ -146,7 +149,7 @@ pub mod url {
         pub id: &'a str,
     }
 
-    #[route("/catalog/catalog-items/{id}/blueprint", post = blueprint)]
+    #[route("/catalog/catalog-items/{id}/blueprint", get = blueprint_dialog, post = blueprint)]
     pub struct Blueprint<'a> {
         pub id: &'a str,
     }
@@ -157,7 +160,7 @@ pub mod url {
         pub field_id: &'a str,
     }
 
-    #[route("/catalog/catalog-items/{id}/categories", post = assign_category)]
+    #[route("/catalog/catalog-items/{id}/categories", get = category_dialog, post = assign_category)]
     pub struct Categories<'a> {
         pub id: &'a str,
     }
@@ -564,7 +567,49 @@ async fn lifecycle(
     invalid(&req, &staff.viewer, &config, &headers, &id, &errors, form, ItemBack::Lifecycle(errors.clone())).await
 }
 
+/// Assign Blueprint or Assign Category opened: its dialog, with the records it picks from.
+async fn assign_dialog(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap, id: &str, which: Assign) -> HtmlResult {
+    let records = assignable(config, headers, which, req.t()).await;
+    let draft = Draft::new(IdInput::default());
+    let dialog = views::AssignDialog { t: req.t(), p: req.t(), id, which, form: &draft, records: &records };
+    opened(req, viewer, config, headers, id, dialog, ItemBack::Assign(which, draft.clone(), records.clone())).await
+}
+
+/// Assign Blueprint's or Assign Category's form, refused.
+async fn assign_refused(
+    req: &Req,
+    viewer: &Viewer,
+    config: &Shared,
+    headers: &HeaderMap,
+    id: &str,
+    which: Assign,
+    draft: Draft<IdInput>,
+) -> HtmlResult {
+    let records = assignable(config, headers, which, req.t()).await;
+    let form = views::AssignForm { t: req.t(), p: req.t(), id, which, form: &draft, records: &records };
+    let back = ItemBack::Assign(which, draft.clone(), records.clone());
+    invalid(req, viewer, config, headers, id, &draft.errors, form, back).await
+}
+
+async fn assignable(config: &Shared, headers: &HeaderMap, which: Assign, p: Pilot) -> views::Records {
+    let kind = match which {
+        Assign::Blueprint => Kind::Blueprints,
+        Assign::Category => Kind::Categories,
+    };
+    records(&caller(config, headers, None), kind, p).await
+}
+
 // The item's values.
+
+async fn blueprint_dialog(
+    req: Req,
+    corten::Caller(staff): corten::Caller<Staff<CatalogAccess>>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Params(route): Params<crate::catalog::item::url::Blueprint<'_>>,
+) -> HtmlResult {
+    assign_dialog(&req, &staff.viewer, &config, &headers, &route.id, Assign::Blueprint).await
+}
 
 async fn blueprint(
     req: Req,
@@ -583,17 +628,7 @@ async fn blueprint(
         }
         Err(errors) => errors,
     };
-    let t: Cat = req.t();
-    let draft = Draft { input, errors };
-    let action = url::Blueprint { id: &id }.href();
-    let form = views::IdForm {
-        id: ids::BLUEPRINT,
-        action: &action,
-        label: t.item_blueprint_id(),
-        submit: t.item_assign(),
-        form: &draft,
-    };
-    invalid(&req, &staff.viewer, &config, &headers, &id, &draft.errors, form, ItemBack::Blueprint(draft.clone())).await
+    assign_refused(&req, &staff.viewer, &config, &headers, &id, Assign::Blueprint, Draft { input, errors }).await
 }
 
 async fn metadata(
@@ -776,6 +811,16 @@ async fn clear_field(
     row_refused(&req, &staff.viewer, &config, &headers, &id, row, &[], errors).await
 }
 
+async fn category_dialog(
+    req: Req,
+    corten::Caller(staff): corten::Caller<Staff<CatalogAccess>>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Params(route): Params<crate::catalog::item::url::Categories<'_>>,
+) -> HtmlResult {
+    assign_dialog(&req, &staff.viewer, &config, &headers, &route.id, Assign::Category).await
+}
+
 async fn assign_category(
     req: Req,
     corten::Caller(staff): corten::Caller<Staff<CatalogAccess>>,
@@ -797,17 +842,7 @@ async fn assign_category(
         }
         Err(errors) => errors,
     };
-    let t: Cat = req.t();
-    let draft = Draft { input, errors };
-    let action = url::Categories { id: &id }.href();
-    let form = views::IdForm {
-        id: ids::CATEGORY,
-        action: &action,
-        label: t.item_category_id(),
-        submit: t.item_assign_2(),
-        form: &draft,
-    };
-    invalid(&req, &staff.viewer, &config, &headers, &id, &draft.errors, form, ItemBack::Category(draft.clone())).await
+    assign_refused(&req, &staff.viewer, &config, &headers, &id, Assign::Category, Draft { input, errors }).await
 }
 
 async fn remove_category(

@@ -71,7 +71,8 @@ describe("Corten public staging, first slice", () => {
       // Then for the native API host, which relays every production request to the TypeScript API.
       // Then for connecting real eBay accounts, which the production API and worker read two more entries for (#9305).
       // Then for the marketplace's links to the public site: production names where that site is.
-      "values.production.yaml": "1a8939aea46b7413c653f1cae17cd707283d81f326112ab2a27a827790bb3658",
+      // Then for opening Pokemon and Yu-Gi-Oh! single card imports in production (#9430).
+      "values.production.yaml": "28a0c2f1d358db4808fd40309aabc80f20a521699dfe854784d4d8add0c162bf",
     })) {
       expect(
         createHash("sha256")

@@ -111,7 +111,7 @@ describe("ebay receipt response envelope AC3", () => {
     expect(await response.json()).toEqual({ error: "receipt_lookup_deadline_exceeded" });
   });
   it("denies a service identity without the exact permission and all sibling operations", async () => {
-    for (const permissions of [["support.manage"], [], ["channels.receipt.lookup"]]) {
+    for (const permissions of [["support.manage", "support.platform.manage"], [], ["channels.receipt.lookup"]]) {
       const h = routes([]);
       const root = new Hono<ChannelsApiEnv>();
       root.use("*", async (c, next) => {

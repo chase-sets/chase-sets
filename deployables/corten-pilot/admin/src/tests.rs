@@ -21,6 +21,8 @@ use crate::{
 };
 
 const POLICIES: &str = "/api/marketplace/admin/postage-policies";
+/// Where Auth is asked to email an invitation's acceptance link.
+const LINK_API: &str = "/api/auth/invitations/acceptance-link/request";
 const RECEIPT: &str = r#"[{"sourceContextName":"ordering","maxGlobalPosition":"42","eventIds":["e1"]}]"#;
 
 /// A call the stand-in received.
@@ -238,6 +240,16 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
     if let Some(answer) = workspace_sso(&method, &uri, &headers) {
         return answer;
     }
+    // Auth emails an invitation's link, except for an operator whose session says it cannot.
+    if method == Method::POST && uri.path() == LINK_API {
+        if cookie.contains("mail-down") {
+            return refusal(StatusCode::SERVICE_UNAVAILABLE, "projection_freshness_timeout", "Try again in a moment.");
+        }
+        if cookie.contains("mail-limited") {
+            return refusal(StatusCode::TOO_MANY_REQUESTS, "rate_limit_exceeded", "Auth's own words.");
+        }
+        return Json(json!({ "invitationId": "ivt_1", "expiresAt": "2099-01-01T00:00:00.000Z" })).into_response();
+    }
     if let Some(answer) = auth(&method, uri.path(), &body) {
         return answer;
     }
@@ -318,10 +330,11 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
         } else if cookie.contains("chase_sets_session=platform-support-operator") {
             actor(&["support.platform.manage"])
         } else if cookie.contains("chase_sets_session=support-viewer") {
-            actor(&["support.view"])
+            actor(&["support.view", "support.manage"])
         } else if cookie.contains("chase_sets_session=support-remedies") {
             actor(&[
-                "support.manage",
+                "support.platform.view",
+                "support.platform.manage",
                 "support.remedies.propose",
                 "support.remedies.approve",
                 "support.remedies.override-return",
@@ -330,7 +343,7 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
                 "support.remedies.correct",
             ])
         } else if cookie.contains("chase_sets_session=support-agent") || cookie.contains("chase_sets_session=support-lag") {
-            actor(&["support.manage"])
+            actor(&["support.platform.manage"])
         } else if cookie.contains("chase_sets_session=intake-manager") {
             actor(&["return-intake.view", "return-intake.manage"])
         } else if cookie.contains("chase_sets_session=intake-viewer") {
@@ -3979,6 +3992,21 @@ async fn components_are_created_and_their_rules_added_and_removed() {
     assert!(html.contains(r#"action="/catalog/components/cmp_seed/field-rules/fld_seed/remove""#), "{html}");
     assert!(html.contains(r#"name="action" value="activate">Activate</button>"#), "{html}");
 
+    // A rule's dialog is drawn when it is opened: its field is picked by name. The dimensions are
+    // more than one read gives, so one is typed rather than some being out of reach.
+    for (kind, dialog, offered, typed) in [
+        ("field-rules", "Add Field Rule", r#"<option value="fld_seed""#, "Field ID"),
+        ("dimension-rules", "Add Dimension Rule", r#">Dimension ID</span>"#, r#"<option value="dim_seed""#),
+    ] {
+        let at = format!("/catalog/components/cmp_seed/{kind}");
+        assert!(html.contains(&format!(r#"method="get" action="{at}" data-patch"#)), "{at}: {html}");
+        for (patch, request) in [(true, opened(&at)), (false, get(&at, Some("staff")))] {
+            let (status, headers, html) = pilot.send(request).await;
+            assert_eq!((status, headers.contains_key("corten-patch")), (StatusCode::OK, patch), "{at}");
+            assert!(html.contains(dialog) && html.contains(offered) && !html.contains(typed), "{at}: {html}");
+        }
+    }
+
     let posts = [
         ("/catalog/components/cmp_seed/edit", "key=card-face&name=Card+front&description="),
         ("/catalog/components/cmp_seed/field-rules", "field_id=+fld_x+&required=on"),
@@ -4031,8 +4059,13 @@ async fn components_are_created_and_their_rules_added_and_removed() {
         .collect();
     assert_eq!(
         reads,
-        ["/api/catalog/components?hasFieldRules=true&limit=50&offset=0", "/api/catalog/components/cmp_seed"],
-        "the list and the page; the edit reads nothing"
+        [
+            "/api/catalog/components?hasFieldRules=true&limit=50&offset=0",
+            "/api/catalog/components/cmp_seed",
+            "/api/catalog/components/cmp_seed",
+            "/api/catalog/components/cmp_seed",
+        ],
+        "the list, the page, and the page with each rule's dialog open; the edit reads nothing"
     );
 }
 
@@ -4106,7 +4139,7 @@ async fn blueprints_are_created_and_their_components_attached_and_rules_set() {
     assert!(headers.contains_key("corten-patch"), "{headers:?}");
     assert!(html.contains(r#"value="fld_seed""#) && html.matches(r#"name="field_id""#).count() == 1, "{html}");
     assert!(html.contains(r#"name="required" value="0" checked"#), "{html}");
-    let detail_read = pilot.catalog_calls().into_iter().last().unwrap();
+    let detail_read = pilot.catalog_calls().into_iter().rfind(|c| c.path.starts_with("/api/catalog/blueprints/")).unwrap();
     assert_eq!(detail_read.path, "/api/catalog/blueprints/bpr_seed");
     assert!(detail_read.headers.contains_key("chase-sets-read-after-write"), "the read waits for the page's write");
     let (_, _, html) = pilot.send(opened("/catalog/blueprints/bpr_seed/dimension-rules")).await;
@@ -4198,6 +4231,32 @@ async fn a_blueprint_in_use_only_offers_its_dimension_rules() {
         assert!(html.contains("An active blueprint can only allow more options."), "{html}");
         assert!(html.contains(r#"value="chc_new""#), "{html}");
     }
+}
+
+#[tokio::test]
+async fn a_blueprints_component_and_an_items_blueprint_and_category_are_picked_by_name() {
+    let pilot = Pilot::new().await;
+    let item = "/catalog/catalog-items/cat_box";
+    for (at, option) in [
+        (
+            "/catalog/blueprints/bpr_seed/components".to_owned(),
+            r#"<option value="cmp_seed">Card face (card-face), draft</option>"#,
+        ),
+        (format!("{item}/categories"), r#"<option value="ctg_seed""#),
+        (format!("{item}/blueprint"), r#"<option value="bpr_seed""#),
+    ] {
+        let (status, headers, html) = pilot.send(opened(&at)).await;
+        assert_eq!(status, StatusCode::OK, "{at}: {html}");
+        assert!(headers.contains_key("corten-patch"), "{at}: {headers:?}");
+        assert!(html.contains(option) && html.contains(r#"<option value="">Choose a "#), "{at}: {html}");
+    }
+    // Refused, the form still offers them, and nothing is sent.
+    for patch in [true, false] {
+        let (status, _, html) = pilot.send(post(&format!("{item}/categories"), "id=", patch)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+        assert!(html.contains("Enter a value.") && html.contains(r#"<option value="ctg_seed""#), "{html}");
+    }
+    assert!(pilot.catalog_writes().is_empty());
 }
 
 #[tokio::test]
@@ -7731,6 +7790,110 @@ async fn a_workspace_form_writes_to_identity_and_reads_the_page_after_it() {
 }
 
 #[tokio::test]
+async fn an_invitation_and_a_resend_are_each_emailed_once_identity_has_them() {
+    let pilot = Pilot::new().await;
+    let posts =
+        |pilot: &Pilot| -> Vec<Call> { pilot.calls_to("/api/").into_iter().filter(|c| c.method == Method::POST).collect() };
+    let json = |call: &Call| -> Value { serde_json::from_str(&call.body).unwrap() };
+
+    let body = "intent=create-invitation&email=new2%40example.test&roleKey=manager";
+    let mut req = post_as("access-admin", "/access/accounts/acc_1", body, false);
+    let peer: std::net::SocketAddr = "203.0.113.9:50000".parse().unwrap();
+    req.extensions_mut().insert(corten::PeerAddr(peer));
+    let (status, headers, _) = pilot.send(req).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let to = headers[header::LOCATION].to_str().unwrap();
+    assert!(to.starts_with("/access/accounts/acc_1?tab=team&afterWrite=") && !to.contains("unsent"), "{to}");
+    let sent = posts(&pilot);
+    assert_eq!(sent.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), ["/api/identity/invitations", LINK_API]);
+    let invitation = json(&sent[0])["invitationId"].as_str().unwrap().to_owned();
+    assert_eq!(json(&sent[1]), json!({ "invitationId": invitation, "landingPath": format!("/invite/{invitation}") }));
+    assert!(sent[1].headers.contains_key("chase-sets-read-after-write"), "Auth reads the invitation after its write");
+    assert_eq!(sent[1].headers["x-forwarded-for"], "203.0.113.9", "the browser's address, for Auth's limit");
+
+    let body = "intent=resend-invitation&invitationId=inv_1";
+    let (status, headers, _) = pilot.send(post_as("access-admin", "/access/accounts/acc_1", body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let to = headers[header::LOCATION].to_str().unwrap();
+    assert!(to.starts_with("/access/accounts/acc_1?tab=team&invitation=inv_1&afterWrite=") && !to.contains("unsent"), "{to}");
+    let sent = posts(&pilot);
+    assert_eq!(
+        sent[2..].iter().map(|c| c.path.as_str()).collect::<Vec<_>>(),
+        ["/api/identity/invitations/inv_1/resend", LINK_API]
+    );
+    let expires = json(&sent[2])["expiresAt"].as_str().unwrap().to_owned();
+    let expires = time::OffsetDateTime::parse(&expires, &time::format_description::well_known::Rfc3339).unwrap();
+    assert!(expires > time::OffsetDateTime::now_utc() + time::Duration::days(6), "a new link gets a new week: {expires}");
+    assert_eq!(json(&sent[3])["invitationId"], "inv_1");
+
+    let body = "intent=create-invitation&email=taken%40example.test&roleKey=viewer";
+    let (status, _, _) = pilot.send(post_as("access-admin", "/access/accounts/acc_1", body, false)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    for intent in ["create-invitation&email=x%40example.test", "resend-invitation&invitationId=inv_1"] {
+        let body = format!("intent={intent}");
+        let (status, _, _) = pilot.send(post_as("access-staff", "/access/accounts/acc_1", &body, false)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{intent}");
+    }
+    assert_eq!(pilot.calls_to(LINK_API).len(), 2, "an invitation Identity or the page refused is not emailed");
+}
+
+#[tokio::test]
+async fn an_invitation_saved_but_not_emailed_says_so_and_offers_resend() {
+    let pilot = Pilot::new().await;
+    let session = "access-admin-mail-down";
+    let body = "intent=create-invitation&email=new2%40example.test&roleKey=manager";
+    let (status, headers, _) = pilot.send(post_as(session, "/access/accounts/acc_1", body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "the invitation is saved");
+    let created = headers[header::LOCATION].to_str().unwrap().to_owned();
+    assert!(created.contains("&invitation=ivt_") && created.contains("&unsent=unconfirmed"), "{created}");
+    let (status, _, html) = pilot.send(get(&created, Some(session))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(
+        html.contains("The invitation is saved, but we may not have emailed it. Choose Resend next to it once it appears below."),
+        "not listed yet: {html}"
+    );
+
+    let body = "intent=resend-invitation&invitationId=inv_1";
+    let (status, headers, _) = pilot.send(post_as(session, "/access/accounts/acc_1", body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let resent = headers[header::LOCATION].to_str().unwrap().to_owned();
+    assert!(resent.contains("&invitation=inv_1") && resent.contains("&unsent=unconfirmed"), "{resent}");
+    let (_, _, html) = pilot.send(get(&resent, Some(session))).await;
+    let words = "The invitation is saved, but we may not have emailed it to new@example.test. Choose Resend to try again.";
+    let notice = &html[html.find(words).unwrap_or_else(|| panic!("the page says so: {html}"))..];
+    let notice = &notice[..notice.find("</form>").expect("a form in the notice")];
+    assert!(notice.contains(r#"value="resend-invitation""#) && notice.contains(r#"value="inv_1""#), "{notice}");
+    let expiry = r#"name="expiresAt" value="2026-11-05T12:00:00.000Z""#;
+    assert!(notice.contains(expiry), "a server of the release before needs the expiry: {notice}");
+    assert_eq!(html.matches(expiry).count(), 2, "the notice's form and the row's: {html}");
+
+    let (_, _, html) = pilot.send(get(&resent, Some("accounts-only"))).await;
+    assert!(!html.contains(words), "only who may resend is told to: {html}");
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_1?tab=team&invitation=inv_1", Some(session))).await;
+    assert!(!html.contains(words), "{html}");
+    let odd = "/access/accounts/acc_1?tab=team&invitation=inv_1&unsent=Call%20this%20number";
+    let (_, _, html) = pilot.send(get(odd, Some(session))).await;
+    assert!(!html.contains(words) && !html.contains("Call this number"), "the address only carries a code: {html}");
+}
+
+#[tokio::test]
+async fn an_invitation_refused_an_email_for_now_says_when_to_try_again() {
+    let pilot = Pilot::new().await;
+    let session = "access-admin-mail-limited";
+    let words = "we didn&#39;t email it. Too many invitation emails were asked for. Try again in an hour.";
+    for form in ["create-invitation&email=new2%40example.test&roleKey=manager", "resend-invitation&invitationId=inv_1"] {
+        let body = format!("intent={form}");
+        let (status, headers, _) = pilot.send(post_as(session, "/access/accounts/acc_1", &body, false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "the invitation is saved: {form}");
+        let to = headers[header::LOCATION].to_str().unwrap().to_owned();
+        assert!(to.contains("&unsent=limited"), "{to}");
+        let (_, _, html) = pilot.send(get(&to, Some(session))).await;
+        assert!(html.contains(words) && !html.contains("Choose Resend"), "{form}: {html}");
+        assert_eq!(html.matches(r#"value="resend-invitation""#).count(), 1, "only the row's Resend: {html}");
+    }
+}
+
+#[tokio::test]
 async fn a_workspace_whose_write_is_not_readable_yet_is_read_without_it() {
     let pilot = Pilot::new().await;
     let uri = format!("/access/accounts/acc_1?tab=team&afterWrite={}", fresh_receipt());
@@ -8052,7 +8215,7 @@ const LOOKUP: &str = "/api/platform/support-reference-lookup";
 async fn reference_lookup_finds_the_record_a_reference_names_and_links_its_admin_page() {
     let pilot = Pilot::new().await;
     let search = "/support/reference-lookup?reference=+ORD-A1B2C3D4+";
-    assert_eq!(pilot.send(get(search, Some("support-agent"))).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(pilot.send(get(search, Some("support-viewer"))).await.0, StatusCode::FORBIDDEN);
     assert!(pilot.calls_to(LOOKUP).is_empty(), "scoped support cannot query the platform lookup");
 
     let operator = Some("platform-support-operator");
@@ -8344,7 +8507,17 @@ async fn support_requests_reads_the_queue_with_the_filters_admin_web_offers() {
     assert!(html.contains(r#"aria-current="page">Ready for support</a>"#), "the status tab: {html}");
     assert!(marks_current(&html, "/support/requests"), "the nav serves it: {html}");
     assert!(!page_body(&html).contains("<dialog"), "no sheet without a request: {html}");
-    assert_eq!(pilot.send(get("/support/requests", Some("feedback-viewer"))).await.0, StatusCode::FORBIDDEN);
+    // Nor does an account's own support person, who may open only that account's requests.
+    let sent = pilot.calls_to(SUPPORT_REQUESTS).len();
+    for other in ["feedback-viewer", "support-viewer"] {
+        assert_eq!(pilot.send(get("/support/requests", Some(other))).await.0, StatusCode::FORBIDDEN, "{other}");
+        assert_eq!(pilot.send(post_as(other, "/support/requests", "", false)).await.0, StatusCode::FORBIDDEN, "{other}");
+        let act = post_as(other, "/support/requests/req_1", "intent=note&summary=Called", false);
+        assert_eq!(pilot.send(act).await.0, StatusCode::FORBIDDEN, "{other}");
+        let photo = get("/support/requests/req_1/attachments/sea_abc123", Some(other));
+        assert_eq!(pilot.send(photo).await.0, StatusCode::FORBIDDEN, "{other}");
+    }
+    assert_eq!(pilot.calls_to(SUPPORT_REQUESTS).len(), sent);
 }
 
 #[tokio::test]
@@ -8708,8 +8881,13 @@ async fn the_ebay_lookup_shows_the_counts_and_a_user_ids_unexpired_receipts() {
     let (status, _, html) = pilot.send(post_as("support-agent", at, "userId=", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
 
-    assert_eq!(pilot.send(get(at, Some("feedback-viewer"))).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(pilot.send(post_as("feedback-viewer", at, "userId=ebay-user-1", false)).await.0, StatusCode::FORBIDDEN);
+    // A seller's own support permissions open neither the page nor the lookup.
+    let sent = pilot.calls_to(EBAY_DELETION).len();
+    for other in ["feedback-viewer", "support-viewer"] {
+        assert_eq!(pilot.send(get(at, Some(other))).await.0, StatusCode::FORBIDDEN, "{other}");
+        assert_eq!(pilot.send(post_as(other, at, "userId=ebay-user-1", false)).await.0, StatusCode::FORBIDDEN, "{other}");
+    }
+    assert_eq!(pilot.calls_to(EBAY_DELETION).len(), sent);
 }
 
 #[tokio::test]

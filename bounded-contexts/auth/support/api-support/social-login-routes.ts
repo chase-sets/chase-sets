@@ -1,5 +1,5 @@
 import { t } from "@chase-sets/localization";
-import { isSocialLoginProviderKey } from "@chase-sets/auth-context";
+import { isSocialLoginProviderKey, ROLE_PERMISSIONS } from "@chase-sets/auth-context";
 import { resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
 import {
   authSecurityLifetimesOf,
@@ -13,6 +13,7 @@ import {
   createRedirectResponse,
 } from "../auth-support/http";
 import { consumeSocialLoginState, insertSocialLoginState } from "../auth-support/store";
+import { insertCreatedAuthIdentityAccountMirror } from "../auth-support/identity-projection";
 import { getSafeSameSitePath } from "../auth-support/same-site-path";
 import {
   AdminWorkspaceEligibilityError,
@@ -25,6 +26,7 @@ import type { SocialLoginProviderName } from "../social-login-support/providers"
 import {
   createIdentityMutations,
   createOwnedUserDisplayName,
+  freshWriteReceiptFromMutations,
   getBootstrapContext,
   readIdentityMutationConflict,
   readRegistrationConsentRejection,
@@ -321,8 +323,10 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
       return redirectToFallback("provider_already_linked");
     }
 
-    let user: Awaited<ReturnType<AuthServices["identity"]["getUser"]>> | null = null;
-    let accountId: string | undefined;
+    let user: Pick<NonNullable<Awaited<ReturnType<AuthServices["identity"]["getUser"]>>>, "user_id" | "status"> | null =
+      null;
+    let created: Readonly<{ accountId: string; membershipId: string; displayName: string }> | null = null;
+    const identityWrites: unknown[] = [];
     let emailForNewLink: string | undefined;
 
     if (adminDestination && adminDestination.surface !== "legacy") {
@@ -364,11 +368,12 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
             return redirectToFallback(admission.failure.body.error.code, journey);
           }
 
+          const displayName = profile.displayName?.trim() || createOwnedUserDisplayName(email);
           let identity: Awaited<ReturnType<typeof identityMutations.createPersonalIdentity>>;
           try {
             identity = await identityMutations.createPersonalIdentity({
               email,
-              displayName: profile.displayName?.trim() || createOwnedUserDisplayName(email),
+              displayName,
               givenName: profile.givenName?.trim() || undefined,
               familyName: profile.familyName?.trim() || undefined,
               registrationConsent: await resolveUnaffirmedRegistrationConsent(identityMutations),
@@ -389,8 +394,10 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
 
             throw error;
           }
-          accountId = identity.accountId;
-          user = await services.identity.getUser(identity.userId);
+          // Identity's answer, not Auth's copy: that copy may not have the new person yet.
+          identityWrites.push(identity);
+          created = { accountId: identity.accountId, membershipId: identity.membershipId, displayName };
+          user = { user_id: identity.userId, status: "active" };
         }
       }
     }
@@ -409,21 +416,32 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
 
     if (emailForNewLink) {
       try {
-        await identityMutations.linkSocialLogin({
-          userId: user.user_id,
-          providerName,
-          providerSubject: profile.providerSubject,
-          email: emailForNewLink,
-        });
-        if (profile.emailVerified) {
-          await identityMutations.verifyEmailContactMethod({
+        identityWrites.push(
+          await identityMutations.linkSocialLogin({
             userId: user.user_id,
+            providerName,
+            providerSubject: profile.providerSubject,
             email: emailForNewLink,
-          });
+          }),
+        );
+        if (profile.emailVerified) {
+          identityWrites.push(
+            await identityMutations.verifyEmailContactMethod({
+              userId: user.user_id,
+              email: emailForNewLink,
+            }),
+          );
         }
       } catch (error) {
         return fallback(socialLoginLinkFailureCode(error));
       }
+    }
+
+    if (created) {
+      await insertCreatedAuthIdentityAccountMirror(services.db, {
+        accountId: created.accountId,
+        displayName: created.displayName,
+      });
     }
 
     try {
@@ -435,10 +453,26 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
           })
         : await startInteractiveAuth(services, {
             userId: user.user_id,
-            accountId,
+            accountId: created?.accountId,
             authenticationMethod: providerName as AuthMethod,
             context: getBootstrapContext(c),
+            membershipsOverride: created
+              ? [
+                  {
+                    membershipId: created.membershipId,
+                    accountId: created.accountId,
+                    roleKey: "owner",
+                    status: "active",
+                    rolePermissions: ROLE_PERMISSIONS.owner,
+                  },
+                ]
+              : undefined,
           });
+
+      // The next page reads Auth's copy of the person, and no web app sits in front of this
+      // callback to wait for it. The wait is bounded, and running out never stops the sign-in.
+      const freshWriteReceipt = freshWriteReceiptFromMutations(identityWrites);
+      if (freshWriteReceipt) await services.awaitSocialSignInProjectionFreshness?.(freshWriteReceipt);
 
       return callbackResponse(
         completeSocialLoginAuthentication(

@@ -263,6 +263,8 @@ async fn version_schema(handler: &Handler<'_>, blueprint: &str) -> Result<Option
                     code: text("code"),
                     label_i18n: row.get("label_i18n").cloned().unwrap_or(Value::Null),
                     label: text("label"),
+                    applies_when: schema::clauses(row.get("applies_when"))
+                        .map_err(|_| Error::State)?,
                 },
             );
         }
