@@ -120,9 +120,8 @@ describeDb("waits for handled events only", () => {
     await bootstrapContextDatabase(deskModule, pools.desk);
     runtime = createRuntime(single);
     for (const contextName of ["shop", "desk"]) await syncContextProjectionGroups(runtime, contextName);
-    // Every checkpoint stands on something it has applied.
-    await append("shop.item-first", [ITEM]);
     await append("shop.note-first", [NOTE]);
+    await append("shop.item-first", [ITEM]);
     await drainContextRuntime(runtime);
   });
 
