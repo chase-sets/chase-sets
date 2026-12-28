@@ -51,13 +51,7 @@ pub struct SecretId;
 
 /// The page.
 #[component(css)]
-pub fn SecurityPage<'a>(
-    t: SecurityMsg,
-    p: Pilot,
-    clock: Clock,
-    viewer: &'a Viewer,
-    screen: &'a SecurityScreen,
-) -> impl Render {
+pub fn SecurityPage<'a>(t: SecurityMsg, p: Pilot, clock: Clock, viewer: &'a Viewer, screen: &'a SecurityScreen) -> impl Render {
     let user = &screen.user;
     let methods = if user.auth_methods.is_empty() {
         p.account_pages_security_no_methods().to_owned()

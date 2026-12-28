@@ -14954,8 +14954,7 @@ const PASSKEYS_API: &str = "/api/auth/passkeys";
 fn auth_passkeys(session: &str, method: &Method, path: &str) -> Option<Response> {
     let rest = path.strip_prefix(PASSKEYS_API)?;
     if method == Method::GET && rest.is_empty() {
-        let phone =
-            json!({ "id": "crd_phone", "addedAt": "2026-10-24T03:53:46.180Z", "lastUsedAt": "2026-12-01T15:00:00.000Z" });
+        let phone = json!({ "id": "crd_phone", "addedAt": "2026-10-24T03:53:46.180Z", "lastUsedAt": "2026-12-01T15:00:00.000Z" });
         let key = json!({ "id": "crd_key", "addedAt": "2026-03-22T12:00:00.000Z", "lastUsedAt": null });
         return Some(match session {
             "guard_down" => refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Boom."),

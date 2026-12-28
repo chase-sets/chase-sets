@@ -2346,11 +2346,15 @@ async function ownPasskeys(js, theme, forcedColors = "none") {
     await expect(asks).toBeHidden();
     await removes.last().tap();
     await asks.getByRole("button", { name: "Remove passkey", exact: true }).tap();
-    await expect(main.getByText("Your passkey was removed. You're signed out everywhere else.")).toBeInViewport({ ratio: 1 });
+    await expect(main.getByText("Your passkey was removed. You're signed out everywhere else.")).toBeInViewport({
+      ratio: 1,
+    });
 
     // A removal that was not confirmed says so first, and the same one can be sent again.
     await visit(page, "/account/security");
-    await page.locator("#remove-passkey-dialog-crd_key input[name=passkey_id]").evaluate((el) => (el.value = "crd_down"));
+    await page
+      .locator("#remove-passkey-dialog-crd_key input[name=passkey_id]")
+      .evaluate((el) => (el.value = "crd_down"));
     await center(removes.last());
     await removes.last().tap();
     await asks.getByRole("button", { name: "Remove passkey", exact: true }).tap();
