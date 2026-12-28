@@ -88,6 +88,13 @@ async function seed(db: PgQueryable) {
     FROM generate_series(1,10) AS n`,
     [vector(1), vector(0.5)],
   );
+  await db.query(
+    `UPDATE discovery_search_items AS item SET blueprint_id=printed.blueprint_id,
+      field_filter_values=jsonb_build_array(jsonb_build_object('fieldId','fld_seed_card_variant','valueLabel',printed.label))
+    FROM (VALUES ('peer','bpr_seed_pokemon_card_single','1st Edition'),('tie-1','bpr_seed_magic_sealed_product','deck'),
+      ('by-slug','bpr_seed_yugioh_card_print','Foil')) AS printed(id,blueprint_id,label)
+    WHERE item.catalog_item_id=printed.id`,
+  );
 }
 async function mounted(db: PgQueryable, i: number) {
   const request = requests[i]!;
@@ -128,9 +135,14 @@ async function mounted(db: PgQueryable, i: number) {
   expect(response.status).toBe(mode === "not_found" ? 404 : 200);
   if (mode !== "not_found") {
     expect(body).toMatchObject({ mode, count });
-    if (mode === "semantic") expect(body.items?.[0]?.catalog_item_id).toBe("peer");
+    if (mode === "semantic")
+      expect(body.items?.[0]).toMatchObject({ catalog_item_id: "peer", card_variant: "1st Edition" });
     if (mode === "semantic" && count > 1)
-      expect(body.items?.[1]).toMatchObject({ catalog_item_id: "tie-1", image_urls: ["raw", " spaced "] });
+      expect(body.items?.[1]).toMatchObject({
+        catalog_item_id: "tie-1",
+        card_variant: null,
+        image_urls: ["raw", " spaced "],
+      });
   }
   return { trace, page: { status: response.status, headers: Object.fromEntries(response.headers), body } };
 }

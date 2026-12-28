@@ -14,7 +14,7 @@ import {
   type ProjectionCascadeController,
   type ProjectionCascadeCursor,
 } from "@chase-sets/event-core-postgres";
-import { SUBSCRIPTION_CHECKPOINTS_TABLE } from "./schema";
+import { PROJECTION_GROUP_GENERATIONS_TABLE, SUBSCRIPTION_CHECKPOINTS_TABLE } from "./schema";
 import { withProjectionTransaction } from "./projection-transactions";
 
 const CASCADE_PROGRESS_TABLE = "event_projection_cascade_progress";
@@ -960,6 +960,27 @@ export async function deleteSubscriptionCheckpoint(
   context?.throwIfLeaseLost?.();
   await clearCascadeProgress(db, checkpointKey);
   await clearProjectionErrors(db, checkpointKey);
+}
+
+/**
+ * Counts a rebuild that runs without the group's own rebuild state, so that a reader that keeps what it derived from
+ * the group's rows notices it. A generation that is rebuilding or failed changes once the group's own rebuild ends.
+ */
+export async function advanceActiveProjectionGeneration(
+  db: PgQueryable,
+  group: Readonly<{ targetContextName: string; projectionName: string }>,
+): Promise<void> {
+  await db.query(
+    `UPDATE ${PROJECTION_GROUP_GENERATIONS_TABLE} AS generation
+     SET active_generation = generation.active_generation + 1,
+         cutover_at = now(),
+         updated_at = now()
+     WHERE generation.target_context_name = $1
+       AND generation.projection_name = $2
+       AND generation.state = 'active'
+       AND generation.rebuilding_generation IS NULL`,
+    [group.targetContextName, group.projectionName],
+  );
 }
 
 async function clearProjectionErrors(db: PgQueryable, projectionKey: string): Promise<void> {

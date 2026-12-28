@@ -389,6 +389,10 @@ describe("product content runtime", () => {
     await expect(
       services.replaceProductContents({ ...bundle, containerSelectedOptions: [color] }, context),
     ).rejects.toThrow("apply to the other selected options");
+    const loneBlue = bundle.lines.map((line) => ({ ...line, containedSelectedOptions: [color] }));
+    await expect(
+      services.replaceProductContents({ ...bundle, containerSelectedOptions: [size], lines: loneBlue }, context),
+    ).rejects.toThrow("apply to the other selected options");
     await expect(
       services.replaceProductContents(
         { ...bundle, containerSelectedOptions: [{ dimensionId: "finish", optionId: "unlisted" }] },

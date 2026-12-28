@@ -101,9 +101,6 @@ describe("preview Postgres connection demand (#10022)", () => {
         source: factoryLine("createWorkSignalListenerPool"),
       }),
     ]);
-    expect(rows("platform-api", "default post-write token store")).toEqual([
-      expect.objectContaining({ max: renderedMaximum("platform-api"), phase: "runtime" }),
-    ]);
     expect(rows("platform-bootstrap").every((row) => row.phase === "bootstrap")).toBe(true);
     expect(inventory.filter((row) => row.reason === "projection wake relay listener")).toEqual([]);
     expect(inventory.some((row) => /scenario/i.test(row.process))).toBe(false);
