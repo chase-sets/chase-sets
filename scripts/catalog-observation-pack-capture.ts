@@ -48,7 +48,10 @@ const DEFAULT_SPACE_REGION = "nyc3";
 const DEFAULT_SPACE_ENDPOINT = "https://nyc3.digitaloceanspaces.com";
 
 export type ObservationPackCapturePresetKey =
-  "pokemon-prismatic-evolutions" | "mtg-time-spiral" | "one-piece-romance-dawn" | "lorcana-the-first-chapter";
+  | "pokemon-prismatic-evolutions"
+  | "mtg-time-spiral"
+  | "one-piece-romance-dawn"
+  | "lorcana-the-first-chapter";
 
 type ObservationPackCapturePreset = Readonly<{
   key: ObservationPackCapturePresetKey;
