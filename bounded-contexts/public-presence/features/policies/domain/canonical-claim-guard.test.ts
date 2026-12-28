@@ -805,7 +805,7 @@ const registrationCitationAuthorityRows: readonly RegistrationCitationAuthorityR
     occurrence: {
       policyKey: "privacy-policy",
       sectionId: "data-categories-and-sources",
-      fieldPath: "reviewManifest.productTruthRefs[35]",
+      fieldPath: "reviewManifest.productTruthRefs[36]",
       ref: registrationFieldsRef,
     },
     union: "fields",
@@ -1165,7 +1165,11 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // citation unchanged. C1-C7 normalization is unchanged.
   // Repinned when the Stripe adapters' shared plumbing moved to stripe-config: the recipients section cites the start
   // of the card payment request, which moved from 1577-1598 to 1488-1509. C1-C7 normalization is unchanged.
-  [citationFencePaths.privacyPolicy]: "f8a9c61cc17f8a7bab6dfc0a3e6d927c36d62567e62097ed3fdb5c1d5c595501",
+  // Repinned for #13726: the categories section says that a buyer's name and address a seller enters for a return
+  // label go to the postage provider and that only a hash of the reviewed shipment is kept. Its new pilot-evidenced
+  // ref moves the registration ref from productTruthRefs[35] to [36] with its citation unchanged. C1-C7
+  // normalization is unchanged.
+  [citationFencePaths.privacyPolicy]: "74239188f2727c77f091f587ae7a64e7585af31ef2b1858395085aeca5c7fbc1",
   // Repinned for #11849: the quote function ref follows the same move to 79-105.
   // Repinned after the fee band category lists were deleted: the policy definition ref moved to 138-145 and
   // the quote function ref to 70-94.
