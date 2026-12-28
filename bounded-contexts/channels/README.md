@@ -70,7 +70,7 @@ sales are on, a connector that says `shipping` also answers how a waiting order
 ships and where to; one read without that answer is read once more. If the worker crashes before completion, the
 window holds through lease expiry plus at least a minute. Order rereads during
 recovery need a new window. The stricter staged and per-pull request pacing
-still applies within a dispatch. The provider-free canary needs no window.
+still applies within a dispatch.
 The background runs retention first on boot, update, work and unpair, then calls
 the supplied coordinator with current revision-qualified authority. Unpair
 permits reports only and leaves both journal stores intact. Malformed claims

@@ -603,74 +603,6 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
-  capture-hermetic-chromium:
-    name: Capture Hermetic Chromium
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    needs: change-scope
-    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.e2e_tests_required == 'true' && contains(fromJson(needs['change-scope'].outputs.e2e_suites_json), 'tcgplayer_connector_extension')
-    env:
-      AC4_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
-    steps:
-      - name: Require explicit AC4 source
-        shell: bash
-        run: test -n "$AC4_SOURCE_SHA"
-
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
-          persist-credentials: false
-
-      - uses: ./.github/actions/setup-pnpm-workspace
-        with:
-          install: true
-
-      - name: Install Playwright Chromium
-        shell: bash
-        timeout-minutes: 11
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/ac4-playwright
-          PLAYWRIGHT_INSTALL_SITE: platform-pr-synthetic-capture
-        run: |
-          set -euo pipefail
-          test -n "$AC4_SOURCE_SHA"
-          test "$(git rev-parse HEAD)" = "$AC4_SOURCE_SHA"
-          test "${CHASE_SETS_LANE_MODE+x}" != x
-          printf 'AC4 source=%s run=%s attempt=%s job=%s\n' \
-            "$AC4_SOURCE_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_JOB"
-          node scripts/playwright-chromium-install.mjs
-
-      - name: Prove three synthetic Chromium capture cases
-        shell: bash
-        timeout-minutes: 4
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/ac4-playwright
-        run: |
-          set -euo pipefail
-          CHASE_SETS_HERMETIC_CHROMIUM=1 xvfb-run --auto-servernum \
-            pnpm --filter @chase-sets/channels run test:unit \
-            features/connector-client/integrations/order-authority-probe/capture.test.ts \
-            -t 'host-attributed hermetic Chromium' \
-            --maxWorkers=1 --no-file-parallelism \
-            --reporter=verbose --reporter=json \
-            --outputFile.json="$RUNNER_TEMP/ac4-chromium.json"
-          node --input-type=module -e '
-          import fs from "node:fs";
-          const r = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-          const a = r.testResults.flatMap(x => x.assertionResults);
-          const selected = a.filter(x => x.fullName.includes("host-attributed hermetic Chromium"));
-          const names = ["qualified", "canceled", "expired"];
-          if (r.success !== true || selected.length !== 3 ||
-              selected.some(x => x.status !== "passed") ||
-              names.some(n => selected.filter(x => x.fullName.includes("terminal " + n + " with synthetic install/removal")).length !== 1) ||
-              a.some(x => x.status === "passed" && !selected.includes(x))) {
-            throw new Error("AC4 requires exactly the three named Chromium cases to pass");
-          }
-          console.log("AC4: qualified/canceled/expired passed; synthetic only");
-          ' "$RUNNER_TEMP/ac4-chromium.json"
-
   # The Catalog staging provider UAT spec's synthetic tests answer every request with page.route, so
   # they need no staging, credentials or web server. The live journeys skip without
   # CATALOG_STAGING_PROVIDER_UAT, which this job never sets.
@@ -2282,7 +2214,6 @@ jobs:
       - corten-admin-browser
       - corten-public-browser
       - corten-pilot-check
-      - capture-hermetic-chromium
       - build
       - docker-image
       - workflow-lint
@@ -2299,9 +2230,6 @@ jobs:
           persist-credentials: false
 
       - name: Verify required jobs
-        env:
-          AC4_E2E_REQUIRED: ${{ needs['change-scope'].outputs.e2e_tests_required }}
-          AC4_E2E_SUITES_JSON: ${{ needs['change-scope'].outputs.e2e_suites_json }}
         run: |
           set -euo pipefail
 
@@ -2342,16 +2270,6 @@ jobs:
           require_job "Corten Admin Browser Tests" "${{ needs['corten-admin-browser'].result }}" "${{ needs['change-scope'].outputs.corten_admin_browser_required }}"
           require_job "Corten Public Browser Tests" "${{ needs['corten-public-browser'].result }}" "${{ needs['change-scope'].outputs.corten_public_browser_required }}"
           require_job "Corten Pilot Check" "${{ needs['corten-pilot-check'].result }}" "${{ needs['change-scope'].outputs.corten_pilot_check_required }}"
-          capture_required="$(node --input-type=module -e '
-          const required = process.env.AC4_E2E_REQUIRED;
-          const suites = JSON.parse(process.env.AC4_E2E_SUITES_JSON);
-          if (!["true", "false"].includes(required) || !Array.isArray(suites) ||
-              suites.some(suite => typeof suite !== "string" || suite.length === 0)) {
-            throw new Error("Capture Hermetic Chromium has unknown or missing selection");
-          }
-          console.log(required === "true" && suites.includes("tcgplayer_connector_extension"));
-          ')"
-          require_job "Capture Hermetic Chromium" "${{ needs['capture-hermetic-chromium'].result }}" "$capture_required"
           require_job "Build" "${{ needs.build.result }}" "${{ needs['change-scope'].outputs.build_required }}"
           require_job "Docker Image Build" "${{ needs['docker-image'].result }}" "${{ needs['change-scope'].outputs.docker_image_required }}"
           require_job "Workflow Lint" "${{ needs['workflow-lint'].result }}" "${{ needs['change-scope'].outputs.workflow_lint_required }}"

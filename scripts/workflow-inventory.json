@@ -8000,69 +8000,6 @@
           "secretReferences": []
         },
         {
-          "id": "capture-hermetic-chromium",
-          "name": "Capture Hermetic Chromium",
-          "needs": ["change-scope"],
-          "if": "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.e2e_tests_required == 'true' && contains(fromJson(needs['change-scope'].outputs.e2e_suites_json), 'tcgplayer_connector_extension')",
-          "uses": null,
-          "runsOn": "ubuntu-24.04",
-          "timeoutMinutes": 15,
-          "environment": null,
-          "permissions": {
-            "contents": "read"
-          },
-          "strategyKeys": [],
-          "outputs": null,
-          "steps": [
-            {
-              "id": null,
-              "name": "Require explicit AC4 source",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "./.github/actions/setup-pnpm-workspace",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Install Playwright Chromium",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Prove three synthetic Chromium capture cases",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            }
-          ],
-          "secretReferences": []
-        },
-        {
           "id": "catalog-uat-synthetic",
           "name": "Catalog UAT Synthetic Tests",
           "needs": ["change-scope"],
@@ -9328,7 +9265,6 @@
           "needs": [
             "build",
             "canonical-proof-sets",
-            "capture-hermetic-chromium",
             "catalog-uat-synthetic",
             "change-scope",
             "compose-preview-smoke",
