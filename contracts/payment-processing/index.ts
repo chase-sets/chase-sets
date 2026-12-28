@@ -313,6 +313,8 @@ export type ProcessorPaymentRefunds = Readonly<{
     refundId: string | null;
     processorRefundReference: string;
     amount: string;
+    /** Lower-case text as the processor lists it. Null when it cannot be read. */
+    currencyCode: string | null;
     processorStatus: string;
   }>[];
 }>;

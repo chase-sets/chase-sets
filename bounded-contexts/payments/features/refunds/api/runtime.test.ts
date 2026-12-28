@@ -1208,6 +1208,7 @@ describe("resuming a parked refund", () => {
     refundId,
     processorRefundReference,
     amount,
+    currencyCode: "usd",
     processorStatus: "succeeded",
   });
 
@@ -1667,6 +1668,7 @@ describe("a refund that returns part of its amount to wallet balance", () => {
     refundId,
     processorRefundReference,
     amount,
+    currencyCode: "usd",
     processorStatus: "succeeded",
   });
 
@@ -2136,7 +2138,13 @@ describe("a refund the processor reports as failed after accepting it", () => {
     // If the processor still holds it after all, the refund is closed as issued.
     retrievePaymentRefunds.mockResolvedValue({
       refunds: [
-        { refundId: "rfd_issued", processorRefundReference: "re_1", amount: "10.00", processorStatus: "succeeded" },
+        {
+          refundId: "rfd_issued",
+          processorRefundReference: "re_1",
+          amount: "10.00",
+          currencyCode: "usd",
+          processorStatus: "succeeded",
+        },
       ],
     });
     await expect(resume()).resolves.toEqual({

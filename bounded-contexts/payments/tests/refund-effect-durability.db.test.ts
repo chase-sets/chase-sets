@@ -428,6 +428,7 @@ describe("refund reservations survive a processor that fails or does not answer 
     refundId,
     processorRefundReference,
     amount,
+    currencyCode: "usd",
     processorStatus: "succeeded",
   });
   const deliver = (services: PaymentsServices, report: PaymentProcessorWebhookEvent) => {

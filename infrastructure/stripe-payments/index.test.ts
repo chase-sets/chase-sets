@@ -2703,7 +2703,10 @@ describe("Stripe payment processor gateway", () => {
         Response.json({
           has_more: true,
           data: [
-            refund("re_other", 150, "succeeded", { refund_id: "rfd_other", payment_id: "pay_synthetic" }),
+            {
+              ...refund("re_other", 150, "succeeded", { refund_id: "rfd_other", payment_id: "pay_synthetic" }),
+              currency: "eur",
+            },
             refund("re_failed", 400, "failed", own),
           ],
         }),
@@ -2712,7 +2715,7 @@ describe("Stripe payment processor gateway", () => {
           data: [
             refund("re_own", 400, "pending", own),
             refund("re_cancelled", 400, "canceled", own),
-            refund("re_bare", 25, "succeeded"),
+            { ...refund("re_bare", 25, "succeeded"), currency: undefined },
           ],
         }),
       );
@@ -2723,15 +2726,23 @@ describe("Stripe payment processor gateway", () => {
               refundId: "rfd_other",
               processorRefundReference: "re_other",
               amount: "1.50",
+              currencyCode: "eur",
               processorStatus: "succeeded",
             },
             {
               refundId: "rfd_synthetic",
               processorRefundReference: "re_own",
               amount: "4.00",
+              currencyCode: "usd",
               processorStatus: "pending",
             },
-            { refundId: null, processorRefundReference: "re_bare", amount: "0.25", processorStatus: "succeeded" },
+            {
+              refundId: null,
+              processorRefundReference: "re_bare",
+              amount: "0.25",
+              currencyCode: null,
+              processorStatus: "succeeded",
+            },
           ],
         });
         expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([

@@ -6200,7 +6200,13 @@ describe("payment runtime", () => {
     const hours = 60 * 60 * 1000;
     const atProcessor = (amount: string, processorStatus: string) => ({
       refunds: [
-        { refundId: "rfd_synthetic_unreported", processorRefundReference: "re_synthetic", amount, processorStatus },
+        {
+          refundId: "rfd_synthetic_unreported",
+          processorRefundReference: "re_synthetic",
+          amount,
+          currencyCode: "usd",
+          processorStatus,
+        },
       ],
     });
 

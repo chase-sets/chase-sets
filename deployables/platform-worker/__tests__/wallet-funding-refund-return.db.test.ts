@@ -38,7 +38,7 @@ const context: EventStoreContext = {
 };
 const SETTING = "SETTLEMENT_PREPAID_BALANCE_ENABLED";
 
-type OwnRefund = { reference: string; status: "succeeded" | "failed"; amount: string };
+type OwnRefund = { reference: string; status: "succeeded" | "failed"; amount: string; currency: string };
 
 /**
  * A processor that answers as scripted. A creation is refused once when `refuseNext` is set and is
@@ -87,18 +87,31 @@ function scriptedProcessor() {
         reference: `re_synthetic_${input.refundId}`,
         status: "succeeded",
         amount: input.amount,
+        currency: input.currencyCode,
       };
       own.set(input.refundId, refund);
       return { processorName: "stripe", processorRefundReference: refund.reference, processorStatus: refund.status };
     },
     retrievePaymentDisputes: async () => script.disputes,
     retrievePaymentRefunds: async () => ({
-      refunds: [...own].flatMap(([refundId, { reference, status, amount }]) =>
-        status === "failed" ? [] : [{ refundId, processorRefundReference: reference, amount, processorStatus: status }],
+      refunds: [...own].flatMap(([refundId, { reference, status, amount, currency }]) =>
+        status === "failed"
+          ? []
+          : [
+              {
+                refundId,
+                processorRefundReference: reference,
+                amount,
+                currencyCode: currency,
+                processorStatus: status,
+              },
+            ],
       ),
     }),
     retrieveWalletFundingRefund: async (input) => {
       const refund = own.get(input.refundId);
+      // As the Stripe adapter does: a refund in another currency is not the one asked for.
+      if (refund && refund.currency !== "usd") return { outcome: "indeterminate", reason: "identity-mismatch" };
       if (refund)
         return {
           outcome: "found",
@@ -587,6 +600,35 @@ describe("wallet-funding-refund-return", () => {
       lost.availableBalanceAmount,
     );
   }, 180_000);
+
+  it("asks again within the hour, and moves nothing, while the processor holds a paid refund in another currency", async () => {
+    const h = compose();
+    await h.fund("100.00");
+    expect(await h.refund("wfr_synthetic_euros", "30.00")).toMatchObject({ status: "committed" });
+    await h.deliver();
+    const before = await h.wallet();
+    expect(before).toMatchObject({ balance: "70.00", committed: 1, credited: 0 });
+    const held = h.processor.own.get("wfr_synthetic_euros")!;
+
+    held.currency = "eur";
+    const pass = await h.payments.walletFunding.reconcile(context);
+    expect(pass.returnedMoney).toEqual({ checked: 1, unanswered: 1, found: [] });
+    expect(pass.attention).toContainEqual({
+      fundingId,
+      refundId: "wfr_synthetic_euros",
+      classification: "refund-provider-outcome-unknown",
+    });
+    const { rows } = await pools.payments.query<{ soon: boolean }>(
+      `SELECT returned_money_check_at BETWEEN now() AND now() + interval '1 hour' AS soon
+       FROM payments_wallet_funding_creation_reservations WHERE funding_id = $1`,
+      [fundingId],
+    );
+    expect(rows).toEqual([{ soon: true }]);
+    await h.deliver();
+    expect(await h.operation("wfr_synthetic_euros")).toMatchObject({ status: "committed" });
+    expect(await h.wallet()).toEqual(before);
+  }, 180_000);
+
   it("settles a refund made outside Payments and the refused refund it held, once, across both", async () => {
     const h = compose();
     await h.fund("100.00");

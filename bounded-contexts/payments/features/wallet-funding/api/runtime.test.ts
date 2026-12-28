@@ -1943,6 +1943,7 @@ describe("wallet-funding-returned-money-check", () => {
       refundId: identity.refundId,
       processorRefundReference: "re_synthetic",
       amount: identity.amount,
+      currencyCode: "usd",
       processorStatus: "succeeded",
     };
     const refunds = { list: [held] };
@@ -2013,7 +2014,7 @@ describe("wallet-funding-returned-money-check", () => {
 
   /** A funding with one paid refund, what the processor's list holds of it, and what it says of that refund alone. */
   async function paidRefund(
-    listed: Readonly<{ amount?: string; processorStatus: string }> | null,
+    listed: Readonly<{ amount?: string; currencyCode?: string | null; processorStatus: string }> | null,
     alone: Partial<Extract<ProcessorRefundLookup, { outcome: "found" }>["refund"]>,
   ) {
     const h = await heldBy();
@@ -2025,6 +2026,7 @@ describe("wallet-funding-returned-money-check", () => {
               refundId: identity.refundId,
               processorRefundReference: "re_synthetic",
               amount: identity.amount,
+              currencyCode: "usd",
               ...listed,
             },
           ]
@@ -2053,6 +2055,34 @@ describe("wallet-funding-returned-money-check", () => {
       expect(h.lookup).not.toHaveBeenCalled();
     },
   );
+
+  it.each(["eur", null])(
+    "asks for a paid refund by itself when the processor lists it with the currency %s",
+    async (currencyCode) => {
+      const h = await paidRefund({ currencyCode, processorStatus: "succeeded" }, {});
+      expect((await h.runtime.reconcile(context)).returnedMoney).toEqual({ checked: 1, unanswered: 0, found: [] });
+      expect(h.lookup).toHaveBeenCalledOnce();
+
+      // Alone it is in another currency too, which is not the refund on record.
+      h.lookup.mockResolvedValue({ outcome: "indeterminate", reason: "identity-mismatch" });
+      const pass = await h.runtime.reconcile(context);
+      expect(pass.returnedMoney).toEqual({ checked: 1, unanswered: 1, found: [] });
+      expect(pass.attention).toContainEqual({
+        fundingId,
+        refundId: identity.refundId,
+        classification: "refund-provider-outcome-unknown",
+      });
+      expect((await h.runtime.stateFor(fundingId)).refunds[identity.refundId]?.status).toBe("committed");
+      expect(h.authority.credit).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not take the processor's word for a refund it names in another currency", async () => {
+    const h = await paidRefund(null, { status: "failed", currencyCode: "eur" as never });
+    expect((await h.runtime.reconcile(context)).returnedMoney).toEqual({ checked: 1, unanswered: 1, found: [] });
+    expect((await h.runtime.stateFor(fundingId)).refunds[identity.refundId]?.status).toBe("committed");
+    expect(h.authority.credit).not.toHaveBeenCalled();
+  });
 
   it.each([
     ["lists it with one", { processorStatus: "synthetic_new_status" }],

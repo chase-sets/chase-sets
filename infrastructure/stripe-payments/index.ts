@@ -328,6 +328,11 @@ function boundedText(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 && value.length <= 200 ? value : null;
 }
 
+/** The currency of a refund Stripe lists, as lower-case text. Null when it cannot be read. */
+function listedCurrency({ currency }: Pick<StripeRefundResponse, "currency">): string | null {
+  return typeof currency === "string" && /^[a-z]{3}$/.test(currency) ? currency : null;
+}
+
 /**
  * The closed fields of Stripe's answer to a refund creation it did not accept. The message is left
  * out on purpose: it is free text, and nothing may be decided from it or stored from it.
@@ -2482,6 +2487,7 @@ export function createStripePaymentProcessorGateway(
         refundId: string | null;
         processorRefundReference: string;
         amount: string;
+        currencyCode: string | null;
         processorStatus: string;
       }[] = [];
       let cursor: string | undefined;
@@ -2505,6 +2511,7 @@ export function createStripePaymentProcessorGateway(
             refundId,
             processorRefundReference: id,
             amount: centsToMoneyAmount(BigInt(amount!)),
+            currencyCode: listedCurrency(refund),
             processorStatus: status,
           });
         }
@@ -2565,8 +2572,7 @@ export function createStripePaymentProcessorGateway(
                   Number.isSafeInteger(listed.amount) && listed.amount! > 0
                     ? centsToMoneyAmount(BigInt(listed.amount!))
                     : null,
-                currencyCode:
-                  typeof listed.currency === "string" && /^[a-z]{3}$/.test(listed.currency) ? listed.currency : null,
+                currencyCode: listedCurrency(listed),
               });
               if (listed.metadata?.refund_id === input.refundId) matches.push(listed);
             }

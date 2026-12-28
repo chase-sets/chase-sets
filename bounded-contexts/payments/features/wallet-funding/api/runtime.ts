@@ -736,15 +736,17 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
     });
     fundingRule(held, "funding_returned_money_unknown");
     // The list leaves out a refund that failed or was cancelled. One that is missing, or is listed with
-    // a status nobody knows or another amount, is read by itself.
+    // a status nobody knows, another amount or another currency, is read by itself.
     const standing = new Map(
       held.refunds
         .filter((refund) => STANDING_REFUND_STATUSES.has(refund.processorStatus))
-        .map((refund) => [refund.processorRefundReference, refund.amount]),
+        .map((refund) => [refund.processorRefundReference, refund]),
     );
     for (const operation of paid) {
       const { refundId, processorRefundReference } = operation;
-      if (!processorRefundReference || standing.get(processorRefundReference) === operation.amount) continue;
+      if (!processorRefundReference) continue;
+      const listed = standing.get(processorRefundReference);
+      if (listed?.amount === operation.amount && listed.currencyCode === operation.currencyCode) continue;
       const lookup: ProcessorRefundLookup | undefined = await processorGateway.retrieveWalletFundingRefund?.({
         fundingId,
         refundId,
@@ -756,6 +758,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
         lookup.refund.fundingId !== fundingId ||
         lookup.refund.refundId !== refundId ||
         lookup.refund.processorPaymentReference !== processorPaymentReference ||
+        lookup.refund.currencyCode !== operation.currencyCode ||
         lookup.refund.status === "unknown"
       ) {
         // One refund it does not say enough about keeps none of the others back.
