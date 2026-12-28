@@ -25,6 +25,11 @@ No transaction is open while eBay is asked.
    once. Each is drafted, read here again, and published only if nothing about it changed. All
    that eBay took are then linked in one transaction.
 
+A graded card whose certificate the last check saw for sale on eBay is not listed again,
+whatever the seller answered about that listing and whenever the card was added here. Listings
+that ended or have no stock left do not count. Where the last check kept no list, as after a
+confirmation that failed, nothing is sent until another has finished.
+
 A new listing whose eBay policy or location no longer works, as the last setup check found it,
 is not sent. It stays asked for and is looked at every 10 minutes without asking eBay, and has
 all its tries once the setup works. One that eBay may already have from an earlier try is
@@ -89,7 +94,8 @@ as completed.
 each over its own copy of the deployed Channels and Inventory schemas, with one stand-in for
 eBay on the same machine. After each pass it compares the requests eBay got, the rows and
 events written, the schedule and the commit wakes. It covers matches of every kind, moves,
-changes made while a check reads, eBay's failures, new listings and a setup that is broken.
+changes made while a check reads, eBay's failures, new listings, a setup that is broken and
+graded cards eBay has already.
 For the native job alone it ends the process at each step above, takes its lease away, cuts
 its sessions, locks its rows for longer than a statement waits and keeps eBay silent. It also
 hands a check from one runtime to the other halfway, and runs both at once over the same

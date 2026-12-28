@@ -73,6 +73,8 @@ export type Bench = Readonly<{
   restart: (settings?: Readonly<Record<string, string>>) => Promise<void>;
   /** Puts both hosts in front anew, with or without the wait for handled events alone. */
   waitForHandledEvents: (only: boolean) => Promise<void>;
+  /** Writes on both sides what the worker writes when it first runs the context's projections. */
+  firstRun: () => Promise<void>;
   /** Runs the context's projections to their end, on both sides. */
   sync: () => Promise<void>;
   /** A request for a path of the context. */
@@ -131,6 +133,7 @@ export async function openBench(config: ParityConfig, subject: Subject): Promise
         await last.close();
         await restart(setting(only));
       },
+      firstRun: () => runGroups(databases, alone, context),
       sync: async () => {
         await Promise.all([alone.sync(context), behind.sync(context)]);
       },
