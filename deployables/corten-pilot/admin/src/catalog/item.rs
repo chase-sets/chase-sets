@@ -308,10 +308,13 @@ fn caller<'a>(config: &'a Shared, headers: &'a HeaderMap, receipt: Option<&'a Re
 
 /// The page's reads: the item, what it contains and what contains it, at once; then, when it has
 /// content lines, the names they are shown with (admin-web reads the same lists).
-async fn screen(caller: &Caller<'_>, id: &str) -> Result<ItemScreen, ApiError> {
+///
+/// `now` carries no receipt. What the item contains comes from the write's own stream, which is never
+/// behind; with a receipt the API would wait for every one of Catalog's projections first.
+async fn screen(caller: &Caller<'_>, now: &Caller<'_>, id: &str) -> Result<ItemScreen, ApiError> {
     let (item, contents, contained) = join3(
         caller.get::<ItemDetail>(Kind::Items, id),
-        caller.read_at::<ContentsSnapshot>(Kind::ProductContents, &authoring(id)),
+        now.read_at::<ContentsSnapshot>(Kind::ProductContents, &authoring(id)),
         caller.read_at::<List<ContentLine>>(Kind::ProductContents, &format!("/contained{}", under(id, &[]))),
     )
     .await;
@@ -385,8 +388,8 @@ async fn render(
     back: ItemBack,
 ) -> HtmlResult {
     let receipt = Receipt::from_param(after.after_write.as_deref());
-    let caller = caller(config, headers, receipt.as_ref());
-    let screen = match screen(&caller, id).await {
+    let (now, caller) = (caller(config, headers, None), caller(config, headers, receipt.as_ref()));
+    let screen = match screen(&caller, &now, id).await {
         Ok(screen) => screen,
         Err(error) => return read_failed(req, error, receipt.is_some()),
     };
@@ -1099,7 +1102,7 @@ async fn contents_changed(
             let caller = caller(config, headers, None);
             let wants_choices = add.is_some();
             let choices = async { if wants_choices { Some(content_choices(&caller).await) } else { None } };
-            let (screen, choices) = join(screen(&caller, id), choices).await;
+            let (screen, choices) = join(screen(&caller, &caller, id), choices).await;
             let screen = screen.map_err(|error| corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY))?;
             let version = screen.contents_version.map(|v| v.to_string()).unwrap_or_default();
             let draft =
