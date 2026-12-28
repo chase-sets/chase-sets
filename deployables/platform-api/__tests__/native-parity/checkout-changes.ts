@@ -199,7 +199,9 @@ export async function handledEvents(bench: Bench) {
   await compare.same("a receipt from before it", 200, after(readiness, { checkout: elsewhere }));
   await fresh.applied(bench, "checkout", "checkout", ended, [session]);
   await compare.same("that event applied", 200, after(readiness, { checkout: ended }));
-  await compare.same("a receipt ahead of the source", 503, after(readiness, { checkout: ended + 1 }));
+  // With or without the setting, the hosts call a projection at the end of the source by two names here.
+  for (const side of sides)
+    await compare.alone("a receipt ahead of the source", side, after(readiness, { checkout: ended + 1 }), "front", 503);
 
   // The cart projection has nothing to apply, and its checkpoint is behind.
   const key = `${cart[0]}:checkout:v1`;
