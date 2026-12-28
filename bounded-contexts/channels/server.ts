@@ -129,7 +129,4 @@ export {
   parsePolicyItem,
   parseLocationItem,
 } from "./features/ebay-connection/domain/setup-material";
-export {
-  ebaySellerSetupReconciliationPolicy,
-  type EbaySellerSetupReconciliationAdmission,
-} from "./features/ebay-connection/domain/setup-reconciliation";
+export { ebaySellerSetupReconciliationPolicy } from "./features/ebay-connection/domain/setup-reconciliation";

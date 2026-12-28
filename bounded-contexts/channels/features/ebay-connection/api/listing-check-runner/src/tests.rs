@@ -53,12 +53,12 @@ const RULES: [(&str, &str, &str); 8] = [
     (
         "new-listing.ts",
         include_str!("../../../../ebay-publication/domain/new-listing.ts"),
-        "d2b1bc8fd7dc89f003d4943826278abad514f44482cb3f68c69dd5aa15a072f4",
+        "0b6a9352ad565f812ab81f929d42a7d9cd9b7f884aa5f9323341dcffd7379acd",
     ),
     (
         "new-listings.ts",
         SENDING_TS,
-        "8c24fd284da2ff196da4e57aad33091eb9fb970210d40f1213da9175ae4f562f",
+        "471d2ffbe00feb28bc3028fe72a7087be0e1db4cdbac6f2710afc6fc2207f22b",
     ),
     (
         "api/listing-matches.ts",

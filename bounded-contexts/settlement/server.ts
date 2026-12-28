@@ -21,6 +21,8 @@ export type {
   WalletSpendHoldPort,
 } from "./features/wallets/api/balance-credit-resolver";
 export { createSettlementCheckoutBalanceCreditResolver } from "./features/wallets/api/balance-credit-hold-port";
+export { createSettlementAccountWalletReader } from "./features/wallets/api/account-wallet-reader";
+export type { ClosedAccountsPort } from "./features/wallets/read-model/closed-account-balances";
 export { createSettlementChannelLabelFunding } from "./features/wallets/api/channel-label-funding";
 export { createSettlementPrepaidRefundAuthority } from "./features/wallets/api/prepaid-refund-authority";
 export { createSettlementPrepaidBalanceSwitch } from "./features/wallets/api/prepaid-balance-switch";

@@ -8,8 +8,8 @@ use crate::{
         check::{self, EXTEND, INTERRUPT, MOVED, MOVING, READ, READ_TO_MOVE, SAVE},
         context,
         listings::{
-            self, CHECK, DROP, FACTS, POSTPONE, POSTPONE_ALL, PUBLISHED, REFUSE, REMEMBER, STARTED,
-            backoff,
+            self, AWAIT, CHECK, DROP, FACTS, POSTPONE, POSTPONE_ALL, PUBLISHED, REFUSE, REMEMBER,
+            STARTED, backoff,
         },
         sales::{self, END, READS, SETTLED},
         state::{HEAD, LINK_VERSION, fence, places},
@@ -19,7 +19,7 @@ use crate::{
 use chase_sets_channels_ebay::CALLING;
 use chase_sets_channels_ebay_setup_runner::{Chosen, Pair, Selection};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, time::Duration};
+use std::time::Duration;
 
 const CHECKS_TS: &str = include_str!("../../../../read-model/listing-checks.ts");
 const BUDGET_TS: &str = include_str!("../../../../read-model/listing-census-budget.ts");
@@ -120,6 +120,7 @@ fn new_listings_are_kept_with_the_incumbents_statements() {
             &lease(listings::START),
             &lease(REFUSE),
             &lease(POSTPONE),
+            &lease(AWAIT),
             &POSTPONE_ALL.replace("$2::text::uuid", "$2"),
             &lease(DROP),
             CHECK,
@@ -148,6 +149,7 @@ fn the_limits_are_the_incumbents() {
         SENDING_TS,
         &[
             "const maximumAttempts = 12;",
+            "const setupWaitSeconds = 600;",
             "const parallelListings = 5;",
             "const startForMs = 45_000;",
             "{ rows: 100, leaseSeconds: 300 }",
@@ -262,7 +264,7 @@ fn a_sellers_places_name_both_locations() {
     let setup = Selection {
         connection: "conn".into(),
         generation: 1,
-        policies: BTreeMap::new(),
+        policies: Vec::new(),
         locations: vec![place("storage-1", "store"), place("storage-2", "store")],
     };
     let read: Value = serde_json::from_str(&places(&setup)).unwrap();
