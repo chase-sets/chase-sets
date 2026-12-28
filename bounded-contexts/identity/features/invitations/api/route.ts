@@ -1,3 +1,4 @@
+import { actsAsPlatformAdmin } from "@chase-sets/auth-context";
 import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import { submitAccountManagement } from "../../account-management/api/route-support";
@@ -10,7 +11,6 @@ import {
   formatGrantableRoleKeys,
   parseGrantableRoleKey,
   parseRoleKey,
-  PLATFORM_ADMIN_ROLE_KEY,
   type RoleAssignmentAuthority,
   type RoleKey,
 } from "../../../support/runtime-support/common";
@@ -24,7 +24,7 @@ function canManageInvitation(
   actor: IdentityApiEnv["Variables"]["actor"],
   invitation: Readonly<{ account_id: string }>,
 ) {
-  return !actor || actor.roleKey === PLATFORM_ADMIN_ROLE_KEY || actor.accountId === invitation.account_id;
+  return !actor || actsAsPlatformAdmin(actor) || actor.accountId === invitation.account_id;
 }
 
 function forbidden() {
@@ -193,7 +193,7 @@ export function invitationRoutes(
     const actor = c.var.actor;
     const { search, status, limit, offset, accountId } = c.req.query();
     // Anyone but a platform admin lists exactly their account's invitations; search and the account filter are staff's.
-    const scoped = actor && actor.roleKey !== PLATFORM_ADMIN_ROLE_KEY;
+    const scoped = actor && !actsAsPlatformAdmin(actor);
     const result = await services.listInvitations({
       ...(scoped ? { accountId: actor.accountId } : { search, accountId: accountId?.trim() || undefined }),
       status,

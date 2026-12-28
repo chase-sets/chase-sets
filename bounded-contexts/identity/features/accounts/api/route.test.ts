@@ -320,6 +320,14 @@ describe("account API route", () => {
     ["wrong reversal union", "/accounts/acc_1/reactivate", { reason: "payment-risk", reference: null }],
     ["unknown member", "/accounts/acc_1/close", { reason: "operator-other", reference: null, note: "x" }],
     [
+      "not yet accepted reference",
+      "/accounts/acc_1/close",
+      {
+        reason: "operator-other",
+        reference: { kind: "support-request", supportRequestId: "sup_9f86d081884c7d659a2feaa0c5" },
+      },
+    ],
+    [
       "malformed reference",
       "/accounts/acc_1/close",
       { reason: "operator-other", reference: { kind: "support-request", supportRequestId: "sup_" } },

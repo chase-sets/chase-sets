@@ -577,6 +577,7 @@ it.skipIf(!config)(
         itemTitle: "Card \u00e9\u2028",
         itemSubtitle: null,
         productSummary: "Foil",
+        cardVariant: "Reverse Foil",
         unitPriceAmount: "4.50",
         quantity: 2,
         lineTotalAmount: "9.00",

@@ -204,3 +204,13 @@ export function parseShipmentId(value: string): ShipmentId {
 export function parseOrderId(value: string): OrderId {
   return /^ord_seed_[a-z0-9_]{1,128}$/.test(value) ? (value as OrderId) : parseStrictTypedUlid(value, "ord");
 }
+
+/**
+ * Reads any Support Request id Platform Operations can hold: a ULID, 26 lowercase hex characters for a request opened
+ * because a stock reservation was released, or a seed's name.
+ */
+export function parseSupportRequestId(value: string): SupportRequestId {
+  return /^sup_(?:[0-9a-f]{26}|seed_[a-z0-9_]{1,128})$/.test(value)
+    ? (value as SupportRequestId)
+    : parseStrictTypedUlid(value, "sup");
+}
