@@ -584,6 +584,8 @@ async function kept({ channels: db }: Side) {
       .replace(/(\\"supported\\":(?:true|false)),(\\"sold\\":[^,]+,\\"soldOut\\":(?:true|false))/gu, "$2,$1")
       // Nor does the order of the listings eBay calls single.
       .replace(/(\\"single\\":\[)([^\]]*)\]/gu, (_, start, ids) => start + String(ids).split(",").sort().join() + "]")
+      // Or where they stand in what is kept of a read, which both runtimes parse.
+      .replace(/(,\\"single\\":\[[^\]]*\])(,\\"legacy\\":.*?\})\}"/gu, '$2$1}"')
       // Each runtime names what it read of eBay's items by a digest of its own.
       .replace(/(\\"census\\":\\")[0-9a-f]{64}/gu, "$1digest");
   for (const { id, name } of await all(
