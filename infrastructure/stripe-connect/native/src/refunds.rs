@@ -138,6 +138,8 @@ pub struct Refund {
     pub reference: String,
     /// In minor units.
     pub amount: i64,
+    /// None for one that cannot be read.
+    pub currency: Option<String>,
     pub status: Status,
     /// Why it failed.
     pub failure_reason: Option<String>,
@@ -338,6 +340,7 @@ fn read(refund: &Value) -> Option<Refund> {
     Some(Refund {
         reference: reference.to_owned(),
         amount: amount(refund)?,
+        currency: currency(refund),
         status: Status::of(refund["status"].as_str()),
         failure_reason: code(&refund["failure_reason"]),
         failure_transaction: object_id(&refund["failure_balance_transaction"], "txn"),
@@ -351,9 +354,6 @@ fn listed(refund: &Value) -> Option<Listed> {
         kept.filter(|kept| (1..=200).contains(&kept.encode_utf16().count()))
             .map(str::to_owned)
     };
-    let currency = refund["currency"].as_str();
-    let currency =
-        currency.filter(|of| of.len() == 3 && of.bytes().all(|b| b.is_ascii_lowercase()));
     let reference = refund["id"].as_str().filter(|id| !id.is_empty())?;
     refund["status"].as_str()?;
     Some(Listed {
@@ -363,8 +363,16 @@ fn listed(refund: &Value) -> Option<Listed> {
         payment_id: kept("payment_id"),
         purpose: kept("purpose"),
         amount: amount(refund),
-        currency: currency.map(str::to_owned),
+        currency: currency(refund),
     })
+}
+
+/// `listedCurrency`.
+fn currency(refund: &Value) -> Option<String> {
+    let currency = refund["currency"].as_str();
+    currency
+        .filter(|of| of.len() == 3 && of.bytes().all(|b| b.is_ascii_lowercase()))
+        .map(str::to_owned)
 }
 
 fn amount(refund: &Value) -> Option<i64> {

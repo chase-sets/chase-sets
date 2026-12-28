@@ -813,7 +813,11 @@ export function createRefundRuntime(deps: RefundRuntimeDeps): RefundServices {
             return processorRefundReference;
           };
 
-          if (!atProcessor) return refuse("refund_processor_state_unknown");
+          // A refund is made in the currency of its payment, so an answer with another currency, or
+          // with none that can be read, does not say what the processor holds.
+          if (!atProcessor || atProcessor.refunds.some((entry) => entry.currencyCode !== refund.currencyCode)) {
+            return refuse("refund_processor_state_unknown");
+          }
           if (refund.status === "issued") {
             // A refund recorded as issued is closed only while the processor still holds it.
             const issuedAs = refund.processorRefundReference;
