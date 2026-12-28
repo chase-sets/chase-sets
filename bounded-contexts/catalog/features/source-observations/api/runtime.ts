@@ -1,3 +1,4 @@
+import { withBulkReviewRetryPause } from "./bulk-review-retry";
 import { bindCatalogProviderServices, readProviderSendWindow } from "./providers/provider-send-runtime";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
@@ -22,7 +23,8 @@ import {
   listSourceObservationIntegrationScopes,
 } from "../read-model/queries";
 import { upsertSourceObservationAliasCandidates } from "../../alias-equivalence/read-model/projection";
-import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { PgQueryable, PgTransactionalPool, PostgresEventStore } from "@chase-sets/event-core-postgres";
+import type { EventStore } from "@chase-sets/event-core/event-store";
 import { createPostgresDurableJobStore } from "@chase-sets/platform-runtime/durable-job-store";
 import { createPostgresDurableJobWorkUnitStore } from "@chase-sets/platform-runtime/durable-job-work-units";
 import { createCatalogIntegrationDryRunProofRegistry } from "./governance/catalog-integration-dry-run-proofs";
@@ -232,15 +234,29 @@ export function createSourceObservationRuntime(
   answerTcgplayerSetNameRequest?: ReturnType<typeof createSetNameRequestRuntime>["answer"];
   answerTcgplayerSealedRequest?: ReturnType<typeof createSetNameRequestRuntime>["answerSealed"];
 } {
-  const { commandHandler } = createAggregateCommandHandler({
-    eventStore: deps.eventStore,
-    codec: createPassthroughDomainEventCodec<SourceObservationEvent>(),
-    initialState: () => initialSourceObservationState,
-    // No decision reads the provider payload, and an import records every card of a set.
-    evolve: evolveSourceObservationWithoutSourcePayload,
-    omitPayloadOf: SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES,
-    decide: decideSourceObservation,
-  });
+  const commandHandlerOn = (eventStore: EventStore) =>
+    createAggregateCommandHandler({
+      eventStore,
+      codec: createPassthroughDomainEventCodec<SourceObservationEvent>(),
+      initialState: () => initialSourceObservationState,
+      // No decision reads the provider payload, and an import records every card of a set.
+      evolve: evolveSourceObservationWithoutSourcePayload,
+      omitPayloadOf: SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES,
+      decide: decideSourceObservation,
+    }).commandHandler;
+  const commandHandler = commandHandlerOn(deps.eventStore);
+  const commandHandlerIn = (client: PgQueryable) => {
+    const { eventStore } = deps;
+    const { readStreamInTransaction, appendToStreamInTransaction }: Partial<PostgresEventStore> = eventStore;
+    if (!readStreamInTransaction || !appendToStreamInTransaction) {
+      throw new Error("A bulk review needs an event store that can append in its transaction.");
+    }
+    return commandHandlerOn({
+      ...eventStore,
+      readStream: (input) => readStreamInTransaction(client, input),
+      appendToStream: (input) => appendToStreamInTransaction(client, input),
+    });
+  };
   const projectors = [
     createProjectionHandlerSet({
       projectionName: "catalog-source-observation-projection",
@@ -559,7 +575,7 @@ export function createSourceObservationRuntime(
   const mergeCandidateBulkJobs = createSourceObservationMergeCandidateBulkJobRuntime({
     deps,
     jobStore: mergeCandidateBulkJobStore,
-    workUnitStore: mergeCandidateBulkWorkUnitStore,
+    workUnitStore: withBulkReviewRetryPause(deps.db, mergeCandidateBulkWorkUnitStore),
     mergeCandidates,
     referenceData,
     profileVersions,
@@ -570,8 +586,9 @@ export function createSourceObservationRuntime(
     profileVersions,
     rolloutControlPolicy,
     bulkReviewJobStore,
-    bulkReviewWorkUnitStore,
+    bulkReviewWorkUnitStore: withBulkReviewRetryPause(deps.db, bulkReviewWorkUnitStore),
     bulkReviewStoresIn,
+    commandHandlerIn,
     promotionReapply,
     processNextMergeCandidateBulkJob: mergeCandidateBulkJobs.services.processNextCatalogMergeCandidateBulkJob,
   });

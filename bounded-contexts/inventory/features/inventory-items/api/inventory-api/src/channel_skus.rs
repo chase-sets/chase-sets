@@ -4,9 +4,9 @@
 //! The list held on the question of form records what its reader was shown, so it is a write and is
 //! left to the TypeScript.
 
-use crate::{Row, counted, distinct, keyed, refused, selection, text};
+use crate::{Row, counted, distinct, keyed, refused, safe, selection, text};
 use chase_sets_api_mounts::{
-    Answer, Failed, Query, coerce,
+    Answer, Failed, Query,
     rows::{self, Bind},
 };
 use chase_sets_event_store::Pool;
@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 use std::{collections::HashMap, sync::LazyLock};
 
 const USUAL: i64 = 20;
-const MOST: f64 = 100.0;
+const MOST: i64 = 100;
 /// `channelSkuPrintingConfirmationDimensionId`: a question about no dimension of the card.
 pub const PRINTING: &str = "channel-sku:printing";
 pub const CURSOR_REFUSED: &str = "Channel SKU review cursor is invalid.";
@@ -152,20 +152,17 @@ pub async fn items(db: &Pool, account: &str, query: &Query) -> Result<Answer, Fa
             return Ok(Answer::refused(status, "channel_sku_refused", None));
         }
     };
+    let limit = query.get("limit").filter(|limit| !limit.is_empty());
+    let Some(limit) = safe(limit, USUAL) else {
+        let status = StatusCode::BAD_REQUEST;
+        return Ok(Answer::refused(status, "invalid_query", None));
+    };
     let after = query.get("cursor");
     if !after.is_none_or(is_sku) {
         return Ok(refused(CURSOR_REFUSED));
     }
-    let limit = query.get("limit").filter(|limit| !limit.is_empty());
-    let limit = limit.map_or(USUAL as f64, coerce::number_of).trunc();
-    let Some(limit) = rows::whole(limit.clamp(1.0, MOST)) else {
-        let problem = "The limit must be a whole number.";
-        let status = StatusCode::BAD_REQUEST;
-        return Ok(Answer::error(status, "invalid_query", problem));
-    };
-    page(db, account, group, after.unwrap_or_default(), limit)
-        .await
-        .map(Answer::ok)
+    let (after, limit) = (after.unwrap_or_default(), limit.clamp(1, MOST));
+    page(db, account, group, after, limit).await.map(Answer::ok)
 }
 
 /// `GET /channel-skus`: one status, the counts and the first questions.
@@ -276,8 +273,8 @@ fn item(link: &Row, cards: &HashMap<String, Row>) -> Result<Value, Failed> {
             .and_then(|id| cards.get(id));
         let schema = card.and_then(|card| card.get("product_schema"));
         let dimension = text(link, "dimension_id")?;
-        let question = selection::question(schema, dimension, options);
-        match question.map_err(|_| rows::unread())? {
+        // A card that cannot be read has nothing to ask.
+        match selection::question(schema, dimension, options).unwrap_or_default() {
             Some(question) => (reason(link, "choose-details"), Value::Object(question)),
             None => ("not-in-catalog".into(), ignore()),
         }
@@ -399,6 +396,13 @@ mod tests {
             );
         }
         assert_eq!(item(&link(json!({})), &cards).unwrap()["revision"], 3);
+        let Value::Object(card) = json!({ "product_schema": {} }) else {
+            panic!()
+        };
+        let cards = HashMap::from([("cat_1".to_owned(), card)]);
+        let told = item(&link(json!({})), &cards).unwrap();
+        assert_eq!(told["reason"], "not-in-catalog");
+        assert_eq!(told["action"], json!({ "kind": "ignore" }));
     }
 
     #[test]

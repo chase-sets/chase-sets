@@ -496,6 +496,25 @@ async function emptyCatalog(page, js, theme) {
   await expect(page.locator("#item-dock")).toContainText("No listings");
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "an unsold product fits");
   if (js) await capture(page, "catalog-product-unlisted", theme);
+  // Someone who chose Sell to make an offer is one link from the offer.
+  for (const [width, height] of [
+    [1280, 900],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await visit(page, "/items/unlisted?market=sell&dimension.dim_form=chc_raw&dimension.dim_condition=chc_nm");
+    const none = page.getByText("There are no offers to accept right now.", { exact: true });
+    await none.scrollIntoViewIfNeeded();
+    await expect(page.getByText("Want to buy it? Make an offer", { exact: true })).toBeVisible();
+    if (js) await capture(page, "catalog-sell-unwanted-" + width, theme);
+    await page.getByRole("link", { name: "Make an offer", exact: true }).click();
+    await expect(page).toHaveURL(/#make-offer$/);
+    assert(!new URL(page.url()).searchParams.has("market"), "the offer is on the Buy side");
+    const offer = page.locator("#make-offer");
+    await expect(offer.locator("summary")).toBeInViewport({ ratio: 1 });
+    await offer.locator("summary").click();
+    await expect(offer.locator("#offer-price")).toBeVisible();
+  }
 }
 
 // A set's items: two tiles to a row on a phone, none of them pushing the page sideways, each with a
@@ -518,8 +537,8 @@ async function setPage(page) {
 
 // Cards that differ only in their printing are told apart wherever they are offered, and the longest
 // printing's name is whole in the narrowest tile.
+const longest = "Premium Parallel Set - Master Ball";
 async function printings(page, js, theme) {
-  const longest = "Premium Parallel Set - Master Ball";
   const show = (at) => at.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
   for (const [width, height] of WIDTHS) {
     await page.setViewportSize({ width, height });
@@ -567,30 +586,36 @@ async function printings(page, js, theme) {
     await show(like);
     if (js) await capture(page, "printing-similar-" + width, theme);
 
-    // Where money is spent: the bulk add, a listing, its seller's page and checkout start.
+    // Where money is spent: the bulk add, a listing, its seller's page, checkout start, the cart
+    // and checkout. The last three read the printing by the item's id.
     const start = new URLSearchParams({
       source: "buy-now",
       listingId: "printed-4",
+      catalogItemId: "cat_printed_4",
       itemTitle: "Pikachu",
       itemSubtitle: "Scarlet & Violet 151 #25",
       quantity: "1",
       priceAmount: "749.00",
       priceCurrencyCode: "USD",
       sellerName: "Chase Sets",
-      cardVariant: longest,
     });
-    for (const [place, path] of [
+    for (const [place, path, session, count = 1] of [
       ["bulk", "/search/cart?q=printings"],
       ["listing", "/listings/printed-4"],
       ["seller", "/accounts/printings"],
       ["checkout-start", "/checkout/buy/readiness?" + start],
+      ["cart", "/account/cart", "buyer", 2],
+      ["checkout", "/checkout/buy/session/chk_1", "payer"],
     ]) {
+      if (session) await page.context().addCookies([{ name: "chase_sets_session", value: session, url: origin }]);
       await visit(page, path);
+      // A phone folds checkout's summary above the form.
+      if (place === "checkout" && width < 1024) await page.locator("[data-phone-summary] > summary").click();
       // The bulk add is a sheet over results that say it too.
       const region = page.locator(place === "bulk" ? "#bulk-cart" : "main");
-      const said = region.getByText(longest, { exact: true });
-      await expect(said).toHaveCount(1);
-      await expect(said).toBeVisible();
+      const shown = region.getByText(longest, { exact: true }).filter({ visible: true });
+      await expect(shown).toHaveCount(count);
+      const said = shown.first();
       const fits = await said.evaluate((el) => {
         const words = document.createRange();
         words.selectNodeContents(el);
@@ -601,6 +626,7 @@ async function printings(page, js, theme) {
       if (place !== "listing") await show(said);
       if (js) await capture(page, "printing-" + place + "-" + width, theme);
     }
+    await page.context().clearCookies({ name: "chase_sets_session" });
   }
   await page.setViewportSize({ width: 390, height: 844 });
   if (!js) return;
@@ -986,7 +1012,7 @@ async function inspectCart(page, js, theme) {
   await expect(reputation).toBeVisible();
   await expect(lower).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  const remove = first.getByRole("button", { name: "Remove", exact: true });
+  const remove = first.getByRole("button", { name: /^Remove: / });
   await remove.focus();
   await expect(remove).toBeFocused();
   // The checkout bar leaves the screen edge while a line's control has focus, so nothing covers the control.
@@ -1100,7 +1126,7 @@ async function deliveredCart(page, js, theme) {
   await expect(totals).toHaveText(["$463.99Estimated", "$457.87Estimated"]);
   await expect(costs.getByRole("row", { name: /Shipping/ })).toContainText("$8.37");
   await expect(summary).toContainText("Save an estimated $6.12 delivered");
-  await expect(summary).toContainText("Charizard · Card Vault");
+  await expect(summary).toContainText("Charizard, " + longest + " · Card Vault");
   await expect(summary).not.toContainText("$10.99");
   await expect(summary.locator('form:has(input[value="accepted"]) input[name="snapshot"]')).toHaveValue("cr_accepted");
   await expect(summary.locator('form:has(input[value="declined"]) input[name="snapshot"]')).toHaveValue("cr_declined");
@@ -1960,7 +1986,9 @@ async function checkoutShortOfStock(js, theme, forcedColors = "none") {
     await expect(notice).toBeFocused();
     await expect(notice).toBeInViewport({ ratio: 1 });
     await expect(notice).toContainText("Not enough left in stock");
-    await expect(notice.getByRole("listitem").first()).toHaveText("Lugia \u00b7 Neo Genesis 9/111 Holo Rare");
+    await expect(notice.getByRole("listitem").first()).toHaveText(
+      "Lugia \u00b7 Neo Genesis 9/111 Holo Rare, " + longest,
+    );
     await expect(page.locator("[data-commit]")).toHaveCount(0);
     const bar = page.locator(".checkout-page__bar");
     const onward = bar.getByText(wayOn, { exact: true });
@@ -2453,13 +2481,16 @@ async function ownPasskeys(js, theme, forcedColors = "none") {
     await expect(asks).toBeVisible();
     assert(await asks.evaluate((el) => el.matches(":modal")), "removing a passkey asks in a modal");
     await inside(asks, "The question");
+    await expect(asks.getByText(/You can still sign in with your password, an email link,/)).toBeInViewport({
+      ratio: 1,
+    });
     if (js) await auditPanel(page, asks, "Remove a passkey", theme);
     await capture(page, "account-passkey-remove-" + width, theme, js);
     await asks.getByRole("button", { name: "Cancel", exact: true }).tap();
     await expect(asks).toBeHidden();
     await removes.last().tap();
     await asks.getByRole("button", { name: "Remove passkey", exact: true }).tap();
-    await expect(main.getByText("Your passkey was removed. You're signed out everywhere else.")).toBeInViewport({
+    await expect(main.getByText(/^Your passkey was removed\. You're signed out everywhere else\./)).toBeInViewport({
       ratio: 1,
     });
 
@@ -2489,7 +2520,10 @@ async function ownPasskeys(js, theme, forcedColors = "none") {
 async function addPasskey() {
   const host = origin.replace("127.0.0.1", "localhost");
   const context = await browser.newContext({ baseURL: host, serviceWorkers: "block" });
-  await context.addCookies([{ name: "chase_sets_session", value: "account_owner", url: host }]);
+  await context.addCookies([
+    { name: "chase_sets_session", value: "account_owner", url: host },
+    { name: "chase_sets_color_mode", value: "light", url: host },
+  ]);
   const page = await context.newPage();
   page.setDefaultTimeout(7000);
   page.on("pageerror", (error) => errors.push(error.message));
@@ -2506,6 +2540,8 @@ async function addPasskey() {
     },
   });
   const made = async () => (await cdp.send("WebAuthn.getCredentials", { authenticatorId })).credentials.length;
+  const held = async () =>
+    (await cdp.send("WebAuthn.getCredentials", { authenticatorId })).credentials.map((one) => one.credentialId);
   const add = page.getByRole("button", { name: "Add a passkey", exact: true });
 
   await page.goto("/account/security");
@@ -2517,6 +2553,30 @@ async function addPasskey() {
   await add.click();
   await expect(page.getByText("Your passkey was added. You can sign in with it now.")).toBeVisible();
   assert.equal(await made(), 1);
+
+  // Another one leaves the first on the device: both are listed, so both must still sign in.
+  const first = await held();
+  await page.goto("/account/security");
+  await add.click();
+  await expect(page.getByText("Your passkey was added. You can sign in with it now.")).toBeVisible();
+  assert.equal(await made(), 2, "a second passkey does not replace the first on the device");
+  assert((await held()).includes(first[0]), "the first passkey is still on the device");
+
+  // Auth has neither (this one's answers are made up), so the browser stops offering the one it used.
+  const both = await held();
+  const use = page.getByRole("button", { name: "Use a passkey", exact: true });
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto("/sign-in?signInIdentifier=collector%40example.test&signInMethod=passkey");
+  await use.click();
+  const unknown = page.getByText(/^We don't know this passkey\. It may have been removed\./);
+  await expect(unknown).toBeInViewport({ ratio: 1 });
+  await capture(page, "sign-in-passkey-unknown-320", "light");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(unknown).toBeInViewport({ ratio: 1 });
+  await capture(page, "sign-in-passkey-unknown-1280", "light");
+  await expect.poll(made, { message: "the browser forgets a passkey Auth does not have" }).toBe(1);
+  assert(both.includes((await held())[0]), "only that one");
+  await expect(use).toBeEnabled();
   await context.close();
 }
 /** From an accepted offer to its order and from the order to its payment, with the time left to pay. */
@@ -2531,7 +2591,7 @@ async function offerToPayment(js, theme, forcedColors = "none") {
     ["purchase-confirming", "/account/purchases/ord_paying", link("Go to payment")],
     ["purchase-paid", "/account/purchases/ord_paid", main.getByText("You paid", { exact: true })],
     ["purchase-paid-together", "/account/purchases/ord_packed", main.getByText(/^You paid for 3 purchases together/)],
-    ["offers-ordered", "/account/offers/submitted", link("Open order for Mewtwo")],
+    ["offers-ordered", "/account/offers/submitted", link("Open order for Mewtwo, " + longest)],
     ["offer-ordered", "/account/offers/submitted/off_taken", link("Open order")],
   ]) {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -2560,7 +2620,7 @@ async function offerToPayment(js, theme, forcedColors = "none") {
   // The links lead through: the offer, its order, and what a paid order was paid with.
   await page.setViewportSize({ width: 390, height: 844 });
   await visit(page, "/account/offers/submitted");
-  await link("Open order for Mewtwo").tap();
+  await link("Open order for Mewtwo, " + longest).tap();
   await expect(page).toHaveURL(/\/account\/purchases\/ord_open$/);
   await visit(page, "/account/purchases/ord_paid");
   await expect(link("View payment")).toHaveAttribute("href", "/account/payments/pay_alone");
@@ -2648,7 +2708,7 @@ async function buyerOffers(js, theme, forcedColors = "none") {
   await asks(
     "offers-withdraw",
     main.getByRole("button", { name: "Withdraw your offer for Pikachu" }),
-    "Withdraw your offer for Pikachu?",
+    "Withdraw your offer for Pikachu, " + longest + "?",
   );
 
   const automatic = main.getByRole("region", { name: "Automatic offer prices" });
@@ -2658,7 +2718,7 @@ async function buyerOffers(js, theme, forcedColors = "none") {
     "Stop this automatic price for good?",
   );
   await automatic.getByText("Set up an automatic price", { exact: true }).tap();
-  const include = automatic.getByLabel(/^Pikachu: /);
+  const include = automatic.getByLabel("Pikachu, " + longest + ": ");
   const limit = automatic.getByLabel("Highest price each for Pikachu");
   await expect(include).toBeChecked();
   await expect(limit).toBeVisible();
@@ -2676,7 +2736,7 @@ async function buyerOffers(js, theme, forcedColors = "none") {
 
   await visit(page, list);
   await main.getByRole("button", { name: "Pause your offer for Pikachu" }).tap();
-  const said = main.getByText("Your offer for Pikachu is paused.");
+  const said = main.getByText("Your offer for Pikachu, " + longest + " is paused.");
   await expect(said).toBeInViewport({ ratio: 1 });
   await capture(page, "offers-paused-one", theme, js);
   await page.context().close();
@@ -3119,7 +3179,7 @@ try {
     await page.context().addCookies([{ name: "chase_sets_session", value: "buyer", url: origin }]);
     await visit(page, "/account/cart");
     await expect(page.locator("main h1")).toHaveCount(1);
-    const cartFocus = page.getByRole("button", { name: "Remove", exact: true }).first();
+    const cartFocus = page.getByRole("button", { name: /^Remove: / }).first();
     await cartFocus.focus();
     await expect(cartFocus).toBeFocused();
     await expect(cartFocus).toHaveCSS("outline-width", /^(?!0px$)/);

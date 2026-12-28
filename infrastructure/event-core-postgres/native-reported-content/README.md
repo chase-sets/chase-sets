@@ -13,6 +13,9 @@ typed id and instant checks they share with the other closed payload readers:
   listing moderation reaction reads it. The listing and the operator may have
   any id their owner can hold; only the action's must be a canonical ULID.
 
+`support_request_id` (`parseSupportRequestId`) reads the support request that an
+account's enforcement may cite: any id Platform Operations can hold.
+
 Its tests pin the contract's text, so a change there fails here until it is
 mirrored.
 

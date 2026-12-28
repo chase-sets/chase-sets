@@ -4,12 +4,14 @@
 //! change. A created order places or converts one hold for each reservation it
 //! asks for, and a cancelled one releases it, or opens a restock decision when
 //! the stock has already left. Each command reads whole streams and decides as
-//! Inventory's own deciders do. See the README for what it does not cover.
+//! Inventory's own deciders do. A second group takes a shipped order's units out
+//! of stock (see `dispatch`). See the README for what it does not cover.
 use chase_sets_projection_runner::{Cascades, Fact, Replay, js};
 use serde_json::{Value, json};
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
+pub mod dispatch;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 pub mod receipt;
@@ -56,6 +58,17 @@ pub const REPLAY: Replay = Replay {
     interrupted: "order reservation transaction interrupted",
 };
 
+pub use dispatch::REPLAY as DISPATCH_REPLAY;
+
+/// The groups this crate runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Group {
+    /// `inventory-order-reservation-workflow`.
+    Reservation,
+    /// `inventory-order-dispatch-workflow`.
+    Dispatch,
+}
+
 /// A fact this port does not apply.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Stop {
@@ -64,7 +77,7 @@ pub enum Stop {
     Data,
     /// The incumbent's handler or command throws, which quarantines the stream.
     Poison,
-    /// A stored hold's time that this port does not read as `Date.parse` would.
+    /// A stored time that this port does not read as `Date.parse` would.
     Shape,
 }
 

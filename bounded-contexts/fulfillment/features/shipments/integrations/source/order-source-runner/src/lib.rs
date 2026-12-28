@@ -94,8 +94,9 @@ pub const LINE_SQL: &str = r#"INSERT INTO fulfillment_order_source_lines (
              item_title,
              item_subtitle,
              product_summary,
-             quantity
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+             quantity,
+             card_variant
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
            ON CONFLICT (order_id, line_id) DO UPDATE SET
              line_index = EXCLUDED.line_index,
              catalog_catalog_item_id = EXCLUDED.catalog_catalog_item_id,
@@ -103,7 +104,8 @@ pub const LINE_SQL: &str = r#"INSERT INTO fulfillment_order_source_lines (
              item_title = EXCLUDED.item_title,
              item_subtitle = EXCLUDED.item_subtitle,
              product_summary = EXCLUDED.product_summary,
-             quantity = EXCLUDED.quantity"#;
+             quantity = EXCLUDED.quantity,
+             card_variant = EXCLUDED.card_variant"#;
 /// An order waiting for its payment.
 pub const PENDING_PAYMENT_SQL: &str = r#"UPDATE fulfillment_order_sources
          SET status = 'pending-payment',
@@ -301,6 +303,7 @@ fn created(row: &Fact) -> Result<Vec<Statement>, Stop> {
                 of("itemSubtitle")?,
                 of("productSummary")?,
                 of("quantity")?,
+                of("cardVariant")?,
             ],
         });
     }

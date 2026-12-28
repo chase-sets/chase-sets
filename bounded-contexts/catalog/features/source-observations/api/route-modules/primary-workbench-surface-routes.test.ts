@@ -11,12 +11,14 @@ import type {
   CatalogPrimaryWorkbenchRouteContext,
 } from "../primary-workbench-admin-contracts";
 import { buildCatalogPrimaryWorkbenchReadModelForSurface } from "../../ui/primary-workbench-read-model";
+import { lifecycleImpact } from "../../ui/primary-workbench-read-model-test-support";
 import {
   catalogPrimaryWorkbenchHref,
   parseCatalogPrimaryWorkbenchRouteContext,
 } from "../../ui/primary-workbench-route-context";
 import {
   catalogProviderIntegrationProfileVersions,
+  catalogProviderProfileVersionIngestionUnitKey,
   type CatalogProviderIntegrationProfileVersionRecord,
   type CatalogProviderScope,
 } from "../provider-integration-profiles";
@@ -883,6 +885,50 @@ describe("Catalog primary workbench surface routes", () => {
     });
     const conflict = await getJson(app, surfacePath("health", "/catalog/providers/tcgdex?providerKey=tcgplayer"));
     expect(conflict.readModel.routeContext.providerKey).toBe("tcgdex");
+  });
+
+  it("reads the authoring model and lifecycle impacts of the profile it shows when profiles share a version", async () => {
+    const version = "2026.06.19";
+    const profiles = catalogProviderIntegrationProfileVersions.filter(
+      (profile) => profile.providerKey === "scryfall" && profile.profileVersion === version,
+    );
+    expect(profiles.length).toBeGreaterThan(1);
+    const requests = [
+      ...profiles.map((profile) => ({
+        location: `/catalog/providers/scryfall?profileVersion=${version}&unitKey=${catalogProviderProfileVersionIngestionUnitKey(profile)}`,
+        profileKey: profile.profileKey,
+      })),
+      // Without a unit the page shows one of them, and its details are that one's.
+      { location: `/catalog/providers/scryfall?profileVersion=${version}`, profileKey: null },
+    ];
+
+    for (const { location, profileKey } of requests) {
+      const previewProviderProfileLifecycleImpact = vi.fn(
+        async (input: Parameters<SourceObservationRouteServices["previewProviderProfileLifecycleImpact"]>[0]) =>
+          lifecycleImpact(input.operation),
+      );
+      const store = mutableProfileStore();
+      const read = vi.spyOn(store, "getProfileVersion");
+      const services = surfaceServices({
+        getSelectedOptionAuthoringSchema: vi.fn(async () => ({ dimensions: [] })),
+        getPromotionTargetAuthoringSchema: vi.fn(async () => ({ blueprints: [], categories: [], fields: [] })),
+        previewProviderProfileLifecycleImpact,
+      });
+      const body = await getJson(buildApp(services, store), surfacePath("health", location));
+
+      const shown = body.readModel.profileAuthoring.selectedProfile.profileKey;
+      if (profileKey) expect(shown).toBe(profileKey);
+      expect(read.mock.calls).toEqual([["scryfall", version, { profileKey: shown }]]);
+      expect(previewProviderProfileLifecycleImpact.mock.calls.map(([input]) => input)).toEqual(
+        ["activation", "rollback", "deprecate", "retire"].map((operation) => ({
+          providerKey: "scryfall",
+          profileVersion: version,
+          profileKey: shown,
+          operation,
+          context,
+        })),
+      );
+    }
   });
 
   it("reads only path-provider schedules once, retaining wire dates and path identity", async () => {

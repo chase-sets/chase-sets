@@ -38,7 +38,7 @@ test.describe("marketplace buyer purchase journey", () => {
             response.request().method() === "POST" &&
             /\/account\/cart(?:\.data)?$/.test(new URL(response.url()).pathname),
         );
-        await line.getByRole("button", { name: "Remove", exact: true }).tap();
+        await line.getByRole("button", { name: /^Remove: / }).tap();
         expect((await removal).ok()).toBe(true);
         await expect(line).toHaveCount(0);
       }
@@ -152,7 +152,10 @@ test.describe("marketplace buyer purchase journey", () => {
     await page.goto("/account/cart");
     while (await line.count()) {
       const previousLineCount = await line.count();
-      await line.first().getByRole("button", { name: "Remove", exact: true }).tap();
+      await line
+        .first()
+        .getByRole("button", { name: /^Remove: / })
+        .tap();
       await expect(line).toHaveCount(previousLineCount - 1, { timeout: 35_000 });
     }
 
@@ -212,7 +215,7 @@ test.describe("marketplace buyer purchase journey", () => {
     await expect(items).toHaveText("1", { timeout: 35_000 });
     await expect(quantity).toHaveValue("1");
     expect(writes).toEqual([["2"], ["1"]]);
-    await line.getByRole("button", { name: "Remove", exact: true }).tap();
+    await line.getByRole("button", { name: /^Remove: / }).tap();
     await expect(page.getByText("Your buy cart is empty", { exact: true })).toBeVisible({ timeout: 35_000 });
   });
 

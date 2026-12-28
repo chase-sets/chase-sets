@@ -467,6 +467,58 @@ Note of 2026-12-28: eBay will end the Trading API call this file is built on,
 on June 30, 2027, and points to `updateListing` in its Listing API instead. We found no end date for
 the feed itself. Check that page again before relying on this after that date.
 
+### Changes sellers make on eBay itself
+
+`EBAY_LISTING_COMPARISON_ENABLED` lets the worker read each eBay listing that Chase Sets manages
+about every six hours and tell the seller when its price, its quantity or the listing itself
+changed on eBay. It is off unless an environment sets it to `"true"` on the worker, beside
+`EBAY_PRODUCTION_CONNECTION_ENABLED` and set in the same way. The API has no such setting.
+
+The `channels.ebay-listing-comparison` job only reads. The seller sees what it found on the
+connection's **Listings that differ on eBay** page:
+
+- **Use Chase Sets values** queues one ordinary change to the listing.
+- **Leave as is** sends nothing. The next change or sale in Chase Sets sets both values on eBay
+  again, so the page tells the seller to change the price here to keep it.
+- A listing that ended on eBay is no longer managed here and is never put back by itself. The seller
+  lists it again from Chase Sets, or checks their eBay listings if they already did so on eBay.
+- A listing that is gone while Chase Sets wants it off sale, for example because it sold out, is not
+  reported: Chase Sets may have ended it itself. The seller reads that it ended once the item is for
+  sale here again and eBay answers that the listing is gone.
+
+Limits:
+
+- A finding is shown once two looks about 15 minutes apart agree, so expect up to about six and a
+  half hours between a change on eBay and the seller reading of it. A change that Chase Sets
+  overwrites in between is not reported.
+- A thousand managed listings take about 4,000 eBay reads a day. We could not confirm the daily
+  limit of the Inventory API for our application. Look it up in the eBay developer account before
+  turning this on for a seller with many listings.
+- When eBay asks for fewer calls, or the seller's access can't be used, that seller's listings are
+  left alone for an hour. The page then says that not everything could be checked.
+- A listing whose SKU changed, that eBay put on hold, or that eBay answers for without a readable
+  price or quantity is not judged. It is read again at its next look.
+
+This has never run against eBay. Before a second seller connects, prove it on one listing whose
+owner agreed to it, and write each answer on
+[#4383 [channels] P1: eBay provider - OAuth, Inventory API publish, notifications + poll fallback, business policies](https://github.com/chase-sets/chase-sets/issues/4383)
+without the seller's data:
+
+1. Turn the setting on and wait for the first look. The page must say when it compared, and list
+   nothing. Note whether eBay's answer still has `availableQuantity` once a listing has none left. If
+   it does not, sold-out listings can't be judged and the page keeps saying some were not checked.
+2. Ask the seller to change the price in Seller Hub. Note whether eBay lets them, since Chase Sets
+   made or moved the listing through the Inventory API. The page must show both prices, and nothing
+   may change on eBay by itself.
+3. Answer **Use Chase Sets values**. The old price must be back on eBay within minutes.
+4. Ask the seller to end the listing. The page must show it under **Ended on eBay**, and it must
+   stay ended.
+5. If the seller then uses **Relist** on eBay, nothing new may be listed for that card from Chase
+   Sets until they check their eBay listings.
+
+To stop, set the value to `"false"` and release. Nothing is read once no worker with the old setting
+runs. Findings already shown stay until the seller answers them.
+
 ### Closed Chase Sets accounts
 
 Closing a Chase Sets account ends its eBay and TCGplayer connections and removes

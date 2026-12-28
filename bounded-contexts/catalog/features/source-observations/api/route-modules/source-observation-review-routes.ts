@@ -8,6 +8,7 @@ import {
   rolloutControlErrorResponse,
 } from "../governance/catalog-integration-rollout-controls";
 import { requireCatalogIntegrationControlPlanePermission } from "../admin/admin-control-plane-rbac";
+import { knownPictureUrl } from "../providers/picture-hosts";
 import { parsePromoteAsDraft } from "./route-helpers";
 import { sourceObservationEvidenceFor } from "../admin/source-observation-evidence-read";
 import type { CatalogPrimaryWorkbenchSourceObservationEvidenceRouteData } from "../admin/primary-workbench-admin-contracts";
@@ -68,6 +69,7 @@ export function sourceObservationReadReviewRoutes(services: SourceObservationRea
     return c.json({
       ...observation,
       source_payload: redactCatalogIntegrationProviderData(observation.source_payload),
+      picture_url: knownPictureUrl(observation),
     });
   });
 
