@@ -1191,7 +1191,9 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // evidence ranges follow the shorter files. No rule or path changed; C1-C7 normalization is unchanged.
   // Repinned when the component index generator lost its placeholder purposes, which moved its evidence range. No rule
   // or path changed; C1-C7 normalization is unchanged.
-  [citationFencePaths.staticSurfaces]: "e44a6bf824927af8a5c5c9b50a82486ac8cd8104b9390f4261d8c0c32bf9a3d9",
+  // Repinned when the retired planning skills were deleted: the script tests' evidence names another test, because the
+  // one it named checked those skills. No rule or path changed; C1-C7 normalization is unchanged.
+  [citationFencePaths.staticSurfaces]: "e18550f4e514a02d9069f3a90892e67fd8800b719c79f6716beab097f8673539",
 };
 
 const citationFenceOccurrences: Readonly<Record<string, readonly RegExp[]>> = {
@@ -1207,6 +1209,8 @@ const citationFenceOccurrences: Readonly<Record<string, readonly RegExp[]>> = {
   [citationFencePaths.authenticityTest]: [
     /(ref: "bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts:)\d+(")/g,
   ],
+  // Repinned when the retired planning skills were deleted: the script tests' evidence names another test, because the
+  // one it named checked those skills. No rule or path changed; C1-C7 normalization is unchanged.
   [citationFencePaths.staticSurfaces]: [
     /(evidence: \["bounded-contexts\/public-presence\/features\/policies\/domain\/canonical-claim-guard\.ts:)\d+-\d+("\])/g,
   ],
