@@ -26,7 +26,7 @@ import { buildOrderingAccountProjectionHandlers } from "./support/account-suppor
 import { buildOrderingApi } from "./api";
 import { createOrderingOrderMcpHandlers } from "./features/orders/api/mcp";
 import { createOrderingPostagePolicyMcpHandlers } from "./features/postage-policies/api/mcp";
-import { hasOrderForAcceptedOffer, hasOrdersForAcceptedOffers } from "./features/orders/read-model/queries";
+import { listOrderedAcceptedOffers } from "./features/orders/read-model/queries";
 import { OrderingDomainError } from "./features/orders/domain/common";
 import {
   buildOrderingInventorySupplyProjectionHandlers,
@@ -97,16 +97,13 @@ async function orderAcceptedOfferBatch(
   context: EventStoreContext,
 ): Promise<void> {
   const { acceptanceBatchId } = batch;
-  const batchRows = await listOffersInBatch(db, batch);
-  if (
-    await hasOrdersForAcceptedOffers(
-      db,
-      acceptanceBatchId,
-      batchRows.map((row) => row.offer_id),
-    )
-  ) {
-    return;
-  }
+  const recorded = await listOffersInBatch(db, batch);
+  const ordered = await listOrderedAcceptedOffers(
+    db,
+    recorded.map((row) => row.offer_id),
+  );
+  const batchRows = recorded.filter((row) => !ordered.has(row.offer_id));
+  if (batchRows.length === 0) return;
   let retryableMiss: unknown;
   for (const row of batchRows) {
     try {
@@ -344,7 +341,7 @@ const baseModule = defineBoundedContextModule<OrderingServices, PgTransactionalP
                   // The batch was already ordered without this Offer, so it gets its own order.
                 }
 
-                if (await hasOrderForAcceptedOffer(db, params)) {
+                if ((await listOrderedAcceptedOffers(db, [params.offerId])).size > 0) {
                   return;
                 }
                 await requireAcceptedOfferSupplyInputs(db, params, Date.parse(params.recordedAt));

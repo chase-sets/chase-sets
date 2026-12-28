@@ -53,9 +53,9 @@ function createOrdering() {
       const size = endedBatches.get(String(values[0]));
       return size === undefined ? [] : [{ offer_count: size }];
     }
-    if (text.includes("WITH accepted AS")) {
-      const shown = orders.filter((order) => order.source === values[0]).flatMap((order) => order.offerIds);
-      return [{ ordered: (values[1] as string[]).every((offerId) => shown.includes(offerId)) }];
+    if (text.includes("JOIN ordering_order_line_pages")) {
+      const shown = orders.flatMap((order) => order.offerIds);
+      return (values[0] as string[]).filter((offerId) => shown.includes(offerId)).map((offer_id) => ({ offer_id }));
     }
     if (text.includes("FROM ordering_offer_acceptance_inputs")) {
       statements.push("read batch");
@@ -74,9 +74,6 @@ function createOrdering() {
           selected_options: [],
           inventory_item_version: null,
         }));
-    }
-    if (text.includes("FROM ordering_order_pages")) {
-      return orders.filter((order) => order.source === values[1]).map((order) => ({ order_id: `ord_${order.source}` }));
     }
     if (text.includes("AS ready")) return [{ ready: true }];
     throw new Error(`Unexpected query: ${text}`);

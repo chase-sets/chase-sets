@@ -715,74 +715,37 @@ export async function getSale(
   };
 }
 
-/** Whether the order page shows the order an Offer got on its own. Another seller can use its id for a batch. */
-export async function hasOrderForAcceptedOffer(
+/**
+ * Which of these recorded Offers the order page already shows an order for.
+ *
+ * An order line does not name its Offer, and other Offers of the same buyer on the same Listing can be
+ * ordered under the same batch id. The line keeps the evidence snapshot made when its Offer was accepted,
+ * so the moment of that snapshot tells them apart. An Offer without one is never taken for ordered.
+ */
+export async function listOrderedAcceptedOffers(
   db: PgQueryable,
-  offer: Readonly<{ offerId: string; sellerAccountId: string; buyerAccountId: string; listingId: string }>,
-): Promise<boolean> {
-  const result = await db.query<{ order_id: string }>(
-    `SELECT page.order_id
-     FROM ordering_order_pages AS page
-     WHERE page.source_type = 'offer-acceptance'
-       AND page.source_reference_id = $1
-       AND page.seller_account_id = $2
-       AND page.buyer_account_id = $3
+  offerIds: readonly string[],
+): Promise<ReadonlySet<string>> {
+  const result = await db.query<{ offer_id: string }>(
+    `SELECT accepted.offer_id
+     FROM ordering_offer_acceptance_inputs AS accepted
+     WHERE accepted.offer_id = ANY($1::text[])
        AND EXISTS (
          SELECT 1
-         FROM ordering_order_line_pages AS line
-         WHERE line.order_id = page.order_id
-           AND line.listing_id = $4
-       )
-     LIMIT 1`,
-    [offer.offerId, offer.sellerAccountId, offer.buyerAccountId, offer.listingId],
+         FROM ordering_order_pages AS page
+         JOIN ordering_order_line_pages AS line
+           ON line.order_id = page.order_id
+         WHERE page.source_type = 'offer-acceptance'
+           AND page.source_reference_id IN (accepted.offer_id, accepted.acceptance_batch_id)
+           AND page.seller_account_id = accepted.seller_account_id
+           AND page.buyer_account_id = accepted.buyer_account_id
+           AND line.listing_id = accepted.listing_id
+           AND line.listing_evidence_snapshot->>'createdAt' = accepted.listing_evidence_snapshot->>'createdAt'
+       )`,
+    [offerIds],
   );
 
-  return Boolean(result.rows[0]?.order_id);
-}
-
-/**
- * Whether the order page already shows these Offers of an acceptance batch as ordered. Other Offers may
- * have been ordered under the same batch id, so an order for the id alone does not answer it: the ordered
- * quantity has to cover everything the buyer sold offers for on these Listings under that id.
- */
-export async function hasOrdersForAcceptedOffers(
-  db: PgQueryable,
-  acceptanceBatchId: string,
-  offerIds: readonly string[],
-): Promise<boolean> {
-  const result = await db.query<{ ordered: boolean }>(
-    `WITH accepted AS (
-       SELECT offer_id, buyer_account_id, seller_account_id, listing_id, quantity_requested
-       FROM ordering_offer_acceptance_inputs
-       WHERE acceptance_batch_id = $1
-         AND price_currency_code = 'USD'
-         AND offer_stream_version > 0
-     ),
-     needed AS (
-       SELECT buyer_account_id, seller_account_id, listing_id, SUM(quantity_requested) AS quantity
-       FROM accepted
-       GROUP BY buyer_account_id, seller_account_id, listing_id
-       HAVING BOOL_OR(offer_id = ANY($2::text[]))
-     ),
-     ordered AS (
-       SELECT page.buyer_account_id, page.seller_account_id, line.listing_id, SUM(line.quantity) AS quantity
-       FROM ordering_order_pages AS page
-       JOIN ordering_order_line_pages AS line
-         ON line.order_id = page.order_id
-       WHERE page.source_type = 'offer-acceptance'
-         AND (page.source_reference_id = $1 OR page.source_reference_id IN (SELECT offer_id FROM accepted))
-       GROUP BY page.buyer_account_id, page.seller_account_id, line.listing_id
-     )
-     SELECT NOT EXISTS (
-       SELECT 1
-       FROM needed
-       LEFT JOIN ordered USING (buyer_account_id, seller_account_id, listing_id)
-       WHERE needed.quantity > COALESCE(ordered.quantity, 0)
-     ) AS ordered`,
-    [acceptanceBatchId, offerIds],
-  );
-
-  return result.rows[0]?.ordered === true;
+  return new Set(result.rows.map((row) => row.offer_id));
 }
 
 export async function listOrderIdsForSource(

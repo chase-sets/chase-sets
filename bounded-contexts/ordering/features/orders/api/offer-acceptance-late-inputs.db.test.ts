@@ -1052,6 +1052,100 @@ describeDb("Ordering accepted Offers with late supply inputs", () => {
       expect(await orderedListingIds()).toEqual([listingsOf(other), listingsOf(offer)]);
     });
 
+    describe("for one buyer and one Listing", () => {
+      /** An Offer on the first fixture's Listing, accepted after it. */
+      const onSameListing = (first: ReturnType<typeof fill>, suffix: string, size: number, minute: number) => ({
+        ...first,
+        offer: {
+          ...first.offer,
+          offerId: `off_reused_${suffix}`,
+          acceptanceBatchSize: size,
+          listingEvidenceSnapshot: {
+            ...first.offer.listingEvidenceSnapshot!,
+            createdAt: `2026-10-05T00:0${minute}:00.000Z`,
+          },
+        },
+      });
+      const accept = async (mounted: ReturnType<typeof mount>, { offer }: ReturnType<typeof fill>) => {
+        await createPostgresEventStore({ pool: pools.marketplace }).appendToStream({
+          streamId: `marketplace.offer-${offer.offerId}`,
+          expectedVersion: "no_stream",
+          context,
+          events: [{ eventType: "marketplace.offer.accepted", payload: offer }],
+        });
+        await mounted.reaction.runOnce();
+        await mounted.orders.runOnce();
+      };
+      /** Delivers these acceptances again as if Ordering had never recorded them. */
+      const deliverAgain = async (mounted: ReturnType<typeof mount>, ...fixtures: ReturnType<typeof fill>[]) => {
+        await pools.ordering.query("DELETE FROM ordering_offer_acceptance_inputs WHERE offer_id = ANY($1::text[])", [
+          fixtures.map((fixture) => fixture.offer.offerId),
+        ]);
+        await mounted.reaction.reset();
+        await mounted.reaction.runOnce();
+        await mounted.orders.runOnce();
+        expect(await mounted.reaction.refreshStatus()).toMatchObject({ blockedStreamCount: 0, poisonEventCount: 0 });
+      };
+      const lineCounts = async () => (await orderedListingIds()).map((lines) => lines.length);
+
+      it("does not order a single Offer again while a batch of two waits or is ordered", async () => {
+        const single = sized("single", 1);
+        const [first, second] = ["a", "b"].map((suffix, index) => onSameListing(single, suffix, 2, index + 1));
+        const mounted = mount();
+        await acceptEach(mounted, true, single);
+        await accept(mounted, first!);
+        await deliverAgain(mounted, single);
+        expect(await lineCounts()).toEqual([1]);
+
+        await accept(mounted, second!);
+        expect(await lineCounts()).toEqual([1, 2]);
+        await deliverAgain(mounted, single);
+        await deliverAgain(mounted, first!, second!);
+        expect(await lineCounts()).toEqual([1, 2]);
+      });
+
+      it("orders a single Offer although a batch of two is ordered, and neither again", async () => {
+        const first = sized("a", 2);
+        const second = onSameListing(first, "b", 2, 1);
+        const single = onSameListing(first, "single", 1, 2);
+        const mounted = mount();
+        await acceptEach(mounted, true, first);
+        await accept(mounted, second);
+        expect(await lineCounts()).toEqual([2]);
+        await accept(mounted, single);
+        expect(await lineCounts()).toEqual([2, 1]);
+
+        await deliverAgain(mounted, first, second);
+        await deliverAgain(mounted, single);
+        expect(await lineCounts()).toEqual([2, 1]);
+      });
+
+      it("orders a single Offer when only the batch of two has its order", async () => {
+        const first = sized("a", 2);
+        const second = onSameListing(first, "b", 2, 1);
+        const single = onSameListing(first, "single", 1, 2);
+        const mounted = mount();
+        await acceptEach(mounted, true, first);
+        await accept(mounted, second);
+        await pools.ordering.query("DELETE FROM ordering_offer_acceptance_inputs");
+        await accept(mounted, single);
+        expect(await lineCounts()).toEqual([2, 1]);
+      });
+    });
+
+    it("orders only the Offers without an order when the end of a batch is no longer recorded", async () => {
+      const [first, second, last] = ["a", "b", "c"].map((suffix) => sized(suffix, 3));
+      const mounted = mount();
+      await acceptEach(mounted, true, first!, second!);
+      await finishSale(batchId, [first!, second!]);
+      await mounted.unfinishedBatch.runOnce();
+      await mounted.orders.runOnce();
+      await pools.ordering.query("DELETE FROM ordering_ended_offer_batches");
+      await acceptEach(mounted, true, last!);
+
+      expect(await orderedListingIds()).toEqual([listingsOf(first!, second!), listingsOf(last!)]);
+    });
+
     it("does not order again what the order page shows when the recorded Offers are gone", async () => {
       const single = sized("single", 1);
       const [first, second, extra] = ["a", "b", "c"].map((suffix) => sized(suffix, 2));
