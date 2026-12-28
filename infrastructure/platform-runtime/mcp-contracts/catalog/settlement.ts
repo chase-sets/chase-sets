@@ -313,6 +313,50 @@ const settlementKeptFundingFactActionOutputSchema = objectSchema(
   ["outcome"],
 );
 
+const settlementSupportHoldsOutputSchema = objectSchema(
+  {
+    items: arrayProperty("Holds that withhold the account's sales now, longest first, at most 100.", {
+      type: "object",
+      description: "One reason to hold one sale's funds.",
+      additionalProperties: true,
+      required: [
+        "support_request_id",
+        "hold_version",
+        "order_id",
+        "flow_type",
+        "status",
+        "resolution_type",
+        "opened_at",
+        "releasable",
+      ],
+      properties: {
+        support_request_id: stringProperty("Hold identifier. A release names a hold by it."),
+        hold_version: integerProperty("Version of the hold. A release names the version it ends."),
+        order_id: stringProperty("Order whose funds are held."),
+        flow_type: stringProperty(
+          "What placed the hold: stripe-early-fraud-warning, stripe-chargeback, stripe-radar-review, or the support request's kind.",
+        ),
+        status: stringProperty("Where the dispute, review or support request stands."),
+        resolution_type: nullableProperty({ type: "string", description: "How the support request was resolved." }),
+        opened_at: stringProperty("When the hold was placed."),
+        releasable: booleanProperty("Whether an operator may release the hold as it stands."),
+      },
+    }),
+    total: integerProperty("Total hold count."),
+  },
+  ["items", "total"],
+);
+
+const settlementSupportHoldReleaseOutputSchema = objectSchema(
+  {
+    outcome: stringProperty("released, already-released when this version had been, or refused."),
+    reason: stringProperty("Why the release was refused: not-found, own-sale, stale, not-held or in-progress."),
+    support_request_id: stringProperty("Hold identifier."),
+    hold_version: integerProperty("Version of the hold that was released."),
+  },
+  ["outcome"],
+);
+
 export const settlementService = {
   ...service(
     "settlement",
@@ -460,6 +504,53 @@ export const settlementService = {
       ),
       availability: "available",
       outputSchema: settlementKeptFundingFactActionOutputSchema,
+    },
+    {
+      ...readTool(
+        "settlement",
+        "list-support-holds",
+        "List Support Holds",
+        "Read what holds an account's sales now: fraud warnings, disputes, reviews and support requests, and which of them an operator may release.",
+        "payouts.platform.view",
+        objectSchema({ accountId: stringProperty("Seller account whose holds to read.") }, ["accountId"]),
+        "support-hold",
+        ["Use before and after releasing a hold.", "An order waits for every one of its holds."],
+        "operator",
+      ),
+      availability: "available",
+      outputSchema: settlementSupportHoldsOutputSchema,
+    },
+    {
+      ...writeTool(
+        "settlement",
+        "release-support-hold",
+        "Release Support Hold",
+        "End one hold on a seller's sale that nothing else will end. Moves no money: the sale still waits for its other holds, its delivery and its clearance window. Records who did it and why.",
+        "payout-review-holds.manage",
+        objectSchema(
+          {
+            accountId: stringProperty("Seller account the hold is on."),
+            supportRequestId: stringProperty("Hold identifier, from the list read."),
+            holdVersion: integerProperty(
+              "Version of the hold, from the list read. A hold that changed since is refused.",
+            ),
+            reason: stringProperty("Why the operator releases the hold, at most 500 characters. It is kept on record."),
+            idempotencyKey: idempotencyKeyProperty(),
+            confirmed: booleanProperty("Explicit confirmation of the requested action."),
+            confirmationText: stringProperty("Exact confirmation text."),
+          },
+          ["accountId", "supportRequestId", "holdVersion", "reason", "idempotencyKey", "confirmed", "confirmationText"],
+        ),
+        "support-hold",
+        [
+          "Use only after checking the payment, its disputes and its refunds.",
+          "A hold that changes afterwards, such as a dispute that reopens, holds the sale again.",
+        ],
+        "sensitive",
+        "operator",
+      ),
+      availability: "available",
+      outputSchema: settlementSupportHoldReleaseOutputSchema,
     },
     {
       ...writeTool(

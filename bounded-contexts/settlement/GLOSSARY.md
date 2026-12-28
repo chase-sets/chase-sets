@@ -6,6 +6,10 @@ This glossary defines the canonical terminology for the Settlement bounded conte
 
 A **Payout Review Hold** is a Settlement-owned, account-scoped event stream recording an operator or risk-alert review signal. It extends maturity clearance while active and is never a payout block; Identity's historical manual-payout-review badge is migrated into this stream.
 
+## Support Hold Operator Release
+
+A **Support Hold Operator Release** is a platform operator's recorded decision, with a required reason, to end one hold on one sale's funds that no dispute, refund or support request will end. It names the version of the hold the operator saw, so a hold that changes afterwards holds the sale again. It moves no money and releases nothing else on the order.
+
 ## Wallet
 
 A **Wallet** is the balance container for an account within the marketplace ledger.

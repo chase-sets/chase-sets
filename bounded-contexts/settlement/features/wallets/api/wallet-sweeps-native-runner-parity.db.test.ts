@@ -162,7 +162,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   // Neither writes a projected row, and neither reads or writes a work claim. The
   // funds release asks where the support hold projection stands. The linkage
   // closer keeps its clusters and its cursor besides.
-  await native.query(`GRANT SELECT ON settlement_ledger_entry_pages,settlement_wallet_spend_holds,settlement_payment_sources,settlement_order_fulfillment_sources,settlement_account_risk_sources,settlement_order_trust_signal_sources,settlement_support_holds,settlement_support_hold_releases,platform_policy_documents,settlement_account_instrument_risk_sources,settlement_account_address_risk_sources TO wallet_sweeps_target_writer;
+  await native.query(`GRANT SELECT ON settlement_ledger_entry_pages,settlement_wallet_spend_holds,settlement_payment_sources,settlement_order_fulfillment_sources,settlement_account_risk_sources,settlement_order_trust_signal_sources,settlement_support_holds,settlement_support_hold_releases,settlement_support_hold_operator_releases,platform_policy_documents,settlement_account_instrument_risk_sources,settlement_account_address_risk_sources TO wallet_sweeps_target_writer;
         GRANT SELECT ON event_projection_group_revisions,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_blocked_streams TO wallet_sweeps_target_writer;
         GRANT SELECT,INSERT,UPDATE ON settlement_account_linkage_clusters TO wallet_sweeps_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON settlement_account_linkage_closer_cursors TO wallet_sweeps_target_writer;
@@ -656,7 +656,7 @@ it.skipIf(!config)(
       });
       const gone = () =>
         onBoth(
-          "TRUNCATE settlement_wallet_pages,settlement_ledger_entry_pages,settlement_wallet_spend_holds,settlement_payment_sources,settlement_order_fulfillment_sources,settlement_order_trust_signal_sources,settlement_account_risk_sources,settlement_support_holds,settlement_support_hold_releases,platform_policy_documents",
+          "TRUNCATE settlement_wallet_pages,settlement_ledger_entry_pages,settlement_wallet_spend_holds,settlement_payment_sources,settlement_order_fulfillment_sources,settlement_order_trust_signal_sources,settlement_account_risk_sources,settlement_support_holds,settlement_support_hold_releases,settlement_support_hold_operator_releases,platform_policy_documents",
         );
 
       const ts = async (job: Job, db = inc, c = otherControl) => {
@@ -865,6 +865,23 @@ it.skipIf(!config)(
           release_reason: "support-refund-posted",
           released_at: at(0),
         });
+        // An operator's release ends the version of the hold they saw, and no later one.
+        for (const [name, holdVersion] of [
+          ["e_case_released_by_operator", 3],
+          ["e_case_changed_since", 4],
+        ] as const) {
+          await entry("acc_t", name, { posted: 3.12 });
+          await supportHold(name, "acc_t", true);
+          await onBoth(
+            `UPDATE settlement_support_holds SET last_stream_version = ${holdVersion} WHERE support_request_id = 'sup_${name}'`,
+          );
+          await insert("settlement_support_hold_operator_releases", {
+            support_request_id: "sup_" + name,
+            hold_stream_version: 3,
+            release_reason: "The buyer confirmed the purchase.",
+            released_at: at(0),
+          });
+        }
         await wallet("acc_unknown");
         await entry("acc_unknown", "e_no_risk_row");
         for (const [account, risk] of [
