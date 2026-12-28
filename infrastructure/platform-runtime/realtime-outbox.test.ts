@@ -889,10 +889,15 @@ describe("realtime outbox", () => {
 
     expect(lease).toMatchObject({ activeConnectionCount: 2 });
     expect(statements).toContain("BEGIN");
-    expect(statements.some((sql) => sql.includes("INSERT INTO platform_realtime_stream_counters"))).toBe(true);
     expect(statements.some((sql) => sql.includes("INSERT INTO platform_realtime_stream_leases"))).toBe(true);
-    expect(statements.some((sql) => sql.includes("UPDATE platform_realtime_stream_counters"))).toBe(true);
-    expect(statements.some((sql) => sql.includes("DELETE FROM platform_realtime_stream_leases"))).toBe(true);
+    const lock = "LOCK TABLE platform_realtime_stream_counters IN EXCLUSIVE MODE";
+    expect(statements.slice(0, 2)).toEqual(["BEGIN", lock]);
+    // The lease goes first and alone; the stored counters follow under their lock.
+    const release = statements.slice(-5);
+    expect(release[0]).toContain("DELETE FROM platform_realtime_stream_leases WHERE lease_id = $1");
+    expect(release.slice(1, 3)).toEqual(["BEGIN", lock]);
+    expect(release[3]).toContain("INSERT INTO platform_realtime_stream_counters");
+    expect(release[4]).toBe("COMMIT");
   });
 
   it("absorbs Postgres connection-ceiling failures from background stream lease renewal", async () => {

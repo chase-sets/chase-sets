@@ -1,4 +1,4 @@
-import type { PgPoolClient, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { withPgTransaction, type PgPoolClient, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 
 export type RealtimeStreamLease = Readonly<{
   activeConnectionCount: number;
@@ -72,12 +72,25 @@ export function createInMemoryRealtimeStreamLimiter(): RealtimeStreamLimiter {
 }
 
 /**
- * The leases are the count. The counter rows are the lock that admits one stream at a time, and
- * hold the counted values for processes of the previous release, which read them. Release and
- * expiry only delete leases: lowering a counter in the statement that deletes the lease loses the
- * decrement when it has to wait for an admission, because PostgreSQL then checks the row again
- * without the deleted lease.
+ * The leases are the count. The counters are a stored copy for processes of the previous release,
+ * which read them: the number of lease rows, expired ones too, because those processes subtract an
+ * expired lease when they delete it.
+ *
+ * Whatever writes a counter first locks the whole table, in a statement of its own. The next
+ * statement then sees every lease, and nothing is held while waiting. Row locks cannot promise
+ * that: the previous release takes the global row and an account's row in either order.
  */
+const lockCountersSql = `LOCK TABLE platform_realtime_stream_counters IN EXCLUSIVE MODE`;
+
+const storeCountersSql = `INSERT INTO platform_realtime_stream_counters (counter_key, active_count, updated_at)
+ SELECT counter.counter_key, COUNT(lease.lease_id)::integer, now()
+ FROM unnest($1::text[]) AS counter(counter_key)
+ LEFT JOIN platform_realtime_stream_leases AS lease
+   ON counter.counter_key IN ('global', 'connection:' || lease.connection_key)
+ GROUP BY counter.counter_key
+ ON CONFLICT (counter_key) DO UPDATE
+ SET active_count = EXCLUDED.active_count, updated_at = EXCLUDED.updated_at`;
+
 export function createPostgresRealtimeStreamLimiter(
   options: Readonly<{
     pool: PostgresRealtimeStreamLimiterPool;
@@ -101,13 +114,8 @@ export function createPostgresRealtimeStreamLimiter(
 
       try {
         await client.query("BEGIN");
+        await client.query(lockCountersSql);
         await cleanupExpiredRealtimeStreamLeases(client);
-        await client.query(
-          `INSERT INTO platform_realtime_stream_counters (counter_key, active_count, updated_at)
-           VALUES ($2, 0, now()), ($1, 0, now())
-           ON CONFLICT (counter_key) DO UPDATE SET updated_at = EXCLUDED.updated_at`,
-          [globalCounterKey, connectionCounterKey],
-        );
         const countResult = await client.query<{
           counter_key: string;
           active_count: string | number;
@@ -144,18 +152,7 @@ export function createPostgresRealtimeStreamLimiter(
           )`,
           [leaseId, request.connectionKey, leaseTtlMs],
         );
-        await client.query(
-          `UPDATE platform_realtime_stream_counters AS counter
-           SET active_count = (
-                 SELECT COUNT(*)::integer
-                 FROM platform_realtime_stream_leases AS lease
-                 WHERE lease.expires_at > now()
-                   AND counter.counter_key IN ('global', 'connection:' || lease.connection_key)
-               ),
-               updated_at = now()
-           WHERE counter.counter_key = ANY($1::text[])`,
-          [[globalCounterKey, connectionCounterKey]],
-        );
+        await client.query(storeCountersSql, [[globalCounterKey, connectionCounterKey]]);
         await client.query("COMMIT");
 
         let released = false;
@@ -188,7 +185,18 @@ export function createPostgresRealtimeStreamLimiter(
 
             released = true;
             clearInterval(renewalTimer);
-            await options.pool.query(`DELETE FROM platform_realtime_stream_leases WHERE lease_id = $1`, [leaseId]);
+            // The place is free here, whatever becomes of the stored copy.
+            const removed = await options.pool.query(
+              `DELETE FROM platform_realtime_stream_leases WHERE lease_id = $1`,
+              [leaseId],
+            );
+            if (removed.rowCount === 0) {
+              return;
+            }
+            await withPgTransaction(options.pool, async (transaction) => {
+              await transaction.query(lockCountersSql);
+              await transaction.query(storeCountersSql, [[globalCounterKey, connectionCounterKey]]);
+            });
           },
         };
       } catch (error) {
@@ -202,7 +210,23 @@ export function createPostgresRealtimeStreamLimiter(
 }
 
 async function cleanupExpiredRealtimeStreamLeases(client: PgPoolClient) {
-  await client.query(`DELETE FROM platform_realtime_stream_leases WHERE expires_at <= now()`);
+  // The admission stores the global count itself.
+  await client.query(
+    `WITH expired AS (
+       DELETE FROM platform_realtime_stream_leases
+       WHERE expires_at <= now()
+       RETURNING connection_key
+     )
+     UPDATE platform_realtime_stream_counters AS counter
+     SET active_count = (
+           SELECT COUNT(*)::integer
+           FROM platform_realtime_stream_leases AS lease
+           WHERE lease.expires_at > now()
+             AND counter.counter_key = 'connection:' || lease.connection_key
+         ),
+         updated_at = now()
+     WHERE counter.counter_key IN (SELECT 'connection:' || connection_key FROM expired)`,
+  );
 }
 
 function realtimeStreamConnectionCounterKey(connectionKey: string): string {
