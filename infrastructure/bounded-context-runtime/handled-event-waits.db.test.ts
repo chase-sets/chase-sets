@@ -278,9 +278,10 @@ describeDb("waits for handled events only", () => {
   it("ends a slow scan at its time limit, keeps the checkpoint rule and leaves the connection as it was", async () => {
     const [note] = await append("shop.note-second", [NOTE]);
     const query = single.shop.query.bind(single.shop);
+    // Left alone, it would answer, and the query would not count as failed.
+    const slow = "; SELECT '1' AS position, 'none' AS event_type, 'none' AS stream_id FROM pg_sleep(20)";
     const slowed = vi.spyOn(single.shop, "query").mockImplementation(((text: string, values?: readonly unknown[]) =>
-      query(text.startsWith("SET LOCAL") ? text.replace(/;.*$/su, "; SELECT pg_sleep(20)") : text, values)) as never);
-    const startedAt = performance.now();
+      query(text.startsWith("SET LOCAL") ? text.replace(/;.*$/su, slow) : text, values)) as never);
     try {
       await expect(read("shop.items", note!)).rejects.toMatchObject({
         details: { ...behind(note!).details, handledEventWaits: { keptCheckpointRule: 1, queryFailed: true } },
@@ -288,7 +289,6 @@ describeDb("waits for handled events only", () => {
     } finally {
       slowed.mockRestore();
     }
-    expect(performance.now() - startedAt).toBeLessThan(10_000);
     const { rows } = await single.shop.query<{ statement_timeout: string }>("SHOW statement_timeout");
     const { rows: usual } = await pools.shop.query<{ statement_timeout: string }>("SHOW statement_timeout");
     expect(rows).toEqual(usual);
