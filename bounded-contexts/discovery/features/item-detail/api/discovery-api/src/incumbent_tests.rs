@@ -209,7 +209,7 @@ const FEATURES: [(&str, &str); 9] = [
 ];
 
 /// The reads that stay with the TypeScript API. README.md says why.
-const LEFT: [&str; 10] = [
+const LEFT: [&str; 11] = [
     "/google-shopping/diagnostics/snapshot",
     "/google-shopping/feed-rows",
     "/google-shopping/maintenance/preview",
@@ -217,6 +217,7 @@ const LEFT: [&str; 10] = [
     "/google-shopping/sync-jobs/{jobId}/events",
     "/items",
     "/items/bulk-cart-preview",
+    "/items/card-variants",
     "/items/suggest",
     "/items/{id}/similar",
     "/sets/{slug}",

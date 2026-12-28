@@ -267,6 +267,15 @@ mod tests {
             (ITEMS, "offset=1.5", "invalid_query"),
             (RECOVERED, "limit=ten", "invalid_query"),
             (IMPORTS, "offset=1.5", "invalid_query"),
+            (IMPORTS, "limit=Infinity", "invalid_query"),
+            (SKU_ITEMS, "group=excluded&limit=1.9", "invalid_query"),
+            // Its limit is read before its cursor.
+            (
+                SKU_ITEMS,
+                "group=excluded&limit=x&cursor=x",
+                "invalid_query",
+            ),
+            (SKU_ITEMS, "group=excluded&cursor=x", "validation_failed"),
             (RESTOCK, "limit=0", "validation_failed"),
             (RESTOCK, "offset=-1", "validation_failed"),
             (INTAKE_CARDS, &many, "validation_failed"),

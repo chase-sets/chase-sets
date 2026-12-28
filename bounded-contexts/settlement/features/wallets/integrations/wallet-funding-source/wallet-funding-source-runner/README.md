@@ -126,6 +126,7 @@ waits, operator actions, ledger, quarantine and the row count of every table thr
 - the stalls above, the throws and their retries
 
 Cutover still needs the runbook's readiness fingerprint and handback rehearsal, a census
-of stored funding facts and wallet events for the stalling shapes above, and a check that
+of stored funding facts and wallet events for the stalling shapes above (run with the
+environment's own setting as `prepaid`), and a check that
 no stream is blocked and that the group's generation is `active`. Every worker that can
 hold the group has to be given the same setting.
