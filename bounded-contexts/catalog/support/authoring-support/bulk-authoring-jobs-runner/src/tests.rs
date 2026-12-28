@@ -353,7 +353,7 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
             ("the jobs", 29523, 0x99d9_7ea2_858a_1ab5),
             ("bulk lifecycles", 9009, 0x7eae_31cd_b129_0026),
             ("every match of a filter", 577, 0x0043_3541_1972_8eac),
-            ("dimensions", 8873, 0xb5c9_74ff_de40_036e),
+            ("dimensions", 8921, 0x72e9_5004_f3cb_9ce7),
             ("fields", 3326, 0x311b_964f_8144_582a),
             ("components", 6370, 0x3b7c_9cca_0c90_c463),
             ("blueprints", 6868, 0x964c_c7a6_7ae0_184a),
