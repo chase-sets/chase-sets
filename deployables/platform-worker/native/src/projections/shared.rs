@@ -376,6 +376,9 @@ groups! {
     "payment-source" => chase_sets_settlement_payment_source_runner,
         signals: PaymentSources,
         streams: &[];
+    "funding-source" => chase_sets_settlement_wallet_funding_source_runner,
+        signals: FundingSource,
+        streams: &[];
     "buyer-instrument" => chase_sets_marketplace_payment_instrument_runner,
         group: Mirror, replay: MIRROR_REPLAY,
         signals: InstrumentMirror,

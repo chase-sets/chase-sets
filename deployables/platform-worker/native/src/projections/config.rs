@@ -514,7 +514,8 @@ impl Config {
             (None, None) if !paid => None,
             _ => return None,
         };
-        let funding = jobs.iter().any(|j| j.job.name() == jobs::FUNDING);
+        let funding = jobs.iter().any(|j| j.job.name() == jobs::FUNDING)
+            || shared.iter().any(|s| s.group.name == jobs::FUNDING_GROUP);
         let prepaid_balance = match get(jobs::PREPAID_BALANCE).as_deref() {
             Some("on") if funding => Some(true),
             Some("off") if funding => Some(false),
