@@ -427,6 +427,8 @@ it.skipIf(!config)(
           code: "\u00c9clat",
           label: "Foil",
           displayOrder: 1,
+          // Cleared by the revision below.
+          appliesWhen: [{ dimensionId: "dim_grade", optionIds: ["opt_mint"] }],
         });
         await append("catalog.dimension-dim_finish", "dimension.option-added", {
           optionId: "opt_normal",
@@ -449,6 +451,8 @@ it.skipIf(!config)(
           label: "Mint",
           displayOrder: 2,
           numericValue: 9.5,
+          // Kept by the revision below, which does not name them.
+          appliesWhen: [{ dimensionId: "dim_finish", optionIds: ["opt_foil"] }, { dimensionId: "dim_lang" }],
         });
         await append("catalog.dimension-dim_grade", "dimension.option-added", {
           optionId: "opt_near",
@@ -574,6 +578,14 @@ it.skipIf(!config)(
           code: "\u00c9clat",
           label: "Holo Foil",
           displayOrder: 0,
+          appliesWhen: [],
+        });
+        await append("catalog.dimension-dim_grade", "dimension.option-revised", {
+          optionId: "opt_mint",
+          code: "mint",
+          label: "Mint",
+          numericValue: 9.5,
+          appliesWhen: null,
         });
         await append("catalog.dimension-dim_grade", "dimension.options-reordered", {
           optionIds: ["opt_mint", "opt_near", "opt_mint"],
@@ -618,6 +630,23 @@ it.skipIf(!config)(
             )
           ).rows,
         ).toEqual([{ schema: true }]);
+        expect(
+          (
+            await native.query(
+              `SELECT option->>'optionId' AS id,option->'appliesWhen' AS clauses FROM discovery_item_detail_pages,
+                jsonb_array_elements(product_schema->'dimensions') AS dimension,jsonb_array_elements(dimension->'allowedOptions') AS option
+                WHERE catalog_item_id='itm_one' AND option ? 'appliesWhen'`,
+            )
+          ).rows,
+        ).toEqual([
+          {
+            id: "opt_mint",
+            clauses: [
+              { dimensionId: "dim_finish", optionIds: ["opt_foil"] },
+              { dimensionId: "dim_lang", optionIds: [] },
+            ],
+          },
+        ]);
         expect(
           (
             await native.query(
