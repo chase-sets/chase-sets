@@ -1,0 +1,418 @@
+//! What a seller still has to answer about their TCGplayer listings: the reads of
+//! `channel-sku-links/api/runtime.ts`, `read-model/store.ts` and `read-model/card-key.ts`.
+//!
+//! The list held on the question of form records what its reader was shown, so it is a write and is
+//! left to the TypeScript.
+
+use crate::{Row, counted, distinct, keyed, refused, selection, text};
+use chase_sets_api_mounts::{
+    Answer, Failed, Query, coerce,
+    rows::{self, Bind},
+};
+use chase_sets_event_store::Pool;
+use http::StatusCode;
+use serde_json::{Map, Value, json};
+use std::{collections::HashMap, sync::LazyLock};
+
+const USUAL: i64 = 20;
+const MOST: f64 = 100.0;
+/// `channelSkuPrintingConfirmationDimensionId`: a question about no dimension of the card.
+pub const PRINTING: &str = "channel-sku:printing";
+pub const CURSOR_REFUSED: &str = "Channel SKU review cursor is invalid.";
+
+/// `ChannelSkuHeldReason`, each of which a screen has words for.
+pub const REASONS: [&str; 15] = [
+    "confirm-raw-listings",
+    "choose-form",
+    "choose-condition",
+    "choose-printing",
+    "choose-language",
+    "choose-details",
+    "not-in-catalog",
+    "language-not-in-catalog",
+    "printing-not-in-catalog",
+    "condition-not-in-catalog",
+    "catalog-reference-conflict",
+    "not-found-on-channel",
+    "ignored",
+    "matching",
+    "linked-elsewhere",
+];
+
+/// `cardWordsSql`
+fn words(value: &str) -> String {
+    format!(
+        "btrim(regexp_replace(translate(lower({value}), 'àáâãäåçèéêëìíîïñòóôõöùúûüý', 'aaaaaaceeeeiiiinooooouuuuy'), \
+         '[^a-z0-9]+', ' ', 'g'))"
+    )
+}
+
+/// `cardKeySql` of a Catalog Item, which has an index.
+fn card_key() -> String {
+    let words = words("card.title");
+    let digits = "substring(split_part(card.card_number, '/', 1) from '([0-9]+)[^0-9]*$')";
+    format!(
+        "(CASE WHEN {digits} IS NULL THEN NULLIF(regexp_replace({words}, ' sealed product$', ''), '') \
+         ELSE NULLIF(split_part({words}, ' ', 1), '') || '|' || regexp_replace({digits}, '^0+([0-9])', '\\1') END)"
+    )
+}
+
+/// `readableSql`: whether there is a TCGplayer product to read a listing's SKU from. Catalog names
+/// it, or a card the listing resembles does.
+static READABLE: LazyLock<String> = LazyLock::new(|| {
+    let named =
+        words("regexp_replace(inventory_channel_sku_links.listing->>'setName', '^.*(: | - )', '')");
+    let set = format!("NULLIF({named}, '')");
+    let subtitle = words("coalesce(card.subtitle, '')");
+    let product = "'^product:[1-9][0-9]{0,15}$'";
+    let key = card_key();
+    format!(
+        "((SELECT count(*) = 1 AND bool_and(named_product.external_key ~ {product}) \
+            FROM inventory_catalog_external_product_references AS named_sku \
+            JOIN inventory_catalog_external_catalog_item_references AS named_product \
+                ON named_product.provider_key = 'tcgplayer' \
+                AND named_product.catalog_item_id = named_sku.catalog_item_id \
+                AND named_product.external_key LIKE 'product:%' \
+            WHERE named_sku.provider_key = 'tcgplayer' \
+                AND named_sku.external_key = 'sku:' || inventory_channel_sku_links.sku_id) \
+        OR EXISTS (SELECT 1 FROM inventory_catalog_items AS card \
+            JOIN inventory_catalog_external_catalog_item_references AS product \
+                ON product.catalog_item_id = card.catalog_item_id AND product.provider_key = 'tcgplayer' \
+                AND product.external_key ~ {product} \
+            WHERE {key} = inventory_channel_sku_links.card_key AND card.status = 'active' \
+                AND substr(product.external_key, 9) <> ALL(inventory_channel_sku_links.refused_product_ids) \
+                AND (cardinality(inventory_channel_sku_links.refused_product_ids) < 8 \
+                    OR coalesce(position(' ' || {set} || ' ' in ' ' || {subtitle} || ' ') > 0, false)) \
+                AND NOT EXISTS (SELECT 1 FROM inventory_catalog_external_product_references AS own \
+                    WHERE own.provider_key = 'tcgplayer' \
+                    AND own.external_key = 'sku:' || inventory_channel_sku_links.sku_id)))"
+    )
+});
+
+/// Materialized, so that whether a SKU is readable is worked out once for each.
+static COUNTS: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "WITH link AS MATERIALIZED (SELECT state, reason, ignored, \
+                (state <> 'matching' OR facts IS NOT NULL OR {}) AS readable \
+            FROM inventory_channel_sku_links WHERE account_id = $1) \
+        SELECT count(*) FILTER (WHERE state = 'matched' AND NOT ignored) AS matched, \
+            count(*) FILTER (WHERE state = 'needs-you' AND reason <> 'confirm-raw-listings' AND NOT ignored) AS needs_you, \
+            count(*) FILTER (WHERE state = 'needs-you' AND reason = 'confirm-raw-listings' AND NOT ignored) AS awaiting_form, \
+            count(*) FILTER (WHERE state = 'excluded' OR ignored OR NOT readable) AS excluded, \
+            count(*) FILTER (WHERE state = 'matching' AND NOT ignored AND readable) AS matching \
+        FROM link",
+        *READABLE
+    )
+});
+
+const STATEMENT: &str = "SELECT assertion, asserted_at, revision FROM inventory_channel_sku_form_assertions \
+    WHERE account_id = $1 AND provider_key = 'tcgplayer'";
+
+const SCHEMAS: &str = "SELECT catalog_item_id, product_schema FROM inventory_catalog_items WHERE catalog_item_id = ANY($1::text[])";
+
+#[derive(Clone, Copy)]
+enum Group {
+    NeedsYou,
+    Excluded,
+}
+
+/// The empty cursor stands for the first page.
+fn listed(group: Group) -> String {
+    let is_in = match group {
+        Group::NeedsYou => {
+            "state = 'needs-you' AND reason <> 'confirm-raw-listings' AND NOT ignored"
+        }
+        Group::Excluded => &format!(
+            "(state = 'excluded' OR ignored OR (state = 'matching' AND facts IS NULL AND NOT {}))",
+            *READABLE
+        ),
+    };
+    format!(
+        "SELECT sku_id, listing, state, reason, facts, catalog_item_id, dimension_id, question_options, ignored, revision \
+         FROM inventory_channel_sku_links WHERE account_id = $1 AND {is_in} \
+            AND ($2::text = '' OR (length(sku_id), sku_id) > (length($2::text), $2::text)) \
+         ORDER BY length(sku_id), sku_id LIMIT $3"
+    )
+}
+
+/// `SKU_ID`
+fn is_sku(text: &str) -> bool {
+    (1..=16).contains(&text.len())
+        && !text.starts_with('0')
+        && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// `GET /channel-skus/items`, for a group that is only read.
+pub async fn items(db: &Pool, account: &str, query: &Query) -> Result<Answer, Failed> {
+    let group = match query.get("group") {
+        Some("needs-you") => Group::NeedsYou,
+        Some("excluded") => Group::Excluded,
+        _ => {
+            let status = StatusCode::BAD_REQUEST;
+            return Ok(Answer::refused(status, "channel_sku_refused", None));
+        }
+    };
+    let after = query.get("cursor");
+    if !after.is_none_or(is_sku) {
+        return Ok(refused(CURSOR_REFUSED));
+    }
+    let limit = query.get("limit").filter(|limit| !limit.is_empty());
+    let limit = limit.map_or(USUAL as f64, coerce::number_of).trunc();
+    let Some(limit) = rows::whole(limit.clamp(1.0, MOST)) else {
+        let problem = "The limit must be a whole number.";
+        let status = StatusCode::BAD_REQUEST;
+        return Ok(Answer::error(status, "invalid_query", problem));
+    };
+    page(db, account, group, after.unwrap_or_default(), limit)
+        .await
+        .map(Answer::ok)
+}
+
+/// `GET /channel-skus`: one status, the counts and the first questions.
+pub async fn review(db: &Pool, account: &str) -> Result<Answer, Failed> {
+    let of = [Bind::Text(account)];
+    let counts = rows::all(db, &COUNTS, &of).await?.pop();
+    let count = |column| counted(counts.as_ref(), column);
+    let (matched, matching) = (count("matched")?, count("matching")?);
+    let (needs_you, awaiting) = (count("needs_you")?, count("awaiting_form")?);
+    let excluded = count("excluded")?;
+    let statement = rows::all(db, STATEMENT, &of).await?.pop();
+    let first = match needs_you {
+        0 => json!({ "items": [], "nextCursor": null }),
+        _ => page(db, account, Group::NeedsYou, "", USUAL).await?,
+    };
+    let status = if matched + matching + needs_you + awaiting + excluded == 0 {
+        "nothing-yet"
+    } else if needs_you + awaiting > 0 {
+        "needs-you"
+    } else if matching > 0 {
+        "matching"
+    } else if matched == 0 {
+        "none-linked"
+    } else {
+        "all-set"
+    };
+    let said = |column: &str| statement.as_ref().map(|row| row[column].clone());
+    let revision = match &statement {
+        Some(row) => counted(Some(row), "revision")?,
+        None => 0,
+    };
+    Ok(Answer::ok(json!({
+        "review": {
+            "status": status,
+            "counts": {
+                "matched": matched,
+                "needsYou": needs_you,
+                "awaitingForm": awaiting,
+                "excluded": excluded,
+                "matching": matching,
+            },
+            "form": {
+                "assertion": said("assertion"),
+                "assertedAt": said("asserted_at"),
+                "revision": revision,
+                "awaiting": awaiting,
+            },
+            "needsYou": first,
+        },
+    })))
+}
+
+async fn page(
+    db: &Pool,
+    account: &str,
+    group: Group,
+    after: &str,
+    limit: i64,
+) -> Result<Value, Failed> {
+    let binds = [Bind::Text(account), Bind::Text(after), Bind::Whole(limit)];
+    let links = rows::all(db, &listed(group), &binds).await?;
+    let asked = links.iter().filter(|link| asks_of_card(link));
+    let ids = distinct(asked.filter_map(|link| link["catalog_item_id"].as_str()));
+    let cards = match ids.as_slice() {
+        [] => HashMap::new(),
+        ids => {
+            let cards = rows::all(db, SCHEMAS, &[Bind::Texts(ids)]).await?;
+            keyed(cards, "catalog_item_id")?
+        }
+    };
+    let items = links.iter().map(|link| item(link, &cards));
+    let items = items.collect::<Result<Vec<_>, _>>()?;
+    let last = links.last().filter(|_| links.len() as i64 == limit);
+    let next = last.map(|link| text(link, "sku_id")).transpose()?;
+    Ok(json!({ "items": items, "nextCursor": next }))
+}
+
+/// `channelSkuHeldReason`
+fn reason(link: &Row, otherwise: &'static str) -> Value {
+    let known = link["reason"]
+        .as_str()
+        .filter(|reason| REASONS.contains(reason));
+    known.unwrap_or(otherwise).into()
+}
+
+/// Whether a listing waits for an answer about one of its card's own dimensions.
+fn asks_of_card(link: &Row) -> bool {
+    let named = |column: &str| link[column].as_str().filter(|name| !name.is_empty());
+    let dimension = named("dimension_id");
+    let is_printing = dimension == Some(PRINTING) && !link["facts"].is_null();
+    link["ignored"] != true
+        && link["state"] == "needs-you"
+        && !is_printing
+        && dimension.is_some()
+        && named("catalog_item_id").is_some()
+}
+
+/// `reviewItem`: a listing, and the one thing its seller may do about it.
+fn item(link: &Row, cards: &HashMap<String, Row>) -> Result<Value, Failed> {
+    let options = link["question_options"].as_array();
+    let options = options.map(Vec::as_slice).unwrap_or_default();
+    let ignore = || json!({ "kind": "ignore" });
+    let (reason, action) = if link["ignored"] == true {
+        ("ignored".into(), json!({ "kind": "include-again" }))
+    } else if asks_of_card(link) {
+        let card = link["catalog_item_id"]
+            .as_str()
+            .and_then(|id| cards.get(id));
+        let schema = card.and_then(|card| card.get("product_schema"));
+        let dimension = text(link, "dimension_id")?;
+        let question = selection::question(schema, dimension, options);
+        match question.map_err(|_| rows::unread())? {
+            Some(question) => (reason(link, "choose-details"), Value::Object(question)),
+            None => ("not-in-catalog".into(), ignore()),
+        }
+    } else if link["state"] == "needs-you"
+        && link["dimension_id"] == PRINTING
+        && !link["facts"].is_null()
+    {
+        match options {
+            [option] if selection::is_truthy(Some(option)) => {
+                let printing = printing(option, link["facts"].get("printing"));
+                (reason(link, "choose-printing"), printing)
+            }
+            _ => ("not-in-catalog".into(), ignore()),
+        }
+    } else {
+        (reason(link, "not-in-catalog"), ignore())
+    };
+    Ok(json!({
+        "skuId": link["sku_id"],
+        "revision": counted(Some(link), "revision")?,
+        "listing": link["listing"],
+        "reason": reason,
+        "action": action,
+    }))
+}
+
+/// The one option is the listing's own printing, as TCGplayer names it.
+fn printing(option: &Value, label: Option<&Value>) -> Value {
+    let mut told = Map::from_iter([("optionId".to_owned(), option.clone())]);
+    if let Some(label) = label {
+        told.insert("label".into(), label.clone());
+    }
+    json!({ "kind": "choose-option", "dimensionId": PRINTING, "dimensionName": "", "options": [told] })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn link(change: Value) -> Row {
+        let mut link = json!({
+            "sku_id": "77", "listing": { "productName": "Weedle" }, "state": "needs-you", "reason": "choose-condition",
+            "facts": { "printing": "Holofoil" }, "catalog_item_id": "cat_1", "dimension_id": "condition",
+            "question_options": ["nm"], "ignored": false, "revision": "3",
+        });
+        for (name, value) in change.as_object().unwrap() {
+            link[name] = value.clone();
+        }
+        let Value::Object(link) = link else { panic!() };
+        link
+    }
+
+    #[test]
+    fn a_listing_has_the_one_action_its_state_leaves() {
+        let Value::Object(card) = json!({ "product_schema": selection::tests::card() }) else {
+            panic!()
+        };
+        let cards = HashMap::from([("cat_1".to_owned(), card)]);
+        let told = |change: Value| {
+            let told = item(&link(change), &cards).unwrap();
+            (
+                told["reason"].as_str().unwrap().to_owned(),
+                told["action"].to_string(),
+            )
+        };
+        let ignore = r#"{"kind":"ignore"}"#;
+        for (change, reason, action) in [
+            (
+                json!({}),
+                "choose-condition",
+                r#"{"kind":"choose-option","dimensionId":"condition","dimensionName":"Condition","options":[{"optionId":"nm","label":"Near Mint"}]}"#,
+            ),
+            (
+                json!({ "reason": "unknown", "dimension_id": "form", "question_options": ["raw"] }),
+                "choose-details",
+                r#"{"kind":"choose-option","dimensionId":"form","dimensionName":"Form","options":[{"optionId":"raw","label":"Raw"}]}"#,
+            ),
+            (
+                json!({ "ignored": true }),
+                "ignored",
+                r#"{"kind":"include-again"}"#,
+            ),
+            // The card no longer has what was asked, or is not here.
+            (
+                json!({ "question_options": ["gone"] }),
+                "not-in-catalog",
+                ignore,
+            ),
+            (
+                json!({ "catalog_item_id": "cat_2" }),
+                "not-in-catalog",
+                ignore,
+            ),
+            (
+                json!({ "state": "excluded", "reason": "printing-not-in-catalog" }),
+                "printing-not-in-catalog",
+                ignore,
+            ),
+            (
+                json!({ "state": "matching", "reason": null }),
+                "not-in-catalog",
+                ignore,
+            ),
+            (
+                json!({ "reason": "choose-printing", "dimension_id": PRINTING, "question_options": ["printing:holofoil"] }),
+                "choose-printing",
+                r#"{"kind":"choose-option","dimensionId":"channel-sku:printing","dimensionName":"","options":[{"optionId":"printing:holofoil","label":"Holofoil"}]}"#,
+            ),
+            (
+                json!({ "dimension_id": PRINTING, "question_options": ["a", "b"] }),
+                "not-in-catalog",
+                ignore,
+            ),
+        ] {
+            assert_eq!(
+                told(change.clone()),
+                (reason.to_owned(), action.to_owned()),
+                "{change}"
+            );
+        }
+        assert_eq!(item(&link(json!({})), &cards).unwrap()["revision"], 3);
+    }
+
+    #[test]
+    fn a_cursor_is_a_sku() {
+        for (text, is_one) in [
+            ("1", true),
+            ("9999999999999999", true),
+            ("10000000000000000", false),
+            ("01", false),
+            ("", false),
+            ("1a", false),
+            ("1\n", false),
+        ] {
+            assert_eq!(is_sku(text), is_one, "{text:?}");
+        }
+    }
+}

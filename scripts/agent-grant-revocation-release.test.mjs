@@ -31,7 +31,6 @@ import {
 import { classifyDeploymentRootCause, DEPLOY_ROOT_CAUSE_CODES } from "./platform-deploy-incident.mjs";
 import { describeProductionOutcome } from "./production-release-outcome.mjs";
 import { module as authModule } from "../bounded-contexts/auth/index.ts";
-import { SESSION_GENERATION_CAPABILITY_VERSION as COMPILED_SESSION_GENERATION_CAPABILITY_VERSION } from "../bounded-contexts/auth/server.ts";
 import { readSessionGenerationCapability } from "../deployables/platform-api/scripts/report-session-generation-capability.mts";
 
 /** Answers a pod read as the API server does, and overflows the way staging did when evicted pods are not excluded. */
@@ -1087,7 +1086,7 @@ describe("pod Session Generation capability reporter", () => {
   const schemaLedger = authModule.schemaMigrations.map((migration) => migration.migrationId);
   const expected = {
     schemaVersion: "auth-session-generation-capability/v1",
-    capabilityVersion: COMPILED_SESSION_GENERATION_CAPABILITY_VERSION,
+    capabilityVersion: SESSION_GENERATION_CAPABILITY_VERSION,
     commit: identity.CHASE_SETS_IMPLEMENTATION_SHA,
     release: identity.CHASE_SETS_DEPLOYMENT_INSTANCE,
     schemaLedger,

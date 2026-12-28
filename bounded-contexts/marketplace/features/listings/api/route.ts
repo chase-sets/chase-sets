@@ -15,6 +15,7 @@ import { listingRecoveryResult } from "./listing-recovery";
 import { MarketplaceListingDomainError } from "../domain/listing-error";
 import { toMarketplaceItemListingRow } from "../read-model/queries";
 import { authoredTextListingErrors, listingAttemptErrors, listingErrorResponse } from "./listing-errors";
+import { ListingPhotosBusyError } from "./listing-photo-line";
 import { MarketplaceAttemptError } from "../../mutation-recovery/api/attempt";
 import { marketplaceAttemptIdSchema, recoveryHashSchema } from "../../mutation-recovery/domain/contracts";
 import { t } from "@chase-sets/localization";
@@ -705,7 +706,13 @@ export function createAccountListingRoutes(
     }
     const rateLimit = await jpegRateLimiter.check(access.actor.accountId);
     if (rateLimit.limited) return rateLimitExceededJsonResponse(LISTING_PHOTO_JPEG_RATE_LIMIT_SURFACE, rateLimit);
-    const jpeg = await services.getListingPhotoJpeg({ accountId: access.actor.accountId, listingId, photoId });
+    let jpeg: Awaited<ReturnType<typeof services.getListingPhotoJpeg>>;
+    try {
+      jpeg = await services.getListingPhotoJpeg({ accountId: access.actor.accountId, listingId, photoId });
+    } catch (error) {
+      if (error instanceof ListingPhotosBusyError) return listingErrorResponse(error, ["photos-busy"]);
+      throw error;
+    }
     if (!jpeg) {
       return c.json(
         { error: { code: "not_found", message: t("marketplace.features.listings.api.route.listing.not.found") } },
@@ -1337,6 +1344,7 @@ export function createAccountListingRoutes(
               purchaseLimits: parsePurchaseLimits(body),
               publicationScope: body.publicationScope as "native" | "channel-only" | undefined,
               listingPhotoUploads,
+              signal: c.req.raw.signal,
               listingIdOverride: parseListingIdOverride(body.listingIdOverride),
               ...attempt,
             },
@@ -1352,6 +1360,7 @@ export function createAccountListingRoutes(
               purchaseLimits: parsePurchaseLimits(body),
               publicationScope: body.publicationScope as "native" | "channel-only" | undefined,
               listingPhotoUploads,
+              signal: c.req.raw.signal,
               listingIdOverride: parseListingIdOverride(body.listingIdOverride),
               ...attempt,
             },
@@ -1379,6 +1388,8 @@ export function createAccountListingRoutes(
         "shipping-measure-missing",
         "command-rejected",
         "evidence-invalid",
+        "photos-busy",
+        "photos-too-slow",
         ...authoredTextListingErrors,
         ...listingAttemptErrors,
       ]);
@@ -1417,6 +1428,7 @@ export function createAccountListingRoutes(
           accountId: access.actor.accountId,
           listingId: c.req.param("id"),
           listingPhotoUploads: await parseListingPhotoUploads(formData),
+          signal: c.req.raw.signal,
         },
         context,
       );
@@ -1428,6 +1440,8 @@ export function createAccountListingRoutes(
         "listing-not-found",
         "command-rejected",
         "evidence-invalid",
+        "photos-busy",
+        "photos-too-slow",
         ...authoredTextListingErrors,
       ]);
     }
@@ -1551,6 +1565,7 @@ export function createAccountListingRoutes(
           slotId: parseOptionalString(formValue(formData, "slotId")),
           viewKind: parseOptionalString(formValue(formData, "viewKind")),
           capturedAt: parseOptionalString(formValue(formData, "capturedAt")),
+          signal: c.req.raw.signal,
         },
         context,
       );
@@ -1562,6 +1577,8 @@ export function createAccountListingRoutes(
         "listing-not-found",
         "command-rejected",
         "evidence-invalid",
+        "photos-busy",
+        "photos-too-slow",
         ...authoredTextListingErrors,
       ]);
     }

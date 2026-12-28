@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { drainLocalProjectionHandlerSets } from "@chase-sets/bounded-context-runtime";
 import { createTestDatabaseSnapshot } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
@@ -6,6 +7,7 @@ import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec"
 import { createCatalogServices, type CatalogServices } from "../../../support/authoring-support/services";
 import { seedContext as context } from "../../../support/seed-support/context";
 import type { ReferenceRecordId } from "../../../ids";
+import type { ProductAssetSet } from "../../../support/runtime-support/product-assets";
 import {
   decideCatalogItem,
   evolveCatalogItem,
@@ -15,7 +17,10 @@ import {
 } from "../../catalog-items/domain/domain";
 import { loadCatalogItemPromotionProfile } from "../api/source-observation-promotion-execution";
 import { guardPromotionMaterial } from "../api/promotion/promotion-material-guards";
+import { sourceObservationTargetId } from "../api/promotion/promotion-target-identity";
+import { usePromotionPictures } from "./promotion-picture-fixture";
 import { usePromotionTargetExclusionFixture } from "./promotion-target-exclusion-fixture";
+import tcgdexCard from "../api/__fixtures__/tcgdex/normal.json";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI)
@@ -52,40 +57,8 @@ describeDb("promotion target exclusion through real Catalog services", () => {
   const promote = (observationId: string) =>
     createCatalogServices(pool).sourceObservations.promoteObservation({ observationId, context });
 
-  async function boundSession(id: string, retained: Awaited<ReturnType<typeof retainedPlan>>) {
-    const session = await acquire(retained.targetId, [{ level: "member", observationId: id }]);
-    await guardPromotionMaterial({
-      deps: retained.deps,
-      session,
-      profile: retained.profile.profile,
-      mapping: await loadCatalogItemPromotionProfile(retained.deps, retained.profile.profile),
-      normalized: retained.normalized,
-    });
-    return session;
-  }
-
-  /** Earlier releases appended each command's events, also an empty list, in a transaction of its own. */
-  async function appendCommandByCommand(
-    session: Awaited<ReturnType<typeof acquire>>,
-    batches: ReturnType<typeof decidedBatches>,
-    expectedVersion = 0,
-  ) {
-    for (const events of batches) {
-      await session.append({ streamId: `catalog.item-${session.targetId}`, expectedVersion, context, events });
-      expectedVersion += events.length;
-    }
-  }
-
-  // The target is bound, then the plan, then every Item event commits at once.
-  it.each([
-    { commit: 1, crash: "after", applied: false },
-    { commit: 2, crash: "after", applied: false },
-    { commit: 3, crash: "before", applied: false },
-    { commit: 3, crash: "after", applied: true },
-  ])("resumes a real guarded promotion that stops $crash commit $commit", async ({ commit, crash, applied }) => {
-    const retained = await retainedPlan("crash-A");
-    const planned = contentOf(decidedBatches(retained.plan.commands).flat());
-    expect(retained.plan.commands).toHaveLength(15);
+  /** Ends the promotion's connection right before or after its nth commit, until it is restored. */
+  function stopPromotion(crash: string, commit: number) {
     const connect = pool.connect.bind(pool);
     let commits = 0;
     const spy = vi.spyOn(pool, "connect").mockImplementation((...args: unknown[]) => {
@@ -122,14 +95,52 @@ describeDb("promotion target exclusion through real Catalog services", () => {
         });
       });
     });
+    return { commits: () => commits, restore: () => spy.mockRestore() };
+  }
+
+  async function boundSession(id: string, retained: Awaited<ReturnType<typeof retainedPlan>>) {
+    const session = await acquire(retained.targetId, [{ level: "member", observationId: id }]);
+    await guardPromotionMaterial({
+      deps: retained.deps,
+      session,
+      profile: retained.profile.profile,
+      mapping: await loadCatalogItemPromotionProfile(retained.deps, retained.profile.profile),
+      normalized: retained.normalized,
+    });
+    return session;
+  }
+
+  /** Earlier releases appended each command's events, also an empty list, in a transaction of its own. */
+  async function appendCommandByCommand(
+    session: Awaited<ReturnType<typeof acquire>>,
+    batches: ReturnType<typeof decidedBatches>,
+    expectedVersion = 0,
+  ) {
+    for (const events of batches) {
+      await session.append({ streamId: `catalog.item-${session.targetId}`, expectedVersion, context, events });
+      expectedVersion += events.length;
+    }
+  }
+
+  // The target is bound, then the plan, then every Item event commits at once.
+  it.each([
+    { commit: 1, crash: "after", applied: false },
+    { commit: 2, crash: "after", applied: false },
+    { commit: 3, crash: "before", applied: false },
+    { commit: 3, crash: "after", applied: true },
+  ])("resumes a real guarded promotion that stops $crash commit $commit", async ({ commit, crash, applied }) => {
+    const retained = await retainedPlan("crash-A");
+    const planned = contentOf(decidedBatches(retained.plan.commands).flat());
+    expect(retained.plan.commands).toHaveLength(15);
+    const stop = stopPromotion(crash, commit);
     try {
       await expect(
         services.sourceObservations.promoteObservation({ observationId: "crash-A", context }),
       ).rejects.toThrow("synthetic-promotion-crash");
     } finally {
-      spy.mockRestore();
+      stop.restore();
     }
-    expect(commits).toBe(commit);
+    expect(stop.commits()).toBe(commit);
     const stopped = await itemHistory(retained.targetId);
     expect(contentOf(stopped)).toEqual(applied ? planned : []);
 
@@ -226,6 +237,132 @@ describeDb("promotion target exclusion through real Catalog services", () => {
       contentOf(decidedBatches(retained.plan.commands).flat()),
     );
     expect(await itemCreations()).toHaveLength(1);
+  });
+
+  describe("a retry after a release that names a picture's sizes otherwise", () => {
+    const { files, storage, serve, otherNames } = usePromotionPictures();
+    const id = "names-A";
+    const targetId = sourceObservationTargetId(id);
+    const imageBaseUrl = "https://assets.tcgdex.net/en/sv/sv01/001";
+    const recordCard = (revision: string) =>
+      record(id, undefined, {
+        imageBaseUrl,
+        card: { ...tcgdexCard.card, illustrator: revision },
+        catalogHashMaterial: { ...tcgdexCard.catalogHashMaterial, revision },
+      } as never);
+    const promoteCard = () =>
+      createCatalogServices(pool, { catalogAssetStorage: storage }).sourceObservations.promoteObservation({
+        observationId: id,
+        context,
+      });
+    const projectPromotion = () =>
+      drainLocalProjectionHandlerSets("catalog", pool, services.sourceObservations.projectors);
+
+    /** The file names of every picture the Item was given, oldest first. */
+    async function pictures() {
+      return (await itemHistory(targetId)).flatMap(({ eventType, payload }) =>
+        eventType === "catalog.catalog-item.product-asset-sets-set"
+          ? (payload as { productAssetSets: ProductAssetSet[] }).productAssetSets.map(({ source, variants }) =>
+              [source, ...variants].map(({ storageKey }) => storageKey),
+            )
+          : [],
+      );
+    }
+
+    /** Promotes with the other names and stops after a commit: 2 binds the plan, 3 writes the Item. */
+    async function stoppedWithOtherNames(commit: number) {
+      const namesOfNow = otherNames();
+      const stop = stopPromotion("after", commit);
+      files.clear();
+      await expect(promoteCard()).rejects.toThrow("synthetic-promotion-crash");
+      stop.restore();
+      namesOfNow();
+      expect(stop.commits()).toBe(commit);
+      return [...files];
+    }
+
+    async function expectPromoted() {
+      await projectPromotion();
+      const promoted = await pool.query(
+        "SELECT status, promoted_catalog_item_id FROM catalog_source_observations WHERE observation_id = $1",
+        [id],
+      );
+      expect(promoted.rows).toEqual([{ status: "promoted", promoted_catalog_item_id: targetId }]);
+    }
+
+    it.each([
+      ["before the Item was written", 2],
+      ["after the Item was written", 3],
+    ])("completes a first promotion that stopped %s with the picture of its plan", async (_name, commit) => {
+      await serve("#884422");
+      await recordCard("first");
+      const stored = await stoppedWithOtherNames(commit);
+      const stopped = await itemHistory(targetId);
+      expect(stopped.length > 0).toBe(commit === 3);
+
+      await expect(promoteCard()).resolves.toMatchObject({ catalogItemId: targetId });
+
+      expect((await itemHistory(targetId)).slice(0, stopped.length)).toEqual(stopped);
+      // Every file the plan names was stored before the plan was bound.
+      expect(await pictures()).toEqual([stored]);
+      await expectPromoted();
+    });
+
+    it("completes a refresh that stopped before the Item was written with the picture of its plan", async () => {
+      await serve("#884422");
+      await recordCard("first");
+      await promoteCard();
+      await serve("#224488");
+      await recordCard("second");
+      const stored = await stoppedWithOtherNames(2);
+      expect(await pictures()).toHaveLength(1);
+
+      await promoteCard();
+
+      expect(await pictures()).toEqual([expect.not.arrayContaining(stored), stored]);
+      await expectPromoted();
+    });
+
+    it("completes a refresh that stopped after the Item was written", async () => {
+      await serve("#884422");
+      await recordCard("first");
+      await promoteCard();
+      await serve("#224488");
+      await recordCard("second");
+      const stored = await stoppedWithOtherNames(3);
+
+      files.clear();
+      await promoteCard();
+
+      // The Item already holds that plan, so this is a further refresh, as for any finished one.
+      expect((await pictures()).slice(1)).toEqual([stored, [...files]]);
+      await expectPromoted();
+    });
+
+    it("gives a finished Item the sizes made now when it is promoted again", async () => {
+      await serve("#884422");
+      await recordCard("first");
+      const namesOfNow = otherNames();
+      await promoteCard();
+      namesOfNow();
+      await projectPromotion();
+
+      files.clear();
+      await promoteCard();
+
+      expect((await pictures()).at(-1)).toEqual([...files]);
+      expect(await pictures()).toHaveLength(2);
+    });
+
+    it("takes the new picture when the source is another one, which the unfinished plan refuses as before", async () => {
+      await serve("#884422");
+      await recordCard("first");
+      await stoppedWithOtherNames(2);
+      await serve("#224488");
+
+      await expect(promoteCard()).rejects.toThrow("promotion-target-resume-conflict");
+      expect(await itemHistory(targetId)).toEqual([]);
+    });
   });
 
   it("allocates once for a legacy-only shared-port member set", async () => {

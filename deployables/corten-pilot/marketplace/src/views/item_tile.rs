@@ -9,6 +9,7 @@
 //!         <div class={TileBody {}}>
 //!             <h3 class={(SubTitle {}, TileTitle {})}><a href={to}>{title}</a></h3>
 //!             <p class={TileNote {}}>{subtitle}</p>
+//!             <p class={TilePrinting {}}>{printing}</p>
 //!         </div>
 //!     </li>
 //! </ul>
@@ -49,6 +50,12 @@ pub fn TileTitle() -> impl ClassList {
 #[component(css = ItemTile)]
 pub fn TileNote() -> impl ClassList {
     Note
+}
+
+/// The line under that: which printing of the card it is (`crate::printing`).
+#[component(css = ItemTile)]
+pub fn TilePrinting() -> impl ClassList {
+    Printing
 }
 
 /// One row that scrolls.

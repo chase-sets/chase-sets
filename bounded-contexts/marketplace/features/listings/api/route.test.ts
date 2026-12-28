@@ -2339,6 +2339,44 @@ describe("marketplace listing routes", () => {
     );
   });
 
+  it("tells the work on photos when the request is abandoned", async () => {
+    const services = createServices();
+    const app = buildApp({ actor: sellerActor, services });
+    const photo = (field: string) => {
+      const form = new FormData();
+      form.set(field, new File([new Uint8Array([1])], "front.webp", { type: "image/webp" }));
+      return form;
+    };
+    const create = photo("evidence");
+    for (const [name, value] of [
+      ["inventoryItemId", "inv_1"],
+      ["priceAmount", "12.00"],
+      ["priceCurrencyCode", "USD"],
+      ["quantityCap", "1"],
+    ] as const)
+      create.set(name, value);
+
+    for (const [path, body, service] of [
+      ["", create, services.createListing],
+      ["/lst_1/photos", photo("evidence"), services.addListingPhotos],
+      ["/lst_1/photos/lpho_1/replace", photo("listingPhoto"), services.replaceListingPhoto],
+    ] as const) {
+      const visitor = new AbortController();
+      const response = await app.fetch(
+        new Request(`http://marketplace.test/account/listings${path}`, {
+          method: "POST",
+          body,
+          signal: visitor.signal,
+        }),
+      );
+      expect(response.ok, path).toBe(true);
+      const { signal } = vi.mocked(service).mock.calls[0]![0];
+      expect(signal?.aborted, path).toBe(false);
+      visitor.abort();
+      expect(signal?.aborted, path).toBe(true);
+    }
+  });
+
   it("applies a batch of listing price updates through the bulk price-update route (m113 #4327)", async () => {
     const services = createServices();
     const app = buildApp({

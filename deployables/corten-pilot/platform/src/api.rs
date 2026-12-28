@@ -351,11 +351,15 @@ pub enum ApiError {
 }
 
 impl ApiError {
-    /// The API's message for a refusal the user can act on (a 4xx other than sign-in).
+    /// The API's message for a refusal the user can act on: a 4xx other than sign-in, or listing
+    /// photos it had no room or took too long to work on, a 503 that changed no listing.
     pub fn refusal(&self) -> Option<&str> {
         match self {
-            ApiError::Status { status, message, .. }
-                if status.is_client_error() && *status != StatusCode::UNAUTHORIZED && !message.is_empty() =>
+            ApiError::Status { status, code, message }
+                if (status.is_client_error()
+                    || matches!(code.as_deref(), Some("listing_photos_busy" | "listing_photos_too_slow")))
+                    && *status != StatusCode::UNAUTHORIZED
+                    && !message.is_empty() =>
             {
                 Some(message)
             }

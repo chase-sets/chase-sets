@@ -372,6 +372,25 @@ describe("resolveActorFromSessionId on a session-projection miss", () => {
       }
     },
   );
+  it.each(["owner", "manager", "fulfillment", "viewer", "platform-admin"] as const)(
+    "resolves return intake from the current role, not from an earlier stored copy: %s",
+    async (roleKey) => {
+      const { services } = createServicesWithProjectionMiss(SYNTHETIC_FRESH_RECORDED_AT);
+      vi.mocked(services.identity.getActiveMembershipForUserAccount).mockResolvedValue({
+        membership_id: SYNTHETIC_MEMBERSHIP_ID,
+        user_id: SYNTHETIC_USER_ID,
+        account_id: SYNTHETIC_ACCOUNT_ID,
+        role_key: roleKey,
+        role_permissions: ["return-intake.manage", "return-intake.view"],
+        status: "active",
+        updated_at: SYNTHETIC_FRESH_RECORDED_AT,
+      });
+      const actor = await resolveActorFromSessionId(services, SYNTHETIC_SESSION_ID);
+      expect(actor?.permissions.filter((key) => key.startsWith("return-intake.")).sort()).toEqual(
+        roleKey === "platform-admin" ? ["return-intake.manage", "return-intake.view"] : [],
+      );
+    },
+  );
   it("ignores stored pricing grants outside the current role", async () => {
     const { services } = createServicesWithProjectionMiss(SYNTHETIC_FRESH_RECORDED_AT);
     const membership = await services.identity.getActiveMembershipForUserAccount(

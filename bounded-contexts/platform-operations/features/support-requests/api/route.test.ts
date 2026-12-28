@@ -1071,6 +1071,36 @@ describe("support attachment capability x role x participation", () => {
     },
   );
 
+  it.each([
+    ["the access audit", "audit-read", "GET", "attachments/access-audit"],
+    ["a cleanup request", "cleanup-request", "POST", "attachment-operations/sao_01ARZ3NDEKTSV4RRFFQ69G5FAV/cleanup"],
+    ["evidence with files", "submit-operations", "POST", "evidence"],
+  ] as const)("refuses %s without the staff permission before reading the case, and records it", async (...route) => {
+    const [, action, method, path] = route;
+    for (const [actor, status, reason] of [
+      [evidenceActor("owner", ["support.view", "support.manage"], true, "acc_buyer"), 403, "base-permission-required"],
+      [null, 401, "authentication-required"],
+    ] as const) {
+      const fixture = await attachmentRouteFixture();
+      const read = vi.spyOn(fixture.eventStore, "readStream");
+      const response = await attachmentApp(fixture.runtime, actor).request(`/support-requests/ops/sup_case/${path}`, {
+        method,
+        ...(path === "evidence"
+          ? {
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ attachments: [fixture.reference] }),
+            }
+          : {}),
+      });
+      expect(response.status).toBe(status);
+      expect(read).not.toHaveBeenCalled();
+      const attempts = fixture.allEvents.filter((event) => event.streamId === "support.evidence-access-sup_case");
+      expect(attempts.map((event) => event.payload)).toMatchObject([
+        { action, decision: "denied", reason, participation: actor ? "missing" : "anonymous" },
+      ]);
+    }
+  });
+
   it("downloads for principals minted and persisted by the real Identity API with one allowed attempt", async () => {
     const actor = await mintEvidenceActorThroughIdentity();
     const fixture = await attachmentRouteFixture(true, actor.accountId);
