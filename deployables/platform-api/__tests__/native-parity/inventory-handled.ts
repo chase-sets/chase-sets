@@ -18,6 +18,9 @@ type Runner = Readonly<{
   streamPrefixes: readonly string[] | "<undefined>";
 }>;
 
+/** What a read that waited too long is answered: the projections that were still behind. */
+type Refusal = Readonly<{ error: Readonly<{ pending: readonly Pick<Runner, "projectionName">[] }> }>;
+
 // Inventory's own contract says what is expected. The list the native host reads is under test.
 const { runners } = JSON.parse(
   readFileSync(
@@ -66,10 +69,10 @@ export async function handledEvents(bench: Bench) {
       const name = `${path} ${when}`;
       const answers = told[index]!;
       for (const side of sides) {
-        const { status, text } = answers[side];
-        const names = (these: readonly Runner[]) => these.map(({ projectionName }) => projectionName).toSorted();
+        const { status } = answers[side];
+        const names = (these: readonly Pick<Runner, "projectionName">[]) => these.map(({ projectionName }) => projectionName).toSorted();
         const expected = names(behind[side]).filter((projection) => some[path]?.includes(projection) ?? true);
-        const held = names(runners).filter((projection) => text.includes(`"${projection}"`));
+        const held = status === 503 ? names(answers[side].json<Refusal>().error.pending) : [];
         const isRight = status === (expected.length > 0 ? 503 : 200) && held.join() === expected.join();
         compare.note(
           name,
@@ -77,7 +80,8 @@ export async function handledEvents(bench: Bench) {
         );
       }
       const { typescript, native } = answers;
-      if (typescript.status === native.status && behind.typescript.length === behind.native.length)
+      // By different rules they name different positions.
+      if (typescript.status === native.status && (typescript.status === 200 || source === "inventory"))
         compare.note(name, compare.twins.difference(readable(typescript.text), readable(native.text)));
     }
   };
