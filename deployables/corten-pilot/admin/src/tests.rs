@@ -4858,6 +4858,7 @@ async fn staff_who_may_change_the_records_get_the_bulk_bar_and_a_box_on_each_row
 #[test]
 fn the_button_for_every_match_says_how_many_the_filters_match() {
     use crate::catalog::views::{Bar, BulkRows};
+    use corten::Render;
     for (total, words) in [(0, "Preview matching"), (1, "Preview 1 matching"), (2, "Preview all 2 matching")] {
         let action = crate::catalog::url::DimensionsBulk { query: Default::default() };
         let bar = Bar { entity: "Dimensions", action: &action, total, actions: &[("activate", "Activate")] };

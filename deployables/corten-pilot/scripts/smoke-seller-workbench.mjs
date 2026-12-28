@@ -1791,7 +1791,10 @@ async function printings(width, theme, js) {
     });
     assert.ok(fits, `The printing is whole on ${name} at ${width}`);
     if (name.startsWith("listings")) {
-      const row = main.getByRole("listitem").filter({ has: said }).first();
+      const row = main
+        .getByRole("listitem")
+        .filter({ has: page.getByText(printing, { exact: true }) })
+        .first();
       const title = await row.getByText(/^(Charizard|Luna plush)$/).boundingBox();
       const badge = await row.getByText("Active", { exact: true }).boundingBox();
       const line = await said.boundingBox();
