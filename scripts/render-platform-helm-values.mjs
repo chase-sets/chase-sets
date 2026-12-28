@@ -419,7 +419,8 @@ export const doksStagingNativeProjectionGroups = [
   "policy-channels",
   "waitlist",
   "policy-presence",
-  // Read models that write what they keep and nothing else, or queue a return label request for the TypeScript job.
+  // Read models that write what they keep, except that wallets queues notices of adjustments and support-return queues
+  // return label requests for the TypeScript job.
   "wallets",
   "cart-picture",
   "listing-picture",
@@ -430,7 +431,7 @@ export const doksStagingNativeProjectionGroups = [
   "channel-listing",
   "channel-state",
   "support-return",
-  // Groups that queue notifications to people. Staging's email provider sends nothing.
+  // Groups that queue notifications to people. Staging sends real email.
   "fraud-alert",
   "order-email",
   "payout-email",
