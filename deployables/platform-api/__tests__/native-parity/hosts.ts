@@ -54,10 +54,10 @@ export function composeTypeScriptApi(urls: ContextUrls) {
   return { pools, runtime, sync, close: () => closePlatformApiPools(pools) };
 }
 
-export async function startTypeScriptApi(urls: ContextUrls) {
+export async function startTypeScriptApi(urls: ContextUrls, handledEventsOnly = false) {
   const { runtime, sync, close } = composeTypeScriptApi(urls);
   const app = buildPlatformApiApp(runtime, {
-    readConsistency: patience,
+    readConsistency: { ...patience, handledEventsOnly },
     resolveActor: (request) =>
       resolveActorFromRequest(runtime.services.auth as Parameters<typeof resolveActorFromRequest>[0], request, {
         linkedPlatformAuthorizations: (

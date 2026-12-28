@@ -44,6 +44,8 @@ export type Bench = Readonly<{
   native: () => NativeHost;
   /** Puts a new native host in front. */
   restart: (settings?: Readonly<Record<string, string>>) => Promise<void>;
+  /** Puts both hosts in front anew, with or without the wait for handled events alone. */
+  waitForHandledEvents: (only: boolean) => Promise<void>;
   /** Runs the context's projections to their end, on both sides. */
   sync: () => Promise<void>;
   /** A request for a path of the context. */
@@ -65,13 +67,17 @@ export async function openBench(config: ParityConfig, subject: Subject): Promise
     });
     opened.push(databases.close);
     const { callers, secrets } = fixture!;
-    const alone = await startTypeScriptApi(databases.urls.typescript);
-    opened.push(alone.close);
+    let alone = await startTypeScriptApi(databases.urls.typescript);
+    opened.push(() => alone.close());
     const behind = await startTypeScriptApi(databases.urls.native);
     opened.push(behind.close);
     const hosts = await nativeHosts(config, databases, behind.port, context);
     opened.push(hosts.close);
     let native = await hosts.start();
+    const restart = async (settings?: Readonly<Record<string, string>>) => {
+      await native.stop("SIGTERM");
+      native = await hosts.start(settings);
+    };
     return {
       compare: new Comparison(() => ({
         typescript: { front: alone.port, back: alone.port },
@@ -81,9 +87,13 @@ export async function openBench(config: ParityConfig, subject: Subject): Promise
       databases,
       hosts,
       native: () => native,
-      restart: async (settings) => {
-        await native.stop("SIGTERM");
-        native = await hosts.start(settings);
+      restart,
+      waitForHandledEvents: async (only) => {
+        const next = await startTypeScriptApi(databases.urls.typescript, only);
+        const last = alone;
+        alone = next;
+        await last.close();
+        await restart({ READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: String(only) });
       },
       sync: async () => {
         await Promise.all([alone.sync(context), behind.sync(context)]);
