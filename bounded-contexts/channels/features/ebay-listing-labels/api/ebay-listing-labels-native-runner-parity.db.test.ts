@@ -1368,7 +1368,7 @@ it.skipIf(!config)(
         ebay.says({ "search c-changed": [{ first: () => setsUp(asking, "c-changed", 1) }] });
         await lists("c-changed", "c-changed");
         ebay.says({});
-        await later(20, "c-changed");
+        await onward(20, "c-changed");
         await pass("c-changed-next", "c-changed");
         /** So many reads were made today, each of so many calls. */
         const spent = async (binding: string, count: number, calls: number) => {
