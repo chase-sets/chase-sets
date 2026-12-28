@@ -11,7 +11,7 @@ const releaseDateSources: Readonly<
   Record<string, Readonly<Partial<Record<SourceObservationNormalizedKind, ReleaseDateSource>>>>
 > = {
   lorcanajson: { "lorcana-card-print": "set", "lorcana-set-reference": "set" },
-  // Lorcast dates each card; the set inside a card has no date of its own.
+  // The Lorcast adapter reads a card's date only from the card, never from its set.
   lorcast: { "lorcana-card-print": "own", "lorcana-set-reference": "set" },
   mtgjson: { "magic-card-print": "set", "magic-set-reference": "set" },
   scrydex: {
