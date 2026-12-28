@@ -31,6 +31,7 @@ import type {
   SourceObservationReapplyProfileMode,
   SourceObservationIntegrationProfileSnapshot,
   SourceObservationBulkJobAction,
+  SourceObservationPromotionOutcomeRecord,
   SourceObservationJobRunContext,
   BulkReviewJobServices,
   SourceObservationBulkReviewJobStore,
@@ -63,7 +64,7 @@ import {
   parseJsonField,
   formatDateLike,
   toSourceObservationJobEvent,
-  terminalPromotionOutcomeFromEvents,
+  promotionOutcomeFromLastEvent,
 } from "./source-observation-job-serialization";
 import {
   commonProfileSnapshot,
@@ -646,6 +647,30 @@ export function createSourceObservationBulkReviewJobRuntime({
     }));
   }
 
+  /** A job that has ended stores no later event, so its last event says how it ended. */
+  async function readPromotionOutcome(jobId: string): Promise<SourceObservationPromotionOutcomeRecord | null> {
+    const result = await deps.db.query<{
+      sequence: number | string;
+      snapshot: unknown;
+      created_at: Date | string;
+    }>(
+      `SELECT sequence, snapshot, created_at
+       FROM catalog_source_observation_bulk_review_job_events
+       WHERE job_id = $1
+       ORDER BY sequence DESC
+       LIMIT 1`,
+      [jobId],
+    );
+    const last = result.rows[0];
+    return last
+      ? promotionOutcomeFromLastEvent(jobId, {
+          sequence: Number(last.sequence),
+          job: parseJsonField(last.snapshot, "event snapshot"),
+          createdAt: formatDateLike(last.created_at),
+        })
+      : null;
+  }
+
   const services: BulkReviewJobServices = {
     enqueueBulkReviewJob,
     admitBulkPromotionJob,
@@ -660,11 +685,7 @@ export function createSourceObservationBulkReviewJobRuntime({
     },
     listBulkReviewJobEvents: async (jobId, afterSequence = 0) =>
       (await bulkReviewJobStore.listEvents(jobId, afterSequence)).map(toSourceObservationJobEvent),
-    getBulkReviewPromotionOutcome: async (jobId) =>
-      terminalPromotionOutcomeFromEvents(
-        jobId,
-        (await bulkReviewJobStore.listEvents(jobId)).map(toSourceObservationJobEvent),
-      ),
+    getBulkReviewPromotionOutcome: readPromotionOutcome,
     waitForBulkReviewJobEvents: (jobId, signal) => bulkReviewJobStore.waitForEvents({ jobId, signal }),
     listActiveBulkReviewJobs: async ({ context }) =>
       (await bulkReviewJobStore.listActive({ jobKinds: sourceObservationBulkJobKinds }))

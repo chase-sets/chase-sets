@@ -7,7 +7,7 @@ use std::{convert::Infallible, sync::Arc};
 use catalog_observation_bulk_review_status::{
     Owner, ReadStage,
     list::{InvalidList, ListRead, plan, plan_failed},
-    outcome::{admitted_events, terminal_promotion},
+    outcome::{admitted_last_event, terminal_promotion},
     read::Read,
     status_from_row,
 };
@@ -239,7 +239,7 @@ async fn outcome(port: &impl BulkJobReads, owner: Owner<'_>, id: &str) -> JsonRe
     };
     let query = match rows
         .first()
-        .map(|row| admitted_events(owner, id, row))
+        .map(|row| admitted_last_event(owner, id, row))
         .transpose()
     {
         Ok(Some(Some(query))) => query,
@@ -250,7 +250,7 @@ async fn outcome(port: &impl BulkJobReads, owner: Owner<'_>, id: &str) -> JsonRe
         Ok(rows) => rows,
         Err(_) => return internal(),
     };
-    match terminal_promotion(id, &rows) {
+    match terminal_promotion(id, rows.first()) {
         Ok(Some(outcome)) => reply(StatusCode::OK, json!({ "outcome": outcome })),
         Ok(None) => reply(StatusCode::ACCEPTED, json!({ "outcome": null })),
         Err(_) => internal(),
