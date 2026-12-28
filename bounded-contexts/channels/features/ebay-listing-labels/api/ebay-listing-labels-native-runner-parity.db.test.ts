@@ -1797,20 +1797,18 @@ it.skipIf(!config)(
         await pass("h-old-forgotten", "h-old");
         console.info("h: what is forgotten");
 
-        // A run whose stored choices are damaged fails alone, and other sellers get their turn.
+        // A confirmed run whose stored choices cannot be read ends, and so do the calls an earlier try reserved.
         const damaged = (side: Side, seller: string, change: string) =>
           side.channels.query("UPDATE channels_ebay_label_runs SET " + change + " WHERE connection_id=$1", [
             targetOf(seller).connectionId,
           ]);
-        for (const seller of ["i-damaged", "i-next"]) await brings(seller, "confirmed");
-        await damaged(
-          inc,
-          "i-damaged",
-          "list=list #- '{choices,0,label}',confirmed_at=confirmed_at-interval '2 hours'",
-        );
-        await later(0, "i-damaged", "i-next");
-        await pass("i-damaged", ["i-damaged", "i-next"]);
-        await pass("i-next", ["i-damaged", "i-next"]);
+        await brings("i-damaged", "confirmed");
+        ebay.refuses("search i-damaged", down);
+        await pass("i-cut-off", "i-damaged");
+        ebay.refuses("search i-damaged");
+        await damaged(native, "i-damaged", "list=jsonb_set(list,'{choices,0,quantity}','\"many\"')");
+        await passed(native, 20, "i-damaged");
+        await alone("i-damaged", "i-damaged");
         // Only the listings' ids are needed to go by eBay's answers.
         await brings("i-sent", "sent", two);
         await damaged(inc, "i-sent", "list=jsonb_set(list,'{choices,0,quantity}','\"many\"')");
@@ -2201,8 +2199,8 @@ const RECEIPTS: readonly string[] = [
   "h-ended-forgotten=ran 0 0 0 | interval completed | processed 0 | no run | calls 1 of 1+1 of 1",
   "h-old=00:09:59 nothing, 00:10:00 something, 00:10:04 something, 00:10:05 nothing",
   "h-old-forgotten=ran 0 0 0 | interval completed | processed 0 | done | calls 1 of 1+1 of 1",
-  'i-damaged=ran 1 0 0 | interval unfinished | failed: null value in column "label" of relation "channels_ebay_listing_labels" violates not-null constraint | confirmed tried 1, due in 180 s | calls 1 of 1 | confirmed tried 0, due | calls 1 of 1',
-  "i-next=ran 1 1 1 | interval completed | i-next items+search+create+upload | processed 1 | confirmed tried 1, due later | calls 1 of 1 | sent tried 0, due in 10 s | card sending | calls 1 of 1+1 of 1",
+  "i-cut-off=ran 1 1 0 | interval completed | i-damaged items+search | processed 1 | confirmed read partly tried 1, due in 20 s | calls 1 of 1+1 of 33",
+  "i-damaged=ran 1 1 0 | interval completed | failed incomplete | calls 1 of 1+1 of 1",
   "i-sent=ran 1 1 1 | interval completed | i-sent status+result | processed 1 | done | one accepted due in 120 s, two accepted due in 120 s | calls 1 of 1+1 of 1 | log: eBay's status for a label file status=COMPLETED",
   "i-spoiled=ran 1 1 0 | interval completed | i-spoiled items+search | processed 1 | reading read partly tried 1, due in 20 s | calls 1 of 33",
   "i-spoiled-2=ran 1 1 0 | interval completed | reading read partly tried 2, due in 20 s | calls 1 of 33",

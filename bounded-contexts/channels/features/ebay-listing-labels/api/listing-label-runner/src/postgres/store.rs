@@ -155,7 +155,7 @@ pub(crate) struct Claim {
     /// The calls it may spend on reading the seller's listings.
     pub reservation: Option<String>,
     /// The confirmed listings as they are stored; empty while a list is being read. They are
-    /// parsed once the claim stands, so that damaged ones stop only their own run.
+    /// parsed once the claim stands, so that damaged ones end only their own run.
     choices: Value,
     pub task: Option<String>,
     /// Seconds since the seller asked for the list, confirmed it, their listings were read

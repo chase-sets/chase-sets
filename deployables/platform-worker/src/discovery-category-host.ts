@@ -2526,7 +2526,7 @@ export async function startDiscoveryCategoryNative(
         ...(target ? { target } : {}),
         // A search text waits while it has no vector of the model this worker embeds with.
         ...(input.voyage && nativeJobAsksVoyage(name) ? { pendingParameters: [input.voyage.model] } : {}),
-        // While sellers may not ask for labels, only files eBay already has are followed.
+        // While sellers may not ask for labels, only files and labels already sent are followed.
         ...(nativeJobReadsLabelsSetting(name) ? { pendingParameters: [String(input.ebayListingLabels === true)] } : {}),
         control: input.control,
         admission: nativeJobRunsApart(name) ? dispatchAdmission : admission,

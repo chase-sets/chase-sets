@@ -42,8 +42,9 @@ impl ListingLabels {
 
 static ENABLED: OnceLock<bool> = OnceLock::new();
 
-/// Set once by the host, before the first pass. Off, no list is read and nothing is sent,
-/// while files eBay already has are still followed to the end. False if it was already set.
+/// Set once by the host, before the first pass. Off, no list is read for a seller and nothing
+/// is sent, while files and labels already sent are still followed to the end. False if it was
+/// already set.
 pub fn enable(on: bool) -> bool {
     ENABLED.set(on).is_ok()
 }

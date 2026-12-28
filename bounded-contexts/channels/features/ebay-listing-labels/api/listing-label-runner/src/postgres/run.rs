@@ -7,6 +7,7 @@ use super::{
     store::{CONFIRMED_SECONDS, Claim, Outcome, Stage},
 };
 use crate::{
+    Reason,
     feed::{Asking, Failed},
     file::{self, Answer},
     labels::{Choice, MOST},
@@ -108,6 +109,20 @@ async fn give_up(pass: &Pass<'_, '_>, claim: &Claim, choices: &[Choice]) -> Resu
     Ok(false)
 }
 
+/// Ends a confirmed run whose stored choices cannot be read, so that the seller can ask for a
+/// new list. Nothing was sent of it.
+async fn unreadable(pass: &Pass<'_, '_>, claim: &Claim) -> Result<bool, Halt> {
+    settle(pass, async |handler: &mut Handler<'_>| {
+        claim.fail(handler, Reason::Incomplete.as_str()).await?;
+        if let Some(reservation) = &claim.reservation {
+            budget::settle(handler, reservation).await?;
+        }
+        Ok(())
+    })
+    .await?;
+    Ok(false)
+}
+
 /// Whether an operator or the connection's health holds changes to this seller's eBay back.
 async fn holds(handler: &mut Handler<'_>, claim: &Claim) -> Result<bool, Error> {
     let at = append::now()?;
@@ -135,7 +150,9 @@ async fn token(pass: &Pass<'_, '_>, claim: &Claim) -> Result<Option<Zeroizing<St
 }
 
 async fn send(pass: &Pass<'_, '_>, claim: &Claim) -> Result<bool, Halt> {
-    let choices = &claim.choices()?;
+    let Ok(choices) = &claim.choices() else {
+        return unreadable(pass, claim).await;
+    };
     if claim.confirmed.is_some_and(|age| age > CONFIRMED_SECONDS) {
         return give_up(pass, claim, choices).await;
     }

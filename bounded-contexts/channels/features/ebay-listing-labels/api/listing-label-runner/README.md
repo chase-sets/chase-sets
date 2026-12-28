@@ -70,10 +70,11 @@ every page it keeps. Every change of a run asks that this pass still holds it.
 - What a list read is kept with another digest of the seller's inventory, so a list that one
   runtime began and the other goes on with is read from the beginning.
 - Where what was kept of a list cannot be parsed, the run is tried again every 20 seconds and
-  ends as `incomplete` at the fourth try. The incumbent waits 180 seconds each time.
-- A stored choice of a type the pass cannot read fails its run each time, before anything is
-  sent for it. The run comes round again after 180 seconds and other sellers get their turn, as
-  with whatever else fails a run. The incumbent stops only at a member it needs.
+  ends as `incomplete` at the fourth try. The incumbent waits 180 seconds each time and ends it
+  the same way at the fifth.
+- A confirmed run with a stored choice of a type the pass cannot read ends as `incomplete`
+  before anything is sent for it, and the seller can ask for a new list. The incumbent reads
+  each member of a choice only where it uses it.
 - The policy that holds changes back is read each time it is asked. The incumbent may go by one
   it read up to a second before.
 - A host with a commit wake context is told of this job's Channels events. The incumbent tells
