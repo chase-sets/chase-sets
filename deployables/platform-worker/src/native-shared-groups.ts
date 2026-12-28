@@ -488,6 +488,14 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "payments",
     signals: true,
   }),
+  // Signals: money added by card becomes Prepaid Balance on the account's wallet.
+  "funding-source": Object.freeze({
+    targetContextName: "settlement",
+    projectionName: "settlement-wallet-funding-source-projection",
+    sourceContextName: "payments",
+    signals: true,
+    readsPrepaidSetting: true,
+  }),
   // Signals: a buyer's saved payment methods are mirrored, and the mirror tells the offers that name one.
   "buyer-instrument": Object.freeze({
     targetContextName: "marketplace",
@@ -1320,6 +1328,11 @@ export function sharedGroupReacts(name: NativeSharedGroupName) {
  */
 export function sharedGroupAppends(name: NativeSharedGroupName) {
   return sharedGroupReacts(name) || "signals" in NATIVE_SHARED_GROUPS[name];
+}
+
+/** Whether this group works by whether the worker holds added funds as Prepaid Balance. */
+export function sharedGroupReadsPrepaidSetting(name: NativeSharedGroupName) {
+  return "readsPrepaidSetting" in NATIVE_SHARED_GROUPS[name];
 }
 
 /** Whether a registered group's runner creates orders that carry no sales tax. */

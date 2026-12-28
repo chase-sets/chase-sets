@@ -1,5 +1,6 @@
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { getApplicableProductSelectionOptions } from "@chase-sets/product-selection";
 import type { DiscoveryDisplayBadge } from "../../../support/client-support/contracts";
 import {
   buildSimpleSearchQuery,
@@ -17,7 +18,7 @@ import {
   type SearchCorrectionTerms,
 } from "../domain/spelling-correction";
 import type { SearchInterpretationVocabulary } from "../domain/search-interpretation";
-import type { ProductSchema } from "../../../support/client-support/contracts";
+import type { ProductApplicabilityClause, ProductSchema } from "../../../support/client-support/contracts";
 import {
   buyerVisibleListingPredicateSql,
   buyerVisibleListingQuantitySql,
@@ -1189,6 +1190,7 @@ type ProductSchemaRow = Readonly<{
   option_label: string | null;
   option_display_order: number | null;
   numeric_value: string | number | null;
+  option_applies_when: unknown;
 }>;
 
 function jsonArray<T>(value: unknown): T[] {
@@ -1277,7 +1279,8 @@ async function loadProductSchemasForBlueprints(
        option.code AS option_code,
        option.label AS option_label,
        option.display_order AS option_display_order,
-       option.numeric_value
+       option.numeric_value,
+       option.applies_when AS option_applies_when
      FROM discovery_search_catalog_blueprint_dimensions AS rule
      INNER JOIN discovery_search_catalog_dimensions AS dimension
        ON dimension.dimension_id = rule.dimension_id
@@ -1302,6 +1305,7 @@ async function loadProductSchemasForBlueprints(
     const byDimension = new Map<string, ProductSchema["dimensions"][number]>();
     for (const row of rows) {
       const existing = byDimension.get(row.dimension_id);
+      const optionAppliesWhen = jsonArray<ProductApplicabilityClause>(row.option_applies_when);
       const allowedOptions =
         row.option_id && row.option_label
           ? [
@@ -1311,6 +1315,7 @@ async function loadProductSchemasForBlueprints(
                 label: row.option_label,
                 displayOrder: row.option_display_order ?? 0,
                 numericValue: row.numeric_value === null ? null : Number(row.numeric_value),
+                ...(optionAppliesWhen.length > 0 ? { appliesWhen: optionAppliesWhen } : {}),
               },
             ]
           : [];
@@ -1319,7 +1324,7 @@ async function loadProductSchemasForBlueprints(
         dimensionName: row.dimension_name,
         valueKind: row.value_kind,
         required: row.required,
-        appliesWhen: jsonArray<{ dimensionId: string; optionIds: string[] }>(row.applies_when),
+        appliesWhen: jsonArray<ProductApplicabilityClause>(row.applies_when),
         allowedOptions: [...(existing?.allowedOptions ?? []), ...allowedOptions],
       });
     }
@@ -1383,6 +1388,13 @@ function resolvePreviewLine(
     };
   }
 
+  const doesNotMatch = (dimension: ProductSchema["dimensions"][number]): DiscoveryBulkCartPreviewSkippedItem => ({
+    catalog_item_id: item.catalog_item_id,
+    slug: item.slug,
+    title: item.title,
+    reason: "invalid-product-selection",
+    message: `${dimension.dimensionName} does not match this item.`,
+  });
   const selectedOptions: { dimensionId: string; optionId: string }[] = [];
   const productSummaryParts: string[] = [];
   for (const order of schema.canonicalDimensionOrder) {
@@ -1407,13 +1419,7 @@ function resolvePreviewLine(
 
     const option = dimension.allowedOptions.find((candidate) => candidate.optionId === selectedOptionId);
     if (!option) {
-      return {
-        catalog_item_id: item.catalog_item_id,
-        slug: item.slug,
-        title: item.title,
-        reason: "invalid-product-selection",
-        message: `${dimension.dimensionName} does not match this item.`,
-      };
+      return doesNotMatch(dimension);
     }
 
     selectedOptions.push({ dimensionId: dimension.dimensionId, optionId: option.optionId });
@@ -1421,6 +1427,16 @@ function resolvePreviewLine(
   }
 
   const selectedRecord = Object.fromEntries(selectedOptions.map((entry) => [entry.dimensionId, entry.optionId]));
+  const inapplicable = schema.dimensions.find((dimension) => {
+    const optionId = selectedRecord[dimension.dimensionId];
+    return (
+      optionId !== undefined &&
+      !getApplicableProductSelectionOptions(dimension, selectedRecord).some((option) => option.optionId === optionId)
+    );
+  });
+  if (inapplicable) {
+    return doesNotMatch(inapplicable);
+  }
 
   return {
     catalog_item_id: item.catalog_item_id,

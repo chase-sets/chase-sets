@@ -103,6 +103,13 @@ pub(crate) const STORE: &str = "INSERT INTO inventory_import_batch_rows (
         $19::text::numeric, $20, $21::text::numeric, $22, $23, $24, $25, now(), now()
       )
       ON CONFLICT (batch_id, row_number) DO NOTHING";
+/// `countStoredBatchRow`.
+pub(crate) const COUNTED: &str = "UPDATE inventory_import_batches
+     SET total_count = total_count + 1,
+         accepted_count = accepted_count + CASE WHEN $2 = 'accepted' THEN 1 ELSE 0 END,
+         rejected_count = rejected_count + CASE WHEN $2 = 'rejected' THEN 1 ELSE 0 END,
+         updated_at = now()
+     WHERE batch_id = $1";
 /// `refreshBatchCounts`.
 pub(crate) const COUNTS: &str = concat!(
     "UPDATE inventory_import_batches AS batch
@@ -286,7 +293,7 @@ pub(super) async fn kept(
     rows.first().map(read).transpose()
 }
 
-/// Stores a row with what it came to, and counts the batch's rows again.
+/// Stores a row with what it came to, and counts it unless the batch already had it.
 pub(super) async fn store(
     handler: &Handler<'_>,
     batch: &str,
@@ -309,7 +316,7 @@ pub(super) async fn store(
         }
     }
     let reference = came.reference.as_ref().map(|of| of.json());
-    query(
+    let stored = super::execute(
         handler,
         STORE,
         &[
@@ -341,7 +348,10 @@ pub(super) async fn store(
         ],
     )
     .await?;
-    count(handler, batch).await
+    if stored > 0 {
+        query(handler, COUNTED, &[&batch, &came.status()]).await?;
+    }
+    Ok(())
 }
 
 /// Counts the batch's rows again.

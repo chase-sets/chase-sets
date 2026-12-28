@@ -99,8 +99,18 @@ impl DurableJobWorkUnitStatements {
                    GROUP BY job_id
                  ),
                  claimable AS (
-                   SELECT unit.job_id, unit.unit_id FROM {units} AS unit
-                   JOIN {jobs} AS job ON job.job_id = unit.job_id
+                   SELECT unit.job_id, unit.unit_id FROM {jobs} AS job
+                   CROSS JOIN LATERAL (
+                     SELECT open_unit.unit_id FROM {units} AS open_unit
+                     WHERE open_unit.job_id = job.job_id
+                       AND open_unit.state IN ('queued', 'running')
+                       AND ($8::text IS NULL OR open_unit.unit_id = $8)
+                       AND (open_unit.state = 'queued' OR open_unit.claimed_until <= now())
+                     ORDER BY open_unit.created_at ASC, open_unit.unit_id ASC
+                     LIMIT 32
+                   ) AS oldest
+                   JOIN {units} AS unit
+                     ON unit.job_id = job.job_id AND unit.unit_id = oldest.unit_id
                    LEFT JOIN active_by_job AS active_job ON active_job.job_id = unit.job_id
                    CROSS JOIN workflow_budget
                    WHERE job.status IN ('queued', 'running')
@@ -147,8 +157,17 @@ impl DurableJobWorkUnitStatements {
                        $2::numeric * power(2::numeric, LEAST(attempt_count - 1, 10))
                        )::integer::text || ' milliseconds')::interval
                  )
-                 SELECT unit.job_id, unit.unit_id, unit.claim_token FROM {units} AS unit
-                 JOIN {jobs} AS job ON job.job_id = unit.job_id
+                 SELECT unit.job_id, unit.unit_id, unit.claim_token FROM {jobs} AS job
+                 CROSS JOIN LATERAL (
+                   SELECT open_unit.unit_id FROM {units} AS open_unit
+                   WHERE open_unit.job_id = job.job_id
+                     AND open_unit.state IN ('queued', 'running')
+                     AND (open_unit.state = 'queued' OR open_unit.claimed_until <= now())
+                   ORDER BY open_unit.created_at ASC, open_unit.unit_id ASC
+                   LIMIT 32
+                 ) AS oldest
+                 JOIN {units} AS unit
+                   ON unit.job_id = job.job_id AND unit.unit_id = oldest.unit_id
                  LEFT JOIN active_by_job AS active_job ON active_job.job_id = unit.job_id
                  LEFT JOIN waiting ON waiting.job_id = unit.job_id
                  WHERE job.status IN ('queued', 'running')
