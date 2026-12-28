@@ -321,6 +321,107 @@ describe("Catalog Merge Candidate matcher", () => {
     expect(result.candidates[0]?.snapshot.membership).toEqual([member(mtgjson), member(scryfall)]);
   });
 
+  describe("release dates from the set and from the card", () => {
+    const setDate = "2025-06-13";
+    const cardDate = "2025-12-05";
+    const mtgjson = (releaseDate: string | null, overrides: Partial<SourceObservationMagicCardPrintNormalized> = {}) =>
+      magicCardObservationRow("obs_mtgjson", "mtgjson", "card:157", { releaseDate, ...overrides });
+    const scryfall = (releaseDate: string | null, observationId = "obs_scryfall") =>
+      magicCardObservationRow(observationId, "scryfall", `card:${observationId}`, { releaseDate });
+    const magicSnapshot = (rows: readonly SourceObservationListRow[]) => {
+      const { candidates } = match(
+        rows,
+        [...new Set(rows.map((row) => row.provider_key))].map((providerKey) =>
+          mappingRow({ provider_key: providerKey, set_id: null, set_name: "Time Spiral" }),
+        ),
+      );
+      expect(candidates).toHaveLength(1);
+      return candidates[0]!.snapshot;
+    };
+    const provenanceOf = (snapshot: ReturnType<typeof magicSnapshot>, fieldPath: string) =>
+      snapshot.fieldProvenance
+        .filter((entry) => entry.fieldPath === fieldPath)
+        .map(({ providerKey, value, confidence }) => ({ providerKey, value, confidence }));
+
+    it("uses the card's own date over the set's without a conflict, and shows both", () => {
+      const snapshot = magicSnapshot([mtgjson(setDate), scryfall(cardDate)]);
+
+      expect(snapshot.conflicts).toEqual([]);
+      expect(snapshot.proposedCatalogItemFacts.releaseDate).toBe(cardDate);
+      expect(provenanceOf(snapshot, "catalogItem.releaseDate")).toEqual([
+        { providerKey: "scryfall", value: cardDate, confidence: "high" },
+        { providerKey: "mtgjson", value: setDate, confidence: "candidate" },
+      ]);
+    });
+
+    it("uses the set's date when no provider gives a card date", () => {
+      const snapshot = magicSnapshot([mtgjson(setDate), scryfall(null)]);
+
+      expect(snapshot.conflicts).toEqual([]);
+      expect(snapshot.proposedCatalogItemFacts.releaseDate).toBe(setDate);
+      expect(provenanceOf(snapshot, "catalogItem.releaseDate")).toEqual([
+        { providerKey: "mtgjson", value: setDate, confidence: "exact" },
+      ]);
+    });
+
+    it("blocks two different card dates, and names only the observations that disagree", () => {
+      const snapshot = magicSnapshot([
+        mtgjson(setDate),
+        scryfall(cardDate),
+        scryfall("2025-12-06", "obs_scryfall_two"),
+      ]);
+
+      expect(snapshot.conflicts).toEqual([
+        expect.objectContaining({
+          code: "releaseDate-mismatch",
+          severity: "blocking",
+          observationIds: ["obs_scryfall", "obs_scryfall_two"],
+          proposedValue: cardDate,
+          existingValue: ["2025-12-06"],
+        }),
+      ]);
+      expect(provenanceOf(snapshot, "catalogItem.releaseDate").map((entry) => entry.value)).toEqual([
+        cardDate,
+        setDate,
+        "2025-12-06",
+      ]);
+    });
+
+    it("still blocks every other field the two providers disagree on", () => {
+      const snapshot = magicSnapshot([mtgjson(setDate, { rarity: "Uncommon" }), scryfall(cardDate)]);
+
+      expect(snapshot.conflicts.map((entry) => entry.code)).toEqual(["rarity-mismatch"]);
+    });
+
+    it("still blocks two different set dates, and a date whose meaning is not recorded", () => {
+      expect(
+        magicSnapshot([mtgjson(setDate), { ...mtgjson("2025-06-14"), observation_id: "obs_mtgjson_two" }]).conflicts,
+      ).toEqual([expect.objectContaining({ code: "releaseDate-mismatch" })]);
+      expect(
+        magicSnapshot([
+          scryfall(cardDate),
+          magicCardObservationRow("obs_other", "tcgdex", "other", { releaseDate: setDate }),
+        ]).conflicts,
+      ).toEqual([expect.objectContaining({ code: "releaseDate-mismatch" })]);
+    });
+
+    it("takes the year from the same source as the date", () => {
+      const lorcana = (observationId: string, providerKey: string, releaseDate: string, releaseYear: number) => {
+        const row = magicCardObservationRow(observationId, providerKey, observationId);
+        return {
+          ...row,
+          normalized: { ...row.normalized, kind: "lorcana-card-print", releaseDate, releaseYear },
+        } as unknown as SourceObservationListRow;
+      };
+      const snapshot = magicSnapshot([
+        lorcana("obs_lorcanajson", "lorcanajson", "2023-08-18", 2023),
+        lorcana("obs_lorcast", "lorcast", "2024-02-23", 2024),
+      ]);
+
+      expect(snapshot.conflicts).toEqual([]);
+      expect(snapshot.proposedCatalogItemFacts).toMatchObject({ releaseDate: "2024-02-23", releaseYear: 2024 });
+    });
+  });
   it("keeps provider scope matching fail-closed and does not widen setCode to other providers", () => {
     const scryfall = magicCardObservationRow("obs_scryfall_tsp_157", "scryfall", "card:uuid-157");
     const baseMapping = mappingRow({
