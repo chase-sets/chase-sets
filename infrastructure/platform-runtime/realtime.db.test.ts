@@ -420,7 +420,7 @@ describe("realtime stream limiter Postgres integration", () => {
     await closeMultiContextTestPools(pools);
   });
 
-  const createLimiter = () => createPostgresRealtimeStreamLimiter({ pool: pools.streams as never });
+  const createLimiter = () => createPostgresRealtimeStreamLimiter({ pool: pools.streams });
 
   it("has no stream left after streams open and close at the same time", async () => {
     const limiter = createLimiter();
