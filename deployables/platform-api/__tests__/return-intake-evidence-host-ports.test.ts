@@ -21,7 +21,12 @@ async function taggedPhoto(format: "jpeg" | "png" | "webp") {
       .composite([{ input: blue, left: 60, top: 0 }])
       .withExif({
         IFD0: { Make: "caller-camera-marker" },
-        IFD3: { GPSLatitudeRef: "N", GPSLatitude: "41/1 52/1 30/1", GPSLongitudeRef: "W", GPSLongitude: "87/1 37/1 0/1" },
+        IFD3: {
+          GPSLatitudeRef: "N",
+          GPSLatitude: "41/1 52/1 30/1",
+          GPSLongitudeRef: "W",
+          GPSLongitude: "87/1 37/1 0/1",
+        },
       })
       .withMetadata({ orientation: 6 })
       .toFormat(format, { quality: 95 })
