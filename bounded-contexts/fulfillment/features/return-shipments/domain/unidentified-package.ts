@@ -131,6 +131,12 @@ export const decideUnidentifiedReturnPackage: AggregateDecider<
           state.unidentifiedPackageId === command.unidentifiedPackageId,
           "Unidentified package stream cannot be reused for a different package.",
         );
+        // A form sent again names the same package; the first record stands.
+        assert(
+          state.facilityId === command.facilityId.trim() &&
+            state.custodyIdentifier === command.custodyIdentifier.trim(),
+          "This form already recorded a different package. Open the station again to record another one.",
+        );
         return [];
       }
       const receivedAt = ensureIsoTimestamp(

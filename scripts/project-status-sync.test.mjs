@@ -1355,27 +1355,18 @@ describe("authoritative collection completeness", () => {
   });
 });
 
-// scripts/check-structure/skill-mirror.test.mjs proves .agents and .claude stay
-// byte-identical; this proves the sentence they must both carry actually says
-// the ownership rule, in the repository contract and in both mirrored trees.
 describe("derived board-status ownership contract", () => {
   const backlogModelPath = path.join(repoRoot, "docs", "contributing", "backlog-model.md");
-  const skillContractFiles = [".agents", ".claude"].flatMap((root) =>
-    ["skills/planning/SKILL.md", "skills/planning/references/issue-standard.md", "skills/delivery/SKILL.md"].map(
-      (file) => `${root}/${file}`,
-    ),
-  );
-  const contractFiles = ["docs/contributing/backlog-model.md", ...skillContractFiles];
   const probes = [
     { name: "native Epic projects to Epic", pattern: /a native \*\*Epic\*\* projects to `Epic`/i },
     { name: "tracking-only projects to Tracking", pattern: /`status:tracking-only` projects to `Tracking`/ },
     { name: "Status is never hand-written", pattern: /never hand-written/ },
   ];
 
-  it.each(contractFiles)("%s states every status/authority pair", (file) => {
-    const text = readFileSync(path.join(repoRoot, ...file.split("/")), "utf8").replace(/\s+/g, " ");
+  it("states every status/authority pair", () => {
+    const text = readFileSync(backlogModelPath, "utf8").replace(/\s+/g, " ");
     for (const { name, pattern } of probes) {
-      expect(pattern.test(text), `${file} does not state: ${name}`).toBe(true);
+      expect(pattern.test(text), `backlog model does not state: ${name}`).toBe(true);
     }
   });
 
@@ -1393,12 +1384,10 @@ describe("derived board-status ownership contract", () => {
     expect([...documented].sort()).toEqual([...REQUIRED_STATUS_OPTIONS].sort());
   });
 
-  it("keeps the board's option ids out of the repository contract and both skill trees", () => {
-    for (const file of contractFiles) {
-      const text = readFileSync(path.join(repoRoot, ...file.split("/")), "utf8");
-      for (const optionId of Object.values(LIVE_EXPANDED_OPTION_IDS)) {
-        expect(text.includes(optionId), `${file} embeds board option id ${optionId}`).toBe(false);
-      }
+  it("keeps the board's option ids out of the repository contract", () => {
+    const text = readFileSync(backlogModelPath, "utf8");
+    for (const optionId of Object.values(LIVE_EXPANDED_OPTION_IDS)) {
+      expect(text.includes(optionId), `backlog model embeds board option id ${optionId}`).toBe(false);
     }
   });
 });

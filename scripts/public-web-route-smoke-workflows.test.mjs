@@ -937,7 +937,7 @@ describe("public route smoke workflow composition", () => {
     },
     {
       name: "non-platform workflow",
-      changedFiles: [".github/workflows/review-cadence-digest.yml"],
+      changedFiles: [".github/workflows/public-docs-stale-review.yml"],
       reached(scope) {
         return scope.workflowLintRequired;
       },

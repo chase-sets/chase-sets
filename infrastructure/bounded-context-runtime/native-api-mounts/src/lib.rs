@@ -5,6 +5,7 @@
 pub mod coerce;
 mod commits;
 mod freshness;
+mod handled;
 #[cfg(test)]
 mod incumbent_tests;
 mod limits;
@@ -15,7 +16,10 @@ mod reaction;
 pub mod rows;
 
 pub use commits::Commits;
-pub use freshness::{Patience, Projection, READ_AFTER_WRITE, Subscription, Unfresh, Waits, wait};
+pub use freshness::{
+    Patience, Projection, READ_AFTER_WRITE, Subscription, Unfresh, Waited, Waits, wait,
+};
+pub use handled::{HandledEventWaits, lists_handled_events};
 pub use limits::{Limit, Limiter, Limits};
 pub use page::Page;
 pub use query::Query;
@@ -132,10 +136,13 @@ impl Hosted {
     /// When the [`Context`] does not say that its handlers read it. The host builds every context
     /// it knows in its tests, so this never waits for a request.
     pub fn database(&self, context: &str) -> Pool {
-        self.databases
-            .get(context)
+        self.known_database(context)
             .unwrap_or_else(|| panic!("no handler said it reads the database of {context:?}"))
-            .clone()
+    }
+
+    /// The same for a context that no handler may have named, such as the source of a projection.
+    pub fn known_database(&self, context: &str) -> Option<Pool> {
+        self.databases.get(context).cloned()
     }
 }
 
