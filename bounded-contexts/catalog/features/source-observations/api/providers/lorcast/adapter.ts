@@ -229,7 +229,12 @@ function createLorcastAdapter(options: LorcastProviderAdapterOptions = {}): Prov
     async planImport(scope) {
       assertLorcastUnit(scope.unitKey);
       const setCode = requireString(
-        scope.values.setCode ?? scope.values.code ?? scope.values.setId ?? scope.values.expansionId,
+        // Set discovery stores the listed set code as the mapping's set name.
+        scope.values.setCode ??
+          scope.values.code ??
+          scope.values.setId ??
+          scope.values.expansionId ??
+          scope.values.setName,
         "Lorcast import planning requires setCode.",
       );
 
