@@ -1477,6 +1477,12 @@ async fn operator_pages() {
     only_reads(&exercise_browser("../scripts/smoke-operator-pages.mjs", "pages").await, &opened);
 }
 
+/// Pictures whose files do not load, on the pages that draw one.
+#[tokio::test]
+#[ignore = "requires Playwright Chromium; run explicitly for changes to pictures"]
+async fn lost_pictures() {
+    only_reads(&exercise_browser("../scripts/smoke-lost-pictures.mjs", "admin").await, &[]);
+}
 /// A refused intake form in a browser, with and without its script: what was typed stays, and the
 /// page starts at the refusal.
 #[tokio::test]

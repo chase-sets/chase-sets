@@ -253,6 +253,25 @@ async fn collector_landing() {
     assert!(status.success(), "collector landing smoke: {status}");
 }
 
+/// Pictures whose files do not load, among Catalog's promoted prints and among the examples.
+#[tokio::test]
+#[ignore = "requires Playwright Chromium; run explicitly for changes to pictures"]
+async fn lost_pictures() {
+    for (pictures, catalog) in [("public", Some("http://catalog.example.test")), ("public-examples", None)] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let (config, _calls) = Site::fixture(false, catalog.unwrap_or(&origin), false).await;
+        let server = tokio::spawn(corten::serve_on(vec![listener], app(config)));
+        let status = tokio::task::spawn_blocking(move || {
+            std::process::Command::new("node").args(["../scripts/smoke-lost-pictures.mjs", &origin, pictures]).status()
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        server.abort();
+        assert!(status.success(), "lost pictures, {pictures}: {status}");
+    }
+}
 /// Draws the landing page's states in the route visual contract and keeps the pictures
 /// (`scripts/capture-routes.mjs`): once Catalog has promoted art, and before.
 #[tokio::test]

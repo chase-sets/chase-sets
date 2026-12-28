@@ -4202,6 +4202,23 @@ async fn mobile_buyer_interactions() {
     assert!(status.success(), "mobile buyer smoke: {status}");
 }
 
+/// Pictures whose files do not load, on every kind of page that draws one.
+#[tokio::test]
+#[ignore = "requires Playwright Chromium; run explicitly for changes to pictures"]
+async fn lost_pictures() {
+    let (_stand, config) = Pilot::fixture(Stand { illustrated_catalog: true, ..Stand::default() }).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(corten::serve_on(vec![listener], app(config)));
+    let status = tokio::task::spawn_blocking(move || {
+        std::process::Command::new("node").args(["../scripts/smoke-lost-pictures.mjs", &origin, "marketplace"]).status()
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    server.abort();
+    assert!(status.success(), "lost pictures: {status}");
+}
 /// The routes and states every release keeps pictures of (`scripts/capture-routes.mjs`).
 const ROUTE_CONTRACT: &str = include_str!("../../../../packages/design-system/ROUTE_VISUAL_CONTRACT.json");
 

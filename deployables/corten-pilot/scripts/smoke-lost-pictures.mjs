@@ -1,0 +1,249 @@
+// Run through tests::lost_pictures in the marketplace, admin and public apps. The app and its API are
+// local fixtures. Every picture's file is held back, then fails: the page shows the outline of a
+// missing picture where the browser would show a broken one, and nothing else on it changes.
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { chromium, expect } from "@playwright/test";
+
+const [origin, app] = process.argv.slice(2);
+assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+
+/** `[name, address, session]`, each with at least one product, listing or evidence picture. */
+const PAGES = {
+  marketplace: [
+    ["home", "/"],
+    ["browse", "/search?q=orbit"],
+    ["item", "/items/charizard"],
+    ["item-gallery", "/items/luna-plush"],
+    ["public-listing", "/listings/halo-signal"],
+    ["cart", "/account/cart", "delivered"],
+    ["listings", "/account/listings", "lister"],
+    ["listing", "/account/listings/lst_active", "lister"],
+    ["listing-catalog-picture", "/account/listings/lst_bare", "lister"],
+    ["sell-list", "/account/sell-list", "trader"],
+    ["stock-intake", "/account/inventory/add?q=printings", "intake_two"],
+    ["payment-start", "/account/payments/new?orderIds=ord_pay", "payer"],
+  ],
+  admin: [
+    ["support-request", "/support/requests?requestId=req_1", "support-agent"],
+    ["source-observation", "/catalog/source-observations/obs_card", "staff"],
+  ],
+  public: [["landing", "/"]],
+  "public-examples": [["landing", "/"]],
+}[app];
+assert(PAGES, `an app with pictures, not ${app}`);
+
+const WORDS = "Picture didn't load";
+const browser = await chromium.launch();
+const errors = [];
+
+/** A page whose pictures wait in `gate.held` until `fail`, and its scripts too with `scripts: "hold"`. */
+async function open({ width = 390, mode = "light", js = true, session = null, scripts = "run" } = {}) {
+  const forced = mode === "forced";
+  const theme = mode === "dark" ? "dark" : "light";
+  const context = await browser.newContext({
+    baseURL: origin,
+    viewport: { width, height: width < 600 ? 844 : 900 },
+    javaScriptEnabled: js,
+    colorScheme: theme,
+    forcedColors: forced ? "active" : "none",
+    reducedMotion: "reduce",
+    serviceWorkers: "block",
+  });
+  await context.addCookies([
+    { name: "chase_sets_color_mode", value: theme, url: origin },
+    ...(session ? [{ name: "chase_sets_session", value: session, url: origin }] : []),
+  ]);
+  const gate = { failing: false, held: [], scripts: scripts === "hold" ? [] : null };
+  await context.route("**/*", (route) => {
+    const request = route.request();
+    if (request.resourceType() === "image") return gate.failing ? route.abort() : gate.held.push(route);
+    if (gate.scripts && request.resourceType() === "script") return gate.scripts.push(route);
+    return new URL(request.url()).origin === origin ? route.continue() : route.abort();
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(7000);
+  page.on("pageerror", (error) => errors.push(`${page.url()}: ${error.message}`));
+  const fail = async () => {
+    gate.failing = true;
+    await Promise.all(gate.held.splice(0).map((route) => route.abort().catch(() => undefined)));
+  };
+  const run = async () => {
+    const waiting = gate.scripts ?? [];
+    gate.scripts = null;
+    await Promise.all(waiting.map((route) => route.continue()));
+  };
+  return { page, theme, fail, run };
+}
+
+/** The pictures a reader sees that have nothing of their own to show instead. */
+const pictures = (page) => page.locator("main img:visible:not([data-own-fallback])");
+
+/** Opens an address, lets the parts it still reads arrive, and asks for the lazy pictures too. */
+async function visit(page, address, theme) {
+  const response = await page.goto(address, { waitUntil: "domcontentloaded" });
+  assert.equal(response?.status(), 200, address);
+  await expect(page.locator("template[data-corten-read-now]")).toHaveCount(0);
+  await page.evaluate(async (theme) => {
+    // An account's saved choice can differ from the one asked for here.
+    document.documentElement.dataset.theme = theme;
+    await document.fonts.ready;
+  }, theme);
+  await reach(page);
+}
+
+async function reach(page) {
+  for (const picture of await pictures(page).all()) await picture.evaluate((img) => img.scrollIntoView({ block: "center" }));
+  await page.evaluate(() => scrollTo(0, 0));
+}
+
+/** Each picture's box on the page, its text and the page's height. */
+const layout = (page) =>
+  page.evaluate(() => ({
+    height: document.documentElement.scrollHeight,
+    pictures: [...document.querySelectorAll("main img:not([data-own-fallback])")]
+      .filter((img) => img.checkVisibility())
+      .map((img) => {
+        const { x, y, width, height } = img.getBoundingClientRect();
+        return { alt: img.getAttribute("alt"), box: [x + scrollX, y + scrollY, width, height].map(Math.round) };
+      }),
+  }));
+
+/** Every picture shows the outline, and it can be drawn. */
+async function allLost(page, name) {
+  const all = pictures(page);
+  await expect
+    .poll(() => all.evaluateAll((imgs) => imgs.filter((img) => !("lostPicture" in img.dataset)).length), {
+      message: `${name}: pictures still drawn as broken`,
+    })
+    .toBe(0);
+  const drawn = await all.evaluateAll((imgs) =>
+    Promise.all(
+      imgs.map(async (img) => ({
+        drawn: await img.decode().then(
+          () => true,
+          () => false,
+        ),
+        words: decodeURIComponent(img.src).includes("</text>"),
+        said: decodeURIComponent(img.src).replace(/<[^>]*>/g, " "),
+        width: img.clientWidth,
+      })),
+    ),
+  );
+  for (const one of drawn) {
+    assert(one.drawn, `${name}: the outline draws`);
+    assert.equal(one.said.includes(WORDS), one.words, `${name}: the words stand whole`);
+    if (one.width >= 200) assert(one.words, `${name}: a ${one.width} px picture says what happened`);
+  }
+  assert(drawn.length > 0, `${name}: has a picture`);
+}
+
+// The pictures were still loading: the page keeps its shape and its words when they fail.
+for (const [name, address, session] of PAGES) {
+  for (const width of [390, 1280]) {
+    for (const mode of ["light", "dark", "forced"]) {
+      const at = `${name} at ${width} px, ${mode}`;
+      const { page, theme, fail } = await open({ width, mode, session });
+      await visit(page, address, theme);
+      const before = await layout(page);
+      const read = await page.locator("main").ariaSnapshot();
+      await page.evaluate(() => {
+        globalThis.moved = 0;
+        new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) globalThis.moved += entry.value;
+        }).observe({ type: "layout-shift" });
+      });
+      await fail();
+      await allLost(page, at);
+      assert.deepEqual(await layout(page), before, `${at}: nothing moves`);
+      assert.equal(await page.evaluate(() => globalThis.moved), 0, `${at}: nothing moves on the way either`);
+      assert.equal(await page.locator("main").ariaSnapshot(), read, `${at}: read out as before`);
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${at}: overflow`);
+      await page.screenshot({
+        path: fileURLToPath(
+          new URL(`../../../artifacts/corten-pilot/lost-pictures/${app}-${name}-${width}-${mode}.png`, import.meta.url),
+        ),
+        fullPage: true,
+      });
+      await page.context().close();
+    }
+  }
+}
+
+const [first, address, session] = PAGES[0];
+
+// They had all failed before the script ran.
+{
+  const { page, theme, fail, run } = await open({ session, scripts: "hold" });
+  await fail();
+  const loaded = page.goto(address, { waitUntil: "commit" });
+  await loaded;
+  await expect(pictures(page).first()).toBeAttached();
+  await expect
+    .poll(() => page.evaluate(() => document.readyState !== "loading" || document.images[0]?.complete))
+    .toBeTruthy();
+  await expect.poll(() => pictures(page).first().evaluate((img) => img.complete && !img.naturalWidth)).toBe(true);
+  assert.equal(await page.locator("[data-lost-picture]").count(), 0, "no script yet");
+  await run();
+  await page.waitForLoadState("domcontentloaded");
+  await page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme);
+  await reach(page);
+  await allLost(page, `${first}, failed before the script`);
+  await page.context().close();
+}
+
+// One added later, and another theme.
+{
+  const { page, theme, fail } = await open({ session });
+  await visit(page, address, theme);
+  await fail();
+  await allLost(page, first);
+  await page.evaluate(() => {
+    const late = Object.assign(new Image(96, 96), { src: "/gone.png", alt: "Added later", id: "late" });
+    document.querySelector("main").append(late);
+  });
+  const late = page.locator("#late");
+  await expect(late).toHaveAttribute("data-lost-picture", "");
+  await expect(page.getByRole("img", { name: "Added later" })).toHaveCount(1);
+  const light = await late.getAttribute("src");
+  await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
+  await expect(late).not.toHaveAttribute("src", light);
+  await page.context().close();
+}
+
+// Without JavaScript the browser shows such a picture its own way, as before.
+{
+  const { page, fail } = await open({ session, js: false });
+  await fail();
+  await page.goto(address);
+  assert.equal(await page.locator("[data-lost-picture]").count(), 0);
+  await expect(page.getByText(WORDS)).toHaveCount(0);
+  await page.context().close();
+}
+
+// Real redraws: a search drawn into the page, and a visit that keeps the shell.
+if (app === "marketplace") {
+  const { page, theme, fail } = await open({ session: "intake_two" });
+  await visit(page, "/account/inventory/add", theme);
+  await fail();
+  const search = page.getByRole("searchbox").first();
+  await search.fill("printings");
+  await search.press("Enter");
+  await expect(pictures(page).first()).toBeAttached();
+  await reach(page);
+  await allLost(page, "a search's new rows");
+
+  await page.goto("/search?q=orbit");
+  await page.evaluate(() => (globalThis.sameDocument = true));
+  await page.locator("main a[href^='/items/']").first().click();
+  await page.waitForURL("**/items/**");
+  await expect(page.locator("h1")).toBeVisible();
+  assert(await page.evaluate(() => globalThis.sameDocument), "the visit kept the document");
+  await reach(page);
+  await allLost(page, "the next page");
+  await page.context().close();
+}
+
+await browser.close();
+assert.deepEqual(errors, []);
+console.log("Lost pictures:", app, PAGES.length, "pages");
