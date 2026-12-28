@@ -47,7 +47,7 @@ fn the_typescript_is_the_one_this_follows() {
                 "async function findPendingProjectionFreshness(",
                 "\nfunction recordReadConsistencyAudit(",
             ),
-            0xe7ed_92d5_05a0_773a,
+            0x1c84_4955_90ab_26b0,
         ),
         (
             part(HANDLED, "function isKnown(", "\n}\n"),
