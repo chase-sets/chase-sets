@@ -126,10 +126,12 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
 3. The rules of a Component or a Blueprint name a Field or a Dimension by its id, and `required` is
    true or false. A Dimension rule lists `allowedOptionIds`, which only a Component may leave out, and
    may say in `appliesWhen` which Options of other Dimensions it is for, each with its `dimensionId`
-   and `optionIds`. `canonicalDimensionOrder` is a list of texts. `displayOrder` is a whole number of
-   32 bits, or null. Anything else is 400. Whether a named record is there is not checked.
+   and `optionIds`. `canonicalDimensionOrder` is a list of Dimension ids. `displayOrder` is a whole
+   number of 32 bits, or null. Anything else is 400. Whether a named record is there is not checked.
 4. A revision that leaves out `description` keeps a Component's, and empties that of any other kind.
-   One that names no `displayOrder` keeps the Category's.
+   One that names no `displayOrder` keeps the Category's. A Category is not its own parent, and its
+   parent is not below it. What each one is under is read from the streams, so two changes made at
+   the same moment do not see each other and can still close a loop.
 5. A Blueprint in use only takes `fields` that make a Field optional and change nothing else, and
    `dimensions` that allow more Options of its Dimensions and change nothing else. It is published
    once its order names each of its Dimensions and each allows an Option. One published before that
@@ -171,14 +173,14 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
     is archived or removed takes no change. An item in use keeps a value that its Blueprint requires, and
     `requiredFieldIds` has to be there to clear another.
 16. An item has an English `title`. That one, `subtitle` and `description` are text, or a
-    `defaultLocale` with `values`. A `subtitle` that is false or 0 is none. `languageCode` is text,
+    `defaultLocale` with `values`, a text for each locale. A `subtitle` that is false or 0 is none. `languageCode` is text,
     `tags` and `imageUrls` are lists of texts, and a field takes any `value` that is JSON. Anything
     else is 400. A revision keeps the language and the description it leaves out, and drops the
     subtitle. A fallback picture has a `url` and an `alt`, both text. Its `usage` is `permanent`
     unless it says `loading-only`, and a size without a picture is left out.
 17. The provider and the key of a reference are kept in small letters. Each of `selectedOptions` has a
-    `dimensionId` and an `optionId`, one for a Dimension. A reference whose provider and key, joined by
-    a colon, read like those of another one is 400.
+    `dimensionId` and an `optionId`, one for a Dimension. A new reference whose provider and key, joined
+    by a colon, read like those of another one is 400, and the answer names that one.
 18. A barcode has 8, 12, 13 or 14 digits, of which the last follows from the others. What else is in it
     is left out, and it is kept as 14 digits. No other is linked, and a lookup of one finds nothing.
 19. A draft is published with a Blueprint in use, a value for each Field that one requires, and what it

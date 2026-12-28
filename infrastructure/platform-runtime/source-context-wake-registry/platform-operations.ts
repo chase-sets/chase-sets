@@ -43,6 +43,8 @@ export const platformOperationsWakeRegistryEntry = registryEntry({
   routeDependencyIds: [
     "platform-operations.platform-feedback-detail-fresh-read",
     "platform-operations.platform-feedback-list-fresh-read",
+    "platform-operations.reported-content-detail-fresh-read",
+    "platform-operations.risk-alert-detail-fresh-read",
     "platform-operations.support-request-detail-fresh-read",
   ],
 });

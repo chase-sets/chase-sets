@@ -53,6 +53,16 @@ export async function stock(bench: Bench) {
     [item(items.ofUnknown), 3, null],
     [item(items.bare), 3, null],
   ]);
+  const printings = () => native.json<Items>().items.map((one) => one.card_variant);
+  expected(bench, "the printings in the owner's stock", native, printings, [
+    "Holofoil",
+    "Holofoil",
+    "Holofoil",
+    null,
+    null,
+    null,
+    null,
+  ]);
   for (const [search, count] of [
     ["glurak", 3],
     ["GLURAK  4/102", 3],
@@ -96,22 +106,24 @@ export async function stock(bench: Bench) {
     expected(bench, `stock by ${query}`, native, () => shown(native), right);
   }
 
-  type Item = Readonly<Record<"holds" | "ledger" | "receiptHistory", readonly Line[]>>;
-  for (const [name, holds, history] of [
-    ["held", 3, 50],
-    ["alike", 1, 0],
-    ["graded", 0, 0],
-    ["putAway", 0, 0],
-    ["soldOut", 0, 0],
-    ["ofUnknown", 0, 0],
-    ["bare", 0, 0],
+  type Item = Readonly<Record<"holds" | "ledger" | "receiptHistory", readonly Line[]>> &
+    Readonly<{ card_variant: string | null }>;
+  for (const [name, holds, history, printing] of [
+    ["held", 3, 50, "Holofoil"],
+    ["alike", 1, 0, "Holofoil"],
+    ["graded", 0, 0, "Holofoil"],
+    ["putAway", 0, 0, null],
+    ["soldOut", 0, 0, null],
+    ["ofUnknown", 0, 0, null],
+    ["bare", 0, 0, null],
   ] as const) {
     const { native } = await compare.same(`an item: ${name}`, 200, at(single(items[name]), "owner"));
     const told = () => {
       const one = native.json<Item>();
-      return [one.holds.length, one.ledger.length, one.receiptHistory.length];
+      return [one.holds.length, one.ledger.length, one.receiptHistory.length, one.card_variant];
     };
-    expected(bench, `an item: ${name}`, native, told, [holds, Math.min(history, entries), receiptsTold[name]]);
+    const right = [holds, Math.min(history, entries), receiptsTold[name], printing];
+    expected(bench, `an item: ${name}`, native, told, right);
     await compare.same(`where an item may be sold: ${name}`, 200, at(allocation(items[name]), "owner"));
   }
   for (const [name, path, caller] of [

@@ -25,6 +25,8 @@ export const sellerMarketEvidenceDataClasses = Object.freeze([
     windowSeconds: sellerMarketEvidenceRequestRetentionSeconds,
   }),
   Object.freeze({ store: "channel_seller_market_evidence_subjects", retention: "until-erasure" }),
+  // Cascades with the connection's subject.
+  Object.freeze({ store: "channel_seller_market_evidence_products", retention: "until-erasure" }),
   Object.freeze({ store: "channel_tcgplayer_seller_bindings", retention: "until-erasure" }),
   Object.freeze({ store: "channel_tcgplayer_seller_binding_accounts", retention: "erasure-record" }),
   Object.freeze({ store: "channel_seller_market_evidence_pending_withdrawals", retention: "until-published" }),

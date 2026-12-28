@@ -771,6 +771,7 @@ export const decideCatalogItem: AggregateDecider<CatalogItemState, CatalogItemCo
         externalKey: command.externalKey,
         selectedOptions: command.selectedOptions ?? [],
       });
+      assertReadsUnlikeOthers(state.externalProductReferences, reference);
 
       return [
         {
@@ -791,6 +792,7 @@ export const decideCatalogItem: AggregateDecider<CatalogItemState, CatalogItemCo
       ) {
         return [];
       }
+      assertReadsUnlikeOthers(state.externalCatalogItemReferences, reference);
 
       return [
         {
@@ -1344,6 +1346,32 @@ function normalizeSelectedOptions(
   return normalized;
 }
 
+/** A provider and its key as one text. Unlike the two joined by a colon, it is the same for no other pair. */
+function referencePair(reference: CatalogExternalCatalogItemReference): string {
+  return JSON.stringify([reference.providerKey, reference.externalKey]);
+}
+
+/**
+ * Imports, reviews and earlier releases know a reference by its provider and key joined by a colon,
+ * so an item takes no two that read the same that way. This is a rule for a new link only: an item
+ * that already holds two can be read, and one of them can be unlinked.
+ */
+function assertReadsUnlikeOthers(
+  held: readonly CatalogExternalCatalogItemReference[],
+  { providerKey, externalKey }: CatalogExternalCatalogItemReference,
+): void {
+  const joined = `${providerKey}:${externalKey}`;
+  const other = held.find(
+    (reference) =>
+      reference.providerKey !== providerKey && `${reference.providerKey}:${reference.externalKey}` === joined,
+  );
+  assert(
+    other === undefined,
+    `This item already has a reference with provider "${other?.providerKey}" and key "${other?.externalKey}". ` +
+      `Together they read "${joined}", like this one. Unlink that one first.`,
+  );
+}
+
 function normalizeExternalProductReferences(
   references: readonly CatalogExternalProductReference[],
 ): CatalogExternalProductReference[] {
@@ -1355,11 +1383,7 @@ function normalizeExternalProductReferences(
         : left.providerKey.localeCompare(right.providerKey),
     );
 
-  ensureUniqueBy(
-    normalized,
-    (reference) => `${reference.providerKey}:${reference.externalKey}`,
-    "External product references must be unique per provider and key.",
-  );
+  ensureUniqueBy(normalized, referencePair, "External product references must be unique per provider and key.");
 
   return normalized;
 }
@@ -1375,11 +1399,7 @@ function normalizeExternalCatalogItemReferences(
         : left.providerKey.localeCompare(right.providerKey),
     );
 
-  ensureUniqueBy(
-    normalized,
-    (reference) => `${reference.providerKey}:${reference.externalKey}`,
-    "External catalog item references must be unique per provider and key.",
-  );
+  ensureUniqueBy(normalized, referencePair, "External catalog item references must be unique per provider and key.");
 
   return normalized;
 }

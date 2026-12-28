@@ -140,9 +140,14 @@ describeDb("Ordering supply account status on Postgres", () => {
     for (const name of ["free", "held", "capped", "sold_out", "over_held", "uncapped", "below", "at", "closed"]) {
       const listingId = `lst_${name}`;
       const expected = available[listingId as keyof typeof available] ?? null;
-      for (const options of [{}, { allowCommitted: true }]) {
+      // A committed Listing is already sold, so its seller's open order limit no longer hides it.
+      const committed = name === "at" || name === "closed" ? 5 : expected;
+      for (const [options, quantity] of [
+        [{}, expected],
+        [{ allowCommitted: true }, committed],
+      ] as const) {
         const candidate = await getOrderingSupplyCandidateByListingId(pool, listingId, options);
-        expect([listingId, candidate?.availableQuantity ?? null]).toEqual([listingId, expected]);
+        expect([listingId, candidate?.availableQuantity ?? null]).toEqual([listingId, quantity]);
       }
     }
   });
