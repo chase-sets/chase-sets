@@ -97,4 +97,3 @@ export async function changePassword(
 function refused(code: PasswordChangeRefusal): PasswordChangeResult {
   return { kind: "refused", code };
 }
-

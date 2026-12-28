@@ -4,7 +4,11 @@ import {
   consumeAccountSelectionTokensForUser,
   listOtherLiveSessionIds,
 } from "../../../support/auth-support/store";
-import { revokeSession, type AuthServices, type InteractiveAuthResult } from "../../../support/runtime-support/services";
+import {
+  revokeSession,
+  type AuthServices,
+  type InteractiveAuthResult,
+} from "../../../support/runtime-support/services";
 import { SessionRefusalError } from "../../sessions/domain/domain";
 
 /**

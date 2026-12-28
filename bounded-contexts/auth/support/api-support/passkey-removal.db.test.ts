@@ -286,8 +286,7 @@ describeDb("removing a passkey against the real Auth store", () => {
   const cookie = (sessionToken: string) => ({ cookie: `${AUTH_SESSION_COOKIE_NAME}=${sessionToken}` });
   const list = async (sessionToken: string) =>
     buildApp(services).request(`${ORIGIN}/passkeys`, { headers: cookie(sessionToken) });
-  const remove = async (sessionToken: string, id: string) =>
-    post(`/passkeys/${id}/remove`, {}, cookie(sessionToken));
+  const remove = async (sessionToken: string, id: string) => post(`/passkeys/${id}/remove`, {}, cookie(sessionToken));
   async function passkeySignIn(credentialId: string, using = services) {
     const challengeId = `cmd_${Math.random().toString(36).slice(2)}`;
     await insertChallenge(pool, {
