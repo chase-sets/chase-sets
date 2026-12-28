@@ -100,6 +100,7 @@ fn offer(variation: &str) -> Observed {
         },
         sold: None,
         sold_out: false,
+        ended: false,
     }
 }
 
