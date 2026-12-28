@@ -515,6 +515,60 @@ async function setPage(page) {
   await page.setViewportSize({ width: 390, height: 844 });
 }
 
+// Cards that differ only in their printing are told apart wherever they are offered, and the longest
+// printing's name is whole in the narrowest tile.
+async function printings(page, js, theme) {
+  const longest = "Premium Parallel Set - Master Ball";
+  const show = (at) => at.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  for (const [width, height] of WIDTHS) {
+    await page.setViewportSize({ width, height });
+    await visit(page, "/search?q=printings");
+    const tiles = page.locator("#results > li");
+    for (const [n, printing] of ["Nonfoil", "Foil", "Standard Set", longest].entries())
+      await expect(tiles.nth(n).getByText(printing, { exact: true })).toBeVisible();
+    const name = tiles.nth(3).getByText(longest, { exact: true });
+    const { lines, whole } = await name.evaluate((el) => {
+      const [box, tile] = [el.getBoundingClientRect(), el.closest("li").getBoundingClientRect()];
+      const words = document.createRange();
+      words.selectNodeContents(el);
+      const text = words.getBoundingClientRect();
+      return {
+        lines: Math.round(box.height / parseFloat(getComputedStyle(el).lineHeight)),
+        whole:
+          text.right <= tile.right + 1 && text.bottom <= box.bottom + 1 && getComputedStyle(el).overflow === "visible",
+      };
+    });
+    assert(whole, "the longest printing is whole at " + width);
+    if (width === 320) assert(lines > 1, "the longest printing takes more than a line at 320");
+    // Cards rise into place one after another, so compare the row once it has settled.
+    const foot = async (n) => {
+      const box = await tiles.nth(n).locator(".search-page__intents").boundingBox();
+      return box.y + box.height;
+    };
+    await expect.poll(async () => Math.abs((await foot(2)) - (await foot(3)))).toBeLessThanOrEqual(1);
+    if (js) await capture(page, "printing-browse-" + width, theme);
+    await show(tiles.nth(3));
+    if (js) await capture(page, "printing-browse-long-" + width, theme);
+
+    await visit(page, "/items/master-ball");
+    const head = page.locator(".item-detail__identity");
+    await expect(head.getByText(longest, { exact: true })).toBeVisible();
+    if (js) await capture(page, "printing-item-" + width, theme);
+    await visit(page, "/items/charizard");
+    const like = page.getByRole("region", { name: "More like this" });
+    await expect(like.getByText("Standard Set Foil", { exact: true })).toBeVisible();
+    await show(like);
+    if (js) await capture(page, "printing-similar-" + width, theme);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  if (!js) return;
+  await page.locator(".market-nav__search-slot input").fill("slime");
+  const suggested = page.locator('#header-search-list [role="option"]');
+  await expect(suggested.nth(1)).toContainText("Magic 2011 #161 \u00b7 Nonfoil");
+  await expect(suggested.nth(2)).toContainText("Magic 2011 #161 \u00b7 Foil");
+  await capture(page, "printing-suggestions-390", theme);
+}
+
 // An outline button is filled with `--background`. In the page that is a card's color, in both modes
 // and also in the feature that is always dark, where the theme sets the name again.
 async function outlineFill(page, theme) {
@@ -2743,6 +2797,7 @@ try {
     assert(await photos.nth(1).isChecked());
     await emptyCatalog(page, js, theme);
     await setPage(page);
+    await printings(page, js, theme);
     await outlineFill(page, theme);
     await categoryNames(page, js, theme);
     await visit(page, "/items/luna-plush");
