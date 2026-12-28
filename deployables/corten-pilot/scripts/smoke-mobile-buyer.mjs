@@ -2253,8 +2253,11 @@ async function accountPages(js, theme, forcedColors = "none") {
   await current.fill("wrong");
   await next.fill("synthetic new password");
   await main.getByRole("button", { name: "Change password" }).tap();
-  await expect(main.getByText("That isn't your current password.")).toBeVisible();
+  const why = main.getByText("That isn't your current password.");
   await expect(current).toBeFocused();
+  await expect(why).toBeInViewport({ ratio: 1 });
+  const [said, bar] = [await why.boundingBox(), await page.locator(".market-nav__phone").boundingBox()];
+  assert(said.y + said.height <= bar.y, "why the password was refused is under the phone navigation");
   for (const field of [current, next]) await expect(field).toHaveValue("");
   await audit(main, "account-password-refused");
   await capture(page, "account-password-refused", theme, js);

@@ -180,7 +180,7 @@ fn PasswordForm<'a>(p: Pilot, asks_current: bool, errors: &'a Errors) -> impl Re
                             label={p.account_pages_security_password_current()}
                             name={f.current_password}
                             value=""
-                            kind={Kind::Password}
+                            kind={Kind::Password { refused: errors.has(f.current_password) }}
                             auto="current-password"
                             required={false}
                             hint={Some(p.account_pages_security_password_current_hint())}
@@ -191,7 +191,7 @@ fn PasswordForm<'a>(p: Pilot, asks_current: bool, errors: &'a Errors) -> impl Re
                         label={p.account_pages_security_password_new()}
                         name={f.new_password}
                         value=""
-                        kind={Kind::Password}
+                        kind={Kind::Password { refused: errors.has(f.new_password) }}
                         auto="new-password"
                         required={true}
                         hint={None}

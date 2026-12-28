@@ -14668,8 +14668,10 @@ async fn a_refused_password_is_said_beside_its_field_and_never_drawn_again() {
             assert!(text(form).contains(says), "{new}: {}", text(form));
             assert!(!html.contains("typed-") && !html.contains(r#"value="wrong""#), "what was typed is not drawn: {html}");
             for name in ["current_password", "new_password"] {
-                let invalid = input_named(form, name).unwrap().contains(r#"aria-invalid="true""#);
-                assert_eq!(invalid, field == Some(name), "{new}: {name}: {form}");
+                let input = input_named(form, name).unwrap();
+                for says in [r#"aria-invalid="true""#, " autofocus"] {
+                    assert_eq!(input.contains(says), field == Some(name), "{new}: {name}: {says}: {form}");
+                }
             }
         }
     }
