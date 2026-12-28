@@ -17034,7 +17034,7 @@ fn seller_listings(method: &Method, path: &str, headers: &HeaderMap, body: &str)
             refusal(StatusCode::SERVICE_UNAVAILABLE, "listing_photos_too_slow", PHOTOS_SLOW)
         }
         ("POST", _) if body.contains("filename=\"forbidden.png\"") => {
-            refusal(StatusCode::FORBIDDEN, "forbidden", "You can't manage listings.")
+            refusal(StatusCode::FORBIDDEN, "forbidden", "Managing listings is not allowed.")
         }
         ("POST", _) if body.contains("filename=\"gone.png\"") => {
             refusal(StatusCode::NOT_FOUND, "listing_not_found", "Listing not found.")
@@ -30066,7 +30066,7 @@ async fn a_photo_is_classified_or_added_to_the_offers_listing_from_the_sell_list
         ("busy.png", PHOTOS_BUSY, true),
         ("slow.png", PHOTOS_SLOW, true),
         ("broken.png", "Check the listing photos and try again.", true),
-        ("forbidden.png", "You can't manage listings.", false),
+        ("forbidden.png", "Managing listings is not allowed.", false),
         ("gone.png", "Listing not found.", false),
         ("withdrawn.png", "This listing change is not available.", false),
     ] {
