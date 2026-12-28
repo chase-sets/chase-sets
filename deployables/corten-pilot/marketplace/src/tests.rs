@@ -21321,7 +21321,8 @@ const OTHER_ATTEMPT: &str = "1c7a4e2f-5b3d-4c9e-8a11-2345678901bc";
 /// and with other rows is refused (409 `attempt_conflict`), as Pricing's `createJob` does;
 /// `job_1` running (its stream says it finished, and it reads as finished once cancelled or once
 /// the stream was opened), `job_done` finished with its results, `job_unsure` ended with two rows
-/// it could not confirm, and any other job not found.
+/// it could not confirm, `job_settled` is that job once later results settled them, and any other
+/// job not found.
 fn bulk_reprice(stand: &Stand, method: &Method, path: &str, headers: &HeaderMap, body: &str) -> Option<Response> {
     let rest = path.strip_prefix(BULK_API)?;
     let job = |id: &str, status: &str| {
@@ -21376,6 +21377,14 @@ fn bulk_reprice(stand: &Stand, method: &Method, path: &str, headers: &HeaderMap,
             unsure["result"] = json!({ "applied": 1, "unchanged": 0, "failed": 0, "unconfirmed": 2, "total": 3 });
             unsure["errorMessage"] = json!("We couldn't confirm every price.");
             Json(unsure).into_response()
+        }
+        ("GET", "/jobs/job_settled") => {
+            let message = "Every price now has a result. Download the results to see what changed.";
+            let mut settled = job("job_settled", "failed");
+            settled["progress"] = json!({ "phase": "failed", "completed": 3, "total": 3, "message": message });
+            settled["result"] = json!({ "applied": 3, "unchanged": 0, "failed": 0, "unconfirmed": 0, "total": 3 });
+            settled["errorMessage"] = json!(message);
+            Json(settled).into_response()
         }
         ("GET", "/jobs/job_1/events") => {
             stand.runs.lock().unwrap().insert("bulk-job_1-done".into(), json!(true));
@@ -21816,6 +21825,13 @@ async fn an_upload_starts_a_job_the_page_follows_live_and_a_refused_one_says_why
     assert_eq!((count(&html, "Applied"), count(&html, "Failed"), count(&html, "Not confirmed")), ("1", "0", "2"));
     assert!(html.contains("confirm the price for some rows. Check those listings before you upload them again."), "{html}");
     assert!(html.contains(r#"href="/account/bulk-reprice/jobs/job_unsure/results.csv""#), "{html}");
+    // Once later results settled those rows, nothing asks the seller to check or upload them again.
+    let (_, _, html) = pilot.send(get("/account/bulk-reprice?jobId=job_settled", Some("lister"))).await;
+    assert_eq!((count(&html, "Applied"), count(&html, "Failed"), count(&html, "Not confirmed")), ("3", "0", "0"));
+    assert!(html.contains("Every price now has a result."), "{html}");
+    for gone in ["confirm the price for some rows", "confirm every price", "before you upload them again", "upload the rest again"] {
+        assert!(!html.contains(gone), "{gone}: {html}");
+    }
     // A job Pricing does not have is none, as marketplace's loader reads it.
     let (status, _, html) = pilot.send(get("/account/bulk-reprice?jobId=job_9", Some("lister"))).await;
     assert_eq!(status, StatusCode::OK);

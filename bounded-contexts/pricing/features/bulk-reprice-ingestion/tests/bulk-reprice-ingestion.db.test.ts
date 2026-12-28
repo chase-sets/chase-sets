@@ -380,6 +380,29 @@ describeDb("pricing bulk reprice ingestion job engine (#4328)", () => {
       `3,,lst_3,17.00,lst_3,15.00,unconfirmed,${UNCONFIRMED_ROW}`,
     );
 
+    // A result that arrives later settles the row, and the read no longer says that a price is not confirmed.
+    await upsertBulkRepriceRows(pool, {
+      jobId: job.jobId,
+      rows: [
+        {
+          rowNumber: 3,
+          sellerSku: null,
+          listingId: "lst_3",
+          requestedPriceAmount: "17.00",
+          resolvedListingId: "lst_3",
+          previousPriceAmount: "15.00",
+          outcome: "applied",
+          errorMessage: null,
+        },
+      ],
+    });
+    const settledMessage = "Every price now has a result. Download the results to see what changed.";
+    expect(await runtime.getJob(job.jobId)).toMatchObject({
+      progress: { completed: 3, total: 3, message: settledMessage },
+      errorMessage: settledMessage,
+      result: { applied: 2, unchanged: 1, failed: 0, unconfirmed: 0, total: 3 },
+    });
+
     // A new upload may include the row again, and it is a new attempt.
     const again = await runtime.enqueueJob(
       { accountId: "acc_seller", rows: [{ listingId: "lst_3", newPriceAmount: "17.00" }] },

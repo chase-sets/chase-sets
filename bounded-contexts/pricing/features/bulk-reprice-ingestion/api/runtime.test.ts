@@ -160,9 +160,9 @@ function setup(options: { rows: number; attempt?: number; invalidRow?: number })
     onJobFailed,
     claim,
     job: () => job,
-    run: (apply: Apply) =>
+    run: (apply: Apply, claimOwnerId = "worker_1") =>
       runtime.processNextBulkRepriceJob({
-        claimOwnerId: "worker_1",
+        claimOwnerId,
         claimTtlMs: 30_000,
         marketplaceListingGatewayForAccount: () => ({ applyBulkListingPriceUpdates: apply }),
         inventorySkuGatewayForAccount: () => ({ resolveSellerSkusToInventoryItems: async () => [] }),
@@ -349,6 +349,102 @@ describe("bulk reprice rows without a known result", () => {
     expect(await runtime.getJob("job_1")).toMatchObject({
       progress: { completed: 1, total: 1 },
       result: { applied: 1, unconfirmed: 0, total: 1 },
+    });
+  });
+
+  const settle = (rowNumber: number, outcome: "applied" | "failed") =>
+    memory.rows.set(rowNumber, { ...memory.rows.get(rowNumber)!, outcome, errorMessage: null });
+  const settledMessage = "Every price now has a result. Download the results to see what changed.";
+
+  it("stops saying that prices are not confirmed once the last one has a result", async () => {
+    const { run, runtime, job } = setup({ rows: 2 });
+    await run(async ({ updates }) => ({
+      items: updates.map(({ listingId }) => ({ listingId, outcome: "unknown" as const })),
+    }));
+    const unconfirmed = "We couldn't confirm every price. Download the results to see which listings to check.";
+    settle(1, "applied");
+    expect(await runtime.getJob("job_1")).toMatchObject({
+      progress: { message: unconfirmed },
+      errorMessage: unconfirmed,
+    });
+    settle(2, "failed");
+    expect(await runtime.getJob("job_1")).toMatchObject({
+      status: "failed",
+      progress: { message: settledMessage },
+      errorMessage: settledMessage,
+    });
+    // Only the read changes.
+    expect(job().errorMessage).toBe(unconfirmed);
+  });
+
+  it.each([
+    {
+      end: "could not confirm its prices",
+      apply: async ({ updates }) => ({
+        items: updates.map(({ listingId }) => ({ listingId, outcome: "unknown" as const })),
+      }),
+      stored: /^We couldn't confirm every price\./,
+    },
+    {
+      end: "stopped",
+      apply: async () => {
+        throw new Error("Response lost.");
+      },
+      stored: /^We couldn't finish updating these prices\./,
+    },
+  ] satisfies { end: string; apply: Apply; stored: RegExp }[])(
+    "drops the failure text when a worker whose claim expired settles the job of one that $end",
+    async ({ apply, stored }) => {
+      const { run, runtime } = setup({ rows: 2 });
+      let failed: BulkRepriceJob | null = null;
+      const late = await run(async (body) => {
+        // This worker's claim expires while Marketplace works; another one takes the job over and ends it.
+        expect(await run(apply, "worker_2")).toBe(1);
+        failed = await runtime.getJob("job_1");
+        return applyAll(body);
+      });
+      expect(late).toBe(0);
+      expect(failed).toMatchObject({
+        status: "failed",
+        progress: { message: expect.stringMatching(stored) },
+        result: { unconfirmed: 2 },
+        errorMessage: expect.stringMatching(stored),
+      });
+      expect(await runtime.getJob("job_1")).toMatchObject({
+        status: "failed",
+        progress: { completed: 2, total: 2, message: settledMessage },
+        result: { applied: 2, failed: 0, unconfirmed: 0, total: 2 },
+        errorMessage: settledMessage,
+      });
+    },
+  );
+
+  it("asks for the rest again after a stop only while a price was not changed", async () => {
+    const { run, runtime } = setup({ rows: 2 });
+    await run(async () => {
+      throw new Error("Response lost.");
+    });
+    settle(1, "applied");
+    settle(2, "failed");
+    const stopped = expect.stringMatching(/^We couldn't finish updating these prices\./);
+    expect(await runtime.getJob("job_1")).toMatchObject({ progress: { message: stopped }, errorMessage: stopped });
+    settle(2, "applied");
+    expect(await runtime.getJob("job_1")).toMatchObject({
+      progress: { message: settledMessage },
+      errorMessage: settledMessage,
+    });
+  });
+
+  it("keeps saying that a job was cancelled when all its prices have a result", async () => {
+    const { run, runtime } = setup({ rows: 2 });
+    await run(async (body) => {
+      await runtime.cancelJob("job_1", "acc_1");
+      return applyAll(body);
+    });
+    expect(await runtime.getJob("job_1")).toMatchObject({
+      progress: { message: "Cancelled by account." },
+      result: { applied: 2, unconfirmed: 0 },
+      errorMessage: "Bulk reprice job was cancelled by the seller.",
     });
   });
 });

@@ -192,6 +192,17 @@ const BULK_REPRICE_UNCONFIRMED_ERROR =
 /** What the seller reads when a job stops. The error behind it is only logged. */
 const BULK_REPRICE_STOPPED_ERROR =
   "We couldn't finish updating these prices. Download the results to see what changed, then upload the rest again.";
+/** What the seller reads once later results have settled everything one of the two messages above was about. */
+const BULK_REPRICE_SETTLED_ERROR = "Every price now has a result. Download the results to see what changed.";
+
+/** The message stored when a job ended, brought up to date with what its rows say now. */
+function endedJobMessage(message: string | null, result: BulkRepriceJobResult): string | null {
+  const settled =
+    result.unconfirmed === 0 &&
+    (message === BULK_REPRICE_UNCONFIRMED_ERROR || (message === BULK_REPRICE_STOPPED_ERROR && result.failed === 0));
+  return settled ? BULK_REPRICE_SETTLED_ERROR : message;
+}
+
 const ACTIVE_JOB_INDEX_NAME = "pricing_bulk_reprice_jobs_one_active_per_account_idx";
 
 function isActiveJobUniqueConflict(error: unknown): boolean {
@@ -343,15 +354,18 @@ export function createBulkRepriceIngestionRuntime(deps: BulkRepriceRuntimeDeps):
     );
   }
 
-  /** An ended job's counts come from its rows, so they include a result that arrived after the job ended. */
+  /** An ended job's counts and message follow its rows, so they include a result that arrived after the job ended. */
   async function withRowCounts(job: BulkRepriceJob): Promise<BulkRepriceJob> {
     if (!isEndedJob(job)) return job;
     const summary = await summarizeBulkRepriceRowOutcomes(deps.db, { jobId: job.jobId });
     const total = job.payload.rowCount;
+    const result = endedJobResult(summary, total);
+    const message = endedJobMessage(job.progress.message, result);
     return {
       ...job,
-      progress: { ...job.progress, completed: summary.settled, total },
-      result: endedJobResult(summary, total),
+      progress: { ...job.progress, completed: summary.settled, total, message },
+      result,
+      errorMessage: endedJobMessage(job.errorMessage, result),
     };
   }
 
