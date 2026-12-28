@@ -10,7 +10,7 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { inventoryDraftListingMessageSchema } from "@chase-sets/inventory-draft-listing";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
-import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import type { AppendToStreamInput, EventStoreContext } from "@chase-sets/event-core/storage";
 import { module as inventoryModule } from "../../../index";
 import { withInventoryMutationAttempt } from "../../../support/runtime-support/mutation-attempt";
 import { ImportRowStockRefused } from "../../import-batches/domain/stock-refusals";
@@ -283,6 +283,120 @@ describeDb("adding a slab a seller already sells elsewhere", () => {
       // Sold, while the list still shows one.
       await change(first.itemId, -1);
       expect(await byListing("12345678")).toMatchObject({ createdInventoryItem: true });
+    });
+
+    describe("several items in one append", () => {
+      const creation = async (itemId: string, certificationNumber: string): Promise<AppendToStreamInput> => {
+        const template = (await items())[0]!.payload;
+        return {
+          streamId: `inventory.item-${itemId}`,
+          expectedVersion: "no_stream",
+          events: [
+            {
+              eventType: "inventory.item.created",
+              payload: {
+                ...template,
+                itemId,
+                gradedCard: { ...(template.gradedCard as object), certificationNumber },
+              } as never,
+            },
+          ],
+          context,
+        };
+      };
+      const adjustment = (itemId: string, quantityDelta: number): AppendToStreamInput => ({
+        streamId: `inventory.item-${itemId}`,
+        expectedVersion: "any",
+        events: [
+          {
+            eventType: "inventory.item.adjusted",
+            payload: { itemId, quantityDelta, reason: "Counted again" } as never,
+          },
+        ],
+        context,
+      });
+      const stored = async () => (await events()).length;
+
+      it("refuses two of them with one certificate, new or raised, and stores neither", async () => {
+        const first = await byHand("12345678");
+        await change(first.itemId, -1);
+        const before = await stored();
+        for (const inputs of [
+          [await creation("inv_a", "700"), await creation("inv_b", "# 7 00")],
+          [adjustment(first.itemId, 1), await creation("inv_b", "12345678")],
+          [await creation("inv_b", "12345678"), adjustment(first.itemId, 1)],
+        ])
+          await expect(services.appendToStreams(inputs)).rejects.toThrow("already in your inventory");
+        expect(await stored()).toBe(before);
+        expect(await holders()).toEqual([{ certificate: "12345678", item_id: first.itemId }]);
+      });
+
+      it("goes by what each item has once all of it is stored", async () => {
+        const first = await byHand("12345678");
+        // The card moves from one item to another, in either order.
+        await services.appendToStreams([adjustment(first.itemId, -1), await creation("inv_b", "12345678")]);
+        await services.appendToStreams([adjustment(first.itemId, 1), adjustment("inv_b", -1)]);
+        expect(await holders()).toEqual([{ certificate: "12345678", item_id: first.itemId }]);
+        // One in stock without a record, which gains nothing here, still has its card.
+        await pools.inventory.query("DELETE FROM inventory_certificate_holders");
+        await expect(services.appendToStreams([adjustment(first.itemId, 1), adjustment("inv_b", 1)])).rejects.toThrow(
+          "already in your inventory",
+        );
+        await services.appendToStreams([await creation("inv_c", "701"), await creation("inv_d", "702")]);
+        expect((await holders()).map(({ item_id }) => item_id)).toEqual(["inv_c", "inv_d"]);
+      });
+
+      it("lets two appends with the same certificates in opposite order both finish", async () => {
+        await byHand("1");
+        const forward = [
+          await creation("inv_a1", "801"),
+          await creation("inv_a2", "803"),
+          await creation("inv_a3", "802"),
+        ];
+        const backward = [
+          await creation("inv_b1", "802"),
+          await creation("inv_b2", "803"),
+          await creation("inv_b3", "801"),
+        ];
+        // Holding the one in the middle leaves each append with its first certificate, waiting for the next.
+        const blocker = await pools.inventory.connect();
+        let answers: PromiseSettledResult<unknown>[];
+        try {
+          await blocker.query("BEGIN");
+          await blocker.query(
+            "INSERT INTO inventory_certificate_holders VALUES ('acc_slabs','PSA','803','inv_blocker')",
+          );
+          const both = Promise.allSettled([services.appendToStreams(forward), services.appendToStreams(backward)]);
+          await expect
+            .poll(
+              async () =>
+                (
+                  await blocker.query<{ waiting: number }>(
+                    `SELECT count(DISTINCT pid)::int AS waiting FROM pg_locks WHERE NOT granted
+                     AND pid IN (SELECT pid FROM pg_stat_activity WHERE datname = current_database())`,
+                  )
+                ).rows[0]!.waiting,
+              { timeout: 4_000 },
+            )
+            .toBe(2);
+          await blocker.query("ROLLBACK");
+          answers = await both;
+        } finally {
+          blocker.release();
+        }
+        expect(answers.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
+        const refusal = answers.find((answer) => answer.status === "rejected") as PromiseRejectedResult;
+        expect(String(refusal.reason)).toContain("already in your inventory");
+        expect(await items()).toHaveLength(4);
+      });
+
+      it("never reaches this from counting many cards in, which takes no graded card", async () => {
+        const line = { catalogItemId: "cat_card", selectedOptions: options("psa", "10"), quantity: 1 };
+        await expect(
+          services.items.intakeStock({ accountId, storageLocationId: "loc_shelf", lines: [line, line] }, attempt()),
+        ).rejects.toThrow("Add a graded card on its own");
+        expect(await events()).toEqual([]);
+      });
     });
 
     it("keeps nothing for text that names no card, and tells grading companies apart", async () => {

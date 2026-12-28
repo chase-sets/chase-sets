@@ -772,4 +772,16 @@ $migration$`,
     description: "Record which item of an account has each graded card's certification number.",
     statements: [certificateHoldersTableSql],
   },
+  {
+    migrationId: "20261229_inventory_items_certificate_index",
+    description: "Find graded cards in stock by certification number without reading every item.",
+    statements: [
+      // The expressions are those of certified-slabs.ts; a query only uses the index while they are the same.
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS inventory_items_certificate_idx
+  ON inventory_items (account_id, upper(graded_card->>'gradingCompany'),
+    regexp_replace(regexp_replace(upper(normalize(graded_card->>'certificationNumber', NFKC)), '\\s', '', 'g'), '^#', ''))
+  WHERE total_quantity > 0 AND graded_card->>'gradingCompany' IS NOT NULL
+    AND graded_card->>'certificationNumber' IS NOT NULL`,
+    ],
+  },
 ];

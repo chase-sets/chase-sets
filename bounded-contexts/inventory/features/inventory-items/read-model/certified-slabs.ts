@@ -26,6 +26,27 @@ export async function findCertifiedSlabs(
   return rows;
 }
 
+/** The slabs of each certificate together, in the order certificates are locked in and the job records them. */
+export async function groupByCertificate<Slab extends CertifiedSlab & Readonly<{ accountId: string }>>(
+  db: PgQueryable,
+  slabs: readonly Slab[],
+): Promise<readonly (readonly Slab[])[]> {
+  if (slabs.length < 2) return [slabs];
+  // Sorted by the database, so the order and the comparison are the table's own.
+  const { rows } = await db.query<{ slots: number[] }>(
+    `SELECT array_agg(slot::int ORDER BY slot) AS slots
+     FROM unnest($1::text[],$2::text[],$3::text[]) WITH ORDINALITY AS slab(account_id,company,number,slot)
+     GROUP BY account_id,upper(company),${certificationKeySql("number")}
+     ORDER BY account_id,upper(company),${certificationKeySql("number")}`,
+    [
+      slabs.map(({ accountId }) => accountId),
+      slabs.map(({ gradingCompany }) => gradingCompany),
+      slabs.map(({ certificationNumber }) => certificationNumber),
+    ],
+  );
+  return rows.map(({ slots }) => slots.map((slot) => slabs[slot - 1]!));
+}
+
 /**
  * Makes the item the certificate's holder and keeps the certificate locked until the transaction ends. Answers with
  * the other items that may have it: the holder before, and those the stock list shows in stock, which is how an item
@@ -64,6 +85,7 @@ const inStockCertificatesSql = `SELECT item.account_id,upper(item.graded_card->>
     ${certificationKeySql("item.graded_card->>'certificationNumber'")} AS certificate,item.item_id,item.created_at
   FROM inventory_items AS item
   WHERE item.total_quantity > 0 AND item.graded_card->>'gradingCompany' IS NOT NULL
+    AND item.graded_card->>'certificationNumber' IS NOT NULL
     AND item.graded_card->>'certificationNumber' ~ '[1-9]'`;
 
 /**
