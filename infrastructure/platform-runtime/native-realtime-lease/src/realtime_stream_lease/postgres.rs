@@ -139,11 +139,11 @@ fn reply(command: Command<'_>, Completion { tag, counters }: Completion) -> Repl
         Command::Begin => tag == "BEGIN",
         Command::Commit => tag == "COMMIT",
         Command::Rollback => tag == "ROLLBACK",
-        Command::CleanupExpired => count(&tag, "UPDATE ").is_some(),
-        Command::EnsureCounters(_) => matches!(count(&tag, "INSERT 0 "), Some(0..=2)),
+        Command::CleanupExpired => count(&tag, "DELETE ").is_some(),
+        Command::EnsureCounters(_) => tag == "INSERT 0 2",
         Command::InsertLease { .. } => tag == "INSERT 0 1",
         Command::IncrementCounters(_) => tag == "UPDATE 2",
-        Command::Release(_) => matches!(count(&tag, "UPDATE "), Some(0..=2)),
+        Command::Release(_) => matches!(count(&tag, "DELETE "), Some(0..=1)),
         Command::Renew { .. } => {
             return match count(&tag, "UPDATE ") {
                 Some(n @ 0..=1) => Reply::Affected(n),

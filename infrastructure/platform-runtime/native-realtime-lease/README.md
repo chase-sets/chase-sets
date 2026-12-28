@@ -4,7 +4,8 @@ This crate implements the existing Platform PostgreSQL stream lease protocol
 and host-owned acquire, renewal, and release lifecycle. It does not open a
 connection, create tables, or register routes. The caller supplies a control
 pool whose transport preserves PostgreSQL's completion tag and ReadyForQuery
-status. The lease tables and SQL command order are unchanged.
+status. The lease tables and SQL command order are unchanged. The lease rows
+are the count; the counter rows are the admission lock and a stored copy.
 
 `BodyGrant::bind` attaches a cancellable source to the lease for a response.
 The host supplies its poll method and the same monotonic clock as the keeper.
