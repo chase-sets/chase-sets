@@ -1,5 +1,5 @@
 import type { TypedUlid } from "@chase-sets/primitives/typed-ids";
-import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
+import { isUnhandledVariant, unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 
 export type ShipmentStatus =
   | "awaiting-package"
@@ -52,6 +52,11 @@ export class ShipmentLabelRefundTerminalConflictError extends FulfillmentDomainE
     super("Shipment label refund already has a different terminal status.");
     this.name = "ShipmentLabelRefundTerminalConflictError";
   }
+}
+
+/** Whether Fulfillment refused what was asked, in words written for the person who asked. */
+export function isFulfillmentRefusal(error: unknown): error is FulfillmentDomainError {
+  return error instanceof FulfillmentDomainError && !isUnhandledVariant(error);
 }
 
 export function assert(condition: unknown, message: string): asserts condition {
