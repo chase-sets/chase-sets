@@ -2,10 +2,10 @@ import { createHash } from "node:crypto";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { composeChannelOrderFulfillmentReference as browserCompose } from "@chase-sets/channels/client";
-import { composeChannelOrderFulfillmentReference as serverCompose } from "@chase-sets/channels/server";
 import { assertConnectorInbound } from "../../connector-feed/domain/transport";
 import { connectorPolicyDefaults } from "../../connector-feed/domain/policy";
 import { admitConnectorInbound } from "../../connector-feed/read-model/inbound";
+import { composeChannelOrderFulfillmentReference as serverCompose } from "../domain/fulfillment-reference";
 
 // Synthetic internal encoding vectors, not evidence of provider revision guarantees.
 const vectors = [
