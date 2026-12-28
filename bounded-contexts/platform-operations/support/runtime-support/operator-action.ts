@@ -1,7 +1,12 @@
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import type { EventStore } from "@chase-sets/event-core/event-store";
-import type { AppendToStreamInput, EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
+import type {
+  AppendToStreamInput,
+  EventStoreContext,
+  GlobalPosition,
+  StoredEvent,
+} from "@chase-sets/event-core/storage";
 import { createId, parseStrictTypedUlid, type TypedUlid } from "@chase-sets/primitives/typed-ids";
 
 /** The header in which a page sends the id it made for an operator's action. */
@@ -40,13 +45,13 @@ export function readSeenAction(value: string | undefined): number | null | undef
   return Number.isNaN(at) ? null : at;
 }
 
-/** Whether `history` has an action that a page which showed the one recorded at `seen` did not show. */
-function hasUnseenAction(history: readonly StoredEvent[], seen: number): boolean {
-  const recordedAt = history
+/** An action in its target's stream: when it was recorded, by its server's clock, and where it is. */
+export type RecordedAction = Readonly<{ at: number; globalPosition: GlobalPosition }>;
+
+function recordedActions(history: readonly StoredEvent[]): readonly RecordedAction[] {
+  return history
     .filter((event) => event.eventType.endsWith(".action-recorded"))
-    .map((event) => Date.parse(String(event.payload.recordedAt)));
-  // Later in the stream and in time: clocks that differ must not make the shown action look old for good.
-  return recordedAt.slice(recordedAt.lastIndexOf(seen) + 1).some((at) => at > seen);
+    .map(({ payload, globalPosition }) => ({ at: Date.parse(String(payload.recordedAt)), globalPosition }));
 }
 
 /**
@@ -63,6 +68,11 @@ export async function recordOperatorAction(
     actionId: string | undefined;
     /** What the page had shown, as `readSeenAction` reads it. */
     seen: number | undefined;
+    /**
+     * Whether the target has an action that a page which showed the one recorded at `seen` did not show.
+     * Each feature follows the way its own queue picks the latest of `actions`, which are in stream order.
+     */
+    hasUnseen: (actions: readonly RecordedAction[], seen: number) => boolean | Promise<boolean>;
     /** The prefix of the feature's action ids. */
     prefix: "raa" | "rca";
     asked: Readonly<{ action: string; note: string | null; operatorUserId: string | null }>;
@@ -117,7 +127,8 @@ export async function recordOperatorAction(
       return { actionId, recordedAt: String(recordedAt) };
     }
     // Read from the stream each time, so an action recorded since `prepare` ran refuses this one too.
-    if (seen !== undefined && !(events && input.prepareActs) && hasUnseenAction(history, seen)) {
+    const checksSeen = seen !== undefined && !(events && input.prepareActs);
+    if (checksSeen && (await input.hasUnseen(recordedActions(history), seen))) {
       throw input.refuse("action-outdated");
     }
     events ??= await input.prepare(actionId);
