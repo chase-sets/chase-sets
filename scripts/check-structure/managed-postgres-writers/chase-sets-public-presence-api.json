@@ -1,0 +1,17 @@
+{
+  "dir": "bounded-contexts/public-presence/support/runtime-support/public-presence-api",
+  "holds": "The native Public Presence routes read who signed up for the waitlist, where a signup stands, what the campaign brings and the messages above the shop.",
+  "manifest": "a0f786c247c431f808bf25fd26336981d8bae0f7278490ec5068bb796de958fe",
+  "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
+  "consumers": {
+    "src/addresses.rs": "b2d617f511b54f82f9a5a5333b4a8bf7913f172ec7e8d79c1caf992aa895183b",
+    "src/campaign.rs": "97039518ea91ae71498d767b40ed9eee5dacf7fa5832a80de64d957add9fe2e8",
+    "src/incumbent_tests.rs": "abcc65cd546c843c8f0e67e3eeeecfa6b664dfa4280a281443f958c88ae5166a",
+    "src/lib.rs": "33b66212624680cba1e7e6836f9d2cbe18b5a639e058efc5290697bbed582ba6",
+    "src/promo.rs": "82eb1f4af35048de7124283eed4f4bc914a90385e6c3cde47fe1bde8daac6fc1",
+    "src/routes.rs": "599933a33e8edf8d20b76b66029848cf4c4ace33eb67ca51965996b92cbd88b3",
+    "src/standing.rs": "2f5c00303e021216087122247db8bf60cc98585d306e7666434cd59f0cf47a62",
+    "src/waitlist.rs": "6753e6b6ee29dab239bc8048131f234a1f01ef36e240cbad17774955ab365728",
+    "src/waves.rs": "0a66595fc9c4096edd8346e5496b30e33edf8c9d6bee9586ea509c2534fda25d"
+  }
+}

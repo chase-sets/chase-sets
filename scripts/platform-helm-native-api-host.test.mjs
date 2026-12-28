@@ -69,6 +69,7 @@ const crates = {
   notifications: "bounded-contexts/notifications/features/notification-center/api/notifications-api",
   ordering: "bounded-contexts/ordering/features/orders/api/ordering-api",
   payments: "bounded-contexts/payments/features/payments/api/payments-api",
+  "public-presence": "bounded-contexts/public-presence/support/runtime-support/public-presence-api",
   settlement: "bounded-contexts/settlement/features/payouts/api/settlement-api",
 };
 const settings = (container) => Object.fromEntries(container.env.map(({ name, ...from }) => [name, from]));

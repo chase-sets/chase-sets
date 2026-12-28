@@ -1197,6 +1197,9 @@ deployables/platform-worker/native/**/target
 !bounded-contexts/payments/features/payments/api/payments-api/**/*.rs
 !bounded-contexts/payments/features/payments/api/payments-api/**/Cargo.toml
 !bounded-contexts/payments/features/payments/api/payments-api/**/Cargo.lock
+!bounded-contexts/public-presence/support/runtime-support/public-presence-api/**/*.rs
+!bounded-contexts/public-presence/support/runtime-support/public-presence-api/**/Cargo.toml
+!bounded-contexts/public-presence/support/runtime-support/public-presence-api/**/Cargo.lock
 !bounded-contexts/settlement/features/payouts/api/settlement-api/**/*.rs
 !bounded-contexts/settlement/features/payouts/api/settlement-api/**/Cargo.toml
 !bounded-contexts/settlement/features/payouts/api/settlement-api/**/Cargo.lock
@@ -1231,6 +1234,7 @@ bounded-contexts/marketplace/features/listings/domain/native-public-gallery/**/t
 bounded-contexts/notifications/features/notification-center/api/notifications-api/**/target
 bounded-contexts/ordering/features/orders/api/ordering-api/**/target
 bounded-contexts/payments/features/payments/api/payments-api/**/target
+bounded-contexts/public-presence/support/runtime-support/public-presence-api/**/target
 bounded-contexts/settlement/features/payouts/api/settlement-api/**/target
 bounded-contexts/settlement/features/payouts/read-model/native-payout-policy-windows/**/target
 deployables/platform-api/native/**/target

@@ -1433,6 +1433,34 @@
       "streamPrefixes": ["platform-policy.document-"]
     }
   },
+  "public-presence": {
+    "platform-policy-document-projection:public-presence:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["platform-policy.document.created", "platform-policy.document.revised"],
+      "streamPrefixes": ["platform-policy.document-"]
+    },
+    "public-presence-waitlist-projection:public-presence:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "public-presence.waitlist-referral-code.issued",
+        "public-presence.waitlist-signup.admitted",
+        "public-presence.waitlist-signup.cohort-quality-provided",
+        "public-presence.waitlist-signup.recorded",
+        "public-presence.waitlist-signup.updated"
+      ],
+      "streamPrefixes": ["public-presence.waitlist-signup-"]
+    },
+    "public-presence-waitlist-transactional-email-projection:identity:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["identity.account.founders-window-opened"],
+      "streamPrefixes": ["identity.account-"]
+    },
+    "public-presence-waitlist-transactional-email-projection:public-presence:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["public-presence.waitlist-signup.admitted", "public-presence.waitlist-signup.recorded"],
+      "streamPrefixes": ["public-presence.waitlist-signup-"]
+    }
+  },
   "settlement": {
     "platform-policy-document-projection:settlement:v1": {
       "projectionRevision": 1,

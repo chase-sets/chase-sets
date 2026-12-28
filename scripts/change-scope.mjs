@@ -565,6 +565,7 @@ export const apiHostImageCrates = Object.freeze([
   "bounded-contexts/notifications/features/notification-center/api/notifications-api",
   "bounded-contexts/ordering/features/orders/api/ordering-api",
   "bounded-contexts/payments/features/payments/api/payments-api",
+  "bounded-contexts/public-presence/support/runtime-support/public-presence-api",
   "bounded-contexts/settlement/features/payouts/api/settlement-api",
   "bounded-contexts/settlement/features/payouts/read-model/native-payout-policy-windows",
   "deployables/platform-api/native",

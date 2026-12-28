@@ -47,8 +47,9 @@ About the wait:
    A test there writes it and compares it:
    `pnpm exec vitest run __tests__/native-handled-events.test.ts -u` in `deployables/platform-api`.
    A context that is not in it waits for checkpoints as before, so a new one is right before it is
-   added to that test's list. A reaction, `Waits::Through` and a source whose database the
-   `Context` does not name wait for checkpoints too.
+   added to that test's list. A reaction, `Waits::Through` and a source whose database the host
+   does not have wait for checkpoints too. The host has those of Auth, Identity and Platform
+   Operations and of every context it answers, whether or not the `Context` names them.
 
 One test of these statements needs a database and is ignored without being asked for:
 `cargo test locked_checkpoints -- --ignored`. It wants a new, disposable PostgreSQL 16 or 18 that

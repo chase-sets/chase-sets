@@ -15,6 +15,7 @@ const contexts: readonly PlatformApiContextName[] = [
   "notifications",
   "ordering",
   "payments",
+  "public-presence",
   "settlement",
 ];
 const file = "../../../infrastructure/bounded-context-runtime/native-api-mounts/handled-events.json";
