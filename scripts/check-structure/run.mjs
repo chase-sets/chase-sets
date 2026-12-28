@@ -3460,6 +3460,9 @@ export async function runStructureCheck(options = {}) {
         }
       }
 
+      // Operator scripts are .mts files. The rules below do not cover them, but they do import server exports.
+      if (extension === ".mts") serverExportImporters.observe(normalizedFile, await readFile(file, "utf8"));
+
       if (!sourceExtensions.has(extension)) {
         return;
       }
