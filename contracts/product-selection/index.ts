@@ -6,15 +6,16 @@
 // selection identifies (carts, sell lists, checkout, offers): it is imported both client-side (form state) and server-side (request validation), so it must stay pure -
 // no React, no fetch, no environment reads.
 
+export type ProductSelectionApplicabilityClause = Readonly<{
+  dimensionId: string;
+  optionIds: readonly string[];
+}>;
+
 export type ProductSelectionOption = Readonly<{
   optionId: string;
   code?: string;
   label?: string;
-}>;
-
-export type ProductSelectionApplicabilityClause = Readonly<{
-  dimensionId: string;
-  optionIds: readonly string[];
+  appliesWhen?: readonly ProductSelectionApplicabilityClause[];
 }>;
 
 export type ProductSelectionDimension = Readonly<{
@@ -48,18 +49,33 @@ export function getOrderedProductSelectionDimensions(schema: ProductSelectionSch
 }
 
 /**
- * A dimension is active when every clause of its `appliesWhen` guard is satisfied by the
- * current selections (e.g. "condition" only applies when form = raw). Dimensions with no
- * guard are always active.
+ * A dimension or an option applies when every clause of its `appliesWhen` guard is satisfied
+ * by the current selections. Without a guard it always applies.
  */
+function applies(
+  guarded: Readonly<{ appliesWhen?: readonly ProductSelectionApplicabilityClause[] }>,
+  selections: ProductSelectionRecord,
+): boolean {
+  return (guarded.appliesWhen ?? []).every((clause) => {
+    const selectedOptionId = selections[clause.dimensionId];
+    return selectedOptionId !== undefined && clause.optionIds.includes(selectedOptionId);
+  });
+}
+
+/** Whether a dimension is in play (e.g. "condition" only applies when form = raw). */
 export function isProductSelectionDimensionActive(
   dimension: ProductSelectionDimension,
   selections: ProductSelectionRecord,
 ): boolean {
-  return (dimension.appliesWhen ?? []).every((clause) => {
-    const selectedOptionId = selections[clause.dimensionId];
-    return selectedOptionId !== undefined && clause.optionIds.includes(selectedOptionId);
-  });
+  return applies(dimension, selections);
+}
+
+/** The options of a dimension that can be chosen beside the current selections, in schema order. */
+export function getApplicableProductSelectionOptions<Option extends ProductSelectionOption>(
+  dimension: Readonly<{ allowedOptions: readonly Option[] }>,
+  selections: ProductSelectionRecord,
+): Option[] {
+  return dimension.allowedOptions.filter((option) => applies(option, selections));
 }
 
 /**
@@ -77,8 +93,8 @@ export function getOrderedActiveProductSelectionDimensions(
 
 /**
  * Repairs a selection record against a schema: drops selections for inactive or unknown
- * dimensions, defaults required active dimensions to their first allowed option, and drops
- * selections that no longer name an allowed option. Safe to call after every field change.
+ * dimensions, defaults required active dimensions to their first applicable option, and drops
+ * selections that no longer name an applicable option. Safe to call after every field change.
  */
 export function normalizeProductSelection(
   schema: ProductSelectionSchema,
@@ -92,15 +108,15 @@ export function normalizeProductSelection(
       continue;
     }
 
-    const allowedOptionIds = dimension.allowedOptions.map((option) => option.optionId);
+    const optionIds = getApplicableProductSelectionOptions(dimension, next).map((option) => option.optionId);
     const selectedOptionId = next[dimension.dimensionId];
 
-    if (selectedOptionId !== undefined && allowedOptionIds.includes(selectedOptionId)) {
+    if (selectedOptionId !== undefined && optionIds.includes(selectedOptionId)) {
       continue;
     }
 
-    if (dimension.required && allowedOptionIds.length > 0) {
-      next[dimension.dimensionId] = allowedOptionIds[0]!;
+    if (dimension.required && optionIds.length > 0) {
+      next[dimension.dimensionId] = optionIds[0]!;
       continue;
     }
 
@@ -203,8 +219,13 @@ function findProductSelectionProblem(
       continue;
     }
 
-    if (!dimension.allowedOptions.some((option) => option.optionId === selectedOptionId)) {
+    const selectedOption = dimension.allowedOptions.find((option) => option.optionId === selectedOptionId);
+    if (!selectedOption) {
       return `Selected options must use an allowed option for ${dimension.dimensionName}.`;
+    }
+
+    if (!applies(selectedOption, selections)) {
+      return `Selected options must use an option for ${dimension.dimensionName} that applies to the other options.`;
     }
   }
 
@@ -228,7 +249,7 @@ export type ProductSelectionField = Readonly<{
 
 /**
  * Projects a schema + current selections into the ordered, active fields a picker UI should
- * render - one entry per active dimension, with its allowed options already label-formatted.
+ * render - one entry per active dimension, with its applicable options already label-formatted.
  */
 export function toProductSelectionFields(
   schema: ProductSelectionSchema | null | undefined,
@@ -242,7 +263,7 @@ export function toProductSelectionFields(
     dimensionId: dimension.dimensionId,
     label: dimension.dimensionName,
     value: selections[dimension.dimensionId] ?? "",
-    options: dimension.allowedOptions.map((option) => ({
+    options: getApplicableProductSelectionOptions(dimension, selections).map((option) => ({
       value: option.optionId,
       label: getProductSelectionOptionLabel(option),
     })),
