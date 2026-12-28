@@ -8,7 +8,7 @@
     "src/commits.rs": "cac8f89d6719491593727034ebe38f37d9efbc03a71576361c4457f4f9f198a2",
     "src/freshness.rs": "5c14ed9149fde59f20246c3d70c1da44680fcd072bc2d016ed60060244b7391e",
     "src/handled.rs": "91282076e406124347f16e3c7e453c1dd0b5e10dd91f0595c3626d29ee472ebb",
-    "src/incumbent_tests.rs": "00b3412c8acb00694a923b155540dcdcca01322573dec4ad341c4e388dccf355",
+    "src/incumbent_tests.rs": "73b7fd9e64ed7115bb54c4004731b4b7f942a124ef708c31d57d331f66b20000",
     "src/lib.rs": "a6e07b15daee2c7c055b7bcb3c95067a0a137884701105bc9c49846d4f3d07e3",
     "src/limits.rs": "654724aab9d6b5bc8a878c626581aa6ba52f2bd37fe86f9808ea7b8da29d4ba3",
     "src/money.rs": "214ddc4130a83a9c71b1c63f884e4ba705950df101feaa8036df0aaa8e68b892",
