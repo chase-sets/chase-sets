@@ -943,16 +943,18 @@ it.skipIf(!config)(
       /** Nothing else is due, and for these sellers so much time has passed. */
       const passed = async (side: Side, seconds: number, ...some: readonly string[]) => {
         const connections = some.map((seller) => targetOf(seller).connectionId);
-        const far = new Date(began + 1000 * day);
+        const far = new Date(began + 500 * day);
         const { channels: db } = side;
-        await db.query(
-          "UPDATE channels_ebay_label_runs SET due_at=$1 WHERE due_at IS NOT NULL AND connection_id<>ALL($2)",
-          [far, connections],
-        );
-        await db.query(
-          "UPDATE channels_ebay_listing_labels SET look_at=$1 WHERE look_at IS NOT NULL AND connection_id<>ALL($2)",
-          [far, connections],
-        );
+        // The others wait a thousand days longer, until it is their turn again.
+        for (const [table, at] of [
+          ["channels_ebay_label_runs", "due_at"],
+          ["channels_ebay_listing_labels", "look_at"],
+        ])
+          await db.query(
+            `UPDATE ${table} SET ${at}=${at}+make_interval(days=>CASE WHEN ${at}<$1 THEN 1000 ELSE -1000 END)
+              WHERE (${at}<$1)<>(connection_id=ANY($2))`,
+            [far, connections],
+          );
         const earlier = (...columns: readonly string[]) =>
           columns.map((column) => column + "=" + column + "-make_interval(secs=>$1)").join();
         await db.query(
@@ -1439,12 +1441,36 @@ it.skipIf(!config)(
         await later(120, "d-held");
         await pass("d-cutover", "d-held");
         await inc.stock.query("UPDATE inventory_switch_cutover_baselines SET status='active'");
-        await inc.channels
-          .query(
-            `INSERT INTO channel_connection_health (connection_id,account_id,state,updated_at) VALUES ($1,'acc_d-held','unhealthy',$2)`,
-            [targetOf("d-held").connectionId, ago(10)],
-          )
-          .catch(() => undefined);
+        // Too many failures pause what goes out to a seller's eBay.
+        const feels = (state: "failing" | "unknown") =>
+          inc.channels.query(
+            "UPDATE channel_connection_health SET state=$2,reasons=$3::text::jsonb,observed_at=$4 WHERE connection_id=$1",
+            [
+              targetOf("d-held").connectionId,
+              state,
+              JSON.stringify(
+                state === "failing"
+                  ? [
+                      {
+                        reasonCode: "provider-availability",
+                        generation: 1,
+                        fingerprint: "b".repeat(64),
+                        state,
+                        consecutiveFailures: 3,
+                        trailingFailures: 3,
+                        opening: { sourceWorkId: "c".repeat(64), sourceAttempt: 1, occurredAt: ago(9).toISOString() },
+                        lastOccurredAt: ago(8).toISOString(),
+                      },
+                    ]
+                  : [],
+              ),
+              state === "failing" ? ago(8).toISOString() : null,
+            ],
+          );
+        expect((await feels("failing")).rowCount).toBe(1);
+        await later(120, "d-held");
+        await pass("d-failing", "d-held");
+        await feels("unknown");
         await later(120, "d-held");
         await pass("d-free", "d-held");
         // Somebody pauses the seller's Connection, or resumes it.
@@ -1757,7 +1783,7 @@ it.skipIf(!config)(
         await brings("h-ended", "done");
         await brings("h-old", "done");
         await inc.channels.query(
-          "UPDATE channels_ebay_seller_bindings SET current_connection_id=NULL WHERE account_id='acc_h-ended'",
+          "UPDATE channels_ebay_seller_bindings SET current_connection_id=NULL,credential_reference=NULL WHERE account_id='acc_h-ended'",
         );
         await copy();
         note("h-ended", await waiting(...times));
