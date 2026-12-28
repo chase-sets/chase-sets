@@ -18,6 +18,7 @@ import type {
   PaymentProcessorPublicConfig,
   PaymentCreationDispatch,
   ProcessorDisputeEvidence,
+  ProcessorPaymentDispute,
   ProcessorPaymentDisputeLifecycleState,
   ProcessorPaymentReconciliationResult,
   ProcessorReturnedMoney,
@@ -204,10 +205,18 @@ type StripeRefundResponse = Readonly<{
   failure_balance_transaction?: unknown;
 }>;
 
-type StripeDisputeResponse = Readonly<{
-  id: string;
-  status?: string | null;
+type StripeDisputeTerms = Readonly<{
+  amount?: number | null;
+  currency?: string | null;
+  balance_transactions?: readonly Readonly<{ fee?: number; currency?: string }>[] | null;
 }>;
+
+type StripeDisputeResponse = StripeDisputeTerms &
+  Readonly<{
+    id: string;
+    status?: string | null;
+    payment_intent?: string | Readonly<{ id?: string | null }> | null;
+  }>;
 
 type StripeEventEnvelope = Readonly<{
   id: string;
@@ -725,6 +734,19 @@ function disputeLifecycleState(eventType: string, status: string | null): Proces
     return "lost";
   }
   return eventType === "charge.dispute.created" ? "created" : "updated";
+}
+
+/** A dispute's amount and what Stripe took for it. Null for what cannot be read in US dollars. */
+function disputeTerms(dispute: StripeDisputeTerms) {
+  const taken = dispute.balance_transactions;
+  return {
+    amount: minorUnitsToMoney(dispute.amount ?? null),
+    currencyCode: dispute.currency?.toLowerCase() === "usd" ? ("usd" as const) : null,
+    feeAmount:
+      Array.isArray(taken) && taken.every((entry) => Number.isSafeInteger(entry.fee) && entry.currency === "usd")
+        ? centsToMoneyAmount(BigInt(taken.reduce((sum, entry) => sum + entry.fee!, 0)))
+        : null,
+  };
 }
 
 function setupIntentReferenceFromSession(session: StripeCheckoutSessionResponse) {
@@ -1271,6 +1293,7 @@ function mapWebhookEvent(event: StripeEventEnvelope): PaymentProcessorWebhookEve
         processorPaymentReference;
       const disputeStatus = normalizeOptionalText(paymentObject.status ?? null);
       const disputeReason = normalizeOptionalText(paymentObject.reason ?? paymentObject.outcome?.reason ?? null);
+      const { amount, currencyCode, feeAmount } = disputeTerms(paymentObject);
       return {
         eventId: event.id,
         kind: "payment-disputed",
@@ -1278,8 +1301,8 @@ function mapWebhookEvent(event: StripeEventEnvelope): PaymentProcessorWebhookEve
         processorPaymentKind: paymentKindForStripeObject(disputePaymentReference),
         processorPaymentReference: disputePaymentReference,
         providerObjectReference: processorPaymentReference,
-        amount: minorUnitsToMoney(paymentObject.amount ?? null),
-        currencyCode: paymentObject.currency?.toLowerCase() === "usd" ? "usd" : null,
+        amount,
+        currencyCode,
         internalPaymentId,
         processorStatus,
         failureCode: normalizeOptionalText(event.type),
@@ -1288,14 +1311,7 @@ function mapWebhookEvent(event: StripeEventEnvelope): PaymentProcessorWebhookEve
         disputeLifecycleState: disputeLifecycleState(event.type, disputeStatus),
         disputeStatus,
         disputeReason,
-        ...(Array.isArray(paymentObject.balance_transactions) &&
-        paymentObject.balance_transactions.every((t) => Number.isSafeInteger(t.fee) && t.currency === "usd")
-          ? {
-              disputeFeeAmount: centsToMoneyAmount(
-                BigInt(paymentObject.balance_transactions.reduce((sum, t) => sum + t.fee!, 0)),
-              ),
-            }
-          : {}),
+        ...(feeAmount === null ? {} : { disputeFeeAmount: feeAmount }),
         disputeEvidenceDueAt: stripeTimestampToIso(paymentObject.evidence_details?.due_by),
         occurredAt,
       };
@@ -2614,6 +2630,36 @@ export function createStripePaymentProcessorGateway(
           failureBalanceTransactionReference: closedReference(refund.failure_balance_transaction, "txn"),
         },
       };
+    },
+    async retrievePaymentDisputes(input) {
+      const query = new URLSearchParams({ payment_intent: input.processorPaymentReference, limit: "100" });
+      const result = await stripeRequest<Readonly<{ data: readonly StripeDisputeResponse[]; has_more: boolean }>>(
+        `/v1/disputes?${query}`,
+        { method: "GET" },
+      );
+      // A payment has a few disputes at most, so a list that goes on is not one to act on.
+      if (!Array.isArray(result.data) || result.has_more !== false) return null;
+      const disputes: ProcessorPaymentDispute[] = [];
+      for (const dispute of result.data as readonly StripeDisputeResponse[]) {
+        const providerDisputeId = normalizeOptionalText(dispute.id);
+        const status = normalizeOptionalText(dispute.status ?? null);
+        if (
+          !providerDisputeId ||
+          !status ||
+          stripeObjectReference(dispute.payment_intent) !== input.processorPaymentReference
+        )
+          return null;
+        disputes.push({
+          providerDisputeId,
+          ...disputeTerms(dispute),
+          // Stripe reports these two ends as a closed dispute that was not won.
+          lifecycleState: disputeLifecycleState(
+            status === "prevented" || status === "charge_refunded" ? "charge.dispute.closed" : "charge.dispute.updated",
+            status,
+          ),
+        });
+      }
+      return disputes;
     },
     async submitDisputeEvidence(input) {
       const providerDisputeId = normalizeOptionalText(input.providerDisputeId);
