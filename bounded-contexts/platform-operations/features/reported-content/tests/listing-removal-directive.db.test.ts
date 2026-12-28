@@ -69,8 +69,14 @@ describeDb("listing removal directive atomic append", () => {
     ).rows;
   }
 
-  it("payload contract persists audit then the exact four-field directive together", async () => {
-    const input = params();
+  it.each([
+    ["a minted listing", {}],
+    [
+      "a listing the Create Listing page named, unlisted by the bootstrap admin",
+      { targetId: "lst_f46cffe263134fbdaa36159b52f24c09", operatorUserId: "usr_platform_admin" },
+    ],
+  ])("payload contract persists audit then the exact four-field directive together for %s", async (_case, ids) => {
+    const input = { ...params(), ...ids };
     await queue(input.targetId);
     const result = await runtime().recordModerationAction(input, context);
     expect(await rows(input.targetId)).toEqual([
@@ -80,7 +86,7 @@ describeDb("listing removal directive atomic append", () => {
         payload: {
           actionId: result.actionId,
           listingId: input.targetId,
-          operatorUserId: null,
+          operatorUserId: input.operatorUserId,
           directedAt: result.recordedAt,
         },
       },
@@ -111,8 +117,8 @@ describeDb("listing removal directive atomic append", () => {
 
   it("invalid inputs emit neither fact", async () => {
     for (const change of [
-      { targetId: "lst_invalid" },
-      { operatorUserId: "usr_invalid" },
+      { targetId: "lst_not valid" },
+      { operatorUserId: "usr_not valid" },
       { targetType: "unknown" },
       { action: "withdraw-review" as const },
     ]) {

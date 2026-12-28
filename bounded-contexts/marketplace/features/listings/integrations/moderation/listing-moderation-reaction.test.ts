@@ -30,6 +30,7 @@ describe("listing moderation reaction", () => {
     const handler = buildListingModerationReactionHandlers({ operatorUnlistListing })[directiveType]!;
     for (const data of [
       { ...event.data, actionId: "rca_invalid" },
+      { ...event.data, listingId: "lst_not valid" },
       { ...event.data, extra: true },
       { ...event.data, directedAt: "2026-10-06" },
     ]) {
@@ -62,8 +63,13 @@ describe("listing moderation reaction", () => {
     ]);
   });
 
-  it("dispatches the source action and exact time with one minted enforcement identity", async () => {
-    const event = directive();
+  it.each([
+    ["a minted listing", {}],
+    ["a listing the Create Listing page named", { listingId: "lst_f46cffe263134fbdaa36159b52f24c09" }],
+    ["the bootstrap platform admin", { operatorUserId: "usr_platform_admin" }],
+  ])("dispatches the source action and exact time with one minted enforcement identity for %s", async (_case, ids) => {
+    const minted = directive();
+    const event = { ...minted, data: { ...minted.data, ...ids } };
     const operatorUnlistListing = vi.fn().mockResolvedValue(undefined);
     await buildListingModerationReactionHandlers({ operatorUnlistListing })[directiveType]!(event as never);
     expect(operatorUnlistListing).toHaveBeenCalledTimes(1);

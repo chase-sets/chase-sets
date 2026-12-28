@@ -100,12 +100,18 @@ pub fn LifecycleForm<'a, I: Id + AttrValue + Copy>(
                 if step.confirm {
                     let dialog = super::id_with(&id, &format!("-{}", step.action));
                     let title = t.lifecycle_confirm_action_title(step.label).to_string();
+                    // Only a draft can be archived without ever having been published.
+                    let draft = status == "draft" && step.action == "archive";
                     <button type="button" class={small::outline()} command="show-modal" commandfor={&dialog}>
                         {step.label}
                     </button>
                     <dialog class={Confirm} id={&dialog} role="alertdialog" aria-label={&title}>
                         <h3 class={PartTitle {}}>{&title}</h3>
-                        <p>{t.lifecycle_confirm_action_description(step.label.to_lowercase())}</p>
+                        if draft {
+                            <p>{t.lifecycle_confirm_archive_draft()}</p>
+                        } else {
+                            <p>{t.lifecycle_confirm_action_description(step.label.to_lowercase())}</p>
+                        }
                         <div class={Buttons}>
                             <button type="button" class={small::outline()} command="close" commandfor={&dialog}>
                                 {t.lifecycle_cancel()}
