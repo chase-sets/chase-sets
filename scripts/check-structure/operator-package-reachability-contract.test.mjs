@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const readProse = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8").replace(/\s+/g, " ");
-const skillPaths = [".agents/skills/delivery/SKILL.md", ".claude/skills/delivery/SKILL.md"];
-const gateLink = "../../.agents/skills/delivery/SKILL.md#operator-package-target-reachability";
+const rulesPath = "docs/runbooks/operator-boundary.md";
+const gateLink = "./operator-boundary.md#operator-package-target-reachability";
 const runbooks = [
   "docs/runbooks/marketplace-production-promotion.md",
   "docs/runbooks/tcgplayer-automation-operations.md",
@@ -93,8 +93,8 @@ it("rejects a refusal fixture that retains STOP but weakens the release binding"
   expect(() => assertRefusals(mutant)).toThrow();
 });
 
-describe.each(skillPaths)("operator package reachability: %s", (path) => {
-  const text = readProse(path);
+describe("operator package reachability", () => {
+  const text = readProse(rulesPath);
 
   it("gates packaging, host signal and window-open with fresh complete target evidence", () => {
     expect(text).toContain("## Operator-Package Target Reachability");
@@ -122,6 +122,27 @@ describe.each(skillPaths)("operator package reachability: %s", (path) => {
       "Reusing the synthetic packaging observations at signal FAILS host signal; reusing signal observations at window-open STOPS the window.",
       "Even unchanged release/posture and formerly passing targets do not make reused observations fresh.",
     ]);
+  });
+});
+
+describe("operator boundary", () => {
+  const text = readProse(rulesPath);
+
+  it("pins the TCGplayer boundary and the credential and money limits", () => {
+    assertRules(text, [
+      "Chase Sets never contacts TCGplayer servers and never stores or uses TCGplayer auth cookies or credentials.",
+      "Request only production-credential or real-money authorization/supervision,",
+      "A test using a live credential or real charge is not autonomous sandbox work.",
+      "never expose secrets in chat, logs, screenshots, evidence, or commits.",
+      "This guidance grants no provider or production authorization.",
+    ]);
+    expect(text).not.toContain("operator-session custody");
+  });
+
+  it("is linked from the repository instructions", () => {
+    const agents = readProse("AGENTS.md");
+    expect(agents).toContain("(docs/runbooks/operator-boundary.md#operator-boundary)");
+    expect(agents).toContain("(docs/runbooks/operator-boundary.md#operator-package-target-reachability)");
   });
 });
 
