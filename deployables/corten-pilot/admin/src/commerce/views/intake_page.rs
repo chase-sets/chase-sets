@@ -215,6 +215,8 @@ fn Summary<'a>(t: Com, shipment: &'a Shipment) -> impl Render {
 pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationScreen, typed: &'a IntakeForm) -> impl Render {
     let f = IntakeForm::FIELDS;
     let open = !screen.facility_id.is_empty();
+    // The page starts at what was refused, or ready for the next scan.
+    let refused = screen.error.is_some();
     let here = url::Intake {
         station: url::Station {
             facility_id: open.then(|| screen.facility_id.clone()),
@@ -276,7 +278,7 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                 </div>
             </header>
             if let Some(error) = &screen.error {
-                <div class={Callout::DANGER} role="alert">
+                <div class={Callout::DANGER} role="alert" tabindex="-1" autofocus>
                     <p class={Strong}>{t.ri_not_saved()}</p>
                     <p>{error}</p>
                     <a class={outline()} href={&here}>{t.ri_reload_current_state()}</a>
@@ -295,7 +297,7 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                     <form class={Inline} method="get" action={url::Intake::default()}>
                         <label class={Field}>
                             <span>{t.ri_facility_identifier()}</span>
-                            <input type="text" name="facilityId" required autofocus autocomplete="off">
+                            <input type="text" name="facilityId" required autofocus={!refused} autocomplete="off">
                         </label>
                         <button type="submit" class={primary()}>{t.ri_open_facility_station()}</button>
                     </form>
@@ -316,7 +318,7 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                             autocomplete="off"
                             spellcheck="false"
                             required
-                            autofocus={open}
+                            autofocus={open && !refused}
                             disabled={!open}
                         >
                     </span>

@@ -556,14 +556,15 @@ async fn act(
     };
     let (form, photos) = match read(upload).await {
         Ok((form, Some(photos))) => (form, photos),
-        unread => {
-            let form = match unread {
-                Ok((form, _)) => form,
-                Err(UploadError::TooLarge { .. }) => IntakeForm::default(),
-                Err(other) => return Err(other.into()),
-            };
+        Ok((form, None)) => {
             return refused(form, p.check_evidence_too_large().to_owned(), StatusCode::PAYLOAD_TOO_LARGE).await;
         }
+        // Past the whole form's limit Corten gives back none of it, not even the fields before the photos.
+        Err(UploadError::TooLarge { .. }) => {
+            let blank = IntakeForm::default();
+            return refused(blank, p.intake_too_large().to_owned(), StatusCode::PAYLOAD_TOO_LARGE).await;
+        }
+        Err(other) => return Err(other.into()),
     };
     let caller = config.platform.caller(&headers, config.proto, None);
     match run(&caller, t, p, &form, photos).await {

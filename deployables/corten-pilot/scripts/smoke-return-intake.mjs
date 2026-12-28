@@ -18,10 +18,7 @@ async function station(browser, width, javaScriptEnabled) {
   const form = (intent) =>
     page.locator("form", { has: page.locator(`input[name="intent"][value="${intent}"]`) }).first();
   const values = (intent) =>
-    form(intent).evaluate(
-      (el, unkept) => [...new FormData(el)].filter(([name]) => !unkept.includes(name)),
-      UNKEPT,
-    );
+    form(intent).evaluate((el, unkept) => [...new FormData(el)].filter(([name]) => !unkept.includes(name)), UNKEPT);
   async function refused(intent, words) {
     const sent = await values(intent);
     await form(intent).locator("button[type=submit]").click();

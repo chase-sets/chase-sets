@@ -36,7 +36,8 @@
   },
   "intake": {
     "received_hint": "When the package arrived, even if you enter it later.",
-    "photos_again": "Add the photos again. They were not kept."
+    "photos_again": "Add the photos again. They were not kept.",
+    "too_large": "The form was too large, so nothing you entered was kept. Fill it in again with up to 10 photos of 10 MB each."
   },
   "terms": {
     "bps_hint": "In hundredths of a percent: 100 is 1%.",
