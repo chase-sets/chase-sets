@@ -9,7 +9,7 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as inventoryModule } from "../../../index";
-import { listInventoryItems } from "./queries";
+import { hasSlabInStock, listInventoryItems } from "./queries";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI)
@@ -85,6 +85,19 @@ describeDb("searching an account's inventory items", () => {
     expect(await find("charizard", { limit: 1 })).toEqual({ ids: ["inv_nm"], total: 2 });
     expect(await find("charizard", { limit: 1, offset: 1 })).toEqual({ ids: ["inv_lp"], total: 2 });
     expect(await find("charizard", { limit: 1, offset: 5 })).toEqual({ ids: [], total: 2 });
+  });
+
+  it("knows a slab in stock by its company and certification number, however the number is written", async () => {
+    await pools.inventory.query(`UPDATE inventory_items SET graded_card = jsonb_build_object(
+      'gradingCompany', 'PSA', 'grade', 'Mint 9', 'certificationNumber', CASE item_id WHEN 'inv_nm' THEN '148 00a' ELSE '777' END),
+      total_quantity = CASE item_id WHEN 'inv_lp' THEN 0 ELSE 1 END WHERE item_id IN ('inv_nm', 'inv_lp')`);
+    const has = (certificationNumber: string, gradingCompany = "PSA", accountId = "acc_seller") =>
+      hasSlabInStock(pools.inventory, { accountId, gradingCompany, certificationNumber });
+    for (const written of ["14800A", "#14800a", " 148 00 A "]) expect(await has(written), written).toBe(true);
+    expect(await has("14800A", "CGC")).toBe(false);
+    expect(await has("14800A", "PSA", "acc_other")).toBe(false);
+    expect(await has("777"), "sold").toBe(false);
+    expect(await has("N/A")).toBe(false);
   });
 
   it("lists everything without a search, items the catalog has not named included", async () => {

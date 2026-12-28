@@ -253,7 +253,7 @@ Notes:
 
 ## Platform-Enabled Shipping Support
 
-**Platform-Enabled Shipping Support** is the audited platform-admin decision that enables or revokes each existing label preference for a seller shipping owner. Explicit launch initialization records both `prepaid-label` and `seller-label-later` as enabled. Missing support blocks readiness, and reads, setup saves, seed, boot and replay never initialize it or undo revocation. Readiness requires both current accepted setup and enabled support, not merely an address or a provider-success promise.
+**Platform-Enabled Shipping Support** is the audited platform-admin decision that enables or revokes each existing label preference for a seller shipping owner. Explicit launch initialization records both `prepaid-label` and `seller-label-later` as enabled. Missing support blocks readiness, and reads, setup saves, seed, boot and replay never initialize it or undo revocation. Readiness requires both current accepted setup and enabled support, not merely an address or a provider-success promise. A platform admin makes the decision, always with a reason, from the Shipping card on the account's admin page.
 
 ## Ship-From Location
 
