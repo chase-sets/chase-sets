@@ -7,7 +7,7 @@
 use chase_sets_fulfillment_order_source_runner::{
     Stop,
     admission::{CONTRACT, Check, Identity, Members, admission, instant, integer, one_of, passes},
-    admission::{plain, ulid},
+    admission::{order_id, plain, shipment_id, ulid},
     shipment::{CREATED, Shipment},
 };
 use chase_sets_projection_runner::{Cascades, Fact, Replay};
@@ -140,10 +140,10 @@ const REMOVAL_MEMBERS: Members = &[
     CONTRACT,
     ("requestId", plain),
     ("groupId", |v| ulid(v, "ogr_")),
-    ("anchorOrderId", |v| ulid(v, "ord_")),
-    ("anchorShipmentId", |v| ulid(v, "shp_")),
+    ("anchorOrderId", order_id),
+    ("anchorShipmentId", shipment_id),
     ("memberOrderIds", members),
-    ("removedOrderId", |v| ulid(v, "ord_")),
+    ("removedOrderId", order_id),
     ("reason", |v| {
         one_of(
             v,
@@ -165,7 +165,7 @@ const REMOVAL_MEMBERS: Members = &[
 /// Two distinct orders.
 fn members(value: &Value) -> bool {
     matches!(value.as_array().map(Vec::as_slice), Some([first, second])
-        if ulid(first, "ord_") && ulid(second, "ord_") && first != second)
+        if order_id(first) && order_id(second) && first != second)
 }
 
 impl<'a> Decoded<'a> {

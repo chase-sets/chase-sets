@@ -1,8 +1,16 @@
 import { Hono } from "hono";
-import { parseStrictTypedUlid } from "@chase-sets/primitives/typed-ids";
+import { parseAccountId, type AccountId } from "@chase-sets/primitives/typed-ids";
 import type { IdentityApiEnv } from "../../../api";
 import { parseAccountProfileReportSubmission } from "../domain/submission";
 import { AccountProfileReportAttemptConflict, type SubmitAccountProfileReport } from "./runtime";
+
+function readTargetId(target: string): AccountId | null {
+  try {
+    return parseAccountId(target);
+  } catch {
+    return null;
+  }
+}
 
 export function accountProfileReportRoutes(submit: SubmitAccountProfileReport) {
   const app = new Hono<IdentityApiEnv>();
@@ -17,14 +25,16 @@ export function accountProfileReportRoutes(submit: SubmitAccountProfileReport) {
     )
       return c.json({ error: { code: "authentication_required" } }, 401);
     const body = parseAccountProfileReportSubmission(await c.req.json().catch(() => null));
-    if (!body) return c.json({ error: { code: "invalid_profile_report" } }, 400);
+    const target = readTargetId(c.req.param("accountId"));
+    // An id no Account can have says nothing about which Accounts exist, so it is refused rather than received.
+    if (!body || !target) return c.json({ error: { code: "invalid_profile_report" } }, 400);
     try {
       return c.json(
         await submit(
           {
             ...body,
-            target: c.req.param("accountId"),
-            reporterAccountId: parseStrictTypedUlid(actor.accountId, "acc"),
+            target,
+            reporterAccountId: parseAccountId(actor.accountId),
           },
           context,
         ),
