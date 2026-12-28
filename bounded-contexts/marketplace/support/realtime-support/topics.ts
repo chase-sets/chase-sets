@@ -66,5 +66,3 @@ export const marketplaceRealtimeTopicPolicyManifest = {
     },
   ],
 } satisfies RealtimeTopicPolicyManifest;
-
-export const marketplaceRealtimeRegistration = marketplaceRealtimeManifest;
