@@ -681,7 +681,7 @@ const catalogViews = "deployables/corten-pilot/admin/src/catalog/views/";
 /** Folds whose closed line is more than a title, and what each is. */
 const ownFolds = new Map([
   // The header's menus.
-  [`${marketplaceViews}market_nav.rs`, /<details>|class=\{(?:Account|Group)\}/],
+  [`${marketplaceViews}market_nav.rs`, /<details data-shell-menu>|class=\{(?:Account|Group)\}/],
   // A group of filters in the rail.
   [`${marketplaceViews}search_page.rs`, /class=\{(?:Facet|More)\}/],
   // A saved answer with its Change.

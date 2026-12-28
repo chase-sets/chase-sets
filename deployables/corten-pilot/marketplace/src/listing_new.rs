@@ -36,6 +36,7 @@ use crate::{
     },
     app::{LISTINGS_VIEW, Shared, read_failed, sign_in},
     auth::{ListingSeller, Viewer},
+    card_title::Card,
     items::{self, Picks, Raw},
     listing::{ANONYMOUS_LISTING_DRAFT_COOKIE, listing_id},
     recovery::valid_attempt,
@@ -448,7 +449,21 @@ pub(crate) async fn catalog(caller: &crate::api::Caller<'_>, draft: &Draft) -> C
     if words.chars().count() < 2 {
         return Catalog::Idle;
     }
-    match caller.suggest(words).await {
+    let found = async {
+        let found = caller.suggest(words).await?;
+        // A listing's title says more than the catalog's names do, so one that finds nothing is searched
+        // again by the card's number and the words near it, for the cards it can name.
+        let Some(card) = Card::read(words).filter(|_| found.is_empty()) else { return Ok(found) };
+        for search in card.searches() {
+            let mut found = caller.suggest(&search).await?;
+            found.retain(|result| card.may_be(result));
+            if !found.is_empty() {
+                return Ok(found);
+            }
+        }
+        Ok::<_, ApiError>(Vec::new())
+    };
+    match found.await {
         Ok(found) if found.is_empty() => Catalog::NoMatch,
         Ok(found) => Catalog::Matches(found),
         Err(error) => {
@@ -456,6 +471,27 @@ pub(crate) async fn catalog(caller: &crate::api::Caller<'_>, draft: &Draft) -> C
             Catalog::Failed
         }
     }
+}
+
+/// A draft listing of all of a new inventory item, by the attempt that made the item, so the same
+/// form sent again is the same listing. `caller` reads after the item's receipt: Marketplace lists
+/// only what its own read of the inventory has reached.
+pub(crate) async fn save_draft(
+    caller: &crate::api::Caller<'_>,
+    item: &str,
+    price: &str,
+    quantity: u64,
+    attempt: &str,
+) -> Result<(), ApiError> {
+    let id = listing_id(attempt).expect("a valid attempt");
+    let draft = Draft {
+        inventory_item_id: item.to_owned(),
+        price_amount: price.to_owned(),
+        quantity_cap: quantity.to_string(),
+        ..Draft::default()
+    };
+    caller.supply_items(Some(item)).await?;
+    caller.create_listing_with(&create_fields(&draft, None, &id), &[]).await.map(|_| ())
 }
 
 /// What the page reads besides the catalog: the seller's inventory (and the one the address
@@ -617,7 +653,7 @@ fn failed(error: ApiError) -> Failed {
 /// A price as the page writes money (`t.parse_money`, todd-skelton/corten#208: `$1,299.50` in en) as
 /// the API takes an amount (`1299.50`); text that is not money is sent as typed, for the API to
 /// refuse in its own words.
-fn typed_money(p: Pilot, text: &str) -> String {
+pub(crate) fn typed_money(p: Pilot, text: &str) -> String {
     match p.parse_money(text.trim(), corten::i18n::Currency::new("USD")) {
         Some(cents) => format!("{}.{:02}", cents.0 / 100, cents.0 % 100),
         None => text.to_owned(),

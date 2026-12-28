@@ -118,7 +118,7 @@ function schemaPool(raw: PgTransactionalPool, schema: (typeof schemas)[number]):
 /** One runtime's own copy of everything. */
 type Side = Readonly<Record<"db" | "control" | "marketplace" | "auth", PgTransactionalPool>>;
 
-async function setup(raw: PgTransactionalPool, marker: string, major: number) {
+async function setup(raw: PgTransactionalPool, authRaw: PgTransactionalPool, marker: string, major: number) {
   const passwords = roles.map(() => randomBytes(32).toString("hex"));
   await withPgTransaction(raw, async (db) => {
     expect(
@@ -145,13 +145,13 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
     db: pool("ebay_deletion_native"),
     control: pool("ebay_deletion_control"),
     marketplace: pool("ebay_deletion_marketplace"),
-    auth: pool("ebay_deletion_auth"),
+    auth: schemaPool(authRaw, "ebay_deletion_auth"),
   };
   const theirs: Side = {
     db: pool("incumbent_channels"),
     control: pool("incumbent_control"),
     marketplace: pool("incumbent_marketplace"),
-    auth: pool("incumbent_auth"),
+    auth: schemaPool(authRaw, "incumbent_auth"),
   };
   for (const { db, control, marketplace, ...side } of [ours, theirs]) {
     // Channels' and Auth's whole deployed schemas, their migrations included.
@@ -436,11 +436,12 @@ it.skipIf(!config)(
   "removes the Connections of deleted eBay accounts natively with the incumbent's rows, facts, revocations, closures and handback",
   async () => {
     if (!config) throw new Error("missing channels ebay deletion consumer fixture");
-    const pools = createMultiContextTestPools({ admin: config.url.href });
+    // Auth is a database of its own when deployed, and is written while a Channels transaction is open.
+    const pools = createMultiContextTestPools({ admin: config.url.href, auth: config.url.href });
     const ebay = await startEbay();
     vi.stubGlobal("fetch", ebay.fetch);
     try {
-      const { ours, theirs, passwords } = await setup(pools.admin, config.marker, config.major);
+      const { ours, theirs, passwords } = await setup(pools.admin, pools.auth, config.marker, config.major);
       const sides = [ours, theirs] as const;
 
       /** Each Connection by its seller, whom a receipt names it by. */

@@ -295,7 +295,7 @@ pub struct TermsForm {
     pub status: String,
     pub effective_from: String,
     pub effective_until: String,
-    /// Set by Create account override's Review: re-read the starting terms for `account_id`.
+    /// Set by Create account override's button for it: re-read the starting terms for `account_id`.
     pub review: String,
 }
 
@@ -372,9 +372,20 @@ fn shared_body(form: &TermsForm) -> Value {
         "marketplaceSalesFeePercentageBps": number(&form.marketplace_sales_fee_percentage_bps),
         "marketplaceSalesFeeFixedAmount": form.marketplace_sales_fee_fixed_amount,
         "status": form.status,
-        "effectiveFrom": form.effective_from,
-        "effectiveUntil": form.effective_until,
+        "effectiveFrom": instant(&form.effective_from),
+        "effectiveUntil": instant(&form.effective_until),
     })
+}
+
+/// A `datetime-local` field's time as the instant the API takes: the form's times are UTC, as the
+/// page's are. Blank stays blank, and one that names its zone or is no time goes as typed, for the
+/// API to refuse.
+fn instant(typed: &str) -> String {
+    let typed = typed.trim();
+    match typed.parse::<jiff::civil::DateTime>() {
+        Ok(at) if typed.contains('T') && !typed.ends_with('Z') => format!("{}Z", at.strftime("%Y-%m-%dT%H:%M:%S.%3f")),
+        _ => typed.to_owned(),
+    }
 }
 
 /// What the page has open.

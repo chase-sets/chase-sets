@@ -1354,6 +1354,9 @@ pub struct OfferReview {
     pub comparison: Option<TermsComparison>,
     #[serde(deserialize_with = "present")]
     pub evidence: Option<Option<ListingEvidence>>,
+    /// For an offer that can't be accepted as the line holds it: the seller's listing it can be sold
+    /// from now. Adding the offer again takes that listing and the offer's terms as they are.
+    pub current_listing_id: Option<String>,
 }
 
 /// The standard terms beside the final ones, after registration.

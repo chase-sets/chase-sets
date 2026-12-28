@@ -37,14 +37,37 @@ pub(crate) const RECORDS: &str = "SELECT sequence::text, record::text, digest FR
 pub(crate) const RECORD: &str = "INSERT INTO event_configuration_guard_history (role, key, sequence, record, digest) VALUES ($1, $2, $3, $4::text::json, $5)";
 pub(crate) const MOVE_HEAD: &str = "INSERT INTO event_configuration_journal_heads (role, key, sequence, digest) VALUES ($1, $2, $3, $4) ON CONFLICT (role, key) DO UPDATE SET sequence = EXCLUDED.sequence, digest = EXCLUDED.digest";
 
+/// What came of a change. Unless it was kept, nothing of its work is, the Connections
+/// stay closing, and the next change goes on from there.
+pub enum Change<T> {
+    Kept(T),
+    /// A grant could not be ended for now.
+    Waits,
+    /// A grant cannot be ended by trying again (`permanent`): this release knows no way
+    /// to its store, or that store is another one or its journal does not fit.
+    Broken,
+}
+
 /// Commits `work`, which changes `connections`, together with their closure. None when
-/// a grant could not be ended: nothing of `work` is then kept, the Connections stay
-/// closing, and the next change goes on from there.
+/// a grant could not be ended.
 pub async fn change<T>(
     steps: &mut Steps<'_>,
     connections: &[String],
     work: impl AsyncFnOnce(&mut Handler<'_>) -> Result<T, Error>,
 ) -> Result<Option<T>, Error> {
+    Ok(match attempt(steps, connections, work).await? {
+        Change::Kept(value) => Some(value),
+        Change::Waits | Change::Broken => None,
+    })
+}
+
+/// `change`, for a caller that treats a change that waits differently from one that
+/// somebody must repair.
+pub async fn attempt<T>(
+    steps: &mut Steps<'_>,
+    connections: &[String],
+    work: impl AsyncFnOnce(&mut Handler<'_>) -> Result<T, Error>,
+) -> Result<Change<T>, Error> {
     let mut connections = connections.to_vec();
     js::sort(&mut connections);
     connections.dedup();
@@ -62,16 +85,25 @@ pub async fn change<T>(
             })
             .await?;
         let waiting = match closed {
-            Ok(value) => return Ok(Some(value)),
+            Ok(value) => return Ok(Change::Kept(value)),
             Err(waiting) => waiting,
         };
         for key in &waiting {
-            if !end_grants(steps, key).await? {
-                return Ok(None);
+            match end_grants(steps, key).await? {
+                Grants::Ended => {}
+                Grants::Wait => return Ok(Change::Waits),
+                Grants::Broken => return Ok(Change::Broken),
             }
         }
     }
-    Ok(None)
+    Ok(Change::Waits)
+}
+
+/// How far the grants for a closing Connection are ended.
+enum Grants {
+    Ended,
+    Wait,
+    Broken,
 }
 
 /// Locks each Connection that has a history and writes its closure. When one still
@@ -107,14 +139,13 @@ async fn close(handler: &Handler<'_>, connections: &[String]) -> Result<Vec<Stri
 }
 
 /// Has each store that has not answered a closing yet end its grants, and keeps its
-/// receipt (`driveClosure`). False when one could not be asked. A store that is asked
-/// twice answers the same.
-async fn end_grants(steps: &mut Steps<'_>, key: &str) -> Result<bool, Error> {
+/// receipt (`driveClosure`). A store that is asked twice answers the same.
+async fn end_grants(steps: &mut Steps<'_>, key: &str) -> Result<Grants, Error> {
     let read = async |handler: &mut Handler<'_>| Source::locked(handler, key).await;
     let asked = steps.on(CHANNELS, read).await?.epoch;
     if !asked.closing {
         // Another writer has finished it since.
-        return Ok(true);
+        return Ok(Grants::Ended);
     }
     let guard = asked.guard();
     for consumer in asked.unanswered() {
@@ -136,23 +167,29 @@ async fn end_grants(steps: &mut Steps<'_>, key: &str) -> Result<bool, Error> {
         };
         match answered.await {
             Ok(true) => {}
-            Ok(false) => return Ok(true),
+            Ok(false) => return Ok(Grants::Ended),
             Err(ends @ (Error::Lease | Error::Drain)) => return Err(ends),
-            Err(_) => {
+            Err(error) => {
                 let block = async |handler: &mut Handler<'_>| {
                     let mut source = Source::locked(handler, key).await?;
-                    if source.epoch.still(&asked) && !source.epoch.blocked {
+                    let still = source.epoch.still(&asked);
+                    if still && !source.epoch.blocked {
                         let reason = format!("consumer {} closure unavailable", consumer.store_id);
                         source.add(handler, Record::Blocked { reason }).await?;
                     }
-                    Ok(())
+                    Ok(still)
                 };
-                steps.on(CHANNELS, block).await?;
-                return Ok(false);
+                let still = steps.on(CHANNELS, block).await?;
+                // Once another writer has finished this closing, its records no longer
+                // fit this attempt.
+                return Ok(match still && error == Error::Handler {
+                    true => Grants::Broken,
+                    false => Grants::Wait,
+                });
             }
         }
     }
-    Ok(true)
+    Ok(Grants::Ended)
 }
 
 /// The store's part: from here it takes no grant for the key that is of `guard`'s

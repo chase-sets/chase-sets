@@ -240,12 +240,22 @@ pub fn CreateItemForm<'a>(
                     <input type="hidden" name={f.return_to} value={back}>
                 }
                 <div class={Column}>
+                    if !create.listing_title.is_empty() {
+                        <div>
+                            <input type="hidden" name={f.listing_title} value={&create.listing_title}>
+                            <p class={Label}>{p.inventory_slab_listing()}</p>
+                            <p class={Strong}>{&create.listing_title}</p>
+                        </div>
+                    }
                     <Picker t={t} p={p} draft={&create.draft} catalog={&create.catalog} />
                     if create.graded() {
                         <label class={Field}>
                             <span class={Label}>{t.list_certification_number()}</span>
                             <input type="text" name={f.certification_number} value={&create.certification_number}>
                         </label>
+                    } else if !create.certification_number.is_empty() {
+                        // Kept until the options say the card is Graded.
+                        <input type="hidden" name={f.certification_number} value={&create.certification_number}>
                     }
                     // The chosen item says this itself.
                     if !create.catalog.inactive() {
@@ -300,6 +310,22 @@ pub fn CreateItemForm<'a>(
                             >
                         </label>
                     </div>
+                    if !create.listing_title.is_empty() && screen.can_list {
+                        <div class={Field}>
+                            <label class={Field}>
+                                <span class={Label}>{p.inventory_slab_price()}</span>
+                                <input
+                                    type="text"
+                                    name={f.listing_price_amount}
+                                    value={&create.listing_price}
+                                    inputmode="decimal"
+                                    {..e.aria(f.listing_price_amount)}
+                                >
+                            </label>
+                            {e.message(f.listing_price_amount)}
+                            <p class={Hint}>{p.inventory_slab_price_hint()}</p>
+                        </div>
+                    }
                     <p class={Row}>
                         <button class={outline()} type="submit" disabled={create.ready().is_none()}>
                             {t.list_create_inventory_item_2()}
