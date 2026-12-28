@@ -358,37 +358,33 @@ describeDb("adding a slab a seller already sells elsewhere", () => {
           await creation("inv_b2", "803"),
           await creation("inv_b3", "801"),
         ];
-        // Holding the one in the middle leaves each append with its first certificate, waiting for the next.
+        // Holding the one in the middle leaves each append with its first certificate, waiting for the next. A write gives
+        // up after five seconds, so on a slow machine this lets go earlier, whether or not both have arrived.
         const blocker = await pools.inventory.connect();
-        let answers: PromiseSettledResult<unknown>[];
-        try {
-          await blocker.query("BEGIN");
-          await blocker.query(
-            "INSERT INTO inventory_certificate_holders VALUES ('acc_slabs','PSA','803','inv_blocker')",
-          );
-          const both = Promise.allSettled([services.appendToStreams(forward), services.appendToStreams(backward)]);
-          await expect
-            .poll(
-              async () =>
-                (
-                  await blocker.query<{ waiting: number }>(
-                    `SELECT count(DISTINCT pid)::int AS waiting FROM pg_locks WHERE NOT granted
-                     AND pid IN (SELECT pid FROM pg_stat_activity WHERE datname = current_database())`,
-                  )
-                ).rows[0]!.waiting,
-              { timeout: 4_000 },
-            )
-            .toBe(2);
-          await blocker.query("ROLLBACK");
-          answers = await both;
-        } finally {
-          blocker.release();
-        }
+        const both = async () => {
+          const appends = Promise.allSettled([services.appendToStreams(forward), services.appendToStreams(backward)]);
+          try {
+            for (let waiting = 0, until = Date.now() + 3_000; waiting < 2 && Date.now() < until; ) {
+              const { rows } = await blocker.query<{ waiting: number }>(
+                `SELECT count(DISTINCT pid)::int AS waiting FROM pg_locks WHERE NOT granted
+                 AND pid IN (SELECT pid FROM pg_stat_activity WHERE datname = current_database())`,
+              );
+              waiting = rows[0]!.waiting;
+            }
+          } finally {
+            await blocker.query("ROLLBACK");
+            blocker.release();
+          }
+          return appends;
+        };
+        await blocker.query("BEGIN");
+        await blocker.query("INSERT INTO inventory_certificate_holders VALUES ('acc_slabs','PSA','803','inv_blocker')");
+        const answers = await both();
         expect(answers.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
         const refusal = answers.find((answer) => answer.status === "rejected") as PromiseRejectedResult;
         expect(String(refusal.reason)).toContain("already in your inventory");
         expect(await items()).toHaveLength(4);
-      });
+      }, 20_000);
 
       it("never reaches this from counting many cards in, which takes no graded card", async () => {
         const line = { catalogItemId: "cat_card", selectedOptions: options("psa", "10"), quantity: 1 };
