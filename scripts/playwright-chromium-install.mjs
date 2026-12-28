@@ -86,11 +86,7 @@ function identityFromEnvironment(env) {
   const runId = /^\d{1,20}$/.test(env.GITHUB_RUN_ID ?? "") ? env.GITHUB_RUN_ID : "1";
   const jobId = /^\d{1,20}$/.test(env.GITHUB_JOB_ID ?? "") ? env.GITHUB_JOB_ID : runId;
   const runAttempt = /^\d{1,20}$/.test(env.GITHUB_RUN_ATTEMPT ?? "") ? Number(env.GITHUB_RUN_ATTEMPT) : 1;
-  const headSha = /^[a-f0-9]{40}$/.test(env.BOUNDARY_HEAD_SHA ?? "")
-    ? env.BOUNDARY_HEAD_SHA
-    : /^[a-f0-9]{40}$/.test(env.GITHUB_SHA ?? "")
-      ? env.GITHUB_SHA
-      : "0".repeat(40);
+  const headSha = /^[a-f0-9]{40}$/.test(env.GITHUB_SHA ?? "") ? env.GITHUB_SHA : "0".repeat(40);
   return { runId, jobId, runAttempt, headSha };
 }
 
@@ -151,8 +147,6 @@ export async function installPlaywrightChromium({
         PLAYWRIGHT_INSTALL_SITE: site,
         PLAYWRIGHT_INSTALL_ATTEMPT: attempt,
       },
-      cacheHit: cacheBefore.state === "complete",
-      requireComplete: false,
       cancelSignal,
       timeoutSeconds: INSTALLER_TIMEOUT_SECONDS,
       now,

@@ -1,3 +1,0 @@
-function ordinaryDirectoryProbe() {
-  authorizeConsentForActor(context);
-}

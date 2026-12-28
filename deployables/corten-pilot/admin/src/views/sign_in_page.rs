@@ -58,6 +58,7 @@ pub fn SignInPage<'a>(t: SignInMsg, screen: &'a SignInScreen, workspace: &'a Wor
                     identifier={identifier}
                     kind={*kind}
                     method={method}
+                    unknown={screen.unknown_passkey.as_deref()}
                     notice={screen.notice.as_ref()}
                 />
             } else {
@@ -109,6 +110,7 @@ fn Challenge<'a>(
     identifier: &'a str,
     kind: Kind,
     method: Method,
+    unknown: Option<&'a str>,
     notice: Option<&'a Notice>,
 ) -> impl Render {
     let f = SignInForm::FIELDS;
@@ -182,16 +184,17 @@ fn Challenge<'a>(
                 }
             }
             if method == Method::Passkey {
-                <PasskeyForm t={t} ask={ask} identifier={identifier} />
+                <PasskeyForm t={t} ask={ask} identifier={identifier} unknown={unknown} />
             }
         </section>
     }
 }
 
 /// Use Passkey: the passkey step signs a challenge for the identifier and sends the form with
-/// the credential; its warning says when the browser could not.
+/// the credential; its warning says when the browser could not. The browser is asked to forget an
+/// `unknown` one, which Auth does not have.
 #[component(css = SignInPage)]
-fn PasskeyForm<'a>(t: SignInMsg, ask: &'a Ask, identifier: &'a str) -> impl Render {
+fn PasskeyForm<'a>(t: SignInMsg, ask: &'a Ask, identifier: &'a str, unknown: Option<&'a str>) -> impl Render {
     let f = SignInForm::FIELDS;
     let (challenge_id, challenge, credential_id, response, button, warning) = refs();
     let parts = passkey::Parts { challenge_id, challenge, credential_id, response, button, warning };
@@ -201,6 +204,7 @@ fn PasskeyForm<'a>(t: SignInMsg, ask: &'a Ask, identifier: &'a str) -> impl Rend
             class={Form}
             method="post"
             action={url::SignIn { ask: ask.clone() }}
+            on:connect={unknown.map(passkey::forget)}
             on:submit={passkey::signIn(event, target, parts, &challenges, identifier)}
         >
             <input type="hidden" name={f.intent} value="passkey-sign-in">

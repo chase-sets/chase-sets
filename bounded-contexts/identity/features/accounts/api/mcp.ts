@@ -1,3 +1,4 @@
+import { actsAsPlatformAdmin } from "@chase-sets/auth-context";
 import { createActorEventStoreContext, type ResolvedActor } from "@chase-sets/platform-runtime/auth";
 import {
   ensureMcpActorAccount,
@@ -7,7 +8,6 @@ import {
   type McpToolHandler,
 } from "@chase-sets/platform-runtime/mcp";
 import { accountEnforcementReasonCodes, accountEnforcementReversalReasonCodes } from "@chase-sets/event-core";
-import { PLATFORM_ADMIN_ROLE_KEY } from "../../../support/runtime-support/common";
 import { accountBadgeKeys } from "../domain/domain";
 import type { AccountServices } from "./runtime";
 import { closeAccount as closeAccountCommand } from "./account-closure";
@@ -27,7 +27,7 @@ function accountUriParts(uri: string): Readonly<{ accountId: string }> | null {
 function requireOperator(actor: ResolvedActor | null, permission: string): ResolvedActor {
   if (!actor) throw new Error("An authenticated operator is required.");
   if (!actor.permissions.includes(permission)) throw new Error(`Missing required permission: ${permission}.`);
-  if (actor.roleKey !== PLATFORM_ADMIN_ROLE_KEY) throw new Error("Platform-admin authority is required.");
+  if (!actsAsPlatformAdmin(actor)) throw new Error("Platform-admin authority is required.");
   return actor;
 }
 
