@@ -12851,6 +12851,16 @@ async fn what_sales_earned_leads_with_the_total_and_names_every_missing_part() {
     assert!(pilot.stand.calls.lock().unwrap().iter().any(|c| c.path == "/api/channels/sale-earnings?days=30&offset=0"));
 }
 
+/// The total is as unknown as on the Seller Desk, beside a sale that shows what is left of it so far.
+#[tokio::test]
+async fn sales_that_all_miss_a_part_have_a_total_that_is_not_known_yet() {
+    let pilot = Pilot::new().await;
+    let (_, _, page) = pilot.send(get("/account/sales/earnings?days=90", Some("earner_waiting"))).await;
+    let copy = text(&page);
+    assert!(copy.contains("Not known yet 44 sales are left out"), "{copy}");
+    assert!(copy.contains("$13.69 so far") && !copy.contains("Order totals"), "{copy}");
+}
+
 #[tokio::test]
 async fn a_seller_says_what_a_stamped_letter_costs_where_the_sales_wait_for_it() {
     let pilot = Pilot::new().await;
@@ -16251,7 +16261,8 @@ const SELLER_LISTINGS: &str = "/api/marketplace/account/listings/";
 /// but without its certification number; `lst_graded_saved` is a graded draft with its number
 /// saved; `lst_graded_active` is published with its number. `lst_all` offers everything in stock.
 /// `lst_bare` is a draft that needs no photos and has none, only the catalog's picture;
-/// `lst_bare_active` is on sale so.
+/// `lst_bare_active` is on sale so. `lst_counted` is a draft that needs three photos of any view and has
+/// two; `lst_counted_enough` needs one.
 fn seller_listing(id: &str) -> Value {
     let draft = id == "lst_draft";
     let photo = |id: &str, order: i64, slot: Value| json!({ "photoId": id, "altText": null, "slotId": slot, "viewKind": slot, "status": "active", "sortOrder": order });
@@ -16329,6 +16340,14 @@ fn seller_listing(id: &str) -> Value {
         listing["evidence_readiness"] = json!({
             "ready": true, "requirements": { "requiredSlots": [] }, "nextActions": [], "publicGallery": [],
             "coverage": { "complete": true, "slots": [], "activePhotoCount": 0, "minimumPhotoCount": 0 },
+        });
+    }
+    if id.starts_with("lst_counted") {
+        let needed = if id == "lst_counted" { 3 } else { 1 };
+        listing["status"] = json!("draft");
+        listing["evidence_readiness"] = json!({
+            "ready": needed == 1, "requirements": { "requiredSlots": [] }, "nextActions": [], "publicGallery": [],
+            "coverage": { "complete": needed == 1, "slots": [], "activePhotoCount": 2, "minimumPhotoCount": needed },
         });
     }
     listing["catalog_picture"] = catalog_picture();
@@ -17774,6 +17793,21 @@ async fn a_listing_shows_its_sellers_photo_else_the_catalogs_picture_labelled_as
         let (_, _, html) = pilot.send(get(&format!("/account/listings/{id}"), Some("lister"))).await;
         assert!(!html.contains("charizard-224") && !html.contains("Catalog picture of"), "{html}");
     }
+}
+
+/// More photos than a listing needs are never "2 of 1".
+#[tokio::test]
+async fn photos_a_listing_only_counts_say_how_many_it_needs_and_how_many_it_has() {
+    let pilot = Pilot::new().await;
+    let page = async |id: &str| {
+        let (status, _, html) = pilot.send(get(&format!("/account/listings/{id}"), Some("lister"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        text(&html)
+    };
+    let short = page("lst_counted").await;
+    assert!(short.contains("At least 3 photos Needed 2 added so far."), "{short}");
+    let enough = page("lst_counted_enough").await;
+    assert!(enough.contains("At least 1 photo Added") && !enough.contains("added so far"), "{enough}");
 }
 
 #[tokio::test]
