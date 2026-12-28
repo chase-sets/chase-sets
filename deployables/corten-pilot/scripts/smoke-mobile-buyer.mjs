@@ -540,12 +540,18 @@ async function printings(page, js, theme) {
     });
     assert(whole, "the longest printing is whole at " + width);
     if (width === 320) assert(lines > 1, "the longest printing takes more than a line at 320");
-    // Cards rise into place one after another, so compare the row once it has settled.
-    const foot = async (n) => {
-      const box = await tiles.nth(n).locator(".search-page__intents").boundingBox();
-      return box.y + box.height;
-    };
-    await expect.poll(async () => Math.abs((await foot(2)) - (await foot(3)))).toBeLessThanOrEqual(1);
+    // The tiles in the long one's row end level. Cards rise into place one after another, so this
+    // waits for the row to settle.
+    await expect
+      .poll(() =>
+        tiles.evaluateAll((all) => {
+          const top = Math.round(all[3].getBoundingClientRect().top);
+          const row = all.filter((tile) => Math.abs(tile.getBoundingClientRect().top - top) <= 1);
+          const feet = row.map((tile) => tile.querySelector(".search-page__intents").getBoundingClientRect().bottom);
+          return row.length > 1 && Math.max(...feet) - Math.min(...feet) <= 1;
+        }),
+      )
+      .toBe(true);
     if (js) await capture(page, "printing-browse-" + width, theme);
     await show(tiles.nth(3));
     if (js) await capture(page, "printing-browse-long-" + width, theme);
