@@ -2107,6 +2107,49 @@ describeDb("TCGplayer connector sale interpretation", () => {
       ).rows,
     ).toHaveLength(1);
   });
+  it("tcgplayer-order-steady-state: reads waiting together are handled in the order they arrived, past 99 and past 999", async () => {
+    const waiting = async (first: number, reads: readonly TcgplayerOrderRecord[]) => {
+      await pools.channels.query(
+        `ALTER TABLE channel_connector_inbound_events ALTER COLUMN admitted_sequence RESTART WITH ${first}`,
+      );
+      for (const read of reads) await admit(read);
+    };
+    const bought = { ...order, orderNumber: "CANCELLED-LATER" };
+    await waiting(99, [bought, { ...bought, pullId: "later-pull", cancelled: true }]);
+    const changed = { ...order, orderNumber: "CHANGED-LATER" };
+    await waiting(999, [changed, { ...changed, pullId: "later-pull", lines: [{ ...order.lines[0]!, quantity: 1 }] }]);
+    await runtime().interpretConnection("connection-1");
+    // Each order's first read is the sale; what a later read says is the seller's to check.
+    expect((await sales()).map((sale) => sale.payload.requestedQuantity)).toEqual([2, 2]);
+    expect(await openOrderAttention()).toEqual([
+      { order_reference: "CANCELLED-LATER", reason: "backdated-sale" },
+      { order_reference: "CANCELLED-LATER", reason: "tcgplayer-order-cancelled" },
+      { order_reference: "CHANGED-LATER", reason: "backdated-sale" },
+      { order_reference: "CHANGED-LATER", reason: "tcgplayer-order-recording-refused" },
+    ]);
+  });
+  it("history-absorption: a read of an order with very many reads still sees the newest one", async () => {
+    const at = historyClock(2 * 3_600_000);
+    await enableAutomaticSales(at(0));
+    const record = {
+      ...order,
+      pullId: historyAbsorptionPullId,
+      orderNumber: "MANY",
+      soldAt: at(5).toISOString(),
+    };
+    await pools.channels.query(
+      `INSERT INTO channel_order_observations
+         (provider_event_id,connection_id,account_id,sequence,pull_id,order_reference,record,state,received_at)
+       SELECT 'many-'||n,'connection-1','account-1',n,$1,'MANY',$2::jsonb,
+         CASE n WHEN 999 THEN 'pending' ELSE 'completed' END,now() FROM generate_series(0,1000) AS n`,
+      [historyAbsorptionPullId, JSON.stringify(record)],
+    );
+    await runtime().interpretConnection("connection-1");
+    // Read 1000 replaced read 999, so read 999 has nothing left to do or to ask.
+    expect((await historyObservations()).filter((row) => row.state !== "completed")).toEqual([]);
+    expect(await openOrderAttention()).toEqual([]);
+    expect(await sales()).toHaveLength(0);
+  });
   it("channel-order-observation-idempotency: admission crash, concurrent interpretation and changed cancellation publish once", async () => {
     await prepareFulfillment();
     await admit(order);
