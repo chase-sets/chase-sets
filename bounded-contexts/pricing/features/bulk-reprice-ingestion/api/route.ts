@@ -3,7 +3,12 @@ import { createDurableJobEventStream } from "@chase-sets/platform-runtime/durabl
 import type { PricingApiEnv } from "../../../api";
 import { buildBulkRepriceCsvTemplate } from "../domain/csv";
 import { t } from "../ui/localization/translator";
-import { BulkRepriceAttemptConflictError, toBulkRepriceJobStatus, type BulkRepriceIngestionServices } from "./runtime";
+import {
+  BulkRepriceAttemptConflictError,
+  BulkRepriceIngestionDomainError,
+  toBulkRepriceJobStatus,
+  type BulkRepriceIngestionServices,
+} from "./runtime";
 
 function requireBulkRepriceAccess(c: { get(key: "actor"): PricingApiEnv["Variables"]["actor"] }) {
   const actor = c.get("actor");
@@ -40,8 +45,15 @@ function requireBulkRepriceAccess(c: { get(key: "actor"): PricingApiEnv["Variabl
   return { actor, response: null };
 }
 
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : t("pricing.features.bulkRepriceIngestion.api.route.request.failed");
+/** Answers a refusal in its own words. Any other error goes to the host, which logs it and answers a general 500. */
+function refusalResponse(c: Context<PricingApiEnv>, error: unknown) {
+  if (error instanceof BulkRepriceAttemptConflictError) {
+    return c.json({ error: { code: "attempt_conflict", message: error.message } }, 409);
+  }
+  if (error instanceof BulkRepriceIngestionDomainError) {
+    return c.json({ error: { code: "validation_failed", message: error.message } }, 400);
+  }
+  throw error;
 }
 
 type BulkRepriceJsonRowInput = Readonly<{ sellerSku?: unknown; listingId?: unknown; newPriceAmount?: unknown }>;
@@ -63,12 +75,12 @@ async function parseCreateJobRequest(
 
   const body = (await c.req.json().catch(() => ({}))) as Readonly<{
     csvText?: unknown;
-    rows?: readonly BulkRepriceJsonRowInput[];
+    rows?: readonly (BulkRepriceJsonRowInput | null)[];
     sourceFilename?: unknown;
   }>;
   return {
     csvText: typeof body.csvText === "string" ? body.csvText : undefined,
-    rows: Array.isArray(body.rows) ? body.rows : undefined,
+    rows: Array.isArray(body.rows) ? body.rows.map((row) => row ?? {}) : undefined,
     sourceFilename: typeof body.sourceFilename === "string" ? body.sourceFilename : null,
   };
 }
@@ -144,8 +156,20 @@ export function createBulkRepriceIngestionRoutes(services: BulkRepriceIngestionS
       );
     }
 
+    const body = await parseCreateJobRequest(c).catch(() => null);
+    if (!body) {
+      return c.json(
+        {
+          error: {
+            code: "validation_failed",
+            message: t("pricing.features.bulkRepriceIngestion.api.route.request.failed"),
+          },
+        },
+        400,
+      );
+    }
+
     try {
-      const body = await parseCreateJobRequest(c);
       const job = await services.enqueueJob(
         {
           accountId: access.actor.accountId,
@@ -158,10 +182,7 @@ export function createBulkRepriceIngestionRoutes(services: BulkRepriceIngestionS
       );
       return c.json(toBulkRepriceJobStatus(job), 202);
     } catch (error) {
-      if (error instanceof BulkRepriceAttemptConflictError) {
-        return c.json({ error: { code: "attempt_conflict", message: errorMessage(error) } }, 409);
-      }
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+      return refusalResponse(c, error);
     }
   });
 
@@ -243,7 +264,7 @@ export function createBulkRepriceIngestionRoutes(services: BulkRepriceIngestionS
       const job = await services.cancelJob(c.req.param("jobId"), access.actor.accountId);
       return c.json(toBulkRepriceJobStatus(job));
     } catch (error) {
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+      return refusalResponse(c, error);
     }
   });
 
