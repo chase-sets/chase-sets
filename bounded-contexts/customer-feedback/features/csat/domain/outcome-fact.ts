@@ -80,6 +80,3 @@ export function createCsatOutcomeFactV1(input: CsatOutcomeFactDraft): CsatOutcom
     outcomeCode,
   };
 }
-
-/** The current outcome-fact type. Aliased so leaves import a version-neutral name. */
-export type CsatOutcomeFact = CsatOutcomeFactV1;
