@@ -39,7 +39,7 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "./test-support";
-import { withProjectionTransaction } from "./projection-transactions";
+import { createProjectionAwarePool, withProjectionTransaction } from "./projection-transactions";
 import { createProjectionGroupWorkerRunner } from "../platform-runtime/worker";
 import { createApiHost, seedApiHostIfEmpty, type ApiContextRegistry } from "../platform-runtime/api";
 
@@ -781,7 +781,8 @@ describeDb("projection operations Postgres integration", () => {
   it("a local rebuild advances the group's active generation and leaves an unfinished rebuild alone", async () => {
     const key = { targetContextName: "target", projectionName: "synthetic-local" };
     const generations: (string | undefined)[] = [];
-    const readGeneration = () => loadProjectionGroupGeneration(pools.target, key);
+    // Reads on the replay's own transaction while that is open.
+    const readGeneration = () => loadProjectionGroupGeneration(createProjectionAwarePool(pools.target), key);
     const sets = [
       {
         projectionName: key.projectionName,
