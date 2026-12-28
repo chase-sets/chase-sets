@@ -104,6 +104,9 @@ CREATE TABLE IF NOT EXISTS collections_catalog_dimension_options (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+ALTER TABLE collections_catalog_dimension_options
+  ADD COLUMN IF NOT EXISTS applies_when jsonb NOT NULL DEFAULT '[]'::jsonb;
+
 CREATE INDEX IF NOT EXISTS collections_catalog_dimension_options_dimension_idx
   ON collections_catalog_dimension_options (dimension_id, option_id);
 

@@ -60,7 +60,8 @@ CREATE TABLE IF NOT EXISTS inventory_catalog_dimension_options (
 
 ALTER TABLE inventory_catalog_dimension_options
   ADD COLUMN IF NOT EXISTS label_i18n jsonb NOT NULL DEFAULT '{"defaultLocale":"en","values":{}}'::jsonb,
-  ADD COLUMN IF NOT EXISTS label text NOT NULL DEFAULT '';
+  ADD COLUMN IF NOT EXISTS label text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS applies_when jsonb NOT NULL DEFAULT '[]'::jsonb;
 
 CREATE INDEX IF NOT EXISTS inventory_catalog_dimension_options_dimension_idx
   ON inventory_catalog_dimension_options (dimension_id);

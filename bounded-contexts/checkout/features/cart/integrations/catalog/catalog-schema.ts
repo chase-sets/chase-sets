@@ -46,6 +46,9 @@ CREATE TABLE IF NOT EXISTS checkout_catalog_dimension_options (
   updated_at timestamptz NOT NULL
 );
 
+ALTER TABLE checkout_catalog_dimension_options
+  ADD COLUMN IF NOT EXISTS applies_when jsonb NOT NULL DEFAULT '[]'::jsonb;
+
 CREATE INDEX IF NOT EXISTS checkout_catalog_dimension_options_dimension_idx
   ON checkout_catalog_dimension_options (dimension_id);
 `;

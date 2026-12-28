@@ -139,7 +139,8 @@ CREATE TABLE IF NOT EXISTS marketplace_catalog_dimension_options (
 
 ALTER TABLE marketplace_catalog_dimension_options
   ADD COLUMN IF NOT EXISTS label_i18n jsonb NOT NULL DEFAULT '{"defaultLocale":"en","values":{}}'::jsonb,
-  ADD COLUMN IF NOT EXISTS label text NOT NULL DEFAULT '';
+  ADD COLUMN IF NOT EXISTS label text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS applies_when jsonb NOT NULL DEFAULT '[]'::jsonb;
 
 ALTER TABLE marketplace_catalog_items
   ADD COLUMN IF NOT EXISTS language_code text NOT NULL DEFAULT 'en',
