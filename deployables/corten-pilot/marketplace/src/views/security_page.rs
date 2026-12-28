@@ -1,14 +1,17 @@
 //! The user's security page (Identity's `SecurityPage`): what the last write did; a secret a key's
 //! write issued, once, with Copy (with the script) and a link that leaves it once it is stored; how
-//! the user signs in, with the way to where they are signed in; their names; and the API keys they
-//! already have, a card each, with Replace and Revoke (dialogs that ask first).
+//! the user signs in, with the way to where they are signed in; their password, to set or change; a passkey, to add; their
+//! names; and the API keys they already have, a card each, with Replace and Revoke (dialogs that ask
+//! first).
 use corten::prelude::*;
 use corten_ui::CopyButton;
 use platform::{
+    auth::{Method, passkey},
     buttons::{outline, primary},
     callout::Callout,
     section::Section,
     ui::{
+        alert::{Alert, AlertEmphasis, AlertVariant},
         badge::{Badge, BadgeEmphasis, BadgeTone},
         stack::{Gap, Stack},
     },
@@ -27,13 +30,18 @@ use crate::{
     api::{AccountAction, ApiKey, KeySecret},
     app::url,
     auth::Viewer,
-    security::{Draft, Place, SecurityInput, SecurityScreen},
+    security::{ADD_PASSKEY, Done, Draft, Place, SET_PASSWORD, SecurityInput, SecurityScreen},
+    sign_in::Ask,
     text::{Pilot, SecurityMsg},
 };
 
 /// The names form: a refused update draws it again.
 #[derive(Id, Clone, Copy)]
 pub struct UserFormId;
+
+/// The password form.
+#[derive(Id, Clone, Copy)]
+pub struct PasswordFormId;
 
 /// A new key's secret, which Copy copies.
 #[derive(Id)]
@@ -51,8 +59,12 @@ pub fn SecurityPage<'a>(t: SecurityMsg, p: Pilot, viewer: &'a Viewer, screen: &'
     // The secret's own panel says what a new one is, and a lost one is all there is to say.
     let said = match &screen.secret {
         KeySecret::Issued { .. } => None,
-        KeySecret::Unrecoverable => Some((platform::ui::alert::AlertVariant::Warning, p.account_pages_security_secret_lost())),
-        KeySecret::None => outcome(&screen.said, t, screen.refused),
+        KeySecret::Unrecoverable => Some((AlertVariant::Warning, p.account_pages_security_secret_lost())),
+        KeySecret::None => match screen.done {
+            Some(Done::Password) => Some((AlertVariant::Success, p.account_pages_security_password_saved())),
+            Some(Done::Passkey) => Some((AlertVariant::Success, p.account_pages_security_passkey_added())),
+            None => outcome(&screen.said, t, screen.refused),
+        },
     };
     let again = match &screen.said {
         Said::Unconfirmed { attempt, action, target } => Some(
@@ -89,6 +101,15 @@ pub fn SecurityPage<'a>(t: SecurityMsg, p: Pilot, viewer: &'a Viewer, screen: &'
                 </RecordActions>
             </div>
         </Section>
+        <Section title={p.account_pages_security_password()}>
+            <PasswordForm p={p} asks_current={screen.asks_current()} errors={&screen.password} />
+        </Section>
+        // A passkey is created for an email, which signing in with it asks for.
+        if let Some(email) = &user.primary_email {
+            <Section title={p.account_pages_security_passkeys()}>
+                <PasskeyForm p={p} email={email} errors={&screen.passkey} />
+            </Section>
+        }
         <Section title={p.account_pages_security_name()}>
             <div class={Stack { gap: Gap::Md }}>
                 <p>{p.account_pages_security_name_about()}</p>
@@ -132,6 +153,95 @@ fn SecretReveal<'a>(p: Pilot, secret: &'a str) -> impl Render {
                 <a class={outline()} href={url::Security::default()}>{p.account_pages_security_secret_stored()}</a>
             </RecordActions>
         </section>
+    }
+}
+
+/// Setting a password, or changing it with the current one, which is not marked required: a recent
+/// sign-in stands in for it. The way to such a sign-in is an email link.
+#[component(css = SecurityPage)]
+fn PasswordForm<'a>(p: Pilot, asks_current: bool, errors: &'a Errors) -> impl Render {
+    let f = SecurityInput::FIELDS;
+    let e = errors.within(PasswordFormId);
+    let link = Method::MagicLink.key().to_owned();
+    let again = Ask { sign_in_method: Some(link), ..Ask::back_to(&url::Security::default().href()) };
+    html! {
+        <form id={PasswordFormId} class={Stack { gap: Gap::Md }} method="post" action={url::Security::default()}>
+            <input type="hidden" name={f.intent} value={SET_PASSWORD}>
+            if asks_current {
+                <p>{p.account_pages_security_password_about()}</p>
+            } else {
+                <p>{p.account_pages_security_password_none()}</p>
+            }
+            <FormRefusal errors={errors} />
+            <FormBody held={false}>
+                <FormFields>
+                    if asks_current {
+                        <FormField
+                            label={p.account_pages_security_password_current()}
+                            name={f.current_password}
+                            value=""
+                            kind={Kind::Password { refused: errors.has(f.current_password) }}
+                            auto="current-password"
+                            required={false}
+                            hint={Some(p.account_pages_security_password_current_hint())}
+                            errors={&e}
+                        />
+                    }
+                    <FormField
+                        label={p.account_pages_security_password_new()}
+                        name={f.new_password}
+                        value=""
+                        kind={Kind::Password { refused: errors.has(f.new_password) }}
+                        auto="new-password"
+                        required={true}
+                        hint={None}
+                        errors={&e}
+                    />
+                </FormFields>
+                <RecordActions>
+                    <button class={primary()} type="submit">
+                        {if asks_current { p.account_pages_security_password_change() } else { p.account_pages_security_password_set() }}
+                    </button>
+                    <a class={outline()} href={url::SignIn { ask: again }}>{p.account_pages_security_password_again()}</a>
+                </RecordActions>
+            </FormBody>
+        </form>
+    }
+}
+
+/// Adding a passkey: the passkey step creates one for the user's email and sends the form with it.
+#[component(css = SecurityPage)]
+fn PasskeyForm<'a>(p: Pilot, email: &'a str, errors: &'a Errors) -> impl Render {
+    let f = SecurityInput::FIELDS;
+    let (challenge_id, challenge, credential_id, response, button, warning) = refs();
+    let parts = passkey::Parts { challenge_id, challenge, credential_id, response, button, warning };
+    let challenges = url::PasskeyChallenge.href();
+    let again = Ask::back_to(&url::Security::default().href());
+    html! {
+        <form
+            class={Stack { gap: Gap::Md }}
+            method="post"
+            action={url::Security::default()}
+            on:submit={passkey::accept(event, target, parts, &challenges, email)}
+        >
+            <input type="hidden" name={f.intent} value={ADD_PASSKEY}>
+            <input type="hidden" ref={challenge_id} name={f.challenge_id} value="">
+            <input type="hidden" ref={challenge} name={f.challenge} value="">
+            <input type="hidden" ref={credential_id} name={f.external_credential_id} value="">
+            <input type="hidden" ref={response} name={f.webauthn_response} value="">
+            <p>{p.account_pages_security_passkey_about()}</p>
+            <FormRefusal errors={errors} />
+            <div ref={warning} tabindex="-1" hidden>
+                <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
+                    <strong>{p.account_pages_security_passkey_trouble()}</strong>
+                    <p>{p.account_pages_security_passkey_trouble_about()}</p>
+                </Alert>
+            </div>
+            <RecordActions>
+                <button ref={button} class={primary()} type="submit">{p.account_pages_security_passkey_add()}</button>
+                <a class={outline()} href={url::SignIn { ask: again }}>{p.account_pages_security_passkey_sign_in()}</a>
+            </RecordActions>
+        </form>
     }
 }
 
