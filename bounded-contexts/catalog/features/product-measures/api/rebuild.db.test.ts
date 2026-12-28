@@ -54,11 +54,7 @@ describeDb("the measures of items whose Blueprint's or Options' rows are rebuilt
   let pool: PgTransactionalPool;
 
   beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(
-      databaseBaseUrl!,
-      ["catalog"],
-      "catalog_measures_rebuild",
-    );
+    const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["catalog"], "catalog_measures_rebuild");
     await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
     pool = createPgPool(urls.catalog, { max: 6 });
   });
