@@ -51,7 +51,7 @@ impl SimilarRead for Fixture {
                 assert_eq!(id, "source");
                 calls.push(format!("category:{limit}"));
                 Ok(vec![
-                    json!({"catalog_item_id":"peer","slug":"peer","title":"Peer"}),
+                    json!({"catalog_item_id":"peer","slug":"peer","title":"Peer","card_variant":"Foil"}),
                 ])
             }
         }
