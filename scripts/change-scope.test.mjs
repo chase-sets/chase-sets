@@ -1450,6 +1450,24 @@ const changeKinds = [
     affected: "all",
   },
   {
+    name: "a Helm value",
+    changedFiles: ["infrastructure/helm/platform/values.yaml"],
+    flags: [...checksOnly, "workflowLintRequired", "deployRequired", "clusterPreviewRequired"],
+    affected: [publicPresenceWorkspaceName],
+  },
+  {
+    name: "the platform's Terraform",
+    changedFiles: ["infrastructure/digitalocean/platform/main.tf"],
+    flags: [...checksOnly, "terraformRequired", "deployRequired", "clusterPreviewRequired"],
+    affected: [publicPresenceWorkspaceName],
+  },
+  {
+    name: "a deployment script",
+    changedFiles: ["scripts/platform-kubernetes-deployment.mjs"],
+    flags: [...checksOnly, "terraformRequired", "deployRequired", "clusterPreviewRequired"],
+    affected: [publicPresenceWorkspaceName],
+  },
+  {
     name: "the workspace scheduler with a Helm value",
     changedFiles: ["infrastructure/helm/platform/values.yaml", "scripts/run-workspaces.mjs"],
     flags: [...checksOnly, "dbTestsRequired", "workflowLintRequired", "deployRequired", "clusterPreviewRequired"],
