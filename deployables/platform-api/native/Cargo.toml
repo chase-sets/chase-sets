@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 chase-sets-api-mounts = { path = "../../../infrastructure/bounded-context-runtime/native-api-mounts" }
+chase-sets-auth-api = { path = "../../../bounded-contexts/auth/support/runtime-support/auth-api" }
 chase-sets-auth-request-actor = { path = "../../../bounded-contexts/auth/support/auth-support/request-actor" }
 chase-sets-catalog-api = { path = "../../../bounded-contexts/catalog/support/authoring-support/catalog-api" }
 chase-sets-channels-api = { path = "../../../bounded-contexts/channels/features/connections/api/channels-api" }

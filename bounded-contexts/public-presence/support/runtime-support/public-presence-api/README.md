@@ -1,9 +1,10 @@
 # Public Presence API
 
-Seven reads: what visitors see of the waitlist and the promo bar, and what the staff who look after both
-see. They are for the [native platform API](../../../../../deployables/platform-api/native/README.md). The
+Seven reads and five changes: what visitors see of the waitlist and the promo bar, what the staff who look
+after both see, and the messages they put up. They are for the [native platform API](../../../../../deployables/platform-api/native/README.md). The
 TypeScript routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `public-presence`. Both read
-the same tables, so requests may be split between them. Nothing here writes.
+and write the same tables, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT` hands single
+routes back, such as `PUT /api/public-presence/admin/promo-bar-messages/{messageId}`.
 
 | Route below `/api/public-presence` | Needs | Handler |
 | --- | --- | --- |
@@ -13,6 +14,9 @@ the same tables, so requests may be split between them. Nothing here writes.
 | `GET /admin/waitlist` and `/admin/waitlist/metrics` | `public-presence.view` | `waitlist.rs` |
 | `GET /admin/waitlist/campaign-analytics` | `public-presence.view` | `campaign.rs` |
 | `GET /admin/promo-bar-messages` | `public-presence.view` | `promo.rs` |
+| `POST /admin/promo-bar-messages` | `public-presence.view` | `promo.rs`, with `message.rs` |
+| `PUT` and `DELETE /admin/promo-bar-messages/{messageId}` | `public-presence.view` | `promo.rs`, with `message.rs` |
+| `POST /admin/promo-bar-messages/{messageId}/activate` and `/deactivate` | `public-presence.view` | `promo.rs` |
 
 `waves.rs` reads the policy of the waves for `/metrics`, and `addresses.rs` counts who asks for a
 `/referral-summary`.
@@ -22,9 +26,10 @@ the same tables, so requests may be split between them. Nothing here writes.
 1. `GET /policy-values`, which is put together from the policies of other contexts and names its own
    `Cache-Control`.
 2. `GET /admin/waitlist/export`, which answers with a file.
-3. Every `POST`, `PUT` and `DELETE`.
+3. What the waitlist is told: a signup, what someone sells, a referral link, a wave that is let in and what a
+   visitor did on the page.
 
-A test fails when the context has a `GET` that is neither served nor in this list.
+A test fails when the context has a route that is neither served nor in this list.
 
 ## Database access
 
@@ -35,6 +40,8 @@ The host reads `DATABASE_URL_PUBLIC_PRESENCE`. Its login needs `SELECT` on:
 3. `event_store_events`, for a signup that has no row yet.
 4. `event_projection_blocked_streams`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
+
+For the changes it needs `INSERT`, `UPDATE` and `DELETE` on `public_presence_promo_bar_messages` besides.
 
 With `READ_CONSISTENCY_HANDLED_EVENTS_ENABLED` it also needs what the host's README lists for that setting.
 The projection behind the waitlist's mail reads Identity too, so a read after a write of Identity's then
@@ -76,10 +83,30 @@ looks into Identity's `event_store_events`.
 14. A signup at an infinite time makes every `/referral-summary` 500, where the TypeScript answers. Nothing
     writes one.
 
+Of a change:
+
+1. Each is one statement on one row, and no event. It waits for nothing, and of two at once the later one
+   holds. A `PUT` replaces the whole message, but for its id and when it was made.
+2. Whoever lost the answer may ask for a `PUT`, `/activate` or `/deactivate` again. A message made again is
+   one more message, and one taken away again is 404.
+3. A title is a text of 1 to 140 characters, or what JavaScript makes a text of. A description has up to 260, a
+   link 240 and its label 80, and what is longer is cut. What is no text there counts as absent. A link
+   begins with `/` or `https://`. Any other is 400 `validation_failed`, like everything refused below.
+4. A `tone` that is not `info`, `success` or `warning` is `info`, an `isActive` that is no truth value is true,
+   and a `displayOrder` that is no number is 100. A number loses its fraction, and one that does not fit in 32
+   bits is refused.
+5. A start or an end is a date of the calendar with a time and a zone less than a day away. It names a year from
+   1000 to 9999, and is not after 9999 in UTC. The TypeScript counts 30 February as 2 March.
+6. A body that is no JSON or is `null` is refused for want of a title. The TypeScript takes half of a surrogate
+   pair and a number no double holds.
+7. A null character is refused in words of this host's own, and so are a number that does not fit and a
+   `title` or `displayOrder` with a `toString` of its own.
+8. What the database fails at is 500, where the TypeScript answers 400 to a `POST` or a `PUT`.
+
 ## Proof
 
 `deployables/platform-api/__tests__/native-public-presence-parity.test.ts` sends the same requests to the
 TypeScript API and to this host in front of a second one, on two copies of the same databases. It compares
-the status, headers and body of each answer. It is run like the one for
+the status, headers and body of each answer, and what is stored. It is run like the one for
 [Collections](../../../../collections/features/saved-lists/api/collections-api/README.md#proof), on a
 cluster of its own.

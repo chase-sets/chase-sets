@@ -1,11 +1,15 @@
 # Pricing API
 
-Twenty-two reads under `/api/marketplace`: a seller's repricing with its policies, what they would do
-and what became of the prices, what a seller is recommended, what their policies and stock come to, and what a product is sold and
-asked for, which anybody may read. They are for the
+Twenty-two reads and ten changes under `/api/marketplace`. The reads are a seller's repricing with its
+policies, what they would do and what became of the prices, what a seller is recommended, what their
+policies and stock come to, and what a product is sold and asked for, which anybody may read. The
+changes are a seller's own costs, what is to become of their recommendations, and the dry runs of a policy
+and of the goals it could have. They are for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `pricing`. Both read the same
-tables, so requests may be split between them. Nothing here writes or changes a price.
+tables and write the same events and jobs, so requests may be split between them. Nothing here changes a
+price: where a seller asks for that, a job is added, and the worker that takes it does it. A dry run changes
+none at all.
 
 | Route | Handler |
 | --- | --- |
@@ -31,16 +35,27 @@ tables, so requests may be split between them. Nothing here writes or changes a 
 | `GET /market-rollups/{catalogItemId}/{productId}/stats` | `market.rs` |
 | `GET /public/market-pages` | `market_pages.rs` |
 | `GET /public/market-pages/{slug}` | `market_pages.rs` |
+| `POST /account/repricing-policies/dry-runs` | `dry_runs.rs` |
+| `POST /account/pricing-health/{policyId}/compute` | `health.rs` |
+| `POST /account/pricing-health/{policyId}/compare` | `health.rs` |
+| `POST /account/recommendations/refresh` | `requests.rs` |
+| `POST /account/recommendations/apply` | `requests.rs` |
+| `POST /account/recommendations/dismiss` | `requests.rs` |
+| `POST /account/recommendations/{id}/publish` | `requests.rs` |
+| `POST /account/economics/overrides/set` | `overrides.rs` |
+| `POST /account/economics/overrides/clear` | `overrides.rs` |
+| `POST /account/economics/overrides/clear-all` | `overrides.rs` |
 
 The host relays the rest:
 
-1. Every write.
+1. Every other `POST`: those of policies, their halt, the goal a policy is given and uploads, and
+   `POST /account/economics/resolve`, which works something out.
 2. The files: `GET /account/bulk-reprice/template.csv` and
    `GET /account/bulk-reprice/jobs/{jobId}/results.csv`.
 3. The streams of events of an upload, of a dry run and of a recommendation job.
 
-A test reads the TypeScript routes and fails when one of their reads is neither here nor named as
-relayed.
+A test reads the TypeScript routes and fails when one of them is neither here nor named as relayed.
+`PLATFORM_API_NATIVE_EXCEPT` hands a single route back to the TypeScript.
 Marketplace and other contexts share the prefix, so a rule matches whole paths only.
 
 `policy.rs` finds the platform policies these reads follow: whether bulk prices are on, for how many
@@ -53,7 +68,8 @@ A policy and the halt are told from four parts:
 1. `history.rs` replays their streams.
 2. `configuration.rs` finds the last request for each and what of it is in force. Until a request is
    installed, the stream says what is in force.
-3. `rules.rs` checks an installed policy as the TypeScript does before it tells it.
+3. `rules.rs` checks an installed policy as the TypeScript does before it tells it, by the rules in
+   `authored.rs`. A body for a dry run is read by the same ones.
 4. `shipping_terms.rs` and `suggestion.rs` say what each rule of one policy makes of shipping, beside
    what the seller's own orders cost to ship.
 
@@ -78,6 +94,8 @@ Pricing Health is told from these parts:
 4. Recommendations, what became of a request about them, and Pricing Health need `pricing.view`, and are
    of the caller's account.
 5. Market rollups and public market pages are told to everybody, and no answer holds an account.
+6. Every change needs `pricing.manage`, and is of the caller's account. Another account's recommendation
+   is not found.
 
 ## Database access
 
@@ -103,6 +121,15 @@ The host reads `DATABASE_URL_PRICING`, besides what every context needs. Its log
    `pricing_inventory_acquisition_lots`, for Pricing Health.
 11. `event_projection_blocked_streams`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
+
+For the changes its login needs besides:
+
+1. `INSERT` on `event_store_events`, `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`, and `USAGE`
+   on `event_store_events_global_position_seq`.
+2. `SELECT` and `INSERT` on `pricing_recommendation_jobs`, `pricing_recommendation_job_events` and
+   `pricing_recommendation_work_units`.
+3. `SELECT` and `INSERT` on `pricing_repricing_dry_runs`, `pricing_repricing_dry_run_jobs` and
+   `pricing_repricing_dry_run_job_events`.
 
 It also reads three databases of other contexts:
 
@@ -184,6 +211,41 @@ It also reads three databases of other contexts:
 26. When curves cannot be read, `whatIf` is `unavailable`, the rest of the answer is whole, and the host
     logs `pricing.pricing-health.what-if-failed`. When Commercial Terms cannot be read, Economics are
     `unavailable` and it logs `pricing.economics.terms-read-failed`.
+
+## What a change does
+
+1. A cost is kept in one stream for each seller, place they sell at and currency. A request names the
+   version it was made for. One made for another version, or overtaken as it is stored, is 409
+   `economics-override-version-conflict`, so a request that is sent again is never stored twice.
+2. A request about a cost that says less, more or anything else than it may is 400
+   `invalid-economics-override-request`, a body that is no JSON included. The version is looked at before the
+   value. A time before the last change of the stream is 500, as in the TypeScript.
+3. `clear-all` stores one event for each of the twelve costs, at once.
+4. `refresh`, `apply` and `dismiss` add one job with its first event and wake whoever follows it. They have no
+   key, so a request that is sent again adds another job. The worker looks at each recommendation again and
+   handles it once.
+5. The job, its event and, to dismiss, a piece of work for each recommendation are stored together or not at
+   all.
+6. `apply` and `dismiss` take 250 recommendations at most, each counted once, and refuse none at all. `apply`
+   needs the price the seller saw for each. Every refusal is 400 `validation_failed` with a message.
+7. `publish` stores what is recommended, for which it needs a recorded market price. Two at a time are both
+   stored, or one is 400 because it was overtaken.
+8. `dry-runs` keeps a body as the policy made of it would have it: amounts, ids and reasons without the
+   spaces around them, ids once and in order, and nothing a policy does not know. How its seller made it, with
+   a preset or a goal, is kept only while the body is what that comes to. What no policy can be is 400
+   `validation_failed` with the first reason in `details`, and a body of another shape is 400 without one.
+9. A dry run can name the policy it would take the place of. When the list of policies has none by that id for
+   the seller, the answer is 404.
+10. `compute` asks for a dry run of an active policy as its stream has it, and reads no body. `compare` asks
+    for one with each goal there is, for a policy with one rule for all. A goal it is given has the parameters
+    given for it, and any other its own. What is no request is 400, then a policy that cannot be compared is 404, and then goals that cannot be followed
+    are 400 with a message for each.
+11. A run, its job and the job's first event are stored together or not at all, and whoever follows the job is
+    woken. The runs of `compare` are stored one after another. Neither has a key, so a request that is sent
+    again asks for the runs again.
+12. When the database cannot be asked, or a history cannot be read, a change is 500. The TypeScript routes for
+    recommendations and for `dry-runs` answer 400 there.
+13. A change waits for no projection.
 
 ## Proof
 

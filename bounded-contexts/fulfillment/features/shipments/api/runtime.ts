@@ -363,7 +363,7 @@ export type FulfillmentShipmentServices = Readonly<{
     origin: "order-cancelled" | "payment-fraud-warning";
     context: EventStoreContext;
     sourceIdentity: Readonly<{ eventId: string; streamId: string; streamVersion: number; eventType: string }>;
-  }) => Promise<{ shipmentId: ShipmentId | null }>;
+  }) => Promise<{ shipmentIds: readonly ShipmentId[] }>;
   listBuyerShipments: (params: Parameters<typeof listBuyerShipments>[1]) => ReturnType<typeof listBuyerShipments>;
   getBuyerShipment: (shipmentId: string, buyerAccountId: string) => ReturnType<typeof getBuyerShipment>;
   listSellerShipments: (params: Parameters<typeof listSellerShipments>[1]) => ReturnType<typeof listSellerShipments>;
@@ -401,19 +401,24 @@ export type FulfillmentShipmentServices = Readonly<{
   projectors: readonly ProjectionHandlerSet[];
 }>;
 
+/**
+ * The order's shipment, whatever its id, its age or its state. It reads the stored events, because the shipment
+ * pages can be behind, or empty while they are rebuilt. The literal event type lets
+ * `fulfillment_shipment_created_order_idx` answer it.
+ */
 async function findExistingShipmentIdForOrder(db: PgQueryable, orderId: string): Promise<string | null> {
   const result = await db.query<{ shipment_id: string }>(
-    `SELECT shipment_id
-     FROM fulfillment_shipment_pages
-     WHERE order_id = $1
-     ORDER BY created_at ASC, shipment_id ASC
+    `SELECT payload->>'shipmentId' AS shipment_id
+     FROM event_store_events
+     WHERE event_type = 'fulfillment.shipment.created'
+       AND payload->>'orderId' = $1
+     ORDER BY global_position ASC
      LIMIT 1`,
     [orderId],
   );
 
   return result.rows[0]?.shipment_id ?? null;
 }
-
 function deterministicShipmentId(sourceIdentity: string, orderId: string): ShipmentId {
   const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
   const bytes = createHash("sha256").update(`shipment-source/v1\n${sourceIdentity}\n${orderId}`).digest();
@@ -483,24 +488,21 @@ async function loadReadyOrderSnapshot(db: PgQueryable, orderId: string): Promise
   };
 }
 
-type CancellableShipmentSnapshot = Readonly<{
-  shipment_id: string;
-}>;
-
-async function loadCancellableShipmentForOrder(
-  db: PgQueryable,
-  orderId: string,
-): Promise<CancellableShipmentSnapshot | null> {
-  const result = await db.query<CancellableShipmentSnapshot>(
-    `SELECT shipment_id
-     FROM fulfillment_shipment_pages
-     WHERE order_id = $1
-     ORDER BY created_at ASC, shipment_id ASC
-     LIMIT 1`,
+/**
+ * Every shipment of the order, the first one first, whatever its state. Like `findExistingShipmentIdForOrder` it
+ * reads the stored events: a cancellation that found no page would be over, and the shipment would still go out.
+ */
+async function listShipmentIdsForOrder(db: PgQueryable, orderId: string): Promise<readonly string[]> {
+  const result = await db.query<{ shipment_id: string }>(
+    `SELECT payload->>'shipmentId' AS shipment_id
+     FROM event_store_events
+     WHERE event_type = 'fulfillment.shipment.created'
+       AND payload->>'orderId' = $1
+     ORDER BY global_position ASC`,
     [orderId],
   );
 
-  return result.rows[0] ?? null;
+  return result.rows.map((row) => row.shipment_id);
 }
 
 async function hasActivePaymentFraudReviewHold(db: PgQueryable, orderId: string): Promise<boolean> {
@@ -2531,31 +2533,31 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
       ) {
         throw new ShipmentHistoryPoisonedError("Shipment cancellation source identity is invalid.");
       }
-      const shipment = await loadCancellableShipmentForOrder(deps.db, params.orderId);
-      if (!shipment) {
-        return { shipmentId: null };
-      }
-      const loaded = await repository.load(`fulfillment.shipment-${shipment.shipment_id}`);
-      assertCompleteHistoryTenant(loaded.storedEvents, String(params.context.tenantId));
-      if (String(loaded.state.orderId) !== params.orderId) {
-        throw new ShipmentHistoryPoisonedError("Shipment cancellation source identity was reused for another order.");
-      }
-      const result = await commandHandler({
-        streamId: `fulfillment.shipment-${shipment.shipment_id}`,
-        command: {
-          type: "CancelShipment",
-          cancelledAt: params.cancelledAt,
-          cancellationSignal: {
-            orderId: params.orderId as OrderId,
-            reason: params.reason,
-            origin: params.origin,
+      const cancelled: ShipmentId[] = [];
+      for (const shipmentId of await listShipmentIdsForOrder(deps.db, params.orderId)) {
+        const loaded = await repository.load(`fulfillment.shipment-${shipmentId}`);
+        assertCompleteHistoryTenant(loaded.storedEvents, String(params.context.tenantId));
+        if (String(loaded.state.orderId) !== params.orderId) {
+          throw new ShipmentHistoryPoisonedError("Shipment cancellation source identity was reused for another order.");
+        }
+        const result = await commandHandler({
+          streamId: `fulfillment.shipment-${shipmentId}`,
+          command: {
+            type: "CancelShipment",
+            cancelledAt: params.cancelledAt,
+            cancellationSignal: {
+              orderId: params.orderId as OrderId,
+              reason: params.reason,
+              origin: params.origin,
+            },
           },
-        },
-        context: params.context,
-        expectedVersion: loaded.version,
-      });
+          context: params.context,
+          expectedVersion: loaded.version,
+        });
+        if (result.newEvents.length > 0) cancelled.push(shipmentId as ShipmentId);
+      }
 
-      return { shipmentId: result.newEvents.length > 0 ? (shipment.shipment_id as ShipmentId) : null };
+      return { shipmentIds: cancelled };
     },
     cancelShipment: async (params, context) => {
       await requireSellerShipment(

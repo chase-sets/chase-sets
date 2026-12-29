@@ -500,6 +500,8 @@ export const doksStagingNativeJobs = [
   "settlement.account-linkage-closer",
   "pricing.market-rollups-closer",
 ];
+// Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
+export const doksWorkerNativeIdleCheckEnv = [{ name: "WORKER_NATIVE_IDLE_CHECK", value: "native" }];
 export const doksStagingWorkerNativeGroupsEnv = [
   ...doksProductionWorkerNativeGroupsEnv.map((entry) =>
     entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
@@ -507,8 +509,7 @@ export const doksStagingWorkerNativeGroupsEnv = [
       : entry,
   ),
   { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
-  // Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
-  { name: "WORKER_NATIVE_IDLE_CHECK", value: "native" },
+  ...doksWorkerNativeIdleCheckEnv,
   // The host polls, admits and recovers those groups itself over the same reads. It needs the idle check above.
   { name: "WORKER_NATIVE_SCHEDULER", value: "native" },
 ];
@@ -824,12 +825,12 @@ export function buildPlatformHelmValues(options = {}) {
   );
   if (options.deploymentEnvironment === "production" || options.deploymentEnvironment === "preview") {
     // Preview releases run category and search only; production also hands the host the picker and
-    // its shared groups, as staging does.
+    // its shared groups and lets them rest on the host's idle check, as staging does.
     const hostEnv = [
       ...doksWorkerCategoryHostEnv,
       ...doksWorkerSearchHostEnv,
       ...(options.deploymentEnvironment === "production"
-        ? [...doksWorkerPickerHostEnv, ...doksProductionWorkerNativeGroupsEnv]
+        ? [...doksWorkerPickerHostEnv, ...doksProductionWorkerNativeGroupsEnv, ...doksWorkerNativeIdleCheckEnv]
         : []),
     ];
     components["platform-worker"] = {
