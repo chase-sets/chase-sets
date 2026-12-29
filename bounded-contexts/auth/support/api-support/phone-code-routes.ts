@@ -1,11 +1,12 @@
 import { t } from "@chase-sets/localization";
+import { applyFirstProof, withFirstProof } from "../../features/sign-in/api/first-proof";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { randomInt } from "node:crypto";
 import { authSecurityLifetimesOf, createExpiryTimestamp } from "../../features/sessions/domain/auth-flow";
 import { createAuthRateLimitPair } from "../../features/sign-in/api/rate-limits";
 import { mapPhoneCodeRequestedToNotification } from "../../features/sessions/integrations/notifications/notification-intents";
 import { insertCreatedAuthIdentityAccountMirror, normalizeAuthPhoneNumber } from "../auth-support/identity-projection";
-import { insertPhoneCodeToken, verifyPhoneCodeToken } from "../auth-support/store";
+import { insertPhoneCodeToken, readSignInClock, verifyPhoneCodeToken } from "../auth-support/store";
 import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
 import { startInteractiveAuth, type AuthServices } from "../runtime-support/services";
 import { isUserUnavailable } from "../runtime-support/user-availability";
@@ -133,11 +134,22 @@ export function registerPhoneCodeRoutes(app: AuthApiApp, services: AuthServices)
     }
     const record = verification.token;
 
-    let user = record.user_id
+    // The code proves the phone, whether the person is new, known, or made a moment ago.
+    const provePhone = (userId: string, verified: boolean) =>
+      applyFirstProof(services, identityMutations, {
+        userId,
+        contact: { type: "phone", value: record.phone },
+        verified,
+        actor: c.var.actor,
+        context: getBootstrapContext(c),
+      });
+
+    const user = record.user_id
       ? await services.identity.getUser(record.user_id)
       : await services.identity.getUserByPhone(record.phone);
 
     if (!user) {
+      const began = { since: await readSignInClock(services.db) };
       const admission = await requireRegistrationAdmission(services, null);
       if (!admission.ok) {
         return c.json(admission.failure.body, admission.failure.status);
@@ -168,6 +180,8 @@ export function registerPhoneCodeRoutes(app: AuthApiApp, services: AuthServices)
 
         throw error;
       }
+      const firstProof = identity.userExisted ? await provePhone(identity.userId, false) : null;
+      if (firstProof?.outcome === "refused") return c.json(userUnavailable(), 403);
       await insertCreatedAuthIdentityAccountMirror(services.db, {
         accountId: identity.accountId,
         displayName:
@@ -177,6 +191,7 @@ export function registerPhoneCodeRoutes(app: AuthApiApp, services: AuthServices)
       });
       const authResult = await startInteractiveAuth(services, {
         userId: identity.userId,
+        evidence: firstProof ?? began,
         accountId: identity.accountId,
         authenticationMethod: "sms-code",
         context: getBootstrapContext(c),
@@ -191,10 +206,19 @@ export function registerPhoneCodeRoutes(app: AuthApiApp, services: AuthServices)
         ],
       });
 
-      return jsonWithMutationReceipts(c, authResult, 200, [identity]);
+      return jsonWithMutationReceipts(c, withFirstProof(authResult, firstProof), 200, [identity]);
     }
 
     if (isUserUnavailable(user)) return c.json(userUnavailable(), 403);
+
+    const phoneContact = (
+      user.contact_methods as readonly { type?: unknown; value?: unknown; verifiedAt?: unknown }[]
+    ).find((method) => method.type === "phone" && method.value === record.phone);
+    const firstProof = await provePhone(user.user_id, Boolean(phoneContact?.verifiedAt));
+    if (firstProof.outcome === "refused") return c.json(userUnavailable(), 403);
+    if (!phoneContact?.verifiedAt) {
+      await identityMutations.verifyPhoneContactMethod({ userId: user.user_id, phone: record.phone });
+    }
 
     if (!user.auth_methods.includes("sms-code")) {
       await identityMutations.enableSmsCode({ userId: user.user_id });
@@ -202,12 +226,13 @@ export function registerPhoneCodeRoutes(app: AuthApiApp, services: AuthServices)
 
     const authResult = await startInteractiveAuth(services, {
       userId: user.user_id,
+      evidence: firstProof,
       accountId: typeof body.accountId === "string" ? body.accountId : undefined,
       authenticationMethod: "sms-code",
       context: getBootstrapContext(c),
     });
 
-    return c.json(authResult);
+    return c.json(withFirstProof(authResult, firstProof));
   });
 }
 

@@ -66,7 +66,7 @@ fn the_typescript_is_the_one_this_follows() {
                 "async function resolveLinkedPlatformActor(",
                 "\n}\n",
             ),
-            0x1c47_c0b7_9210_a8c0,
+            0x58a6_2d9f_3392_2ae6,
         ),
         (
             part(
@@ -74,7 +74,7 @@ fn the_typescript_is_the_one_this_follows() {
                 "const emailVerificationRestrictedPermissions",
                 "\nexport type AuthSessionStartResult =",
             ),
-            0x17f5_e093_5ede_f0bf,
+            0x4ed4_8dbe_06d5_8c2e,
         ),
         (
             part(SERVICES, "function toSessionRowFromState(", "\n}\n"),
@@ -90,7 +90,7 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             part(SERVICES, "function resolveActorForSession(", "\n}\n"),
-            0x6dd6_78f6_014e_758e,
+            0xe98a_83bf_3d47_a468,
         ),
         (
             part(AUTH_CONTEXT, "export function parseCookieHeader(", "\n}\n"),

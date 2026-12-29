@@ -5807,7 +5807,32 @@ pub struct SecurityUser {
     pub family_name: String,
     pub primary_email: Option<String>,
     pub auth_methods: Vec<String>,
+    /// Every email and phone they have, which only the page after a first proof shows.
+    #[serde(skip_serializing)]
+    pub contact_methods: Vec<ContactMethod>,
     pub updated_at: String,
+}
+
+/// An email or a phone of a user.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct ContactMethod {
+    pub value: String,
+}
+
+/// Whether the signed-in user's password signs them in (Auth's `GET /api/auth/password`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PasswordStatus {
+    None,
+    Active,
+    /// Set before the user proved an email or phone: it signs nobody in until they confirm it.
+    NeedsConfirmation,
+}
+
+#[derive(Deserialize)]
+struct PasswordState {
+    status: PasswordStatus,
 }
 
 /// The signed-in user's passkeys (Auth's `GET /api/auth/passkeys`), newest first. `other_ways` is how else
@@ -6350,6 +6375,10 @@ pub trait SecurityCalls {
     /// Set the signed-in user's password to `new`, with their `current` one or none, for the browser
     /// that sent `headers`. The write's receipt when there is one.
     async fn set_password(&self, headers: &HeaderMap, current: &str, new: &str) -> Result<Option<Receipt>, ApiError>;
+    /// Whether the signed-in user's password signs them in.
+    async fn password_status(&self) -> Result<PasswordStatus, ApiError>;
+    /// Put the password that waits for confirmation back in use, for the browser that sent `headers`.
+    async fn confirm_password(&self, headers: &HeaderMap, password: &str) -> Result<(), ApiError>;
     /// Add the passkey `credential` is of to the signed-in user, for the browser that sent `headers`. The
     /// write's receipt when there is one.
     async fn add_passkey(&self, headers: &HeaderMap, credential: &Credential<'_>) -> Result<Option<Receipt>, ApiError>;
@@ -6365,6 +6394,16 @@ impl SecurityCalls for Caller<'_> {
         let body = serde_json::json!({ "currentPassword": current, "newPassword": new });
         let req = as_posted(self.request(Method::POST, "/api/auth/password", AUTH), headers).json(&body);
         self.write::<serde_json::Value>(req).await.map(|(_, receipt)| receipt)
+    }
+
+    async fn password_status(&self) -> Result<PasswordStatus, ApiError> {
+        self.read::<PasswordState>("/api/auth/password", AUTH).await.map(|state| state.status)
+    }
+
+    async fn confirm_password(&self, headers: &HeaderMap, password: &str) -> Result<(), ApiError> {
+        let body = serde_json::json!({ "password": password });
+        let req = as_posted(self.request(Method::POST, "/api/auth/password/confirm", AUTH), headers).json(&body);
+        self.write::<serde_json::Value>(req).await.map(|_| ())
     }
 
     async fn add_passkey(&self, headers: &HeaderMap, credential: &Credential<'_>) -> Result<Option<Receipt>, ApiError> {

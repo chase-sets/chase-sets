@@ -12,7 +12,7 @@
     "src/display.rs": "96455e68c7b832fb566674aedc16deeb4a5276091817845ff6c25400eb61ca91",
     "src/history.rs": "4b9e528fe3b313e02d0970bb8399deeeff9d96cb075856fc7f5c26e2706e2ab5",
     "src/hub.rs": "22869acf7be8fdbc53a1edb1b070e50e3651b89c26b05b9b6dd03d37344f147d",
-    "src/incumbent_tests.rs": "025869367bb6eb3e44af0f4d2aeff35298746c7eec2db0ffa4a8dcf4e7c1c76e",
+    "src/incumbent_tests.rs": "214d8feef879f41fdb59e7db4c6835b40a43e92e23b8b8f7192fd59d6060823d",
     "src/invitations.rs": "1a6b656362817f538fd031ca0413209ee706530acbd64d8378a7917c54232c10",
     "src/lib.rs": "27d376d9b16ea1155d4a9af09e2e3cb3da18456a71d5f07157a0267caf95ce36",
     "src/list.rs": "318ecedfcbfcfc9449430dc3811fae8d6ce79c3604ac2233783fd3a67cdbb184",

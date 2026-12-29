@@ -80,7 +80,8 @@ const {
   mockVerifyPasskeyRegistration: vi.fn(),
 }));
 
-vi.mock("../auth-support/store", () => ({
+vi.mock("../auth-support/store", async () => ({
+  ...(await import("../auth-support/test-support")).signInEvidenceFake,
   consumeChallenge: mockConsumeChallenge,
   listSecurityNoticeEmails: async (_db: unknown, userId: string) => [`${userId}@example.com`],
   getPasswordCredentialByUserId: mockGetPasswordCredentialByUserId,
@@ -90,7 +91,8 @@ vi.mock("../auth-support/store", () => ({
 
 vi.mock("../auth-support/webauthn", () => ({ verifyPasskeyRegistration: mockVerifyPasskeyRegistration }));
 
-vi.mock("../runtime-support/services", () => ({
+vi.mock("../runtime-support/services", async (original) => ({
+  ...(await original<typeof import("../runtime-support/services")>()),
   startInteractiveAuth: mockStartInteractiveAuth,
 }));
 
@@ -126,9 +128,10 @@ function buildApp(services: unknown) {
 function createServices() {
   mockGetPasswordCredentialByUserId.mockResolvedValue(null);
   const query = vi.fn(async (_sql: string, _params?: readonly unknown[]) => ({ rows: [] }));
+  const db = { query, connect: async () => ({ query, release: vi.fn() }) };
   return {
-    db: { query },
-    pool: { connect: async () => ({ query, release: vi.fn() }) },
+    db,
+    pool: db,
     auth: {
       issueOpaqueToken: vi.fn(() => "invite_token"),
       hashSecret: vi.fn((value: string) => `hashed:${value}`),
@@ -189,6 +192,7 @@ function createIdentityMutations() {
       membershipId: "mbr_invited",
       snapshots: [],
     })),
+    readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
     verifyEmailContactMethod: vi.fn(async () => ({
       ok: true,
       userId: "usr_new",
@@ -375,6 +379,20 @@ describe("invitation auth routes", () => {
         expect(response.status).toBe(400);
         await expect(response.json()).resolves.toMatchObject({ error: { code: "password_too_short" } });
       }
+    } finally {
+      accept.mockRestore();
+    }
+  });
+  it("counts one whose password was compared with the one set aside", async () => {
+    const accept = vi
+      .spyOn(journey, "acceptInvitationAttempt")
+      .mockRejectedValue(new WeakPasswordError("password_too_short", true));
+    try {
+      const app = buildApp(createServices());
+      const statuses: number[] = [];
+      for (let attempt = 0; attempt < 6; attempt++)
+        statuses.push((await app.request("/invitations/accept", keyedRequest)).status);
+      expect(statuses).toEqual([400, 400, 400, 400, 400, 429]);
     } finally {
       accept.mockRestore();
     }

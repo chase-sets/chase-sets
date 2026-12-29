@@ -7,7 +7,14 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { withPgTransaction } from "@chase-sets/event-core-postgres";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { IdentityAuthMutationClient } from "../../../support/api-support/support";
-import { readPasswordCredentialForChange, replacePasswordCredential } from "../../../support/auth-support/store";
+import {
+  confirmPasswordCredential,
+  getPasswordCredentialByUserId,
+  isEndedByFirstProof,
+  lockSignInCredentials,
+  readPasswordCredentialForChange,
+  replacePasswordCredential,
+} from "../../../support/auth-support/store";
 import type { AuthServices } from "../../../support/runtime-support/services";
 import { endOtherSignIns } from "./other-sign-ins";
 import { passwordWeakness, type PasswordWeakness } from "../domain/password-strength";
@@ -91,12 +98,19 @@ export async function changePassword(
     if (weakness) return refused(weakness);
     const secretHash = await services.auth.hashPassword(input.newPassword);
     const verifiedHash = stored?.secret_hash ?? null;
-    const replaced = await withPgTransaction(services.pool, async (db) => {
-      if (!(await replacePasswordCredential(db, { userId, verifiedHash, credentialId, secretHash }))) return false;
-      const change = stored ? "password-changed" : "password-set";
-      await enqueueSignInMethodChanged(db, { userId, change, pageOrigin: input.pageOrigin, context: input.context });
-      return true;
-    });
+    const replaced = await withPgTransaction(
+      services.pool,
+      async (db) => {
+        const signedInAt = input.actor.authenticatedAt ?? null;
+        if (!(await replacePasswordCredential(db, { userId, verifiedHash, credentialId, secretHash, signedInAt })))
+          return false;
+        const change = stored ? "password-changed" : "password-set";
+        await enqueueSignInMethodChanged(db, { userId, change, pageOrigin: input.pageOrigin, context: input.context });
+        return true;
+      },
+      // Each statement sees what the change or the first proof it waited for committed.
+      { isolationLevel: "read committed" },
+    );
     if (!replaced) return refused("password_change_conflict");
   }
 
@@ -107,4 +121,33 @@ export async function changePassword(
 
 function refused(code: PasswordChangeRefusal): PasswordChangeResult {
   return { kind: "refused", code };
+}
+
+/**
+ * Puts the password a first proof set aside back in use, for the person signed
+ * in with `actor`'s own Session who still knows it. Nothing else changes.
+ */
+export async function confirmPassword(
+  services: Pick<AuthServices, "auth" | "db" | "pool">,
+  input: Readonly<{ actor: ResolvedActor; password: string }>,
+): Promise<"confirmed" | "session_required" | "current_password_incorrect"> {
+  if (!currentAuthSessionIdOf(input.actor) || input.actor.agentGrant) return "session_required";
+  const { userId } = input.actor;
+  const stored = await getPasswordCredentialByUserId(services.db, userId);
+  if (!(await services.auth.verifyPassword(input.password, stored?.secret_hash ?? null)).valid || !stored) {
+    return "current_password_incorrect";
+  }
+  if (!stored.set_aside_at) return "confirmed";
+  const confirmed = await withPgTransaction(
+    services.pool,
+    async (db) => {
+      await lockSignInCredentials(db, userId);
+      return (
+        !(await isEndedByFirstProof(db, userId, input.actor.authenticatedAt ?? null)) &&
+        (await confirmPasswordCredential(db, { userId, verifiedHash: stored.secret_hash }))
+      );
+    },
+    { isolationLevel: "read committed" },
+  );
+  return confirmed ? "confirmed" : "session_required";
 }

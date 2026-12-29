@@ -27,6 +27,11 @@ const { mockCreateIdentityAuthRequestClient, mockStartInteractiveAuth } = vi.hoi
   mockStartInteractiveAuth: vi.fn(),
 }));
 
+vi.mock("../auth-support/store", async (original) => ({
+  ...(await original<typeof import("../auth-support/store")>()),
+  ...(await import("../auth-support/test-support")).signInEvidenceFake,
+}));
+
 vi.mock("../runtime-support/services", () => ({
   startInteractiveAuth: mockStartInteractiveAuth,
 }));
@@ -67,10 +72,10 @@ function createServices() {
     disposableEmailDomains: ["mailinator.com"],
   };
 
+  const db = { query: vi.fn(async (_sql: string, _params?: readonly unknown[]) => ({ rows: [] })) };
   return {
-    db: {
-      query: vi.fn(async (_sql: string, _params?: readonly unknown[]) => ({ rows: [] })),
-    },
+    db,
+    pool: db,
     auth: {
       hashSecret: vi.fn((value: string) => `hashed:${value}`),
       hashPassword: vi.fn(async (value: string) => `password:${value}`),

@@ -307,6 +307,24 @@ describeDb("connector-pairing-lifecycle", () => {
     await expect(feed().authorizePairing(input, seller)).rejects.toMatchObject({ code: "authorization-refused" });
   });
 
+  it("gives no grant to a seller whose sign-in is from before their first proven contact method", async () => {
+    const registration = await client();
+    await code();
+    await pools.auth.query("INSERT INTO auth_first_contact_proofs (user_id, proven_at) VALUES ($1, '2026-12-02')", [
+      seller.userId,
+    ]);
+    const input = {
+      client_id: registration.client_id,
+      redirect_uri: registration.redirect_uri,
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+    };
+    await expect(
+      feed().authorizePairing(input, { ...seller, authenticatedAt: "2026-12-01T00:00:00.000Z" }),
+    ).rejects.toMatchObject({ code: "invalid-credential" });
+    expect((await pools.auth.query("SELECT 1 FROM auth_connector_grants WHERE revoked_at IS NULL")).rows).toEqual([]);
+  });
+
   it("connector-live-code-binding: concurrent HTTP authorization has one grant and one conflict audit", async () => {
     const registration = await client();
     const generated = await code();

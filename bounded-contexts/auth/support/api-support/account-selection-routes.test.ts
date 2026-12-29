@@ -12,7 +12,8 @@ const { mockGetAccountSelectionTokenByHash } = vi.hoisted(() => ({
   mockGetAccountSelectionTokenByHash: vi.fn(),
 }));
 
-vi.mock("../auth-support/store", () => ({
+vi.mock("../auth-support/store", async () => ({
+  ...(await import("../auth-support/test-support")).signInEvidenceFake,
   consumeAccountSelectionToken: vi.fn(),
   getAccountSelectionTokenByHash: mockGetAccountSelectionTokenByHash,
 }));

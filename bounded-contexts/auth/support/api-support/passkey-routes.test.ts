@@ -36,6 +36,11 @@ const {
   mockVerifyRegistrationResponse: vi.fn(),
 }));
 
+vi.mock("../auth-support/store", async (original) => ({
+  ...(await original<typeof import("../auth-support/store")>()),
+  ...(await import("../auth-support/test-support")).signInEvidenceFake,
+}));
+
 vi.mock("@chase-sets/identity/server", async () => {
   const actual = await vi.importActual<typeof import("@chase-sets/identity/server")>("@chase-sets/identity/server");
   return {
@@ -315,6 +320,50 @@ describe("passkey route security", () => {
         challengeUserId: null,
       }),
     ).toEqual({ status: "forbidden" });
+  });
+
+  it("adds no passkey when Identity already knows the person", async () => {
+    const services = createServices();
+    vi.mocked(services.db.query).mockResolvedValueOnce({
+      rows: [
+        {
+          challenge_id: "cmd_1",
+          purpose: "passkey-register",
+          email: "owner@pokebash.example",
+          user_id: null,
+          challenge_value: "challenge_value",
+          expires_at: new Date(Date.now() + 60_000).toISOString(),
+          consumed_at: new Date().toISOString(),
+        },
+      ],
+    });
+    mockCreatePersonalIdentity.mockResolvedValue({
+      userId: "usr_known",
+      accountId: "acc_known",
+      membershipId: "mbr_known",
+      userExisted: true,
+    });
+    mockCreateIdentityAuthRequestClient.mockReturnValue({
+      createPersonalIdentity: mockCreatePersonalIdentity,
+      registerPasskeyCredential: mockRegisterPasskeyCredential,
+    });
+
+    const response = await buildApp(services).request("/passkeys/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        challengeId: "cmd_1",
+        challenge: "challenge_value",
+        displayName: "PokeBash TCG",
+        externalCredentialId: "external_credential",
+        label: "Passkey",
+        webauthnResponse: registrationResponse,
+      }),
+    });
+
+    expect(response.status).toBe(409);
+    expect(mockRegisterPasskeyCredential).not.toHaveBeenCalled();
+    expect(services.sessions.commandHandler).not.toHaveBeenCalled();
   });
 
   it("creates a personal identity, stores the passkey lookup, and starts the first session", async () => {
