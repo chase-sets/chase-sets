@@ -1,10 +1,14 @@
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { canonicalClaimRegistry } from "../bounded-contexts/public-presence/features/policies/domain/canonical-claims.ts";
 import { privacyProductTruthBindings } from "../bounded-contexts/public-presence/features/policies/domain/privacy-policy-product-truth.ts";
 import { readCitedSourceSlice } from "../bounded-contexts/public-presence/features/policies/integrations/privacy-product-truth-inventory.mjs";
+import { classifyChanges } from "./change-scope.mjs";
+import { listWorkspacePackages } from "./lib/repo.mjs";
+import { nativeCrateClosure } from "./native-host-sources.mjs";
 
 // The platform image's build stage compiles the public policies, and that compile reads every
 // source a Privacy fact or a settled canonical claim cites (the Privacy fingerprint hashes the
@@ -79,6 +83,20 @@ const citedPaths = [
   ),
 ].sort();
 
+const isRustTest = (file) => /(?:^|\/)(?:tests|examples|benches)\/|(?:^|\/)(?:\w+_)?tests\.rs$/u.test(file);
+
+/** The files a Rust source compiles in by a literal path. A path a macro builds (`concat!`) is not
+ *  read. An include counts as test code in a test file or below its file's first `#[cfg(test)]`. */
+function rustIncludes(source) {
+  const text = readFileSync(path.join(repo, source), "utf8");
+  const firstTest = text.indexOf("#[cfg(test)]");
+  return [...text.matchAll(/\binclude_(?:str|bytes)!\s*\(\s*"([^"]+)"/gu)].map((match) => ({
+    source,
+    file: path.posix.join(path.posix.dirname(source), match[1]),
+    test: isRustTest(source) || (firstTest !== -1 && match.index > firstTest),
+  }));
+}
+
 const pilotPrefix = "deployables/corten-pilot/";
 
 describe("the platform image's build context", () => {
@@ -99,24 +117,57 @@ describe("the platform image's build context", () => {
   });
 
   it.each(["bounded-contexts", "infrastructure"])(
-    "excludes Rust inputs only from the incumbent context under %s",
+    "keeps Rust sources and leaves out Rust build output under %s",
     (root) => {
-      for (const file of ["lib.rs", "Cargo.toml", "Cargo.lock", "target/debug/output.json"]) {
-        expect(excludedFromBuildContext(rules, `${root}/${file}`)).toBe(true);
-        expect(excludedFromBuildContext(rules, `${root}/example/native/${file}`)).toBe(true);
-        expect(excludedFromBuildContext(rules, `packages/example/${file}`)).toBe(false);
+      for (const file of ["target/debug/output.json", "target/debug/build/out.rs", "fuzz/target/Cargo.toml"]) {
+        expect(excludedFromBuildContext(rules, `${root}/example/native/${file}`), file).toBe(true);
       }
-      for (const file of ["Cargo.toml.ts", "targeting/file.ts", "shared.json", "shared.sql"]) {
-        expect(excludedFromBuildContext(rules, `${root}/example/native/${file}`)).toBe(false);
+      for (const file of ["src/lib.rs", "Cargo.toml", "Cargo.lock", "targeting/file.ts", "shared.json", "shared.sql"]) {
+        expect(excludedFromBuildContext(rules, `${root}/example/native/${file}`), file).toBe(false);
       }
     },
   );
 
-  it("keeps the native platform API host's sources and leaves out its build output", () => {
-    expect(excludedFromBuildContext(rules, "deployables/platform-api/native/src/main.rs")).toBe(false);
-    expect(excludedFromBuildContext(rules, "deployables/platform-api/native/target/release/build.rs")).toBe(true);
-    expect(excludedFromBuildContext(rules, "deployables/platform-api/src/main.ts")).toBe(false);
-  });
+  it.each(["platform-api", "platform-worker"])(
+    "keeps the native %s host's sources and leaves out its output",
+    (host) => {
+      expect(excludedFromBuildContext(rules, `deployables/${host}/native/src/main.rs`)).toBe(false);
+      expect(excludedFromBuildContext(rules, `deployables/${host}/native/target/release/build.rs`)).toBe(true);
+      expect(excludedFromBuildContext(rules, `deployables/${host}/src/main.ts`)).toBe(false);
+    },
+  );
+
+  // The image compiles the native hosts, and their crates compile in SQL, JSON and TypeScript text
+  // from anywhere in the repository. A file the context leaves out fails that build, and one that
+  // change scope does not know would change a host without an image build.
+  it("carries every file the native hosts compile in, and an edit to one they ship builds the image", () => {
+    const crates = [
+      ...new Set([...nativeCrateClosure(repo), ...nativeCrateClosure(repo, "deployables/platform-api/native")]),
+    ];
+    const sources = execFileSync("git", ["ls-files", "-z", "--", ...crates], {
+      cwd: repo,
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+    })
+      .split("\0")
+      .filter((file) => /(?:\.rs|\/Cargo\.(?:toml|lock))$/u.test(file) && existsSync(path.join(repo, file)));
+    // A source folder may not be named `target`, except for tests: the image build compiles none.
+    expect(sources.filter((file) => excludedFromBuildContext(rules, file) && !isRustTest(file))).toEqual([]);
+
+    const compiledIn = sources.filter((file) => file.endsWith(".rs")).flatMap(rustIncludes);
+    expect(compiledIn.length).toBeGreaterThan(1_000);
+    const missing = compiledIn.filter(({ file }) => excludedFromBuildContext(rules, file));
+    expect(missing).toEqual([]);
+
+    const workspaces = listWorkspacePackages();
+    const shipped = [...new Set(compiledIn.filter(({ test }) => !test).map(({ file }) => file))];
+    expect(shipped.length).toBeGreaterThan(0);
+    const manifests = crates.flatMap((crate) => [`${crate}/Cargo.toml`, `${crate}/src/lib.rs`]);
+    const unselected = [...manifests, ...shipped].filter(
+      (file) => !classifyChanges({ changedFiles: [file], workspaces }).dockerImageRequired,
+    );
+    expect(unselected).toEqual([]);
+  }, 180_000);
 
   it("keeps the Rust sources and shared vocabulary in the standalone Corten Discovery image context", () => {
     const standaloneRules = dockerignoreRules(
