@@ -531,7 +531,7 @@ components:
       - name: "EBAY_LISTING_LABELS_ENABLED"
         value: "true"
       - name: "EBAY_LISTING_STOCK_ENABLED"
-        value: "true"
+        value: "false"
     envOverrides:
       CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true"
     command: "cd deployables/platform-api && exec node --enable-source-maps dist/main.js"
@@ -959,4 +959,4 @@ components:
       - name: "EBAY_LISTING_LABELS_ENABLED"
         value: "true"
       - name: "EBAY_LISTING_STOCK_ENABLED"
-        value: "true"
+        value: "false"
