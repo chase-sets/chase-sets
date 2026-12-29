@@ -147,6 +147,24 @@ fn moment_title(t: SupportMsg, kind: &str) -> &'static str {
     }
 }
 
+/// A case the platform has not caught up with after the write that led here: what the write did, and
+/// that the page reads the case again on its own.
+#[component(css = SupportPage)]
+pub fn SupportPending<'a>(t: SupportMsg, p: Pilot, action: Option<&'a str>) -> impl Render {
+    html! {
+        <div class={HeadStack {}}>
+            <BackLink href={&url::SupportList::default().href()} label={t.page_back()} />
+            <h1 class={PageTitle {}}>{p.support_pending_title()}</h1>
+        </div>
+        <div class={(Callout::SUCCESS, Notices)} role="status">
+            if let Some(done) = result(t, action) {
+                <p class={Strong}>{done}</p>
+            }
+            <p>{p.support_pending()}</p>
+        </div>
+    }
+}
+
 /// The page.
 #[component(css)]
 pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a SupportScreen) -> impl Render {

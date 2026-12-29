@@ -1130,7 +1130,7 @@
       "started_text": "You can’t cancel this order now.",
       "preparing_text": "We’re setting up its shipment, so you can’t cancel it just yet. Try again in a few minutes.",
       "unshipped": "The shipment was cancelled",
-      "unshipped_text": "The order is still open. Contact support to cancel it too.",
+      "unshipped_text": "The order can take a few minutes to follow. If it’s still open after that, contact support to cancel it.",
       "part_delivered": "{delivered} of {total} packages delivered",
       "part_delivered_text": "Your shipments show where the rest is.",
       "delivered_on": "It arrived {date}. Report most problems within 30 days of delivery.",
@@ -2381,6 +2381,9 @@
     "report_not_sent": "Your report wasn’t sent. Try again."
   },
   "support": {
+    "pending_title": "Your support case is updating",
+    "pending": "This page shows the case in a moment.",
+    "unverified": "We couldn’t load this case after your last action. Reload this page to see where it stands.",
     "not_sent": "This support action was not sent.",
     "delivery_unknown": "We’re still loading this order’s delivery details, so your request wasn’t sent. Try again in a few minutes.",
     "summary_required": "Enter a summary.",
