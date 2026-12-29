@@ -1,8 +1,8 @@
 use super::*;
 use serde_json::json;
 
-const INCUMBENT_LENGTH: usize = 5364;
-const INCUMBENT_FNV: u64 = 0x78ca_e8bb_c4b9_7d6d;
+const INCUMBENT_LENGTH: usize = 5960;
+const INCUMBENT_FNV: u64 = 0x8ba2_169d_e7c8_1737;
 
 const AT: &str = "2026-12-01T00:00:00.000Z";
 const STREAM: &str = "platform-operations.platform-feedback-pfb_1";
