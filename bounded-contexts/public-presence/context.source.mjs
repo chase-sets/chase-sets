@@ -11,6 +11,7 @@ export const contextManifest = {
   ownedNouns: [
     "public-presence",
     "waitlist-signup",
+    "waitlist-address",
     "waitlist-referral-code",
     "waitlist-referral-link",
     "promo-bar-message",
@@ -196,9 +197,10 @@ export const contextManifest = {
       },
       proof: {
         authoritativeResponse:
-          "submitWaitlistSignup returns the committed signup id/version, the public API returns that receipt with status=joined, and the home route action redirects to /welcome?signup=<id> carrying that receipt in the URL instead of same-page actionData.",
+          "submitWaitlistSignup returns the committed signup id/version, the public API returns that receipt with status=joined and the key that saves the signup's answers later (status=already-joined and no key when the address was on the list before), and the home route action redirects to /welcome?signup=<id> carrying that receipt and key in the URL instead of same-page actionData.",
         tests: [
           "bounded-contexts/public-presence/tests/api.test.ts proves POST /waitlist returns the committed id/version receipt.",
+          "bounded-contexts/public-presence/features/waitlist/api/signup-address-runtime.test.ts proves one signup per address, that a repeat changes no answers, and that answers are saved only with their key.",
           "deployables/corten-pilot/public/src/tests.rs joining_sends_the_signup_and_goes_to_the_welcome_page proves the Corten home form posts the signup and redirects to /welcome with the committed signup id.",
           "deployables/corten-pilot/public/src/tests.rs a_refused_signup_draws_the_page_again_with_the_apis_message proves a refused signup redraws the same page with the API's message.",
           "deployables/corten-pilot/public/src/tests.rs the_welcome_page_says_where_the_signup_stands_and_asks_a_seller_the_wave_questions proves the welcome page renders from the redirect-carried signup id.",
@@ -237,7 +239,7 @@ export const contextManifest = {
       },
       proof: {
         authoritativeResponse:
-          "provideWaitlistCohortQuality returns the committed signup id/version and the public API returns that receipt with status=saved; the welcome-page UI flips its saved indicator from the response alone.",
+          "provideWaitlistCohortQuality checks the key the signup was answered with and returns the committed signup id/version and the public API returns that receipt with status=saved; the welcome-page UI flips its saved indicator from the response alone.",
         tests: [
           "bounded-contexts/public-presence/tests/api.test.ts proves POST /waitlist/:signupId/cohort-quality forwards only the fields present on the request and returns the saved receipt, and rejects malformed signup ids.",
           "deployables/corten-pilot/public/src/tests.rs a_wave_answer_saves_one_field_with_a_script_and_every_answered_field_without_one proves each wave-placement field saves individually from the welcome page.",

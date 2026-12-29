@@ -13,17 +13,21 @@ pub const ACTIVE_SQL: &str = "SELECT value, effective_from, effective_until
         AND status = 'active'
       ORDER BY effective_from DESC, updated_at DESC, document_id DESC";
 
-/// The fields the recompute uses. The others are validated, not used.
+/// The recompute uses the window and the dispatch hours. The other two decide what a buyer is shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Policy {
     pub window_days: i64,
+    pub min_display_order_count: i64,
     pub dispatch_window_hours: i64,
+    pub buyer_facing_chips_enabled: bool,
 }
 
 /// `MARKETPLACE_SELLER_BEHAVIORAL_METRICS_LAUNCH_POLICY_VALUE`.
 pub const LAUNCH: Policy = Policy {
     window_days: 90,
+    min_display_order_count: 10,
     dispatch_window_hours: 48,
+    buyer_facing_chips_enabled: false,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -75,22 +79,25 @@ pub fn decode(raw: &Value) -> Outcome<Policy> {
         Outcome::Throw => return Outcome::Throw,
         Outcome::Unknown => return Outcome::Unknown,
     };
-    match bounded(record.get("minDisplayOrderCount"), 1, 1000) {
-        Outcome::Value(_) => {}
+    let min_display_order_count = match bounded(record.get("minDisplayOrderCount"), 1, 1000) {
+        Outcome::Value(v) => v,
         Outcome::Throw => return Outcome::Throw,
         Outcome::Unknown => return Outcome::Unknown,
-    }
+    };
     let dispatch_window_hours = match bounded(record.get("dispatchWindowHours"), 1, 24 * 30) {
         Outcome::Value(v) => v,
         Outcome::Throw => return Outcome::Throw,
         Outcome::Unknown => return Outcome::Unknown,
     };
-    if !matches!(record.get("buyerFacingChipsEnabled"), Some(Value::Bool(_))) {
+    let Some(&Value::Bool(buyer_facing_chips_enabled)) = record.get("buyerFacingChipsEnabled")
+    else {
         return Outcome::Throw;
-    }
+    };
     Outcome::Value(Policy {
         window_days,
+        min_display_order_count,
         dispatch_window_hours,
+        buyer_facing_chips_enabled,
     })
 }
 

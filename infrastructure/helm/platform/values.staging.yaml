@@ -231,7 +231,7 @@ components:
           memory: "128Mi"
       env:
         PLATFORM_API_NATIVE_CONTEXTS: "channels,checkout,collections,discovery,fulfillment,notifications,ordering,payments,platform-operations,pricing,public-presence,settlement"
-        PLATFORM_API_NATIVE_EXCEPT: "channels:writes,fulfillment:writes,platform-operations:writes,pricing:writes,public-presence:writes"
+        PLATFORM_API_NATIVE_EXCEPT: "channels:writes,checkout:writes,discovery:writes,fulfillment:writes,ordering:writes,payments:writes,platform-operations:writes,pricing:writes,public-presence:writes,settlement:writes"
       componentEnv:
         - "DEPLOYMENT_ENVIRONMENT"
         - "NODE_ENV"

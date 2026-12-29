@@ -56,6 +56,8 @@ Guardrails:
 - Dedupe: identical active criteria for the same anonymous owner update the existing intent.
 - Registration return URL: `/items/<slug>?market=watch`, the item's option parameters, and `claimProductAlertIntent=<intentId>`.
 - Claim requires the matching anonymous cookie and a signed-in account with account access.
+- One guest's saves run one at a time, so the cap and the dedupe hold when several arrive together.
+- A claim stores the alert's id before it creates the alert, and never lets go of it. A claim that was cut off is finished by the same account's next try, under that id, so an intent makes exactly one alert.
 - Same-account claim replay is idempotent; different-account replay, missing cookies, and expired intents fail to the item-detail Watch rail with recovery copy.
 
 Product Alert notifications can only begin after the anonymous intent is claimed and an account-owned Product Alert is created.
