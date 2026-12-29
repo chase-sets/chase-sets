@@ -6,7 +6,6 @@ import { stripVTControlCharacters } from "node:util";
 export const VITEST_JOBS = Object.freeze([
   { name: "Static Script Tests", step: "Run static script tests", workspaces: false },
   { name: "Unit Tests", step: "Run non-DB tests", workspaces: true },
-  { name: "Canonical Proof Sets", step: "Execute exact canonical proof paths", workspaces: false },
   { name: "DB Profile Tests", step: "Run DB-profile tests", workspaces: true },
 ]);
 
