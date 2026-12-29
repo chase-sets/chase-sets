@@ -195,7 +195,7 @@ describeDb("databases a test file created", () => {
       await user.query("SELECT 1");
       expect(await remaining()).toHaveLength(3);
       await dropGeneratedTestDatabases();
-      expect((await remaining()).toSorted()).toEqual([nameOf(generated["in-use"]), nameOf(named)].toSorted());
+      expect((await remaining()).sort()).toEqual([nameOf(generated["in-use"]), nameOf(named)].sort());
     } finally {
       await closeMultiContextTestPools({ user });
       for (const url of urls) await admin.query(`DROP DATABASE IF EXISTS "${nameOf(url)}"`);
