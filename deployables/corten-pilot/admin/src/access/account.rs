@@ -5,11 +5,11 @@
 //!
 //! Each form posts an `intent` to the workspace, as admin-web's do, and is refused (403) unless
 //! the viewer has what admin-web shows it for: `accounts.manage` for the profile and lifecycle,
-//! the platform admin role for badges and for a user's status and contact methods, `memberships.manage` for memberships and invitations,
-//! and `security.manage` for users and API keys (a user's own, unless a platform admin). A write
-//! goes back to its tab, read after its receipt. A key's create or rotate answers with the page
-//! and its one-time secret (never in an address). A refusal (4xx) is the page with the API's
-//! words.
+//! the platform admin role for badges and for a user's status and contact methods,
+//! `memberships.manage` for memberships and invitations, and `security.manage` for users and API
+//! keys (a user's own, unless a platform admin). A write goes back to its tab, read
+//! after its receipt. A key's create or rotate answers with the page and its one-time secret (never
+//! in an address). A refusal (4xx) is the page with the API's words.
 //!
 //! An invitation Identity saved or resent is then emailed by Auth. When Auth did not confirm it,
 //! the address carries a code (`?unsent=`) and the page says so: with Resend, or when to try again

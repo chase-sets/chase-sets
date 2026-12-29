@@ -864,49 +864,51 @@ fn UserCard<'a>(t: Acc, p: Pilot, id: &'a str, user: &'a User, admin: bool) -> i
                 </label>
                 <button type="submit" class={outline()}>{t.user_detail_update_profile()}</button>
             </form>
-            if admin { <div class={Actions}>
-                if user.status == "active" {
-                    <Confirmed
-                        p={p}
-                        id={id}
-                        intent="suspend-user"
-                        hidden={&hidden}
-                        target={&user.user_id}
-                        label={t.user_detail_suspend()}
-                        title={&t.user_detail_suspend_confirm_title(who).to_string()}
-                        description={&t.user_detail_suspend_confirm_description(who).to_string()}
-                        note={None}
-                        confirm={t.user_detail_suspend_confirm_action()}
-                        small={false}
-                    />
-                } else {
-                    <Act
-                        id={id}
-                        intent="reactivate-user"
-                        hidden={&hidden}
-                        label={t.user_detail_reactivate()}
-                        primary={true}
-                        small={false}
-                    />
-                }
-            </div>
-            <form class={Row} method="post" action={action(id)}>
-                <input type="hidden" name={f.intent} value="add-user-contact-method">
-                <input type="hidden" name={f.user_id} value={&user.user_id}>
-                <label class={Field}>
-                    <span>{t.user_detail_contact_method_type()}</span>
-                    <select name={f.contact_method_type} required>
-                        for kind in CONTACT_METHOD_TYPES {
-                            <option value={kind}>{contact_type(t, kind)}</option>
-                        }
-                    </select>
-                </label>
-                <label class={Field}>
-                    <span>{t.user_detail_contact_method_value()}</span>
-                    <input name={f.contact_method_value} required>
-                </label>
-                <button type="submit" class={outline()}>{t.user_detail_add_contact_method()}</button>
-            </form> }
+            if admin {
+                <div class={Actions}>
+                    if user.status == "active" {
+                        <Confirmed
+                            p={p}
+                            id={id}
+                            intent="suspend-user"
+                            hidden={&hidden}
+                            target={&user.user_id}
+                            label={t.user_detail_suspend()}
+                            title={&t.user_detail_suspend_confirm_title(who).to_string()}
+                            description={&t.user_detail_suspend_confirm_description(who).to_string()}
+                            note={None}
+                            confirm={t.user_detail_suspend_confirm_action()}
+                            small={false}
+                        />
+                    } else {
+                        <Act
+                            id={id}
+                            intent="reactivate-user"
+                            hidden={&hidden}
+                            label={t.user_detail_reactivate()}
+                            primary={true}
+                            small={false}
+                        />
+                    }
+                </div>
+                <form class={Row} method="post" action={action(id)}>
+                    <input type="hidden" name={f.intent} value="add-user-contact-method">
+                    <input type="hidden" name={f.user_id} value={&user.user_id}>
+                    <label class={Field}>
+                        <span>{t.user_detail_contact_method_type()}</span>
+                        <select name={f.contact_method_type} required>
+                            for kind in CONTACT_METHOD_TYPES {
+                                <option value={kind}>{contact_type(t, kind)}</option>
+                            }
+                        </select>
+                    </label>
+                    <label class={Field}>
+                        <span>{t.user_detail_contact_method_value()}</span>
+                        <input name={f.contact_method_value} required>
+                    </label>
+                    <button type="submit" class={outline()}>{t.user_detail_add_contact_method()}</button>
+                </form>
+            }
             if !user.contact_methods.is_empty() {
                 <ul class={Methods}>
                     for method in &user.contact_methods {
@@ -916,14 +918,16 @@ fn UserCard<'a>(t: Acc, p: Pilot, id: &'a str, user: &'a User, admin: bool) -> i
                                 <span class={toned(BadgeTone::Success)}>{t.user_detail_verified()}</span>
                             } else {
                                 <span class={toned(BadgeTone::Warning)}>{t.user_detail_unverified()}</span>
-                                if admin { <Act
-                                    id={id}
-                                    intent="verify-user-contact-method"
-                                    hidden={&[(f.user_id.as_str(), user.user_id.as_str()), (f.contact_method_id.as_str(), method.contact_method_id.as_str())]}
-                                    label={t.user_detail_verify()}
-                                    primary={false}
-                                    small={true}
-                                /> }
+                                if admin {
+                                    <Act
+                                        id={id}
+                                        intent="verify-user-contact-method"
+                                        hidden={&[(f.user_id.as_str(), user.user_id.as_str()), (f.contact_method_id.as_str(), method.contact_method_id.as_str())]}
+                                        label={t.user_detail_verify()}
+                                        primary={false}
+                                        small={true}
+                                    />
+                                }
                             }
                         </li>
                     }
