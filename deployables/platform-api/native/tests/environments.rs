@@ -28,6 +28,7 @@ const CHANGES: &[&str] = &[
 /// The changes only previews make natively.
 const IN_PREVIEWS: &[&str] = &[
     "DELETE /api/settlement/accounts/{accountId}/payout-review-hold",
+    "POST /api/marketplace/account/payment-methods/{instrumentId}/default",
     "POST /api/settlement/accounts/{accountId}/payout-review-hold",
     "POST /api/settlement/clearance-policy",
     "POST /api/settlement/payout-bounds-policy",

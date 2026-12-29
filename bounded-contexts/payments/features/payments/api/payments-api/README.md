@@ -1,9 +1,10 @@
 # Payments API
 
-Eleven reads of what an account pays, under `/api/marketplace/account`, for the
+Twelve reads of what an account pays and one change, under `/api/marketplace/account`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
-routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `payments`. Both read the same
-tables, so requests may be split between them. Nothing here writes or asks the payment provider.
+routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `payments`. Both use the same
+tables and events, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT` with
+`payments:writes` leaves the change to the TypeScript API. Nothing here asks the payment provider.
 
 | Route | Handler |
 | --- | --- |
@@ -18,9 +19,11 @@ tables, so requests may be split between them. Nothing here writes or asks the p
 | `GET /account/payments/{id}` | `payments.rs` |
 | `GET /account/payments/{id}/timeline` | `payments.rs` |
 | `GET /account/wallet-fundings` | `funding.rs` |
+| `GET /account/wallet-fundings/{fundingId}` | `funding.rs` |
+| `POST /account/payment-methods/{instrumentId}/default` | `chosen.rs` |
 
-The host relays the rest: every write, a payment read with `readProcessorStatus=1`, which asks the
-provider, and `wallet-fundings/availability` and `wallet-fundings/{fundingId}`.
+The host relays the rest: every other write, a payment read with `readProcessorStatus=1`, which asks
+the provider, and `wallet-fundings/availability`, which needs settings this host is not given.
 
 ## Who may read what
 
@@ -31,6 +34,25 @@ provider, and `wallet-fundings/availability` and `wallet-fundings/{fundingId}`.
 3. What confirms a payment with the provider is told only while the payment can be confirmed.
 4. The provider's references for a saved method are never told. Checkout is offered only the methods it
    can use, without what the page that manages them shows besides.
+5. Choosing the method an account pays with needs `orders.manage`, also for an agent. The body names the
+   account the caller was shown, and another one is 409 `account_changed`.
+
+## The method an account pays with
+
+1. The caller gives each change an id, a random UUID in small letters. The change has a stream of its
+   own, `payments.saved-checkout-instrument-attempt-<hash>`, with one event when it is begun and one when
+   it is done. `attempts.rs` names it as `runtime.ts` does, so either host answers for what the other did.
+2. The rows, the note in `payments_saved_checkout_instrument_audit`, what is published of the methods and
+   the end of the change are one transaction. It holds the locks of the change and of the account's
+   methods, which everybody takes who changes either.
+3. The same change again is answered with the method as it is now. The same id for another method, or by
+   another actor, is 409 `attempt_conflict`. A method that is removed or another account's is 404.
+4. Whatever fails is 503 `attempt_unconfirmed`, because the change may have been made. The same request
+   again tells, and makes it if it was not.
+5. `payments.checkout-affordances-published` carries all of the account's methods. Where they are more
+   than one event holds, there are several, and each has as many as fit of those that can still be used.
+   Each `occurred_at` is when it was stored, a moment after its `publishedAt`. The TypeScript writes the
+   same time into both.
 
 ## Settings
 
@@ -53,6 +75,13 @@ The host reads `DATABASE_URL_PAYMENTS`, `DATABASE_URL_COMMERCIAL_TERMS` and
    `event_projection_recovery_markers`, `event_store_events`, `event_subscription_applications` and
    `event_subscription_checkpoints`.
 
+For the change it needs besides:
+
+1. `UPDATE` on `payments_saved_checkout_instruments`, and `SELECT` and `INSERT` on
+   `payments_saved_checkout_instrument_audit`.
+2. `INSERT` on `event_store_events`, and `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`.
+3. `USAGE` on the sequence `event_store_events_global_position_seq`.
+
 In Commercial Terms it needs `SELECT` on `platform_policy_documents`, and in Settlement on
 `settlement_wallet_pages`, `settlement_wallet_spend_holds` and `event_store_events`.
 
@@ -71,14 +100,16 @@ In Commercial Terms it needs `SELECT` on `platform_policy_documents`, and in Set
    same ones, unless `Chase-Sets-Read-Target-Context` names another context: then it waits for that
    context's.
 6. What is stored and cannot be read is 500, and the answer does not say why: a history that no payment
-   has, a fee policy, an order's photos. The TypeScript routes answer 400, except for
-   an order's photos.
+   has, a fee policy, an order's photos. The TypeScript routes answer 400, except for an order's photos
+   and for an event of a payment or a wallet that they do not know.
 7. What a checkout costs never has a part paid from the balance. That needs the buyer's agreement to
    the current Terms of Service, and the ones that are published cannot be agreed to yet. A buyer who
    asks for it and has a balance is told so. So `checkout/status` does not wait for what buyers agreed
    to, as the TypeScript API does. `incumbent_tests.rs` fails once they can be agreed to.
-8. A `HEAD` of the wallet fundings needs what its `GET` needs. The TypeScript route asks for
-   `orders.manage` and refuses an agent.
+8. A `HEAD` of the wallet fundings or of one needs what its `GET` needs. The TypeScript routes ask for
+   `orders.manage` and refuse an agent.
+9. One wallet funding is read from its own events, not from the page behind the list. Events that make no
+   funding are 500, as in the TypeScript.
 
 ## Proof
 
