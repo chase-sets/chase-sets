@@ -392,7 +392,11 @@ mod tests {
             ("/api/public-presence/admin/waitlist/waves/4/admit", 400),
             ("/api/public-presence/admin/waitlist/waves/1/admit", 413),
         ] {
-            let rule = rule(if path.contains("/waves/") { ADMIT } else { COHORT });
+            let of = match path.contains("/waves/") {
+                true => ADMIT,
+                false => COHORT,
+            };
+            let rule = rule(of);
             let mut call = call(rule, path, "");
             call.body = Body::new(async { Err(Unread::TooLarge) });
             let refused = handlers().answer(rule, call).await.unwrap();

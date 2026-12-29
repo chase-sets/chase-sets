@@ -12,7 +12,7 @@
     "src/lib.rs": "e131923d9ab1b5c180304cddb34163da81c699bc7fb1e345376150e0610be4ad",
     "src/message.rs": "2486412458961f901fb235953beaea9e31a204af1e2e9046adbb59dffbc6b63b",
     "src/promo.rs": "ed6ad803dcade840aa684f84ba94c32c8f35e802fbd20392c37861f0d9681b76",
-    "src/routes.rs": "ba2da2f8d0e279fb22f4d1c095b1b85912344b7e9b9165696886eaa03acbc193",
+    "src/routes.rs": "63618d9443fa9f825d46b92d70f7e269562f7308f2b2238f1508ccacaed96302",
     "src/signup.rs": "958b829ddc8647d17ec7dc30f8521f1a9796b82c52df9d0e3fe8fc3e9f271ed8",
     "src/standing.rs": "738a520b41e48a5bd3f352930689ee6a38b6a8fbca2e75c2578bc95c3adc7ec4",
     "src/waitlist.rs": "33a6370242c3dfa9e75d401a7c6070e66082818791e9e7b1f05e3790462e887a",
