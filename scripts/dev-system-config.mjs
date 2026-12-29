@@ -382,7 +382,9 @@ export const browserE2ePlatformAdminEnv = Object.freeze({
   PLATFORM_ADMIN_PASSWORD: "browser-e2e-platform-admin-password",
 });
 
+// Browser tests read right after a save, so they show a page that stops waiting too early.
 export const browserE2eReadConsistencyEnv = Object.freeze({
+  READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: "true",
   READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED: "true",
 });
 
