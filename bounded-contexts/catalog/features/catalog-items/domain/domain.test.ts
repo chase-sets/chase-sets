@@ -403,7 +403,36 @@ describe("CatalogItem aggregate", () => {
         displayIdentity: currentDisplayIdentity(state),
       });
 
-      expect(events[0].type).toBe("catalog.catalog-item.published");
+      expect(events.map((event) => event.type)).toEqual(["catalog.catalog-item.published"]);
+    });
+
+    it("names an item whose title is still its own id as it is published", () => {
+      const state = { ...draftWithBlueprint(), title: l10n(itemId) };
+      const events = decide(decideCatalogItem, state, {
+        type: "PublishCatalogItem" as const,
+        displayIdentity: { ...currentDisplayIdentity(state), resolvedTitle: "Pikachu 25", resolvedSubtitle: "Jungle" },
+      });
+
+      expect(events).toEqual([
+        {
+          type: "catalog.catalog-item.display-identity-resolved",
+          data: {
+            catalogItemId: itemId,
+            languageCode: "en",
+            title: "Pikachu 25",
+            subtitle: "Jungle",
+            displayTemplateKey: "item-title",
+            displayTemplateTargetKind: "global",
+            displayTemplateTargetId: null,
+            displayIdentityHash: "identity-hash",
+            resolverVersion: 3,
+            resolvedAt: "2026-09-05T00:00:00.000Z",
+            resolutionStatus: "resolved",
+            missingTokens: [],
+          },
+        },
+        { type: "catalog.catalog-item.published", data: { blueprintId: bpId } },
+      ]);
     });
 
     it("rejects publish without blueprint", () => {

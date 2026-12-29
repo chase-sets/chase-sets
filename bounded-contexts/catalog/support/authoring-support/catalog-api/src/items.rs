@@ -329,7 +329,7 @@ pub async fn command(
         uses::none(commands.db, uses::ITEM, &id).await?;
     }
     let told = match command.decide(seen.now.as_ref())? {
-        Some(event) => commands.change(&stream, &id, seen, event).await?,
+        Some(event) => commands.change(&stream, &id, seen, [event]).await?,
         None => seen.answer(&id)?,
     };
     Ok(Some(Answer::new(status, told)))

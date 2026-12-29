@@ -249,6 +249,21 @@ export function userUnavailable() {
   };
 }
 
+/** The answer when an email that nobody proved here already belongs to a User. */
+export function emailAlreadyTaken() {
+  return {
+    error: {
+      code: "email_already_taken",
+      message: t("auth.support.apiSupport.registerRoutes.a.user.already.exists.for.that"),
+    },
+  };
+}
+
+/** The answer when a first proof ended what a sign-in rests on while it was under way. */
+export function signInEnded() {
+  return { error: { code: "sign_in_ended", message: t("auth.support.apiSupport.support.signInEnded") } };
+}
+
 export function createOwnedUserDisplayName(contactValue: string) {
   return contactValue.includes("@") ? contactValue.split("@")[0] : contactValue;
 }

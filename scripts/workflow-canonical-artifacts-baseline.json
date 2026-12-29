@@ -1,20 +1,15 @@
 {
   "version": 2,
   "discovery": {
-    "scannedFiles": 91,
-    "scannedSurfaces": 47
+    "scannedFiles": 89,
+    "scannedSurfaces": 46
   },
   "playwrightUploadFence": {
-    "trackedFiles": 91,
-    "workflowFiles": 84,
+    "trackedFiles": 89,
+    "workflowFiles": 82,
     "compositeActionFiles": 7
   },
   "surfaces": [
-    {
-      "workflowFile": ".github/workflows/browser-boundary-diagnostics.yml",
-      "outPath": "artifacts/browser-boundary-diagnostics/summary.json",
-      "uploadPath": "artifacts/browser-boundary-diagnostics/summary.json"
-    },
     {
       "workflowFile": ".github/workflows/catalog-provider-refresh-watch.yml",
       "outPath": "artifacts/release-health/catalog-provider-refresh-status.json",

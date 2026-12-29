@@ -43,6 +43,7 @@ mod bulk_cart_sheet;
 mod bulk_reprice_page;
 mod cart_item;
 mod channels_page;
+mod check_details_page;
 mod checkout_page;
 mod checkout_start_page;
 mod command_center_page;
@@ -134,6 +135,7 @@ pub use channels_page::{
     ChannelsPending, EbayCheckPanel, EbayLabelsPage, EbayMatchesPage, EbayNewListingsPage, EbayPage, EbaySalesId, EbaySalesPanel,
     ExtensionPairingId, ExtensionPairingPanel, OrdersToCheckId, OrdersToCheckPanel,
 };
+pub use check_details_page::CheckDetailsPage;
 pub use checkout_page::{BuyConfirmationPage, CheckoutPage, CheckoutRecovery};
 pub use checkout_start_page::CheckoutStartPage;
 pub use command_center_page::CommandCenterPage;
@@ -231,6 +233,7 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::stack::Stack,
     platform::ui::icon::Icon,
     platform::ui::missing_picture::MissingPicture,
+    platform::ui::missing_picture::lost::COMPONENT,
     Button,
     Badge,
     platform::ui::chip::Chip,
@@ -777,6 +780,7 @@ pub fn Frame<'a, H: Render, C: Render>(
                 <div page id={SellerTabsId}>
                     if shell { <market_nav::SellerShortcuts p={p} req={req} viewer={viewer} /> }
                 </div>
+                <platform::ui::missing_picture::LostPictures words={p.shell_picture_lost()} />
                 <Toasts>
                     <Toaster
                         close={p.shell_toast_close()}

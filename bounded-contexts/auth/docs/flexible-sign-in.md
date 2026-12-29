@@ -30,6 +30,27 @@ Public `POST /api/auth/guest-checkout/start` always starts without Guest Contact
 
 Marketplace registration keeps passkey as the first path, but phone code, email magic link, password, and social login are first-class alternatives.
 
+## The First Proof Of An Email Or Phone
+
+A person can register with a password and confirm their email later. Until a User has proven one email or phone, what was set up for it belongs to whoever proves one first. `applyFirstProof` holds that rule, and an email link, a phone code, a social login whose provider verifies the email, an invitation and a guest checkout claim all call it before they verify the contact method and start a Session.
+
+When the browser is already signed in as that User, nothing ends. Otherwise the first proof ends what was set up before it:
+
+- Passkeys and linked logins no longer sign anybody in, and earlier Sessions, unfinished Account selections, connected extensions and linked agents end.
+- The password is set aside. It signs nobody in until the person confirms or replaces it.
+- An email or phone entered before the proof and not confirmed since does not sign anybody in to that User, also while the proof is still being finished.
+- What the person sees in the Account stays for them to review: the display name, other contact methods, addresses, members and API keys.
+
+The sign-in answer then carries `firstProof: true`, and the marketplace opens `/account/check-details`, which says what ended and asks for the password. `GET /api/auth/password` answers `needs-confirmation` while one is set aside. `POST /api/auth/password/confirm` with the old password puts it back in use, at the same rate limits as password sign-in, and `POST /api/auth/password` sets another. Skipping the page is safe: the password stays unusable, and password sign-in answers `403 password_needs_confirmation` to somebody who types it correctly.
+
+`auth_first_contact_proofs` keeps one row per User who proved a first contact method; `ended_earlier` says whether the proof ended something. It is Auth's own record, not a projection, so no reset or rebuild may clear it. The row is written together with the changes to Auth's credentials, before anything else ends. It counts as settled when a sign-in follows, so a proof that stopped part way is finished, and told to the person, by the next one.
+
+Every sign-in carries when it began (`SignInEvidence`): the moment its link, code, ceremony or Account selection was stored, or the moment the request read the clock. `requireStandingEvidence` compares it with the recorded proof in the transaction that stores a Session Token, an Account selection, a password or a passkey, under the same lock as the proof. A sign-in that a first proof overtook is therefore refused with `401 sign_in_ended`, whichever finishes first. Agent and extension grants make the same check after they are stored and are taken back.
+
+Whether a person is new is Identity's answer, not Auth's: Auth's copy of a User can lag. `createPersonalIdentity` returns `userExisted`, and a route that proves an address then applies the first-proof rule. Registering an email that already has a User answers `409 email_already_taken` unless the password is the one already stored.
+
+A Session whose primary email is not verified does not hold `memberships.manage` either, so nobody is let into the Account before its email is proven. A linked agent holds no more than the person it acts for, and a User that Auth's copy does not have yet counts as not verified.
+
 ## Setting Or Changing A Password
 
 A signed-in person sets or changes their own password with `POST /api/auth/password` (`currentPassword`, `newPassword`).
@@ -48,11 +69,13 @@ No security notice is sent yet, because Auth has no message for it. Agent grants
 
 A signed-in person adds a passkey with `POST /api/auth/passkeys/register` and `addToSignedInUser: true`. That needs what setting a password without the current one needs: the person's own Auth Session, started within the same 10 minutes. Guest checkout, linked agents and posts from another origin are refused before the challenge is used, and so is a request nobody is signed in for. Adding one ends no Session.
 
+The page gives every new passkey a random WebAuthn user id. A device keeps one passkey per site and user id, so with a fixed one, such as the email, a second passkey added on the same device would take the first one's place there while Auth still listed the first and counted it as a way to sign in.
+
 Without `addToSignedInUser` the same call registers a new person, whoever the browser acts for. A shopper with a guest checkout gets a new Account like any visitor, and so does somebody who is already signed in. Nothing is added to the guest checkout, its orders or the signed-in User; saving a guest order to an Account stays the guest checkout claim. Every other registration method works the same way.
 
 ## Seeing And Removing Passkeys
 
-`GET /api/auth/passkeys` lists the signed-in person's own passkeys: Auth's id for each, when it was added and when it last signed them in. It never returns the authenticator's credential id, the public key or the counter. The passkey row is written when it is added and at each sign-in, so its last write after that is its last use.
+`GET /api/auth/passkeys` lists the signed-in person's own passkeys: Auth's id for each, when it was added and when it last signed them in. It never returns the authenticator's credential id, the public key or the counter. The passkey row is written when it is added and at each sign-in, so its last write after that is its last use. `otherWays` names how the person can sign in without any one of them (`password`, `magic-link`, `passkey` for another passkey, or a linked provider's name), which the page says before it removes one. It is read from Auth's own copies; the removal checks again.
 
 `POST /api/auth/passkeys/:id/remove` removes one. It needs what adding one needs, the person's own Auth Session started within the last 10 minutes, and like a password change it is refused without our own `Origin`.
 
@@ -64,6 +87,12 @@ Without `addToSignedInUser` the same call registers a new person, whoever the br
 - The same request can be sent again, and finishes a removal that failed part way. A passkey that is not the person's, or is already gone, gets the same answer and changes nothing.
 
 The authenticator keeps its own copy, so a phone or password manager may still offer a removed passkey until the person deletes it there.
+
+A refused `POST /api/auth/passkeys/sign-in` is a 401 with one of three codes, and none depends on whether the typed email has an account:
+
+- `passkey_unknown`: Auth has no such passkey. The page asks the browser to stop offering it with `PublicKeyCredential.signalUnknownCredential`, where that exists, naming only the credential id the browser itself sent.
+- `passkey_refused`: the passkey is not of the email's User, or its signature did not verify. The browser is told nothing, because the passkey may still sign somebody in.
+- `passkey_challenge_expired`: the challenge ran out or was used. Registering answers this too, also for a credential it cannot verify.
 
 ## Phone Code
 

@@ -58,7 +58,6 @@ const reviewedSites = {
   "scripts/merge-qualification.mjs": 1,
   "scripts/platform-smoke.mjs": 9,
   "scripts/project-status-sync.mjs": 1,
-  "scripts/provider-object-disposition/browser-boundary/bootstrap.mjs": 1,
   "scripts/provider-webhook-lifecycle.mjs": 3,
   // Lists workflow runs only.
   "scripts/registry-cleanup-workflow.mjs": 1,
@@ -90,7 +89,7 @@ const reviewedSiteContexts = {
     "bd34e41cc4029aaee047727309d7db0168fc37af77eeffb7cddaf1064a30adf0",
   ".github/workflows/platform-merge-qualification.yml":
     "9cf77243f7f8d72afe23dfc74edc861c9cb0fb301065d90eca041212198a9884",
-  ".github/workflows/platform-pr.yml": "f450bb50711a09ea64eb9750d8564849b979dd874f2c684e869a82f74872a4a6",
+  ".github/workflows/platform-pr.yml": "66526a8468afafcee6504eb68d66a7aeb06de86ce9180fbb46e5bc2f09b5860c",
   ".github/workflows/platform-preview-cleanup-worker.yml":
     "d1ed697cf2b9fdb7aba944f082da9944cbf0820a6b0b38052e3ad88d80a69cc8",
   ".github/workflows/platform-preview-cleanup.yml": "3c611eb68eb498a537e5b0cb057d661d019af1c4ab8cb003f213fcddb3913b76",
@@ -120,15 +119,13 @@ const reviewedSiteContexts = {
   "scripts/merge-qualification.mjs": "c06b0510a1c99f48aa91a65023579205d46d46aa64e6fdcf07ac6d1f50cf1b7a",
   "scripts/platform-smoke.mjs": "dea44ac57695bf774386762efe616573a62fb34cb3ed1bf7f8d1a4b9c94ac257",
   "scripts/project-status-sync.mjs": "d252047a30e103137afaf7838ab13af78e13926272cca8a85509e3087b3f2acc",
-  "scripts/provider-object-disposition/browser-boundary/bootstrap.mjs":
-    "f80e3e9f0740b6ad3dd65abd4390807146f896f57abae2edb2bcaff8b146d349",
   "scripts/provider-webhook-lifecycle.mjs": "60348f37a131d7b5e12d49396282334dd776a15bb4a75476efcb88cb774ea9f9",
   "scripts/registry-cleanup-workflow.mjs": "e2bb24b2f7104f538a37cdfad6e20e7888ecbfccb68e2f8eeb481ad5ba4ec167",
   "scripts/release-health-db-duration-drift.mjs": "eac11de38cedc71c18765cc68ecf7c77d00b11e8c439e30d40cf0c58cb44f6ff",
   "scripts/release-health-delivery-health.mjs": "de432bacabc40e3bc527ffb8e29fadaf528154d9a4cf8cae8fbf2500f7d4b9eb",
   "scripts/release-health-flake-digest.mjs": "0ee1a81373c631134239aae2ae24e2124bf8919a695e6c856514977cbabdee2f",
   "scripts/release-health-merge-group-failure-signatures.mjs":
-    "2f693946381c20c605a2683dbfa9b0d79b693845131c74c8191198da0eeca0ea",
+    "64bbb047a8836450c56bd316f4ca5a63b448d26a458398ba7da73d6805d46fe0",
   "scripts/release-lock-monitor.mjs": "2b383c4870bdeba629901c995aa95cb7aabac8c3ff3b3a097a9157ae3b88a384",
   "scripts/served-marketplace-smoke.mjs": "e38a01c10745303740db6c043d394dc2b0279e90f4b6734bc7053c56528b5f06",
   "scripts/staging-evidence-authority.mjs": "21fac8a5bed15b704efe60f8c10326334354ab0376aee2906af0f72d70b3b20b",

@@ -22,6 +22,7 @@ import { fileURLToPath } from "node:url";
 import { parseAllDocuments } from "yaml";
 import { GIT_LISTING_MAX_BUFFER } from "../lib/git-listing.mjs";
 import { acquireHeavySlot } from "../lib/heavy-slot.mjs";
+import { CLI_NAMES, scanRustPostgresClients } from "./rust-postgres-client-rule.mjs";
 
 export const managedPostgresClientPolicyVersion = "managed-postgres-client-policy/v1";
 export const managedPostgresClientPolicySource = "git ls-files -z --cached --stage";
@@ -74,7 +75,6 @@ const DATA_EXTENSIONS = new Set([
 const DRIVER_PACKAGES = new Set(["pg", "pg-pool", "pg-native", "postgres", "pg-promise", "knex", "slonik"]);
 const PARSER_PACKAGES = new Set(["pg-connection-string"]);
 const TEST_PACKAGES = new Set(["vitest", "@playwright/test", "node:test"]);
-const CLI_NAMES = "psql|pg_dump|pg_restore|pg_dumpall";
 const CLI_LITERAL = new RegExp(`^(?:exec\\s+)?(?:${CLI_NAMES})(?:\\s|$)`, "u");
 const SHELL_CLI = new RegExp(`(?<![\\w./-])(?:${CLI_NAMES})(?![\\w./-])`, "gu");
 const SHELL_CONTAINER_EXEC = /\b(?:docker|podman|kubectl|compose)\b[^\n;|&]*\bexec\b/u;
@@ -230,7 +230,7 @@ const projectionRunner = {
     "../../event-core-postgres/native-read-model/Cargo.toml":
       "80cbb4f1dec404abddcc6a1ed1126f0b620b97ec42074f2330cd0662fe477b64",
     "../../event-core-postgres/native-read-model/src/lib.rs":
-      "54e382fd6dee6cdcc37ecdcf623a2298da76bc3a1953315fb7b1fc6aded8f657",
+      "33ce5c4a101c1394139e8d9019e1984cb47a3d5bcfe21379cb1d0c69bcac30fd",
     "../../event-core-postgres/native-read-model/src/event_page.rs":
       "669c0fd6f248474e6bf673ff9e96c068bb6edfe2492d3956c42c2924c0c7e49c",
     "../../bounded-context-runtime/native/Cargo.toml":
@@ -316,7 +316,7 @@ const projectionRunner = {
     // Recovers and retries a group's member subscriptions under its one lease.
     "src/postgres/group_recovery.rs": "32cdff18b2eff419b26eccd19892ea157e965da48dc0f9d61621643f8662e26f",
     // A reaction's read of one target stream and its append to it.
-    "src/postgres/append.rs": "cba9b2e5b94c8efcdab0e9fe76288299c21d35ebc96694ab8b87ceda8f5ecf1e",
+    "src/postgres/append.rs": "525812dc46a998d7f31c6c76d508da4d8f2664ca4d432a8ec1f637d3be9a3b3d",
     // A read-only session on each further database a runner reads or settles requests on.
     "src/postgres/contexts.rs": "60b29cdd1b8abb7ebf45bddeac3b981ad86ef8f5be3e5f3920b7af6aab55edc8",
     // Reads and settles the reservation an append to a listing or to an item's categories must respect.
@@ -361,7 +361,7 @@ const categoryHost = {
     // Which groups and checkpoints the idle check reads in each context.
     "src/projections/idle.rs": "9bdcccb9cf34b4a9598cf40356795f0b2b3297eecfeba2e9ecc93aa51883271c",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "7d9e7231e6fcf976d4dd384e5832dfdbe011a59bfca0b12bcafbc1795d759160",
+    "src/projections/shared.rs": "1d4421351f87ced674cfc90c27eea7e080e5933aa76367678f969667d250830d",
     // The registry of scheduled jobs served through the shared runner's job pass.
     "src/projections/jobs.rs": "055971861e17dd0ce54bf56d63ff42074b5670ecb6031b66018ed3306b76eb1c",
     // Every retention sweep, run by the one job that crosses contexts.
@@ -381,9 +381,9 @@ const categoryHost = {
     "src/projections/work_signals.rs": "69c370f1c129532e20eb13140f6117a9163ba308bbc93df121411678d5d3bf91",
     // Runs the work signal cleanup against the parity test's databases.
     "examples/work_signal_cleanup_runner_parity.rs": "27ac405cf996c7fef9dadfa472536fe0ff90bafbd069bfde47679bc00e692a8e",
-    "src/projections/tests.rs": "929e311792b22b8e4fcc856d8eff1e4325c2e3bc8966c8b80d7cc94f43369fdf",
+    "src/projections/tests.rs": "6b6a6b2731fac85603051f1fb5c494761f2e41d20f4ed8520713f9a33bf9333a",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
-    "src/bin/native-group-census.rs": "05616bed09092586036068ec53e73dfe107dcbfd09cea67ece323afce0fedce4",
+    "src/bin/native-group-census.rs": "dcb9a399504d2c8faff6dff75f6de791f1968332e2f3d72146cf3360b04bb64d",
   },
 };
 const searchWriter = {
@@ -1008,7 +1008,7 @@ export function classifyTrackedFiles({ entries, readBytes, isIgnored, head }) {
   };
 }
 
-function listTrackedEntries(repoRoot) {
+export function listTrackedEntries(repoRoot) {
   const output = execFileSync("git", ["ls-files", "-z", "--cached", "--stage"], {
     cwd: repoRoot,
     encoding: "utf8",
@@ -2109,7 +2109,17 @@ function main() {
     console.error(`${member.class}: ${member.path}: ${(member.reasons ?? []).join("; ")}`);
     if (member.reachability.length > 0) console.error(`  reached: ${member.reachability.join(" -> ")}`);
   }
+  // This rule judges Rust by what it says. The hashes above judge it by whether it changed. Both must pass.
+  const rust = scanRustPostgresClients({
+    entries: listTrackedEntries(process.cwd()),
+    readBytes: (filePath) => readFileSync(filePath),
+  });
+  console.log(`rust client rule: read ${rust.read} files; violations ${rust.violations.length}`);
+  for (const violation of rust.violations) {
+    console.error(`rust-client-rule: ${violation.path}:${violation.line}: ${violation.message}`);
+  }
   const failures = managedPostgresClientPolicyFailures(report);
+  if (rust.violations.length > 0) failures.push("rust-client-rule");
   if (failures.length > 0) {
     console.error(`managed-postgres-client-policy failed: ${failures.join(", ")}`);
     process.exitCode = 1;

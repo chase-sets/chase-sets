@@ -18,11 +18,15 @@ import {
   lookupInvitationAttempt,
   parseJourneyInput,
 } from "../../features/invitation-acceptance/api/journey";
+import { answerSetAsidePassword, applyFirstProof, withFirstProof } from "../../features/sign-in/api/first-proof";
 import { InvitationAttemptError } from "../../features/invitation-acceptance/domain/attempt";
 import { invitationAttemptRollout } from "../../features/invitation-acceptance/api/rollout";
 import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
 import {
   consumeChallenge,
+  readSignInClock,
+  SignInEndedError,
+  writeSignInCredential,
   getPasswordCredentialByUserId,
   upsertPasskeyCredential,
   upgradePasswordCredentialHash,
@@ -30,7 +34,7 @@ import {
 } from "../auth-support/store";
 import { verifyPasskeyRegistration } from "../auth-support/webauthn";
 import { getSafeSameSitePath } from "../auth-support/same-site-path";
-import { startInteractiveAuth, type AuthServices } from "../runtime-support/services";
+import { isEmailVerified, startInteractiveAuth, type AuthServices } from "../runtime-support/services";
 import { isUserUnavailable, UserUnavailableError } from "../runtime-support/user-availability";
 import {
   createIdentityMutations,
@@ -41,6 +45,7 @@ import {
   readRegistrationConsentRejection,
   readIdentityDisplayNameRejection,
   resolveUnaffirmedRegistrationConsent,
+  signInEnded,
   userUnavailable,
   type AuthApiApp,
 } from "./support";
@@ -293,6 +298,7 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
           parseJourneyInput(body, idempotencyKey),
           c.req.raw,
           getBootstrapContext(c),
+          c.var.actor,
         );
         if (result.type === "attempts-not-active")
           return c.json(
@@ -311,6 +317,7 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
         return c.json(result);
       } catch (error) {
         if (error instanceof UserUnavailableError) return c.json(userUnavailable(), 403);
+        if (error instanceof SignInEndedError) return c.json(signInEnded(), 401);
         if (error instanceof InvitationAttemptError)
           return c.json(
             { error: { code: error.code, message: t("auth.invitationAttempt.safeRecovery") } },
@@ -375,6 +382,7 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
     }
 
     // Read before the passkey ceremony so a failed wave lookup cannot spend the challenge.
+    const began = { since: await readSignInClock(services.db) };
     const existingUser = await services.identity.getUserByEmail(invitation.email);
     if (isUserUnavailable(existingUser)) return c.json(userUnavailable(), 403);
     const foundersBetaAccessStartedAt =
@@ -428,6 +436,23 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
       userId = createdIdentity.userId;
     }
 
+    // The invitation proves the email, for a User made a moment ago as for one Auth already knows.
+    const firstProof =
+      existingUser || createdIdentity?.userExisted
+        ? await applyFirstProof(services, identityMutations, {
+            userId,
+            contact: { type: "email", value: services.identity.normalizeEmail(invitation.email) },
+            verified: existingUser ? isEmailVerified(existingUser, invitation.email) : false,
+            actor: c.var.actor,
+            context: getBootstrapContext(c),
+          })
+        : null;
+    if (firstProof?.outcome === "refused") return c.json(userUnavailable(), 403);
+    const evidence = firstProof ?? began;
+    if (firstProof && body.password) {
+      await answerSetAsidePassword(services, { userId, password: String(body.password) });
+    }
+
     const existingPasswordCredential = body.password ? await getPasswordCredentialByUserId(services.db, userId) : null;
     const existingPasswordVerification = existingPasswordCredential
       ? await services.auth.verifyPassword(String(body.password), existingPasswordCredential.secret_hash)
@@ -453,11 +478,10 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
         userId,
         credentialId,
       });
-      await upsertPasswordCredential(services.db, {
-        credentialId,
-        userId,
-        secretHash: await services.auth.hashPassword(String(body.password)),
-      });
+      const secretHash = await services.auth.hashPassword(String(body.password));
+      await writeSignInCredential(services.pool, { userId, evidence }, (db) =>
+        upsertPasswordCredential(db, { credentialId, userId, secretHash }),
+      );
     } else if (existingPasswordCredential && existingPasswordVerification?.upgradedHash) {
       // Transparent migration: strengthen a legacy/weak hash on this successful verify.
       await upgradePasswordCredentialHash(services.db, {
@@ -473,20 +497,13 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
         userId,
         credentialId,
       });
-      await upsertPasskeyCredential(services.db, {
-        credentialId,
-        userId,
-        externalCredentialId: verifiedPasskey.externalCredentialId,
-        label: String(body.label ?? ""),
-        publicKey: verifiedPasskey.publicKey,
-        signCount: verifiedPasskey.signCount,
-        credentialDeviceType: verifiedPasskey.credentialDeviceType,
-        credentialBackedUp: verifiedPasskey.credentialBackedUp,
-      });
+      const passkey = { ...verifiedPasskey, credentialId, userId, label: String(body.label ?? "") };
+      await writeSignInCredential(services.pool, { userId, evidence }, (db) => upsertPasskeyCredential(db, passkey));
     }
 
     const authResult = await startInteractiveAuth(services, {
       userId,
+      evidence,
       accountId: invitation.accountId,
       authenticationMethod: verifiedPasskey ? "passkey" : "password",
       context: getBootstrapContext(c),
@@ -504,7 +521,7 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
     return jsonWithMutationReceipts(
       c,
       {
-        ...authResult,
+        ...withFirstProof(authResult, firstProof),
         invitationId,
         membershipId: membership.membershipId,
       },

@@ -34,6 +34,7 @@ import { resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
 import { pinnedRequestOptions, resolveOutboundDestination } from "@chase-sets/platform-runtime/outbound-destination";
 import { createId, type AccountId } from "@chase-sets/primitives/typed-ids";
 import { DEFAULT_AUTH_SECURITY_LIFETIMES_MS } from "../../features/sessions/domain/auth-flow";
+import { evidenceOf, isEndedByFirstProof, readSignInClock } from "../auth-support/store";
 import { isGuestCheckoutActor } from "../runtime-support/runtime";
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
 import type { UcpOAuthAuthServices } from "./oauth-services";
@@ -184,6 +185,7 @@ type AuthorizationCodeRow = Readonly<{
   code_challenge: string;
   code_challenge_method: string;
   expires_at: string;
+  created_at?: Date | string;
 }>;
 
 type OAuthClientMetadata = Readonly<{
@@ -634,6 +636,10 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
         expiresAt,
       ],
     );
+    // A first proof deletes the codes it finds; one recorded before this code was stored is found here.
+    if (await isEndedByFirstProof(options.auth.db, actor.userId, actor.authenticatedAt ?? null)) {
+      return c.json({ error: "login_required" }, 401);
+    }
 
     redirect.searchParams.set("code", code);
     return c.redirect(redirect.toString(), 302);
@@ -677,7 +683,8 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
 
     const accessToken = options.auth.auth.issueOpaqueToken("ucp_at");
     const refreshToken = options.auth.auth.issueOpaqueToken("ucp_rt");
-    const now = new Date();
+    // By the clock a first proof is recorded by, because the proof ends the grants made up to it.
+    const now = new Date(await readSignInClock(options.auth.db));
     const tokenLifetimes = options.auth.securityLifetimes ?? DEFAULT_AUTH_SECURITY_LIFETIMES_MS;
     const accessTokenExpiresAt = new Date(now.getTime() + tokenLifetimes.ucpAccessTokenTtlMs).toISOString();
     const refreshTokenExpiresAt = new Date(now.getTime() + tokenLifetimes.ucpRefreshTokenTtlMs).toISOString();
@@ -699,6 +706,24 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
       absoluteExpiresAt,
       grantedAt: now.toISOString(),
     });
+    // The first proof deletes unused codes and ends the grants it finds. One recorded between this code's use and the
+    // grant found neither, so the grant is taken back here, before anybody holds its tokens.
+    if (await isEndedByFirstProof(options.auth.db, codeRow.user_id, evidenceOf(codeRow).since)) {
+      const tokenHash = options.auth.auth.hashSecret(refreshToken);
+      const withMode =
+        options.agentGrantRevocations?.withMode ?? (async <T>(work: (active: boolean) => Promise<T>) => work(false));
+      await withMode((activated) =>
+        activated
+          ? revokeActivatedGrant(
+              options,
+              authorization,
+              tokenHash,
+              legacyRevocationAttempt([authorization.account_id, authorization.authorization_id, tokenHash]),
+            )
+          : options.linkedPlatformAuthorizations.revokeToken(tokenHash, new Date().toISOString()),
+      );
+      return c.json({ error: "invalid_grant", error_description: "Authorization code is invalid or expired." }, 400);
+    }
 
     return c.json({
       access_token: accessToken,
@@ -767,31 +792,8 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
           body,
           legacyRevocationAttempt([authorization.account_id, authorization.authorization_id, tokenHash]),
         );
-        const context = createAgentGrantRevocationContext(authorization.account_id as AccountId);
-        const binding: RevocationBinding = {
-          attemptId,
-          tenantId: context.tenantId,
-          accountId: authorization.account_id,
-          grantId: authorization.authorization_id,
-          userId: context.audit.performedByUserId,
-          sessionId: tokenHash,
-          provenance: "token",
-          reason: "token_revocation",
-          intent: "revoke",
-          contractVersion: 1,
-        };
-        const state = await options.agentGrantRevocations!.admit(binding, context);
-        if (!state) return c.json({ error: "temporarily_unavailable" }, 503);
-        await resumeAgentGrantRevocation(
-          {
-            advance: options.agentGrantRevocations!.advance,
-            cleanup: options.revokeStoredPaymentMethodsForAgentGrant,
-            exclude: options.agentWebhookOutbox?.excludeRevokedGrant,
-          },
-          state,
-          context,
-        );
-        return c.body(null, 200);
+        const revoked = await revokeActivatedGrant(options, authorization, tokenHash, attemptId);
+        return revoked ? c.body(null, 200) : c.json({ error: "temporarily_unavailable" }, 503);
       } catch {
         return c.json({ error: "temporarily_unavailable" }, 503);
       }
@@ -1371,6 +1373,40 @@ async function refreshAccessToken(c: Context, options: UcpOAuthRoutesOptions, bo
   });
 }
 
+/** Ends one agent grant by its token once the revocation worker is activated; false when it cannot be admitted. */
+async function revokeActivatedGrant(
+  options: UcpOAuthRoutesOptions,
+  authorization: Readonly<{ authorization_id: string; account_id: string }>,
+  tokenHash: string,
+  attemptId: string,
+): Promise<boolean> {
+  const context = createAgentGrantRevocationContext(authorization.account_id as AccountId);
+  const binding: RevocationBinding = {
+    attemptId,
+    tenantId: context.tenantId,
+    accountId: authorization.account_id,
+    grantId: authorization.authorization_id,
+    userId: context.audit.performedByUserId,
+    sessionId: tokenHash,
+    provenance: "token",
+    reason: "token_revocation",
+    intent: "revoke",
+    contractVersion: 1,
+  };
+  const state = await options.agentGrantRevocations!.admit(binding, context);
+  if (!state) return false;
+  await resumeAgentGrantRevocation(
+    {
+      advance: options.agentGrantRevocations!.advance,
+      cleanup: options.revokeStoredPaymentMethodsForAgentGrant,
+      exclude: options.agentWebhookOutbox?.excludeRevokedGrant,
+    },
+    state,
+    context,
+  );
+  return true;
+}
+
 async function consumeAuthorizationCode(
   auth: UcpOAuthAuthServices,
   codeHash: string,
@@ -1399,7 +1435,7 @@ async function consumeAuthorizationCode(
      WHERE code_id = $1
        AND consumed_at IS NULL
      RETURNING code_id, client_id, platform_profile_url, redirect_uri, user_id,
-               account_id, scopes, state, code_challenge, code_challenge_method, expires_at`,
+               account_id, scopes, state, code_challenge, code_challenge_method, expires_at, created_at`,
     [row.code_id],
   );
   const consumedRow = consumed.rows[0];

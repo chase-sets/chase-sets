@@ -103,6 +103,7 @@ describeDb("removing a passkey against the real Auth store", () => {
         { id: LAPTOP, addedAt: "2026-11-02T10:00:00.000Z", lastUsedAt: null },
         { id: PHONE, addedAt: "2026-11-01T10:00:00.000Z", lastUsedAt: "2026-11-05T10:00:00.000Z" },
       ],
+      otherWays: ["passkey"],
       canRemove: true,
     });
   });
@@ -129,7 +130,9 @@ describeDb("removing a passkey against the real Auth store", () => {
 
     const refused = await passkeySignIn(PHONE);
     expect(refused.status).toBe(401);
-    expect(await refused.json()).toEqual({ error: "Unknown passkey credential." });
+    expect(await refused.json()).toEqual({
+      error: { code: "passkey_unknown", message: "Unknown passkey credential." },
+    });
     expect((await passkeySignIn(LAPTOP)).status).toBe(200);
   });
 
@@ -166,15 +169,19 @@ describeDb("removing a passkey against the real Auth store", () => {
       await storePasskey(PHONE);
       const here = await signIn(USER);
       const elsewhere = await signIn(USER);
-      const { canRemove } = (await (await list(here.sessionToken)).json()) as { canRemove: boolean };
+      const { canRemove, otherWays } = (await (await list(here.sessionToken)).json()) as {
+        canRemove: boolean;
+        otherWays: readonly string[];
+      };
       const response = await remove(here.sessionToken, PHONE);
-      return { canRemove, response, elsewhere };
+      return { canRemove, otherWays, response, elsewhere };
     }
 
     it("stays when nothing else is known to sign the person in", async () => {
-      const { canRemove, response, elsewhere } = await removeOnly();
+      const { canRemove, otherWays, response, elsewhere } = await removeOnly();
 
       expect(canRemove).toBe(false);
+      expect(otherWays).toEqual([]);
       expect(response.status).toBe(409);
       expect(await response.json()).toMatchObject({ error: { code: "last_sign_in_method" } });
       expect(await storedPasskeys()).toEqual([PHONE]);
@@ -199,20 +206,30 @@ describeDb("removing a passkey against the real Auth store", () => {
     });
 
     it.each([
-      { name: "a password", arrange: () => storePassword() },
-      { name: "a confirmed email", arrange: () => verifyEmail() },
+      { name: "a password", ways: ["password"], arrange: () => storePassword() },
+      { name: "a confirmed email", ways: ["magic-link"], arrange: () => verifyEmail() },
+      {
+        name: "a password or a confirmed email",
+        ways: ["password", "magic-link"],
+        arrange: async () => {
+          await storePassword();
+          await verifyEmail();
+        },
+      },
       {
         name: "a linked login",
+        ways: ["google"],
         arrange: async () => {
           await linkGoogle();
           identity.resolveSocialLoginSubject.mockResolvedValue({ status: "owned", userId: USER });
         },
       },
-    ])("goes when $name still signs the person in, and Identity is told", async ({ arrange }) => {
+    ])("goes when $name still signs the person in, and Identity is told", async ({ arrange, ways }) => {
       await arrange();
-      const { canRemove, response } = await removeOnly();
+      const { canRemove, otherWays, response } = await removeOnly();
 
       expect(canRemove).toBe(true);
+      expect(otherWays).toEqual(ways);
       expect(response.status).toBe(200);
       expect(await storedPasskeys()).toEqual([]);
       expect(identity.disablePasskeySignIn).toHaveBeenCalledWith({ userId: USER });
@@ -257,7 +274,9 @@ describeDb("removing a passkey against the real Auth store", () => {
     const response = await passkeySignIn(PHONE, racing);
 
     expect(response.status).toBe(401);
-    expect(await response.json()).toEqual({ error: "Unknown passkey credential." });
+    expect(await response.json()).toEqual({
+      error: { code: "passkey_unknown", message: "Unknown passkey credential." },
+    });
     const live = await pool.query<{ session_id: string }>(
       "SELECT session_id FROM identity_session_tokens WHERE expires_at > now()",
     );
@@ -358,6 +377,7 @@ describeDb("removing a passkey against the real Auth store", () => {
   }
   async function signIn(userId: string) {
     const result = await startInteractiveAuth(services, {
+      evidence: { since: null },
       userId,
       authenticationMethod: "magic-link",
       context: contextFor(userId),

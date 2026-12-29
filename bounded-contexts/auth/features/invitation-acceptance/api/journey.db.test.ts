@@ -128,6 +128,7 @@ const request = new Request("http://localhost/invite/ivt_invited");
   }
   it("F4 stored-password wrong proof has zero owner, credential, Membership and Session effects", async () => {
     const f = await fixture("password", true, true);
+    await f.client.verifyEmailContactMethod({ userId: "usr_recipient", email: "recipient@example.com" });
     const identityEvents = (
       await pools.identity.query("SELECT event_id FROM event_store_events ORDER BY global_position")
     ).rows;

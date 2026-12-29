@@ -43,6 +43,91 @@ const cases = [
     body: { ...observation, source_payload: null },
   },
   { name: "not found", rows: [], body: null },
+  {
+    name: "first known picture host",
+    rows: [
+      {
+        ...observation,
+        provider_key: "scrydex",
+        normalized: {
+          imageUrls: [
+            "https://images.example/not-allowed.png",
+            "https://cdn.scrydex.com/card.png",
+            "https://images.scrydex.com/later.png",
+          ],
+        },
+      },
+    ],
+    body: {
+      ...observation,
+      source_payload: publicObservation.source_payload,
+      provider_key: "scrydex",
+      normalized: {
+        imageUrls: [
+          "https://images.example/not-allowed.png",
+          "https://cdn.scrydex.com/card.png",
+          "https://images.scrydex.com/later.png",
+        ],
+      },
+      picture_url: "https://cdn.scrydex.com/card.png",
+    },
+  },
+  {
+    name: "empty URL query and fragment are allowed",
+    rows: [
+      {
+        ...observation,
+        provider_key: "scrydex",
+        normalized: { imageUrls: ["https://images.scrydex.com/card.png?#"] },
+      },
+    ],
+    body: {
+      ...observation,
+      source_payload: publicObservation.source_payload,
+      provider_key: "scrydex",
+      normalized: { imageUrls: ["https://images.scrydex.com/card.png?#"] },
+      picture_url: "https://images.scrydex.com/card.png?#",
+    },
+  },
+  {
+    name: "timestamped scryfall picture",
+    rows: [
+      {
+        ...observation,
+        provider_key: "scryfall",
+        normalized: { imageUrls: ["https://cards.scryfall.io/card.png?123"] },
+      },
+    ],
+    body: {
+      ...observation,
+      source_payload: publicObservation.source_payload,
+      provider_key: "scryfall",
+      normalized: { imageUrls: ["https://cards.scryfall.io/card.png?123"] },
+      picture_url: "https://cards.scryfall.io/card.png?123",
+    },
+  },
+  {
+    name: "missing normalized picture list",
+    rows: [{ ...observation, provider_key: "scrydex", normalized: null }],
+    body: {
+      ...observation,
+      source_payload: publicObservation.source_payload,
+      provider_key: "scrydex",
+      normalized: null,
+      picture_url: null,
+    },
+  },
+  {
+    name: "non-list image URLs",
+    rows: [{ ...observation, provider_key: "scrydex", normalized: { imageUrls: "not-a-list" } }],
+    body: {
+      ...observation,
+      source_payload: publicObservation.source_payload,
+      provider_key: "scrydex",
+      normalized: { imageUrls: "not-a-list" },
+      picture_url: null,
+    },
+  },
 ];
 type Statement = { sql: string; parameters: readonly unknown[] };
 
@@ -81,7 +166,9 @@ describe("Catalog Source Observation detail read parity", () => {
     const { app, statements } = mounted(rows);
     const response = await app.request(route);
     expect(response.status).toBe(body === null ? 404 : 200);
-    await expect(response.json()).resolves.toEqual(body ? { ...body, picture_url: null } : missing);
+    await expect(response.json()).resolves.toEqual(
+      body ? { ...body, picture_url: "picture_url" in body ? body.picture_url : null } : missing,
+    );
     expect(statements).toEqual([
       {
         sql: expect.stringMatching(/^SELECT \*, .* FROM catalog_source_observations WHERE observation_id = \$1$/u),

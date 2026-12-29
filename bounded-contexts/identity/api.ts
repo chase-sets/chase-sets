@@ -91,6 +91,7 @@ import {
   type RegistrationOperationClaim,
   type RegistrationOperationConsent,
 } from "./support/runtime-support/registration-operation";
+import { endAgentGrantsOfUser } from "./features/agent-grants/api/end-user-grants";
 import { apiKeyRoutes } from "./features/api-keys/api/route";
 import { consentRoutes } from "./features/consents/api/route";
 import { termsOfServiceConsentRoutes } from "./features/consents/api/terms-route";
@@ -1149,7 +1150,7 @@ async function appendPersonalIdentityRegistration(
     }
   }
 
-  return { userId, accountId, membershipId, snapshots };
+  return { userId, accountId, membershipId, userExisted: plan.user.storedEvents.length > 0, snapshots };
 }
 
 async function createGuestAccountForAuth(
@@ -1324,17 +1325,19 @@ function roleKeyValidationError() {
   };
 }
 
-async function verifyEmailContactMethodForAuth(
+async function verifyContactMethodForAuth(
   services: IdentityServices,
   params: Readonly<{
     userId: string;
-    email: string;
+    type: "email" | "phone";
+    value: string;
     context: EventStoreContext;
   }>,
 ) {
   const user = await services.users.getUserState(params.userId);
-  const email = normalizeEmail(params.email);
-  const contactMethod = user?.contactMethods.find((method) => method.type === "email" && method.value === email);
+  const contactMethod = user?.contactMethods.find(
+    (method) => method.type === params.type && method.value === params.value,
+  );
   if (!contactMethod) {
     return { userId: params.userId, snapshots: [] };
   }
@@ -1766,12 +1769,49 @@ export function buildIdentityApi(
 
   app.post("/internal/auth/users/:id/email-verification", async (c) => {
     const body = await c.req.json();
-    const verification = await verifyEmailContactMethodForAuth(services, {
+    const verification = await verifyContactMethodForAuth(services, {
       userId: c.req.param("id"),
-      email: String(body.email ?? ""),
+      type: "email",
+      value: normalizeEmail(String(body.email ?? "")),
       context: getBootstrapContext(c),
     });
     return c.json({ ok: true, ...verification });
+  });
+
+  app.post("/internal/auth/users/:id/phone-verification", async (c) => {
+    const body = await c.req.json();
+    const verification = await verifyContactMethodForAuth(services, {
+      userId: c.req.param("id"),
+      type: "phone",
+      value: normalizePhoneNumber(String(body.phone ?? "")),
+      context: getBootstrapContext(c),
+    });
+    return c.json({ ok: true, ...verification });
+  });
+
+  app.get("/internal/auth/users/:id/contact-proof", async (c) => {
+    const user = await services.users.getUserState(c.req.param("id"));
+    const contactMethods = (user?.contactMethods ?? []).map(({ contactMethodId, type, value, verifiedAt }) => ({
+      contactMethodId,
+      type,
+      value,
+      verified: verifiedAt !== null,
+    }));
+    return c.json({ proven: contactMethods.some((method) => method.verified), contactMethods });
+  });
+
+  app.post("/internal/auth/users/:id/agent-grants/end", async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const grantedBefore = typeof body?.grantedBefore === "string" ? Date.parse(body.grantedBefore) : Number.NaN;
+    if (!Number.isFinite(grantedBefore)) {
+      return c.json({ error: { code: "validation_failed", message: "A time is required." } }, 400);
+    }
+    const ended = await endAgentGrantsOfUser(services, {
+      userId: c.req.param("id"),
+      grantedBefore: new Date(grantedBefore).toISOString(),
+      context: getBootstrapContext(c),
+    });
+    return c.json({ ended });
   });
 
   app.post("/internal/auth/invitations/:id/accept", async (c) => {

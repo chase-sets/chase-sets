@@ -100,6 +100,7 @@ export type LinkedPlatformAuthorizationStore = Readonly<{
     }>,
   ) => Promise<LinkedPlatformAuthorizationRow | null>;
   listForAccount: (accountId: string) => Promise<readonly LinkedPlatformAuthorizationRow[]>;
+  listActiveForUser: (userId: string, grantedBefore: string) => Promise<readonly LinkedPlatformAuthorizationRow[]>;
 }>;
 
 export function createLinkedPlatformAuthorizationStore(
@@ -277,6 +278,18 @@ export function createLinkedPlatformAuthorizationStore(
          WHERE account_id = $1
          ORDER BY granted_at DESC, authorization_id DESC`,
         [accountId],
+      );
+      return result.rows.map(mapLinkedPlatformAuthorizationRow);
+    },
+    listActiveForUser: async (userId, grantedBefore) => {
+      const result = await db.query<LinkedPlatformAuthorizationRow>(
+        `SELECT *
+         FROM identity_linked_platform_authorizations
+         WHERE user_id = $1
+           AND status = 'active'
+           AND granted_at <= $2::timestamptz
+         ORDER BY authorization_id`,
+        [userId, grantedBefore],
       );
       return result.rows.map(mapLinkedPlatformAuthorizationRow);
     },

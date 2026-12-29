@@ -33,6 +33,7 @@ vi.mock("../../../support/auth-support/webauthn", () => ({
 }));
 vi.mock("../../../support/auth-support/store", async (original) => ({
   ...(await original<object>()),
+  readSignInClock: async () => "2026-12-01T00:00:00.000Z",
   consumeChallenge: vi.fn(async () => ({ email: "recipient@example.com", challenge_value: "synthetic-challenge" })),
 }));
 const { start } = vi.hoisted(() => ({ start: vi.fn() }));
@@ -161,6 +162,7 @@ function fixture(
         return { membershipId: params.operation!.membershipId, snapshots: [] };
       },
     ),
+    readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
     verifyEmailContactMethod: vi.fn(async () => {
       counts.email++;
       emailVerified = true;
@@ -729,7 +731,8 @@ describe("invitation-acceptance-attempt-lock", () => {
     expect(lockStatements[0]).toContain("pg_try_advisory_lock");
     expect(lockStatements.at(-1)).toContain("pg_advisory_unlock");
     expect(f.lockQuery.mock.calls.map((call) => (call as unknown[])[1])).toEqual([[key], [key]]);
-    expect(f.query.mock.calls.filter(([sql]) => sql.includes("advisory"))).toEqual([]);
+    // Transaction locks (credentials) may use the query pool; a session lock such as the attempt's may not.
+    expect(f.query.mock.calls.filter(([sql]) => /advisory_(?!xact_)/.test(sql))).toEqual([]);
     expect(f.lockRelease).toHaveBeenCalledTimes(1);
     expect(f.lockRelease).toHaveBeenCalledWith(undefined);
   });

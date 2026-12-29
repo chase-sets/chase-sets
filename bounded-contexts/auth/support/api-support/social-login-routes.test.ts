@@ -51,7 +51,13 @@ const { mockCreateIdentityAuthRequestClient, mockIdentityMutations } = vi.hoiste
     linkSocialLogin: vi.fn(),
     resolveSocialLoginSubject: vi.fn(),
     verifyEmailContactMethod: vi.fn(),
+    readContactProof: vi.fn(),
   },
+}));
+
+vi.mock("../auth-support/store", async (original) => ({
+  ...(await original<typeof import("../auth-support/store")>()),
+  ...(await import("../auth-support/test-support")).signInEvidenceFake,
 }));
 
 vi.mock("@chase-sets/identity/server", async () => {
@@ -228,6 +234,7 @@ useMockReset(
   mockIdentityMutations.linkSocialLogin,
   mockIdentityMutations.resolveSocialLoginSubject,
   mockIdentityMutations.verifyEmailContactMethod,
+  mockIdentityMutations.readContactProof,
 );
 
 afterEach(() => {
@@ -420,6 +427,7 @@ describe("social login routes", () => {
       providerName: "google",
       providerSubject: "google-subject",
       email: "buyer@example.com",
+      linkedAt: "2026-12-01T00:00:00.000Z",
     });
     expect(mockIdentityMutations.createPersonalIdentity).not.toHaveBeenCalled();
   });
@@ -542,6 +550,7 @@ describe("social login routes", () => {
       contactMethods: [{ type: "email", value: "buyer@example.com", verifiedAt: state.verifiedAt }],
     });
     mockIdentityMutations.verifyEmailContactMethod.mockResolvedValue({ userId: "usr_linked", snapshots: [] });
+    mockIdentityMutations.readContactProof.mockResolvedValue({ proven: true, contactMethods: [] });
     mockCreateIdentityAuthRequestClient.mockReturnValue(mockIdentityMutations);
     const app = buildApp(services);
 
@@ -595,6 +604,7 @@ describe("social login routes", () => {
       providerName: "facebook",
       providerSubject: "facebook-subject",
       email: "buyer@example.com",
+      linkedAt: "2026-12-01T00:00:00.000Z",
     });
     expect(mockIdentityMutations.verifyEmailContactMethod).not.toHaveBeenCalled();
   });
@@ -774,6 +784,7 @@ describe("social login routes", () => {
       providerName: "google",
       providerSubject: "google-subject",
       email: "buyer@example.com",
+      linkedAt: "2026-12-01T00:00:00.000Z",
     });
   });
 

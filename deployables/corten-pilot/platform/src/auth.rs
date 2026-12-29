@@ -114,9 +114,19 @@ pub fn safe_return_to(value: Option<&str>, fallback: &str) -> String {
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum Authenticated {
     #[serde(rename_all = "camelCase")]
-    SessionStarted { session_token: String, session: SessionRow },
+    SessionStarted {
+        session_token: String,
+        session: SessionRow,
+        #[serde(default)]
+        first_proof: bool,
+    },
     #[serde(rename_all = "camelCase")]
-    AccountSelectionRequired { selection_token: String, selection_expires_at: String },
+    AccountSelectionRequired {
+        selection_token: String,
+        selection_expires_at: String,
+        #[serde(default)]
+        first_proof: bool,
+    },
 }
 
 #[derive(Debug, Deserialize)]
@@ -125,13 +135,23 @@ pub struct SessionRow {
 }
 
 impl Authenticated {
+    /// The sign-in proved the first email or phone of somebody set up earlier: Auth ended what was set
+    /// up before it, and the page it lands on asks for the password again and shows those details.
+    pub fn first_proof(&self) -> bool {
+        match self {
+            Authenticated::SessionStarted { first_proof, .. } | Authenticated::AccountSelectionRequired { first_proof, .. } => {
+                *first_proof
+            }
+        }
+    }
+
     /// The cookie the browser keeps: the session's, or the selection's until the account is
     /// chosen, each for as long as the API says it lasts. `None` for a token a cookie cannot carry,
     /// which is the API's mistake.
     pub fn cookie(&self) -> Option<SetCookie> {
         let (name, token, expires_at) = match self {
-            Authenticated::SessionStarted { session_token, session } => (SESSION_COOKIE, session_token, &session.expires_at),
-            Authenticated::AccountSelectionRequired { selection_token, selection_expires_at } => {
+            Authenticated::SessionStarted { session_token, session, .. } => (SESSION_COOKIE, session_token, &session.expires_at),
+            Authenticated::AccountSelectionRequired { selection_token, selection_expires_at, .. } => {
                 (SELECTION_COOKIE, selection_token, selection_expires_at)
             }
         };
@@ -367,6 +387,13 @@ impl Credential<'_> {
         self.challenge_id.trim().is_empty() || self.webauthn_response.trim().is_empty()
     }
 
+    /// The credential's id when Auth answered a sign-in with it that it has no such passkey: the browser
+    /// can stop offering it (`passkey::forget`). Never for any other refusal, since the passkey may still
+    /// sign somebody in.
+    pub fn unknown_to_auth(&self, error: &ApiError) -> Option<String> {
+        (error.code() == Some(PASSKEY_UNKNOWN)).then(|| self.external_credential_id.to_owned())
+    }
+
     /// Its fields as Auth's calls name them, `label` included for a new passkey.
     pub fn json(&self) -> serde_json::Map<String, Value> {
         let mut fields = serde_json::Map::new();
@@ -377,6 +404,9 @@ impl Credential<'_> {
         fields
     }
 }
+
+/// Auth's code for a sign-in with a passkey it does not have.
+const PASSKEY_UNKNOWN: &str = "passkey_unknown";
 
 /// A passkey sign-in (`POST /api/auth/passkeys/sign-in`).
 pub async fn passkey(
@@ -393,11 +423,20 @@ pub enum Refusal {
     /// No answer from the API: sign-in is unavailable for now (503).
     Unavailable,
     InvalidEmailOrPassword,
+    /// The password is right, but was set before the person proved an email or phone: they confirm it
+    /// once, signed in another way.
+    PasswordUnconfirmed,
     InvalidPhoneCode,
     InvalidSelection,
     InvitationRequired,
     DisposableEmail,
     ConsentUnavailable,
+    /// Auth has no such passkey: it was removed, or never added.
+    PasskeyUnknown,
+    /// The passkey does not sign in with the email. It says nothing of whether the email has an account.
+    PasskeyRefused,
+    /// Nothing was wrong with what was typed: the passkey's challenge ran out, or it was not checked.
+    PasskeyUnconfirmed,
     /// Too many attempts (429).
     RateLimited,
     /// Any other refusal: the request failed.
@@ -417,8 +456,13 @@ impl Refusal {
                 "password" => Refusal::InvalidEmailOrPassword,
                 "phone-code-consume" => Refusal::InvalidPhoneCode,
                 "account-selection" => Refusal::InvalidSelection,
+                "passkey-sign-in" | "passkey-register" => Refusal::PasskeyUnconfirmed,
                 _ => Refusal::Failed,
             },
+            403 if code == Some("password_needs_confirmation") => Refusal::PasswordUnconfirmed,
+            401 if code == Some(PASSKEY_UNKNOWN) => Refusal::PasskeyUnknown,
+            401 if code == Some("passkey_refused") => Refusal::PasskeyRefused,
+            401 if code == Some("passkey_challenge_expired") => Refusal::PasskeyUnconfirmed,
             403 if code == Some("registration_admission_required") => Refusal::InvitationRequired,
             403 if code == Some("disposable_email_domain") => Refusal::DisposableEmail,
             400 if matches!(
@@ -435,7 +479,7 @@ impl Refusal {
             429 if code.is_none_or(|c| c == "rate_limited") => Refusal::RateLimited,
             _ => {
                 tracing::warn!("a sign-in was refused: {error}");
-                Refusal::Failed
+                if intent == "passkey-sign-in" { Refusal::PasskeyUnconfirmed } else { Refusal::Failed }
             }
         }
     }
@@ -589,6 +633,7 @@ mod tests {
         let garbled = Authenticated::SessionStarted {
             session_token: "tok;Path=/evil".into(),
             session: SessionRow { expires_at: "2099-01-01T00:00:00.000Z".into() },
+            first_proof: false,
         };
         assert!(garbled.cookie().is_none(), "a token a cookie cannot carry");
     }
@@ -605,5 +650,18 @@ mod tests {
         assert_eq!(Refusal::of("magic-link-request", &refused(401, None)), Refusal::Failed);
         assert_eq!(Refusal::of("password", &refused(429, None)).status(), StatusCode::TOO_MANY_REQUESTS);
         assert_eq!(Refusal::of("password", &refused(500, Some("internal"))), Refusal::Failed);
+        let passkey = |status, code| Refusal::of("passkey-sign-in", &refused(status, code));
+        assert_eq!(passkey(401, Some("passkey_unknown")), Refusal::PasskeyUnknown);
+        assert_eq!(passkey(401, Some("passkey_refused")), Refusal::PasskeyRefused);
+        assert_eq!(passkey(401, Some("passkey_challenge_expired")), Refusal::PasskeyUnconfirmed);
+        // An Auth from before it named them, and one that broke: nothing was typed either way.
+        assert_eq!(passkey(401, None), Refusal::PasskeyUnconfirmed);
+        assert_eq!(passkey(500, Some("internal")), Refusal::PasskeyUnconfirmed);
+        assert_eq!(
+            Refusal::of("passkey-register", &refused(401, Some("passkey_challenge_expired"))),
+            Refusal::PasskeyUnconfirmed
+        );
+        // Registering takes a name and an email, which may be what is wrong.
+        assert_eq!(Refusal::of("passkey-register", &refused(409, None)), Refusal::Failed);
     }
 }

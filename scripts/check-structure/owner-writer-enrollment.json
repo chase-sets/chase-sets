@@ -825,6 +825,17 @@
       "reason": "A listing made on eBay is added to the eBay listing-scan stream, not the Connection stream."
     },
     {
+      "file": "bounded-contexts/channels/features/ebay-publication/api/outside-changes.ts",
+      "symbol": "createEbayOutsideChanges > recordEnds",
+      "sink": "deps.eventStore.appendToStreamInTransaction",
+      "ordinal": 1,
+      "keys": [],
+      "disposition": "excluded",
+      "sourceSymbol": "bounded-contexts/channels/features/ebay-publication/api/outside-changes.ts::createEbayOutsideChanges > recordEnds",
+      "foldTest": "bounded-contexts/channels/features/connections/api/versioned-connection-authority.test.ts::excludes sibling facts and credentials from the canonical Connection fold",
+      "reason": "A listing that ended on eBay is taken out of the eBay listing-scan stream, not the Connection stream."
+    },
+    {
       "file": "bounded-contexts/channels/features/ebay-connection/api/runtime.ts",
       "symbol": "createEbayConnectionRuntime",
       "sink": "deps.eventStore.appendToStreamInTransaction",
@@ -1323,12 +1334,12 @@
     },
     {
       "file": "bounded-contexts/identity/api.ts",
-      "symbol": "verifyEmailContactMethodForAuth",
+      "symbol": "verifyContactMethodForAuth",
       "sink": "services.users.commandHandler",
       "ordinal": 1,
       "keys": ["user"],
       "disposition": "excluded",
-      "sourceSymbol": "bounded-contexts/identity/api.ts::verifyEmailContactMethodForAuth",
+      "sourceSymbol": "bounded-contexts/identity/api.ts::verifyContactMethodForAuth",
       "foldTest": "bounded-contexts/identity/features/accounts/api/owner-epochs.test.ts::folds every excluded Account/User event to identical consumed fields",
       "reason": "Events preserve every consumed field; exhaustive typed event classification and fold proof."
     },
