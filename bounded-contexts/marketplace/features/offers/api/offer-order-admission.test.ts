@@ -55,8 +55,10 @@ describe("a place among the seller's open orders before an Offer is accepted", (
         {
           sourceId: f.params.offerId,
           sourceType: "offer",
+          offerId: f.params.offerId,
           buyerAccountId: "acc_buyer",
           listingId: f.params.listingId,
+          quantity: 1,
           shippingDestinationSnapshot: expect.objectContaining({ country: "US" }),
         },
       ],
@@ -139,6 +141,22 @@ describe("a place among the seller's open orders before an Offer is accepted", (
     });
     expect(await f.store.readAll()).toEqual(before);
     expect(f.port.cancel).not.toHaveBeenCalled();
+    await expect(f.accept()).resolves.toMatchObject({ offerId: f.params.offerId });
+  });
+
+  it("accepts nothing when other sales took the Listing's units, and says how many are left", async () => {
+    const f = await fixture();
+    const { listingId } = f.params;
+    const units = { listingId, needed: 2, left: 1 };
+    f.port.admit.mockResolvedValueOnce({ status: "refused", code: "listing_quantity_reached", ...units });
+    const before = await f.store.readAll();
+    await expect(f.accept()).rejects.toMatchObject({
+      code: "listing_quantity_reached",
+      message:
+        "This listing has 1 left to sell, counting sales still in progress, and you're accepting 2. Raise the listing's quantity, then try again.",
+      details: units,
+    });
+    expect(await f.store.readAll()).toEqual(before);
     await expect(f.accept()).resolves.toMatchObject({ offerId: f.params.offerId });
   });
 

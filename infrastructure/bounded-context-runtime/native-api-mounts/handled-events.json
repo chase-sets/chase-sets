@@ -2081,6 +2081,8 @@
       ],
       "streamPrefixes": null
     },
+    "ordering-listing-quantity-reaction:marketplace:v1": null,
+    "ordering-listing-quantity-reaction:ordering:v1": null,
     "ordering-marketplace-offer-acceptance:marketplace:v4": null,
     "ordering-marketplace-supply-input-projection:catalog:v1": {
       "projectionRevision": 1,

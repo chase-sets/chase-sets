@@ -136,6 +136,11 @@ import {
   reconcileSellerOrderCapacity,
   type SellerOrderCapacityGroup,
 } from "./order-capacity";
+import {
+  claimCheckoutListingQuantities,
+  moveOfferListingQuantitiesToOrders,
+  releaseListingQuantityClaims,
+} from "./listing-quantity-claims";
 import { orderAddressKey } from "./order-grouping";
 import {
   claimOrderSource,
@@ -1994,6 +1999,22 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       capacityGroups.set(draft.sellerAccountId, group);
     });
     const acceptedOffers = plan.orderDrafts.every((draft) => draft.sourceType === "offer-acceptance");
+    // The units are claimed for every seller at once, before the places among their open orders: a Listing that has
+    // too few left refuses the whole checkout, and an accepted Offer keeps the units it was admitted with.
+    const plannedOrders = plan.orderDrafts.map((draft, index) => ({
+      orderId: generatedOrderIds[index]!,
+      sourceReferenceId: draft.sourceReferenceId ?? null,
+      sellerAccountId: draft.sellerAccountId,
+      lines: draft.lines,
+    }));
+    if (acceptedOffers) await moveOfferListingQuantitiesToOrders(deps.db, plannedOrders);
+    else
+      await claimCheckoutListingQuantities(
+        deps.db,
+        plannedOrders,
+        governedSource,
+        sourceClaim && ((client) => lockPendingOrderSourceClaim(client, sourceClaim)),
+      );
     const capacityClaimResult = await claimSellerOrderCapacity(
       deps.db,
       [...capacityGroups.entries()].map(
@@ -2143,6 +2164,11 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       // a stop or a later failure can never leave the buyer with some of them.
       storedEvents = await withPgTransaction(deps.db, async (client) => {
         await lockPendingOrderSourceClaim(client, sourceClaim);
+        // A seller left out gets no Order, so the units claimed for it are given back.
+        await releaseListingQuantityClaims(
+          client,
+          generatedOrderIds.filter((orderId) => !orderIds.includes(orderId)),
+        );
         const events = await createAll(orderHandlerInTransaction(client));
         await completeOrderSourceClaimInTransaction(client, sourceClaim, orderIds);
         return events;

@@ -563,6 +563,7 @@ describeDb("accepted Offer to receipted Sales on independent stores", () => {
                 ...offer,
                 sourceId: batch.acceptanceBatchId ?? offer.offerId,
                 sourceType: kind === "batch" ? "batch" : "offer",
+                quantity: offer.quantityRequested,
               },
             ],
           }),
