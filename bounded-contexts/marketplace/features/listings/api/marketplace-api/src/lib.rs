@@ -1,9 +1,14 @@
 //! The reads of a seller's listings, of what a product is offered for, of the offers buyers make, of the
-//! reviews both write, of how a seller does and of the policies of listings, for the platform API's native
-//! host. README.md lists them, those left to the TypeScript, and the database access they need.
+//! reviews both write, of how a seller does and of the policies of listings, and what is written in reviews
+//! and reported of them, for the platform API's native host. README.md lists them, those left to the
+//! TypeScript, and the database access they need.
 
 mod account;
+mod attempts;
+mod authored_text;
+mod authoring;
 mod batches;
+mod changes;
 mod consent;
 mod documents;
 mod evidence;
@@ -21,6 +26,7 @@ mod offer_policies;
 mod offers;
 mod photos;
 mod public;
+mod reports;
 mod reviews;
 mod routes;
 mod streams;

@@ -15,11 +15,17 @@ chase-sets-marketplace-offer-payment-authorization-runner = { path = "../../../o
 chase-sets-marketplace-offer-policy-runner = { path = "../../../offer-policy/read-model/offer-policy-runner" }
 chase-sets-marketplace-offer-runner = { path = "../../../offers/read-model/offer-runner" }
 chase-sets-marketplace-public-gallery = { path = "../../domain/native-public-gallery" }
+chase-sets-marketplace-review-moderation-runner = { path = "../../../reviews/integrations/moderation/review-moderation-runner" }
+chase-sets-marketplace-review-support-runner = { path = "../../../reviews/integrations/support/review-support-runner" }
+chase-sets-marketplace-review-sweeps-runner = { path = "../../../reviews/api/review-sweeps-runner" }
 chase-sets-marketplace-seller-metrics-runner = { path = "../../../seller-metrics/integrations/source/seller-metrics-runner" }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 http = "1"
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.11"
+unicode-normalization = "=0.1.25"
+unicode-properties = "0.1.4"
+url = "2"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt"] }

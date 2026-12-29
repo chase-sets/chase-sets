@@ -1,12 +1,14 @@
 //! The routes themselves: who may call each, and the read behind it. `api.ts` and `route.ts`.
 
 use crate::{
-    NAME, account, batches, evidence, evidence_policy, fees, gate, listings, metrics,
-    offer_payment, offer_policies, offers, public, reviews, supply, targets, unlisted,
+    NAME, account, authoring, batches,
+    changes::{Maker, limited},
+    evidence, evidence_policy, fees, gate, listings, metrics, offer_payment, offer_policies, offers,
+    public, reports, reviews, supply, targets, unlisted,
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
-    Rule, Setting, Subscription, Waits,
+    Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Limit, Limiter, Mount,
+    Projection, Refusals, Rule, Setting, Subscription, Waits,
 };
 use chase_sets_event_store::Pool;
 use chase_sets_marketplace_public_gallery::{
@@ -40,6 +42,11 @@ const WRITTEN: &str = "/api/marketplace/reviews/written";
 const RECEIVED: &str = "/api/marketplace/reviews/received";
 const OPPORTUNITY: &str = "/api/marketplace/reviews/opportunities/orders/{orderId}";
 const REVIEW: &str = "/api/marketplace/reviews/{id}";
+const SUBMIT: &str = "/api/marketplace/reviews";
+const UPDATE: &str = "/api/marketplace/reviews/{id}/update";
+const WITHDRAW: &str = "/api/marketplace/reviews/{id}/withdraw";
+const REPLY: &str = "/api/marketplace/reviews/{id}/reply";
+const REPORT: &str = "/api/marketplace/reviews/{id}/report";
 const RATED: &str = "/api/marketplace/accounts/{accountId}/review-summary";
 const REVIEWS: &str = "/api/marketplace/accounts/{accountId}/reviews";
 const METRICS: &str = "/api/marketplace/account/seller-metrics";
@@ -119,6 +126,32 @@ const fn offer_read(path: &'static str, waits: Waits) -> Rule {
 const fn review_read(path: &'static str, waits: Waits) -> Rule {
     permitted(path, REPUTATION_VIEW, WORDS, waits)
 }
+
+/// Writing a review, or in one.
+const fn review_write(path: &'static str) -> Rule {
+    Rule {
+        method: Method::POST,
+        path,
+        access: Access::Permission("reputation.manage"),
+        refusals: WORDS,
+        waits: Waits::None,
+    }
+}
+
+/// Reporting a review, which every account may.
+const REPORTING: Rule = Rule {
+    method: Method::POST,
+    path: REPORT,
+    access: Access::SignedIn,
+    refusals: Refusals {
+        signed_out: Some(REPORTER_REQUIRED),
+        forbidden: None,
+    },
+    waits: Waits::None,
+};
+
+pub const REPORTER_REQUIRED: &str =
+    "Start a new report session before reporting this listing.";
 
 /// A read of what the platform's operators decided.
 const fn policy_read(path: &'static str) -> Rule {
@@ -215,6 +248,11 @@ pub static CONTEXT: Context = Context {
             review_read(RECEIVED, REVIEWED),
             review_read(OPPORTUNITY, Waits::All),
             review_read(REVIEW, REVIEWED),
+            review_write(SUBMIT),
+            review_write(UPDATE),
+            review_write(WITHDRAW),
+            review_write(REPLY),
+            REPORTING,
             open(RATED),
             for_anyone(REVIEWS, Access::Optional),
             read(METRICS, Waits::All),
@@ -270,6 +308,13 @@ pub static CONTEXT: Context = Context {
         setting(ENVIRONMENT),
         setting(CATALOG_BASE),
         setting(PROFILE),
+        setting("CHASE_SETS_RATE_LIMITS_DISABLED"),
+        setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_REVIEW_AUTHORING_MAX"),
+        setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_REVIEW_AUTHORING_WINDOW_MS"),
+        setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_REVIEW_AUTHORING_DISABLED"),
+        setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_REPORT_LISTING_SUBMIT_MAX"),
+        setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_REPORT_LISTING_SUBMIT_WINDOW_MS"),
+        setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_REPORT_LISTING_SUBMIT_DISABLED"),
     ],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
@@ -277,11 +322,25 @@ pub static CONTEXT: Context = Context {
 struct Routes {
     db: Pool,
     photos: Option<Base>,
+    /// What an account writes in reviews.
+    authored: Limiter,
+    /// What an account reports.
+    reported: Limiter,
 }
 
 impl Routes {
     fn new(hosted: &Hosted) -> Self {
+        let per_ten_minutes = |surface, key, max| {
+            let limit = Limit {
+                max,
+                window_ms: 10 * 60 * 1000,
+                disabled: false,
+            };
+            Limiter::new(surface, limit.configured(key, |name| hosted.setting(name)))
+        };
         Self {
+            authored: per_ten_minutes(authoring::SURFACE, authoring::LIMIT_KEY, 30),
+            reported: per_ten_minutes(reports::SURFACE, reports::LIMIT_KEY, 5),
             db: hosted.database(NAME),
             photos: Base::configured(|name| hosted.setting(name)),
         }
@@ -307,6 +366,7 @@ impl Routes {
                 return reviews::public(db, caller, named("accountId"), query).await;
             }
             CHIPS => return metrics::chips(db, named("accountId")).await,
+            SUBMIT | UPDATE | WITHDRAW | REPLY | REPORT => return self.write(rule, call).await,
             _ => {}
         }
         let caller = call.signed_in()?;
@@ -351,6 +411,29 @@ impl Routes {
             _ => Err(unhandled()),
         }
     }
+
+    async fn write(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+        let caller = call.signed_in()?;
+        let key = format!("account:{}", caller.account_id);
+        let (surface, limiter) = match rule.path {
+            REPORT => (reports::SURFACE, Some(&self.reported)),
+            WITHDRAW => (authoring::SURFACE, None),
+            _ => (authoring::SURFACE, Some(&self.authored)),
+        };
+        if let Some(seconds) = limiter.and_then(|limiter| limiter.limited_as_made(&key)) {
+            return Ok(limited(surface, seconds));
+        }
+        let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
+        let (db, id) = (&self.db, call.params.get("id"));
+        match rule.path {
+            SUBMIT => authoring::submit(db, &maker, call.body).await,
+            UPDATE => authoring::update(db, &maker, id, call.body).await,
+            WITHDRAW => authoring::withdraw(db, &maker, id).await,
+            REPLY => authoring::reply(db, &maker, id, call.body).await,
+            REPORT => reports::submit(db, &maker, id, call.body).await,
+            _ => Err(unhandled()),
+        }
+    }
 }
 
 fn unhandled() -> Failed {
@@ -376,6 +459,11 @@ mod tests {
         query: &str,
         permissions: Vec<&'static str>,
     ) -> Result<Answer, Failed> {
+        let call = call(rule, query, permissions);
+        (CONTEXT.answers)(&hosted(&[])).answer(rule, call).await
+    }
+
+    fn hosted(settings: &[(&'static str, &str)]) -> Hosted {
         let limits = chase_sets_event_store::Limits {
             connections: 1,
             idle: Duration::ZERO,
@@ -383,11 +471,15 @@ mod tests {
             idle_transaction: None,
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
-        let hosted = Hosted::new(
+        let settings = settings.iter();
+        Hosted::new(
             HashMap::from([(NAME, pool.clone())]),
-            HashMap::new(),
+            settings.map(|(name, value)| (*name, (*value).to_owned())).collect(),
             Arc::new(Limits::new(pool)),
-        );
+        )
+    }
+
+    fn call(rule: &'static Rule, query: &str, permissions: Vec<&'static str>) -> Call {
         let caller = Caller {
             tenant_id: "tnt_1".into(),
             user_id: "usr_1".into(),
@@ -400,7 +492,7 @@ mod tests {
             "{batchId}" => KEY,
             segment => segment,
         });
-        let call = Call {
+        Call {
             caller: (rule.access != Access::Open).then_some(caller),
             params: rule.params(&path.collect::<Vec<_>>().join("/")),
             query: Query::parse(Some(query)),
@@ -408,8 +500,7 @@ mod tests {
             body: Body::empty(),
             trace: None,
             commits: Commits::default(),
-        };
-        (CONTEXT.answers)(&hosted).answer(rule, call).await
+        }
     }
 
     fn rule(path: &str) -> &'static Rule {
@@ -437,6 +528,11 @@ mod tests {
                     let told = told.unwrap();
                     assert_eq!(told.status, StatusCode::CONFLICT);
                     assert_eq!(told.body["error"]["code"], "history_incomplete");
+                }
+                // Nobody has said anything yet.
+                SUBMIT | UPDATE | REPLY | REPORT => {
+                    let told = told.unwrap();
+                    assert_eq!(told.status, StatusCode::BAD_REQUEST, "{}", rule.path);
                 }
                 path => assert!(told.is_err(), "{path}"),
             }
@@ -480,6 +576,40 @@ mod tests {
             let refused = refused.unwrap();
             assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path}");
             assert_eq!(refused.body["error"]["code"], "authorization_forbidden");
+        }
+    }
+
+    /// What is written in reviews is counted together, and what is reported by itself.
+    #[tokio::test]
+    async fn an_account_writes_and_reports_so_often_in_ten_minutes() {
+        let few = [
+            ("CHASE_SETS_RATE_LIMIT_MARKETPLACE_REVIEW_AUTHORING_MAX", "3"),
+            ("CHASE_SETS_RATE_LIMIT_MARKETPLACE_REPORT_LISTING_SUBMIT_MAX", "1"),
+        ];
+        let off = [("CHASE_SETS_RATE_LIMITS_DISABLED", "true")];
+        for (settings, writes, reports) in [(&[][..], 30, 5), (&few, 3, 1), (&off, 40, 40)] {
+            let answers = (CONTEXT.answers)(&hosted(settings));
+            let status = async |path| {
+                let call = call(rule(path), "", vec!["reputation.manage"]);
+                let told = answers.clone().answer(rule(path), call).await.unwrap();
+                (told.status.as_u16(), told.body["error"]["surface"].clone())
+            };
+            for path in [SUBMIT, UPDATE, REPLY].into_iter().cycle().take(writes) {
+                assert_eq!(status(path).await.0, 400, "{path}");
+            }
+            for _ in 0..reports {
+                assert_eq!(status(REPORT).await.0, 400);
+            }
+            if settings == off {
+                continue;
+            }
+            for path in [SUBMIT, UPDATE, REPLY] {
+                assert_eq!(status(path).await, (429, "marketplace.review.authoring".into()));
+            }
+            assert_eq!(status(REPORT).await, (429, "marketplace.report-listing.submit".into()));
+            // Taking a review back is not limited. It asks the database.
+            let call = call(rule(WITHDRAW), "", vec!["reputation.manage"]);
+            assert!(answers.clone().answer(rule(WITHDRAW), call).await.is_err());
         }
     }
 
