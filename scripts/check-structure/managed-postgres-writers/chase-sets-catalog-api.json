@@ -12,7 +12,7 @@
     "chase-sets-projection-runner"
   ],
   "consumers": {
-    "src/authored.rs": "0ed05a58805a1b61eadc298531d171e26525652f9b2f1ed7f6ca2b8bac7929b9",
+    "src/authored.rs": "aae243be0b497ffac425134efe3d5b7d8ae4229c316b54080f06a11034766474",
     "src/blueprints.rs": "b7285eb593cd8b94f7679a4e904610b0da7a43a301baa2b6d9eb8e36e8eb88bc",
     "src/bulk.rs": "c9ea1d5ad54bb57bfecc88e8649cb7cec596f8be1a7070bc93a6e50b372518f9",
     "src/categories.rs": "87760a3b97d4be18873b622f76c18574c4b5b4316bb050bf8b272e694a3e9024",
@@ -24,11 +24,11 @@
     "src/incumbent_tests.rs": "e36238fcbd604c48e500721fa2a64b48d66628e32b4d04f49e177b4e76bdebec",
     "src/item.rs": "afcab0de6f87247b8a18f9c7385ac9f1d04a74859bdc5e1403aa20d229f409a7",
     "src/items.rs": "926f127970090c0ddbc4831f81b723ea085d2a0e1c91c4b2505c4a7bb55cb19c",
-    "src/lib.rs": "b19edfb5c82882e0e5fc62fc0730d235fee182af1e75b0c14d33f8bc8eb72150",
+    "src/lib.rs": "7fe57523462a6fbb31b13501fdba969cac5d1d7f947b83c60bf994f0bb948a43",
     "src/lines.rs": "4911afa78c215b10112538a89c5beba10d75f789dd4bdffb72e3e86af0b5d06e",
     "src/order.rs": "964743c3d47f2e583318aaf3836770314d9c2cedff7806a40111db30c1bbf3bb",
     "src/publishing.rs": "76d14c72fab6527d863177910fe54911fcb8eab2ee066ea7aaa74a6ca250b6f7",
-    "src/references.rs": "4e1f3f3d2754bec4764ba6d08ceb916bd5512e4505803d35d3fefcfde3ab04a1",
+    "src/references.rs": "dca04ebab29ecf0190fb43e47ef4e7fdb365216690dc3a28f0ebade9b11c5b08",
     "src/routes.rs": "876e6d34d82a5bf57cf982f6db55274b0fee54c801e538a58d8c03e2270a342a",
     "src/sent.rs": "17d95a7fdfa37ef2dda138fd8b3c4737e00d6f2f5eb0718e96646cc7a49295ed",
     "src/structure.rs": "82a6073050c619ec61d83d4e0187e35e8db584429fb007f4796a2b168159b1cf",

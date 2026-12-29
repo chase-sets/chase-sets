@@ -1,0 +1,11 @@
+[package]
+name = "chase-sets-catalog-picture-maker"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+libc = "0.2"
+libloading = "0.8"
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.11"
