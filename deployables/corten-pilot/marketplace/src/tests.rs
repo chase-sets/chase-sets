@@ -39605,11 +39605,9 @@ async fn a_guests_pay_now_sends_the_buyers_address_as_the_contact_read_does() {
 /// app's own, so one visitor could use up everyone's.
 #[tokio::test]
 async fn a_write_the_api_limits_by_address_names_the_visitors_own() {
-    const START: &str = "order_ids=ord_pay&payment_method_category=card&balance_credit_mode=none&requested_balance_credit_amount=";
-    let sell = format!(
-        "market=sell&intent=add-product-to-sell-list&product={}&quantity=3",
-        crate::api::segment(OFFERED)
-    );
+    const START: &str =
+        "order_ids=ord_pay&payment_method_category=card&balance_credit_mode=none&requested_balance_credit_amount=";
+    let sell = format!("market=sell&intent=add-product-to-sell-list&product={}&quantity=3", crate::api::segment(OFFERED));
     let writes = || {
         [
             (post_signed_out(ITEM_CART, &buy_body("add-product", "1", VAULT, "", "")), GUEST_CART_ADD),
