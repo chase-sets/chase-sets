@@ -70,13 +70,13 @@ export function send(port: number, ask: Ask): Promise<Answer> {
 }
 
 const tokens =
-  /(?<id>\b[a-z]{2,5}_[0-9A-HJKMNP-TV-Z]{26}\b)|(?<hash>\b[0-9a-f]{64}\b)|(?<trace>(?<=_id": ")(?:[0-9a-f]{32}|[0-9a-f]{16})(?="))|(?<time>\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00(?::00)?))/gu;
+  /(?<id>\b[a-z]{2,5}_[0-9A-HJKMNP-TV-Z]{26}\b)|(?<uuid>(?<![0-9a-f-])[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![0-9a-f-]))|(?<hash>\b[0-9a-f]{64}\b)|(?<trace>(?<=(?:_id|Id)": ")(?:[0-9a-f]{32}|[0-9a-f]{16})(?="))|(?<time>\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00(?::00)?))/gu;
 const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const month = 30 * 24 * 60 * 60 * 1_000;
 /** The two sides are asked at the same time. */
 const apart = 20_000;
 
-const kinds = ["id", "hash", "trace", "time"] as const;
+const kinds = ["id", "uuid", "hash", "trace", "time"] as const;
 type Token = Readonly<{ kind: (typeof kinds)[number]; text: string }>;
 
 function split(text: string) {
@@ -96,8 +96,8 @@ function split(text: string) {
  * Knows which of one side's minted ids stands for which of the other's.
  *
  * Two texts are the same when they are equal but for ids minted since the start, the hashes made of
- * them, the ids of traces and spans, and times. An id has one twin for good, so an id used in the
- * wrong place is a difference.
+ * them, random UUIDs, the ids of traces and spans, and times. An id has one twin for good, so an id
+ * used in the wrong place is a difference.
  */
 export class Twins {
   readonly #since = Date.now() - 1_000;

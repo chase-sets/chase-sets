@@ -143,7 +143,7 @@ pub fn asked(requests: &[Value]) -> Result<Vec<Choice>, Vec<String>> {
 }
 
 /// `validateParameters`
-fn parameters(
+pub fn parameters(
     goal: &Goal,
     given: &Map<String, Value>,
 ) -> Result<Map<String, Value>, Vec<(&'static str, String)>> {
