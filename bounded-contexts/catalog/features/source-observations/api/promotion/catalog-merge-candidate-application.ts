@@ -54,6 +54,7 @@ import {
   type CatalogIntegrationRolloutControlPolicy,
 } from "../governance/catalog-integration-rollout-controls";
 import type { CatalogProviderIntegrationProfileVersionRecord } from "../provider-integration-profiles";
+import { BoundedHttpObjectError } from "../providers/bounded-http-object";
 import { magicCardFinishes, magicNonfoilLabel, type MagicCardFinish } from "../providers/magic-finishes";
 import { isKnownPictureUrl } from "../providers/picture-hosts";
 import { createCatalogProviderIntegrationProfileVersionStore } from "../providers/provider-integration-profile-store";
@@ -1032,8 +1033,10 @@ async function backfillAppliedCandidateItem(
   });
   const canSupplyPicture =
     !plan.assetPlan?.productAssetSets &&
-    snapshot.membership.some(({ providerKey }) => canSupplyCatalogOwnedPromotionImage(providerKey)) &&
-    profiles.some((profile) => isCatalogOwnedPromotionImageKind(profile.normalizedObservationMapping.kind));
+    snapshot.membership.some(
+      ({ providerKey }) => canSupplyCatalogOwnedPromotionImage(providerKey) || sameKey(providerKey, "tcgdex"),
+    ) &&
+    profiles.some((profile) => fillsPictureLater(profile.normalizedObservationMapping.kind));
   const cardShape = profiles
     .map((profile) => productAssetShape(profile.normalizedObservationMapping.kind))
     .find((shape) => shape !== "as-pictured");
@@ -1123,11 +1126,11 @@ async function backfillAppliedCandidateItem(
     ? await readScopeMaterial(ports.deps, authors, snapshot.identity.scopeRecordId)
     : null;
   const corrections = scopeReference && scopeMaterial ? [...factCorrections, scopeReference] : factCorrections;
-  const approvedPictureAuthors = needsPicture ? authors.filter(authorsCatalogOwnedPicture) : [];
+  const approvedPictureAuthors = needsPicture ? authors.filter(authorsFillablePicture) : [];
   // Evidence approved without any picture takes the one its provider has supplied since.
   const pictureAuthors =
     needsPicture && !approvedPictureAuthors.some(imageEvidence)
-      ? (await resolveCurrentAuthors(ports, describing)).filter(authorsCatalogOwnedPicture)
+      ? (await resolveCurrentAuthors(ports, describing)).filter(authorsFillablePicture)
       : approvedPictureAuthors;
   const cardVariantFrom = (describers: readonly ItemAuthor[]) =>
     needsCardVariant
@@ -1173,8 +1176,9 @@ async function backfillAppliedCandidateItem(
   verifyBoundTargetHistory(baseline, plan, "applied-prefix");
   const assets = needsCandidatePicture(target, baseline)
     ? await prepareCandidateAssets(ports.deps, pictureAuthors, target.id!, target).catch((error: unknown) => {
-        // Pictures that disagree add none; the Item's other repairs still apply.
+        // Pictures that disagree or fail add none; the Item's other repairs still apply.
         if (isAmbiguousPicture(error)) return null;
+        if (isFailedPicture(error)) return { diagnosticCode: "asset-processing-failed" as const };
         throw error;
       })
     : null;
@@ -1188,9 +1192,11 @@ async function backfillAppliedCandidateItem(
     ...(recut?.picture && uncutPicture && isDeepStrictEqual(uncutCardPicture(target), uncutPicture)
       ? replacePicture(target, uncutPicture, recut.picture)
       : []),
-    ...(assets?.productAssetSets && assets.imageUrls
+    ...(assets?.productAssetSets
       ? [
-          ...decideCatalogItem(target, { type: "SetCatalogItemImageUrls", imageUrls: assets.imageUrls }),
+          ...(assets.imageUrls
+            ? decideCatalogItem(target, { type: "SetCatalogItemImageUrls", imageUrls: assets.imageUrls })
+            : []),
           ...decideCatalogItem(target, {
             type: "SetCatalogItemProductAssetSets",
             productAssetSets: assets.productAssetSets,
@@ -1981,6 +1987,9 @@ async function prepareCandidateAssets(
       if (error instanceof CatalogAssetStorageError) return { diagnosticCode: "asset-processing-failed" };
       throw error;
     }
+    // TCGdex has no picture there, and asking again would not change that. Any other failure may pass.
+    if (normalized.kind === "pokemon-card" && isMissingPicture(error))
+      return { diagnosticCode: "asset-processing-failed" };
     throw new CatalogMergeCandidateApplicationError("asset-processing-failed", errorText(error));
   }
 }
@@ -1992,8 +2001,24 @@ function isAmbiguousPicture(error: unknown): boolean {
   );
 }
 
-function authorsCatalogOwnedPicture({ normalized }: ItemAuthor): boolean {
-  return isCatalogOwnedPromotionImageKind(normalized.kind);
+function isFailedPicture(error: unknown): boolean {
+  return error instanceof CatalogMergeCandidateApplicationError && error.code === "asset-processing-failed";
+}
+
+function isMissingPicture(error: unknown): boolean {
+  const failure = error instanceof CatalogAssetStorageError ? error.cause : null;
+  return (
+    failure instanceof Error && failure.cause instanceof BoundedHttpObjectError && failure.cause.code === "not-found"
+  );
+}
+
+/** Whether an applied Item without a picture gets the one its provider supplies later. */
+function fillsPictureLater(kind: ItemAuthor["normalized"]["kind"]): boolean {
+  return kind === "pokemon-card" || isCatalogOwnedPromotionImageKind(kind);
+}
+
+function authorsFillablePicture({ normalized }: ItemAuthor): boolean {
+  return fillsPictureLater(normalized.kind);
 }
 
 function imageEvidence({ normalized, revision }: ItemAuthor): JsonObject | null {

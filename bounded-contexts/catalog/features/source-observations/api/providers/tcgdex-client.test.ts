@@ -641,10 +641,14 @@ describe("TCGdex client", () => {
       rarity?: string;
       variants: Record<string, boolean>;
       variantsDetailed?: readonly unknown[];
+      localId?: string;
+      image?: string;
     }) => {
+      const localId = input.localId ?? "45";
       const card = {
-        id: `${input.setId}-45`,
-        localId: "45",
+        id: `${input.setId}-${localId}`,
+        localId,
+        image: input.image,
         name: "Rhydon",
         category: "Pokemon",
         rarity: input.rarity,
@@ -722,6 +726,36 @@ describe("TCGdex client", () => {
       const observations = await importCard({ setId: "neo4", variants });
 
       expect(observations.map((observation) => observation.normalized.cardVariantLabel)).toEqual(labels);
+    });
+
+    it.each([
+      ["swsh4.5sv", "SV078", "swsh4.5"],
+      ["swsh9tg", "TG01", "swsh9"],
+      ["swsh10tg", "TG30", "swsh10"],
+      ["swsh11tg", "TG04", "swsh11"],
+      ["swsh12tg", "TG30", "swsh12"],
+      ["swsh12.5gg", "GG35", "swsh12.5"],
+    ])("finds the picture of a card from %s under its main set", async (setId, localId, mainSetId) => {
+      const [observation, ...others] = await importCard({ setId, localId, variants: { holo: true } });
+
+      const imageBaseUrl = `https://assets.tcgdex.net/en/swsh/${mainSetId}/${localId}`;
+      expect(others).toEqual([]);
+      expect(observation?.normalized).toMatchObject({ imageBaseUrl, imageUrls: [`${imageBaseUrl}/high.webp`] });
+      expect(observation?.sourcePayload).not.toHaveProperty("image");
+    });
+
+    it("keeps the picture TCGdex gives a gallery card itself", async () => {
+      const image = "https://assets.tcgdex.net/en/swsh/swsh12.5gg/GG35";
+      const [observation] = await importCard({ setId: "swsh12.5gg", localId: "GG35", image, variants: { holo: true } });
+
+      expect(observation?.normalized).toMatchObject({ imageBaseUrl: image, imageUrls: [`${image}/high.webp`] });
+    });
+
+    it.each(["swsh12.5", "xy5tg"])("guesses no picture for a card from %s", async (setId) => {
+      const [observation] = await importCard({ setId, localId: "TG01", variants: { holo: true } });
+
+      expect(observation?.normalized).toMatchObject({ imageUrls: [] });
+      expect((observation?.normalized as { imageBaseUrl?: unknown }).imageBaseUrl ?? null).toBeNull();
     });
 
     it.each(["si1", "lc", "basep"])("keeps the reverse foil in %s", async (setId) => {

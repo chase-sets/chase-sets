@@ -1950,6 +1950,79 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     });
   });
 
+  describe("a Pokemon card's picture", () => {
+    const address = "https://assets.tcgdex.net/en/swsh/swsh12.5/GG35";
+    const { connector } = catalogProviderIntegrationProfileVersions.find(
+      ({ providerKey }) => providerKey === "tcgdex",
+    )!.profile;
+    const pokemonCard = (imageBaseUrl: string | null) => {
+      const card = member("tcgdex", "pokemon-card", "", { imageBaseUrl });
+      return { ...card, version: { ...card.version, profile: { ...card.version.profile, connector } } };
+    };
+    const later = (sourceRecordHash: string) => ({ ...pokemonCard(address).observation, sourceRecordHash });
+    const answerWithPicture = async (fixture: Awaited<ReturnType<typeof arrange>>) => {
+      const scan = sharp({ create: { width: 63, height: 88, channels: 3, background: "#f4c700" } });
+      const body = new Uint8Array(await scan.webp().toBuffer());
+      fixture.fetcher.mockResolvedValueOnce(new Response(body, { headers: { "content-type": "image/webp" } }));
+    };
+
+    it("is left out when its address has none, and is filled in once it does", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const fixture = await arrange([pokemonCard(address)]);
+      fixture.fetcher.mockResolvedValueOnce(new Response(null, { status: 404 }));
+      await expect(fixture.apply()).resolves.toMatchObject({
+        status: "promoted",
+        appliedMode: "create",
+        diagnosticCode: "asset-processing-failed",
+      });
+      expect(fixture.item()).toMatchObject({ productAssetSets: [], imageUrls: [] });
+
+      await answerWithPicture(fixture);
+      await expect(fixture.apply("job_synthetic_later")).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.item().productAssetSets).toHaveLength(1);
+    });
+
+    it("still fails the card for any other answer, so that it is tried again", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const fixture = await arrange([pokemonCard(address)]);
+      fixture.fetcher.mockResolvedValueOnce(new Response(null, { status: 503 }));
+      await expect(fixture.apply()).rejects.toMatchObject({ code: "asset-processing-failed" });
+      expect(fixture.item().id).toBeNull();
+    });
+
+    it("is added to the applied Item after another import, and nothing else of it changes", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const card = pokemonCard(null);
+      const { name, cardNumber } = card.observation.normalized as { name: string; cardNumber: string };
+      const fixture = await arrange([card], null, undefined, {
+        proposedCatalogItemFacts: { name, collectorNumber: cardNumber },
+      });
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      const plan = fixture.plan();
+      const applied = fixture.item();
+      const before = fixture.itemEvents().length;
+      fixture.recordObservation(later("synthetic-pictured"));
+
+      fixture.fetcher.mockResolvedValueOnce(new Response(null, { status: 503 }));
+      await expect(fixture.apply("job_synthetic_unavailable")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+        diagnosticCode: "asset-processing-failed",
+      });
+      expect(fixture.itemEvents()).toHaveLength(before);
+
+      await answerWithPicture(fixture);
+      await expect(fixture.apply("job_synthetic_pictured")).resolves.toMatchObject({ status: "promoted" });
+      const added = fixture.itemEvents().slice(before);
+      expect(added.map(({ type }) => type)).toEqual(["catalog.catalog-item.product-asset-sets-set"]);
+      expect(fixture.item()).toEqual({ ...applied, productAssetSets: fixture.item().productAssetSets });
+      expect(fixture.item().productAssetSets).toHaveLength(1);
+      expect(fixture.plan()).toEqual(plan);
+
+      await expect(fixture.apply("job_synthetic_again")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(fixture.fetcher).toHaveBeenCalledTimes(2);
+    });
+  });
+
   describe("a card picture made before Catalog cut a card's corners", () => {
     const tcgdex = catalogProviderIntegrationProfileVersions.find(({ providerKey }) => providerKey === "tcgdex")!;
     const cards = {

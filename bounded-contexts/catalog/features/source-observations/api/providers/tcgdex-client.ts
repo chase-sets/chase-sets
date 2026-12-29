@@ -1,6 +1,7 @@
-import { correctTcgdexCard } from "./tcgdex/card-corrections";
+import { correctTcgdexCard, tcgdexCardPicture } from "./tcgdex/card-corrections";
 import { tcgdexCardReferencesByVariant, tcgdexCardVariants } from "./tcgdex/card-variants";
 import { sendCatalogProviderRequest, ProviderSendStoppedError } from "./provider-send-admission";
+import { BoundedHttpObjectError } from "./bounded-http-object";
 import { fetchKnownPicture } from "./picture-hosts";
 import { CatalogProviderOptionQueryUnavailableError } from "./provider-option-query-cache";
 import type { JsonObject, JsonValue } from "@chase-sets/primitives/json";
@@ -349,7 +350,8 @@ async function toObservations(input: {
   const releaseYear = releaseYearFromDate(input.set.releaseDate);
   const sourcePayload = toJsonValue(sanitizeTcgdexCardPayload(input.card));
   const card = correctTcgdexCard(input.card, input.set.id);
-  const sourceImageUrls = input.card.image ? [`${input.card.image}/${connector.highQualityAssetVariant}`] : [];
+  const imageBaseUrl = tcgdexCardPicture(input.card, input.set.id, input.languageCode);
+  const sourceImageUrls = imageBaseUrl ? [`${imageBaseUrl}/${connector.highQualityAssetVariant}`] : [];
   const variants = normalizeVariants(card.variants);
   const cardVariants = tcgdexCardVariants(input.profile, card);
   const externalCatalogItemReferencesByVariant = tcgdexCardReferencesByVariant({
@@ -379,8 +381,8 @@ async function toObservations(input: {
       seriesName: input.set.serie?.name ?? null,
       releaseDate: input.set.releaseDate ?? null,
       releaseYear,
-      imageBaseUrl: input.card.image ?? null,
-      imageDisclaimer: input.card.image && !variant.isPrimaryImage ? buildImageDisclaimer(variant.displayName) : null,
+      imageBaseUrl,
+      imageDisclaimer: imageBaseUrl && !variant.isPrimaryImage ? buildImageDisclaimer(variant.displayName) : null,
       variants,
       externalCatalogItemReferences,
       mergeIdentity: {
@@ -458,7 +460,9 @@ export async function normalizeTcgdexImageAsset(input: {
     fetcher: input.fetcher,
   });
   if (!response.ok) {
-    throw new Error(`TCGdex asset request failed with ${response.status} for ${assetUrl}.`);
+    throw new Error(`TCGdex asset request failed with ${response.status} for ${assetUrl}.`, {
+      cause: response.status === 404 ? new BoundedHttpObjectError("not-found", 404) : undefined,
+    });
   }
 
   const body = new Uint8Array(await response.arrayBuffer());
