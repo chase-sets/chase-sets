@@ -66,7 +66,7 @@ export async function tell(
   told: readonly (readonly [eventType: string, payload: Row])[],
   version = 0,
   on: readonly Side[] = sides,
-  user?: string,
+  user?: Parameters<typeof contextOf>[1],
 ) {
   for (const side of on) {
     const store = createPostgresEventStore({ pool: databases.on(side, context) });

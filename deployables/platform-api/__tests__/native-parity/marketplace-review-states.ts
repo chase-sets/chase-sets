@@ -169,11 +169,9 @@ export async function supported(bench: Bench) {
     await bench.sync();
     const page = await compare.same(`${name}, read`, 200, (side) => at(`/reviews/${ids[side]}`, "stranger"));
     says(bench, name, page, { scoring_disposition: disposition });
-    const { rows } = await bench.databases
-      .on("native", context)
-      .query<{
-        reason: string;
-      }>("SELECT payload->>'scoringReasonCode' AS reason FROM event_store_events WHERE stream_id = $1 AND stream_version = 1", [`marketplace.review-${ids.native}`]);
+    const { rows } = await bench.databases.on("native", context).query<{
+      reason: string;
+    }>("SELECT payload->>'scoringReasonCode' AS reason FROM event_store_events WHERE stream_id = $1 AND stream_version = 1", [`marketplace.review-${ids.native}`]);
     compare.note(`why ${name}`, rows[0]?.reason === reason ? null : `is ${rows[0]?.reason}`);
   }
 }
