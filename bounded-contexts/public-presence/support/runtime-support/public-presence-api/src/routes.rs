@@ -49,16 +49,11 @@ const fn open(method: Method, path: &'static str, waits: Waits) -> Rule {
     }
 }
 
-const fn of_staff(
-    method: Method,
-    path: &'static str,
-    permission: &'static str,
-    waits: Waits,
-) -> Rule {
+const fn of_staff(method: Method, path: &'static str, access: Access, waits: Waits) -> Rule {
     Rule {
         method,
         path,
-        access: Access::Permission(permission),
+        access,
         refusals: Refusals {
             signed_out: Some("Sign in to review waitlist signups."),
             forbidden: Some("You do not have access to waitlist signups."),
@@ -67,7 +62,7 @@ const fn of_staff(
     }
 }
 
-const VIEW: &str = "public-presence.view";
+const VIEW: Access = Access::Permission("public-presence.view");
 
 const fn read(path: &'static str, waits: Waits) -> Rule {
     of_staff(Method::GET, path, VIEW, waits)
@@ -99,7 +94,12 @@ pub static CONTEXT: Context = Context {
             change(Method::POST, DEACTIVATE),
             // These two are decided by the events of a signup, and wait for nothing either.
             open(Method::POST, COHORT, Waits::None),
-            of_staff(Method::POST, ADMIT, "public-presence.manage", Waits::None),
+            of_staff(
+                Method::POST,
+                ADMIT,
+                Access::Permission("public-presence.manage"),
+                Waits::None,
+            ),
         ],
         relayed: &[],
         projections: PROJECTIONS,
