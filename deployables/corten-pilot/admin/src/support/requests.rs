@@ -22,6 +22,7 @@ use std::time::SystemTime;
 
 use corten::{
     Relay,
+    form::DrawZone,
     http::{Body, HeaderMap, HeaderName, HeaderValue, StatusCode},
     prelude::*,
 };
@@ -1092,10 +1093,10 @@ impl ActionForm {
             return Ok(None);
         }
         let day: jiff::civil::Date = typed.parse().map_err(|_| ())?;
-        let today = jiff::Timestamp::try_from(now).map_err(|_| ())?.to_zoned(zone.clone()).date();
+        let today = zone.to_datetime(jiff::Timestamp::try_from(now).map_err(|_| ())?).date();
         match day.cmp(&today) {
             std::cmp::Ordering::Less => {
-                let noon = day.at(12, 0, 0, 0).to_zoned(zone.clone()).map_err(|_| ())?.timestamp();
+                let noon = zone.to_timestamp(day.at(12, 0, 0, 0)).map_err(|_| ())?;
                 Ok(Some(noon.strftime("%Y-%m-%dT%H:%M:%S.000Z").to_string()))
             }
             std::cmp::Ordering::Equal => Ok(None),
