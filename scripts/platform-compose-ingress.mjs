@@ -69,6 +69,12 @@ export function createComposeIngressServer({ label, webTarget, apiTarget, fetchI
   return createServer(async (request, response) => {
     const pathname = request.url ?? "/";
     const targetBase = shouldRouteToApi(pathname) ? apiTarget : webTarget;
+    // Like the real ingress, a client that leaves ends its upstream request. Otherwise every closed
+    // page keeps its live stream open, and the API refuses the account's next ones (6 at a time).
+    const clientLeft = new AbortController();
+    response.once("close", () => {
+      if (!response.writableFinished) clientLeft.abort();
+    });
 
     try {
       const headers = forwardableRequestHeaders(request.headers);
@@ -82,6 +88,7 @@ export function createComposeIngressServer({ label, webTarget, apiTarget, fetchI
         body: request.method && !["GET", "HEAD"].includes(request.method) ? request : undefined,
         duplex: "half",
         redirect: "manual",
+        signal: clientLeft.signal,
       });
 
       const responseHeaders = {};
@@ -103,6 +110,8 @@ export function createComposeIngressServer({ label, webTarget, apiTarget, fetchI
       const cookies = upstreamResponse.headers.getSetCookie();
       if (cookies.length > 0) responseHeaders["set-cookie"] = cookies;
       response.writeHead(upstreamResponse.status, responseHeaders);
+      // A stream's page counts as connected from its headers, which may come long before an event.
+      response.flushHeaders();
 
       if (upstreamResponse.body) {
         for await (const chunk of upstreamResponse.body) {
@@ -111,6 +120,11 @@ export function createComposeIngressServer({ label, webTarget, apiTarget, fetchI
       }
       response.end();
     } catch (error) {
+      if (clientLeft.signal.aborted) return;
+      if (response.headersSent) {
+        response.destroy();
+        return;
+      }
       response.writeHead(502, { "content-type": "text/plain" });
       response.end(
         `platform-compose-ingress (${label}) failed to reach ${targetBase}: ${

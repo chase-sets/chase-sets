@@ -1069,17 +1069,36 @@ describe("marketplace Graded Item Details on a created Listing", () => {
     ["no formats", undefined],
     ["an empty format list", []],
     ["a format", [psaFormat]],
-  ])("refuses a graded Listing without a certification number when the command carries %s", (_label, formats) => {
+  ])("creates a graded draft without a certification number when the command carries %s", (_label, formats) => {
     for (const certificationNumber of [null, "", " \t "]) {
       for (const gradingCompany of ["PSA", "ACE"]) {
-        expect(() =>
+        expect(
           createdGradedCard({
             gradedCard: gradedCard({ gradingCompany, certificationNumber }),
             certificateNumberFormats: formats,
           }),
-        ).toThrow("Graded cards require a certification number.");
+        ).toEqual(gradedCard({ gradingCompany, certificationNumber: null }));
       }
     }
+  });
+
+  it("publishes the seller's own graded draft only after its number is set", () => {
+    const draft = decideMarketplaceListing(initialMarketplaceListingState, {
+      ...createListingCommand,
+      gradedCard: gradedCard({ certificationNumber: null }),
+    }).reduce(evolveMarketplaceListing, initialMarketplaceListingState);
+    expect(draft.status).toBe("draft");
+    let refusal: unknown;
+    try {
+      decideMarketplaceListing(draft, publishListingCommand);
+    } catch (error) {
+      refusal = error;
+    }
+    expect(refusal).toMatchObject({ code: "certification-number-required" });
+    const certified = decideMarketplaceListing(draft, setCertification).reduce(evolveMarketplaceListing, draft);
+    expect(decideMarketplaceListing(certified, publishListingCommand)).toMatchObject([
+      { type: "marketplace.listing.published" },
+    ]);
   });
 
   it.each([
@@ -1088,9 +1107,16 @@ describe("marketplace Graded Item Details on a created Listing", () => {
     ["too many digits", "12345678901"],
     ["a separator between digits", "1234-5678"],
   ])("refuses a certification number with %s under a format on the command", (_label, certificationNumber) => {
-    expect(() =>
-      createdGradedCard({ gradedCard: gradedCard({ certificationNumber }), certificateNumberFormats: [psaFormat] }),
-    ).toThrow("PSA certification numbers must use 8 to 10 digits.");
+    let refusal: unknown;
+    try {
+      createdGradedCard({ gradedCard: gradedCard({ certificationNumber }), certificateNumberFormats: [psaFormat] });
+    } catch (error) {
+      refusal = error;
+    }
+    expect(refusal).toMatchObject({
+      code: "certification-number-invalid",
+      message: "PSA certification numbers must use 8 to 10 digits.",
+    });
   });
 
   it("refuses a certification number that breaks any one of several formats", () => {

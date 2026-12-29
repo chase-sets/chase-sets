@@ -36,7 +36,7 @@ fn the_typescript_is_the_one_this_follows() {
         (
             "saved-lists/api/runtime.ts",
             include_str!("../../runtime.ts"),
-            0x6873_0ec3_bf0a_2024,
+            0x1b17_f1ff_7e35_5f43,
         ),
         (
             "saved-lists/api/discovery-runtime.ts",
@@ -76,7 +76,7 @@ fn the_typescript_is_the_one_this_follows() {
         (
             "saved-lists/domain/domain.ts",
             include_str!("../../../domain/domain.ts"),
-            0xdd4a_ee5f_5bf9_910c,
+            0x3c8b_0b3f_33b3_5a1b,
         ),
         (
             "saved-lists/domain/contracts.ts",

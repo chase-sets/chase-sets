@@ -580,7 +580,7 @@ type ProjectionPassGroup = Readonly<{
     getStatus: () => SubscriptionPosition;
   }>[];
 }>;
-type SubscriptionPosition = Readonly<{
+export type SubscriptionPosition = Readonly<{
   /** Whether a checkpoint was read; until then the positions mean nothing. */
   initialized: boolean;
   lastGlobalPosition: string;
@@ -614,11 +614,12 @@ function heldSubscriptionMoved(before: readonly SubscriptionPosition[], after: r
  * are read at export, so a pass that never ends still shows. How long a group has gone
  * without progress is for the alert to work out from their history, which outlives a
  * worker. Call once, after observability has started; the result takes each step of a
- * group's passes by its runner name.
+ * group's passes by its runner name, and with a failed one where its subscriptions are, in
+ * their order, when it is not this worker's runners that read them.
  */
 export function trackProjectionPasses(
   groups: readonly ProjectionPassGroup[],
-): (runnerName: string, step: ProjectionPassStep) => void {
+): (runnerName: string, step: ProjectionPassStep, positions?: readonly SubscriptionPosition[]) => void {
   const environment = runtime?.config.deploymentEnvironment ?? loadObservabilityConfig().deploymentEnvironment;
   const passes = new Map(
     groups.map((group) => [
@@ -648,7 +649,7 @@ export function trackProjectionPasses(
     for (const pass of passes.values()) result.observe(pass.progressedAt / 1_000, pass.attributes);
   });
 
-  return (runnerName, step) => {
+  return (runnerName, step, read) => {
     const pass = passes.get(runnerName);
     if (!pass) return;
     pass.running = step === "started";
@@ -657,7 +658,7 @@ export function trackProjectionPasses(
       pass.progressedAt = Date.now();
     } else if (step === "failed") {
       pass.failedAt = Date.now();
-      const positions = pass.subscriptions.map((subscription) => subscription.getStatus());
+      const positions = read ?? pass.subscriptions.map((subscription) => subscription.getStatus());
       if (pass.positions && heldSubscriptionMoved(pass.positions, positions)) pass.progressedAt = Date.now();
       pass.positions = positions;
     }

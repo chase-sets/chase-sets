@@ -719,21 +719,37 @@ export async function getSale(
   };
 }
 
-export async function hasOrderForSource(
+/**
+ * Which of these recorded Offers the order page already shows an order for.
+ *
+ * An order line does not name its Offer, and other Offers of the same buyer on the same Listing can be
+ * ordered under the same batch id. The line keeps the evidence snapshot made when its Offer was accepted,
+ * so the moment of that snapshot tells them apart. An Offer without one is never taken for ordered.
+ */
+export async function listOrderedAcceptedOffers(
   db: PgQueryable,
-  sourceType: "cart-checkout" | "offer-acceptance" | "buy-now",
-  sourceReferenceId: string,
-): Promise<boolean> {
-  const result = await db.query<{ order_id: string }>(
-    `SELECT order_id
-     FROM ordering_order_pages
-     WHERE source_type = $1
-       AND source_reference_id = $2
-     LIMIT 1`,
-    [sourceType, sourceReferenceId],
+  offerIds: readonly string[],
+): Promise<ReadonlySet<string>> {
+  const result = await db.query<{ offer_id: string }>(
+    `SELECT accepted.offer_id
+     FROM ordering_offer_acceptance_inputs AS accepted
+     WHERE accepted.offer_id = ANY($1::text[])
+       AND EXISTS (
+         SELECT 1
+         FROM ordering_order_pages AS page
+         JOIN ordering_order_line_pages AS line
+           ON line.order_id = page.order_id
+         WHERE page.source_type = 'offer-acceptance'
+           AND page.source_reference_id IN (accepted.offer_id, accepted.acceptance_batch_id)
+           AND page.seller_account_id = accepted.seller_account_id
+           AND page.buyer_account_id = accepted.buyer_account_id
+           AND line.listing_id = accepted.listing_id
+           AND line.listing_evidence_snapshot->>'createdAt' = accepted.listing_evidence_snapshot->>'createdAt'
+       )`,
+    [offerIds],
   );
 
-  return Boolean(result.rows[0]?.order_id);
+  return new Set(result.rows.map((row) => row.offer_id));
 }
 
 export async function listOrderIdsForSource(

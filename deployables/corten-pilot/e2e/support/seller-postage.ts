@@ -351,11 +351,48 @@ function postageApi({ loseFirstAnswer = false, stopFirstAnother = false } = {}) 
           shipFrom,
           orders: p.orders.map((order) => ({
             externalOrderReference: order.externalOrderReference,
+            ...(bought ? { returnRecordId: order.recordId } : {}),
             lines: unlisted ? [] : byId.get(order.recordId)!.lines,
           })),
           ...(bought ? { labelUrl: "https://sandbox.test/" + p.externalOrderReference + ".pdf", testLabel: true } : {}),
         };
       }),
+    };
+  }
+  // One order has at most one return label. It is found by its confirmation, so the same one sent
+  // again is the same purchase; the first answer is lost after the label was bought.
+  const returned = new Map<string, { id: string; attempt: string }>();
+  let loseReturn = true;
+  function returnLabels(recordId: string) {
+    const bought = returned.get(recordId);
+    return {
+      recordId,
+      externalOrderReference: byId.get(recordId)!.externalOrderReference,
+      providerKey: "tcgplayer",
+      labels: bought
+        ? [
+            {
+              id: bought.id,
+              state: "bought",
+              amountCents: 512,
+              trackingNumber: "9400100000000000000333",
+              labelUrl: "https://sandbox.test/return.pdf",
+              testLabel: true,
+              canVoid: true,
+            },
+          ]
+        : [],
+      to: shipFrom,
+      canReview: !bought,
+      ...(bought
+        ? {
+            blocked: {
+              code: "exists",
+              reason: "Order " + byId.get(recordId)!.externalOrderReference + " already has a return label.",
+              nextAction: "Use that label. To buy another, void it first.",
+            },
+          }
+        : {}),
     };
   }
   async function respond(req: IncomingMessage, res: ServerResponse) {
@@ -377,6 +414,32 @@ function postageApi({ loseFirstAnswer = false, stopFirstAnother = false } = {}) 
     };
     const action = req.url.slice(root.length);
     if (action === "ready") return json(ready());
+    if (action === "return-label") return json(returnLabels(body.recordId!));
+    if (action === "return-label/review")
+      return json({
+        ...returnLabels(body.recordId!),
+        digest: "5".repeat(64),
+        from: { ...(body as { from: object }).from, country: "US" },
+        amountCents: 512,
+        currency: "USD",
+        funding: { kind: "test" },
+        canBuy: true,
+        notes: [
+          "Its tracking number is shown here and is not sent to TCGplayer.",
+          "Send the label to the buyer yourself. We don't send it to them.",
+        ],
+      });
+    if (action === "return-label/buy") {
+      if (!returned.has(body.recordId!)) {
+        charges.push("return " + body.recordId!);
+        returned.set(body.recordId!, { id: "pop_" + randomUUID(), attempt: body.attempt! });
+      }
+      if (loseReturn) {
+        loseReturn = false;
+        return void res.destroy();
+      }
+      return json(returnLabels(body.recordId!));
+    }
     const [only = ""] = body.recordIds ?? [];
     if (action === "preview")
       return json(
@@ -819,7 +882,58 @@ async function exerciseExpiredAnotherLabel(page: Page) {
   );
 }
 
+// A return label from a bought label, on a phone without a script: the buyer's address is typed, the
+// price is shown before anything is bought, and a purchase whose answer was lost is not made twice.
+async function exerciseReturnLabel(page: Page) {
+  await withPostage(page, async (origin, charges) => {
+    await buyFirstLabels(page, origin, false);
+    await page.getByRole("link", { name: "Return label for order 1251" }).click();
+    await expect(page.getByRole("heading", { name: "Return label", level: 1 })).toBeVisible();
+    await page.getByLabel("Name", { exact: true }).fill("Sam Ortiz");
+    await page.getByLabel("Street address", { exact: true }).fill("77 N Wacker Dr");
+    await page.getByLabel("City").fill("Chicago");
+    await page.getByLabel("State").fill("IL");
+    await page.getByLabel("ZIP code").fill("60601");
+    await expect(page.getByText("2 Shop St")).toBeVisible();
+    expect(await page.locator("html").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.getByRole("button", { name: "See the price" }).click();
+    await expect(page.getByRole("heading", { name: "Return label for $5.12" })).toBeVisible();
+    await expect(page.getByText("77 N Wacker Dr")).toBeVisible();
+    await expect(page.getByText("is not sent to TCGplayer")).toBeVisible();
+    expect(await page.locator("html").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(charges).toEqual([a, c]);
+    await page.getByRole("button", { name: "Buy return label for $5.12" }).click();
+    // The answer was lost, but the order already shows its label: there is nothing to buy again.
+    await expect(page.getByText("Tracking 9400100000000000000333")).toBeVisible();
+    await expect(page.getByText("This tracking number isn’t sent to TCGplayer.")).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Buy return label/ })).toHaveCount(0);
+    await expect(page.getByText("Order 1251 already has a return label.")).toBeVisible();
+    expect(charges).toEqual([a, c, "return " + c]);
+    await page.getByRole("link", { name: "Open label" }).waitFor();
+    // It is no package of the order: the order's own labels are as they were.
+    await page.goto(origin + "/account/sales/shipments/postage");
+    await expect(page.getByText("No orders are ready for labels.")).toBeVisible();
+    expect(charges).toEqual([a, c, "return " + c]);
+  });
+}
+
 export function registerSellerPostageTests() {
+  test("seller buys one return label for a channel order on a phone without a script @marketplace-seller @browser-e2e-seed @mobile", async ({
+    browser,
+  }) => {
+    test.skip(!onCortenMarketplace || onDeployedMarketplace, "Uses only the local Corten marketplace binary.");
+    const context = await browser.newContext({
+      javaScriptEnabled: false,
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+    });
+    try {
+      await exerciseReturnLabel(await context.newPage());
+    } finally {
+      await context.close();
+    }
+  });
   test("seller reviews a batch's labels, buys them in one confirm and prints labels and slips @marketplace-seller @browser-e2e-seed", async ({
     page,
   }) => {

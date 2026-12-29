@@ -1,0 +1,374 @@
+//! The TypeScript this crate follows, and what the context says about itself. When one of the
+//! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
+//! take the hash the failure names.
+
+use crate::CONTEXT;
+use chase_sets_api_mounts::Waits;
+use http::Method;
+use serde_json::Value;
+
+const API: &str = include_str!("../../../../../api.ts");
+const DASHBOARD_ROUTES: &str = include_str!("../../admin-http.ts");
+const CONTRACT: &str = include_str!("../../analytics-contract.ts");
+const DASHBOARD: &str = include_str!("../../runtime.ts");
+const QUEUE: &str = include_str!("../../../read-model/queries.ts");
+const ANALYTICS: &str = include_str!("../../../read-model/analytics-query.ts");
+const METRIC: &str = include_str!("../../../domain/csat-metric.ts");
+const SURVEY: &str = include_str!("../../../domain/survey.ts");
+const ATTENTION_ROUTES: &str = include_str!("../../../../attention/api/route.ts");
+const ATTENTION_ACCESS: &str = include_str!("../../../../attention/api/access.ts");
+const ATTENTION_QUERIES: &str = include_str!("../../../../attention/read-model/queries.ts");
+const ATTENTION: &str = include_str!("../../../../attention/domain/attention.ts");
+const PRIVACY_ROUTES: &str = include_str!("../../../../privacy/api/route.ts");
+const TYPED_ID: &str = include_str!("../../../../../../../contracts/http/typed-id.ts");
+const DASHBOARD_WORDS: &str =
+    include_str!("../../../../../../../contracts/localization/locales/en/experience.ts");
+const ATTENTION_WORDS: &str = include_str!("../../../../attention/api/localization/locales/en.ts");
+const CONTEXT_JSON: &str = include_str!("../../../../../context.json");
+const WORKERS: &str = include_str!("../../../../../tests/worker-graph.contract.json");
+
+/// From the one place where a source says `from` to where it next says `to`, or to its end.
+fn part(source: &str, from: &str, to: &str) -> String {
+    let source = source.replace('\r', "");
+    assert_eq!(source.matches(from).count(), 1, "{from}");
+    let (_, rest) = source.split_once(from).unwrap();
+    let length = match to {
+        "" => rest.len(),
+        to => rest.find(to).unwrap_or_else(|| panic!("no end of {from}")),
+    };
+    format!("{from}{}", &rest[..length])
+}
+
+/// FNV-1a.
+fn hash(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+const ROUTE: &str = "\n  });\n";
+const FUNCTION: &str = "\n}\n";
+
+#[test]
+fn the_typescript_is_the_one_this_follows() {
+    let pins = [
+        (
+            DASHBOARD_ROUTES,
+            "function accessFor(",
+            FUNCTION,
+            0x2be1_0492_57a5_0c45,
+        ),
+        (
+            DASHBOARD_ROUTES,
+            "function refusal(",
+            FUNCTION,
+            0xd3ff_60b0_f600_0972,
+        ),
+        (
+            DASHBOARD_ROUTES,
+            "function listParam(",
+            FUNCTION,
+            0x8556_804c_707c_376a,
+        ),
+        (
+            DASHBOARD_ROUTES,
+            "function filtersFromQuery(",
+            FUNCTION,
+            0x5eed_4131_2fad_2219,
+        ),
+        (
+            DASHBOARD_ROUTES,
+            "function analyticsQuery(",
+            FUNCTION,
+            0xd433_34b7_60f8_b251,
+        ),
+        (
+            DASHBOARD_ROUTES,
+            "function queueQuery(",
+            FUNCTION,
+            0xdcb4_6eb6_162a_42ea,
+        ),
+        (
+            DASHBOARD_ROUTES,
+            "app.get(\"/\", async (c) => {",
+            ROUTE,
+            0xdde7_87e0_e39e_e36b,
+        ),
+        (
+            CONTRACT,
+            "export const csatTrendGranularities",
+            "\n/**",
+            0xf1c8_2ce7_75eb_ebfa,
+        ),
+        (
+            DASHBOARD,
+            "async function readCsatProjectionReadiness(",
+            FUNCTION,
+            0x28a1_c950_c4c8_91cd,
+        ),
+        (QUEUE, "const adminQueuePageSize", "", 0xfbb3_6f0e_a4b5_f2d1),
+        (
+            ANALYTICS,
+            "type AnalyticsFactRow =",
+            "",
+            0x2051_6649_6a2c_9c9e,
+        ),
+        (
+            METRIC,
+            "export const csatWindows",
+            "\n",
+            0x15f7_7db4_f8ea_f551,
+        ),
+        (
+            METRIC,
+            "export const csatSatisfiedThreshold",
+            "",
+            0x9ff5_2e02_199b_1682,
+        ),
+        (
+            SURVEY,
+            "export const transactionalCsatV1:",
+            "\n};\n",
+            0xba82_e5f6_a264_7d5b,
+        ),
+        (
+            SURVEY,
+            "export const surveyDefinitionRegistry",
+            "",
+            0xf2ce_7422_a4b2_ba60,
+        ),
+        (
+            ATTENTION_ROUTES,
+            "app.get(\"/attention\", async (c) => {",
+            ROUTE,
+            0xf4b7_4669_0cb4_c07e,
+        ),
+        (
+            ATTENTION_ROUTES,
+            "const attentionSlaColumns:",
+            "",
+            0x1045_ba08_e815_1a24,
+        ),
+        (
+            ATTENTION_ACCESS,
+            "export function canAccessFeedbackAttention(",
+            FUNCTION,
+            0x0135_8120_320d_57d4,
+        ),
+        (
+            ATTENTION_QUERIES,
+            "export function feedbackTriageDeadlineSql(",
+            "",
+            0x1aba_42a8_d233_fbbb,
+        ),
+        (
+            ATTENTION,
+            "export const feedbackAttentionRule =",
+            "\n} as const;\n",
+            0x1570_7f24_43dd_313f,
+        ),
+        (
+            ATTENTION,
+            "export function triageDueAt(",
+            FUNCTION,
+            0x1020_4c4e_61a8_af81,
+        ),
+        (
+            ATTENTION,
+            "export function feedbackCaseSlaState(",
+            FUNCTION,
+            0x678e_1bcb_db0b_3a77,
+        ),
+        (
+            TYPED_ID,
+            "export class TypedIdBoundaryDomainError",
+            "\nexport function parseTypedIdArrayBoundary",
+            0xbbe3_39ff_aa9f_2d89,
+        ),
+    ];
+    let moved: Vec<String> = pins
+        .iter()
+        .filter_map(|&(source, from, to, pin)| {
+            let now = hash(&part(source, from, to));
+            (now != pin).then(|| format!("{from} {now:#018x}"))
+        })
+        .collect();
+    assert_eq!(moved, [""; 0]);
+}
+
+const BASE: &str = "/api/customer-feedback";
+
+/// The function that registers the routes of each part under the name the mount gives it, and the file
+/// that has it.
+const PARTS: [(&str, &str, &str); 3] = [
+    (
+        "buildCsatAdminApi",
+        "buildCustomerFeedbackApi",
+        DASHBOARD_ROUTES,
+    ),
+    (
+        "buildCustomerFeedbackAttentionApi",
+        "buildCustomerFeedbackAttentionApi",
+        ATTENTION_ROUTES,
+    ),
+    (
+        "buildCustomerFeedbackPrivacyApi",
+        "buildCustomerFeedbackPrivacyApi",
+        PRIVACY_ROUTES,
+    ),
+];
+
+/// The reads that are left to the TypeScript. Four also write: they record who asked, keep or hand out
+/// an export, or note that what a customer wrote was looked at. The audit of that stays with them.
+const LEFT: [&str; 5] = [
+    "/api/customer-feedback/attention/export",
+    "/api/customer-feedback/export",
+    "/api/customer-feedback/export/{exportId}",
+    "/api/customer-feedback/privacy/audit",
+    "/api/customer-feedback/privacy/responses/{invitationId}",
+];
+
+/// The paths a function registers a `GET` for, with its parameters as a rule writes them.
+fn reads(code: &str) -> Vec<String> {
+    let registered = code.split("app.get(").skip(1);
+    registered
+        .map(|rest| {
+            let path = rest.split('"').nth(1).unwrap();
+            let segments = path
+                .split('/')
+                .map(|segment| match segment.strip_prefix(':') {
+                    Some(name) => format!("{{{name}}}"),
+                    None => segment.to_owned(),
+                });
+            let path = segments.collect::<Vec<_>>().join("/");
+            format!("{BASE}{}", path.trim_end_matches('/'))
+        })
+        .collect()
+}
+
+/// A read the TypeScript gains must be moved here, or be left to it on purpose.
+#[test]
+fn every_read_is_here_or_left_on_purpose() {
+    let mounts = part(API, "export function buildCustomerFeedbackApi(", FUNCTION);
+    let mounts: String = mounts.split_whitespace().collect();
+    let mut offered = Vec::new();
+    let mut mounted = Vec::new();
+    for route in mounts.split("app.route(\"").skip(1) {
+        let (under, rest) = route.split_once("\",").unwrap();
+        assert_eq!(under, "/");
+        let (name, _) = rest.split_once('(').unwrap();
+        let mut parts = PARTS.iter();
+        let (_, function, source) = parts
+            .find(|(known, ..)| *known == name)
+            .unwrap_or_else(|| panic!("{name} is not known here"));
+        let code = part(source, &format!("export function {function}("), FUNCTION);
+        offered.extend(reads(&code));
+        mounted.push(name.to_owned());
+    }
+    assert_eq!(mounted, PARTS.map(|(name, ..)| name));
+    offered.sort_unstable();
+    let rules = CONTEXT.mount.rules.iter();
+    let here = rules.map(|rule| {
+        assert_eq!(rule.method, Method::GET);
+        rule.path
+    });
+    let mut known: Vec<&str> = here.chain(LEFT).collect();
+    known.sort_unstable();
+    assert_eq!(known, offered);
+}
+
+fn json(text: &str) -> Value {
+    serde_json::from_str(text).unwrap()
+}
+
+fn list(value: &Value) -> &[Value] {
+    value.as_array().unwrap()
+}
+
+/// What a read can wait for is what the workers run for the context, its reactions included. None of
+/// it is applied inside a request, which this host could not do. Their order is the one
+/// `sortProjectionGroups` gives them, by the first of the runners of each, and an answer names those
+/// that are behind in it.
+#[test]
+fn the_projections_are_those_the_workers_run() {
+    let graph = json(WORKERS);
+    let mut runners: Vec<&Value> = list(&graph["runners"]).iter().collect();
+    let order = |runner: &Value| runner["order"].as_i64().unwrap();
+    let first = |name: &Value| {
+        let runners = list(&graph["runners"]).iter();
+        let own = runners.filter(|runner| runner["projectionName"] == *name);
+        own.map(order).min()
+    };
+    runners.sort_by_key(|runner| {
+        let name = |key: &str| runner[key].as_str().unwrap();
+        (
+            first(&runner["projectionName"]),
+            name("projectionName"),
+            order(runner),
+            name("sourceContextName"),
+        )
+    });
+    let run: Vec<[&str; 4]> = runners
+        .into_iter()
+        .map(|runner| {
+            assert_eq!(runner["inlineApply"], false);
+            let names = [
+                "targetContextName",
+                "projectionName",
+                "sourceContextName",
+                "checkpointKey",
+            ];
+            names.map(|name| runner[name].as_str().unwrap())
+        })
+        .collect();
+    let followed: Vec<[&str; 4]> = CONTEXT
+        .mount
+        .projections
+        .iter()
+        .flat_map(|it| {
+            it.subscriptions
+                .iter()
+                .map(|of| [it.context, it.name, of.source, of.checkpoint])
+        })
+        .collect();
+    assert_eq!(followed, run);
+}
+
+/// `context.json` names nothing that a read waits for, so every read waits for everything.
+#[test]
+fn a_read_waits_for_what_the_context_names() {
+    let context = json(CONTEXT_JSON);
+    let [mount] = list(&context["apiMounts"]) else {
+        panic!("one mount");
+    };
+    assert_eq!(mount["mountPath"], BASE);
+    assert_eq!(mount["requiresAuth"], true);
+    assert!(mount["readFreshnessRoutes"].is_null());
+    for rule in CONTEXT.mount.rules {
+        assert_eq!(rule.waits, Waits::All, "{}", rule.path);
+    }
+}
+
+#[test]
+fn a_caller_reads_the_same_words() {
+    let told = |path: &str| {
+        let mut rules = CONTEXT.mount.rules.iter();
+        let refusals = rules.find(|rule| rule.path == path).unwrap().refusals;
+        [refusals.signed_out, refusals.forbidden]
+    };
+    let word = |source: &'static str, key: &str| {
+        let words: Vec<_> = source.lines().map(str::trim).collect();
+        let key = format!("\"{key}\": \"");
+        let mut found = words.into_iter().filter_map(|line| line.strip_prefix(&key));
+        found.next().unwrap().strip_suffix("\",").unwrap()
+    };
+    let forbidden = word(DASHBOARD_WORDS, "experience.api.csat.forbidden");
+    assert_eq!(told(BASE), [None, Some(forbidden)]);
+    let attention = ["authentication.required", "forbidden"].map(|key| {
+        Some(word(
+            ATTENTION_WORDS,
+            &format!("customer-feedback.api.{key}"),
+        ))
+    });
+    assert_eq!(told(&format!("{BASE}/attention")), attention);
+}

@@ -50,9 +50,15 @@ export {
   createInventoryConnectorShadowImportPort,
   createInventoryExternalChannelSaleRecorderForPool,
   createInventoryHoldCleanupAuthorityForPool,
+  createInventoryListedSlabPort,
   createInventoryCutoverAuthorityForPool,
 } from "./support/runtime-support/services";
 export type { InventoryCutoverAuthority } from "./support/runtime-support/services";
+export type {
+  ListedSlab,
+  ListedSlabResult,
+  ListedSlabServices,
+} from "./features/inventory-items/api/listed-slab-intake";
 export type {
   InventoryHoldCleanupAuthority,
   InventoryHoldCleanupAuthorityServices,

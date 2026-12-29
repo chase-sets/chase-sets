@@ -33,9 +33,9 @@ In the TypeScript API, in order (`src/app.ts`, `buildPlatformApiApp`):
 
 Here, for a route this host owns (`src/native.rs`):
 
-1. The relay layer matches method and path. A path with a dot segment, an empty segment, a trailing
-   slash or a backslash is never native. An escape is native in a parameter only, and only as
-   `encodeURIComponent` writes it.
+1. The relay layer matches method and path, and for some routes a query value or whether a header is
+   there. A path with a dot segment, an empty segment, a trailing slash or a backslash is never
+   native. An escape is native in a parameter only, and only as `encodeURIComponent` writes it.
 2. Logging, metrics and the trace context.
 3. Corten: a host name that is not in `HOSTS`, `localhost` or an IP address is refused (421), so is
    a write from another site (403), and an answer takes at most 30 seconds.
@@ -102,7 +102,9 @@ misspelled hand-back cannot pass for one.
    the TypeScript API's settings of the same names. They turn commit wakes off, or leave them on for
    the named contexts. A context has them if its entry in the wake registry says so
    (`infrastructure/platform-runtime/source-context-wake-registry/`).
-7. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+7. `DISCOVERY_SUGGESTION_READER_ORIGIN`: the TypeScript API's setting of the same name. Where it is set,
+   `GET /api/marketplace/items/suggest` stays with the TypeScript API, which asks that service.
+8. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 
 At its start the host raises its limit on open files to what the container allows, since each relayed
@@ -141,9 +143,12 @@ One test needs a database and is ignored without being asked for:
 
 For the routes this host owns:
 
-1. Answers carry `Cache-Control: private, no-cache` and Corten's security headers.
+1. Answers carry `Cache-Control: private, no-cache`, unless the route says otherwise of its own, and Corten's
+   security headers.
 2. A request over 30 seconds is ended with 408 or 503. A write that was already running goes on, so
-   it may still take effect.
+   it may still take effect. A read ends there, as it does when its caller leaves, but a statement the
+   database is working on keeps its connection until it is done. A host that is told to stop does not
+   wait for it.
 3. The keys of a JSON object may come in another order than from the TypeScript API.
 4. Events hold the ids of the request's trace only where `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 

@@ -1,10 +1,10 @@
 //! The routes themselves: who may call each, and the read behind it. `api.ts` and the route files of
 //! the features it mounts.
 
-use crate::{NAME, account, categories, items, market};
+use crate::{NAME, account, categories, items, market, printings, search, similar};
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
-    Relayed, Rule, Subscription, Waits,
+    Rule, Setting, Subscription, Waits,
 };
 use chase_sets_event_store::Pool;
 use discovery_seller_overlay::collation::EnglishOfferCollation;
@@ -17,12 +17,22 @@ const SITEMAP_COUNTS: &str = "/api/marketplace/sitemap-entity-counts";
 const SITEMAP_PAGE: &str = "/api/marketplace/sitemap-entities/{kind}/{page}";
 const CATEGORIES: &str = "/api/marketplace/categories";
 const CATEGORY: &str = "/api/marketplace/categories/{slug}";
+const SET: &str = "/api/marketplace/sets/{slug}";
+const SUGGEST: &str = "/api/marketplace/items/suggest";
+const CART_PREVIEW: &str = "/api/marketplace/items/bulk-cart-preview";
+const PRINTINGS: &str = "/api/marketplace/items/card-variants";
 const ITEM: &str = "/api/marketplace/items/{id}";
+const SIMILAR: &str = "/api/marketplace/items/{id}/similar";
 const OVERLAY: &str = "/api/marketplace/items/{id}/seller-overlay";
 const RECENT_LISTS: &str = "/api/marketplace/account/saved-lists/recent";
 const ALERTS: &str = "/api/marketplace/account/product-alerts";
 
 const ITEM_PAGES: Waits = Waits::On(&[
+    "discovery-item-detail-projection",
+    "discovery-market-projection",
+]);
+const SUGGESTIONS: Waits = Waits::On(&[
+    "discovery-search-item-projection",
     "discovery-item-detail-projection",
     "discovery-market-projection",
 ]);
@@ -59,14 +69,6 @@ const fn own(
     read(path, Access::Permission("accounts.view"), refusals, waits)
 }
 
-const fn relayed(path: &'static str) -> Relayed {
-    Relayed {
-        method: Method::GET,
-        path,
-        asked: None,
-    }
-}
-
 /// Each source a projection reads, with the version its checkpoint carries.
 macro_rules! projections {
     ($($name:literal: $($source:literal $version:literal),+;)+) => {
@@ -91,7 +93,12 @@ pub static CONTEXT: Context = Context {
             open(SITEMAP_PAGE, Waits::All),
             open(CATEGORIES, Waits::All),
             open(CATEGORY, Waits::All),
+            open(SET, Waits::All),
+            open(SUGGEST, SUGGESTIONS),
+            open(CART_PREVIEW, ITEM_PAGES),
+            open(PRINTINGS, ITEM_PAGES),
             open(ITEM, ITEM_PAGES),
+            open(SIMILAR, Waits::All),
             read(OVERLAY, Access::Optional, NONE, ITEM_PAGES),
             own(
                 RECENT_LISTS,
@@ -106,11 +113,7 @@ pub static CONTEXT: Context = Context {
                 Waits::All,
             ),
         ],
-        relayed: &[
-            relayed("/api/marketplace/items/bulk-cart-preview"),
-            relayed("/api/marketplace/items/card-variants"),
-            relayed("/api/marketplace/items/suggest"),
-        ],
+        relayed: &[],
         // In the order the TypeScript API waits for them, and tells of them when it gives up.
         projections: projections! {
             "discovery.offer-standing-projection": "marketplace" "v1";
@@ -129,13 +132,17 @@ pub static CONTEXT: Context = Context {
         },
     },
     reads: &[],
-    settings: &[],
+    settings: &[Setting {
+        name: similar::EMBEDDINGS,
+        is_needed: false,
+    }],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
 struct Routes {
     discovery: Pool,
     collation: EnglishOfferCollation,
+    by_meaning: bool,
 }
 
 impl Routes {
@@ -146,6 +153,7 @@ impl Routes {
         Self {
             discovery: hosted.database(NAME),
             collation: EnglishOfferCollation::try_new().expect("the order of English text"),
+            by_meaning: similar::by_meaning(hosted.setting(similar::EMBEDDINGS)),
         }
     }
 }
@@ -167,6 +175,14 @@ impl Routes {
             SITEMAP_PAGE => market::sitemap_page(db, given("kind"), given("page")).await,
             CATEGORIES => categories::all(db, query).await,
             CATEGORY => categories::single(db, given("slug")).await,
+            SET => search::set(db, given("slug")).await,
+            SUGGEST => search::suggest(db, query).await,
+            PRINTINGS => printings::printings(db, query).await,
+            CART_PREVIEW => search::bulk_cart_preview(db, query).await,
+            SIMILAR => {
+                let (semantic, limit) = (self.by_meaning, query.get("limit"));
+                similar::items(db, &self.collation, semantic, given("id"), limit).await
+            }
             ITEM => items::page(db, &self.collation, given("id")).await,
             OVERLAY => {
                 let selected = query.get("selectedListingId");
@@ -216,7 +232,8 @@ mod tests {
         let call = Call {
             caller,
             params: rule.params(path),
-            query: Query::default(),
+            // Nothing is looked for when nothing is typed or named.
+            query: Query::parse(Some("q=mew&catalogItemIds=itm_1")),
             headers: HeaderMap::new(),
             body: Body::empty(),
             trace: None,

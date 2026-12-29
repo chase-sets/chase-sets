@@ -592,14 +592,16 @@ fn a_creation_is_refused_in_the_incumbents_words_and_order() {
         ..asked()
     };
     let mut known = Supply {
-        card: json!({ "gradingCompany": "PSA", "grade": "10", "conditionDescriptors": [] }),
+        card: json!({
+            "gradingCompany": "PSA", "grade": "10", "certificationNumber": "12\u{7}34",
+            "conditionDescriptors": [],
+        }),
         address: json!({}),
         ..supply()
     };
     assert_eq!(listed(&asked, &known, &evidence), refused(create::CAP));
     asked.cap = 3;
-    let uncertified = refused(create::UNCERTIFIED);
-    assert_eq!(listed(&asked, &known, &evidence), uncertified);
+    assert_eq!(listed(&asked, &known, &evidence), refused(create::CONTROL));
     known.card = Value::Null;
     assert_eq!(listed(&asked, &known, &evidence), Err(Decision::Unknown));
     known.address = supply().address;
@@ -644,8 +646,13 @@ fn a_certification_number_fits_every_rule_that_matched() {
     );
 
     let refused = |words: &str| Err(Decision::refused(words));
+    // A seller's draft may wait for its number, whatever the rules that matched ask of one.
+    let mut waiting = card(Value::Null);
+    waiting["conditionDescriptors"] = json!(["swirl"]);
     for none in [Value::Null, json!(""), json!(" \n")] {
-        assert_eq!(graded(card(none), &[]), refused(create::UNCERTIFIED));
+        for formats in [&[][..], &[(8, 10)]] {
+            assert_eq!(graded(card(none.clone()), formats), Ok(waiting.clone()));
+        }
     }
     for control in ["12\u{7}34", "\u{85}"] {
         assert_eq!(numbered(control, &[(1, 4)]), refused(create::CONTROL));
@@ -658,7 +665,7 @@ fn a_certification_number_fits_every_rule_that_matched() {
     let mut counted = card("12345678".into());
     counted["population"] = json!({ "populationAtGrade": -1, "populationHigher": null });
     assert_eq!(graded(counted, &[]), refused(create::POPULATION));
-    assert_eq!(graded(json!([]), &[]), refused(create::UNCERTIFIED));
+    assert_eq!(graded(json!([]), &[]), Err(Decision::Unknown));
     assert_eq!(graded(card(json!(12)), &[]), Err(Decision::Unknown));
 }
 
@@ -734,7 +741,7 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN_TS,
             "    case \"CreateListing\": {",
             "    case \"AcceptListingTargetPrice\": {",
-            0x28a7_e779_5701_dad3,
+            0x8a31_988d_0ee8_1aef,
         ),
         (
             DOMAIN_TS,
@@ -746,13 +753,13 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN_TS,
             "function normalizeCertificationNumber(",
             end,
-            0xb268_4e2f_bca1_df00,
+            0xfdb6_e80b_8339_06d1,
         ),
         (
             DOMAIN_TS,
             "function normalizeGradedCardDetails(",
             end,
-            0xbd2d_0126_11a2_108a,
+            0x6002_7b4c_f023_15df,
         ),
         (
             RUNTIME_TS,

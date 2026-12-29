@@ -3,7 +3,7 @@ use platform::ui::table::{CellLabel, TableLayout};
 
 use serde_json::Value;
 
-use super::{CatalogDialog, ItemJobOutcome, StatusPill, Table, ids};
+use super::{CatalogDialog, ItemJobOutcome, StatusPill, Table, ids, item_list::ItemTitle};
 use crate::{
     catalog::{
         api::{Candidate, ITEMS_EDIT, ITEMS_PUBLISH, Job, Outcome, Preview},
@@ -148,7 +148,7 @@ pub fn Candidates<'a>(t: Cat, candidates: &'a [Candidate]) -> impl Render {
                     <tr>
                         <td>
                             <CellLabel>{t.bulk_record()}</CellLabel>
-                            {&c.label}
+                            <ItemTitle t={t} title={&c.label} id={&c.id} status={&c.status} />
                         </td>
                         <td>
                             <CellLabel>{t.bulk_status()}</CellLabel>

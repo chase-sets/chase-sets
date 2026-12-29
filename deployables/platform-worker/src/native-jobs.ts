@@ -1,6 +1,7 @@
 import type { ScheduledJobDeclaration } from "@chase-sets/bounded-context-module";
 import {
   ebayListingChecksWaitingSql,
+  ebayListingLabelsWaitingSql,
   outboundWorkWaitingSql,
   parseChannelCredentialKeyring,
   parseEbayOAuthConfiguration,
@@ -32,7 +33,8 @@ import { createPrivateKey } from "node:crypto";
  * this worker holds added funds as Prepaid Balance. One that deletes evidence files is served only beside
  * what allows the worker to delete them and the bucket they are in. One that works with
  * sellers' eBay accounts comes with the worker's application at eBay and its keyring, or
- * with word that it has none. Any other that waits
+ * with word that it has none; the one that gives eBay listings custom labels comes with
+ * whether sellers may ask for them too. Any other that waits
  * on a server outside our databases says that it asks outside. One that looks for
  * something wrong acts only when it finds it, so its pass is then a warning. One that counts
  * what waits for a person warns of it on its own, whatever else its pass did. A long one
@@ -487,6 +489,19 @@ export const NATIVE_JOBS = Object.freeze({
     asksOutside: true,
     usesEbay: true,
   }),
+  // Channels: asks eBay once a day for the policies and locations each seller chose there, and holds new listings while
+  // one of them is broken.
+  "channels.ebay-seller-setup-reconciliation": Object.freeze({
+    targetContextName: "channels",
+    intervalMs: 5_000,
+    // The check a pass takes up, in either eBay environment.
+    pendingSql:
+      "SELECT 1 FROM channels_ebay_setup_cycles cycle JOIN channels_ebay_seller_bindings binding" +
+      " ON binding.current_connection_id=cycle.connection_id AND binding.account_id=cycle.account_id" +
+      " WHERE NOT cycle.retired AND cycle.due_at IS NOT NULL AND COALESCE(cycle.lease_until,cycle.due_at)<=now() LIMIT 1",
+    asksOutside: true,
+    usesEbay: true,
+  }),
   // Channels: ends the connection of an eBay account whose deletion eBay announced, and erases its credential.
   "channels.ebay-account-deletion-consumer": Object.freeze({
     targetContextName: "channels",
@@ -525,6 +540,20 @@ export const NATIVE_JOBS = Object.freeze({
     long: true,
     asksOutside: true,
     usesEbay: true,
+  }),
+  // Channels: gives a seller's eBay listings the custom labels that tie them to their stock here, once the seller
+  // confirmed each. It changes listings on eBay.
+  "job:channels.ebay-listing-labels.lane-1": Object.freeze({
+    targetContextName: "channels",
+    // Whether the seller is switching over.
+    furtherContextNames: Object.freeze(["inventory"] as const),
+    intervalMs: 1_000,
+    // Its parameter is whether labels are turned on.
+    pendingSql: ebayListingLabelsWaitingSql,
+    long: true,
+    asksOutside: true,
+    usesEbay: true,
+    readsLabelsSetting: true,
   }),
   // Inventory: matches the TCGplayer SKUs a seller's answer or a Catalog change reopened, from the facts they have.
   "inventory.channel-sku-rematch": Object.freeze({
@@ -917,6 +946,11 @@ export function placeNativeJobs<Runner extends Named>(composed: JobGroups<Runner
 /** Whether this job works by whether the worker holds added funds as Prepaid Balance. */
 export function nativeJobReadsPrepaidSetting(name: NativeJobName) {
   return "readsPrepaidSetting" in NATIVE_JOBS[name];
+}
+
+/** Whether this job works by whether sellers may ask for custom labels on their eBay listings. */
+export function nativeJobReadsLabelsSetting(name: NativeJobName) {
+  return "readsLabelsSetting" in NATIVE_JOBS[name];
 }
 
 /** What this job warns of when a pass counts anything that waits for a person. */

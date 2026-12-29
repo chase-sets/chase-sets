@@ -1,5 +1,7 @@
 import type { AggregateDecider, AggregateEvolver, DomainEvent } from "@chase-sets/event-core/domain";
+import { isIsoInstant } from "@chase-sets/primitives/iso-utc-timestamp";
 import type { JsonValue } from "@chase-sets/primitives/json";
+import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 
 /**
  * Generic policy-document aggregate shared by every context that adopts the
@@ -25,7 +27,7 @@ export function assert(condition: unknown, message: string): asserts condition {
 }
 
 export function assertNever(value: never): never {
-  throw new PlatformPolicyDomainError(`Unhandled variant: ${JSON.stringify(value)}`);
+  throw new PlatformPolicyDomainError(unhandledVariantMessage(value));
 }
 
 export type PolicyDocumentState = Readonly<{
@@ -100,6 +102,7 @@ export type PolicyDocumentRevisedEvent = DomainEvent<
 
 export type PolicyDocumentEvent = PolicyDocumentCreatedEvent | PolicyDocumentRevisedEvent;
 
+/** The window as stored events may hold it. A command's window goes through `requirePolicyEffectiveWindow`. */
 export function normalizePolicyEffectiveWindow(effectiveFrom: string, effectiveUntil: string | null) {
   assert(!Number.isNaN(Date.parse(effectiveFrom)), "Policy effective-from must be an ISO timestamp.");
   assert(
@@ -112,6 +115,12 @@ export function normalizePolicyEffectiveWindow(effectiveFrom: string, effectiveU
   );
 
   return { effectiveFrom, effectiveUntil };
+}
+
+export function requirePolicyEffectiveWindow(effectiveFrom: string, effectiveUntil: string | null) {
+  assert(isIsoInstant(effectiveFrom), "Policy effective-from must be an ISO timestamp.");
+  assert(effectiveUntil === null || isIsoInstant(effectiveUntil), "Policy effective-until must be an ISO timestamp.");
+  return normalizePolicyEffectiveWindow(effectiveFrom, effectiveUntil);
 }
 
 function normalizeNonEmpty(value: string, fieldName: string) {
@@ -132,7 +141,7 @@ export const decidePolicyDocument: AggregateDecider<PolicyDocumentState, PolicyD
   switch (command.type) {
     case "CreatePolicyDocument": {
       assert(state.documentId === null, "Policy document has already been created.");
-      const window = normalizePolicyEffectiveWindow(command.effectiveFrom, command.effectiveUntil);
+      const window = requirePolicyEffectiveWindow(command.effectiveFrom, command.effectiveUntil);
       return [
         {
           type: "platform-policy.document.created",
@@ -152,7 +161,7 @@ export const decidePolicyDocument: AggregateDecider<PolicyDocumentState, PolicyD
     }
     case "RevisePolicyDocument": {
       assert(state.documentId !== null, "Policy document must be created before it can be revised.");
-      const window = normalizePolicyEffectiveWindow(command.effectiveFrom, command.effectiveUntil);
+      const window = requirePolicyEffectiveWindow(command.effectiveFrom, command.effectiveUntil);
       return [
         {
           type: "platform-policy.document.revised",

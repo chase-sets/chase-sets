@@ -106,6 +106,13 @@ describe("fulfillment shipment schema", () => {
           ),
         ],
       }),
+      expect.objectContaining({
+        migrationId: "20261228_fulfillment_postage_return_label_kind",
+        statements: [
+          expect.stringContaining("'purchase-return-label', 'void-label', 'orphan-label-void')) NOT VALID"),
+          expect.stringContaining("VALIDATE CONSTRAINT fulfillment_postage_label_operations_operation_kind_check"),
+        ],
+      }),
     ]);
   });
 

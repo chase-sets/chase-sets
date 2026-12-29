@@ -68,6 +68,17 @@ pub fn CatalogDialog<'a, I: Id + AttrValue + Copy, C: Render>(
     }
 }
 
+/// Why a form as a whole was refused. Without a script the page is drawn again from its top, and a
+/// form far down it is out of sight, so the browser goes to the refusal; a patch leaves the focus alone.
+#[component]
+pub fn Refusal<'a>(errors: &'a Errors) -> impl Render {
+    html! {
+        if errors.form().is_some() {
+            <div tabindex="-1" autofocus>{errors.form_message()}</div>
+        }
+    }
+}
+
 /// The button that opens a dialog.
 #[component(css = CatalogDialog)]
 pub fn Trigger<'a, I: Id + AttrValue + Copy>(dialog: I, label: &'a str, secondary: bool) -> impl Render {

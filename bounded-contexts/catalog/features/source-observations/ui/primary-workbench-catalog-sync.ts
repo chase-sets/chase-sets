@@ -17,13 +17,14 @@ export function catalogSyncFor(input: {
   canManage: boolean;
   generatedAt: string;
   catalogSyncPreview?: CatalogSyncProviderParticipationPreview | null;
+  creditLimitUnitKeys?: readonly string[];
   readinessBlockers: readonly CatalogPrimaryWorkbenchBlockerCategory[];
   routeContext: CatalogPrimaryWorkbenchRouteContext;
   sourceScopeWorkset: CatalogPrimaryWorkbenchReadModel["sourceScopeWorkset"];
 }): CatalogPrimaryWorkbenchCatalogSyncReadModel {
   const scope = catalogSyncScope(input.routeContext, input.sourceScopeWorkset);
   const units = input.catalogSyncPreview
-    ? catalogSyncUnitsFromPreview(input.catalogSyncPreview)
+    ? catalogSyncUnitsFromPreview(input.catalogSyncPreview, input.creditLimitUnitKeys ?? [])
     : input.sourceScopeWorkset.units.map((unit, index) => catalogSyncUnit(unit, index));
   const initialSelectedUnitKeys = new Set(
     units.flatMap((unit) => (unit.selected && unit.unitKey ? [unit.unitKey] : [])),
@@ -185,6 +186,7 @@ function catalogSyncUnit(
     role: index === 0 ? "primary" : "supplementary",
     requirement: index === 0 ? "required" : "optional",
     selected: !blocked,
+    needsCreditLimit: false,
     eligibility: blocked ? "blocked" : "eligible",
     childExecutionScope,
     estimate: null,
@@ -278,6 +280,7 @@ function catalogSyncStatusFromPreview(input: {
 
 function catalogSyncUnitsFromPreview(
   preview: CatalogSyncProviderParticipationPreview,
+  creditLimitUnitKeys: readonly string[],
 ): readonly CatalogPrimaryWorkbenchCatalogSyncUnitReadModel[] {
   return preview.units.map((unit) => ({
     providerKey: unit.providerKey,
@@ -288,7 +291,8 @@ function catalogSyncUnitsFromPreview(
     productForm: unitKeySegment(unit.unitKey, 2),
     role: catalogSyncRole(unit),
     requirement: unit.requirement,
-    selected: unit.selected,
+    selected: unit.selected && !creditLimitUnitKeys.includes(unit.unitKey),
+    needsCreditLimit: creditLimitUnitKeys.includes(unit.unitKey),
     eligibility: unit.eligibility === "eligible" ? "eligible" : "blocked",
     childExecutionScope: unit.childExecutionScope ? compactRecord(unit.childExecutionScope) : null,
     estimate: {

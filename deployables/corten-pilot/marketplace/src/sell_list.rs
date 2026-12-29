@@ -42,7 +42,8 @@ use crate::{
     api::{
         ApiError, CartWrite, CommandError, CompositeReview, InventoryOption, LineSelection, ListingCommand, ListingSelection,
         OfferMatchCalls as _, OfferReview, OfferSelection, Photo, ProductOfferReview, ReviewSelections, SellList as _,
-        SellListConfirmation, SellListLineReview, SellListRow, SellListScreenReview, SellPayoutReadiness, SellerListings as _,
+        SellListConfirmation, SellListLineReview, SellListRow, SellListScreenReview, SellPayoutReadiness, SellerListingList as _,
+        SellerListings as _,
     },
     app::{Config, Shared, read_failed, sign_in_back_to, url},
     auth::{DeskSeller, Session},
@@ -486,6 +487,8 @@ pub struct SellListScreen {
     pub notice: Option<String>,
     /// The last write, when it is not known to have applied or applied in part.
     pub attempt: Option<AttemptNotice>,
+    /// The account's open order limit, once it is reached (`SellerListingList::reached_order_limit`).
+    pub order_limit: Option<u64>,
 }
 
 /// The list's totals in cents, as Checkout added them up. The amounts are none while they are
@@ -581,6 +584,7 @@ impl SellListScreen {
             recovery: None,
             notice: None,
             attempt: None,
+            order_limit: None,
         }
     }
 
@@ -863,10 +867,12 @@ async fn render(
     // A list with lines is reviewed by Checkout, payout readiness and all; an empty one has only
     // the payout readiness to show. The lines' printings are read beside the review.
     let mut printings = Printings::default();
+    let mut order_limit = None;
     let (review, payout) = if account && !list.items.is_empty() {
+        let plain = config.platform.caller(headers, config.proto, None);
         let review = caller.sell_list_review(place.registration(), surface.path());
-        let (review, read) = tokio::join!(review, Printings::of(config, &list.items));
-        printings = read;
+        let (review, limit, read) = tokio::join!(review, plain.reached_order_limit(), Printings::of(config, &list.items));
+        (order_limit, printings) = (limit, read);
         let review = match review {
             Ok(review) => review,
             Err(error) if waiting && error.catching_up() => {
@@ -911,6 +917,7 @@ async fn render(
     screen.merged = merged.filter(|_| screen.registration);
     screen.confirmation = confirmation.filter(|_| account);
     screen.recovery = recovery;
+    screen.order_limit = order_limit;
     let status = match &notice {
         None => StatusCode::OK,
         Some(Notice::Refused(_)) => StatusCode::UNPROCESSABLE_ENTITY,

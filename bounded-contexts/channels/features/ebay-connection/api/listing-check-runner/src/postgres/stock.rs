@@ -44,7 +44,7 @@ pub(crate) const STOCK: &str = r#"SELECT l.listing_id AS "listingId", i.item_id 
      ORDER BY l.listing_id,r.external_key,location,m.target_key LIMIT 5001 FOR SHARE OF l,i"#;
 
 /// What a listing on eBay says it is: a product, the hash of its SKU and a certificate.
-pub(crate) struct Identity<'a> {
+pub struct Identity<'a> {
     pub product: Option<&'a str>,
     pub variation: &'a str,
     pub certificate: Option<&'a str>,
@@ -54,7 +54,7 @@ pub(crate) struct Identity<'a> {
 /// a SKU may only identify this seller's own item ID, and a slab's certificate its own
 /// graded card, never a title. The listings and items found stay as they are until the
 /// transaction ends.
-pub(crate) async fn matching(
+pub async fn matching(
     handler: &Handler<'_>,
     account: &str,
     setup: &Selection,

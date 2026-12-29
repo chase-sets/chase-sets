@@ -17,6 +17,7 @@ Fulfillment owns the physical execution of shipping and delivery.
 - Tracking identifiers
 - A seller's corrected ship-to address for a channel order, kept beside the marketplace's address and no longer than it
 - Another label for a channel order that already has one, as a confirmed purchase of its own
+- A return label for a channel order that left, from its buyer back to the seller, as a confirmed purchase that is no package of the order
 - Dispatch and in-transit status
 - Delivery, loss, return, and exception handling
 - Shipment cancellation before package preparation
@@ -124,6 +125,14 @@ The package another label ships as is not named by its order's record: its id is
 purchase (`packageId`). The native runners for channel records, order observations, tracking
 outcomes and label voids take a package's id as given, so none needs a change. A runner that ever
 derives a package from its record must read the purchase instead.
+
+A Channel Return Label (see the glossary) is a ledger row of its own kind, `purchase-return-label`,
+with no batch, no Channel Package and no event. Every read that ships an order, counts its labels
+or writes tracking back asks for `purchase-usps-label`, so a return label's tracking number cannot
+reach a marketplace. An API or a worker from before it leaves such rows alone, so it needs one
+release. After a rollback a bought return label is not shown, and an unfinished one keeps its money
+held for up to a day and is finished once this release is back. A runner that ever follows label
+purchases for the worker must take this kind too.
 
 ## Tests
 

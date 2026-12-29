@@ -117,6 +117,22 @@ fn the_typescript_is_the_one_this_follows() {
             0x2b61_c640_2006_9d88,
         ),
         (
+            part(
+                IDENTITY_PROJECTION,
+                "function getActingAuthMembershipForUserAccount(",
+                "\n}\n",
+            ),
+            0xd603_ec95_65ed_ce6c,
+        ),
+        (
+            part(
+                SERVICES,
+                "      getActiveMembershipForUserAccount: (userId, accountId) =>",
+                "\n      getInvitation:",
+            ),
+            0x7a9c_464f_a089_1afa,
+        ),
+        (
             part(STORE, "function getSessionByTokenHash(", "\n}\n"),
             0xa529_9eae_a144_78c1,
         ),

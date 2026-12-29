@@ -32,6 +32,7 @@ import {
   VALID_AUTH_PATHS,
 } from "../auth-support/same-site-path.test-support";
 import * as sameSitePaths from "../auth-support/same-site-path";
+import { queuedEmails } from "../auth-support/test-support";
 
 function invitationFreshWriteHeader(maxGlobalPosition: string): Record<string, string> {
   const receipt: FreshWriteReceipt = {
@@ -80,6 +81,7 @@ const {
 
 vi.mock("../auth-support/store", () => ({
   consumeChallenge: mockConsumeChallenge,
+  listSecurityNoticeEmails: async (_db: unknown, userId: string) => [`${userId}@example.com`],
   getPasswordCredentialByUserId: mockGetPasswordCredentialByUserId,
   upsertPasskeyCredential: mockUpsertPasskeyCredential,
   upsertPasswordCredential: mockUpsertPasswordCredential,
@@ -122,10 +124,10 @@ function buildApp(services: unknown) {
 
 function createServices() {
   mockGetPasswordCredentialByUserId.mockResolvedValue(null);
+  const query = vi.fn(async (_sql: string, _params?: readonly unknown[]) => ({ rows: [] }));
   return {
-    db: {
-      query: vi.fn(async (_sql: string, _params?: readonly unknown[]) => ({ rows: [] })),
-    },
+    db: { query },
+    pool: { connect: async () => ({ query, release: vi.fn() }) },
     auth: {
       issueOpaqueToken: vi.fn(() => "invite_token"),
       hashSecret: vi.fn((value: string) => `hashed:${value}`),
@@ -150,8 +152,8 @@ function createServices() {
         invited_by_display_name: "Avery Collector",
         updated_at: new Date().toISOString(),
       })),
-      getUser: vi.fn(async () => ({ user_id: "usr_new" })),
-      getUserByEmail: vi.fn(async (_email: string): Promise<{ user_id: string } | null> => null),
+      getUser: vi.fn(async () => ({ user_id: "usr_new", status: "active" })),
+      getUserByEmail: vi.fn(async (_email: string): Promise<{ user_id: string; status: string } | null> => null),
     },
     notificationOutbox: {
       enqueueNotification: vi.fn(async (_input: { message: { templateData: Record<string, unknown> } }) => undefined),
@@ -898,7 +900,7 @@ describe("invitation auth routes", () => {
 
   it("verifies an existing user's password before consuming the invitation", async () => {
     const services = createServices();
-    services.identity.getUserByEmail.mockResolvedValue({ user_id: "usr_existing" });
+    services.identity.getUserByEmail.mockResolvedValue({ user_id: "usr_existing", status: "active" });
     const identityMutations = createIdentityMutations();
     mockCreateIdentityAuthRequestClient.mockReturnValue(identityMutations);
     mockGetPasswordCredentialByUserId.mockResolvedValue({
@@ -921,6 +923,26 @@ describe("invitation auth routes", () => {
     expect(identityMutations.acceptInvitationForUser).not.toHaveBeenCalled();
     expect(identityMutations.enablePasswordCredential).not.toHaveBeenCalled();
     expect(mockUpsertPasswordCredential).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["usr_existing", ["usr_existing@example.com: A password was added to your Chase Sets account"]],
+    [null, []],
+  ])("emails about a first password only for an account that was there already: %s", async (userId, emails) => {
+    const services = createServices();
+    if (userId) services.identity.getUserByEmail.mockResolvedValue({ user_id: userId, status: "active" });
+    mockCreateIdentityAuthRequestClient.mockReturnValue(createIdentityMutations());
+    mockStartInteractiveAuth.mockResolvedValue({ type: "session-started" });
+
+    const response = await buildApp(services).request("/invitations/accept", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-forwarded-for": "203.0.113.92" },
+      body: JSON.stringify({ invitationId: "ivt_first_password", token: "invite_token", password: "a first password" }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(mockUpsertPasswordCredential).toHaveBeenCalledOnce();
+    expect(queuedEmails(services.db.query.mock.calls)).toEqual(emails);
   });
 
   it("accepts a valid emailed token once and rejects replay", async () => {
@@ -1163,7 +1185,7 @@ describe("invitation auth routes", () => {
     it("never reads the wave for an existing User", async () => {
       const lookup = vi.fn<WaveLookup>(async () => admittedSignup);
       const { services, identityMutations } = arrange("invitation", lookup);
-      services.identity.getUserByEmail.mockResolvedValue({ user_id: "usr_existing" });
+      services.identity.getUserByEmail.mockResolvedValue({ user_id: "usr_existing", status: "active" });
 
       const response = await accept(services, password);
 

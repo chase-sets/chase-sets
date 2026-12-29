@@ -47,9 +47,11 @@ fn only_what_is_said_of_the_item_refuses_it() {
         (commands::UNCERTIFIED, "certification-number-required"),
         (stock::INCOMPLETE, "photos-required"),
         (stock::FULL, "quantity-exceeds-stock"),
-        // The same number is refused as any other fact of the item is while it is listed.
-        (create::UNCERTIFIED, "command-rejected"),
-        (create::CONTROL, "command-rejected"),
+        (create::CONTROL, "certification-number-invalid"),
+        (
+            "PSA certification numbers must use 8 to 10 digits.",
+            "certification-number-invalid",
+        ),
         (price::CHANNEL_ONLY, "command-rejected"),
         (price::CURRENCY, "command-rejected"),
     ] {

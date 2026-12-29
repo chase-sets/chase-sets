@@ -107,7 +107,7 @@ describe("startOrResumeReservedAuth", () => {
         issueOpaqueToken: vi.fn(() => "session_token"),
         hashSecret: vi.fn((value: string) => `hashed:${value}`),
       },
-      identity: { listActiveMembershipsForUser: vi.fn(async () => []) },
+      identity: { getUser: vi.fn(async () => null), listActiveMembershipsForUser: vi.fn(async () => []) },
       sessions: {
         getSessionState: vi.fn(async () => started?.state ?? null),
         readAuthenticatedSession: vi.fn(async () => started?.authenticated ?? null),

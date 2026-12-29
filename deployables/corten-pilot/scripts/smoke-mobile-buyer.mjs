@@ -220,8 +220,36 @@ async function assertCheckoutRouteWidths(page) {
       `checkout route overflow at ${width}`,
     );
     if (width < 768) assert.deepEqual(await wrappedNavLabels(page), [], `phone navigation labels wrap at ${width}`);
+    assert.equal(await unevenSteps(page, width < 640), null, `checkout steps at ${width}`);
   }
   await page.setViewportSize(original);
+}
+
+/**
+ * What is wrong with the row of checkout steps: a step on a second line, a word broken in two or, on
+ * a phone, a step the line does not reach.
+ */
+function unevenSteps(page, phone) {
+  return page.evaluate((phone) => {
+    const current = document.querySelector("main ol > li [aria-current='step']");
+    if (!current) return null;
+    const steps = [...current.closest("ol").children];
+    const name = (li) => li.querySelector("a, span").firstChild.data.trim();
+    const top = steps[0].getBoundingClientRect().top;
+    const second = steps.find((li) => Math.abs(li.getBoundingClientRect().top - top) > 1);
+    if (second) return `"${name(second)}" starts a second line`;
+    for (const li of steps) {
+      const text = li.querySelector("a, span").firstChild;
+      for (const word of text.data.matchAll(/\S+/g)) {
+        const range = document.createRange();
+        range.setStart(text, word.index);
+        range.setEnd(text, word.index + word[0].length);
+        if (range.getClientRects().length > 1) return `"${word[0]}" is broken in two`;
+      }
+    }
+    const loose = phone && steps.slice(1).find((li) => getComputedStyle(li, "::after").content === "none");
+    return loose ? `no line leads to "${name(loose)}"` : null;
+  }, phone);
 }
 
 /** The phone navigation's labels that do not fit on one line. */
@@ -462,6 +490,43 @@ async function storefront(page, js, theme) {
   await expect(sheet).toBeHidden();
   await expect(trigger).toBeFocused();
   await page.setViewportSize({ width: 390, height: 844 });
+}
+
+// Browse with open offers is for selling: Sell leads, the asking price says it is one, and the item opens on its
+// Sell side. Back finds the results as they were.
+async function browseToSell(page, js, theme) {
+  const tile = page.locator("#result-1");
+  const links = tile.locator(".search-page__intents > a");
+  const sells = async (where) => {
+    await expect(links, where).toHaveText(["Sell", "Buy", "Watch"]);
+    await expect(tile.locator(".search-page__price"), where).toHaveText("For sale from $26.90");
+  };
+  for (const [width, height] of [
+    [320, 640],
+    [1280, 900],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await visit(page, "/search?marketActivity=offers");
+    await sells("at " + width);
+    assert(
+      (await linesOf(links)).every((lines) => lines === 1),
+      "Sell, Buy and Watch keep their words whole at " + width,
+    );
+    const edges = await links.evaluateAll((all) => all.map((link) => getComputedStyle(link).borderTopColor));
+    assert(edges[0] !== edges[1] && edges[1] === edges[2], "only Sell is outlined at " + width);
+    if (js && width !== 320) await capture(page, "search-offers-" + width, theme);
+  }
+  await tile.locator("h3 a").click();
+  await page.waitForURL((url) => url.pathname === "/items/luna-plush" && url.searchParams.get("market") === "sell");
+  await expect(page.locator("h1")).toHaveText("Luna plush");
+  // The held dock names the side on a phone, the switcher beside the rail on a wide screen.
+  await expect(page.locator('#item-dock a[aria-current="page"]:visible')).toHaveText("Sell");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(page.locator('[data-market-intents] a[aria-current="page"]:visible')).toHaveText("Sell");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goBack({ waitUntil: "commit" });
+  await sells("after Back");
 }
 
 // A young catalog: one new arrival, an item without a picture, and one nobody sells.
@@ -3032,6 +3097,7 @@ try {
     await photos.first().press("ArrowRight");
     assert(await photos.nth(1).isChecked());
     await emptyCatalog(page, js, theme);
+    await browseToSell(page, js, theme);
     await setPage(page);
     await printings(page, js, theme);
     await outlineFill(page, theme);

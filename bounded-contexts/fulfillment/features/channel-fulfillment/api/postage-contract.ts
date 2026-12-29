@@ -414,6 +414,8 @@ export type PackageSlip = Readonly<{
     lines: readonly (CardDetails & Readonly<{ quantity: number }>)[];
     /** Only once the package shipped. */
     channel?: SlipOrderChannel;
+    /** The order's record, once it can have a return label: that page says whether it can now. */
+    returnRecordId?: string;
   }>[];
   state: PackageState;
   labelUrl?: string;

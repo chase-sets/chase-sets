@@ -213,8 +213,9 @@ where
             *request.uri_mut() = Uri::from_static(check);
             return Box::pin(self.inner.call(request));
         }
-        let query = request.uri().query();
-        if let Some(owned) = (self.relay.0.ownership).route(request.method(), path, query) {
+        let (query, headers) = (request.uri().query(), request.headers());
+        if let Some(owned) = (self.relay.0.ownership).route(request.method(), path, query, headers)
+        {
             let native = self.relay.0.native.clone();
             request.extensions_mut().insert(Matched { native, owned });
             return Box::pin(self.inner.call(request));
