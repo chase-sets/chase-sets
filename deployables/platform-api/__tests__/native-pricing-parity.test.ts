@@ -4,6 +4,7 @@ import type { Woken } from "./native-parity/pricing-writes";
 import { describeParity } from "./native-parity/spec";
 
 const reads = () => import("./native-parity/pricing-reads");
+const files = () => import("./native-parity/pricing-files");
 const policies = () => import("./native-parity/pricing-policies");
 const authoring = () => import("./native-parity/pricing-authoring");
 const dryRuns = () => import("./native-parity/pricing-dry-runs");
@@ -47,6 +48,7 @@ describeParity(
   async () => (await import("./native-parity/pricing-subject")).pricing,
   {
     "where an upload of prices stands": async () => (await reads()).uploads,
+    "files that a seller saves": async () => (await files()).files,
     "what a seller's repricing needs": async () => (await reads()).attention,
     "how many prices a day has changed": async () => (await reads()).budgets,
     "what repricing made of each listing": async () => (await reads()).activity,

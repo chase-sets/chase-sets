@@ -126,9 +126,9 @@ fn the_typescript_is_the_one_this_follows() {
             API,
             "app.get(\"/waitlist/export\", async (c) => {",
             ROUTE,
-            0x1,
+            0x34d3_5ab5_a433_2fb4,
         ),
-        (API, "function csvCell(", "\n}\n", 0x2),
+        (API, "function csvCell(", "\n}\n", 0x90e3_b5c5_e43b_81ff),
         (
             API,
             "app.get(\"/waitlist/metrics\", async (c) => {",

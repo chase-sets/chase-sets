@@ -2,6 +2,7 @@ import { describeParity } from "./native-parity/spec";
 
 const reads = () => import("./native-parity/inventory-reads");
 const files = () => import("./native-parity/inventory-file-reads");
+const exported = () => import("./native-parity/inventory-exports");
 const changes = () => import("./native-parity/inventory-changes");
 const locations = () => import("./native-parity/inventory-locations");
 const adjustments = () => import("./native-parity/inventory-adjustments");
@@ -20,6 +21,7 @@ describeParity(
     "how long money is away": async () => (await reads()).money,
     "files that were imported": async () => (await files()).imports,
     "a seller's own record": async () => (await files()).switching,
+    "files that a seller saves": async () => (await exported()).exports,
     "every caller on every route": async () => (await reads()).callers,
     "rows nobody can read": async () => (await changes()).unread,
     "reads after a write": async () => (await changes()).readAfterWrite,

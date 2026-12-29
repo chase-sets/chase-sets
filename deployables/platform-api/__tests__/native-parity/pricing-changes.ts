@@ -51,6 +51,9 @@ export async function policies(bench: Bench) {
       [job("done"), "owner"],
       [job("done"), "nobody"],
       [job("done"), "viewer"],
+      [`/template.csv`, "nobody"],
+      [`/results.csv`, "owner"],
+      [`/results.csv`, "nobody"],
     ] as const satisfies readonly (readonly [string, CallerName])[]) {
       const name = `${path} of ${caller} ${when}`;
       const incumbent = await compare.alone(name, "typescript", at(path, caller), "front", 404);
@@ -67,6 +70,9 @@ export async function policies(bench: Bench) {
       [job("done"), "owner", 200],
       [job("done"), "nobody", 401],
       [job("done"), "viewer", 403],
+      [`/template.csv`, "nobody", 200],
+      [`/results.csv`, "owner", 200],
+      [`/results.csv`, "nobody", 401],
     ] as const)
       await compare.same(`${path} of ${caller} ${when}`, status, at(path, caller));
   };
@@ -308,8 +314,6 @@ export async function relayed(bench: Bench) {
   const relay = { relayed: true };
   const post = { method: "POST", body: {} };
   for (const [name, status, ask] of [
-    ["a file for a seller to fill in", 200, at(`${bulk}/template.csv`, "owner")],
-    ["the results as a file", 200, at(`${job("done")}/results.csv`, "owner")],
     ["an upload that is watched", 404, at(`${bulk}/jobs/${id("job", 999)}/events`, "owner")],
     ["a dry run that is watched", 404, at(`${dryRuns}/${id("rdr", 999)}/events`, "owner")],
     ["what is no part of a dry run", 404, at(`${dryRun("done")}/listings`, "owner")],

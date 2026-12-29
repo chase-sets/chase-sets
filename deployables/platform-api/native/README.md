@@ -159,7 +159,11 @@ For the routes this host owns:
    database is working on keeps its connection until it is done. A host that is told to stop does not
    wait for it.
 3. The keys of a JSON object may come in another order than from the TypeScript API.
-4. Events hold the ids of the request's trace only where `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
+4. A file is an answer like any other until its first bytes are sent. From then on it goes on for as long as
+   its caller reads, whatever 2. says, and where a part of it cannot be made the connection ends before the
+   end of the file, which no client takes for the whole. A host that is told to stop gives it what is left
+   of its 30 seconds. The TypeScript API makes a whole file first and then sends it.
+5. Events hold the ids of the request's trace only where `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 
 For relayed requests: the status, headers and bytes are the TypeScript API's. If it does not
 answer, the caller gets 502 `upstream_unavailable`, and a write that was already sent may have

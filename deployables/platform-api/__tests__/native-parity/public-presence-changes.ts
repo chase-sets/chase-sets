@@ -181,10 +181,6 @@ export async function relayed(bench: Bench) {
   const { compare, at } = bench;
   const post = (path: string, caller: CallerName, body: unknown = {}) => at(path, caller, { method: "POST", body });
   for (const [name, status, ask] of [
-    ["a file of the signups", 200, at("/admin/waitlist/export", operator)],
-    ["a file of some of them", 200, at("/admin/waitlist/export?role=buy&sort=referrals", operator)],
-    ["a file, by a seller", 403, at("/admin/waitlist/export", "owner")],
-    ["a file, by nobody", 401, at("/admin/waitlist/export", "nobody")],
     ["a signup that is none", 400, post("/waitlist", "nobody")],
     ["a signup of a machine", 400, post("/waitlist", "nobody", { website: "a" })],
     ["what someone sells who is not there", 400, post("/waitlist/wls_nobody/cohort-quality", "nobody")],
@@ -243,6 +239,8 @@ export async function enough(bench: Bench) {
   expected(bench, "a campaign that brought many", native, met, [true, true, true, true]);
   const { native: page } = await compare.same("a full page", 200, at(`${paths.list}?limit=1000`, operator));
   expected(bench, "a full page", page, () => page.json<Row>().count, 500);
+  const { native: file } = await compare.same("a full file", 200, at(paths.file, operator));
+  expected(bench, "a full file", file, () => file.text.split("\n").length, 501);
   await compare.same("the page after it", 200, at(`${paths.list}?limit=500&offset=500`, operator));
   await compare.same("their number", 200, at(paths.metrics, operator));
   await compare.same("the last of them", 200, elsewhere(at(standing(`wls_many${many}`), "nobody")));

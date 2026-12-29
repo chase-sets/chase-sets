@@ -10,6 +10,7 @@ describeParity(
   async () => (await import("./native-parity/public-presence-subject")).publicPresence,
   {
     "who signed up": async () => (await reads()).signups,
+    "the file of who signed up": async () => (await reads()).exported,
     "how many signed up": async () => (await reads()).counted,
     "where a signup stands": async () => (await reads()).standings,
     "what the campaign brings": async () => (await reads()).campaign,

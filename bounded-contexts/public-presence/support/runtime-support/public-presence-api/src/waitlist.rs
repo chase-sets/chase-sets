@@ -2,7 +2,7 @@
 
 use crate::waves::Wave;
 use chase_sets_api_mounts::{
-    Answer, Failed, File, Page, Query,
+    Answer, Failed, File, Page, Query, coerce,
     csv::{self, Lines, Quotes, Style},
     rows::{self, Bind},
 };
@@ -149,20 +149,22 @@ pub async fn export(db: &Pool, query: &Query) -> Result<Answer, Failed> {
     });
     lines.add(EXPORTED);
     for signup in &signups {
-        lines.add(EXPORTED.map(|column| cell(&signup[column])));
+        let cells = EXPORTED.iter().map(|column| cell(&signup[*column]));
+        lines.add(cells.collect::<Option<Vec<_>>>().ok_or_else(rows::unread)?);
     }
     let name = "chase-sets-waitlist.csv";
     let file = File::whole(csv::MEDIA, name, lines.into_bytes());
     Ok(Answer::file(file))
 }
 
-/// `csvCell`: what a list holds stands between semicolons.
-fn cell(value: &Value) -> String {
+/// `csvCell`: what a list holds stands between semicolons. None where JavaScript throws.
+fn cell(value: &Value) -> Option<String> {
     match value {
-        Value::Null => String::new(),
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts.iter().map(cell).collect::<Vec<_>>().join("; "),
-        other => other.to_string(),
+        Value::Array(parts) => {
+            let parts = parts.iter().map(|part| coerce::text(Some(part)));
+            Some(parts.collect::<Option<Vec<_>>>()?.join("; "))
+        }
+        value => coerce::text(Some(value)),
     }
 }
 
@@ -331,8 +333,9 @@ mod tests {
             (json!(false), "false"),
             (json!([]), ""),
             (json!(["a", null, "b;"]), "a; ; b;"),
+            (json!({ "a": 1 }), "[object Object]"),
         ] {
-            assert_eq!(cell(&value), told, "{value}");
+            assert_eq!(cell(&value).as_deref(), Some(told), "{value}");
         }
     }
 

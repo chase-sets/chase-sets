@@ -34,6 +34,14 @@ A handler answers an `Answer`, or `Failed` for what its caller should learn noth
 logs the text and answers 500. It records what it commits in `Call::commits`, after the commit, and
 the host turns that into the `Chase-Sets-Commit-*` headers.
 
+An answer is JSON, or a `File` that its caller saves under a name. `File::whole` is for one that is
+small. `File::in_chunks` is for one that grows with what an account has: it is given what the first
+chunk begins from, and each chunk says what the next one begins from. The next is made once its reader
+has taken the one before, and nothing else is held between the two, so a chunk must take its connection
+and give it back. The first is made before the answer begins, and one that fails is a 500. A later one
+that fails, or takes more than 30 seconds, ends the connection before the end of the file. `csv` writes
+the lines of one as the TypeScript routes do.
+
 A handler that learns from the database that the TypeScript API has to answer returns
 `Answer::relayed()`, and the host sends the request on as it came, without a body. This is for a read
 that in some state of the data stores something. It holds for `GET` and `HEAD` only, and only before
