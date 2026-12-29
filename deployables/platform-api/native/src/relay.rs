@@ -9,6 +9,7 @@ use crate::{
     native::{HandedOver, Matched, Native},
     ownership::Ownership,
 };
+use chase_sets_event_store::room::Kept;
 use corten::http::{
     Body, Bytes, HeaderMap, HeaderName, HeaderValue, Request, Response, StatusCode, Uri, header,
     uri,
@@ -165,7 +166,11 @@ fn again(request: &Request) -> Request {
 
 /// Sends a request on in its turn, which lasts until its answer has been taken. The TypeScript API makes
 /// an answer whose caller has left as well, so that one keeps its turn until it is there.
-async fn in_turn(turn: Arc<OwnedSemaphorePermit>, relay: Relay, request: Request) -> Response {
+async fn in_turn(
+    (turn, kept): (Arc<OwnedSemaphorePermit>, Option<Arc<Kept>>),
+    relay: Relay,
+    request: Request,
+) -> Response {
     struct InTurn {
         body: Body,
         #[expect(dead_code, reason = "held for its drop")]
@@ -197,6 +202,8 @@ async fn in_turn(turn: Arc<OwnedSemaphorePermit>, relay: Relay, request: Request
     });
     let answering = tokio::spawn(async move {
         let answer = tokio::time::timeout(IN_TURN_TIMEOUT, relay.forward(request)).await;
+        // The room of a body, which has been sent now.
+        drop(kept);
         let answer = answer.unwrap_or_else(|_| unavailable());
         answer.map(|body| Body::new(InTurn { body, until_ended }))
     });
@@ -281,14 +288,15 @@ where
             let answering = self.inner.call(request);
             return Box::pin(async move {
                 let mut response = answering.await?;
-                let Some(HandedOver { body, turn }) = response.extensions_mut().remove() else {
+                let Some(HandedOver { body, kept, turn }) = response.extensions_mut().remove()
+                else {
                     return Ok(response);
                 };
                 if let Some(body) = body {
                     *again.body_mut() = body.into();
                 }
                 Ok(match turn {
-                    Some(turn) => in_turn(turn, relay, again).await,
+                    Some(turn) => in_turn((turn, kept), relay, again).await,
                     None => relay.forward(again).await,
                 })
             });

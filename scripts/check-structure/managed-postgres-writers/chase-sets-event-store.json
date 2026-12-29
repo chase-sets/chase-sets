@@ -9,8 +9,8 @@
     "src/incumbent_tests.rs": "d57ede557f00e7ed1fcfe5b24e8a9b92f608aa1d38bef8ff23af2017f77f9744",
     "src/lib.rs": "31131675f1622de89e09b1aa2b7aa126808c9702de5912af5ae832d63fa52e5a",
     "src/pool.rs": "7dfc77b6f1a9fc5474cb314ff179158d70e593aa435a951a788a98fe052c92f6",
-    "src/room.rs": "6e7b2f2e7f96a06bcc5b89612f68de478532ad04d8a7fa9cd295a0039a808a80",
-    "src/store.rs": "b4beb104e6b6ee0bd09e886a789414b36a41e11aba1831bf691c768f6ae66a6d",
-    "src/wakes.rs": "46745e406567c488c04efe798e90c767cdf9ec9f4b66ae7ebb91d79d1d6b3e72"
+    "src/room.rs": "4a1e07e32cb39d4f7f5fd71d2d6de228eba14792bf4d893887ccc5bb91acc09a",
+    "src/store.rs": "9674c596270be609958c9b598594dd1e1b18473945ace11d6f7c59e38dca9515",
+    "src/wakes.rs": "421449b990db2e870e81bb2594d9f46b971a2107f262b7fa557696dfefe63b2e"
   }
 }

@@ -430,7 +430,7 @@ async fn write(
     let heads = lock_heads(session, appends, &now).await?;
     if appends.iter().any(|append| !append.events.is_empty()) {
         session
-            .query(SHARE_APPEND, &[(&APPEND_LOCK, Type::INT8)])
+            .query_weighing(SHARE_APPEND, &[(&APPEND_LOCK, Type::INT8)], Weight::NOTHING)
             .await?;
     }
     let mut stored = Vec::with_capacity(appends.len());
@@ -463,7 +463,9 @@ async fn lock_heads(
         session
             .execute(ENSURE_HEAD, &[(&stream, Type::TEXT), (&now, Type::TEXT)])
             .await?;
-        let rows = session.query(LOCK_HEAD, &[(&stream, Type::TEXT)]).await?;
+        let rows = session
+            .query_weighing(LOCK_HEAD, &[(&stream, Type::TEXT)], Weight::NOTHING)
+            .await?;
         let head = rows
             .first()
             .and_then(|row| row.try_get(0).ok())
@@ -496,7 +498,7 @@ async fn insert(
         .collect();
     let kinds: Vec<_> = events.iter().map(|event| event.given.kind).collect();
     let rows = session
-        .query(
+        .query_weighing(
             INSERT,
             &[
                 (stream, Type::TEXT),
@@ -522,6 +524,7 @@ async fn insert(
                 (&payloads, Type::TEXT_ARRAY),
                 (&metadata, Type::TEXT_ARRAY),
             ],
+            Weight::NOTHING,
         )
         .await?;
     let mut stored = Vec::with_capacity(events.len());

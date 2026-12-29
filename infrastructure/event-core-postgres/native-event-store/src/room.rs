@@ -2,7 +2,8 @@
 //!
 //! A request counts from its first row to the last byte its caller takes. It pays for what will be
 //! made of a row, not for the row alone: the rows, the values made of them and the answer's text are
-//! there at the same time. A small answer has room of its own, so it never waits behind a large one.
+//! there at the same time. What a request holds first has room of its own, so a small answer does not
+//! wait behind large ones.
 //!
 //! No read waits while it holds rows. One that finds no room gives up what it has, waits with empty
 //! hands for room of the size it now knows it needs, and is run again. A write cannot be run again, so
@@ -18,6 +19,7 @@ use crate::pool::{DbError, Param};
 use std::{
     collections::HashMap,
     convert::Infallible,
+    fmt::{self, Write},
     future::{Future, pending, poll_fn},
     hash::{DefaultHasher, Hash, Hasher},
     pin::pin,
@@ -48,6 +50,9 @@ pub struct Sizes {
     pub small: usize,
     /// How much one of those may hold.
     pub small_each: usize,
+    /// How much of a request may use all of that part. More of it leaves `kept` to others.
+    pub first: usize,
+    pub kept: usize,
     /// For all others.
     pub large: usize,
     /// How much a read may hold.
@@ -60,6 +65,8 @@ pub struct Sizes {
 pub const SIZES: Sizes = Sizes {
     small: 16 * MIB,
     small_each: 2 * MIB,
+    first: MIB / 4,
+    kept: 4 * MIB,
     large: 32 * MIB,
     most: 24 * MIB,
     later: 16 * MIB,
@@ -87,6 +94,12 @@ impl Weight {
         column: 48,
         plain: 2,
         nested: 8,
+    };
+    /// The few numbers an append is told. It holds locks that others wait for, so it waits for no room.
+    pub(crate) const NOTHING: Self = Self {
+        column: 0,
+        plain: 0,
+        nested: 0,
     };
 
     fn of(self, row: &Row) -> usize {
@@ -122,6 +135,50 @@ impl<'a> FromSql<'a> for Length {
 const BODY: usize = 20;
 /// How often a body of any size is there: as it came, and as what was read from it.
 const COPIES: usize = 3;
+
+/// What a body is counted for before it is there.
+fn expected_of(bytes: usize, sizes: Sizes) -> usize {
+    let least = bytes.saturating_mul(COPIES);
+    bytes.saturating_mul(BODY).min(sizes.most).max(least)
+}
+
+/// What a JSON body costs by what is in it. An object, a list and each member have a price whatever
+/// they hold, so many small ones cost far more than their text. None is a body that is no JSON.
+fn cost_of(body: &[u8]) -> Option<usize> {
+    let text = body.strip_prefix("\u{feff}".as_bytes()).unwrap_or(body);
+    let first = text.iter().find(|byte| !byte.is_ascii_whitespace());
+    if !matches!(first, Some(b'{' | b'[')) {
+        return None;
+    }
+    let mut cost = body.len().saturating_mul(COPIES);
+    let (mut is_text, mut is_escaped) = (false, false);
+    for byte in text {
+        let price = match byte {
+            _ if is_escaped => {
+                is_escaped = false;
+                0
+            }
+            b'\\' if is_text => {
+                is_escaped = true;
+                0
+            }
+            b'"' => {
+                is_text = !is_text;
+                16
+            }
+            _ if is_text => 0,
+            // Room for three members, and where to find them.
+            b'{' => 400,
+            // Room for four.
+            b'[' => 300,
+            // One more, with the room that is made for those that may follow.
+            b',' => 240,
+            _ => 0,
+        };
+        cost += price;
+    }
+    Some(cost)
+}
 
 fn pieces(bytes: usize) -> usize {
     bytes.div_ceil(PIECE)
@@ -330,6 +387,10 @@ impl Share {
             return true;
         }
         let is_small = taken.large.is_none();
+        let free = self.parts.small.available_permits();
+        if is_small && used > sizes.first && free < more + pieces(sizes.kept) {
+            return false;
+        }
         let (part, most) = match (is_small, self.is_read) {
             (true, _) => (&self.parts.small, sizes.small_each),
             (false, true) => (&self.parts.large, sizes.most),
@@ -359,7 +420,8 @@ impl Share {
         has_room
     }
 
-    /// A write waits once, for as much as a read may hold.
+    /// A write that holds little waits for its share of the small part, or like all others for as much
+    /// as a read may hold. For that it waits once.
     async fn waits(&self, bytes: usize) -> bool {
         if self.takes(bytes) {
             return true;
@@ -372,12 +434,25 @@ impl Share {
         if used > sizes.large {
             return false;
         }
-        let room = self.parts.large.clone();
-        let taking = room.acquire_many_owned(count(pieces(sizes.most.max(used))));
-        let Ok(Ok(taken)) = timeout(wait, taking).await else {
+        let Parts { small, large, .. } = &*self.parts;
+        let more = pieces(used).saturating_sub(self.taken().pieces());
+        let mut little = pin!(small.clone().acquire_many_owned(count(more)));
+        let much = count(pieces(sizes.most.max(used)));
+        let mut much = pin!(large.clone().acquire_many_owned(much));
+        let taking = poll_fn(|cx| {
+            if used <= sizes.small_each
+                && let Poll::Ready(taken) = little.as_mut().poll(cx)
+            {
+                return Poll::Ready((true, taken));
+            }
+            much.as_mut().poll(cx).map(|taken| (false, taken))
+        });
+        let Ok((is_little, Ok(taken))) = timeout(wait, taking).await else {
             return false;
         };
-        add(&mut self.taken().large, taken);
+        let mut all = self.taken();
+        let Taken { small, large } = &mut *all;
+        add(if is_little { small } else { large }, taken);
         true
     }
 
@@ -435,12 +510,20 @@ impl<'a> Counted<'a> {
 
     /// The same for the same statement with the same parameters.
     fn key(&self) -> u64 {
-        let mut hasher = DefaultHasher::new();
-        self.sql.hash(&mut hasher);
-        for (value, _) in self.params {
-            format!("{value:?}").hash(&mut hasher);
+        /// Takes a text as it is written, without a copy of it.
+        struct Into(DefaultHasher);
+        impl Write for Into {
+            fn write_str(&mut self, text: &str) -> fmt::Result {
+                self.0.write(text.as_bytes());
+                Ok(())
+            }
         }
-        hasher.finish()
+        let mut hasher = Into(DefaultHasher::new());
+        self.sql.hash(&mut hasher.0);
+        for (value, _) in self.params {
+            let _ = write!(hasher, "{value:?}\0");
+        }
+        hasher.0.finish()
     }
 
     /// Whether to go on reading. A read that can have no room at all does not come back.
@@ -521,13 +604,36 @@ pub async fn takes_in(bytes: usize) -> bool {
     let Ok(share) = SHARE.try_with(Arc::clone) else {
         return true;
     };
+    let cost = expected_of(bytes, share.parts.sizes);
+    cost <= share.parts.sizes.large && share.waits(cost).await
+}
+
+/// Why a body that was read may not be made into anything.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Full {
+    /// It would need more than one request may have.
+    Never,
+    /// There was no room for it in time.
+    Now,
+}
+
+/// Takes what a body needs beyond what [`takes_in`] took for `bytes`, now that it can be looked at and
+/// before it is parsed. Nothing is needed outside a [`Room`].
+pub async fn holds(body: &[u8], bytes: usize) -> Result<(), Full> {
+    let Ok(share) = SHARE.try_with(Arc::clone) else {
+        return Ok(());
+    };
     let Parts { sizes, .. } = *share.parts;
-    let least = bytes.saturating_mul(COPIES);
-    if least > sizes.large {
-        return false;
+    let Some(cost) = cost_of(body) else {
+        return Ok(());
+    };
+    if cost > sizes.large {
+        return Err(Full::Never);
     }
-    let cost = bytes.saturating_mul(BODY).min(sizes.most).max(least);
-    share.waits(cost).await
+    let more = cost.saturating_sub(expected_of(bytes, sizes));
+    (more == 0 || share.waits(more).await)
+        .then_some(())
+        .ok_or(Full::Now)
 }
 
 /// What a request that was answered still holds.
@@ -599,6 +705,8 @@ mod tests {
     const SMALL: Sizes = Sizes {
         small: 8 * PIECE,
         small_each: 2 * PIECE,
+        first: 2 * PIECE,
+        kept: 0,
         large: 16 * PIECE,
         most: 8 * PIECE,
         later: 4 * PIECE,
@@ -867,6 +975,102 @@ mod tests {
         }
     }
 
+    /// What a list of so many of these members holds, by the sizes of `serde_json` on 64 bits.
+    #[test]
+    fn a_body_costs_what_its_members_need() {
+        let list = |of: &str, times: usize| format!("[{}]", vec![of; times].join(","));
+        let many = 10_000;
+        for (of, least) in [("0", 72), (r#"{"":0}"#, 72 + 3 * 104), ("[0]", 5 * 72)] {
+            let body = list(of, many);
+            let cost = cost_of(body.as_bytes()).unwrap();
+            assert!(cost >= least * many, "{of}");
+            assert!(serde_json::from_str::<serde_json::Value>(&body).is_ok());
+        }
+        assert!(size_of::<serde_json::Value>() <= 72);
+        // What is in a text is one.
+        let text = format!(r#"{{"file":"{}\"{{"}}"#, "a,b,c\\n".repeat(many));
+        assert_eq!(cost_of(text.as_bytes()), Some(3 * text.len() + 400 + 64));
+        for none in ["", " ", "1,2,3", r#""{""#, "null"] {
+            assert_eq!(cost_of(none.as_bytes()), None);
+        }
+        assert_eq!(cost_of("\u{feff} [1]".as_bytes()), Some(3 * 7 + 300));
+    }
+
+    #[tokio::test]
+    async fn a_body_with_many_members_takes_more_before_it_is_parsed() {
+        let room = room();
+        assert_eq!(holds(b"[1]", 0).await, Ok(()));
+        let list = |members: usize| format!("[{}0]", "0,".repeat(members));
+        // About 246 for each member.
+        for (members, told, left) in [
+            (10, Ok(()), (7, 16)),
+            (400, Ok(()), (6, 16)),
+            (1_000, Ok(()), (7, 8)),
+            (4_400, Err(Full::Never), (7, 16)),
+        ] {
+            let body = list(members);
+            let work = async {
+                assert!(takes_in(100).await);
+                holds(body.as_bytes(), 100).await
+            };
+            let (answer, held) = room.write(work).await;
+            assert_eq!((answer, free(&room)), (told, left), "{members}");
+            drop(held);
+        }
+        let (_, large) = room.write(rows(&[9])).await;
+        let body = list(1_000);
+        let (answer, _) = room.write(holds(body.as_bytes(), 0)).await;
+        assert_eq!(answer, Err(Full::Now));
+        drop(large);
+        assert_eq!(free(&room), (8, 16));
+    }
+
+    #[tokio::test]
+    async fn what_a_request_holds_first_finds_room_beside_larger_ones() {
+        let sizes = Sizes {
+            small_each: 4 * PIECE,
+            first: PIECE,
+            kept: 3 * PIECE,
+            ..SMALL
+        };
+        let room = Room::new(sizes, WAIT);
+        let (_, one) = room.read(|| rows(&[1, 3]), || true).await.unwrap();
+        assert_eq!(free(&room), (4, 16));
+        // The next leaves the small part to others.
+        let (_, two) = room.read(|| rows(&[1, 3]), || true).await.unwrap();
+        assert_eq!(free(&room), (4, 11));
+        let mut small = Vec::new();
+        for _ in 0..4 {
+            small.push(room.read(|| rows(&[1]), || true).await.unwrap());
+        }
+        assert_eq!(free(&room), (0, 11));
+        drop((one, two, small));
+        assert_eq!(free(&room), (8, 16));
+    }
+
+    #[tokio::test]
+    async fn a_write_that_holds_little_waits_for_little() {
+        let room = room();
+        let mut others = Vec::new();
+        for _ in 0..4 {
+            others.push(room.write(rows(&[2])).await.1);
+        }
+        let (_, large) = room.read(|| rows(&[8]), || true).await.unwrap();
+        let (_, more) = room.read(|| rows(&[3]), || true).await.unwrap();
+        assert_eq!(free(&room).0, 0);
+        let waiting = tokio::spawn({
+            let room = room.clone();
+            async move { room.write(rows(&[1])).await }
+        });
+        tokio::task::yield_now().await;
+        others.pop();
+        let (stored, held) = waiting.await.unwrap();
+        assert!(stored && held.0.taken().large.is_none());
+        assert_eq!(free(&room).0, 1);
+        drop((held, others, large, more));
+        assert_eq!(free(&room), (8, 16));
+    }
+
     #[tokio::test]
     async fn a_later_part_waits_for_its_own_room_only_and_keeps_what_it_made() {
         let room = room();
@@ -896,11 +1100,14 @@ mod tests {
         let Sizes {
             small,
             small_each,
+            first,
+            kept,
             large,
             most,
             later,
         } = SIZES;
         assert_eq!(small + large + later, 64 * MIB);
+        assert!(first < small_each && 8 * first <= kept && 2 * kept < small);
         assert!(small_each < most && most <= large && 8 * small_each <= small);
     }
 }

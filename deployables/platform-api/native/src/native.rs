@@ -13,7 +13,7 @@ use chase_sets_api_mounts::{
 use chase_sets_auth_request_actor::{Actors, Credentials, Provenance};
 use chase_sets_event_store::{
     Pool, Trace,
-    room::{Held, Kept, Room, SIZES, takes_in},
+    room::{Full, Held, Kept, Room, SIZES, holds, takes_in},
 };
 use corten::{
     Answer, AnyAnswer, Params, Signal,
@@ -55,6 +55,8 @@ struct Shared {
 pub struct HandedOver {
     /// The body of a write, which was read here.
     pub body: Option<Bytes>,
+    /// The room of that body.
+    pub kept: Option<Arc<Kept>>,
     /// Of a request that is too large for this host, until its answer has been taken.
     pub turn: Option<Arc<OwnedSemaphorePermit>>,
 }
@@ -91,7 +93,8 @@ impl Native {
 
     /// Leaves a request that needs more than it may have here to the TypeScript API, when it is its
     /// turn there.
-    async fn too_large(&self, rule: &Rule, body: Option<Bytes>) -> Response {
+    async fn too_large(&self, rule: &Rule, body: Option<(Bytes, Kept)>) -> Response {
+        let (body, kept) = body.unzip();
         let turn = self.0.turns.clone().acquire_owned();
         let turn = tokio::time::timeout(TURN_WAIT, turn).await;
         let has_turn = matches!(turn, Ok(Ok(_)));
@@ -105,6 +108,7 @@ impl Native {
         match turn {
             Ok(Ok(turn)) => handed_over(HandedOver {
                 body,
+                kept: kept.map(Arc::new),
                 turn: Some(Arc::new(turn)),
             }),
             _ => errors::response(mounts::Answer::busy()),
@@ -239,8 +243,9 @@ impl Native {
                 && !has_stored()
                 && let Some(body) = sent.get()
             {
-                drop((answered, held));
-                return self.too_large(rule, Some(body.clone())).await;
+                drop(answered);
+                let kept = held.keep(body.len());
+                return self.too_large(rule, Some((body.clone(), kept))).await;
             }
             (answered, held)
         };
@@ -334,7 +339,11 @@ async fn read(body: Body, size: Option<usize>, most: usize) -> Result<Bytes, Unr
         return Err(Unread::NoRoom);
     }
     match bytes_up_to(body, most).await {
-        Ok(Some(bytes)) => Ok(bytes),
+        Ok(Some(bytes)) => match holds(&bytes, size).await {
+            Ok(()) => Ok(bytes),
+            Err(Full::Never) => Err(Unread::TooLarge),
+            Err(Full::Now) => Err(Unread::NoRoom),
+        },
         Ok(None) => Err(Unread::TooLarge),
         Err(_) => Err(Unread::Broken),
     }
