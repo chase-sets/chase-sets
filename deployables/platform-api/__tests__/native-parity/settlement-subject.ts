@@ -5,6 +5,7 @@ export const settlement: Subject = {
   context: "settlement",
   // A read may wait for the events of the first and not for those of the second.
   others: ["payments", "fulfillment"],
+  projections: ["platform-policy-document-projection"],
   grants: {
     settlement: [
       `SELECT ON settlement_wallet_pages, settlement_ledger_entry_pages, settlement_wallet_adjustment_pages,

@@ -20,6 +20,8 @@ export type Subject = Readonly<{
   prefix?: string;
   /** The other contexts whose databases take part, besides those every context needs. */
   others: readonly PlatformApiContextName[];
+  /** The projections that are run to their end, where some of the context's need a database that takes no part. */
+  projections?: readonly string[];
   /** What the native host's login may do for this context. Its README lists the same. */
   grants: Grants;
   seed: (urls: ContextUrls) => Promise<Fixture>;
@@ -90,7 +92,7 @@ export type Bench = Readonly<{
 }>;
 
 export async function openBench(config: ParityConfig, subject: Subject): Promise<Bench> {
-  const { context, prefix = context, others, grants, seed } = subject;
+  const { context, prefix = context, others, projections, grants, seed } = subject;
   const opened: (() => Promise<void>)[] = [];
   const close = async () => {
     for (const end of opened.splice(0).reverse()) await end();
@@ -144,7 +146,7 @@ export async function openBench(config: ParityConfig, subject: Subject): Promise
       },
       firstRun: () => runGroups(databases, alone, context),
       sync: async () => {
-        await Promise.all([alone.sync(context), behind.sync(context)]);
+        await Promise.all([alone.sync(context, projections), behind.sync(context, projections)]);
       },
       at: (path, caller, more = {}) => ({
         ...more,
