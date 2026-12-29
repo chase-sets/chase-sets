@@ -60,10 +60,10 @@ impl CategoryName {
         self.lead().unwrap_or_default() + &self.name
     }
 
-    /// The name after its game, whether or not another category has it: "Magic: The Gathering
-    /// Singles".
-    pub fn in_game(&self) -> String {
-        self.game().map_or_else(|| self.name.clone(), |game| format!("{} {}", game.name, self.name))
+    /// The name after everything above it, whether or not another category has it: "Magic: The
+    /// Gathering Singles".
+    pub fn in_full(&self) -> String {
+        joined(self.ancestors.iter().map(|a| a.name.as_str()).chain([self.name.as_str()]), " ")
     }
 
     /// What its name needs beside it where its game is already said: the path below the game.
@@ -279,7 +279,7 @@ mod tests {
         assert_eq!(listed[1].name.place().as_deref(), Some("Pokemon TCG"));
         assert_eq!(listed[0].name.place(), None);
         assert_eq!(listed[1].name.path(), "Pokemon TCG > Singles");
-        assert_eq!((listed[0].name.in_game(), listed[1].name.in_game()), ("Pokemon TCG".into(), "Pokemon TCG Singles".into()));
+        assert_eq!((listed[0].name.in_full(), listed[1].name.in_full()), ("Pokemon TCG".into(), "Pokemon TCG Singles".into()));
     }
 
     #[test]
@@ -323,6 +323,7 @@ mod tests {
             category("j-boxes", "Booster Boxes", Some(("japanese", "Japanese"))),
         ]);
         assert_eq!(listed[3].name.label(), "Pokemon TCG / English / Booster Boxes");
+        assert_eq!(listed[3].name.in_full(), "Pokemon TCG English Booster Boxes");
         assert_eq!(listed[4].name.beside().as_deref(), Some("Pokemon TCG / Japanese"));
         assert_eq!(listed[4].name.below_game().as_deref(), Some("Japanese"));
     }
