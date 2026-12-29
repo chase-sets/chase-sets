@@ -1,7 +1,9 @@
 //! What the rows of a file do to a stock, case by case as
 //! domain/stock-plan.test.ts and domain/stock-refusals.test.ts have them.
 use crate::{
-    plan::{self, Entry, Plan, Setting, Short, add, insufficient, on_hand, plan, short, target},
+    plan::{
+        self, Current, Entry, Plan, Setting, Short, add, current, insufficient, plan, short, target,
+    },
     snapshot::Mode,
 };
 use chase_sets_projection_runner::Fact;
@@ -17,6 +19,7 @@ fn row(number: i32, quantity: i64) -> Setting {
         imported: false,
         quantity,
         card: false,
+        certified: false,
     }
 }
 
@@ -24,6 +27,14 @@ fn card(number: i32, quantity: i64) -> Setting {
     Setting {
         card: true,
         ..row(number, quantity)
+    }
+}
+
+/// One whose certificate is kept.
+fn certified(number: i32, quantity: i64) -> Setting {
+    Setting {
+        certified: true,
+        ..card(number, quantity)
     }
 }
 
@@ -145,6 +156,10 @@ fn empty_entries_are_restocked_unless_each_is_a_named_card() {
     assert_eq!(plans(&[row(2, 3)], &empty[..1]), ["set a"]);
     assert_eq!(plans(&[card(2, 1)], &empty[..1]), ["set a"]);
     assert_eq!(plans(&[card(2, 1)], &empty), ["create"]);
+    // The empty one was another card than one whose certificate is kept.
+    assert_eq!(plans(&[certified(2, 1)], &empty[..1]), ["create"]);
+    let one = [entry("a", 0), entry("d", 1)];
+    assert_eq!(plans(&[certified(2, 1)], &one), ["keep d"]);
     for before in [&empty[..], &empty[..1]] {
         let new = [card(2, 1), card(3, 1)];
         assert_eq!(plans(&new, before), ["create", "create"]);
@@ -267,7 +282,7 @@ fn a_total_is_read_of_an_items_own_events() {
             trace_id: None,
         };
         let facts: Vec<_> = events.iter().map(fact).collect();
-        on_hand(&facts, "inv_1", "acc_1")
+        current(&facts, "inv_1", "acc_1")
     };
     let made = |item, account| {
         let made = json!({ "itemId": item, "accountId": account, "totalQuantity": 5 });
@@ -275,11 +290,20 @@ fn a_total_is_read_of_an_items_own_events() {
     };
     let own = || made("inv_1", "acc_1");
     let changed = |delta: Value| ("adjusted", json!({ "quantityDelta": delta }));
-    assert_eq!(of(&[own()]), Some(5));
-    assert_eq!(of(&[own(), changed(json!(-2)), changed(json!(4))]), Some(7));
+    let now = |total| Some(Current { total, card: false });
+    assert_eq!(of(&[own()]), now(5));
+    assert_eq!(of(&[own(), changed(json!(-2)), changed(json!(4))]), now(7));
+    let numbered = |number: Value| {
+        let (kind, mut made) = own();
+        made["gradedCard"] = json!({ "certificationNumber": number });
+        of(&[(kind, made), changed(json!(-5))])
+    };
+    let sold = |card| Some(Current { total: 0, card });
+    assert_eq!(numbered(json!("1001")), sold(true));
+    assert_eq!(numbered(json!(null)), sold(false));
     let sold = ("offline-sale-recorded", json!({ "quantity": 1 }));
     let claimed = ("stock-authority-claimed", json!({ "quantity": 1 }));
-    assert_eq!(of(&[own(), sold, claimed]), Some(5));
+    assert_eq!(of(&[own(), sold, claimed]), now(5));
     assert_eq!(of(&[]), None);
     assert_eq!(of(&[made("inv_2", "acc_1")]), None);
     assert_eq!(of(&[made("inv_1", "acc_2")]), None);
@@ -324,6 +348,7 @@ fn a_refusal_reads_as_the_incumbents() {
         insufficient(Mode::Add, &Short::Above),
         insufficient(Mode::Replace, &Short::Above),
         plan::UNREADABLE.to_owned(),
+        plan::NOTHING_ADDED.to_owned(),
         plans(&[row(2, 4)], &[entry("a", 1), entry("b", 2)]).remove(0),
         plans(&[card(2, 0)], &[entry("a", 3)]).remove(0),
         add(&[entry("a", 1), entry("b", 2)], -2, false).unwrap_err(),

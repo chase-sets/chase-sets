@@ -37,6 +37,8 @@ pub struct Setting {
     /// Whether the file gave it a grader and certificate number, so that it is one
     /// card and no other row's.
     pub card: bool,
+    /// Whether it still has that number, for the item it creates.
+    pub certified: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,7 +144,10 @@ fn together(rows: &[&Setting], file: usize, mut entries: Vec<Entry>) -> Plan {
         };
     }
     if total == 0 {
-        if cards == rows.len() && (entries.len() > 1 || file > 1) {
+        // A sold-out entry that kept no certificate can't take this card's, and its
+        // listing shows another card.
+        let own = entries.len() > 1 || file > 1 || rows.iter().take(1).any(|row| row.certified);
+        if cards == rows.len() && own {
             return Plan::Create;
         }
         // Nothing is left to tell apart, so the newest entry takes the stock, unless
@@ -239,15 +244,24 @@ pub fn short(entries: &[Entry], delta: i128) -> Option<Short> {
     Short::of(total(entries) + delta, held, delta)
 }
 
-/// `readCurrentTotal`: how many of the seller's item its own events say there are, or
-/// none for a history that is not of one.
-pub fn on_hand(history: &[Fact], item: &str, account: &str) -> Option<i64> {
-    let (mut own, mut total) = (false, 0_i64);
+/// An item as its own events have it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Current {
+    pub total: i64,
+    /// Whether it has a certificate number, so that it is that card.
+    pub card: bool,
+}
+
+/// `readCurrentStock`: what the seller's item is by its own events, or none for a
+/// history that is not of one.
+pub fn current(history: &[Fact], item: &str, account: &str) -> Option<Current> {
+    let (mut own, mut card, mut total) = (false, false, 0_i64);
     for event in history {
         let data = &event.payload;
         match event.kind.as_str() {
             "inventory.item.created" => {
                 own = data["itemId"] == item && data["accountId"] == account;
+                card = !data["gradedCard"]["certificationNumber"].is_null();
                 total = whole(&data["totalQuantity"])?;
             }
             "inventory.item.adjusted" => {
@@ -257,12 +271,13 @@ pub fn on_hand(history: &[Fact], item: &str, account: &str) -> Option<i64> {
             _ => return None,
         }
     }
-    own.then_some(total)
+    own.then_some(Current { total, card })
 }
 
 const ONE_CARD_OF_SEVERAL: &str = "This row is one graded card, but your stock entry holds more than one. This row was not imported. Change the stock from the item's stock page.";
 const SEVERAL_ENTRIES: &str = "You have more than one stock entry for this item at this location, and they don't add up to what this file says. This row was not imported. Change each entry from its stock page.";
 const SEVERAL_ENTRIES_TO_REDUCE: &str = "You have more than one stock entry for this item at this location, and no single one has enough for this row to take away. This row was not imported. Change each entry from its stock page.";
+pub(crate) const NOTHING_ADDED: &str = "This row was not imported, and nothing was added for it.";
 pub const UNREADABLE: &str = "We can't read this item's stock history, so its stock can't change. This row was not imported. Contact support.";
 const STOCK_CHANGED: &str =
     "Stock changed while this row was importing. It was not imported. Upload this row again.";

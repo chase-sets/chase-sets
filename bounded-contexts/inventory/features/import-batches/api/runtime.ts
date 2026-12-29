@@ -30,6 +30,8 @@ import {
   type InventoryProductSchema,
   type InventorySelectedOptionEntry,
 } from "../../inventory-items/integrations/catalog/versioning";
+import { statedCertificationNumber } from "../../inventory-items/integrations/catalog/stated-certificate";
+import { CertificateInUseError } from "../../inventory-items/api/certificate-claim";
 import type { InventoryItemServices } from "../../inventory-items/api/runtime";
 import { InventoryStockChangePending } from "../../inventory-items/api/stock-reservations";
 import { listNativeInventoryExportItems } from "../../inventory-items/read-model/queries";
@@ -50,6 +52,7 @@ import {
   INVENTORY_ATTEMPT_INTENT_CONFLICT,
 } from "../../../support/runtime-support/mutation-attempt";
 import { buildNativeInventoryExportCsv, buildNativeInventoryImportCsvTemplate, type ImportCsvRow } from "../domain/csv";
+import { rowSlab } from "../domain/ebay-import-conflicts";
 import { ImportRowResolveConflict, isImportRowFingerprint, isImportRowVersion } from "../domain/row-resolve-conflict";
 import {
   INVENTORY_IMPORT_COMMIT_JOB_KIND,
@@ -101,6 +104,7 @@ import { planReplaceStock, type ReplaceStockPlan, type ReplaceStockRow, type Sto
 import {
   ImportRowStockRefused,
   insufficientStockMessage,
+  nothingAddedMessage,
   severalEntriesToReduceMessage,
   stockLimitMessage,
   unreadableStockMessage,
@@ -822,8 +826,8 @@ function itemIdForRow(rowId: string): InventoryItemId {
 }
 
 /**
- * Item creation shared by the batch and per-row commit paths. An import has no certification
- * column, so it sends an explicit null and Inventory derives any graded card from the options.
+ * Item creation shared by the batch and per-row commit paths. It always sends a certification number, or an explicit
+ * null, and Inventory derives any graded card from the options.
  */
 function importRowCreateItemParams(
   accountId: AccountId,
@@ -835,13 +839,18 @@ function importRowCreateItemParams(
     | "acquisition_cost_amount"
     | "acquisition_cost_currency_code"
   >,
-  target: Readonly<{ catalogItemId: string; storageLocationId: string; totalQuantity: number }>,
+  target: Readonly<{
+    catalogItemId: string;
+    storageLocationId: string;
+    totalQuantity: number;
+    certificationNumber: string | null;
+  }>,
 ): Parameters<InventoryItemServices["createItem"]>[0] {
   return {
     accountId,
     catalogItemId: target.catalogItemId,
     selectedOptions: row.selected_options,
-    certificationNumber: null,
+    certificationNumber: target.certificationNumber,
     storageLocationId: target.storageLocationId,
     totalQuantity: target.totalQuantity,
     acquisitionCostAmount: row.acquisition_cost_amount,
@@ -888,6 +897,11 @@ function stockTargetKey(target: RowStockTarget): string | null {
     : null;
 }
 
+/** The grader and certificate number a row was stored with. A row checked by an earlier release has none. */
+function importedSlab(row: Pick<InventoryImportBatchRow, "raw_row">) {
+  return row.raw_row.namesOneCard === "true" ? rowSlab(row.raw_row) : null;
+}
+
 type ReplaceRowsByStock = ReadonlyMap<string, readonly ReplaceStockRow[]>;
 
 /** The Replace rows that may set stock, together with the others that set the same stock. */
@@ -905,6 +919,7 @@ function replaceRowsByStock(
       imported: row.status === "committed",
       quantity: row.set_quantity ?? 0,
       one_card: row.raw_row.namesOneCard === "true",
+      certified: importedSlab(row) !== null,
       own_item_id: itemIdForRow(row.row_id),
     };
     const sameStock = byStock.get(key);
@@ -1069,6 +1084,7 @@ function requireStockForRow(entries: readonly StockEntry[], quantityDelta: numbe
 
 /** What the seller reads on a row whose stock can't change; null for any other failure. */
 function stockRefusalMessage(row: Pick<InventoryImportCommitInputRow, "quantity_mode">, error: unknown): string | null {
+  if (error instanceof CertificateInUseError) return `${error.message} ${nothingAddedMessage}`;
   if (error instanceof ImportRowStockRefused) return error.message;
   if (error instanceof StockHistoryUnreadableError) return unreadableStockMessage;
   if (error instanceof StockLimitError) return stockLimitMessage;
@@ -1830,21 +1846,31 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     // Asked first, so an item the list catches up on in between is still read from one of the two.
     const aheadIds = await listItemIdsAheadOfStockList(deps.db, accountId, target);
     const inList = (await readStockEntries(deps.db, accountId, [target])).get(key) ?? [];
-    const totals = new Map<string, number>();
-    for (const itemId of aheadIds) totals.set(itemId, await items.readCurrentTotal({ accountId, itemId }));
+    const ahead = new Map<string, Awaited<ReturnType<InventoryItemServices["readCurrentStock"]>>>();
+    for (const itemId of aheadIds) ahead.set(itemId, await items.readCurrentStock({ accountId, itemId }));
     const listed = inList.map((entry) => {
-      const total_quantity = totals.get(entry.item_id);
-      return total_quantity === undefined ? entry : { ...entry, total_quantity, held_quantity: 0 };
+      const current = ahead.get(entry.item_id);
+      return current ? { ...entry, total_quantity: current.totalQuantity, held_quantity: 0 } : entry;
     });
-    for (const entry of inList) totals.delete(entry.item_id);
-    // An import keeps no certificate number, so an entry it created names no card.
-    const unlisted = [...totals].map(([item_id, total_quantity]) => ({
+    for (const entry of inList) ahead.delete(entry.item_id);
+    const unlisted = [...ahead].map(([item_id, { totalQuantity, certificationNumber }]) => ({
       item_id,
-      total_quantity,
+      total_quantity: totalQuantity,
       held_quantity: 0,
-      names_card: false,
+      names_card: certificationNumber !== null,
     }));
     return [...listed, ...unlisted];
+  }
+
+  /** The certificate number a row gives the item it creates; null unless its grader fits the item's options. */
+  async function importedCertificationNumber(
+    row: Pick<InventoryImportCommitInputRow, "raw_row" | "selected_options">,
+    catalogItemId: string,
+  ): Promise<string | null> {
+    const slab = importedSlab(row);
+    if (!slab) return null;
+    const item = await deps.catalogItems.getCatalogItem(catalogItemId);
+    return statedCertificationNumber(item?.product_schema ?? null, row.selected_options, slab);
   }
 
   /**
@@ -1877,6 +1903,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
           catalogItemId: catalog_item_id,
           storageLocationId: storage_location_id,
           totalQuantity,
+          certificationNumber: await importedCertificationNumber(row, catalog_item_id),
         }),
         write.context("item"),
       );

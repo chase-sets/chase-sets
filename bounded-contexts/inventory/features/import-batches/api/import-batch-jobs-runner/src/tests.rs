@@ -10,6 +10,7 @@ use std::collections::HashSet;
 mod commits;
 mod plans;
 mod rows;
+mod slabs;
 
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const SNAPSHOT: &str = include_str!("../../safe-snapshot.ts");
@@ -61,7 +62,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME,
             "function rowIdForBatchRow",
             "export function indexInventoryImportCommitRows",
-            0x39db_7a76_36de_52e6,
+            0xc0ec_7d44_99a2_8af7,
         ),
         (
             RUNTIME,
@@ -109,7 +110,7 @@ fn the_rules_are_the_incumbent_text() {
             SNAPSHOT,
             "const valueKeys",
             "export type InventoryImportSnapshotInput",
-            0x88c1_71e3_7a1d_79ed,
+            0x9427_fe7f_74d9_6503,
         ),
         (
             SNAPSHOT,

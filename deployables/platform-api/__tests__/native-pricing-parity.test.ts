@@ -13,6 +13,8 @@ const health = () => import("./native-parity/pricing-health");
 const changes = () => import("./native-parity/pricing-changes");
 const writes = () => import("./native-parity/pricing-writes");
 const runs = () => import("./native-parity/pricing-run-requests");
+const uploads = () => import("./native-parity/pricing-uploads");
+const drafts = () => import("./native-parity/pricing-drafts");
 
 // Listens beside the workers. Only a spec may: the repository keeps an exact list of what else listens.
 const woken: Woken = async ({ databases }, during) => {
@@ -69,10 +71,17 @@ describeParity(
     "a recommendation that is published": async () => (await writes()).published,
     "dry runs that are asked for": async () => (await runs()).requested(woken),
     "policies that are computed and compared": async () => (await runs()).computed,
+    "what a preset comes to": async () => (await drafts()).presets,
+    "the listings of a scope": async () => (await drafts()).scopes,
+    "every caller on an upload": async () => (await uploads()).writers,
+    "uploads that are refused": async () => (await uploads()).refusals,
+    "prices that are uploaded": async () => (await uploads()).sent(woken),
     "everything stored": async () => (await changes()).stored,
     "changes at once": async () => (await writes()).crowds,
     "dry runs at once": async () => (await runs()).crowds,
+    "uploads at once": async () => (await uploads()).crowds,
     "a host that dies": async () => (await writes()).failures,
     "a host that dies at a dry run": async () => (await runs()).failures,
+    "a host that dies at an upload": async () => (await uploads()).failures,
   },
 );

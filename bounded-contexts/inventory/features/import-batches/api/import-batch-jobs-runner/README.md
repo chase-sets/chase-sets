@@ -22,7 +22,8 @@ a row comes to, and `src/gate.rs` what its seller's own TCGplayer SKU links say 
 it. `src/input.rs` reads the rows a commit was asked for, once for all of its units,
 and `src/plan.rs` weighs all of a file's rows for one stock against the entries its
 seller has of it: which entry a row changes, or what its seller reads if it can
-change none. `src/commit.rs` writes what one row does to stock, and
+change none. `src/slab.rs` reads which graded card a row names by its grader and
+certificate number. `src/commit.rs` writes what one row does to stock, and
 `src/postgres/certificate.rs` takes the certificate of a graded card that comes into
 it. `src/cutover.rs` compares a finished Live export with the stock a cutover counted.
 `src/postgres/` holds the SQL. `src/tests.rs` and `src/tests/` pin the incumbent rules
@@ -70,8 +71,9 @@ says. A repeated row finds its receipt.
 - A graded card has its certification number in stock on one item of its seller. A row
   that makes an item with a number, or adds to one that has none left, takes the
   certificate in its own transaction. It is refused alone while another item with that
-  number is in stock by its own events, or has events that nobody can read. An import
-  stores no number, so only rows that add to an item from elsewhere meet this today.
+  number is in stock by its own events, or has events that nobody can read. An item
+  gets a number only from a row that is stored with a grader and a number, and only if
+  that grader is the one its options name.
 - Another item whose events are readable but are not one item's history of the
   seller's stock refuses the row too. The incumbent stops the commit there, or goes by
   the total those events come to.
@@ -138,11 +140,12 @@ each runtime makes for itself.
 - `import-batch-commit-native-runner-parity.db.test.ts` commits them: new stock and its
   grades and costs, stock that is added to, taken from or counted again, several rows
   or entries of one stock, named cards, certificates that another item or another
-  row has or that the seller takes at the same time, holds, stock the list is behind on, histories
-  that cannot be read, what changed since the seller asked, a second commit,
-  repricings, stops, crashes and a lost lease in the middle of a row, a cut that
-  crashed or left rows out, handover in both directions, database refusals, a count
-  stored at the same time, wakes, and draft listings that cannot be handed over.
+  row has or that the seller takes at the same time, rows stored with a grader and a
+  number, holds, stock the list is behind on, histories that cannot be read, what
+  changed since the seller asked, a second commit, repricings, stops, crashes and a
+  lost lease in the middle of a row, a cut that crashed or left rows out, handover in
+  both directions, database refusals, a count stored at the same time, wakes, and draft
+  listings that cannot be handed over.
 
 Before each native pass both ask the question the worker asks (`pendingSql` in
 `deployables/platform-worker/src/native-jobs.ts`). It finds something whenever the pass

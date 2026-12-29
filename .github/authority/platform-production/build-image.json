@@ -1,25 +1,11 @@
 {
-  "grants": [
-    {
-      "file": ".github/workflows/platform-production.yml",
-      "jobId": "build-image",
-      "stepAnchor": "uses:digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
-      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
-      "purpose": "terraform-infra"
-    },
-    {
-      "file": ".github/workflows/platform-production.yml",
-      "jobId": "build-image",
-      "stepAnchor": "name:Build release image#5",
-      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
-      "purpose": "terraform-infra"
-    },
-    {
-      "file": ".github/workflows/platform-production.yml",
-      "jobId": "build-image",
-      "stepAnchor": "name:Push release image#7",
-      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
-      "purpose": "terraform-infra"
-    }
-  ]
+  "uses:digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f": {
+    "DIGITALOCEAN_ACCESS_TOKEN": "terraform-infra"
+  },
+  "name:Build release image": {
+    "DIGITALOCEAN_ACCESS_TOKEN": "terraform-infra"
+  },
+  "name:Push release image": {
+    "DIGITALOCEAN_ACCESS_TOKEN": "terraform-infra"
+  }
 }
