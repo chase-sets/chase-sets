@@ -112,8 +112,9 @@ Of a change, and of what a sale would cost:
    zone it is in UTC. Any other is refused with `Effective from must be an ISO timestamp.` or its like. Most of
    the odd ones (a year of six digits, a part of a second after `24:00`) get other words from the TypeScript.
 2. What a sale would cost is asked for any time PostgreSQL reads. One it does not read is refused with its own
-   words for the kind of mistake. While an account founds something the time must be one this host reads too:
-   the TypeScript also takes what only JavaScript does.
+   words for the kind of mistake. While an account founds something, that time and the stored times of its
+   window must also be ones this host reads, from the year 1000 on. The TypeScript also takes what only
+   JavaScript does, and earlier years.
 3. A connection or a commit that was lost is 500, and so is an event in the history that nobody writes. The
    TypeScript answers 400 with the words of the error.
 4. A stored percentage that is no number is 500 where a sale is priced. It does not stop a change that replaces it.
