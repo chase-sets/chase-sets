@@ -709,6 +709,12 @@ describe("approved cross-context type contracts", () => {
 
     expect(isApprovedCrossContextTypeContractImport(reader, specifier, typeImport)).toBe(true);
     expect(isApprovedCrossContextTypeContractImport(reader, specifier, typeImport.replace(" type", ""))).toBe(false);
+    // A bare import loads the module at run time, so the type import beside it does not excuse it.
+    for (const comment of ["", "// Waits for the import's reads\n"]) {
+      expect(
+        isApprovedCrossContextTypeContractImport(reader, specifier, `${typeImport}\n${comment}import "${specifier}";`),
+      ).toBe(false);
+    }
     expect(
       isApprovedCrossContextTypeContractImport(
         reader,

@@ -6,7 +6,7 @@
 use serde_json::Value;
 
 #[cfg(feature = "native-postgres")]
-mod http;
+pub mod http;
 mod mapping;
 mod matching;
 mod observation;

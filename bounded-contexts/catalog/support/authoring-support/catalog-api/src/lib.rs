@@ -12,7 +12,7 @@ mod categories;
 mod command;
 mod components;
 mod contents;
-mod dates;
+pub mod dates;
 mod dimensions;
 mod discoveries;
 mod fields;

@@ -318,7 +318,7 @@
     },
     {
       "name": "EBAY_LISTING_STOCK_ENABLED",
-      "value": "false"
+      "value": "true"
     }
   ],
   "productionEnvOverrides": {
