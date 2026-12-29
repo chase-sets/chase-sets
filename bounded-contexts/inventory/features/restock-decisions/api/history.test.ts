@@ -362,6 +362,40 @@ describe("issue-7169-ac8-atomic-restock: complete retained decision history", ()
     else await expect(decision).rejects.toThrow("reconciliation");
     expect(fixture.adjustItem).not.toHaveBeenCalled();
   });
+  it.each(["restocked", "written-off"] as const)(
+    "passes over stock a seller once added by hand with a restock's reason before %s",
+    async (outcome) => {
+      const { services, params } = await harness(
+        undefined,
+        false,
+        [{ reasonCode: "return-restocked" }, {}].map((code) => ({
+          eventType: "inventory.item.adjusted",
+          payload: { itemId: pending.itemId, quantityDelta: 1, reason: "return-restocked", ...code, sourceRef: null },
+        })),
+      );
+      await expect(services.recordDecision({ ...params, outcome }, context)).resolves.toEqual({
+        decisionId: pending.decisionId,
+        version: 2,
+      });
+    },
+  );
+  it.each([
+    ["no source at all", {}],
+    ["an empty source", { sourceRef: {} }],
+    ["a source without its reservation", { sourceRef: { orderId: "ord_other_synthetic" } }],
+    ["a blank order", { sourceRef: { orderId: " ", reservationRequestId: "rsv_other_synthetic" } }],
+    ["another kind of source", { sourceRef: { checkoutSessionId: "chk_1", lineKey: "line-1" } }],
+    ["a source that is text", { sourceRef: "ord_other_synthetic" }],
+  ])("refuses a decision beside a restock stored with %s", async (_name, source) => {
+    const { services, adjustItem, params } = await harness(undefined, false, [
+      {
+        eventType: "inventory.item.adjusted",
+        payload: { itemId: pending.itemId, quantityDelta: 1, reason: "return-restocked", ...source } as JsonObject,
+      },
+    ]);
+    await expect(services.recordDecision(params, context)).rejects.toThrow("reconciliation");
+    expect(adjustItem).not.toHaveBeenCalled();
+  });
   it("finds decisive retained stock after a complete event-store page", async () => {
     const facts: { eventType: string; payload: JsonObject }[] = Array.from({ length: 500 }, () => ({
       eventType: "inventory.item.adjusted",

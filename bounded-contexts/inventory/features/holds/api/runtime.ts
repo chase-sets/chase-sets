@@ -109,7 +109,6 @@ export class InventoryHoldPlacementError extends InventoryDomainError {
     message: string,
   ) {
     super(message);
-    this.name = "InventoryHoldPlacementError";
   }
 }
 

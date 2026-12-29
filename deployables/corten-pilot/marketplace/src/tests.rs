@@ -5236,10 +5236,8 @@ async fn what_redraws_part_of_a_page_writes_its_times_in_the_pages_zone() {
     assert!(html.contains("payment-content") && shown.contains("M CDT") && !shown.contains("M UTC"), "{html}");
     // An item's stream: the browser's zone, or the one its page was drawn in before the browser said.
     let page = "/items/charizard?book=sales&range=1y&dimension.dim_form=chc_raw";
-    let stream = |html: &str| {
-        let src = html.split(r#"<corten-live src=""#).nth(1).and_then(|s| s.split('"').next()).expect("the item's stream");
-        src.replace("&amp;", "&")
-    };
+    // Without what the page drew, which a page in another zone drew differently.
+    let stream = |html: &str| live_src(html).split_once("&drawn=").expect("what the page drew").0.to_owned();
     let (_, _, html) = pilot.send(get(page, None)).await;
     let live = stream(&html).strip_suffix("&clock=UTC").expect("a page in UTC says so").to_owned();
     let (_, _, html) = pilot.send(get_in(page, "shopper", "America/Chicago")).await;
@@ -9877,16 +9875,15 @@ async fn the_sales_tab_asks_for_a_product_and_says_when_its_history_cannot_be_re
 async fn a_change_to_the_item_draws_its_market_parts_again_and_a_reconnect_resumes() {
     let pilot = Pilot::new().await;
     let (_, _, html) = pilot.send(get("/items/charizard?market=sell&book=sales", None)).await;
-    assert!(
-        html.contains(r#"<corten-live src="/items/cat_charizard/live?market=sell&amp;book=sales&amp;clock=UTC"></corten-live>"#),
-        "{html}"
-    );
+    let of_page = live_src(&html);
+    let (address, drawn) = of_page.split_once("&drawn=").expect("what the page drew");
+    assert_eq!(address, "/items/cat_charizard/live?market=sell&book=sales&clock=UTC");
     let mut first = get("/items/cat_charizard/live?market=sell&book=sales", None);
     first.extensions_mut().insert(corten::PeerAddr("203.0.113.7:40000".parse().unwrap()));
-    let events = pilot.events(first, 1).await;
-    assert_eq!(events.len(), 1, "one change, one redraw: {events:?}");
-    let (event, cursor, data) = &events[0];
-    assert_eq!((event.as_str(), cursor.as_str()), ("patch", "c2"));
+    let events = pilot.events(first, 2).await;
+    // One read as the stream opens, for a change since the page was drawn, and one for the change.
+    assert_eq!(events.iter().map(|(e, c, _)| (e.as_str(), c.as_str())).collect::<Vec<_>>(), [("patch", "c1"), ("patch", "c2")]);
+    let (_, _, data) = &events[0];
     // The summary, the book (on the Sales tab, its history read again) and the dock, by their ids;
     // not the rail or the options.
     for id in [r#"id="market-summary""#, r#"id="market-book-section""#, r#"id="item-dock""#] {
@@ -9894,6 +9891,8 @@ async fn a_change_to_the_item_draws_its_market_parts_again_and_a_reconnect_resum
     }
     assert!(!data.contains(r#"id="rail-title""#) && !data.contains(r#"id="select-options""#), "{data}");
     assert!(data.contains("Best offer") && data.contains(r#"aria-current="page">Sales</a>"#), "{data}");
+    // The change left them as they were, so there is nothing to draw, only the cursor to go on from.
+    assert_eq!(events[1].2, "");
     let calls = pilot.stand.calls.lock().unwrap().clone();
     let streams: Vec<_> = calls.iter().filter(|c| c.path.starts_with("/api/realtime/")).collect();
     assert_eq!(streams.len(), 1);
@@ -9901,13 +9900,18 @@ async fn a_change_to_the_item_draws_its_market_parts_again_and_a_reconnect_resum
     assert_eq!(streams[0].headers["x-forwarded-for"], "203.0.113.7", "the visitor's address, for the API's limit");
     assert!(calls.iter().any(|c| c.path == "/api/marketplace/items/cat_charizard"), "the item is read again");
     // The Sales tab's history is read again with the redraw (so nothing needs marketplace-web's
-    // `/items/{id}/market-history`): the market stats, by the page and again by the change.
+    // `/items/{id}/market-history`): the market stats, by the page, as the stream opens and by the change.
     let stats = calls.iter().filter(|c| c.path.starts_with(ROLLUPS) && c.path.ends_with("/stats")).count();
-    assert_eq!(stats, 2, "{calls:?}");
+    assert_eq!(stats, 3, "{calls:?}");
     // A reconnect goes on from the last cursor.
     let mut again = get("/items/cat_charizard/live?market=sell&book=sales", None);
     again.headers_mut().insert("last-event-id", "c2".parse().unwrap());
-    pilot.events(again, 1).await;
+    let resumed = pilot.events(again, 1).await;
+    assert_eq!(resumed[0].1, "c2", "the change, not the open: {resumed:?}");
+    // It cannot say what the page shows by now, so every part is sent.
+    for id in [r#"id="market-summary""#, r#"id="market-book-section""#, r#"id="item-dock""#] {
+        assert!(resumed[0].2.contains(id), "{id}: {resumed:?}");
+    }
     let streams: Vec<_> = pilot
         .stand
         .calls
@@ -9918,6 +9922,15 @@ async fn a_change_to_the_item_draws_its_market_parts_again_and_a_reconnect_resum
         .map(|c| c.path.clone())
         .collect();
     assert_eq!(streams[1], "/api/realtime/public/events?topic=item%3Acat_charizard&cursor=c2");
+    // The page's own stream names what the page drew. An opening that reads the same draws nothing, or it
+    // would replace the link the user has just moved to.
+    let same = pilot.events(get(&of_page, None), 1).await;
+    assert_eq!((same[0].1.as_str(), same[0].2.as_str()), ("c1", ""), "nothing changed since the page");
+    // One that reads another market than the page drew draws that part, and leaves the others.
+    let (_, others) = drawn.split_once('-').unwrap();
+    let stale = pilot.events(get(&format!("{address}&drawn=0011223344556677-{others}"), None), 1).await;
+    assert!(stale[0].2.contains(r#"id="market-summary""#), "{stale:?}");
+    assert!(!stale[0].2.contains(r#"id="market-book-section""#) && !stale[0].2.contains(r#"id="item-dock""#), "{stale:?}");
 }
 
 #[tokio::test]
@@ -11472,20 +11485,45 @@ fn a_listing_writes_no_product_unless_it_is_buyable_production_and_its_payload_i
 async fn a_change_to_a_listing_draws_its_header_purchase_and_seller_again_and_not_its_report_form() {
     let pilot = Pilot::new().await;
     let (_, _, html) = pilot.send(get("/listings/psa-8", None)).await;
-    assert!(html.contains(r#"<corten-live src="/listings/psa-8/live/lst_psa_8"></corten-live>"#), "{html}");
-    let events = pilot.events(get("/listings/psa-8/live/lst_psa_8", None), 1).await;
-    assert_eq!(events.len(), 1, "one change, one redraw: {events:?}");
-    let (event, cursor, data) = &events[0];
-    assert_eq!((event.as_str(), cursor.as_str()), ("patch", "c2"));
-    for id in [r#"id="listing-head""#, r#"id="listing-buy""#, r#"id="listing-seller""#] {
-        assert!(data.contains(id), "{id}: {data}");
+    assert!(live_src(&html).starts_with("/listings/psa-8/live/lst_psa_8?drawn="), "{html}");
+    let events = pilot.events(get("/listings/psa-8/live/lst_psa_8", None), 2).await;
+    assert_eq!(events.iter().map(|(e, c, _)| (e.as_str(), c.as_str())).collect::<Vec<_>>(), [("patch", "c1"), ("patch", "c2")]);
+    for (_, cursor, data) in &events {
+        // Its header holds the photos. It and the seller's card are left alone while they are the same.
+        for id in [r#"id="listing-head""#, r#"id="listing-seller""#] {
+            assert_eq!(data.contains(id), cursor == "c1", "{cursor} {id}: {data}");
+        }
+        assert!(data.contains(r#"id="listing-buy""#), "{cursor}: {data}");
+        let form = r#"<form method="post" action="/listings/psa-8/buy">"#;
+        assert!(data.contains(form) && data.contains("$749.00"), "{cursor}: {data}");
+        assert!(!data.contains(r#"name="reason""#), "{cursor}: the report form keeps what was typed: {data}");
     }
-    assert!(data.contains(r#"<form method="post" action="/listings/psa-8/buy">"#) && data.contains("$749.00"), "{data}");
-    assert!(!data.contains(r#"name="reason""#), "the report form keeps what was typed: {data}");
     let calls = pilot.stand.calls.lock().unwrap().clone();
     assert!(calls.iter().any(|c| c.path == "/api/realtime/public/events?topic=listing%3Alst_psa_8"), "the listing's topic only");
     let reads = calls.iter().filter(|c| c.path == "/api/marketplace/listings/psa-8").count();
-    assert_eq!(reads, 2, "the page's read and the change's: {calls:?}");
+    assert_eq!(reads, 3, "the page's read, the opening's and the change's: {calls:?}");
+}
+
+/// A change that lands after a page was read and before its stream opens is in neither. So each page that
+/// follows one record or one account reads again as its stream opens, and a reconnect does not.
+#[tokio::test]
+async fn a_page_reads_again_as_its_stream_opens_and_a_reconnect_waits_for_a_change() {
+    let pilot = Pilot::new().await;
+    for (live, session) in [
+        ("/items/cat_charizard/live?market=sell", None),
+        ("/listings/psa-8/live/lst_psa_8", None),
+        ("/accounts/acc_chase/live?role=seller&count=2", None),
+        ("/account/listings/live?clock=UTC", Some("lister")),
+        ("/account/offers/matches/live?clock=UTC", Some("trader")),
+        ("/account/offers/submitted/live?clock=UTC", Some("trader")),
+    ] {
+        let events = pilot.events(get(live, session), 1).await;
+        assert_eq!((events[0].0.as_str(), events[0].1.as_str()), ("patch", "c1"), "{live}: as the stream opens");
+        let mut again = get(live, session);
+        again.headers_mut().insert("last-event-id", "c1".parse().unwrap());
+        let events = pilot.events(again, 1).await;
+        assert_eq!((events[0].0.as_str(), events[0].1.as_str()), ("patch", "c2"), "{live}: only what changed since");
+    }
 }
 
 #[tokio::test]
@@ -11753,8 +11791,8 @@ async fn a_change_to_an_account_draws_its_standing_and_listings_again_and_not_it
         ),
         "{html}"
     );
-    let events = pilot.events(get("/accounts/acc_chase/live?role=seller&page=2&count=2", None), 1).await;
-    let (event, cursor, data) = &events[0];
+    let events = pilot.events(get("/accounts/acc_chase/live?role=seller&page=2&count=2", None), 2).await;
+    let (event, cursor, data) = &events[1];
     assert_eq!((event.as_str(), cursor.as_str()), ("patch", "c2"));
     assert!(data.contains(r#"id="account-head""#) && data.contains(r#"id="account-listings""#), "{data}");
     assert!(data.contains(r#"href="/listings/psa-8" aria-label="View listing: "#), "{data}");
@@ -35514,6 +35552,24 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             "deferred":if case == "ebay_deferred" { json!("seller-cooldown") } else { Value::Null },
         })).into_response());
     }
+    // Each row is titled by why Chase Sets can't manage that listing.
+    if rest == "connections/ebay_unmanaged/listing-matches" {
+        let rows: Vec<_> = UNMANAGED
+            .iter()
+            .map(|(why, _)| {
+                json!({"title":format!("Listing {why}"),"quantity":null,"priceUsd":"28.00","certificate":null,
+                    "status":"unsupported","blocker":why,"choices":[]})
+            })
+            .chain([json!({"title":"Listing older","quantity":1,"priceUsd":null,"status":"unsupported","choices":[]})])
+            .collect();
+        return Some(
+            Json(json!({
+                "found":rows.len(),"needsAccess":false,"linked":0,"pending":0,"proof":"snapshot","quantityChanges":0,
+                "priceChanges":0,"unknown":0,"held":true,"canReview":true,"needsReview":0,"untouched":0,"rows":rows
+            }))
+            .into_response(),
+        );
+    }
     if rest == "connections/conn_active/listing-matches" {
         if body.contains("stale") {
             return Some((StatusCode::CONFLICT, Json(json!({"error":{"code":"generation-conflict"}}))).into_response());
@@ -37990,6 +38046,43 @@ async fn ebay_labels_say_where_they_stand_and_what_became_of_each() {
     assert!(text(&html).contains("We couldn’t read your custom labels. Try again."), "{html}");
 }
 
+/// Why Channels says that a listing it read can't be managed, and what the seller reads for it.
+const UNMANAGED: [(&str, &str); 16] = [
+    ("format", "Chase Sets can only manage fixed-price listings."),
+    ("marketplace", "Listed on another eBay site."),
+    ("on-hold", "eBay is reviewing this listing."),
+    ("lot", "Lots stay on eBay."),
+    ("ended", "This listing isn’t active on eBay."),
+    ("inactive", "This listing isn’t active on eBay."),
+    ("price", "Give it a fixed price in US dollars"),
+    ("quantity", "Set the quantity available in Seller Hub"),
+    ("copies", "Set the quantity available in Seller Hub"),
+    ("sold-out", "Set the quantity available in Seller Hub"),
+    ("grader", "Add the grader, grade and certificate number"),
+    ("certificate", "Add the grader, grade and certificate number"),
+    ("grading", "Add the grader, grade and certificate number"),
+    ("descriptors", "eBay didn’t give us this card’s condition details."),
+    ("contradiction", "eBay gives two different conditions for this card."),
+    ("something newer", "We can’t verify that this listing can be managed."),
+];
+
+#[tokio::test]
+async fn an_ebay_listing_that_cannot_be_managed_says_why() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/account/channels/ebay/ebay_unmanaged/listings", Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    let older = ("older", "We can’t verify that this listing can be managed.");
+    // The reason stands in front of its listing's title.
+    let mut from = 0;
+    for (why, said) in UNMANAGED.into_iter().chain([older]) {
+        let title = format!("Listing {why}");
+        let at = from + words[from..].find(&title).unwrap_or_else(|| panic!("{title}: {words}"));
+        assert!(words[from..at].contains(said), "{why}: {}", &words[from..at]);
+        from = at + title.len();
+    }
+}
+
 #[tokio::test]
 async fn ebay_matches_lead_to_labels_only_where_they_are_offered() {
     let pilot = Pilot::new().await;
@@ -39761,6 +39854,43 @@ async fn a_write_the_api_limits_by_address_names_the_visitors_own() {
             let named = sent.headers.get("x-forwarded-for").and_then(|v| v.to_str().ok());
             assert_eq!(named, Some(peer), "{path}");
         }
+    }
+}
+
+/// Corten's runtime draws a write's own page only in the layout it was sent from (`corten-shell`),
+/// and reloads otherwise, which loses what the page says about the write. Every write here reads
+/// the visitor's address, which is part of that key, so the page it was sent from has to as well.
+#[tokio::test]
+async fn a_write_that_answers_with_its_page_keeps_the_layout_it_was_sent_from() {
+    let pilot = Pilot::new().await;
+    let at: std::net::SocketAddr = "203.0.113.21:50000".parse().unwrap();
+    let bulk = "q=partial&attempt=bulk-attempt-partial-0123456789";
+    let password = "intent=password&email=collector%40example.test&password=wrong";
+    let cases = [
+        (get("/search?q=partial", Some("watcher")), post(BULK, "watcher", bulk, true), "Card 3: No listings are available."),
+        (get("/sign-in", None), post_signed_out("/sign-in", password), r#"role="alert""#),
+        // An error page.
+        (get(SELL_LIST_PAGE, None), post_signed_out(SELL_LIST_PAGE, "intent=not-one"), "This request could not be completed."),
+    ];
+    for (mut page, mut write, says) in cases {
+        let path = page.uri().path().to_owned();
+        page.headers_mut().insert(header::ACCEPT, BROWSER_ACCEPT.parse().unwrap());
+        write.headers_mut().insert("corten", "action".parse().unwrap());
+        write.headers_mut().insert("prefer", "corten-draws=whole".parse().unwrap());
+        let mut nav = Request::get(page.uri().clone()).body(Body::empty()).unwrap();
+        *nav.headers_mut() = page.headers().clone();
+        nav.headers_mut().remove(header::ACCEPT);
+        nav.headers_mut().insert("corten", "nav".parse().unwrap());
+        for req in [&mut page, &mut nav, &mut write] {
+            req.extensions_mut().insert(corten::PeerAddr(at));
+        }
+        let (_, shown, html) = pilot.send(page).await;
+        assert!(shown.contains_key("corten-shell"), "{path}: {html}");
+        let (_, visited, _) = pilot.send(nav).await;
+        assert_eq!(visited["corten-shell"], shown["corten-shell"], "{path}, visited from another page");
+        let (_, wrote, html) = pilot.send(write).await;
+        assert!(html.contains(says), "{path}: {html}");
+        assert_eq!(wrote["corten-shell"], shown["corten-shell"], "{path}: its answer would be dropped for a reload");
     }
 }
 
@@ -43749,15 +43879,25 @@ fn listing_photos(path: &str) -> Option<Response> {
     Some(Json(json!({"items":[other, row]})).into_response())
 }
 
+/// The address of a page's live stream.
+fn live_src(html: &str) -> String {
+    let (_, rest) = html.split_once(r#"<corten-live src=""#).expect("a live page");
+    rest.split_once('"').unwrap().0.replace("&amp;", "&")
+}
+
 #[test]
 fn duplicate_market_updates_preserve_inspection_but_never_hide_a_recovery_or_removal() {
     let mut redraw = crate::items::MarketRedraw::default();
-    let parts = |gallery: &str| (gallery.to_owned(), " controls".to_owned());
-    assert_eq!(redraw.parts(false, parts("unavailable")), "unavailable controls");
-    assert_eq!(redraw.parts(false, parts("front and back")), "front and back controls");
-    assert_eq!(redraw.parts(false, parts("front and back")), " controls");
-    assert_eq!(redraw.parts(false, parts("front only")), "front only controls");
-    assert_eq!(redraw.parts(true, parts("front only")), "front only controls");
+    let parts = |book: &str, photos: &str| crate::items::MarketParts {
+        kept: vec![format!("[{book}]"), format!("[{photos}]")],
+        fresh: "[form]".to_owned(),
+    };
+    assert_eq!(redraw.parts(false, parts("$5", "unavailable")), "[$5][unavailable][form]");
+    assert_eq!(redraw.parts(false, parts("$5", "front and back")), "[front and back][form]");
+    assert_eq!(redraw.parts(false, parts("$5", "front and back")), "[form]");
+    assert_eq!(redraw.parts(false, parts("$6", "front and back")), "[$6][form]");
+    assert_eq!(redraw.parts(false, parts("$6", "front only")), "[front only][form]");
+    assert_eq!(redraw.parts(true, parts("$6", "front only")), "[$6][front only][form]");
 }
 
 #[tokio::test]
@@ -43771,6 +43911,19 @@ async fn public_listing_only_shows_buyer_safe_photos_of_the_same_version() {
     for never in ["other-seller.svg", "private-upload", "unsafe.invalid", "Yours may differ"] {
         assert!(!html.contains(never), "{never}");
     }
+    // The stream's opening leaves the photos its page drew, which a buyer may be looking at.
+    let of_page = live_src(&html);
+    assert!(of_page.starts_with("/listings/halo-signal/live/lst_halo?drawn="), "{of_page}");
+    let kept = pilot.events(get(&of_page, None), 2).await;
+    for (_, cursor, data) in &kept {
+        assert!(!data.contains("listing-head") && data.contains("data-submit"), "{cursor}: {data}");
+    }
+    let older = pilot.events(get("/listings/halo-signal/live/lst_halo?drawn=0011223344556677", None), 2).await;
+    assert!(older[0].2.contains("halo-front.svg") && !older[1].2.contains("listing-head"), "photos the page did not draw");
+    let mut resumed = get(&of_page, None);
+    resumed.headers_mut().insert("last-event-id", "c1".parse().unwrap());
+    let resumed = pilot.events(resumed, 1).await;
+    assert!(resumed[0].2.contains("halo-front.svg"), "a resumed stream cannot say what the page shows by now");
     let live = pilot.events(get("/listings/halo-signal/live/lst_halo", None), 2).await;
     assert!(live[0].2.contains("halo-front.svg"));
     assert!(!live[1].2.contains("listing-head") && live[1].2.contains("data-submit"));
@@ -43808,6 +43961,12 @@ async fn item_evidence_is_opt_in_and_patches_without_replacing_the_purchase_form
     assert!(!chosen.contains("other-seller.svg"));
     let live = pilot.events(get("/items/cat_charizard/live?listing=lst_psa", None), 1).await;
     assert!(live[0].2.contains("IF-70214") && !live[0].2.contains("add-listing"));
+    let photos = r#"id="selected-evidence""#;
+    assert!(chosen.contains(photos) && live[0].2.contains(photos), "{}", live[0].2);
+    let of_page = live_src(&chosen);
+    assert!(of_page.contains("&drawn="), "{of_page}");
+    let live = pilot.events(get(&of_page, None), 1).await;
+    assert_eq!(live[0].2, "", "the page has them");
     let (_, _, stale) = pilot.send(get("/items/charizard?listing=lst_missing", None)).await;
     assert!(!stale.contains("IF-70214") && !stale.contains("seller-gallery"));
     for (action, intent) in [("cart", "add-listing"), ("buy", "buy-now")] {

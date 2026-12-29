@@ -981,6 +981,7 @@ it.skipIf(!config)(
       type Shown = Readonly<{
         title: string;
         status: string;
+        blocker?: string;
         leaveKey: string | null;
         choices: readonly { key: string }[];
       }>;
@@ -1068,7 +1069,7 @@ it.skipIf(!config)(
         return [
           short(
             "rows",
-            rows.map(({ title, status, choices }) => parts(title, status, choices.length)),
+            rows.map(({ title, status, blocker, choices }) => parts(title, status, blocker, choices.length)),
           ),
           parts(
             unknown && unknown + " unknown",
@@ -1348,6 +1349,21 @@ it.skipIf(!config)(
             { name: "27503", additionalInfo: certificate },
           ],
         });
+        const slabElsewhere = (listingId: string, title: string, certificate: string, made: Made) => {
+          const descriptor = (id: string, value: string | null, additionalInformation: string | null) => ({
+            conditionDescriptor: { conditionDescriptorId: id },
+            conditionDescriptorValues: value === null ? null : [{ conditionDescriptorValueId: value }],
+            additionalInformation,
+          });
+          const conditionDescriptors = [
+            descriptor("27501", "275010", null),
+            descriptor("27502", "275020", null),
+            descriptor("27503", null, certificate),
+          ];
+          return elsewhere(listingId, title, made, {
+            sellerProduct: { title, itemCondition: { conditionDescriptors } },
+          });
+        };
         lists("b", "slab", { sku: "PSA-1", item: slabbed("8123 4567") });
         lists("b", "worn", {
           epid: "2005",
@@ -1544,6 +1560,59 @@ it.skipIf(!config)(
         lists("c-read", "abroad", { item: slabbed("71234567"), offer: away });
         lists("c-read", "nameless", { item: slabbed(""), offer: away });
         await scans("c-read", "c-read");
+
+        // What the Inventory API leaves out of a card made elsewhere and moved is in the listing search.
+        await connected("c-bare");
+        const card = (condition: string, quantity: unknown, more: Row = {}) => ({
+          condition,
+          conditionDescriptors: undefined,
+          availability: { shipToLocationAvailability: { quantity } },
+          ...more,
+        });
+        const unsaid = { availableQuantity: undefined };
+        const numberless = slabbed("").conditionDescriptors.slice(0, 2);
+        const bare: Readonly<Record<string, readonly [given: Stocks, item: Row, offer: Row]>> = {
+          moved: [{ slab: "73000001" }, card("LIKE_NEW", 1), unsaid],
+          raw: [{}, card("USED_VERY_GOOD", 1), unsaid],
+          numberless: [{ slab: "73000003" }, card("LIKE_NEW", 1, { conditionDescriptors: numberless }), unsaid],
+          fewer: [{}, card("USED_VERY_GOOD", 1), { availableQuantity: 3 }],
+          unread: [{}, card("USED_VERY_GOOD", 1), { availableQuantity: "1" }],
+          uncounted: [{}, card("USED_VERY_GOOD", undefined), unsaid],
+          unsearched: [{ slab: "73000007" }, card("LIKE_NEW", 1), unsaid],
+          renamed: [{ slab: "73000008" }, card("LIKE_NEW", 1), unsaid],
+          unlike: [{ slab: "73000009" }, card("USED_VERY_GOOD", 1), unsaid],
+          unsure: [{ slab: "73000010" }, card("LIKE_NEW", 1), unsaid],
+          two: [{ slab: "73000011" }, card("LIKE_NEW", 2), unsaid],
+          sealed: [{}, card("NEW", 1), unsaid],
+        };
+        for (const [name, [given, item, offer]] of Object.entries(bare)) {
+          await stocks("c-bare", name, given);
+          lists("c-bare", name, { item, offer });
+        }
+        const searched = (name: string, certificate?: string, sku = skuIn("c-bare", name)) => {
+          const listingId = "listing-" + skuIn("c-bare", name);
+          return certificate === undefined
+            ? elsewhere(listingId, name, { sku })
+            : slabElsewhere(listingId, name, certificate, { sku });
+        };
+        listsElsewhere(
+          "c-bare",
+          searched("moved", "7300 0001"),
+          searched("raw"),
+          searched("numberless", "73000003"),
+          searched("fewer"),
+          searched("unread"),
+          searched("uncounted"),
+          searched("renamed", "73000008", "ANOTHER"),
+          searched("unlike", "73000009"),
+          searched("unsure", "N/A"),
+          searched("two", "73000011"),
+        );
+        await scans("c-bare", "c-bare");
+        await manages("c-bare-managed", "c-bare");
+        // What the seller confirmed stays theirs to update, whatever the search has of it later.
+        ebay.has("c-bare", () => ({ elsewhere: [] }));
+        await scans("c-bare-unsearched", "c-bare");
         console.info("c: answers");
 
         // What changes while a check runs, or since the seller was asked, ends it.
@@ -2003,21 +2072,6 @@ it.skipIf(!config)(
             offer: { ...offer, listing: { ...listing, ...(offer?.listing as Row | undefined) } },
           });
         };
-        const slabElsewhere = (listingId: string, title: string, certificate: string, made: Made) => {
-          const descriptor = (id: string, value: string | null, additionalInformation: string | null) => ({
-            conditionDescriptor: { conditionDescriptorId: id },
-            conditionDescriptorValues: value === null ? null : [{ conditionDescriptorValueId: value }],
-            additionalInformation,
-          });
-          const conditionDescriptors = [
-            descriptor("27501", "275010", null),
-            descriptor("27502", "275020", null),
-            descriptor("27503", null, certificate),
-          ];
-          return elsewhere(listingId, title, made, {
-            sellerProduct: { title, itemCondition: { conditionDescriptors } },
-          });
-        };
         byTool("i", "up", "71000001");
         byTool("i", "held", "71000002", { listing: { listingOnHold: true } });
         byTool("i", "over", "71000003", { listing: { listingStatus: "ENDED" } });
@@ -2362,15 +2416,15 @@ const RECEIPTS: readonly string[] = [
   "a-without-an-application=not due | interval completed | checking 0 of ? tried 0, due | calls 0 of 33",
   "a-incumbent-without-one=processed 1 | checking 0 of ? tried 1, due in 5 s | calls 0 of 33",
   "a-with-one=ran 1 1 1 | interval completed | a items+search, itmacard offers | processed 1 | complete 1 of 1 | card on eBay linked | free | calls 1 of 1 | scan of 1 with none managed",
-  "b-scan=ran 1 1 1 | interval completed | AUCTION offers, MISSING offers, NOT-FROM-HERE offers, PSA-1 offers, b items+search, itm_b_exact offers, itmbdearer offers, itmbfewer offers, itmbproduct offers, itmbsku offers, itmbtwin offers, itmbworn offers | processed 1 | complete 11 of 11 | auction on eBay unsupported, missing on eBay unmatched, stranger on eBay unknown, slab on eBay linked, exact on eBay linked, dearer on eBay linked, fewer on eBay unmatched, product on eBay linked, sku on eBay linked, twin on eBay review 2, worn on eBay unmatched | 2 unknown 1 price held | late matched movable, later matched movable, outside matched missing-sku, odd matched stock, bid missing format, several missing variations, same matched listed-twice, stranger unknown unmatched | calls 1 of 1 | scan of 5 with none managed",
-  "b-scan-again=ran 1 1 1 | interval completed | AUCTION offers, MISSING offers, NOT-FROM-HERE offers, PSA-1 offers, b items+search, itm_b_exact offers, itmbdearer offers, itmbfewer offers, itmbproduct offers, itmbsku offers, itmbtwin offers, itmbworn offers | processed 1 | complete 11 of 11 | auction on eBay unsupported, missing on eBay unmatched, stranger on eBay unknown, slab on eBay linked, exact on eBay linked, dearer on eBay linked, fewer on eBay unmatched, product on eBay linked, sku on eBay linked, twin on eBay review 2, worn on eBay unmatched | 2 unknown 1 price held | late matched movable, later matched movable, outside matched missing-sku, odd matched stock, bid missing format, several missing variations, same matched listed-twice, stranger unknown unmatched | calls 1 of 1 | check.finished",
-  "b-reviewed=ran 1 1 1 | interval completed | AUCTION offers, MISSING offers, NOT-FROM-HERE offers, PSA-1 offers, b items+search, itm_b_exact offers, itmbdearer offers, itmbfewer offers, itmbproduct offers, itmbsku offers, itmbtwin offers, itmbworn offers | processed 1 | complete 11 of 11 | auction on eBay unsupported, missing on eBay unmatched, stranger on eBay unmatched, slab on eBay linked, exact on eBay linked, dearer on eBay linked, fewer on eBay unmatched, product on eBay linked, sku on eBay linked, twin on eBay linked, worn on eBay unmatched | 1 price held | late matched movable, later matched movable, outside matched missing-sku, odd matched stock, bid missing format, several missing variations, same matched listed-twice, stranger unmatched unmatched | calls 1 of 1 | scan of 6 with none managed",
-  "b-managed=ran 1 1 1 | interval completed | AUCTION offers, MISSING offers, NOT-FROM-HERE offers, PSA-1 offers, b items+search, itm_b_exact offers, itmbdearer offers, itmbfewer offers, itmbproduct offers, itmbsku offers, itmbtwin offers, itmbworn offers | processed 1 | complete 11 of 11 | auction on eBay unsupported, missing on eBay unmatched, stranger on eBay unmatched, slab on eBay managed, exact on eBay managed, dearer on eBay managed, fewer on eBay unmatched, product on eBay managed, sku on eBay managed, twin on eBay managed, worn on eBay unmatched | held | late matched movable, later matched movable, outside matched missing-sku, odd matched stock, bid missing format, several missing variations, same matched listed-twice, stranger unmatched unmatched | calls 1 of 1 | counts: listing-itmbdearer sold 0, listing-itm_b_exact sold 0, listing-itmbproduct sold 0, listing-itmbsku sold 0, listing-itmbtwin sold 0, listing-PSA-1 sold 0 | managed listing-PSA-1, managed listing-itm_b_exact, managed listing-itmbdearer, managed listing-itmbproduct, managed listing-itmbsku, managed listing-itmbtwin, scan of 6 with 6 managed",
+  "b-scan=ran 1 1 1 | interval completed | AUCTION offers, MISSING offers, NOT-FROM-HERE offers, PSA-1 offers, b items+search, itm_b_exact offers, itmbdearer offers, itmbfewer offers, itmbproduct offers, itmbsku offers, itmbtwin offers, itmbworn offers | processed 1 | complete 11 of 11 | auction on eBay unsupported format, missing on eBay unmatched, stranger on eBay unknown, slab on eBay linked, exact on eBay linked, dearer on eBay linked, fewer on eBay unmatched, product on eBay linked, sku on eBay linked, twin on eBay review 2, worn on eBay unmatched | 2 unknown 1 price held | late matched movable, later matched movable, outside matched missing-sku, odd matched stock, bid missing format, several missing variations, same matched listed-twice, stranger unknown unmatched | calls 1 of 1 | scan of 5 with none managed",
+  "b-scan-again=ran 1 1 1 | interval completed | AUCTION offers, MISSING offers, NOT-FROM-HERE offers, PSA-1 offers, b items+search, itm_b_exact offers, itmbdearer offers, itmbfewer offers, itmbproduct offers, itmbsku offers, itmbtwin offers, itmbworn offers | processed 1 | complete 11 of 11 | auction on eBay unsupported format, missing on eBay unmatched, stranger on eBay unknown, slab on eBay linked, exact on eBay linked, dearer on eBay linked, fewer on eBay unmatched, product on eBay linked, sku on eBay linked, twin on eBay review 2, worn on eBay unmatched | 2 unknown 1 price held | late matched movable, later matched movable, outside matched missing-sku, odd matched stock, bid missing format, several missing variations, same matched listed-twice, stranger unknown unmatched | calls 1 of 1 | check.finished",
+  "b-reviewed=ran 1 1 1 | interval completed | AUCTION offers, MISSING offers, NOT-FROM-HERE offers, PSA-1 offers, b items+search, itm_b_exact offers, itmbdearer offers, itmbfewer offers, itmbproduct offers, itmbsku offers, itmbtwin offers, itmbworn offers | processed 1 | complete 11 of 11 | auction on eBay unsupported format, missing on eBay unmatched, stranger on eBay unmatched, slab on eBay linked, exact on eBay linked, dearer on eBay linked, fewer on eBay unmatched, product on eBay linked, sku on eBay linked, twin on eBay linked, worn on eBay unmatched | 1 price held | late matched movable, later matched movable, outside matched missing-sku, odd matched stock, bid missing format, several missing variations, same matched listed-twice, stranger unmatched unmatched | calls 1 of 1 | scan of 6 with none managed",
+  "b-managed=ran 1 1 1 | interval completed | AUCTION offers, MISSING offers, NOT-FROM-HERE offers, PSA-1 offers, b items+search, itm_b_exact offers, itmbdearer offers, itmbfewer offers, itmbproduct offers, itmbsku offers, itmbtwin offers, itmbworn offers | processed 1 | complete 11 of 11 | auction on eBay unsupported format, missing on eBay unmatched, stranger on eBay unmatched, slab on eBay managed, exact on eBay managed, dearer on eBay managed, fewer on eBay unmatched, product on eBay managed, sku on eBay managed, twin on eBay managed, worn on eBay unmatched | held | late matched movable, later matched movable, outside matched missing-sku, odd matched stock, bid missing format, several missing variations, same matched listed-twice, stranger unmatched unmatched | calls 1 of 1 | counts: listing-itmbdearer sold 0, listing-itm_b_exact sold 0, listing-itmbproduct sold 0, listing-itmbsku sold 0, listing-itmbtwin sold 0, listing-PSA-1 sold 0 | managed listing-PSA-1, managed listing-itm_b_exact, managed listing-itmbdearer, managed listing-itmbproduct, managed listing-itmbsku, managed listing-itmbtwin, scan of 6 with 6 managed",
   "b-orders=order-2 recorded | order-3 unmapped | asks: order-2 | asks: order-3",
-  "b-moved=ran 1 1 1 | interval completed | AUCTION offers, MISSING offers, NOT-FROM-HERE offers, PSA-1 offers, b items+search+move, itm_b_exact offers, itmbdearer offers, itmbfewer offers, itmbproduct offers, itmbsku offers, itmbtwin offers, itmbworn offers | processed 1 | complete 11 of 11 | auction on eBay unsupported, missing on eBay unmatched, stranger on eBay unmatched, slab on eBay managed, exact on eBay managed, dearer on eBay managed, fewer on eBay unmatched, product on eBay managed, sku on eBay managed, twin on eBay managed, worn on eBay unmatched | held | late matched movable, later matched movable, outside matched missing-sku, odd matched stock, bid missing format, several missing variations, same matched listed-twice, stranger unmatched unmatched | moved 2 | calls 1 of 1 | counts: listing-itmbdearer sold 0, listing-itm_b_exact sold 0, listing-itmbproduct sold 0, listing-itmbsku sold 0, listing-itmbtwin sold 0, listing-PSA-1 sold 0 | scan of 6 with 6 managed 2 moved, check.finished",
-  "b-moved-scan=ran 1 1 1 | interval completed | 15 requests | processed 1 | complete 13 of 13 | auction on eBay unsupported, late linked, missing on eBay unmatched, stranger on eBay unmatched, slab on eBay managed, exact on eBay managed, dearer on eBay managed, fewer on eBay unmatched, later linked, product on eBay managed, sku on eBay managed, twin on eBay managed, worn on eBay unmatched | held | outside matched missing-sku, odd matched stock, bid missing format, several missing variations, same matched listed-twice, stranger unmatched unmatched | calls 1 of 1 | counts: listing-itmbdearer sold 0, listing-itm_b_exact sold 0, listing-itmbproduct sold 0, listing-itmbsku sold 0, listing-itmbtwin sold 0, listing-PSA-1 sold 0 | scan of 8 with 6 managed 2 moved",
-  "b-moved-managed=ran 1 1 1 | interval completed | 15 requests | processed 1 | complete 13 of 13 | auction on eBay unsupported, late managed, missing on eBay unmatched, stranger on eBay unmatched, slab on eBay managed, exact on eBay managed, dearer on eBay managed, fewer on eBay unmatched, later managed, product on eBay managed, sku on eBay managed, twin on eBay managed, worn on eBay unmatched | held | outside matched missing-sku, odd matched stock, bid missing format, several missing variations, same matched listed-twice, stranger unmatched unmatched | calls 1 of 1 | counts: 110 sold 3, 111 sold 3, listing-itmbdearer sold 0, listing-itm_b_exact sold 0, listing-itmbproduct sold 0, listing-itmbsku sold 0, listing-itmbtwin sold 0, listing-PSA-1 sold 0 | managed 110, managed 111, scan of 8 with 8 managed 2 moved",
-  "b-ended=ran 1 1 1 | interval completed | 15 requests | processed 1 | complete 12 of 12 | auction on eBay unsupported, late managed, missing on eBay unmatched, stranger on eBay unmatched, slab on eBay managed, exact on eBay managed, dearer on eBay managed, fewer on eBay unmatched, later managed, sku on eBay managed, twin on eBay managed, worn on eBay unmatched | held | outside matched missing-sku, odd matched stock, bid missing format, several missing variations, same matched movable, stranger unmatched unmatched | calls 1 of 1 | counts: 110 sold 3, 111 sold 3, listing-itmbdearer sold 0, listing-itm_b_exact sold 0, listing-itmbproduct sold 0 ended, listing-itmbsku sold 0, listing-itmbtwin sold 0, listing-PSA-1 sold 0 | ended listing-itmbproduct, scan of 7 with 7 managed 2 moved",
+  "b-moved=ran 1 1 1 | interval completed | AUCTION offers, MISSING offers, NOT-FROM-HERE offers, PSA-1 offers, b items+search+move, itm_b_exact offers, itmbdearer offers, itmbfewer offers, itmbproduct offers, itmbsku offers, itmbtwin offers, itmbworn offers | processed 1 | complete 11 of 11 | auction on eBay unsupported format, missing on eBay unmatched, stranger on eBay unmatched, slab on eBay managed, exact on eBay managed, dearer on eBay managed, fewer on eBay unmatched, product on eBay managed, sku on eBay managed, twin on eBay managed, worn on eBay unmatched | held | late matched movable, later matched movable, outside matched missing-sku, odd matched stock, bid missing format, several missing variations, same matched listed-twice, stranger unmatched unmatched | moved 2 | calls 1 of 1 | counts: listing-itmbdearer sold 0, listing-itm_b_exact sold 0, listing-itmbproduct sold 0, listing-itmbsku sold 0, listing-itmbtwin sold 0, listing-PSA-1 sold 0 | scan of 6 with 6 managed 2 moved, check.finished",
+  "b-moved-scan=ran 1 1 1 | interval completed | 15 requests | processed 1 | complete 13 of 13 | auction on eBay unsupported format, late linked, missing on eBay unmatched, stranger on eBay unmatched, slab on eBay managed, exact on eBay managed, dearer on eBay managed, fewer on eBay unmatched, later linked, product on eBay managed, sku on eBay managed, twin on eBay managed, worn on eBay unmatched | held | outside matched missing-sku, odd matched stock, bid missing format, several missing variations, same matched listed-twice, stranger unmatched unmatched | calls 1 of 1 | counts: listing-itmbdearer sold 0, listing-itm_b_exact sold 0, listing-itmbproduct sold 0, listing-itmbsku sold 0, listing-itmbtwin sold 0, listing-PSA-1 sold 0 | scan of 8 with 6 managed 2 moved",
+  "b-moved-managed=ran 1 1 1 | interval completed | 15 requests | processed 1 | complete 13 of 13 | auction on eBay unsupported format, late managed, missing on eBay unmatched, stranger on eBay unmatched, slab on eBay managed, exact on eBay managed, dearer on eBay managed, fewer on eBay unmatched, later managed, product on eBay managed, sku on eBay managed, twin on eBay managed, worn on eBay unmatched | held | outside matched missing-sku, odd matched stock, bid missing format, several missing variations, same matched listed-twice, stranger unmatched unmatched | calls 1 of 1 | counts: 110 sold 3, 111 sold 3, listing-itmbdearer sold 0, listing-itm_b_exact sold 0, listing-itmbproduct sold 0, listing-itmbsku sold 0, listing-itmbtwin sold 0, listing-PSA-1 sold 0 | managed 110, managed 111, scan of 8 with 8 managed 2 moved",
+  "b-ended=ran 1 1 1 | interval completed | 15 requests | processed 1 | complete 12 of 12 | auction on eBay unsupported format, late managed, missing on eBay unmatched, stranger on eBay unmatched, slab on eBay managed, exact on eBay managed, dearer on eBay managed, fewer on eBay unmatched, later managed, sku on eBay managed, twin on eBay managed, worn on eBay unmatched | held | outside matched missing-sku, odd matched stock, bid missing format, several missing variations, same matched movable, stranger unmatched unmatched | calls 1 of 1 | counts: 110 sold 3, 111 sold 3, listing-itmbdearer sold 0, listing-itm_b_exact sold 0, listing-itmbproduct sold 0 ended, listing-itmbsku sold 0, listing-itmbtwin sold 0, listing-PSA-1 sold 0 | ended listing-itmbproduct, scan of 7 with 7 managed 2 moved",
   "b-managed-in-vain=ran 1 1 0 | interval completed | 14 requests | processed 1 | complete 12 of 12 | generation-conflict so not confirmed | calls 1 of 1 | counts: 110 sold 3, 111 sold 3, listing-itmbdearer sold 0, listing-itm_b_exact sold 0, listing-itmbproduct sold 0 ended, listing-itmbsku sold 0, listing-itmbtwin sold 0, listing-PSA-1 sold 0 | check.finished",
   "c-some=ran 1 1 1 | interval completed | c-some items+search+move+move | processed 1 | complete 0 of 0 | held | 301 matched movable, 302 matched movable, 304 matched movable, 305 matched movable, 306 matched movable, fixed-303 matched movable, fixed-307 matched movable | moved 5, not fixed-303 25718, not fixed-307 25718 | calls 1 of 1 | scan of with none managed 7 moved, scan of with none managed 5 moved",
   "c-denied=ran 1 1 1 | interval completed | c-denied items+search+move | processed 1 | complete 0 of 0 | held | 311 matched movable, 312 matched movable | moved 0, not 311 25709, not 312 25709 | calls 1 of 1 | scan of with none managed 2 moved, scan of with none managed",
@@ -2390,7 +2444,10 @@ const RECEIPTS: readonly string[] = [
   "c-beside-no-offer=ran 1 1 1 | interval completed | c-beside items+search, itmcbeside381 offers | processed 1 | complete 1 of 1 | held | 381 matched movable | calls 1 of 1 | scan of with none managed 1 moved",
   "c-beside-found=ran 1 1 1 | interval completed | c-beside items+search, itmcbeside381 offers | processed 1 | complete 1 of 1 | 381 linked | free | calls 1 of 1 | scan of 1 with none managed 1 moved",
   "c-beside-gone=ran 1 1 0 | interval completed | c-beside items, itmcbeside381 offers | processed 1 | checking 0 of 1 tried 1, due in 5 s | calls 0 of 33",
-  "c-read=ran 1 1 1 | interval completed | 211 requests | processed 1 | complete 207 of 207 | number on eBay linked, abroad on eBay linked, nameless on eBay unsupported, none on eBay linked, partly on eBay unsupported, several on eBay unsupported, zero on eBay linked | held | calls 1 of 1 | scan of 4 with none managed",
+  "c-read=ran 1 1 1 | interval completed | 211 requests | processed 1 | complete 207 of 207 | number on eBay linked, abroad on eBay linked, nameless on eBay unsupported unreadable, none on eBay linked, partly on eBay unsupported unreadable, several on eBay unsupported lot, zero on eBay linked | held | calls 1 of 1 | scan of 4 with none managed",
+  "c-bare=ran 1 1 1 | interval completed | 14 requests | processed 1 | complete 12 of 12 | fewer on eBay linked, moved on eBay linked, numberless on eBay linked, raw on eBay linked, renamed on eBay unsupported descriptors, sealed on eBay unmatched, two on eBay unsupported copies, uncounted on eBay unsupported quantity, unlike on eBay unsupported contradiction, unread on eBay unsupported quantity, unsearched on eBay unsupported descriptors, unsure on eBay unsupported grading | held | calls 1 of 1 | scan of 4 with none managed",
+  "c-bare-managed=ran 1 1 1 | interval completed | 14 requests | processed 1 | complete 12 of 12 | fewer on eBay managed, moved on eBay managed, numberless on eBay managed, raw on eBay managed, renamed on eBay unsupported descriptors, sealed on eBay unmatched, two on eBay unsupported copies, uncounted on eBay unsupported quantity, unlike on eBay unsupported contradiction, unread on eBay unsupported quantity, unsearched on eBay unsupported descriptors, unsure on eBay unsupported grading | held | calls 1 of 1 | counts: listing-itmcbarefewer sold 0, listing-itmcbaremoved sold 0, listing-itmcbarenumberless sold 0, listing-itmcbareraw sold 0 | managed listing-itmcbarefewer, managed listing-itmcbaremoved, managed listing-itmcbarenumberless, managed listing-itmcbareraw, scan of 4 with 4 managed",
+  "c-bare-unsearched=ran 1 1 1 | interval completed | 14 requests | processed 1 | complete 12 of 12 | fewer on eBay managed, moved on eBay managed, numberless on eBay managed, raw on eBay managed, renamed on eBay unsupported descriptors, sealed on eBay unmatched, two on eBay unsupported descriptors, uncounted on eBay unsupported quantity, unlike on eBay unsupported descriptors, unread on eBay unsupported quantity, unsearched on eBay unsupported descriptors, unsure on eBay unsupported descriptors | held | calls 1 of 1 | counts: listing-itmcbarefewer sold 0, listing-itmcbaremoved sold 0, listing-itmcbarenumberless sold 0, listing-itmcbareraw sold 0 | scan of 4 with 4 managed",
   "d-scan=ran 1 1 1 | interval completed | d items+search, itmdcard offers | processed 1 | complete 1 of 1 | card on eBay linked | free | calls 1 of 1 | scan of 1 with none managed",
   "d-stock-changed=ran 1 1 0 | interval completed | d items+search, itmdcard offers | processed 1 | complete 1 of 1 | generation-conflict so not confirmed | calls 1 of 1 | check.finished",
   "d-paused=ran 1 1 0 | interval completed | d-paused items+search, itmdpausedcard offers | processed 1 | failed 1 of 1 | invalid-selection | calls 1 of 1 | connection.paused, check.finished",
@@ -2471,8 +2528,8 @@ const RECEIPTS: readonly string[] = [
   "h-breaking=ran 1 1 0 | interval completed | itmhbreakingcard offers+store+draft | processed 1 | complete 0 of 0 | free | calls 1 of 1 | wanted: card tried 1, due in 0 s",
   "h-broken=ran 1 1 0 | interval completed | processed 1 | complete 0 of 0 | free | calls 1 of 1 | wanted: card tried 0, due in 600 s",
   "h-sold=ran 1 1 0 | interval completed | itmhbreakingcard offers | processed 1 | complete 0 of 0 | free | calls 1 of 1",
-  "i-left=ran 1 1 1 | interval completed | TOOL-I-GONE offers, TOOL-I-HELD offers, TOOL-I-OFF offers, TOOL-I-OVER offers, TOOL-I-UP offers, i items+search | processed 1 | complete 5 of 5 | gone on eBay unsupported, held on eBay unsupported, off on eBay unsupported, over on eBay unsupported, up on eBay unmatched | held | outside missing unmatched, left unmatched unmatched, spent missing quantity | calls 1 of 1 | scan of with none managed",
-  "i-slabs=ran 10 10 6 | interval completed | itmifresh offers+store+draft+publish, itmigone offers+store+draft+publish, itmiheld offers, itmileft offers, itmioff offers+store+draft+publish, itmioutside offers, itmiover offers+store+draft+publish, itmiraw offers+store+draft+publish, itmispent offers+store+draft+publish, itmiup offers | processed 10 | complete 5 of 5 | gone on eBay unsupported, held on eBay unsupported, off on eBay unsupported, over on eBay unsupported, up on eBay unmatched | held | outside missing unmatched, left unmatched unmatched, spent missing quantity | calls 1 of 1 | counts: listing-itmifresh sold 0, listing-itmigone sold 0, listing-itmioff sold 0, listing-itmiover sold 0, listing-itmiraw sold 0, listing-itmispent sold 0 | managed listing-itmifresh, managed listing-itmigone, managed listing-itmioff, managed listing-itmiover, managed listing-itmiraw, managed listing-itmispent, scan of 6 with 6 managed",
+  "i-left=ran 1 1 1 | interval completed | TOOL-I-GONE offers, TOOL-I-HELD offers, TOOL-I-OFF offers, TOOL-I-OVER offers, TOOL-I-UP offers, i items+search | processed 1 | complete 5 of 5 | gone on eBay unsupported sold-out, held on eBay unsupported on-hold, off on eBay unsupported ended, over on eBay unsupported ended, up on eBay unmatched | held | outside missing unmatched, left unmatched unmatched, spent missing quantity | calls 1 of 1 | scan of with none managed",
+  "i-slabs=ran 10 10 6 | interval completed | itmifresh offers+store+draft+publish, itmigone offers+store+draft+publish, itmiheld offers, itmileft offers, itmioff offers+store+draft+publish, itmioutside offers, itmiover offers+store+draft+publish, itmiraw offers+store+draft+publish, itmispent offers+store+draft+publish, itmiup offers | processed 10 | complete 5 of 5 | gone on eBay unsupported sold-out, held on eBay unsupported on-hold, off on eBay unsupported ended, over on eBay unsupported ended, up on eBay unmatched | held | outside missing unmatched, left unmatched unmatched, spent missing quantity | calls 1 of 1 | counts: listing-itmifresh sold 0, listing-itmigone sold 0, listing-itmioff sold 0, listing-itmiover sold 0, listing-itmiraw sold 0, listing-itmispent sold 0 | managed listing-itmifresh, managed listing-itmigone, managed listing-itmioff, managed listing-itmiover, managed listing-itmiraw, managed listing-itmispent, scan of 6 with 6 managed",
   "i-broken=ran 2 2 0 | interval completed | itmibrokenup offers | processed 2 | complete 1 of 1 | up on eBay unmatched | held | calls 1 of 1 | wanted: fresh tried 0, due in 600 s",
   "i-late=ran 1 1 0 | interval completed | itmilatecard offers+store+draft | processed 1 | complete 1 of 1 | up on eBay unmatched | held | calls 1 of 1 | wanted: card tried 1, due in 0 s",
   "i-late-next=ran 1 1 0 | interval completed | itmilatecard offers | processed 1 | complete 1 of 1 | up on eBay unmatched | held | calls 1 of 1",
