@@ -157,9 +157,8 @@ export function createUserMcpHandlers(services: UserServices): UserMcpHandlers {
   };
 
   const suspendUser: McpToolHandler = async ({ actor, arguments: args }) => {
-    const scopedActor = requireOperator(actor, "security.manage");
+    const scopedActor = requirePlatformAdmin(requireOperator(actor, "security.manage"));
     const userId = readMcpTypedIdArgument(args, "userId", "usr");
-    requireUserAccess(scopedActor, userId);
     const result = await services.commandHandler({
       streamId: `identity.user-${userId}`,
       command: { type: "SuspendUser" },

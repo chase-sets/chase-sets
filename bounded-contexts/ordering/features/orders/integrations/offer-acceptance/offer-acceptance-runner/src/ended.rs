@@ -15,7 +15,8 @@ pub const RECORDED_SQL: &str =
     "SELECT offer_id, acceptance_batch_size, price_currency_code = 'USD' AS orderable
      FROM ordering_offer_acceptance_inputs
      WHERE acceptance_batch_id = $1
-       AND seller_account_id = $2";
+       AND seller_account_id = $2
+     ORDER BY offer_id ASC";
 /// Marks the seller's batches of an id ended once, by `ended_key`. No row for
 /// those that already are.
 pub const END_SQL: &str =
@@ -48,7 +49,7 @@ pub struct Ending {
     /// How many offers are enough to order one of them.
     pub count: usize,
     /// The sizes of those that hold that many already and were not whole, in
-    /// the order their first offers were read: ending them orders them.
+    /// the order of their first offer ids: ending them orders them.
     pub complete: Vec<i32>,
 }
 

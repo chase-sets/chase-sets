@@ -3,11 +3,11 @@ import { recordMappedChannelSale, rememberRecordedSale } from "./sale-recorder";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import {
   createPostgresAggregateSnapshotStore,
-  createPostgresEventStore,
   EVENT_STORE_MAX_PAYLOAD_BYTES,
   withPgTransaction,
   type PgQueryable,
 } from "@chase-sets/event-core-postgres";
+import { createChannelsEventStore } from "../../connections/api/owner-epochs";
 import type { EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { classifyChannelDrift } from "../domain/classification";
@@ -1388,7 +1388,7 @@ async function decideDrift(
     const history = await loadDecisionHistory(
       {
         ...dependencies,
-        eventStore: createPostgresEventStore({
+        eventStore: createChannelsEventStore({
           pool: { query: db.query.bind(db), connect: dependencies.db.connect.bind(dependencies.db) },
         }),
       },

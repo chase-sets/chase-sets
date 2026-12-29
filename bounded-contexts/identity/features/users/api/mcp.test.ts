@@ -93,7 +93,7 @@ describe("identity users MCP handlers", () => {
           selfOnly,
         ),
       ),
-    ).rejects.toThrow("cannot manage this user");
+    ).rejects.toThrow("Platform-admin authority is required.");
     expect(users.commandHandler).not.toHaveBeenCalled();
   });
 

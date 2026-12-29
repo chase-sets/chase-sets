@@ -42,6 +42,11 @@ const channelLabelPurchaseRunner = {
   lease: "job:fulfillment.channel-label-purchase-reconciliation",
   intervalMs: 300_000,
 };
+const carrierEventRetryRunner = {
+  name: "fulfillment.carrier-event-retry",
+  lease: "job:fulfillment.carrier-event-retry",
+  intervalMs: 300_000,
+};
 const pricingMaintenanceRunners = [
   "pricing.market-estimates-closer",
   "pricing.demand-curve-closer",
@@ -112,7 +117,7 @@ function expectedCensus(profile: "landing" | "proof" | "public", enabled = true)
     const voidsPredecessor = expected.scheduled.findIndex(
       ({ name }) => name === "fulfillment.postage-label-void-reconciliation",
     );
-    expected.scheduled.splice(voidsPredecessor + 1, 0, channelLabelPurchaseRunner);
+    expected.scheduled.splice(voidsPredecessor + 1, 0, channelLabelPurchaseRunner, carrierEventRetryRunner);
     const afterRollups = expected.scheduled.findIndex(({ name }) => name === "pricing.market-rollups-closer") + 1;
     if (afterRollups) expected.scheduled.splice(afterRollups, 0, ...pricingMaintenanceRunners, recoveryRunner);
     else {
@@ -146,6 +151,7 @@ async function census(input: ReturnType<typeof censusInput>, entries: Registry =
   expectedIntervals.add(ebayOrdersRunner.name);
   expectedIntervals.add(supportReturnLabelRunner.name);
   expectedIntervals.add(channelLabelPurchaseRunner.name);
+  expectedIntervals.add(carrierEventRetryRunner.name);
   expectedIntervals.add(displayIdentityRunner.name);
   expectedIntervals.add(productMeasureSweepRunner.name);
   expectedIntervals.add(checkoutHoldExpiryRunner.name);

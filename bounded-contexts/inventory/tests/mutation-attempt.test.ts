@@ -12,6 +12,7 @@ import {
   withInventoryMutationChildAttempt,
   withInventoryMutationTargetAccount,
 } from "../support/runtime-support/mutation-attempt";
+import { createInventoryStockReservations } from "../features/inventory-items/api/stock-reservations";
 import {
   inventoryMutationFingerprint,
   normalizeInventoryMutationIntent,
@@ -100,7 +101,11 @@ function harness() {
   const release = vi.fn();
   const pool: PgTransactionalPool = { query: invoke, connect: async () => ({ query: invoke, release }) };
   const postgresEventStore = createPostgresEventStore({ pool });
-  const runtime = createInventoryMutationRuntime(pool, postgresEventStore);
+  const runtime = createInventoryMutationRuntime(
+    pool,
+    postgresEventStore,
+    createInventoryStockReservations(pool, postgresEventStore),
+  );
   return { runtime, rows, committedFacts, query, postgresEventStore, release };
 }
 

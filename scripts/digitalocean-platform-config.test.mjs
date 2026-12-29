@@ -1957,10 +1957,12 @@ describe("Platform Deploy staging recovery", () => {
     const copies = ["Dockerfile", "Dockerfile.corten-app"].flatMap((file) =>
       readFileSync(file, "utf8")
         .split(/\r?\n/)
-        .filter((line) => /^COPY .*--from=(?:category-host|api-host|build-(?:admin|marketplace|public)) /.test(line)),
+        .filter((line) =>
+          /^COPY .*--from=(?:category-host|api-host|picture-maker|build-(?:admin|marketplace|public)) /.test(line),
+        ),
     );
-    // The platform image copies its hosts in two stages, native-hosts and runtime.
-    expect(copies).toHaveLength(9);
+    // The platform image copies its hosts and the picture maker in two stages, native-hosts and runtime.
+    expect(copies).toHaveLength(11);
     for (const copy of copies) expect(copy).toMatch(/^COPY --link /);
     // The deepest lookup needs its commits in the checkout.
     for (const job of ["build-image", "build-corten-pilot-images"]) {
@@ -1975,9 +1977,9 @@ describe("Platform Deploy staging recovery", () => {
         .split("\nFROM ")
         .find((text) => text.split("\n")[0].endsWith(` AS ${stage}`))
         .split("\n")
-        .filter((line) => / --from=(?:category-host|api-host) /.test(line));
+        .filter((line) => / --from=(?:category-host|api-host|picture-maker) /.test(line));
     // BuildKit finds the saved hosts only while both stages copy them with the same lines.
-    expect(hostCopies("native-hosts")).toHaveLength(3);
+    expect(hostCopies("native-hosts")).toHaveLength(4);
     expect(hostCopies("runtime")).toEqual(hostCopies("native-hosts"));
 
     const read = (file) => parse(readFileSync(`.github/workflows/${file}`, "utf8"));
@@ -5058,15 +5060,45 @@ console.log("db-prod-1");
     expect(staticStep).toContain("pnpm run check:static -- --checks-only");
   });
 
-  it("checks PR ancestry in Change Scope before dispatching required static work", () => {
-    const scope = parse(platformPrWorkflow).jobs["change-scope"];
-    const plan = scope.steps.findIndex((step) => step.id === "gate-plan");
-    expect(plan).toBeGreaterThanOrEqual(0);
-    expect(scope.steps.slice(plan + 1)).toContainEqual({
-      name: expect.any(String),
+  it("refuses a PR whose base is not in main before dispatching required static work", () => {
+    const { steps } = parse(platformPrWorkflow).jobs["change-scope"];
+    const check = steps[steps.findIndex((step) => step.id === "gate-plan") + 1];
+    expect(check).toEqual({
+      name: "Verify the PR merge commit's first parent is in main",
       if: "github.event_name == 'pull_request' && steps.gate-plan.outputs.static_required == 'true'",
-      run: "node ./scripts/check-structure/guard-candidate-provenance.mjs",
+      run: expect.any(String),
     });
+
+    const root = mkdtempSync(join(tmpdir(), "pr-base-in-main-"));
+    const git = (...args) =>
+      execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.com", ...args], {
+        cwd: root,
+        encoding: "utf8",
+      }).trim();
+    const commit = (...parents) =>
+      git("commit-tree", tree, "-m", "commit", ...parents.flatMap((parent) => ["-p", parent]));
+    const statusFor = (base) => {
+      git("update-ref", "refs/heads/checked-out", commit(base, commit(base)));
+      return spawnSync(operatorBash, ["-c", check.run], { cwd: root, encoding: "utf8" });
+    };
+    let tree;
+    try {
+      git("init", "-q", "-b", "checked-out");
+      tree = git("write-tree");
+      const landed = commit();
+      const main = commit(landed);
+      git("update-ref", "refs/remotes/origin/main", main);
+      expect(statusFor(main)).toMatchObject({ status: 0, stdout: "", stderr: "" });
+      expect(statusFor(landed).status).toBe(0);
+      const unlanded = commit(main);
+      git("update-ref", "refs/tags/origin/main", unlanded);
+      expect(statusFor(unlanded)).toMatchObject({ status: 1, stdout: expect.stringContaining("not in main") });
+
+      git("update-ref", "-d", "refs/remotes/origin/main");
+      expect(statusFor(landed).status).not.toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("downloads the history without old file contents in Change Scope", () => {

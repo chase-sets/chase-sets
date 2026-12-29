@@ -3130,6 +3130,15 @@ fn job_setting(s: &str) -> Option<String> {
         let windows = s.ends_with("_WINDOW_ENABLED");
         return Some(if windows { "false" } else { "" }.into());
     }
+    if jobs::promotion_stops().any(|name| name == s) {
+        return Some(String::new());
+    }
+    if s == jobs::PROMOTES_IN_PRODUCTION {
+        return Some("off".into());
+    }
+    if let Some(i) = jobs::PICTURES.iter().position(|name| *name == s) {
+        return Some(PICTURES[i].into());
+    }
     if s == jobs::EMAIL_PROVIDER {
         return Some("amazon-ses".into());
     }
@@ -3201,6 +3210,18 @@ const BUCKET: [&str; 5] = [
     "off",
 ];
 
+/// The settings `jobs::PICTURES` names, in its order.
+const PICTURES: [&str; 8] = [
+    "/usr/local/bin/chase-sets-catalog-picture-maker",
+    "/app/lib/libvips-cpp.so",
+    "https://assets.example.test/catalog",
+    "fixture-catalog",
+    "us-east-1",
+    "fixture-key",
+    "fixture-secret",
+    "off",
+];
+
 /// The settings `jobs::MERCHANT` names, in its order.
 const MERCHANT: [&str; 6] = ["123456", "7890", "US", "en", "US", "FIXTURE_CREDENTIAL"];
 
@@ -3237,6 +3258,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_auth_revocation_recovery_runner::postgres as revocations;
     use chase_sets_auth_webhook_dispatch_runner::postgres as webhooks;
     use chase_sets_catalog_authoring_jobs_runner::postgres as catalog_authoring;
+    use chase_sets_catalog_bulk_review_jobs_runner::postgres as catalog_reviews;
     use chase_sets_catalog_provider_scope_refresh_runner::postgres as provider_scopes;
     use chase_sets_channels_connection_health_runner::postgres as connection_health;
     use chase_sets_channels_drift_runner::postgres as channel_drift;
@@ -3534,6 +3556,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <catalog_authoring::Authoring as Lane>::SCHEDULE.name,
                 "job:catalog.authoring-bulk-jobs.lane-1.run"
+            ),
+            (
+                <catalog_reviews::BulkReviews as Lane>::SCHEDULE.name,
+                "job:catalog.source-observation-bulk-jobs.lane-1.run"
             ),
             (
                 retention::RetentionSweeps::SCHEDULE.name,
@@ -4257,6 +4283,71 @@ fn only_the_job_that_asks_catalogs_providers_comes_with_what_stops_it() {
         let mut edits = edits.clone();
         edits.retain(|(name, _)| *name != kept);
         assert!(job_config(&edits).is_none(), "{kept}");
+    }
+}
+
+#[test]
+fn only_the_lane_that_promotes_comes_with_what_stops_it_and_where_its_pictures_go() {
+    use chase_sets_catalog_bulk_review_jobs_runner::promotion::rollout::{Rollout, Work};
+    assert!(jobs::JOBS.iter().any(|j| j.name() == jobs::PROMOTING));
+    let settings = |edits: &[(&str, Option<&str>)]| job_config(edits)?.catalog_reviews;
+    let read = settings(&[]).unwrap();
+    assert!(!read.windows && read.pictures.is_some());
+    assert_eq!(read.promotions, Rollout::default());
+    // One that is missing may have stopped a promotion.
+    assert_eq!(jobs::promotion_stops().count(), 10);
+    for name in jobs::promotion_stops() {
+        assert!(job_config(&[(name, None)]).is_none(), "{name}");
+    }
+    let mode = "CATALOG_INTEGRATION_CONTROL_PLANE_MODE";
+    let stop = "CATALOG_INTEGRATION_REAPPLY_DISABLED";
+    assert!(job_config(&[(mode, Some("closed"))]).is_none());
+    assert!(job_config(&[(stop, Some("nobody"))]).is_none());
+    let stopped = settings(&[(stop, Some("tcgdex"))]).unwrap();
+    assert_eq!(stopped.promotions, Rollout::default());
+    assert_ne!(stopped.reapplies, Rollout::default());
+    // Production begins with stops of its own.
+    let production = |value| (jobs::PROMOTES_IN_PRODUCTION, value);
+    let begun = settings(&[production(Some("on"))]).unwrap();
+    let setting = |name: &str| (name == "DEPLOYMENT_ENVIRONMENT").then(|| "production".into());
+    assert_eq!(
+        begun.promotions,
+        Rollout::read(Work::Promotion, setting).unwrap()
+    );
+    for bad in [None, Some(""), Some("production")] {
+        assert!(job_config(&[production(bad)]).is_none(), "{bad:?}");
+    }
+
+    for name in jobs::PICTURES {
+        for bad in [None, Some(""), Some("not this")] {
+            // Any words may be a key.
+            let is_key = name.ends_with("_KEY") || name.ends_with("_ID");
+            if !is_key || bad != Some("not this") {
+                assert!(job_config(&[(name, bad)]).is_none(), "{name} {bad:?}");
+            }
+        }
+    }
+    let endpoint = |text| job_config(&[(jobs::PICTURES_ENDPOINT, Some(text))]);
+    assert!(endpoint("https://objects.example.test").is_some());
+    assert!(endpoint("http://objects.example.test").is_none());
+
+    // None of it comes without the lane.
+    let off = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::PROMOTING, s));
+    let given = || {
+        let alone = [jobs::PROMOTES_IN_PRODUCTION, jobs::PICTURES_ENDPOINT];
+        let pictures = jobs::PICTURES.into_iter();
+        jobs::promotion_stops().chain(alone).chain(pictures)
+    };
+    let mut without: Vec<_> = off.iter().map(|name| (name.as_str(), None)).collect();
+    without.extend(given().map(|name| (name, None)));
+    let others = job_config(&without).unwrap();
+    assert!(others.catalog_reviews.is_none());
+    assert_eq!(others.jobs.len(), jobs::JOBS.len() - 1);
+    for name in given() {
+        let mut edits = without.clone();
+        edits.retain(|(edited, _)| *edited != name);
+        edits.push((name, Some("off")));
+        assert!(job_config(&edits).is_none(), "{name}");
     }
 }
 

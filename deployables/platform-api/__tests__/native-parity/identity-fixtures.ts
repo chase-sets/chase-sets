@@ -32,6 +32,9 @@ export const invented = {
   note: "a reason only operators see",
   wren: "Wren Hollis",
   wrenEmail: "wren.hollis@example.test",
+  ines: "Ines Tallow",
+  inesEmail: "ines.tallow@example.test",
+  inesPhone: "+1 555 010 0133",
   asked: "somebody.asked@example.test",
   proof: "what-proves-an-invitation",
   verifier: "5e".repeat(32),
@@ -50,21 +53,33 @@ export const account = {
   nobody: id("acc", 99),
 } as const;
 /** Users with a row beside those of the callers. */
-export const user = { wren: id("usr", 30), plain: id("usr", 31), odd: id("usr", 32), nobody: id("usr", 99) } as const;
+export const user = {
+  wren: id("usr", 30),
+  plain: id("usr", 31),
+  odd: id("usr", 32),
+  former: id("usr", 33),
+  nobody: id("usr", 99),
+} as const;
 /** How many users have a row. */
-export const people = 7 + 55;
+export const people = 8 + 55;
 
-/** Those of the owner's account, but for `stranger` and `platform`, and `gone`, whose user has no row. */
+/** Those of the owner's account, but for `stranger` and the platform's two, and `gone`, whose user has no row. */
 export const member = {
   first: id("mbr", 1),
   wren: id("mbr", 60),
   gone: id("mbr", 61),
+  former: id("mbr", 64),
+  "the platform's former": id("mbr", 65),
+  "the platform's, revoked before another": id("mbr", 66),
   stranger: id("mbr", 53),
   platform: id("mbr", 9),
   nobody: id("mbr", 99),
 } as const;
 
-/** An account with more of everything than a page of it shows: users, memberships, invitations and keys. */
+/**
+ * An account with more of everything than a page of it shows: users, memberships, invitations and keys. Its users
+ * are of the platform's account too, where the last of them has a membership that was revoked beside theirs.
+ */
 export const herd = {
   account: id("acc", 107),
   size: 55,
@@ -85,6 +100,7 @@ export const key = {
   "of a user without a row": id("key", 7),
   "the administrator's": id("key", 8),
   "a stranger's": id("key", 9),
+  "a former member's": id("key", 10),
   nobody: id("key", 99),
 } as const;
 
@@ -274,6 +290,16 @@ async function seedPeople(db: PgTransactionalPool) {
   await user(31, { display_name: "Under_score", given_name: "", family_name: "", primary_email: null });
   await user(32, { display_name: "\u00c9clair \\ Row", updated_at: "2026-02-28T23:59:59.999999Z" });
   await tell(db, "user", id("usr", 9), [renamed("Too Early")]);
+  await user(33, {
+    display_name: invented.ines,
+    given_name: "Ines",
+    family_name: "Tallow",
+    primary_email: invented.inesEmail,
+    contact_methods: [{ type: "phone", value: invented.inesPhone, verifiedAt: null }],
+  });
+  await tell(db, "user", id("usr", 33), [
+    created(33, { displayName: invented.ines, primaryEmail: invented.inesEmail }),
+  ]);
 
   const membership = (n: number, who: number, account_id: string, role_key: string, change: Row = {}) =>
     insert(db, "identity_memberships", {
@@ -294,9 +320,11 @@ async function seedPeople(db: PgTransactionalPool) {
   const permissions = ["orders.view", "accounts.view", "no_such.thing"];
   await membership(60, 30, accounts.owner, "fulfillment", { role_permissions: permissions, updated_at: ago(hour + 1) });
   await membership(61, 98, accounts.owner, "viewer", { status: "revoked", updated_at: ago(3 * hour) });
-  await membership(62, 31, accounts.owner, "viewer", { status: "pending-review" });
-  await membership(63, 32, accounts.stranger, "viewer", { status: "pending-review" });
+  await membership(62, 32, accounts.owner, "viewer", { status: "pending-review" });
+  await membership(63, 31, accounts.stranger, "viewer", { status: "pending-review" });
   await membership(9, 9, accounts.platform, "platform-admin");
+  await membership(64, 33, accounts.owner, "viewer", { status: "revoked" });
+  await membership(65, 33, accounts.platform, "viewer", { status: "revoked" });
   const granted = (n: number, accountId: string, roleKey: string): Told[number] => [
     "granted",
     { membershipId: id("mbr", n), userId: id("usr", n), accountId, roleKey },
@@ -312,6 +340,14 @@ async function seedPeople(db: PgTransactionalPool) {
       },
     ],
   ]);
+  for (const [membershipId, accountId] of [
+    [member.former, accounts.owner],
+    [member["the platform's former"], accounts.platform],
+  ] as const)
+    await tell(db, "membership", membershipId, [
+      ["granted", { membershipId, userId: id("usr", 33), accountId, roleKey: "viewer" }],
+      ["revoked", {}],
+    ]);
   await tell(db, "membership", id("mbr", 3), [
     granted(3, accounts.stranger, "viewer"),
     ["role-changed", { roleKey: "manager" }],
@@ -343,6 +379,7 @@ async function seedKeys(db: PgTransactionalPool) {
   await row(7, 98, "Left key", 90);
   await row(8, 9, "Staff key", 85);
   await row(9, 3, "Curio key", 3);
+  await row(10, 33, "Former key", 4);
   /** A stream whose events are so many days old. */
   const stream = async (n: number, who: number, events: readonly (readonly [string, number])[]) => {
     const [one, keyPrefix] = [id("key", n), `key_parity${String(n).padStart(2, "0")}`];
@@ -376,6 +413,7 @@ async function seedKeys(db: PgTransactionalPool) {
     ["verifier-recorded", 1],
   ]);
   await stream(6, 30, [["created", 76.001]]);
+  await stream(10, 33, [["created", 4]]);
   await insert(db, "identity_api_key_secrets", {
     api_key_id: key["made anew since"],
     user_id: id("usr", 1),
@@ -385,6 +423,14 @@ async function seedKeys(db: PgTransactionalPool) {
 }
 
 async function seedHerd(db: PgTransactionalPool) {
+  await insert(db, "identity_memberships", {
+    membership_id: member["the platform's, revoked before another"],
+    user_id: herd.user(herd.size - 1),
+    account_id: accounts.platform,
+    role_key: "viewer",
+    status: "revoked",
+    updated_at: ago(30 * day),
+  });
   for (let n = 0; n < herd.size; n += 1) {
     const name = `Herd ${String(n).padStart(2, "0")}`;
     const updated_at = ago(10 * day + n * hour);
@@ -404,6 +450,14 @@ async function seedHerd(db: PgTransactionalPool) {
       role_key: "viewer",
       status: "active",
       updated_at,
+    });
+    await insert(db, "identity_memberships", {
+      membership_id: id("mbr", 300 + n),
+      user_id: herd.user(n),
+      account_id: accounts.platform,
+      role_key: "viewer",
+      status: "active",
+      updated_at: ago(20 * day + n * hour),
     });
     await insert(db, "identity_invitations", {
       invitation_id: herd.invitation(n),

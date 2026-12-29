@@ -1,6 +1,7 @@
 import type { Bench } from "./bench";
 import { accounts, id, type CallerName } from "./callers";
-import { invented, invitation, member, people, user } from "./identity-fixtures";
+import { discreet } from "./identity-discreet";
+import { invented, invitation, member, people, platformAgent, user } from "./identity-fixtures";
 
 export const users = "/users";
 export const members = "/memberships";
@@ -13,10 +14,13 @@ type Counted = readonly (readonly [query: string, total: number, count: number, 
 export const own = `accountId=${accounts.owner}`;
 
 /** Every list by what is asked of it, and how much of it there is. */
-export async function lists({ compare, at }: Bench, path: string, asked: Counted) {
+export async function lists(bench: Bench, path: string, asked: Counted) {
+  const { compare, at } = bench;
   for (const [query, total, count, caller = "platform admin"] of asked) {
     const title = `${path}${query} of ${caller}`;
-    const told = (await compare.same(title, 200, at(`${path}${query}`, caller))).native.json<Page>();
+    const native = await discreet(bench, title, 200, at(`${path}${query}`, caller));
+    if (native === null) continue;
+    const told = native.json<Page>();
     const is = [told.total, told.count, told.items.length].join();
     compare.note(title, is === [total, count, count].join() ? null : `are ${is}`);
   }
@@ -70,51 +74,109 @@ export async function userReads(bench: Bench) {
 export async function memberReads(bench: Bench) {
   const { compare, at } = bench;
   await lists(bench, members, [
-    ["", 65, 50],
-    ["?limit=3&offset=2", 65, 3],
-    ["?status=revoked", 2, 2],
-    [`?${own}`, 7, 7],
-    [`?accountId=%20${accounts.owner}%C2%A0`, 7, 7],
+    ["", 123, 50],
+    ["?limit=3&offset=2", 123, 3],
+    ["?status=revoked", 5, 5],
+    [`?${own}`, 8, 8],
+    [`?accountId=%20${accounts.owner}%C2%A0`, 8, 8],
     [`?${own}&status=active&search=viewer`, 1, 1],
-    ["?accountId=%20", 65, 50],
-    ["?accountId=", 65, 50],
+    ["?accountId=%20", 123, 50],
+    ["?accountId=", 123, 50],
     ["?accountId=nothing", 0, 0],
     [`?accountId=${accounts.stranger}`, 2, 2],
     ["?search=wren", 1, 1],
-    ["?search=quill", 8, 8],
+    ["?search=quill", 9, 9],
     ["?search=platform-admin", 1, 1],
     ["?search=platform_admin", 0, 0],
     [`?search=${member.stranger}`, 1, 1],
     [`?search=${id("usr", 98)}`, 1, 1],
     ["?search=%25", 0, 0],
     // A search and another account are the administrator's to ask for.
-    ...mine("", 7),
-    ...mine("?limit=2&offset=1", 7, 2),
-    ...mine("?status=revoked", 2),
-    ...mine("?search=wren", 7),
-    ...mine(`?accountId=${accounts.stranger}`, 7),
+    ...mine("", 8),
+    ...mine("?limit=2&offset=1", 8, 2),
+    ...mine("?status=revoked", 3),
+    ...mine("?search=wren", 8),
+    ...mine(`?accountId=${accounts.stranger}`, 8),
     ["", 2, 2, "stranger"],
-    ["", 7, 7, "viewer"],
     ["", 0, 0, "recovery"],
+    // Whoever may not manage members is not told of those who were removed.
+    ...(["viewer", "fulfillment member", "agent", "member by Google"] as const).flatMap(
+      (caller): Counted => [
+        ["", 5, 5, caller],
+        ["?limit=2&offset=4", 5, 1, caller],
+        ["?status=active", 4, 4, caller],
+        ["?status=revoked", 0, 0, caller],
+      ],
+    ),
+    ["", 58, 50, platformAgent as CallerName],
+    ["?status=revoked", 2, 2, platformAgent as CallerName],
   ]);
-  for (const [name, one, administrator, owner, stranger] of [
-    ["the owner's", member.first, 200, 200, 403],
-    ["one with permissions", member.wren, 200, 200, 403],
-    ["one whose user has no row", member.gone, 200, 200, 403],
-    ["one whose account has no row", member.stranger, 200, 403, 200],
-    ["the administrator's", member.platform, 200, 403, 403],
-    ["one with a stream alone", id("mbr", 3), 404, 404, 404],
-    ["one nobody has", member.nobody, 404, 404, 404],
-    ["one with a space before it", `%20${member.first}`, 404, 404, 404],
-    ["a user", id("usr", 1), 404, 404, 404],
-    ["a word", "nothing", 404, 404, 404],
+  const both = ["member_contacts", "former_members"] as const;
+  for (const [caller, left, reached] of [
+    ["platform admin", "", [id("usr", 1), id("usr", 2), user.wren, user.odd, user.former]],
+    ["owner", both[1], [id("usr", 1), id("usr", 2), user.wren, user.odd]],
+    ["manager", both[1], [id("usr", 1), id("usr", 2), user.wren, user.odd]],
+    ["member by Google", both.join(), []],
+    ["viewer", both.join(), [id("usr", 2)]],
+    ["fulfillment member", both.join(), []],
+    ["agent", both.join(), [id("usr", 1)]],
+  ] as const) {
+    const title = `whose address the memberships tell ${caller}`;
+    const native = await discreet(bench, title, 200, at(`${members}?${own}`, caller));
+    if (native === null) continue;
+    const { items, withheld } = native.json<Page & Readonly<{ withheld: readonly string[] }>>();
+    const told = items.filter((row) => row.user_primary_email !== null).map((row) => String(row.user_id));
+    const is = [...new Set(told)].sort().join();
+    compare.note(title, is === [...reached].sort().join() ? null : `are those of ${is}`);
+    compare.note(title, withheld.join() === left ? null : `says it leaves out ${withheld}`);
+  }
+  /** What each membership says it leaves out where it is told, and else the status. */
+  const contacts = both[0];
+  for (const [name, one, administrator, owner, viewer, agent, stranger] of [
+    ["the owner's", member.first, "", "", contacts, "", 403],
+    ["the owner's that was revoked", id("mbr", 52), "", contacts, 403, 403, 403],
+    ["the viewer's", id("mbr", 2), "", "", "", contacts, 403],
+    ["one with permissions", member.wren, "", "", contacts, contacts, 403],
+    ["one that waits for a review", id("mbr", 62), "", "", contacts, contacts, 403],
+    ["one whose user has no address", id("mbr", 63), "", 403, 403, 403, ""],
+    ["one whose user has no row", member.gone, "", contacts, 403, 403, 403],
+    ["a former member's", member.former, "", contacts, 403, 403, 403],
+    ["one whose account has no row", member.stranger, "", 403, 403, 403, ""],
+    ["the administrator's", member.platform, "", 403, 403, 403, 403],
+    ["one with a stream alone", id("mbr", 3), 404, 404, 404, 404, 404],
+    ["one nobody has", member.nobody, 404, 404, 404, 404, 404],
+    ["one with a space before it", `%20${member.first}`, 404, 404, 404, 404, 404],
+    ["a user", id("usr", 1), 404, 404, 404, 404, 404],
+    ["a word", "nothing", 404, 404, 404, 404, 404],
   ] as const)
-    for (const [caller, status] of [
+    for (const [caller, want] of [
       ["platform admin", administrator],
       ["owner", owner],
+      ["manager", owner],
+      ["viewer", viewer],
+      ["agent", agent],
       ["stranger", stranger],
-    ] as const)
-      await compare.same(`a membership, ${name}, by ${caller}`, status, at(`${members}/${one}`, caller));
+    ] as const) {
+      const title = `a membership, ${name}, by ${caller}`;
+      const status = typeof want === "number" ? want : 200;
+      const native = await discreet(bench, title, status, at(`${members}/${one}`, caller));
+      if (native === null || status !== 200) continue;
+      const row = native.json<Row & Readonly<{ withheld: readonly string[] }>>();
+      compare.note(title, row.withheld.join() === want ? null : `says it leaves out ${row.withheld}`);
+      const isTold = row.user_primary_email !== null;
+      compare.note(title, isTold && want !== "" ? "tells where they are reached" : null);
+    }
+  // An administrator's agent manages the members of that account, and does not reach those who were removed.
+  for (const [one, want] of [
+    [member.platform, ""],
+    [member["the platform's former"], contacts],
+    [member["the platform's, revoked before another"], contacts],
+  ] as const) {
+    const title = `${one} by ${platformAgent}`;
+    const native = await discreet(bench, title, 200, at(`${members}/${one}`, platformAgent as CallerName));
+    const withheld = native?.json<Readonly<{ withheld: readonly string[] }>>().withheld.join();
+    compare.note(title, withheld === undefined || withheld === want ? null : `says it leaves out ${withheld}`);
+  }
 }
 
 export async function invitationReads(bench: Bench) {

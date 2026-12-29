@@ -705,6 +705,11 @@
       "portName": "listOrdersPastPaymentDeadline",
       "providedBy": "platform-api",
       "purpose": "Ordering's read of unpaid orders whose stock is still reserved after their payment deadline, bound to Ordering's own pool in the platform-api composition root, so the Operations Attention API lists them without this context reading Ordering's tables."
+    },
+    {
+      "portName": "listPaymentFraudSignals",
+      "providedBy": "platform-api",
+      "purpose": "Payments' read of its processor fraud warnings and reviews, bound to Payments' own pool in the platform-api composition root, so the Operations Attention API lists them without this context reading Payments' events."
     }
   ],
   "apiDeployables": ["platform-api"],

@@ -1,5 +1,13 @@
 # Payments fraud alert projection runner
 
+> **Retired, waiting to be removed.** Nothing sends the `ops-alert` channel, so
+> the deliveries below never reached staff. Fraud signals are now read live by
+> Operations Attention (`listPaymentFraudSignals`), and the TypeScript group
+> writes nothing. This runner still writes the old delivery, which the
+> dispatcher marks failed, so `fraud-alert-native-runner-parity.db.test.ts` no
+> longer passes. Remove both, the group and its place in the environments'
+> group lists together.
+
 A native Rust port of Payments' fraud alert projection
 (`payments.payments-fraud-alert-projection`). Each stored Stripe fraud signal
 (an early fraud warning, or a fraud review opened or closed) becomes the one

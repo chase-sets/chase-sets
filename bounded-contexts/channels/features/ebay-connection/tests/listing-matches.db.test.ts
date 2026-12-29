@@ -334,7 +334,7 @@ describe("committed existing offer links", () => {
     const original = history[2]!.payload;
     let version = 3;
     const append = async (change: JsonObject) => {
-      await r.eventStore.appendToStream({
+      await r.history.appendToStream({
         streamId: scanStream,
         expectedVersion: version++,
         context: context(),
@@ -373,7 +373,7 @@ describe("committed existing offer links", () => {
     for (const move of [
       () => append({}),
       () =>
-        r.eventStore.appendToStream({
+        r.history.appendToStream({
           streamId: connectionStream,
           expectedVersion: versionBefore,
           context: context(),

@@ -364,7 +364,7 @@ describeDb("Ordering accepted Offers with late supply inputs", () => {
 
   async function createdOrders() {
     const result = await pools.ordering.query<{ payload: { orderId: string } }>(
-      "SELECT payload FROM event_store_events WHERE event_type = 'ordering.order.created'",
+      "SELECT payload FROM event_store_events WHERE event_type = 'ordering.order.created' ORDER BY global_position",
     );
     return result.rows.map((row) => row.payload);
   }
@@ -1050,6 +1050,18 @@ describeDb("Ordering accepted Offers with late supply inputs", () => {
       await acceptEach(mounted, true, first!, second!);
 
       expect(await orderedListingIds()).toEqual([listingsOf(single), listingsOf(first!, second!)]);
+    });
+
+    it("orders the sizes a sale's end completes by their first Offer, not by which was recorded first", async () => {
+      const [first, fourth] = ["a", "d"].map((suffix) => sized(suffix, 4));
+      const [second, third] = ["b", "c"].map((suffix) => sized(suffix, 3));
+      const mounted = mount();
+      await acceptEach(mounted, true, second!, first!, third!, fourth!);
+      expect(await createdOrders()).toEqual([]);
+      await finishSale(batchId, [first!, fourth!]);
+      await mounted.unfinishedBatch.runOnce();
+
+      expect(await orderedListingIds()).toEqual([listingsOf(first!, fourth!), listingsOf(second!, third!)]);
     });
 
     it("does not end another seller's batch of the same id", async () => {

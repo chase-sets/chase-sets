@@ -911,6 +911,7 @@ describe("render platform Helm values", () => {
       ...doksProductionWorkerNativeGroupsEnv.slice(1),
       { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
       { name: "WORKER_NATIVE_IDLE_CHECK", value: "native" },
+      { name: "WORKER_NATIVE_SCHEDULER", value: "native" },
     ]);
     expect(baselineWorker.env.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
     // Staging and production hand the Saved List picker to the host, binding Collections directly.
@@ -939,7 +940,7 @@ describe("render platform Helm values", () => {
       { name: "EBAY_OAUTH_RUNAME", secret: true, secretKey: "EBAY_PRODUCTION_RUNAME" },
       { name: "EBAY_PRODUCTION_CONNECTION_ENABLED", value: "true" },
       { name: "EBAY_LISTING_LABELS_ENABLED", value: "true" },
-      { name: "EBAY_LISTING_STOCK_ENABLED", value: "true" },
+      { name: "EBAY_LISTING_STOCK_ENABLED", value: "false" },
     ];
     expect(productionWorker.env).toEqual([
       ...baselineWorker.env,
@@ -958,11 +959,10 @@ describe("render platform Helm values", () => {
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_DISCOVERY_PICKER_HOST")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
     // Only staging hands the host scheduled jobs, and none of them asks a provider or sends anything. Only staging
-    // rests caught-up groups on the host's idle check.
+    // rests caught-up groups on the host's idle check and lets the host schedule its groups.
+    const stagingOnly = ["WORKER_NATIVE_JOBS", "WORKER_NATIVE_IDLE_CHECK", "WORKER_NATIVE_SCHEDULER"];
     for (const env of [previewWorkerEnv, productionWorker.env])
-      expect(env.filter(({ name }) => name === "WORKER_NATIVE_JOBS" || name === "WORKER_NATIVE_IDLE_CHECK")).toEqual(
-        [],
-      );
+      expect(env.filter(({ name }) => stagingOnly.includes(name))).toEqual([]);
     expect(doksStagingNativeJobs).toEqual([
       "marketplace.seller-availability-restore-sweep",
       "marketplace.seller-away-window-start-sweep",
@@ -1009,6 +1009,11 @@ describe("render platform Helm values", () => {
     // The idle check reads the same contexts through the pooled URLs; one missing would refuse it at boot.
     for (const name of required.map((binding) => binding.replace("BOOTSTRAP_", "")))
       expect(env.find((entry) => entry.name === name)).toEqual({ name, secret: true, secretKey: name });
+    // The host's own schedule publishes through the pooled control plane, and a worker with it refuses to start
+    // without the idle check.
+    const control = "PLATFORM_CONTROL_DATABASE_URL";
+    expect(env.find((entry) => entry.name === control)).toEqual({ name: control, secret: true, secretKey: control });
+    expect([value("WORKER_NATIVE_SCHEDULER"), value("WORKER_NATIVE_IDLE_CHECK")]).not.toEqual(["native", undefined]);
   });
 
   it("renders a staging-only DOKS worker overlay with representative wake headroom", () => {

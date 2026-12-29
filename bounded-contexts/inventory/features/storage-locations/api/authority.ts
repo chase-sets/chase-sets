@@ -1,21 +1,9 @@
-import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
-import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
-import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
-import {
-  decideStorageLocation,
-  evolveStorageLocation,
-  initialStorageLocationState,
-  type StorageLocationEvent,
-} from "../domain/domain";
+import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { createInventoryEventReader, foldStream } from "../../../support/runtime-support/event-store";
+import { evolveStorageLocation, initialStorageLocationState, type StorageLocationEvent } from "../domain/domain";
 
 export function createStorageLocationAuthority(pool: PgTransactionalPool) {
-  const { repository } = createAggregateCommandHandler({
-    eventStore: createPostgresEventStore({ pool }),
-    codec: createPassthroughDomainEventCodec<StorageLocationEvent>(),
-    initialState: () => initialStorageLocationState,
-    evolve: evolveStorageLocation,
-    decide: decideStorageLocation,
-  });
+  const events = createInventoryEventReader(pool);
 
   async function loadOwned(input: Readonly<{ accountId: string; storageLocationId: string }>) {
     if (
@@ -30,7 +18,12 @@ export function createStorageLocationAuthority(pool: PgTransactionalPool) {
     ) {
       throw new Error("Invalid storage location authority input.");
     }
-    const loaded = await repository.load(`inventory.storage-location-${input.storageLocationId}`);
+    const loaded = await foldStream<typeof initialStorageLocationState, StorageLocationEvent>(
+      events,
+      `inventory.storage-location-${input.storageLocationId}`,
+      initialStorageLocationState,
+      evolveStorageLocation,
+    );
     if (loaded.state.id !== input.storageLocationId || loaded.state.accountId !== input.accountId) return null;
     return { ...loaded, id: loaded.state.id, accountId: loaded.state.accountId };
   }
