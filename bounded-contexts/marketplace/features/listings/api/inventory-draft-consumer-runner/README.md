@@ -21,6 +21,12 @@ order:
    needs, registers the listing with the item and appends the draft.
 5. It stores the receipt.
 
+A graded draft has the card Inventory recorded. It has the card's certification
+number only where the message's row made the item, so that the item's id is the
+row's with `inv_` for `imr_`, and where the number is in the format that evidence
+policy asks of it. A row that adds to an item may have added another card. A
+draft without its number waits for its seller to set one.
+
 A message that is not the one the contract describes, or that names another
 authority, row or listing than its receipt or draft does, is an
 `inventory-draft-conflict` and is not to be delivered again. Marketplace's own

@@ -177,7 +177,7 @@ export async function readAfterWrite(bench: Bench) {
     await compare.alone(name, "native", ask, "front", status);
   }
 }
-/** What an operator changes, which the TypeScript API does, is read at either one. */
+/** What an operator changes is read at either one. */
 export async function written(bench: Bench) {
   const { compare, at } = bench;
   const [name, one] = ["the case that was opened", `?caseId=${opened.caseId}`];
@@ -194,9 +194,9 @@ export async function written(bench: Bench) {
   await read("and taken up", "not-requested", null);
   const body = { consentVersion: "feedback-follow-up-v1", channel: "email" };
   const ask = at(`/cases/${opened.caseId}/follow-up`, operator, { method: "POST", body });
-  await compare.same(`${name}: a follow-up`, 200, ask, { relayed: true });
+  await compare.same(`${name}: a follow-up`, 200, ask);
   await read("and followed up", "pending", "email");
-  await compare.same(`${name}: a second follow-up`, 409, ask, { relayed: true });
+  await compare.same(`${name}: a second follow-up`, 409, ask);
 }
 
 export async function relayed(bench: Bench) {
@@ -238,9 +238,7 @@ export async function relayed(bench: Bench) {
     ["a hold", 403, at(`/privacy/responses/${invitation(1)}/holds`, operator, post)],
     ["the end of a hold", 403, at(`/privacy/responses/${invitation(1)}/holds/one/release`, operator, post)],
     ["a run of the retention", 403, at("/privacy/retention/runs", operator, post)],
-    ["a case that is opened again, by a seller", 403, at(`/cases/${opened.caseId}/reopen`, "owner", post)],
-    ["a case that was not closed", 409, at(`/cases/${opened.caseId}/reopen`, operator, post)],
-    ["a case nobody knows", 404, at(`/cases/${caseId(999)}/reopen`, operator, post)],
+    ["a change of a case that nobody knows", 404, at(`/cases/${caseId(999)}/close`, operator, post)],
     ["a path with a slash at its end", 404, at(`${toWatch}/`, operator)],
     ["the dashboard with a slash at its end", 404, at("/", operator)],
     ["a path nobody knows", 404, at("/nothing", operator)],
@@ -258,7 +256,11 @@ export async function relayed(bench: Bench) {
     expected(bench, title, native, () => native.json<{ error: Line }>().error.message, message);
   }
 
-  await bench.restart({ PLATFORM_API_NATIVE_EXCEPT: "GET /api/customer-feedback/attention" });
+  const [read, change] = ["GET /api/customer-feedback/attention", "POST /api/customer-feedback/cases/{caseId}/reopen"];
+  await bench.restart({ PLATFORM_API_NATIVE_EXCEPT: `${read},${change}` });
+  await compare.same("a change handed back", 409, at(`/cases/${opened.caseId}/reopen`, operator, post), relay);
+  const followUp = at(`/cases/${opened.caseId}/follow-up`, operator, post);
+  await compare.same("a change not handed back", 409, followUp);
   await compare.same("handed back", 200, at(`${toWatch}?caseId=${caseId(cases.fresh)}`, operator), {
     ...relay,
     told: withoutLate,
