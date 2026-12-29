@@ -19,6 +19,9 @@ FROM event_store_streams s LEFT JOIN event_store_events e
   ON e.stream_id = s.stream_id AND e.stream_version = s.current_version
 WHERE s.stream_id = $1";
 
+/// `isActiveAccount`
+const STATUS: &str = "SELECT status FROM fulfillment_account_pages WHERE account_id = $1";
+
 const SETUP: &str = "fulfillment.seller-shipping.setup-recorded.v1";
 const SUPPORT: &str = "fulfillment.seller-shipping.support-recorded.v1";
 const INVALIDATED: &str = "fulfillment.seller-shipping.anonymous-invalidated.v1";
@@ -28,6 +31,7 @@ const LAUNCH_POLICY: &str = "fulfillment.seller-shipping-support.launch.v1";
 const PREFERENCES: [&str; 2] = ["prepaid-label", "seller-label-later"];
 const ENABLED: &str = "enabled";
 const REVOKED: &str = "revoked";
+const MISSING: &str = "missing";
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
 type Fields = Map<String, Value>;
@@ -321,7 +325,7 @@ fn told(row: &Row, owner: Owner<'_>) -> Option<Value> {
             let (_, is_enabled) = known.find(|(known, _)| **known == setup.preference)?;
             if is_enabled { ENABLED } else { REVOKED }
         }
-        _ => "missing",
+        _ => MISSING,
     };
     let setup = state.setup.filter(|_| state.merged_into.is_none());
     let setup = setup.map(|setup| {
@@ -354,6 +358,10 @@ pub fn invalid() -> Answer {
     refused(StatusCode::BAD_REQUEST, "invalid-input")
 }
 
+fn unavailable() -> Answer {
+    refused(StatusCode::SERVICE_UNAVAILABLE, "source-unavailable")
+}
+
 pub fn forbidden() -> Answer {
     refused(StatusCode::FORBIDDEN, "forbidden")
 }
@@ -370,13 +378,37 @@ pub async fn read(db: &Pool, owner: Option<Owner<'_>>) -> Answer {
             "setup": null,
             "revision": null,
             "recordedAt": null,
-            "supportStatus": "missing",
+            "supportStatus": MISSING,
         })),
     });
-    match told {
-        Some(told) => unkept(Answer::ok(told)),
-        None => refused(StatusCode::SERVICE_UNAVAILABLE, "source-unavailable"),
+    let Some(told) = told else {
+        return unavailable();
+    };
+    if let Some(account) = awaiting(owner, &told) {
+        match is_active(db, account).await {
+            // The TypeScript API turns shipping on for this account and stores that.
+            Some(true) => return Answer::relayed(),
+            Some(false) => {}
+            None => return unavailable(),
+        }
     }
+    unkept(Answer::ok(told))
+}
+
+/// `accountAwaitingShipping`: the account that saved a setup while nobody has turned shipping on or
+/// off for it.
+fn awaiting<'a>(owner: Owner<'a>, told: &Value) -> Option<&'a str> {
+    let Owner::Account(account) = owner else {
+        return None;
+    };
+    (!told["setup"].is_null() && told["supportStatus"] == MISSING).then_some(account)
+}
+
+/// None when the database does not say.
+async fn is_active(db: &Pool, account: &str) -> Option<bool> {
+    let rows = all(db, STATUS, &[Bind::Text(account)]).await.ok()?;
+    let status = rows.first().and_then(|row| row.get("status"));
+    Some(status.is_some_and(|status| status == "active"))
 }
 
 #[cfg(test)]
@@ -468,6 +500,32 @@ mod tests {
         };
         assert_eq!(status("support", Value::Null), Some(json!("missing")));
         assert_eq!(status("setup", Value::Null), None);
+    }
+
+    /// Whom the TypeScript API turns shipping on for, if the account is active.
+    #[test]
+    fn only_an_account_with_a_setup_and_no_support_awaits_shipping() {
+        let without = |mut stored: Value, field: &str| {
+            stored["state"][field] = Value::Null;
+            stored
+        };
+        let told = |kind: &str, stored: Value, owner| told_of(kind, &stored, owner).unwrap();
+        let saved_only = told(SETUP, without(saved(), "support"), OWNER);
+        assert_eq!(awaiting(OWNER, &saved_only), Some("acc_1"));
+        let guest = Owner::Anonymous("anon_1");
+        let mut of_guest = without(saved(), "support");
+        of_guest["state"]["owner"] =
+            json!({ "kind": "anonymous", "anonymousSellListId": "anon_1" });
+        for (owner, told) in [
+            (OWNER, told(SETUP, saved(), OWNER)),
+            (OWNER, told(SUPPORT, revoked(), OWNER)),
+            (OWNER, told(SUPPORT, without(revoked(), "setup"), OWNER)),
+            (OWNER, json!({ "setup": null, "supportStatus": MISSING })),
+            (guest, told(SETUP, of_guest, guest)),
+            (guest, told(INVALIDATED, invalidated(), guest)),
+        ] {
+            assert_eq!(awaiting(owner, &told), None, "{told}");
+        }
     }
 
     /// Each stored value that is off makes the whole unreadable.

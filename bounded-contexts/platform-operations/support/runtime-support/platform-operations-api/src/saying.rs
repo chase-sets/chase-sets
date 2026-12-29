@@ -14,6 +14,7 @@ use chase_sets_event_store::{
 use chase_sets_projection_runner::{js, time};
 use http::StatusCode;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 const STATUS: &str = "SELECT status FROM experience_platform_feedback_pages WHERE feedback_id = $1";
 /// More events than one stream will ever have.
@@ -59,11 +60,14 @@ pub const NOT_YOURS: &str =
 pub const NO_TOPIC: &str = "Platform feedback topic is not supported.";
 pub const NO_WORKFLOW: &str = "Platform feedback workflow is not supported.";
 pub const AGAIN: &str = "Platform feedback has already been submitted for this workflow.";
+/// Its events have it already, whether or not its page does.
+pub const SAID: &str = "Platform feedback has already been submitted.";
 pub const NOT_WHOLE: &str = "Rating must be a whole number.";
 pub const OUT_OF_RANGE: &str = "Rating must be between 1 and 5.";
 pub const LONG_COMMENT: &str = "Comment must be 1000 characters or fewer.";
 pub const NO_PATH: &str = "Source route path is required.";
 pub const NOT_FOUND: &str = "Platform feedback not found.";
+pub const NONE_CHANGED: &str = "Platform feedback not found. Nothing was changed.";
 pub const NOT_SUBMITTED: &str = "Platform feedback must be submitted first.";
 pub const IS_ARCHIVED: &str = "Archived platform feedback cannot be reviewed.";
 pub const NO_NOTE: &str = "Operator note is required.";
@@ -80,6 +84,8 @@ pub enum Stop {
     Refused(&'static str),
     /// It names who says it, which only the session does.
     NotYours,
+    /// Another writer was first.
+    Overtaken,
     Failed(Failed),
 }
 
@@ -102,6 +108,7 @@ fn answered(told: Result<Answer, Stop>) -> Result<Answer, Failed> {
             "authorization_forbidden",
             NOT_YOURS,
         )),
+        Err(Stop::Overtaken) => Ok(Answer::error(StatusCode::CONFLICT, "conflict", BEHIND)),
         Err(Stop::Failed(failed)) => Err(failed),
     }
 }
@@ -238,14 +245,11 @@ impl Asked {
     }
 }
 
-/// `assertNoCustomerIdentityOverride`, and a body that is null, which has no parts to look at.
+/// `assertNoCustomerIdentityOverride`
 fn own(body: &Value) -> Result<(), Stop> {
     let names = |name: &&str| body.get(*name).is_some_and(|value| !value.is_null());
-    if IDENTITY.iter().any(names) {
-        return Err(Stop::NotYours);
-    }
-    match body.is_null() {
-        true => Err(Stop::Refused(UNREADABLE)),
+    match IDENTITY.iter().any(names) {
+        true => Err(Stop::NotYours),
         false => Ok(()),
     }
 }
@@ -300,6 +304,22 @@ impl Said {
     }
 }
 
+/// `feedbackIdAbout`: the id of the one feedback an account gives about a thing in a workflow. Every host gives it
+/// the same one, so the same submission sent again finds what was stored.
+fn id_about(account: &str, workflow: &str, key: &str) -> String {
+    const LETTERS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let about = js::stringify(&json!([account, workflow, key]));
+    let bytes = Sha256::digest(about);
+    let bits = bytes
+        .iter()
+        .take(16)
+        .fold(0_u128, |bits, byte| bits << 8 | u128::from(*byte));
+    let letters = (0..26)
+        .rev()
+        .map(|n| LETTERS[(bits >> (5 * n)) as usize & 31]);
+    format!("pfb_{}", letters.map(char::from).collect::<String>())
+}
+
 /// `POST /platform-feedback`
 pub async fn submit(db: &Pool, body: Option<&Value>, maker: &Maker) -> Result<Answer, Failed> {
     answered(submitted(db, body, maker).await)
@@ -311,10 +331,20 @@ async fn submitted(db: &Pool, body: Option<&Value>, maker: &Maker) -> Result<Ans
     if feedback::is_sent(db, account, said.asked.workflow, key.as_deref(), &maker.at).await? {
         return Err(Stop::Refused(AGAIN));
     }
-    let id = create_id("pfb");
-    let event = said.event(&id, maker)?;
+    let id = match &key {
+        Some(key) => id_about(maker.account(), said.asked.workflow, key),
+        None => create_id("pfb"),
+    };
+    let decide = |feedback: &Feedback| match feedback.id {
+        Some(_) => Err(Stop::Refused(SAID)),
+        None => said.event(&id, maker).map(Some),
+    };
     let mut session = db.session().await?;
-    let version = change(&mut session, &of_feedback(&id), maker, |_| Ok(Some(event))).await?;
+    let version = change(&mut session, &of_feedback(&id), maker, decide).await;
+    let version = version.map_err(|stop| match stop {
+        Stop::Overtaken => Stop::Refused(AGAIN),
+        stop => stop,
+    })?;
     let told = json!({ "id": id, "version": version, "status": "submitted" });
     Ok(Answer::new(StatusCode::CREATED, told))
 }
@@ -409,8 +439,8 @@ pub async fn step(db: &Pool, step: Step, id: &str, maker: &Maker) -> Result<Answ
     answered(stepped.await)
 }
 
-/// `POST /platform-feedback/bulk/review` and `/bulk/archive`: one after the other, and what was done before
-/// one that cannot be done stays.
+/// `POST /platform-feedback/bulk/review` and `/bulk/archive`. All of them are looked for before the first is
+/// changed, so where one is not there nothing is.
 pub async fn step_all(
     db: &Pool,
     step: Step,
@@ -428,9 +458,16 @@ async fn stepped_all(
 ) -> Result<Answer, Stop> {
     let ids = named(body.ok_or(Stop::Refused(UNREADABLE))?)?;
     let mut session = db.session().await?;
-    let (mut items, mut skipped) = (Vec::new(), 0);
+    let mut found = Vec::new();
     for id in ids {
-        let status = status(&mut session, &id).await?;
+        let status = status(&mut session, &id).await.map_err(|stop| match stop {
+            Stop::Refused(_) => Stop::Refused(NONE_CHANGED),
+            stop => stop,
+        })?;
+        found.push((id, status));
+    }
+    let (mut items, mut skipped) = (Vec::new(), 0);
+    for (id, status) in found {
         if status == step.done() || status == Step::Archive.done() {
             skipped += 1;
             continue;
@@ -441,8 +478,14 @@ async fn stepped_all(
             context: maker.context.clone(),
         };
         let decide = |feedback: &Feedback| step.event(feedback, &maker);
-        let version = change(&mut session, &of_feedback(&id), &maker, decide).await?;
-        items.push(json!({ "id": id, "version": version, "status": step.done() }));
+        match change(&mut session, &of_feedback(&id), &maker, decide).await {
+            Ok(version) => {
+                items.push(json!({ "id": id, "version": version, "status": step.done() }));
+            }
+            // It was put away after its page was read, and nothing is left to do with it.
+            Err(Stop::Refused(_)) => skipped += 1,
+            Err(stop) => return Err(stop),
+        }
     }
     Ok(Answer::ok(json!({
         "action": step.done(),
@@ -583,7 +626,7 @@ async fn change(
     };
     let stored = append(session, appending).await;
     let stored = stored.map_err(|error| match error {
-        StoreError::Conflict => Stop::Refused(BEHIND),
+        StoreError::Conflict => Stop::Overtaken,
         error => error.into(),
     })?;
     maker.commits.record(NAME, &stored);
@@ -691,7 +734,7 @@ mod tests {
     fn what_cannot_be_said_is_refused_with_the_first_reason() {
         let odd = json!({ "toString": 1 });
         for (body, refusal) in [
-            (json!(null), UNREADABLE),
+            (json!(null), NO_TOPIC),
             (json!("x"), NO_TOPIC),
             (json!([]), NO_TOPIC),
             (json!({}), NO_TOPIC),
@@ -736,6 +779,29 @@ mod tests {
         assert_eq!(own(&json!({ "userId": 1 })), Err(Stop::NotYours));
         assert_eq!(own(&json!(["userId"])), Ok(()));
         assert_eq!(own(&json!("userId")), Ok(()));
+        assert_eq!(own(&Value::Null), Ok(()));
+    }
+
+    /// The expected values are Node 24's.
+    #[test]
+    fn what_is_said_of_one_thing_has_one_id() {
+        for (key, id) in [
+            ("offer:7", "pfb_4CDTGSV8G9T3MM3N78673VKPRR"),
+            (
+                "offer:\u{e9}\u{1f409}\"\\\u{2028}",
+                "pfb_41N7RJ0YAS37RQMZZHYBF0C04F",
+            ),
+        ] {
+            assert_eq!(id_about("acc_1", "offer-submit", key), id);
+        }
+    }
+
+    #[test]
+    fn another_writer_is_no_mistake_of_the_caller() {
+        let answer = answered(Err(Stop::Overtaken)).unwrap();
+        assert_eq!(answer.status, StatusCode::CONFLICT);
+        assert_eq!(answer.body["error"]["code"], "conflict");
+        assert_eq!(answer.body["error"]["message"], BEHIND);
     }
 
     #[test]

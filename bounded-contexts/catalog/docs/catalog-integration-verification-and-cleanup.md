@@ -10,7 +10,7 @@ Historical staging [apply](https://github.com/chase-sets/chase-sets/actions/runs
 
 The release verifier captures read-only profile and job readbacks and links staging and private production smoke to the deployed release. Unknown or failed proof blocks signoff. No reset, backup/restore, or restore-point deletion is a closeout step.
 
-Use `collectCatalogIntegrationDataVerificationReport` for counts and `catalogIntegrationLegacyCleanupReleaseChecklist` for the retained-data checklist. Verify active profiles and profile sections remain readable, job readbacks retain their snapshotted profile versions, and legacy markers are absent. Persisted legacy or missing profile metadata must not resolve to an active-profile fallback during deployment skew. Nonzero retained observations, terminal job history, caches, and learned rate limits do not by themselves require cleanup.
+Use `collectCatalogIntegrationDataVerificationReport` for counts. Verify active profiles and profile sections remain readable, job readbacks retain their snapshotted profile versions, and legacy markers are absent. Persisted legacy or missing profile metadata must not resolve to an active-profile fallback during deployment skew. Nonzero retained observations, terminal job history, caches, and learned rate limits do not by themselves require cleanup.
 
 ## Legacy Path Removal
 
@@ -53,4 +53,5 @@ SELECT COUNT(*) AS profile_sections FROM catalog_provider_profile_version_sectio
 SELECT COUNT(*) AS profile_section_diagnostics FROM catalog_provider_profile_version_section_diagnostics;
 SELECT COUNT(*) AS provider_option_query_cache_entries FROM catalog_provider_option_query_cache;
 SELECT COUNT(*) AS provider_option_rate_limits FROM catalog_tcgplayer_automation_domain_rate_limits;
+SELECT COUNT(*) AS provider_option_rate_limits_above_floor FROM catalog_tcgplayer_automation_domain_rate_limits WHERE effective_request_delay_ms <> min_request_delay_ms OR effective_learned_min_delay_ms <> min_request_delay_ms OR shared_success_streak <> 0;
 ```

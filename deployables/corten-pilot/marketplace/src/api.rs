@@ -10536,8 +10536,15 @@ pub struct SupportRequest {
     pub escalation_reason: Option<String>,
     /// Whether a remedy runs: the page reads only that there is one.
     pub remedy: Option<serde_json::Value>,
+    /// The return's shipment while the buyer sends the item back.
+    pub return_shipping: Option<ReturnShipping>,
+    /// What the refund of a return waits for: `awaiting-return-delivery`, `awaiting-return-inspection`,
+    /// `return-condition-disputed`, `return-refund-released` or none.
+    pub return_refund_gate_status: Option<String>,
     #[serde(rename = "returnEnding")]
     pub return_ending: Option<ReturnEnding>,
+    #[serde(rename = "customerRemedyStatus")]
+    pub customer_remedy_status: Option<CustomerRemedyStatus>,
     /// `RemedyCasePresentation`: `decision-pending`, `remedy-in-progress`, ...
     pub case_presentation: String,
     pub evidence: Vec<SupportEvidence>,
@@ -10859,6 +10866,7 @@ pub struct CustomerRemedyStatus {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ReturnShipping {
+    /// `requested`, `ready-to-ship`, `carrier-accepted`, `in-transit`, `delivered`, `cancelled` or `expired`.
     pub status: String,
     /// `pending`, `ready`, `failed` or `voided`.
     pub label_status: String,
@@ -10868,6 +10876,42 @@ pub struct ReturnShipping {
     pub label_document_url: Option<String>,
     pub postage_amount_cents: Option<i64>,
     pub postage_currency: Option<String>,
+    pub ship_by_deadline_at: Option<String>,
+}
+
+/// How far a return is that is still going.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReturnStage {
+    MakingLabel,
+    ToSend,
+    OnItsWay,
+    Back,
+}
+
+impl ReturnShipping {
+    /// How far the return is, or `None` once it was called off, ran out of time or has no label to come.
+    pub fn stage(&self) -> Option<ReturnStage> {
+        match (self.status.as_str(), self.label_status.as_str()) {
+            ("delivered", _) => Some(ReturnStage::Back),
+            ("carrier-accepted" | "in-transit", _) => Some(ReturnStage::OnItsWay),
+            ("cancelled" | "expired", _) => None,
+            (_, "ready") => Some(ReturnStage::ToSend),
+            (_, "pending") => Some(ReturnStage::MakingLabel),
+            _ => None,
+        }
+    }
+}
+
+impl SupportRequest {
+    /// The return this case's refund waits for, with how far it is. None once the return ended or its refund
+    /// was let go.
+    pub fn open_return(&self) -> Option<(&ReturnShipping, ReturnStage)> {
+        let over = self.return_ending.is_some()
+            || self.return_refund_gate_status.as_deref() == Some("return-refund-released")
+            || self.customer_remedy_status.as_ref().is_some_and(|status| status.terminal);
+        let shipping = self.return_shipping.as_ref().filter(|_| !over)?;
+        Some((shipping, shipping.stage()?))
+    }
 }
 
 /// A return the refund waited for that ended without the item (`SupportReturnEnding`).

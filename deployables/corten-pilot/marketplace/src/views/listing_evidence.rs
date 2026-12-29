@@ -65,6 +65,8 @@ pub fn ListingEvidence<'a>(p: Pilot, listing: &'a Listing, refresh: &'a str) -> 
     // Only a locally configured marketplace can use the development photo store on the buyer's machine.
     let local = Url::parse(crate::app::marketplace_origin()).is_ok_and(|url| local_host(&url));
     let photos: Vec<_> = evidence.into_iter().flat_map(|row| &row.public_gallery).filter_map(|row| photo(row, local)).collect();
+    // The read answered and the seller has no photos. That is not a read that failed.
+    let none = evidence.is_some_and(|row| row.public_gallery.is_empty());
     let multiple = evidence.is_some_and(|row| row.visible_quantity > 1)
         || listing.visible_quantity > Some(1)
         || listing.quantity_cap > Some(1);
@@ -80,7 +82,7 @@ pub fn ListingEvidence<'a>(p: Pilot, listing: &'a Listing, refresh: &'a str) -> 
                 }
             </div>
             if photos.is_empty() {
-                <p class={Note}>{p.evidence_missing()}</p>
+                <p class={Note}>{if none { p.evidence_none() } else { p.evidence_missing() }}</p>
             } else {
                 <div
                     class={(Gallery, Motion { effect: Effect::Gallery })}
@@ -120,12 +122,14 @@ pub fn ListingEvidence<'a>(p: Pilot, listing: &'a Listing, refresh: &'a str) -> 
                     }
                 </div>
             }
-            <div class={Foot}>
-                if multiple && !photos.is_empty() {
-                    <p class={Note}>{p.evidence_multiple()}</p>
-                }
-                <a href={refresh}>{p.evidence_refresh()}</a>
-            </div>
+            if !none {
+                <div class={Foot}>
+                    if multiple && !photos.is_empty() {
+                        <p class={Note}>{p.evidence_multiple()}</p>
+                    }
+                    <a href={refresh}>{p.evidence_refresh()}</a>
+                </div>
+            }
         </div>
     }
 }

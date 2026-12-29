@@ -63,6 +63,8 @@ export type CreatePolicyDocumentCommand = Readonly<{
 
 export type RevisePolicyDocumentCommand = Readonly<{
   type: "RevisePolicyDocument";
+  /** The policy whose value this is. A document of another policy is not changed. */
+  policyKey: string;
   status: PolicyDocumentStatus;
   value: JsonValue;
   effectiveFrom: string;
@@ -160,14 +162,17 @@ export const decidePolicyDocument: AggregateDecider<PolicyDocumentState, PolicyD
       ];
     }
     case "RevisePolicyDocument": {
-      assert(state.documentId !== null, "Policy document must be created before it can be revised.");
+      assert(
+        state.documentId !== null && state.policyKey === command.policyKey,
+        "Policy document must be created before it can be revised.",
+      );
       const window = requirePolicyEffectiveWindow(command.effectiveFrom, command.effectiveUntil);
       return [
         {
           type: "platform-policy.document.revised",
           data: {
             documentId: state.documentId,
-            policyKey: state.policyKey as string,
+            policyKey: state.policyKey,
             status: normalizePolicyDocumentStatus(command.status),
             value: command.value,
             effectiveFrom: window.effectiveFrom,

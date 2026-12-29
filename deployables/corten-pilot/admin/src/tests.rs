@@ -689,7 +689,7 @@ fn unshipped_orders(account: &str, down: bool) -> Response {
     Json(orders).into_response()
 }
 
-/// Whether an account can ship what it sells: `acc_1` saved its setup and waits for an admin,
+/// Whether an account can ship what it sells: `acc_1` saved its setup and shipping was never turned on,
 /// `acc_big` has only prepaid labels on and chose to decide later, `acc_closed_trusted` had shipping on before
 /// saving a setup, and any other account has nothing.
 fn seller_shipping(account: &str, down: bool) -> Response {
@@ -8197,7 +8197,7 @@ async fn a_platform_admin_turns_an_accounts_shipping_on_with_a_reason() {
     };
     let (_, _, html) = pilot.send(get("/access/accounts/acc_1", Some("access-admin"))).await;
     let waiting = card(&html);
-    for words in ["can't confirm a sale until shipping is on", "Use prepaid labels", "Turn shipping on", r#"value="initialize""#]
+    for words in ["shipping turns on by itself the next time", "Use prepaid labels", "Turn shipping on", r#"value="initialize""#]
     {
         assert!(waiting.replace("&#39;", "'").contains(words), "{words}: {waiting}");
     }
@@ -8216,11 +8216,14 @@ async fn a_platform_admin_turns_an_accounts_shipping_on_with_a_reason() {
     let (_, _, html) = pilot.send(get("/access/accounts/acc_closed", Some("access-admin"))).await;
     let closed = card(&html);
     assert!(closed.contains("Not saved yet") && !closed.contains("<form"), "a closed account is not turned on: {closed}");
-    assert!(!closed.contains("You can turn shipping on"), "{closed}");
+    assert!(!closed.contains("Shipping turns on by itself"), "{closed}");
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_held", Some("access-admin"))).await;
+    let unsaved = card(&html);
+    assert!(unsaved.contains("Shipping turns on by itself when they do"), "{unsaved}");
     let (_, _, html) = pilot.send(get("/access/accounts/acc_closed_trusted", Some("access-admin"))).await;
     let already = card(&html);
     assert_eq!(already.matches("<dd>On</dd>").count(), 2, "{already}");
-    assert!(!already.contains("You can turn shipping on"), "it is on already: {already}");
+    assert!(!already.contains("Shipping turns on by itself"), "it is on already: {already}");
     let (status, _, html) = pilot.send(get("/access/accounts/acc_1", Some("lagging-admin"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let unread = card(&html);
@@ -9486,7 +9489,7 @@ async fn a_requests_sheet_shows_the_case_and_recommends_what_admin_web_would() {
         assert!(page_body(&html).contains(text), "{text}: {html}");
     }
     assert!(html.contains(r#"name="intent" value="resolve""#), "ready for support recommends Resolve: {html}");
-    assert!(html.contains(r#"value="7.50""#), "the API's prefill: {html}");
+    assert!(!html.contains(r#"value="7.50""#), "an amount is typed for a partial refund, never there already: {html}");
     assert!(html.contains("41.20") && !html.contains("56.83"), "the API's ceiling: {html}");
     assert!(html.contains(r#"value="seller|product-damaged.seller-inadequate-packaging""#), "{html}");
     assert!(html.contains(r#"<option value="partial-refund">"#) && !html.contains(r#"<option value="replacement">"#), "{html}");
@@ -9620,6 +9623,35 @@ async fn a_case_action_is_sent_and_the_sheet_is_read_after_it() {
     let (status, _, html) = pilot.send(get(&lagging, Some("support-lag"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Called the carrier.") && says_saved(&html), "read without the receipt: {html}");
+}
+
+/// A full refund with a smaller amount beside it was once recorded as both. The amount is a partial refund's.
+#[tokio::test]
+async fn an_amount_with_another_outcome_than_a_partial_refund_is_not_sent_and_the_form_keeps_what_was_typed() {
+    let pilot = Pilot::new().await;
+    let at = "/support/requests/req_1";
+    let form = "intent=resolve&summary=Ten+back&resolutionType=full-refund&refundAmount=10.00&responsibilityFinding=seller%7Cproduct-damaged.seller-inadequate-packaging&evidenceBasisType=insufficient-evidence";
+    let (status, _, html) = pilot.send(post_as("support-agent", at, form, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(html.contains("Only a partial refund takes an amount."), "{html}");
+    for kept in [
+        r#"<option value="full-refund" selected>"#,
+        r#"name="refundAmount" inputmode="decimal" value="10.00""#,
+        r#"<option value="insufficient-evidence" selected>"#,
+        ">Ten back</textarea>",
+    ] {
+        assert!(html.contains(kept), "{kept}: {html}");
+    }
+    assert!(pilot.calls_to(SUPPORT_REQUESTS).iter().all(|c| c.method != Method::POST), "nothing was decided");
+
+    // Without an amount it is sent. This stand-in refuses every full refund, and the form keeps what was typed then too.
+    let (status, _, html) = pilot.send(post_as("support-agent", at, &form.replace("10.00", ""), false)).await;
+    let sent = pilot.calls_to(SUPPORT_REQUESTS).into_iter().rfind(|c| c.method == Method::POST).unwrap();
+    assert_eq!(sent.path, format!("{SUPPORT_REQUESTS}/ops/req_1/resolve"));
+    let body: Value = serde_json::from_str(&sent.body).unwrap();
+    assert_eq!((&body["resolutionType"], &body["refundAmount"]), (&json!("full-refund"), &Value::Null), "{body}");
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(html.contains(">Ten back</textarea>"), "{html}");
 }
 
 #[tokio::test]

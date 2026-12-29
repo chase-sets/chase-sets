@@ -192,9 +192,13 @@ describe("the platform API's native host in its pod", () => {
 
   it("answers in staging whatever it answers in a preview", () => {
     expect(nativeApiStagingContexts).toEqual(expect.objectContaining(nativeApiContexts));
-    // Of those it answers alone it makes no change yet.
-    const more = Object.keys(nativeApiStagingContexts).filter((context) => !(context in nativeApiContexts));
-    expect(nativeApiStagingExcept).toEqual(more.map((context) => `${context}:writes`));
+  });
+
+  it("makes the changes of these contexts alone in staging, and of all it answers in a preview", () => {
+    const changed = ["collections", "notifications"];
+    const others = Object.keys(nativeApiStagingContexts).filter((context) => !changed.includes(context));
+    expect(nativeApiStagingExcept).toEqual(others.sort().map((context) => `${context}:writes`));
+    expect(nativeApiPreviewHost.nativeHost.env).not.toHaveProperty("PLATFORM_API_NATIVE_EXCEPT");
   });
 
   it("answers in production only what it answers in staging, and makes no change there", () => {

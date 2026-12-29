@@ -242,8 +242,9 @@ export const doksWorkerPickerHostEnv = [
 // Platform Operations, which need no new binding. Their censuses came back clean in both environments by 2026-12-24.
 // None reads more than four sources.
 //
-// Last come the read models of Channels and Public Presence, on a binding each, then ten more that need no further
-// binding. Their censuses came back clean in both environments by 2026-12-29.
+// Then come the read models of Channels and Public Presence, on a binding each, then ten more that need no further
+// binding, and last the first groups that queue notifications or append events. Their censuses came back clean in both
+// environments by 2026-12-29.
 export const doksProductionNativeProjectionGroups = [
   "allocation",
   "storage-location",
@@ -404,6 +405,24 @@ export const doksProductionNativeProjectionGroups = [
   "channel-listing",
   "channel-state",
   "support-return",
+  // Groups that queue notifications to people. Staging and production send real email.
+  "order-email",
+  "payout-email",
+  "payment-email",
+  "refund-email",
+  "shipment-email",
+  "support-email",
+  "waitlist-email",
+  "alert-notify",
+  // Reactions that append events, and append nothing for a fact they have already followed.
+  "hold-reaction",
+  "scoring-reaction",
+  "moderate-review",
+  "moderate-listing",
+  "moderate-profile",
+  "founder-number",
+  "founders-window",
+  "payout-hold",
 ];
 export const doksProductionWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
@@ -427,30 +446,14 @@ export const doksProductionWorkerNativeGroupsEnv = [
   ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
-// Staging hands the host the same groups, then groups that queue notifications or append events. It listed 147
+// Staging hands the host the same groups, then more that queue notifications or append events. It listed 147
 // groups at once, with ten scheduled jobs, for part of 2026-12-24, while a large Catalog import ran, but its worker then
 // ran out of CPU and a release waited too long for search. The cutover runbook says what must hold before each step.
 export const doksStagingNativeProjectionGroups = [
-  ...doksProductionNativeProjectionGroups,
-  // Groups that queue notifications to people. Staging sends real email.
-  "fraud-alert",
-  "order-email",
-  "payout-email",
-  "payment-email",
-  "refund-email",
-  "shipment-email",
-  "support-email",
-  "waitlist-email",
-  "alert-notify",
-  // Reactions that append events, and append nothing for a fact they have already followed.
-  "hold-reaction",
-  "scoring-reaction",
-  "moderate-review",
-  "moderate-listing",
-  "moderate-profile",
-  "founder-number",
-  "founders-window",
-  "payout-hold",
+  // Only staging lists `fraud-alert`, ahead of the other groups that queue notifications.
+  ...doksProductionNativeProjectionGroups.flatMap((group) =>
+    group === "order-email" ? ["fraud-alert", group] : group,
+  ),
   // Order pages, the stock Ordering counts, and the reactions that move an order along.
   "order-page",
   "ship-cancel",
@@ -585,13 +588,19 @@ export const nativeApiStagingContexts = {
 
 // What staging leaves to the TypeScript API: `<context>:writes` for every write a context has or gains, or a
 // single route as the context's crate has it (`POST /api/...`). The host's own tests refuse a name it does
-// not have, and a native write that nobody decided on.
+// not have, and a native write that nobody decided on. Previews leave none, so a context's writes are tried
+// there before its entry here goes.
 export const nativeApiStagingExcept = [
   "channels:writes",
+  "checkout:writes",
+  "discovery:writes",
   "fulfillment:writes",
+  "ordering:writes",
+  "payments:writes",
   "platform-operations:writes",
   "pricing:writes",
   "public-presence:writes",
+  "settlement:writes",
 ];
 
 // Those production's host answers. It starts with three whose reads no page needs to take a payment or to

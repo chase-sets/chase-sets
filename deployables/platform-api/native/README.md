@@ -46,6 +46,8 @@ Here, for a route this host owns (`src/native.rs`):
 5. The wait for the projections a read names, for `HEAD` as for `GET`.
 6. The handler: its own limits, then the body, up to 1 MiB (413 beyond that), then the command. Each
    context recognizes a repeated command itself. A write runs to its end when its caller leaves.
+   A handler may leave a `GET` to the TypeScript API after it has read the database
+   (`Answer::relayed`). The request is then sent on as it came, and that API answers and counts it.
 7. The commit headers, on an error too if something was committed before it. The wake relay has
    already been told of the commit, by the append itself.
 

@@ -601,6 +601,7 @@ function extractImportSpecifiers(content) {
     /from\s+["']([^"']+)["']/g,
     /import\s*\(\s*["']([^"']+)["']\s*\)/g,
     /export\s+[^\n]*from\s+["']([^"']+)["']/g,
+    /(?:^|;)[ \t]*import\s*["']([^"'\s]+)["']/gm,
   ];
 
   for (const pattern of patterns) {
@@ -610,15 +611,6 @@ function extractImportSpecifiers(content) {
   }
 
   return specifiers;
-}
-
-function extractLocalizationImportSpecifiers(content) {
-  return [
-    ...new Set([
-      ...extractImportSpecifiers(content),
-      ...[...content.matchAll(/(?:^|[\s;])import\s*["']([^"']+)["']/g)].map((match) => match[1]),
-    ]),
-  ];
 }
 
 export function isApprovedCrossContextTypeContractImport(relativeFile, specifier, content) {
@@ -1634,9 +1626,8 @@ function hasBrowserUnsafeLocalizationSpecifier(content) {
     /process\.env|globalThis\.process|window\.location\.assign/,
   ];
   return (
-    extractLocalizationImportSpecifiers(content).some((specifier) =>
-      unsafePatterns.some((pattern) => pattern.test(specifier)),
-    ) || /process\.env|globalThis\.process|window\.location\.assign/.test(content)
+    extractImportSpecifiers(content).some((specifier) => unsafePatterns.some((pattern) => pattern.test(specifier))) ||
+    /process\.env|globalThis\.process|window\.location\.assign/.test(content)
   );
 }
 
@@ -1657,7 +1648,7 @@ export function findBrowserUnsafeLocalizationReachability({ contextRoot, targetP
     if (relativeToRoot.startsWith("..") || path.isAbsolute(relativeToRoot)) continue;
     const content = readFileSync(currentPath, "utf8");
     if (hasBrowserUnsafeLocalizationSpecifier(content)) return currentPath;
-    for (const specifier of extractLocalizationImportSpecifiers(content)) {
+    for (const specifier of extractImportSpecifiers(content)) {
       if (!specifier.startsWith(".")) continue;
       const nextPath = resolveLocalizationModulePath(path.dirname(currentPath), specifier);
       if (nextPath) pending.push(nextPath);
