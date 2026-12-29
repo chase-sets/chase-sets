@@ -64,6 +64,30 @@ describe("Catalog integration data governance", () => {
     }
   });
 
+  it.each([
+    "authorization",
+    "cookie",
+    "token",
+    "secret",
+    "password",
+    "sellerId",
+    "sellerKey",
+    "sellerName",
+    "sellerEmail",
+    "email",
+    "phone",
+    "price",
+    "marketPrice",
+    "inventory",
+    "quantity",
+    "listing",
+  ])("redacts %s from raw provider payload evidence", (field) => {
+    expect(getCatalogIntegrationDataGovernancePolicy("raw-provider-payload").redactedPathPatterns).toContain(field);
+    expect(JSON.stringify(redactCatalogIntegrationProviderData({ [field]: "private-value" }))).not.toContain(
+      "private-value",
+    );
+  });
+
   it("gates raw provider, sampled provider, fixture, and dry-run body retention behind signoff", () => {
     expect(getCatalogIntegrationDataGovernancePolicy("raw-provider-payload")).toMatchObject({
       retentionPolicy: "request-only",

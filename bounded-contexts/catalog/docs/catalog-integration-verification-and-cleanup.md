@@ -10,7 +10,7 @@ Historical staging [apply](https://github.com/chase-sets/chase-sets/actions/runs
 
 The release verifier captures read-only profile and job readbacks and links staging and private production smoke to the deployed release. Unknown or failed proof blocks signoff. No reset, backup/restore, or restore-point deletion is a closeout step.
 
-Use `collectCatalogIntegrationDataVerificationReport` for counts and `catalogIntegrationLegacyCleanupReleaseChecklist` for the retained-data checklist. Verify active profiles and profile sections remain readable, job readbacks retain their snapshotted profile versions, and legacy markers are absent. Persisted legacy or missing profile metadata must not resolve to an active-profile fallback during deployment skew. Nonzero retained observations, terminal job history, caches, and learned rate limits do not by themselves require cleanup.
+Use `collectCatalogIntegrationDataVerificationReport` for counts. Verify active profiles and profile sections remain readable, job readbacks retain their snapshotted profile versions, and legacy markers are absent. Persisted legacy or missing profile metadata must not resolve to an active-profile fallback during deployment skew. Nonzero retained observations, terminal job history, caches, and learned rate limits do not by themselves require cleanup.
 
 ## Legacy Path Removal
 
