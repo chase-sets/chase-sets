@@ -451,7 +451,9 @@ export const doksProductionWorkerNativeGroupsEnv = [
 // ran out of CPU and a release waited too long for search. The cutover runbook says what must hold before each step.
 export const doksStagingNativeProjectionGroups = [
   // Only staging lists `fraud-alert`, ahead of the other groups that queue notifications.
-  ...doksProductionNativeProjectionGroups.flatMap((group) => (group === "order-email" ? ["fraud-alert", group] : group)),
+  ...doksProductionNativeProjectionGroups.flatMap((group) =>
+    group === "order-email" ? ["fraud-alert", group] : group,
+  ),
   // Order pages, the stock Ordering counts, and the reactions that move an order along.
   "order-page",
   "ship-cancel",
