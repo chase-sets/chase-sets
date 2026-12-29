@@ -106,6 +106,8 @@
     "deployables/platform-api/__tests__/native-parity/customer-feedback-fixtures.ts": 17,
     "deployables/platform-api/__tests__/native-parity/customer-feedback-writes.ts": 2,
     "deployables/platform-api/__tests__/native-parity/discovery-fixtures.ts": 1,
+    "deployables/platform-api/__tests__/native-parity/marketplace-review-reads.ts": 2,
+    "deployables/platform-api/__tests__/native-parity/marketplace-reviews.ts": 2,
     "deployables/platform-api/__tests__/native-parity/platform-operations-changes.ts": 1,
     "deployables/platform-api/__tests__/native-parity/platform-operations-feedback.ts": 22,
     "deployables/platform-api/__tests__/native-parity/platform-operations-fixtures.ts": 1,
