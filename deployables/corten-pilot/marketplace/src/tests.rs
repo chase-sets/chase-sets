@@ -31145,6 +31145,13 @@ fn support_api(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, b
             .into_response()
         }
         ("GET", "sup_missing") => refusal(StatusCode::NOT_FOUND, "not_found", "Support request not found."),
+        // Saved, with the case not readable yet, or not readable at all.
+        ("GET", "sup_slow") => refusal(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "projection_freshness_timeout",
+            "Projection read model did not catch up to the requested write receipt before the freshness timeout.",
+        ),
+        ("GET", "sup_broken") => refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Internal error."),
         ("GET", p) if p.contains("/participant-attempts/") => {
             let attempt = p.rsplit('/').next().unwrap_or_default();
             let kind = uri.query().and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("actionKind="))).unwrap_or_default();
@@ -31267,6 +31274,29 @@ async fn a_support_case_shows_who_acts_next_and_only_the_viewers_part() {
     let (status, _, _) = pilot.send(post(SUPPORT_CASE, "case_reader", "intent=escalate", false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "a write needs support.manage");
     assert!(support_writes(&pilot).is_empty());
+}
+
+/// A case that has not caught up with an answer just sent is read again on its own. It is not an error, and
+/// no page of a case speaks of storage locations.
+#[tokio::test]
+async fn a_case_still_catching_up_with_a_write_says_it_was_saved_and_reads_again() {
+    let pilot = Pilot::new().await;
+    let at = |id: &str| format!("/account/support/{id}?action=response&after_write={}", receipt_at("43"));
+    let (status, _, html) = pilot.send(get(&at("sup_slow"), Some("case_seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let shown = text(&html);
+    assert!(shown.contains("Response sent.") && shown.contains("This page shows the case in a moment."), "{shown}");
+    assert!(html.contains("data-corten-read-again") || html.contains(r#"http-equiv="refresh""#), "{html}");
+    assert_eq!(hrefs(&html, "Back to support"), ["/account/support"], "{html}");
+    // A read that failed for another reason says what is known, in this page's own words.
+    let (status, _, html) = pilot.send(get(&at("sup_broken"), Some("case_seller"))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    let shown = text(&html);
+    assert!(shown.contains("We couldn’t load this case after your last action."), "{shown}");
+    assert!(!shown.contains("Storage location"), "{shown}");
+    // Without a write there is nothing to wait for.
+    let (status, _, _) = pilot.send(get("/account/support/sup_slow", Some("case_seller"))).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
 }
 
 #[tokio::test]
