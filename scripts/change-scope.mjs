@@ -546,7 +546,6 @@ export const categoryHostImageCrates = Object.freeze([
   "infrastructure/google-merchant/native",
   "infrastructure/object-storage/native",
   "infrastructure/platform-policy/native-fresh-window",
-  "infrastructure/platform-policy/native-policy-documents",
   "infrastructure/platform-policy/native-projection-runner",
   "infrastructure/platform-runtime/native",
   "infrastructure/platform-runtime/native-projection-schedule",
@@ -595,6 +594,7 @@ export const apiHostImageCrates = Object.freeze([
   "bounded-contexts/settlement/features/payouts/read-model/native-payout-policy-windows",
   "deployables/platform-api/native",
   "infrastructure/observability/native",
+  "infrastructure/platform-policy/native-policy-documents",
 ]);
 // The picture-maker stage builds the program the worker's host runs for each picture. No host links it, so it
 // is in neither closure.
