@@ -1,7 +1,7 @@
 //! What is read of Catalog Items that someone wants to publish, whether a job asks or
 //! an operator: their rows, and what their display identities resolve to now.
 use super::get;
-use crate::publication::{Readiness, Row, Rules, Stored};
+use crate::publication::{NAMED, Readiness, Row, Rules, Stored, named};
 use chase_sets_catalog_admin_item_runner::postgres::resolve;
 pub use chase_sets_catalog_admin_item_runner::postgres::{Bind, Rows};
 use chase_sets_catalog_admin_item_runner::{Collation, history::Item, identity::Identity};
@@ -30,7 +30,8 @@ const FIND: &str = "SELECT item.language_code, item.title_i18n, item.title, item
          SELECT jsonb_object_agg(field.field_id, field.name)
          FROM jsonb_path_query(blueprint.field_rules, '$[*].fieldId') AS rule(field_id)
          JOIN catalog_fields AS field ON field.field_id = rule.field_id #>> '{}'
-       )
+       ),
+       to_char(identity.resolved_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')
      FROM catalog_items AS item
      LEFT JOIN catalog_blueprints AS blueprint ON blueprint.blueprint_id = item.blueprint_id
      LEFT JOIN catalog_item_display_identities AS identity
@@ -55,7 +56,8 @@ const REFRESH: &str = "UPDATE catalog_item_display_identities AS identity
      WHERE identity.catalog_item_id = $1 AND identity.language_code = $2
        AND item.catalog_item_id = identity.catalog_item_id
        AND item.xmin::text = $3 AND identity.xmin::text = $4
-     RETURNING identity.catalog_item_id";
+     RETURNING
+       to_char(identity.resolved_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')";
 
 /// What is read of an item before its stream.
 pub struct Found {
@@ -68,6 +70,8 @@ pub struct Found {
     pub readiness: Readiness,
     /// Which versions the item's row and its display identity's had.
     versions: (String, Option<String>),
+    /// When its display identity was stored.
+    resolved_at: Option<String>,
     pub collation: Collation,
 }
 
@@ -116,13 +120,14 @@ impl Found {
             resolved: None,
             readiness: Readiness::Unavailable,
             versions: (get(found, 9)?, get(found, 14)?),
+            resolved_at: get(found, 26)?,
             collation,
         })
     }
 
     /// Stores what the item resolves to now. Whether it could: not over rows that moved
     /// since they were read.
-    pub async fn refresh(&self, source: &impl Rows) -> Result<bool, Error> {
+    pub async fn refresh(&mut self, source: &impl Rows) -> Result<bool, Error> {
         let identity = self.resolved.as_ref().ok_or(Error::State)?;
         let stored = Stored::of(identity);
         let now = now()?;
@@ -142,7 +147,24 @@ impl Found {
             (&stored.missing, Type::JSONB),
             (&now, Type::TEXT),
         ];
-        Ok(source.rows(REFRESH, &binds).await?.len() == 1)
+        let rows = source.rows(REFRESH, &binds).await?;
+        let [row] = rows.as_slice() else {
+            return Ok(false);
+        };
+        self.resolved_at = get(row, 0)?;
+        Ok(true)
+    }
+
+    /// The event that names an item as it is published. None for one that has a title: an item made
+    /// by hand has its own id for one.
+    pub fn naming(&self) -> Result<Option<(&'static str, Value)>, Error> {
+        let titled = self.item.as_ref().is_none_or(|item| item.title != self.id);
+        if titled {
+            return Ok(None);
+        }
+        let identity = self.resolved.as_ref().ok_or(Error::State)?;
+        let at = self.resolved_at.as_deref().ok_or(Error::State)?;
+        Ok(Some((NAMED, named(&self.id, identity, at))))
     }
 }
 

@@ -3000,6 +3000,21 @@ describe("managed Postgres client policy inventory (#7313)", () => {
     }
   });
 
+  it("fails the command when only the rust client rule refuses a file, and names its line", () => {
+    const { status, stdout, stderr, report } = runGuard(
+      fixtureRepo({
+        "native/Cargo.lock":
+          '[[package]]\nname = "sqlx"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n',
+      }),
+    );
+
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(status).toBe(1);
+    expect(stdout).toContain("rust client rule: read 1 files; violations 1");
+    expect(stderr).toContain("rust-client-rule: native/Cargo.lock:2: sqlx is a PostgreSQL client");
+    expect(stderr).toContain("managed-postgres-client-policy failed: rust-client-rule");
+  });
+
   it("fails instead of passing vacuously when a trust anchor disappears", () => {
     const withoutProducer = runGuard(fixtureRepo({}, { removals: ["lib/url-producer.mjs"] }));
     expect(withoutProducer.status).toBe(1);
