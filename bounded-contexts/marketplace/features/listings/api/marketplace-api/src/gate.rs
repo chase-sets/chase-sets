@@ -132,7 +132,9 @@ pub async fn change(
             INVALID,
         ));
     };
-    let is_active = fields.get("status").is_none_or(|status| status != "inactive");
+    let is_active = fields
+        .get("status")
+        .is_none_or(|status| status != "inactive");
     let window = body::Window::read(fields, &now(), &documents::WINDOW).map_err(failed)?;
     let change = Change {
         is_active,
@@ -226,7 +228,10 @@ mod tests {
         let asked = |body: &Value| asked(body::Fields::of(body, "").unwrap());
         let mut body = stored();
         let usual = asked(&body).unwrap().unwrap();
-        assert_eq!(js::stringify(&usual), js::stringify(&decoded(&body).unwrap()));
+        assert_eq!(
+            js::stringify(&usual),
+            js::stringify(&decoded(&body).unwrap())
+        );
         body["maxListingEvidenceCount"] = json!([7]);
         assert_eq!(asked(&body).unwrap().unwrap()["maxListingEvidenceCount"], 7);
         for (name, value) in [

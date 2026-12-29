@@ -123,7 +123,12 @@ const fn operator_read(path: &'static str, waits: Waits) -> Rule {
 
 /// A new draft of the policy of evidence.
 const fn draft(path: &'static str) -> Rule {
-    change(Method::POST, path, "listing-evidence-policy.draft", OPERATORS)
+    change(
+        Method::POST,
+        path,
+        "listing-evidence-policy.draft",
+        OPERATORS,
+    )
 }
 
 /// A change of how many drafts and photos a listing may have.

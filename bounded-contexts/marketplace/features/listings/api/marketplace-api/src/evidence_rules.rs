@@ -90,8 +90,7 @@ fn list(record: &Fields, path: &str, name: &str) -> Result<Vec<String>, Stop> {
         return Ok(Vec::new());
     };
     let items = value.as_array();
-    let items =
-        items.ok_or_else(|| Stop::Refused(format!("{path}.{name} must be a list.")))?;
+    let items = items.ok_or_else(|| Stop::Refused(format!("{path}.{name} must be a list.")))?;
     let entry = format!("{path}.{name} entry");
     let texts = items.iter().map(|item| text(Some(item), &entry));
     let mut texts = texts.collect::<Result<Vec<_>, _>>()?;
@@ -194,9 +193,8 @@ fn selector(value: &Value, path: &str) -> Result<Value, Stop> {
         of("categoryIds")?,
     ];
     let options = sorted(options, path)?;
-    let amount = |cents: Option<u64>| {
-        cents.map(|cents| format!("{}.{:02}", cents / 100, cents % 100))
-    };
+    let amount =
+        |cents: Option<u64>| cents.map(|cents| format!("{}.{:02}", cents / 100, cents % 100));
     Ok(json!({
         "catalogItemIds": items,
         "productIds": products,
@@ -421,7 +419,8 @@ mod tests {
 
     /// A rule with some of its members changed, each named by its path.
     fn rule(id: &str, changes: &[(&str, Value)]) -> Value {
-        let mut rule = json!({ "ruleId": id, "explanationCode": "a.b", "selector": {}, "outcome": {} });
+        let mut rule =
+            json!({ "ruleId": id, "explanationCode": "a.b", "selector": {}, "outcome": {} });
         for (path, value) in changes {
             *rule.pointer_mut(path).unwrap() = value.clone();
         }
@@ -448,7 +447,10 @@ mod tests {
             "buyerAcknowledgment": "maybe",
             "certificateNumber": { "minimumDigits": 7, "maximumDigits": 10 },
         });
-        let first = rule("later-rule", &[("/selector", selector), ("/outcome", outcome)]);
+        let first = rule(
+            "later-rule",
+            &[("/selector", selector), ("/outcome", outcome)],
+        );
         let second = rule("early-rule", &[]);
         let mut second = second;
         second["priority"] = 0.into();
@@ -500,22 +502,45 @@ mod tests {
             "sourcePolicyDocumentId": null, "validation": null, "rules": [least, most],
         });
         assert_eq!(js::stringify(&stored), js::stringify(&whole));
-        assert_eq!(js::stringify(&decoded(&stored).unwrap()), js::stringify(&whole));
+        assert_eq!(
+            js::stringify(&decoded(&stored).unwrap()),
+            js::stringify(&whole)
+        );
         // Whoever reads the policy takes it.
-        assert!(chase_sets_marketplace_inventory_supply_runner::policy::Policy::read(&stored).is_ok());
+        assert!(
+            chase_sets_marketplace_inventory_supply_runner::policy::Policy::read(&stored).is_ok()
+        );
     }
 
     #[test]
     fn the_first_thing_wrong_with_a_rule_is_told() {
         let one = |path: &str, value: Value| told(json!([rule("a-rule", &[(path, value)])]));
         for (message, wanted) in [
-            (told(json!("rules")), "Listing Evidence Policy rules must be a list."),
+            (
+                told(json!("rules")),
+                "Listing Evidence Policy rules must be a list.",
+            ),
             (told(json!([1])), "rules[0] must be an object."),
-            (one("/outcome", json!([])), "rules[0].outcome must be an object."),
-            (one("/ruleId", json!("A")), "rules[0].ruleId has an invalid format."),
-            (one("/ruleId", json!("ab")), "rules[0].ruleId has an invalid format."),
-            (one("/explanationCode", Value::Null), "rules[0].explanationCode is required."),
-            (one("/selector", json!([])), "rules[0].selector must be an object."),
+            (
+                one("/outcome", json!([])),
+                "rules[0].outcome must be an object.",
+            ),
+            (
+                one("/ruleId", json!("A")),
+                "rules[0].ruleId has an invalid format.",
+            ),
+            (
+                one("/ruleId", json!("ab")),
+                "rules[0].ruleId has an invalid format.",
+            ),
+            (
+                one("/explanationCode", Value::Null),
+                "rules[0].explanationCode is required.",
+            ),
+            (
+                one("/selector", json!([])),
+                "rules[0].selector must be an object.",
+            ),
             (
                 one("/selector", json!({ "productIds": "a" })),
                 "rules[0].selector.productIds must be a list.",
@@ -529,7 +554,10 @@ mod tests {
                 "rules[0].selector.options[0].optionId is required.",
             ),
             (
-                one("/selector", json!({ "options": [{ "dimensionId": "a b", "optionId": "c" }] })),
+                one(
+                    "/selector",
+                    json!({ "options": [{ "dimensionId": "a b", "optionId": "c" }] }),
+                ),
                 "rules[0].selector.options may only have ids of letters, digits and the marks - _ : and .",
             ),
             (
@@ -537,7 +565,10 @@ mod tests {
                 "rules[0].selector.priceBand.minimumAmount must be a non-negative decimal amount.",
             ),
             (
-                one("/selector", json!({ "priceBand": { "minimumAmount": 1, "maximumAmount": "1.0" } })),
+                one(
+                    "/selector",
+                    json!({ "priceBand": { "minimumAmount": 1, "maximumAmount": "1.0" } }),
+                ),
                 "rules[0].selector.priceBand maximum must be greater than its minimum.",
             ),
             (
@@ -545,7 +576,10 @@ mod tests {
                 "rules[0].outcome.minimumPhotoCount must be a whole number from 0 to 100.",
             ),
             (
-                one("/outcome", json!({ "sellerTrust": { "satisfaction": null } })),
+                one(
+                    "/outcome",
+                    json!({ "sellerTrust": { "satisfaction": null } }),
+                ),
                 "rules[0].outcome.sellerTrust.satisfaction must be 'any'.",
             ),
             (
@@ -553,7 +587,10 @@ mod tests {
                 "rules[0].outcome.sellerTrust needs a positive review threshold or an accepted badge.",
             ),
             (
-                one("/outcome", json!({ "certificateNumber": { "minimumDigits": 2, "maximumDigits": 1 } })),
+                one(
+                    "/outcome",
+                    json!({ "certificateNumber": { "minimumDigits": 2, "maximumDigits": 1 } }),
+                ),
                 "rules[0].outcome.certificateNumber.minimumDigits cannot be greater than its maximumDigits.",
             ),
             (one("/ruleId", json!({ "toString": 1 })), NO_TEXT),
@@ -573,7 +610,10 @@ mod tests {
         let format = json!({ "certificateNumber": { "minimumDigits": 1, "maximumDigits": 2 } });
         assert_eq!(
             told(json!([
-                rule("a-rule", &[slots(json!([front("near", 1), front("near", 2)]))]),
+                rule(
+                    "a-rule",
+                    &[slots(json!([front("near", 1), front("near", 2)]))]
+                ),
                 rule("a-rule", &[slots(json!([front("far", 1)]))]),
                 rule("b-rule", &[("/outcome", format)]),
             ])),

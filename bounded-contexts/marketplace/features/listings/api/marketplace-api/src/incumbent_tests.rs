@@ -3,8 +3,8 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, authored_text::Rejection, authoring, batches, consent, evidence_policy, gate,
-    listing, listings, offers, public, reports, reviews, routes, unlisted,
+    CONTEXT, authored_text::Rejection, authoring, batches, consent, evidence_policy, gate, listing,
+    listings, offers, public, reports, reviews, routes, unlisted,
 };
 use chase_sets_api_mounts::{Access, Refusals, Rule, Waits};
 use chase_sets_marketplace_listing_runner::LISTING;
@@ -1746,7 +1746,10 @@ fn a_change_asks_for_what_its_handler_asks_for() {
 /// What a document of each policy says of its values, and what its changes are refused with.
 #[test]
 fn the_policies_are_declared_in_the_same_words() {
-    for (source, policy) in [(GATE_POLICY, gate::POLICY), (POLICY, evidence_policy::POLICY)] {
+    for (source, policy) in [
+        (GATE_POLICY, gate::POLICY),
+        (POLICY, evidence_policy::POLICY),
+    ] {
         let declared = part(source, "= definePolicy({", "\n});");
         let summary = format!("schemaSummary:\n    \"{}\",", policy.schema);
         assert_eq!(declared.matches(&summary).count(), 1, "{}", policy.key);
@@ -1754,9 +1757,14 @@ fn the_policies_are_declared_in_the_same_words() {
         assert_eq!(declared.matches(&context).count(), 1, "{}", policy.key);
     }
     for told in [evidence_policy::MISSING, evidence_policy::NOT_ACTIVE] {
-        assert_eq!(POLICIES.matches(&format!("\"{told}\"")).count(), 1, "{told}");
+        assert_eq!(
+            POLICIES.matches(&format!("\"{told}\"")).count(),
+            1,
+            "{told}"
+        );
     }
-    let service = "createPolicyRuntime({ eventStore, db, cache, commitSourceContextName: \"marketplace\" })";
+    let service =
+        "createPolicyRuntime({ eventStore, db, cache, commitSourceContextName: \"marketplace\" })";
     assert_eq!(SERVICES.matches(service).count(), 2);
 }
 /// What is written in reviews and reported of them, by the names of the TypeScript.
