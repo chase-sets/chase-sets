@@ -22,6 +22,7 @@ import { registerGuestCheckoutRoutes } from "../api-support/guest-checkout-route
 import { registerInvitationRoutes } from "../api-support/invitation-routes";
 import { registerMagicLinkRoutes } from "../api-support/magic-link-routes";
 import { registerPasskeyRoutes } from "../api-support/passkey-routes";
+import { registerPasswordRoutes } from "../api-support/password-routes";
 import { registerPhoneCodeRoutes } from "../api-support/phone-code-routes";
 import { registerRegistrationRoutes } from "../api-support/register-routes";
 import { registerSocialLoginRoutes } from "../api-support/social-login-routes";
@@ -39,18 +40,21 @@ import {
   insertMagicLinkToken,
   insertPhoneCodeToken,
   upsertGuestCheckoutToken,
+  upsertPasskeyCredential,
+  upsertPasswordCredential,
 } from "../auth-support/store";
-import { AUTH_GUEST_CHECKOUT_USER_ID, resolveActorFromRequest } from "./runtime";
+import { AUTH_GUEST_CHECKOUT_USER_ID, resolveActorFromRequest, resolveAdminActorFromRequest } from "./runtime";
 import { createAuthServices, resolveActorFromSessionId, startInteractiveAuth, type AuthServices } from "./services";
 
 // Only upstream mutation/provider boundaries are controlled. Account/Membership
 // projections, SQL, Auth routes, Session aggregates and tokens are real.
-const { upstream, verifyRegistration } = vi.hoisted(() => ({
+const { upstream, verifyRegistration, verifyAuthentication } = vi.hoisted(() => ({
   upstream: {
     createPersonalIdentity: vi.fn(),
     resolveRegistrationConsent: vi.fn(async () => ({ synthetic: true })),
     verifyEmailContactMethod: vi.fn(async () => ({ ok: true })),
     enablePasswordCredential: vi.fn(async () => ({ ok: true })),
+    enableSmsCode: vi.fn(async () => ({ ok: true })),
     registerPasskeyCredential: vi.fn(async () => ({ ok: true })),
     verifyInvitationAcceptanceToken: vi.fn(),
     acceptInvitationForUser: vi.fn(),
@@ -59,6 +63,7 @@ const { upstream, verifyRegistration } = vi.hoisted(() => ({
     resolveSocialLoginSubject: vi.fn(async () => ({ status: "unclaimed" })),
   },
   verifyRegistration: vi.fn(),
+  verifyAuthentication: vi.fn(),
 }));
 
 vi.mock("@chase-sets/identity/server", async (importOriginal) => ({
@@ -68,6 +73,7 @@ vi.mock("@chase-sets/identity/server", async (importOriginal) => ({
 vi.mock("@simplewebauthn/server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@simplewebauthn/server")>()),
   verifyRegistrationResponse: verifyRegistration,
+  verifyAuthenticationResponse: verifyAuthentication,
 }));
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -79,6 +85,17 @@ const ACCOUNT = "acc_synthetic_lifecycle";
 const OTHER = "acc_synthetic_unrelated";
 const MEMBERSHIP = "mbr_synthetic_lifecycle";
 const EMAIL = "synthetic@chasesets.com";
+const PHONE = "+15555550177";
+const PASSWORD = "Synthetic-Password-123!";
+const SIGN_INS = [
+  "password",
+  "magic link",
+  "phone code",
+  "passkey",
+  "account selection",
+  "invitation",
+  "guest claim",
+] as const;
 const REGISTRATIONS = ["register", "magic-link", "phone-code", "passkey", "social"] as const;
 const future = () => new Date(Date.now() + 60 * 60_000).toISOString();
 const context = {
@@ -475,6 +492,212 @@ describeDb("Account lifecycle at Auth authorization boundaries", () => {
     },
   );
 
+  it.each(SIGN_INS)("%s refuses a suspended User before any write and works again once reactivated", async (way) => {
+    await prepareSignIns();
+    await userStatus("suspended");
+    const before = await writeCounts();
+
+    const refused = await signIn(way);
+
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toEqual({
+      error: { code: "user_unavailable", message: "This user cannot sign in right now." },
+    });
+    expect(await writeCounts()).toMatchObject({ sessions: before.sessions, tokens: before.tokens });
+    for (const write of [
+      upstream.verifyEmailContactMethod,
+      upstream.enablePasswordCredential,
+      upstream.enableSmsCode,
+      upstream.registerPasskeyCredential,
+      upstream.acceptInvitationForUser,
+      upstream.claimGuestAccount,
+    ])
+      expect(write).not.toHaveBeenCalled();
+
+    await userStatus("active");
+    expect((await signIn(way)).status).toBe(200);
+  });
+
+  it("answers a wrong password and a link request alike for a suspended, an active and an unknown email", async () => {
+    await prepareSignIns();
+    const answers = [];
+    for (const [status, email] of [
+      ["active", EMAIL],
+      ["suspended", EMAIL],
+      ["suspended", "nobody@synthetic.test"],
+    ] as const) {
+      await userStatus(status);
+      const app = buildApp(services);
+      const wrong = await app.request("/password-sign-in", fromNewAddress({ email, password: "wrong" }));
+      const link = await app.request("/magic-link/request", fromNewAddress({ email }));
+      answers.push([wrong.status, await wrong.json(), link.status, Object.keys(await link.json())]);
+    }
+    expect(answers[0]![0]).toBe(401);
+    expect(answers[0]![2]).toBe(200);
+    expect(answers[1]).toEqual(answers[0]);
+    expect(answers[2]).toEqual(answers[0]);
+  });
+
+  it("neither a Session nor a linked platform acts for a suspended User until it is reactivated", async () => {
+    const { sessionId, sessionToken } = await start(ACCOUNT);
+    const memberships = await services.identity.listActiveMembershipsForUser(USER);
+    const actors = async (current: AuthServices) => {
+      const request = new Request("https://synthetic.test/session", {
+        headers: { cookie: `chase_sets_session=${sessionToken}` },
+      });
+      return Promise.all([
+        resolveActorFromSessionId(current, sessionId),
+        resolveActorFromRequest(current, request),
+        resolveAdminActorFromRequest(current, request),
+        linked(current, ACCOUNT),
+      ]);
+    };
+    const acting = [1, 2, 3, 4].map(() => expect.objectContaining({ userId: USER, accountId: ACCOUNT }));
+    expect(await actors(services)).toEqual(acting);
+    await userStatus("suspended");
+    for (const current of [services, boot()]) {
+      expect(await actors(current)).toEqual([null, null, null, null]);
+      await expect(
+        startInteractiveAuth(current, {
+          userId: USER,
+          accountId: ACCOUNT,
+          authenticationMethod: "password",
+          context,
+          membershipsOverride: memberships,
+        }),
+      ).rejects.toThrow("User is not active.");
+    }
+    await userStatus("active");
+    expect(await actors(services)).toEqual(acting);
+    // A person just made may not be in Auth's copy yet.
+    await pool.query("DELETE FROM auth_identity_users WHERE user_id = $1", [USER]);
+    expect(await actors(services)).toEqual(acting);
+  });
+
+  let address = 0;
+  /** Each request comes from its own synthetic address, so the sign-in limits stay out of the way. */
+  function fromNewAddress(body: unknown) {
+    address += 1;
+    const init = post(body);
+    return { ...init, headers: { ...init.headers, "x-forwarded-for": `198.51.100.${address}` } };
+  }
+  async function userStatus(status: "active" | "suspended") {
+    const type = `identity.user.${status === "active" ? "reactivated" : status}`;
+    await buildAuthIdentityUserProjectionHandlers(pool)[type]!(
+      buildTransportEvent(type, {}, { streamId: `identity.user-${USER}` }),
+    );
+  }
+  async function prepareSignIns() {
+    await buildAuthIdentityUserProjectionHandlers(pool)["identity.user.contact-method-added"]!(
+      buildTransportEvent(
+        "identity.user.contact-method-added",
+        { contactMethodId: "ctm_synthetic_phone", contactMethodType: "phone", value: PHONE },
+        { streamId: `identity.user-${USER}` },
+      ),
+    );
+    await upsertPasswordCredential(pool, {
+      credentialId: "crd_synthetic_password",
+      userId: USER,
+      secretHash: await services.auth.hashPassword(PASSWORD),
+    });
+    await upsertPasskeyCredential(pool, {
+      credentialId: "crd_synthetic_passkey",
+      userId: USER,
+      externalCredentialId: "synthetic-credential",
+      label: "Synthetic",
+      publicKey: "AQID",
+      signCount: 0,
+      credentialDeviceType: "multiDevice",
+      credentialBackedUp: true,
+    });
+    verifyAuthentication.mockResolvedValue({
+      verified: true,
+      authenticationInfo: {
+        credentialID: "synthetic-credential",
+        newCounter: 1,
+        credentialDeviceType: "multiDevice",
+        credentialBackedUp: true,
+      },
+    });
+  }
+  async function signIn(way: (typeof SIGN_INS)[number]) {
+    const app = buildApp(services);
+    const id = `cmd_synthetic_sign_in_${address}`;
+    const tokenHash = services.auth.hashSecret(id);
+    const accountId = ACCOUNT;
+    switch (way) {
+      case "password":
+        return app.request("/password-sign-in", fromNewAddress({ email: EMAIL, password: PASSWORD, accountId }));
+      case "magic link":
+        await insertMagicLinkToken(pool, {
+          tokenId: id,
+          userId: USER,
+          email: EMAIL,
+          tokenHash,
+          deliveryToken: id,
+          expiresAt: future(),
+        });
+        return app.request("/magic-link/consume", fromNewAddress({ token: id, accountId }));
+      case "phone code":
+        await insertPhoneCodeToken(pool, {
+          tokenId: id,
+          userId: USER,
+          phone: PHONE,
+          codeHash: services.auth.hashSecret(`${PHONE}:123456`),
+          deliveryCode: "123456",
+          expiresAt: future(),
+        });
+        return app.request(
+          "/phone-code/consume",
+          fromNewAddress({ tokenId: id, phone: PHONE, code: "123456", accountId }),
+        );
+      case "passkey":
+        await insertChallenge(pool, {
+          challengeId: id,
+          purpose: "passkey-sign-in",
+          email: EMAIL,
+          userId: USER,
+          challengeValue: id,
+          expiresAt: future(),
+        });
+        return app.request(
+          "/passkeys/sign-in",
+          fromNewAddress({
+            challengeId: id,
+            challenge: id,
+            externalCredentialId: "synthetic-credential",
+            webauthnResponse: { id: "synthetic-credential" },
+            accountId,
+          }),
+        );
+      case "account selection":
+        return app.request(
+          "/account-selection/complete",
+          fromNewAddress({ selectionToken: await selectionToken(), accountId }),
+        );
+      case "invitation":
+        return app.request(
+          "/invitations/accept",
+          fromNewAddress({ invitationId: "inv_synthetic_user_status", token: id, password: PASSWORD }),
+        );
+      case "guest claim":
+        await insertGuestCheckoutClaimToken(pool, {
+          tokenId: id,
+          accountId: ACCOUNT,
+          paymentId: "pay_synthetic",
+          email: EMAIL,
+          displayName: "Synthetic",
+          tokenHash,
+          continuationHash: tokenHash,
+          expiresAt: future(),
+        });
+        return app.request(
+          "/guest-checkout/claim-with-continuation",
+          fromNewAddress({ paymentId: "pay_synthetic", continuation: id }),
+        );
+    }
+  }
+
   async function register(app: Hono<AuthApiEnv>, journey: (typeof REGISTRATIONS)[number], email: string) {
     if (journey === "register") {
       return app.request(
@@ -567,6 +790,7 @@ describeDb("Account lifecycle at Auth authorization boundaries", () => {
       registerAccountSelectionRoutes,
       registerInvitationRoutes,
       registerGuestCheckoutRoutes,
+      registerPasswordRoutes,
       registerRegistrationRoutes,
       registerMagicLinkRoutes,
       registerPhoneCodeRoutes,

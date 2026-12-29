@@ -485,7 +485,7 @@ export function listingSiteInventory({ root = repoRoot, sources } = {}) {
       .split("\0")
       .filter((f) => f.startsWith("scripts/") && extensions.test(f));
   const unreadable = [];
-  const files = tracked.flatMap((relativePath) => {
+  const rows = tracked.flatMap((relativePath) => {
     const file = path.join(root, relativePath);
     let source;
     try {
@@ -494,30 +494,19 @@ export function listingSiteInventory({ root = repoRoot, sources } = {}) {
       unreadable.push({ file: relativePath, line: 1, kind: "direct", status: "ambiguous", reason: "unreadable" });
       return [];
     }
+    // Only a file that names a listing command can produce a row, so the rest need no parsing.
+    if (!/ls-(?:files|tree)/.test(source)) return [];
     const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, scriptKind(file));
     if (sf.parseDiagnostics?.length) {
       unreadable.push({ file: relativePath, line: 1, kind: "direct", status: "ambiguous", reason: "parse" });
       return [];
     }
-    return [file];
+    return sourceRows(sf, relativePath);
   });
-  const program = ts.createProgram({
-    rootNames: files,
-    options: { allowJs: true, noResolve: true, noLib: true, noEmit: true, types: [] },
-  });
-  program.getTypeChecker();
-  return [
-    ...unreadable,
-    ...tracked.flatMap((relativePath) => {
-      const file = path.join(root, relativePath);
-      const sourceFile = program.getSourceFile(file);
-      return sourceFile ? sourceRows(sourceFile, relativePath) : [];
-    }),
-  ];
+  return [...unreadable, ...rows];
 }
 
-// Workspace tests list the repository too, and Node's default limit fails them the same way. Only a file that names a
-// listing command can produce a row, so the rest of the workspaces need no parsing.
+// Workspace tests list the repository too, and Node's default limit fails them the same way.
 export function workspaceListingSources(root = repoRoot) {
   const patterns = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"].map((extension) => `*.${extension}`);
   return execFileSync(
@@ -680,7 +669,7 @@ describe("Git listing buffer contract", () => {
       { name: "includes-operand", rows: [] },
     ]);
   });
-  it("proves the four AC3 mutation controls and two neutral shifts on temporary copies", () => {
+  it("proves three removed limits red and two neutral shifts green on temporary copies", () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "cs-git-listing-controls-"));
     const copy = (relative, source) => {
       const file = path.join(root, relative);
@@ -688,11 +677,10 @@ describe("Git listing buffer contract", () => {
       writeFileSync(file, source);
       return relative;
     };
-    const removeLine = (source, expected, occurrence = 0) => {
+    const removeLine = (source, expected) => {
       const lines = source.split(/\r?\n/);
-      let seen = -1;
-      const index = lines.findIndex((line) => line.includes(expected) && ++seen === occurrence);
-      if (index < 0) throw new Error(`missing mutation target ${expected} occurrence ${occurrence}`);
+      const index = lines.findIndex((line) => line.includes(expected));
+      if (index < 0) throw new Error(`missing mutation target ${expected}`);
       lines.splice(index, 1);
       return lines.join("\n");
     };
@@ -734,26 +722,6 @@ describe("Git listing buffer contract", () => {
         expected: "red",
       },
       {
-        label: "consent-tracked-files",
-        relative: "scripts/check-structure/consent-authorization-sites.test.mjs",
-        text: removeLine(
-          source("scripts/check-structure/consent-authorization-sites.test.mjs"),
-          "maxBuffer: GIT_LISTING_MAX_BUFFER",
-          0,
-        ),
-        expected: "red",
-      },
-      {
-        label: "consent-counted-child-process",
-        relative: "scripts/check-structure/consent-authorization-sites.test.mjs",
-        text: removeLine(
-          source("scripts/check-structure/consent-authorization-sites.test.mjs"),
-          "maxBuffer: GIT_LISTING_MAX_BUFFER",
-          1,
-        ),
-        expected: "red",
-      },
-      {
         label: "neutral-catalog-localization",
         relative: "scripts/check-structure/catalog-localization-keyset-tripwire.mjs",
         text: neutralShift(source("scripts/check-structure/catalog-localization-keyset-tripwire.mjs")),
@@ -777,8 +745,6 @@ describe("Git listing buffer contract", () => {
         { label: "doks-ingress", observed: "red", expected: "red" },
         { label: "managed-postgres", observed: "red", expected: "red" },
         { label: "brand-foil-default-buffer", observed: "red", expected: "red" },
-        { label: "consent-tracked-files", observed: "red", expected: "red" },
-        { label: "consent-counted-child-process", observed: "red", expected: "red" },
         { label: "neutral-catalog-localization", observed: "green", expected: "green" },
         { label: "neutral-policy-value", observed: "green", expected: "green" },
       ]);

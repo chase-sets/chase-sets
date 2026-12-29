@@ -25,6 +25,7 @@ import {
   verifyPasskeyRegistration,
 } from "../auth-support/webauthn";
 import { startInteractiveAuth, type AuthServices } from "../runtime-support/services";
+import { isUserUnavailable } from "../runtime-support/user-availability";
 import {
   createIdentityMutations,
   createOwnedUserDisplayName,
@@ -36,6 +37,7 @@ import {
   readRegistrationConsentRejection,
   readIdentityDisplayNameRejection,
   resolveUnaffirmedRegistrationConsent,
+  userUnavailable,
   type AuthApiApp,
 } from "./support";
 import { requireRegistrationAdmission } from "./registration-gates";
@@ -95,6 +97,15 @@ function passkeyRemovalRefusal(code: PasskeyRemovalRefusal) {
       return { status: 409, message: t("auth.support.apiSupport.passkeyRoutes.remove.onlyWay") } as const;
   }
 }
+
+/**
+ * Why a passkey was refused. Whether Auth has it is checked before whose it is, and neither answer
+ * depends on whether the email that was typed has an account.
+ */
+const passkeyRefused = (
+  code: "passkey_challenge_expired" | "passkey_unknown" | "passkey_refused",
+  message: string,
+) => ({ error: { code, message } });
 
 const authenticationRequired = () => ({
   error: { code: "authentication_required", message: t("auth.support.apiSupport.support.authentication.required") },
@@ -174,7 +185,8 @@ export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
       challengeValue: String(body.challenge ?? ""),
     });
     if (!challenge) {
-      return c.json({ error: t("auth.support.apiSupport.passkeyRoutes.passkey.challenge.is.invalid.or.expired") }, 401);
+      const message = t("auth.support.apiSupport.passkeyRoutes.passkey.challenge.is.invalid.or.expired");
+      return c.json(passkeyRefused("passkey_challenge_expired", message), 401);
     }
 
     const verifiedPasskey = await verifyPasskeyRegistration(c.req.raw, {
@@ -183,7 +195,8 @@ export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
       externalCredentialId: typeof body.externalCredentialId === "string" ? body.externalCredentialId : null,
     });
     if (!verifiedPasskey) {
-      return c.json({ error: t("auth.support.apiSupport.passkeyRoutes.passkey.challenge.is.invalid.or.expired") }, 401);
+      const message = t("auth.support.apiSupport.passkeyRoutes.passkey.challenge.is.invalid.or.expired");
+      return c.json(passkeyRefused("passkey_challenge_expired", message), 401);
     }
 
     if (!actor && challenge.user_id) {
@@ -301,10 +314,8 @@ export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
       challengeValue: String(body.challenge ?? ""),
     });
     if (!challenge) {
-      return c.json(
-        { error: t("auth.support.apiSupport.passkeyRoutes.passkey.challenge.is.invalid.or.expired.2") },
-        401,
-      );
+      const message = t("auth.support.apiSupport.passkeyRoutes.passkey.challenge.is.invalid.or.expired.2");
+      return c.json(passkeyRefused("passkey_challenge_expired", message), 401);
     }
 
     const externalCredentialId =
@@ -315,10 +326,12 @@ export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
       ? await getPasskeyCredentialByExternalId(services.db, externalCredentialId)
       : null;
     if (!passkey) {
-      return c.json({ error: t("auth.support.apiSupport.passkeyRoutes.unknown.passkey.credential") }, 401);
+      const message = t("auth.support.apiSupport.passkeyRoutes.unknown.passkey.credential");
+      return c.json(passkeyRefused("passkey_unknown", message), 401);
     }
     if (!passkeyMatchesChallengeUser(challenge.user_id, passkey.user_id)) {
-      return c.json({ error: t("auth.support.apiSupport.passkeyRoutes.passkey.does.not.match.the.requested") }, 401);
+      const message = t("auth.support.apiSupport.passkeyRoutes.passkey.does.not.match.the.requested");
+      return c.json(passkeyRefused("passkey_refused", message), 401);
     }
 
     const verifiedPasskey = await verifyPasskeyAuthentication(c.req.raw, {
@@ -329,8 +342,11 @@ export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
       signCount: Number(passkey.sign_count),
     });
     if (!verifiedPasskey) {
-      return c.json({ error: t("auth.support.apiSupport.passkeyRoutes.passkey.does.not.match.the.requested") }, 401);
+      const message = t("auth.support.apiSupport.passkeyRoutes.passkey.does.not.match.the.requested");
+      return c.json(passkeyRefused("passkey_refused", message), 401);
     }
+
+    if (isUserUnavailable(await services.identity.getUser(passkey.user_id))) return c.json(userUnavailable(), 403);
 
     await updatePasskeySignCount(services.db, {
       externalCredentialId: verifiedPasskey.externalCredentialId,
@@ -351,7 +367,8 @@ export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
     const current = await getPasskeyCredentialByExternalId(services.db, passkey.external_credential_id);
     if (current?.credential_id !== passkey.credential_id) {
       await endStartedSignIn(services, authResult, getBootstrapContext(c));
-      return c.json({ error: t("auth.support.apiSupport.passkeyRoutes.unknown.passkey.credential") }, 401);
+      const message = t("auth.support.apiSupport.passkeyRoutes.unknown.passkey.credential");
+      return c.json(passkeyRefused("passkey_unknown", message), 401);
     }
 
     return c.json(authResult);

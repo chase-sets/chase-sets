@@ -35,7 +35,7 @@ fn the_rules_are_the_incumbent_text() {
             domain,
             "function parseAccountEnforcementReference(",
             "function normalizeIsoTimestamp(",
-            0xd6b2_6665_b986_429f,
+            0xe90a_a90b_51dc_030b,
         ),
         (
             domain,
@@ -70,7 +70,41 @@ fn the_rules_are_the_incumbent_text() {
     assert!(changed.is_empty(), "{changed:#?}");
 }
 
-/// The profile redaction runner's tests cover the enforcement records.
+/// The profile redaction runner's tests cover the rest of the enforcement records.
+#[test]
+fn an_enforcement_may_name_any_support_request() {
+    let suspended = |request: Value| {
+        let history = [
+            event("created", json!({ "accountId": "acc_1", "name": "Seller" })),
+            event(
+                "suspended",
+                json!({ "enforcement": {
+                    "version": 1,
+                    "enforcementActionId": "enf_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                    "reason": "policy-violation",
+                    "reference": { "kind": "support-request", "supportRequestId": request },
+                } }),
+            ),
+        ];
+        fold(history.iter().map(|(kind, data)| (kind.as_str(), data)))
+            .map(|account| account.status == Status::Suspended)
+    };
+    for request in [
+        "sup_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "sup_0123456789abcdef0123456789",
+        "sup_seed_case_1",
+    ] {
+        assert_eq!(suspended(json!(request)), Ok(true), "{request}");
+    }
+    for request in [json!("sup_1"), json!("sup_seed_"), json!(1), Value::Null] {
+        assert_eq!(
+            suspended(request.clone()),
+            Err(Refused::Throws),
+            "{request}"
+        );
+    }
+}
+
 #[test]
 fn the_window_and_the_founding_badge_fold_as_the_incumbents() {
     let created = || event("created", json!({ "accountId": "acc_1", "name": "Seller" }));

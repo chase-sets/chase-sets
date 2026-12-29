@@ -94,7 +94,10 @@ misspelled hand-back cannot pass for one.
    value that is not a positive number stops the start, or for
    `READ_CONSISTENCY_HANDLED_EVENTS_ENABLED` one that is not a boolean. Without
    `DATABASE_POOL_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS` the server ends a transaction that asks nothing
-   for 15 seconds, as it does the TypeScript API's.
+   for 15 seconds, as it does the TypeScript API's. A route with limits of its own keeps them whatever
+   `READ_CONSISTENCY_TIMEOUT_MS` and `READ_CONSISTENCY_POLL_INTERVAL_MS` say, as there. Two settings are
+   not read: `READ_CONSISTENCY_ROUTE_TUNING_JSON` and `READ_CONSISTENCY_EXACT_DEPENDENCY_MODE`. Before
+   either is set, hand the routes it is for back to the TypeScript API.
 6. `PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED` and `PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS`:
    the TypeScript API's settings of the same names. They turn commit wakes off, or leave them on for
    the named contexts. A context has them if its entry in the wake registry says so

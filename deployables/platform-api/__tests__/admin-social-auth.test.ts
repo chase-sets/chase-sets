@@ -125,6 +125,8 @@ function fixture(initial: Membership[], hostedDomain = WORKSPACE) {
               role_permissions: ["platform-feedback.view"],
             })),
         };
+      } else if (sql.includes("FROM auth_identity_users") && sql.includes("status <> 'active'")) {
+        return { rows: userStatus === "active" ? [] : [{}] };
       } else if (sql.includes("FROM auth_identity_user_emails") || sql.includes("FROM auth_identity_users")) {
         return { rows: [{ user_id: USER, status: userStatus }] };
       } else if (

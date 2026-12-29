@@ -8,6 +8,7 @@ import { insertCreatedAuthIdentityAccountMirror, normalizeAuthPhoneNumber } from
 import { insertPhoneCodeToken, verifyPhoneCodeToken } from "../auth-support/store";
 import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
 import { startInteractiveAuth, type AuthServices } from "../runtime-support/services";
+import { isUserUnavailable } from "../runtime-support/user-availability";
 import {
   createIdentityMutations,
   createOwnedUserDisplayName,
@@ -17,6 +18,7 @@ import {
   readRegistrationConsentRejection,
   readIdentityDisplayNameRejection,
   resolveUnaffirmedRegistrationConsent,
+  userUnavailable,
   type AuthApiApp,
 } from "./support";
 import { requireRegistrationAdmission } from "./registration-gates";
@@ -191,6 +193,8 @@ export function registerPhoneCodeRoutes(app: AuthApiApp, services: AuthServices)
 
       return jsonWithMutationReceipts(c, authResult, 200, [identity]);
     }
+
+    if (isUserUnavailable(user)) return c.json(userUnavailable(), 403);
 
     if (!user.auth_methods.includes("sms-code")) {
       await identityMutations.enableSmsCode({ userId: user.user_id });

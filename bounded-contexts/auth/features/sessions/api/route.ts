@@ -1,3 +1,4 @@
+import { actsAsPlatformAdmin } from "@chase-sets/auth-context";
 import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import type { AuthApiEnv } from "../../../api";
@@ -10,10 +11,7 @@ function canManageSession(
   session: Readonly<{ session_id: string; user_id: string }>,
 ) {
   return (
-    !actor ||
-    actor.roleKey === "platform-admin" ||
-    actor.sessionId === session.session_id ||
-    actor.userId === session.user_id
+    !actor || actsAsPlatformAdmin(actor) || actor.sessionId === session.session_id || actor.userId === session.user_id
   );
 }
 
@@ -118,7 +116,7 @@ export function sessionRoutes(services: SessionServices) {
     const actor = c.var.actor;
     const { search, status, limit, offset } = c.req.query();
     // Anyone but a platform admin lists exactly their own sessions; search is staff's.
-    const scoped = actor && actor.roleKey !== "platform-admin";
+    const scoped = actor && !actsAsPlatformAdmin(actor);
     const result = await services.listSessions({
       ...(scoped ? { userId: actor.userId } : { search }),
       status,

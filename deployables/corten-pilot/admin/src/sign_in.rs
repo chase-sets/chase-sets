@@ -39,7 +39,7 @@ use serde_json::{Value, json};
 use crate::{
     api::{ApiError, Caller},
     app::{Config, Shared},
-    text::SignInMsg,
+    text::{Pilot, SignInMsg},
     views::{self, Layout},
 };
 
@@ -226,6 +226,8 @@ pub struct SignInScreen {
     pub identifier: Option<(String, Kind)>,
     pub method: Option<Method>,
     pub error: Option<&'static str>,
+    /// The passkey sent, when Auth has no such one.
+    pub unknown_passkey: Option<String>,
     pub social_error: Option<&'static str>,
     pub notice: Option<Notice>,
 }
@@ -239,6 +241,7 @@ impl SignInScreen {
             identifier,
             method,
             error: None,
+            unknown_passkey: None,
             notice: None,
             ask,
         }
@@ -277,7 +280,7 @@ pub fn label(t: SignInMsg, method: Method) -> &'static str {
 }
 
 /// A sign-in's refusal in the page's words, and the status the page has.
-fn refusal(t: SignInMsg, intent: &str, error: &ApiError) -> (StatusCode, &'static str) {
+fn refusal(t: SignInMsg, p: Pilot, intent: &str, error: &ApiError) -> (StatusCode, &'static str) {
     let refused = Refusal::of(intent, error);
     let message = match refused {
         Refusal::Unavailable => t.host_sign_in_temporarily_unavailable(),
@@ -287,6 +290,9 @@ fn refusal(t: SignInMsg, intent: &str, error: &ApiError) -> (StatusCode, &'stati
         Refusal::InvitationRequired => t.gate_registration_requires_an_invitation(),
         Refusal::DisposableEmail => t.gate_disposable_email_domains_are_not_allowed(),
         Refusal::ConsentUnavailable => t.social_registration_consent_unavailable(),
+        Refusal::PasskeyUnknown => p.sign_in_passkey_unknown(),
+        Refusal::PasskeyRefused => p.sign_in_passkey_refused(),
+        Refusal::PasskeyUnconfirmed => p.sign_in_passkey_unconfirmed(),
         Refusal::RateLimited => t.host_rate_limited(),
         Refusal::Failed => t.host_request_failed(),
     };
@@ -536,8 +542,9 @@ pub(crate) async fn write(
         screen.method = Some(method);
     }
     let failed = |mut screen: SignInScreen, error: ApiError| {
-        let (status, message) = refusal(t, intent, &error);
+        let (status, message) = refusal(t, req.t(), intent, &error);
         screen.error = Some(message);
+        screen.unknown_passkey = form.credential().unknown_to_auth(&error);
         render(&req, status, &screen)
     };
     let started = match intent {
@@ -718,7 +725,7 @@ pub(crate) async fn select(
             render(&req, StatusCode::FORBIDDEN, &screen)
         }
         Err(error) => {
-            let refused = refusal(req.t(), "account-selection", &error);
+            let refused = refusal(req.t(), req.t(), "account-selection", &error);
             select_render(&req, &caller, client, token, &back, Some(refused)).await
         }
     }

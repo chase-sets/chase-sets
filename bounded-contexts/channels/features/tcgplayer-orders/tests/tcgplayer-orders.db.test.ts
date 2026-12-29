@@ -332,6 +332,123 @@ describeDb("TCGplayer connector sale interpretation", () => {
       expect(await scan()).toMatchObject({ status: "importing" });
     });
   });
+  describe("sold orders that left TCGplayer's list", () => {
+    const day = 86_400;
+    const at = historyClock(200 * day * 1000);
+    const listed = "a".repeat(64);
+    const members = async () =>
+      (
+        await pools.channels.query<{ order_number: string }>(
+          "SELECT order_number FROM channel_order_history_members ORDER BY order_number",
+        )
+      ).rows.map((row) => row.order_number);
+    /** One pass that lists `references` and answers every detail it asks for. */
+    const pass = async (
+      start: number,
+      references: readonly string[],
+      details: Readonly<Record<string, HistoricalOrder | "missing" | "unavailable">> = {},
+    ) => {
+      const claim = (seconds: number) =>
+        withPgTransaction(pools.channels, (tx) => claimHistory(tx, historyScope, "granted", at(seconds)));
+      const settle = (lease: string, result: Parameters<typeof settleHistory>[3], seconds: number) =>
+        withPgTransaction(pools.channels, (tx) => settleHistory(tx, historyScope, lease, result, at(seconds)));
+      const page = (await claim(start))!;
+      expect(page).toMatchObject({ orderNumber: null, offset: 0 });
+      await settle(
+        page.lease,
+        {
+          kind: "page",
+          seller: historySeller,
+          references: [...references],
+          total: references.length,
+          signatures: references.map(() => listed),
+        },
+        start + 2,
+      );
+      const read: string[] = [];
+      let seconds = start + 3;
+      for (let work = await claim(seconds); work?.orderNumber; work = await claim(seconds)) {
+        const answer = details[work.orderNumber];
+        read.push(work.orderNumber);
+        await settle(
+          work.lease,
+          answer === "missing" || answer === "unavailable"
+            ? { kind: answer }
+            : { kind: "detail", seller: historySeller, order: answer! },
+          seconds + 2,
+        );
+        seconds += answer === "unavailable" ? 303 : 3;
+      }
+      return read;
+    };
+    const sell = async (...orders: HistoricalOrder[]) => {
+      await enableAutomaticSales(at(0));
+      await pass(
+        10,
+        orders.map((sold) => sold.orderNumber),
+        Object.fromEntries(orders.map((sold) => [sold.orderNumber, sold])),
+      );
+      await runtime().interpretConnection("connection-1");
+    };
+
+    it("asks for each once a day until it is delivered, completed or cancelled, and tells the seller", async () => {
+      const [gone, done] = [soldOrder("GONE", at(5), { status: "shipped" }), soldOrder("DONE", at(6))];
+      await sell(gone, done);
+      const before = (await openOrderAttention()).length;
+      const left = 95 * day;
+      expect(await pass(left, [], { GONE: gone, DONE: { ...done, status: "delivered" } })).toEqual(["DONE", "GONE"]);
+      expect(await pass(left + 7_200, [])).toEqual([]);
+      expect(await members()).toEqual(["GONE"]);
+      expect(await openOrderAttention()).toHaveLength(before);
+
+      expect(await pass(left + day + 7_200, [], { GONE: { ...gone, status: "cancelled" } })).toEqual(["GONE"]);
+      await runtime().interpretConnection("connection-1");
+      expect(await openOrderAttention()).toContainEqual({
+        order_reference: "GONE",
+        reason: "tcgplayer-order-cancelled",
+      });
+      expect(await pass(left + 3 * day, [])).toEqual([]);
+      expect(await members()).toEqual([]);
+    });
+    it("follows only orders whose sale is recorded here, for a month after the list ends", async () => {
+      const before = soldOrder("BEFORE", at(-day));
+      await pass(0, ["BEFORE"], { BEFORE: before });
+      await enableAutomaticSales(at(3_700));
+      const sold = soldOrder("SOLD", at(3_705), { status: "other" });
+      await pass(7_300, ["BEFORE", "SOLD"], { BEFORE: before, SOLD: sold });
+      expect(await pass(95 * day, [], { SOLD: sold })).toEqual(["SOLD"]);
+      expect(await members()).toEqual(["SOLD"]);
+      expect(await pass(119 * day, [], { SOLD: sold })).toEqual(["SOLD"]);
+      expect(await pass(121 * day, [])).toEqual([]);
+      expect(await members()).toEqual([]);
+    });
+    it("keeps an order a pass missed or could not read, and waits a day before it asks again", async () => {
+      const sold = soldOrder("SOLD", at(5));
+      await sell(sold);
+      // The list moved while it was read. The order is listed again later, with nothing new to read.
+      expect(await pass(2 * day, [], { SOLD: sold })).toEqual(["SOLD"]);
+      expect(await pass(2 * day + 3_700, ["SOLD"])).toEqual([]);
+      expect(await pass(95 * day, [], { SOLD: "unavailable" })).toEqual(["SOLD", "SOLD", "SOLD"]);
+      expect(await pass(95 * day + 7_200, [])).toEqual([]);
+      expect(await pass(96 * day + 7_200, [], { SOLD: "missing" })).toEqual(["SOLD"]);
+      expect(await pass(98 * day, [], { SOLD: { ...sold, status: "completed" } })).toEqual(["SOLD"]);
+      expect(await pass(99 * day, [])).toEqual([]);
+      expect(await members()).toEqual([]);
+    });
+    it("asks for at most 25 in one pass, those waiting longest first", async () => {
+      const orders = Array.from({ length: 30 }, (_, index) =>
+        soldOrder(`S${String(index).padStart(2, "0")}`, at(5 + index), { status: "shipped" }),
+      );
+      const names = orders.map((sold) => sold.orderNumber);
+      const details = Object.fromEntries(orders.map((sold) => [sold.orderNumber, sold]));
+      await sell(...orders);
+      const left = 95 * day;
+      expect(await pass(left, [], details)).toEqual(names.slice(0, 25));
+      expect(await pass(left + 7_200, [], details)).toEqual(names.slice(25));
+      expect(await pass(left + 14_400, [], details)).toEqual([]);
+      expect(await members()).toEqual(names);
+    });
+  });
   it("does not let an unreadable detail strand later orders or count toward observed coverage", async () => {
     const scope = { accountId: "account-1", connectionId: "connection-1", pairingId: "pair-1" };
     const db = pools.channels;
@@ -2106,6 +2223,49 @@ describeDb("TCGplayer connector sale interpretation", () => {
         )
       ).rows,
     ).toHaveLength(1);
+  });
+  it("tcgplayer-order-steady-state: reads waiting together are handled in the order they arrived, past 99 and past 999", async () => {
+    const waiting = async (first: number, reads: readonly TcgplayerOrderRecord[]) => {
+      await pools.channels.query(
+        `ALTER TABLE channel_connector_inbound_events ALTER COLUMN admitted_sequence RESTART WITH ${first}`,
+      );
+      for (const read of reads) await admit(read);
+    };
+    const bought = { ...order, orderNumber: "CANCELLED-LATER" };
+    await waiting(99, [bought, { ...bought, pullId: "later-pull", cancelled: true }]);
+    const changed = { ...order, orderNumber: "CHANGED-LATER" };
+    await waiting(999, [changed, { ...changed, pullId: "later-pull", lines: [{ ...order.lines[0]!, quantity: 1 }] }]);
+    await runtime().interpretConnection("connection-1");
+    // Each order's first read is the sale; what a later read says is the seller's to check.
+    expect((await sales()).map((sale) => sale.payload.requestedQuantity)).toEqual([2, 2]);
+    expect(await openOrderAttention()).toEqual([
+      { order_reference: "CANCELLED-LATER", reason: "backdated-sale" },
+      { order_reference: "CANCELLED-LATER", reason: "tcgplayer-order-cancelled" },
+      { order_reference: "CHANGED-LATER", reason: "backdated-sale" },
+      { order_reference: "CHANGED-LATER", reason: "tcgplayer-order-recording-refused" },
+    ]);
+  });
+  it("history-absorption: a read of an order with very many reads still sees the newest one", async () => {
+    const at = historyClock(2 * 3_600_000);
+    await enableAutomaticSales(at(0));
+    const record = {
+      ...order,
+      pullId: historyAbsorptionPullId,
+      orderNumber: "MANY",
+      soldAt: at(5).toISOString(),
+    };
+    await pools.channels.query(
+      `INSERT INTO channel_order_observations
+         (provider_event_id,connection_id,account_id,sequence,pull_id,order_reference,record,state,received_at)
+       SELECT 'many-'||n,'connection-1','account-1',n,$1,'MANY',$2::jsonb,
+         CASE n WHEN 999 THEN 'pending' ELSE 'completed' END,now() FROM generate_series(0,1000) AS n`,
+      [historyAbsorptionPullId, JSON.stringify(record)],
+    );
+    await runtime().interpretConnection("connection-1");
+    // Read 1000 replaced read 999, so read 999 has nothing left to do or to ask.
+    expect((await historyObservations()).filter((row) => row.state !== "completed")).toEqual([]);
+    expect(await openOrderAttention()).toEqual([]);
+    expect(await sales()).toHaveLength(0);
   });
   it("channel-order-observation-idempotency: admission crash, concurrent interpretation and changed cancellation publish once", async () => {
     await prepareFulfillment();
