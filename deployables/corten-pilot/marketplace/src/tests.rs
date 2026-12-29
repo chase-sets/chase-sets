@@ -31690,6 +31690,7 @@ fn live_return(id: &str, buyer: bool) -> Option<Value> {
     let mut row = ended_return("sup_failed", buyer)?;
     row["support_request_id"] = json!(id);
     row["case_presentation"] = json!("decision-made");
+    row["flow"]["title"] = json!("Product arrived damaged");
     row["return_refund_gate_status"] = json!(gate);
     row["returnEnding"] = Value::Null;
     let shipping = &mut row["return_shipping"];
@@ -39913,6 +39914,21 @@ async fn a_purchase_intent_is_the_pilots_page_and_submit_offer_shows_the_offer()
     let (_, confirm) = checkout_writes(&pilot).pop().unwrap();
     assert_eq!(confirm["shippingAddress"]["shippingAddressId"], "adr_home", "{confirm}");
     assert_eq!(confirm["shippingAddress"]["line1"], "42 Binder Lane", "{confirm}");
+
+    // A saved address typed over is the address typed: an offer has no totals step to show it otherwise.
+    assert!(delivery.contains(r#"name="shippingDrawnAddressId" value="adr_home""#), "{delivery}");
+    let drawn = hidden(&delivery, "reviewedShippingAddressSignature").replace("&quot;", "\"");
+    let drawn = percent_encoding::utf8_percent_encode(&drawn, percent_encoding::NON_ALPHANUMERIC);
+    let typed = format!(
+        "{saved}&shippingDrawnAddressId=adr_home&reviewedShippingAddressSignature={drawn}&shippingName=Demo+Collector\
+         &shippingLine1=42+Binder+Lane&shippingLine2=Unit+9&shippingCity=Evanston&shippingState=IL&shippingPostalCode=60201\
+         &shippingCountry=US"
+    );
+    let (status, _, html) = pilot.send(post("/checkout/buy/session/chk_offer", "payer", &typed, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    let (_, confirm) = checkout_writes(&pilot).pop().unwrap();
+    assert_eq!(confirm["shippingAddress"]["line2"], "Unit 9", "{confirm}");
+    assert!(confirm["shippingAddress"]["shippingAddressId"].is_null(), "{confirm}");
 
     // A session whose offer was submitted is the offer's page.
     let (status, headers, _) = pilot.send(get("/checkout/buy/session/chk_offered", Some("payer"))).await;

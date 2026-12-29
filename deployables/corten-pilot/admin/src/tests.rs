@@ -9641,9 +9641,14 @@ async fn an_amount_with_another_outcome_than_a_partial_refund_is_not_sent_and_th
     }
     assert!(pilot.calls_to(SUPPORT_REQUESTS).iter().all(|c| c.method != Method::POST), "nothing was decided");
 
-    // A full refund without an amount is sent as it was, and so is any answer the API refuses.
-    let (status, _, _) = pilot.send(post_as("support-agent", at, &form.replace("10.00", ""), false)).await;
-    assert_eq!(status, StatusCode::SEE_OTHER);
+    // Without an amount it is sent. This stand-in refuses every full refund, and the form keeps what was typed then too.
+    let (status, _, html) = pilot.send(post_as("support-agent", at, &form.replace("10.00", ""), false)).await;
+    let sent = pilot.calls_to(SUPPORT_REQUESTS).into_iter().rfind(|c| c.method == Method::POST).unwrap();
+    assert_eq!(sent.path, format!("{SUPPORT_REQUESTS}/ops/req_1/resolve"));
+    let body: Value = serde_json::from_str(&sent.body).unwrap();
+    assert_eq!((&body["resolutionType"], &body["refundAmount"]), (&json!("full-refund"), &Value::Null), "{body}");
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(html.contains(">Ten back</textarea>"), "{html}");
 }
 
 #[tokio::test]

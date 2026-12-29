@@ -572,6 +572,7 @@ fn CheckoutFormPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
             <input type="hidden" name={f.payment_method_category} value={&screen.method}>
             <input type="hidden" name={f.reviewed_shipping_option} value={option}>
             <input type="hidden" name={f.reviewed_shipping_address_signature} value={signature(a)}>
+            <input type="hidden" name={f.shipping_drawn_address_id} value={&picked}>
             <input
                 type="hidden"
                 name={f.acknowledged_material_changes}

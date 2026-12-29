@@ -146,6 +146,8 @@ impl Edit {
 pub struct CheckoutForm {
     pub intent: String,
     pub shipping_address_id: String,
+    /// The saved address the fields below were drawn with.
+    pub shipping_drawn_address_id: String,
     pub shipping_name: String,
     pub shipping_company: String,
     pub shipping_line1: String,
@@ -2206,6 +2208,46 @@ mod tests {
         assert_eq!((sent.name.as_str(), sent.state.as_str(), sent.country.as_str()), ("Ada", "IL", "US"));
         assert!(complete(&sent) && sent.shipping_address_id.is_none());
         assert_eq!(signature(&sent), signature(&SessionAddress { state: "il".into(), ..sent.clone() }));
+    }
+
+    #[test]
+    fn a_saved_address_typed_over_is_the_address_typed() {
+        let drawn = from_saved(&home());
+        // The form as the page drew it: the saved address picked and its fields filled in.
+        let form = || CheckoutForm {
+            shipping_address_id: "adr_home".into(),
+            shipping_drawn_address_id: "adr_home".into(),
+            reviewed_shipping_address_signature: signature(&drawn),
+            shipping_name: drawn.name.clone(),
+            shipping_company: drawn.company.clone().unwrap_or_default(),
+            shipping_line1: drawn.line1.clone(),
+            shipping_line2: drawn.line2.clone().unwrap_or_default(),
+            shipping_city: drawn.city.clone(),
+            shipping_state: drawn.state.clone(),
+            shipping_postal_code: drawn.postal_code.clone(),
+            shipping_country: "US".into(),
+            shipping_phone: drawn.phone.clone().unwrap_or_default(),
+            ..Default::default()
+        };
+        let id = |form: CheckoutForm| form.address(&[home()]).shipping_address_id;
+        // Left alone, or with only the email changed, it is the saved one.
+        assert_eq!(id(form()).as_deref(), Some("adr_home"));
+        let mailed = CheckoutForm { shipping_email: "other@example.test".into(), ..form() };
+        assert_eq!(id(mailed).as_deref(), Some("adr_home"));
+        // The page draws one country, so another country saved is not a change the buyer made.
+        let abroad = from_saved(&SavedAddress { country: "CA".into(), ..home() });
+        let abroad = CheckoutForm { reviewed_shipping_address_signature: signature(&abroad), ..form() };
+        assert_eq!(id(abroad).as_deref(), Some("adr_home"));
+        let typed = CheckoutForm { shipping_line2: "Unit 9".into(), ..form() }.address(&[home()]);
+        assert_eq!((typed.shipping_address_id.as_deref(), typed.line2.as_deref()), (None, Some("Unit 9")));
+        assert_eq!(typed.line1, "42 Binder Lane");
+        // Another saved address picked is that one, though the fields still show the first.
+        let work = SavedAddress { shipping_address_id: "adr_work".into(), line1: "1 Office Park".into(), ..home() };
+        let picked = CheckoutForm { shipping_address_id: "adr_work".into(), ..form() }.address(&[home(), work]);
+        assert_eq!((picked.shipping_address_id.as_deref(), picked.line1.as_str()), (Some("adr_work"), "1 Office Park"));
+        // A page opened before this field existed sends the saved one, as it did.
+        let old = CheckoutForm { shipping_drawn_address_id: String::new(), shipping_line2: "Unit 9".into(), ..form() };
+        assert_eq!(id(old).as_deref(), Some("adr_home"));
     }
 
     #[test]
