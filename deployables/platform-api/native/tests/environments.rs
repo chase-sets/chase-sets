@@ -1,5 +1,5 @@
-//! What the chart gives this host in staging and in previews: every name in it is one the host knows, and a
-//! change that a context gains is answered there only once somebody decided so.
+//! What the chart gives this host in staging, in previews and in production: every name in it is one the host
+//! knows, and a change that a context gains is answered there only once somebody decided so.
 
 use chase_sets_api_mounts::Asked;
 use chase_sets_platform_api::{CONTEXTS, config::Config};
@@ -7,8 +7,10 @@ use corten::http::{HeaderMap, HeaderName, HeaderValue, Method};
 
 const STAGING: &str = include_str!("../../../../infrastructure/helm/platform/values.staging.yaml");
 const PREVIEW: &str = include_str!("../../../../infrastructure/helm/platform/values.preview.yaml");
+const PRODUCTION: &str =
+    include_str!("../../../../infrastructure/helm/platform/values.production.yaml");
 
-/// The changes both make natively. Another one goes here, unless `nativeApiStagingExcept` of
+/// The changes staging and previews make natively. Another one goes here, unless `nativeApiStagingExcept` of
 /// `scripts/render-platform-helm-values.mjs` leaves it to the TypeScript API, by its own name or by its
 /// context's.
 const CHANGES: &[&str] = &[
@@ -82,4 +84,9 @@ fn a_change_is_native_only_where_that_was_decided() {
     for (environment, values) in [("staging", STAGING), ("preview", PREVIEW)] {
         assert_eq!(changes(values), CHANGES, "{environment}");
     }
+}
+
+#[test]
+fn production_makes_no_change_natively() {
+    assert_eq!(changes(PRODUCTION), [""; 0]);
 }
