@@ -564,8 +564,8 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
   };
 }
 
-// The contexts the API's native host answers, each with the other contexts whose databases it reads
-// (`reads` in the context's crate). Taking one out hands it back to the TypeScript API.
+// The contexts the API's native host answers in staging and previews, each with the other contexts whose
+// databases it reads (`reads` in the context's crate). Taking one out hands it back to the TypeScript API.
 export const nativeApiContexts = {
   checkout: [],
   collections: ["catalog"],
@@ -575,6 +575,27 @@ export const nativeApiContexts = {
   payments: ["commercial-terms", "settlement"],
   settlement: [],
 };
+
+// Those staging's host answers: the ones above, and these, which previews leave to the TypeScript API.
+export const nativeApiStagingContexts = {
+  ...nativeApiContexts,
+  channels: ["fulfillment", "inventory", "ordering", "settlement"],
+  fulfillment: ["ordering"],
+  "platform-operations": [],
+  pricing: ["catalog", "marketplace", "commercial-terms"],
+  "public-presence": [],
+};
+
+// What staging leaves to the TypeScript API: `<context>:writes` for every write a context has or gains, or a
+// single route as the context's crate has it (`POST /api/...`). The host's own tests refuse a name it does
+// not have, and a native write that nobody decided on.
+export const nativeApiStagingExcept = [
+  "channels:writes",
+  "fulfillment:writes",
+  "platform-operations:writes",
+  "pricing:writes",
+  "public-presence:writes",
+];
 
 // The TypeScript API's settings that only one of these contexts reads (`settings` in its crate).
 const listingPhotoSettings = ["CATALOG_ASSET_PUBLIC_BASE_URL", "CHASE_SETS_RUNTIME_PROFILE"];
@@ -629,15 +650,23 @@ export const nativeApiRelay = {
   terminationGracePeriodSeconds: 60,
 };
 
-// The same host where it answers the contexts above itself: staging and previews.
-export const nativeApiHost = {
-  ...nativeApiRelay,
-  nativeHost: {
-    ...nativeApiRelay.nativeHost,
-    env: { PLATFORM_API_NATIVE_CONTEXTS: Object.keys(nativeApiContexts).join(",") },
-    componentEnv: nativeApiSettings(nativeApiContexts),
-  },
-};
+/** The same host where it answers contexts itself. */
+function nativeApiHostOf(contexts, except = []) {
+  return {
+    ...nativeApiRelay,
+    nativeHost: {
+      ...nativeApiRelay.nativeHost,
+      env: {
+        PLATFORM_API_NATIVE_CONTEXTS: Object.keys(contexts).sort().join(","),
+        ...(except.length > 0 ? { PLATFORM_API_NATIVE_EXCEPT: except.join(",") } : {}),
+      },
+      componentEnv: nativeApiSettings(contexts),
+    },
+  };
+}
+
+export const nativeApiPreviewHost = nativeApiHostOf(nativeApiContexts);
+export const nativeApiStagingHost = nativeApiHostOf(nativeApiStagingContexts, nativeApiStagingExcept);
 
 export const doksStagingApiOverrides = {
   // The cutover-evidence battery fans authenticated setup across many
@@ -676,7 +705,7 @@ export const doksStagingApiOverrides = {
     },
   },
   rollout: rolloutValues(true, true, "/health/ready"),
-  ...nativeApiHost,
+  ...nativeApiStagingHost,
 };
 
 // Staging workers had no request, so KEDA's extra pods landed on the small node
@@ -1169,7 +1198,7 @@ export function buildPlatformHelmPreviewValues(options = {}) {
           name,
           {
             resources: previewResources(name),
-            ...(name === "platform-api" ? nativeApiHost : {}),
+            ...(name === "platform-api" ? nativeApiPreviewHost : {}),
             ...(name === "platform-worker" ? previewWorker : {}),
           },
         ]),
