@@ -1,4 +1,4 @@
-import type { EventStoreContext } from "@chase-sets/event-core/event-store";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import type { Bench } from "./bench";
