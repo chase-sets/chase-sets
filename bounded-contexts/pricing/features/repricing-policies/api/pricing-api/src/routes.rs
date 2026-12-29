@@ -3,8 +3,8 @@
 
 use crate::{
     CATALOG, MARKETPLACE, NAME, TERMS, activity, attention, authoring, budget, bulk, cancel,
-    categories, drafts, dry_runs, economics::Economics, health, maker::Maker, market, market_pages,
-    overrides, policies, recommendations, requests, upload,
+    categories, changes, drafts, dry_runs, economics::Economics, health, maker::Maker, market,
+    market_pages, overrides, policies, recommendations, requests, upload, writer::Writer,
 };
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
@@ -20,6 +20,11 @@ const CANCEL: &str = "/api/marketplace/account/bulk-reprice/jobs/{jobId}/cancel"
 const POLICIES: &str = "/api/marketplace/account/repricing-policies";
 const POLICY: &str = "/api/marketplace/account/repricing-policies/{policyId}";
 const HALT: &str = "/api/marketplace/account/repricing-policies/halt";
+const REVISE: &str = "/api/marketplace/account/repricing-policies/{policyId}/revise";
+const SHIPPING: &str = "/api/marketplace/account/repricing-policies/{policyId}/shipping-terms";
+const PAUSE: &str = "/api/marketplace/account/repricing-policies/{policyId}/pause";
+const RESUME: &str = "/api/marketplace/account/repricing-policies/{policyId}/resume";
+const DELETE: &str = "/api/marketplace/account/repricing-policies/{policyId}/delete";
 const REQUESTS: &str = "/api/marketplace/account/repricing-policies/configuration-requests";
 const ATTENTION: &str = "/api/marketplace/account/repricing-policies/attention-summary";
 const ACTIVITY: &str = "/api/marketplace/account/repricing-policies/{policyId}/activity";
@@ -35,6 +40,7 @@ const TRACES: &str = "/api/marketplace/account/repricing-policies/dry-runs/{dryR
 const HEALTH: &str = "/api/marketplace/account/pricing-health";
 const COMPUTE: &str = "/api/marketplace/account/pricing-health/{policyId}/compute";
 const COMPARE: &str = "/api/marketplace/account/pricing-health/{policyId}/compare";
+const APPLY_GOAL: &str = "/api/marketplace/account/pricing-health/{policyId}/apply-goal";
 const RECOMMENDATIONS: &str = "/api/marketplace/account/recommendations";
 const RECOMMENDATION: &str = "/api/marketplace/account/recommendations/{id}";
 const RECOMMENDATION_JOB: &str = "/api/marketplace/account/recommendation-jobs/{jobId}";
@@ -152,6 +158,14 @@ pub static CONTEXT: Context = Context {
             change(DRY_RUNS, SILENT),
             change(COMPUTE, SILENT),
             change(COMPARE, SILENT),
+            change(APPLY_GOAL, SILENT),
+            change(POLICIES, SILENT),
+            change(HALT, SILENT),
+            change(REVISE, SILENT),
+            change(SHIPPING, SILENT),
+            change(PAUSE, SILENT),
+            change(RESUME, SILENT),
+            change(DELETE, SILENT),
         ],
         relayed: &[],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
@@ -256,6 +270,7 @@ impl Routes {
     }
 
     async fn change(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+        use changes::Command;
         use overrides::Change::{Clear, ClearAll, Set};
         match rule.path {
             BULK => return upload::start(&self.db, call).await,
@@ -266,14 +281,30 @@ impl Routes {
             _ => {}
         }
         let maker = Maker::new(call.signed_in()?, call.trace.clone(), call.commits.clone());
+        let key = call.header("idempotency-key");
+        let key = key.as_deref();
         let (db, maker, body) = (&self.db, &maker, call.body);
         let policy = call.params.get("policyId");
+        let writer = &Writer {
+            db,
+            marketplace: &self.marketplace,
+            maker,
+        };
+        let turn = |command| changes::turn(writer, policy, key, command);
         match rule.path {
             PRESET => drafts::compile(body).await,
             SCOPE => drafts::scope(db, maker.account(), body).await,
             DRY_RUNS => dry_runs::request(db, maker, body).await,
             COMPUTE => health::compute(db, maker, policy).await,
             COMPARE => health::compare(db, maker, policy, body).await,
+            APPLY_GOAL => health::apply(writer, policy, key, body).await,
+            POLICIES => changes::create(writer, key, body).await,
+            HALT => changes::halt(writer, key, body).await,
+            REVISE => changes::revise(writer, policy, key, body).await,
+            SHIPPING => changes::ship(writer, policy, key, body).await,
+            PAUSE => turn(Command::Pause).await,
+            RESUME => turn(Command::Resume).await,
+            DELETE => turn(Command::Delete).await,
             REFRESH => requests::refresh(db, maker).await,
             APPLY => requests::apply(db, maker, body).await,
             DISMISS => requests::dismiss(db, maker, body).await,
@@ -362,6 +393,11 @@ mod tests {
                 r#"{"scope":{"kind":"native-marketplace"},"currency":"usd","expectedVersion":0,"clearedAt":"2026-12-01T10:00:00Z"}"#
             }
             SCOPE => r#"{"scope":{"kind":"all-listings"}}"#,
+            POLICIES => r#"{"dryRunId":"run_1","name":"A"}"#,
+            HALT => r#"{"engaged":true}"#,
+            APPLY_GOAL => {
+                r#"{"dryRunId":"run_1","targetRevision":1,"targetBodyHash":"t","candidateBodyHash":"c","goalId":"target-horizon","goalVersion":1,"parameters":{"horizonDays":30}}"#
+            }
             DRY_RUNS => {
                 r#"{"scope":{"kind":"all-listings"},"maxChangesPerDay":1,"rules":[{"conditions":[],"directive":{"currencyCode":"USD","anchorChain":[{"source":"last-sold"}],"offset":{"mode":"percent","percent":0},"floor":{"mode":"absolute","amount":"1.00"},"ceiling":null,"tolerance":{"mode":"percent","percent":0},"rounding":{"mode":"none"},"maxMovePercent":null,"terminal":{"kind":"hold"}}}]}"#
             }
@@ -485,6 +521,12 @@ mod tests {
                 r#"{"scope":{"kind":"all-listings"},"excludedListingIds":null}"#,
                 unsaid.clone(),
             ),
+            (POLICIES, "", unsaid.clone()),
+            (POLICIES, r#"{"dryRunId":"run_1","name":" "}"#, unsaid.clone()),
+            (HALT, "", unsaid.clone()),
+            (HALT, r#"{"engaged":"true"}"#, unsaid.clone()),
+            (APPLY_GOAL, "", unsaid.clone()),
+            (APPLY_GOAL, "{}", unsaid.clone()),
             (COMPARE, "{", goals(health::UNPARSED)),
             (COMPARE, "[]", goals(health::ONLY_GOALS)),
         ] {

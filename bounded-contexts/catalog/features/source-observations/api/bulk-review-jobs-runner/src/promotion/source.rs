@@ -16,6 +16,8 @@ const EVIDENCE_PART: &str = "normalized-evidence-chunk-recorded";
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Revision {
     pub id: String,
+    /// The sync run that recorded it.
+    pub run: Option<String>,
     pub provider: String,
     pub external: String,
     pub language: String,
@@ -216,6 +218,7 @@ impl Fold {
         let label = |of| format!("Source observation source {of}");
         self.now = Revision {
             id: said("observationId"),
+            run: text(record, "syncRunId").map(str::to_owned),
             provider: said("providerKey"),
             external: said("externalKey"),
             language: said("languageCode"),

@@ -689,7 +689,7 @@ fn unshipped_orders(account: &str, down: bool) -> Response {
     Json(orders).into_response()
 }
 
-/// Whether an account can ship what it sells: `acc_1` saved its setup and waits for an admin,
+/// Whether an account can ship what it sells: `acc_1` saved its setup and shipping was never turned on,
 /// `acc_big` has only prepaid labels on and chose to decide later, `acc_closed_trusted` had shipping on before
 /// saving a setup, and any other account has nothing.
 fn seller_shipping(account: &str, down: bool) -> Response {
@@ -8197,7 +8197,7 @@ async fn a_platform_admin_turns_an_accounts_shipping_on_with_a_reason() {
     };
     let (_, _, html) = pilot.send(get("/access/accounts/acc_1", Some("access-admin"))).await;
     let waiting = card(&html);
-    for words in ["can't confirm a sale until shipping is on", "Use prepaid labels", "Turn shipping on", r#"value="initialize""#]
+    for words in ["shipping turns on by itself the next time", "Use prepaid labels", "Turn shipping on", r#"value="initialize""#]
     {
         assert!(waiting.replace("&#39;", "'").contains(words), "{words}: {waiting}");
     }
@@ -8216,11 +8216,14 @@ async fn a_platform_admin_turns_an_accounts_shipping_on_with_a_reason() {
     let (_, _, html) = pilot.send(get("/access/accounts/acc_closed", Some("access-admin"))).await;
     let closed = card(&html);
     assert!(closed.contains("Not saved yet") && !closed.contains("<form"), "a closed account is not turned on: {closed}");
-    assert!(!closed.contains("You can turn shipping on"), "{closed}");
+    assert!(!closed.contains("Shipping turns on by itself"), "{closed}");
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_held", Some("access-admin"))).await;
+    let unsaved = card(&html);
+    assert!(unsaved.contains("Shipping turns on by itself when they do"), "{unsaved}");
     let (_, _, html) = pilot.send(get("/access/accounts/acc_closed_trusted", Some("access-admin"))).await;
     let already = card(&html);
     assert_eq!(already.matches("<dd>On</dd>").count(), 2, "{already}");
-    assert!(!already.contains("You can turn shipping on"), "it is on already: {already}");
+    assert!(!already.contains("Shipping turns on by itself"), "it is on already: {already}");
     let (status, _, html) = pilot.send(get("/access/accounts/acc_1", Some("lagging-admin"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let unread = card(&html);

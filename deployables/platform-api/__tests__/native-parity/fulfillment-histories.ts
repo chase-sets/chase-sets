@@ -316,6 +316,8 @@ export const guestLists = {
   revoked: "revoked",
   left: "invalidated",
 } as const;
+/** Accounts that saved a setup before Fulfillment knew them, so that nobody has turned shipping on. */
+const awaiting = [accounts.recovery, accounts.platform];
 /** The same for setups nobody can have stored so. */
 export const oddLists = ["behind", "another", "more", "type", "unexplained", "nameless", "place", "support"] as const;
 const odd = (name: (typeof oddLists)[number], events: (owner: Owner) => readonly Stored[]): Appended => ({
@@ -329,6 +331,7 @@ const setups: readonly Appended[] = [
   { stream: streamOf(guest("revoked")), events: course(guest("revoked")) },
   { stream: streamOf(guest("left")), events: [...course(guest("left")), left(guest("left"), 4)] },
   { stream: streamOf(seller(accounts.stranger)), events: course(seller(accounts.stranger)) },
+  ...awaiting.map((account) => ({ stream: streamOf(seller(account)), events: [setUp(seller(account), 1)] })),
   odd("behind", (owner) => [setUp(owner, 2)]),
   odd("another", () => [setUp(guest("saved"), 1)]),
   odd("more", (owner) => [setUp(owner, 1, { later: true })]),
