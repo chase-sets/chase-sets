@@ -200,8 +200,13 @@ fn policy_href(id: &str) -> String {
 }
 
 /// A sample's result: its skip reason when it skipped, else its outcome (`repricingResultCopyKey`).
+/// One that a rule's last step decided says there was no starting price, unless the sample names one.
 fn result(t: RepricingMsg, trace: &RepricingTrace) -> String {
+    let no_start = trace.anchor.is_none();
     match (trace.outcome.as_str(), trace.skip_reason.as_deref()) {
+        ("skipped", Some("terminal-hold")) if no_start => t.activity_skip_terminal_hold_no_start().to_owned(),
+        ("pause-requested", _) if no_start => t.activity_outcome_pause_requested_no_start().to_owned(),
+        ("notify-only", _) if no_start => t.activity_outcome_notify_only_no_start().to_owned(),
         ("skipped", Some(reason)) => keyed(t, &format!("activity.skip.{}", reason.replace('-', "_"))),
         (outcome, _) => keyed(t, &format!("activity.outcome.{}", outcome.replace('-', "_"))),
     }
@@ -211,7 +216,7 @@ fn result(t: RepricingMsg, trace: &RepricingTrace) -> String {
 /// (`resolveRepricingAnchorWording`).
 fn anchor(t: RepricingMsg, trace: &RepricingTrace) -> String {
     if trace.anchor.is_none() {
-        return t.editor_mode_none().to_owned();
+        return t.activity_anchor_none().to_owned();
     }
     let wording = trace.anchor.as_ref().map_or_else(
         || t.editor_mode_none().to_owned(),

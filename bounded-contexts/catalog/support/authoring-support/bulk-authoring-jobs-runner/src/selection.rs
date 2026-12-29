@@ -192,9 +192,15 @@ pub const ITEMS: List = List {
      FROM catalog_admin_catalog_item_list_pages AS item
      WHERE (item.status = $1 OR ($1::text IS NULL AND item.status <> 'archived'))
        AND ($2::text IS NULL
+         OR item.catalog_item_id = $11
          OR item.title ILIKE $2 ESCAPE '\\'
          OR item.subtitle ILIKE $2 ESCAPE '\\'
          OR item.tags::text ILIKE $2 ESCAPE '\\'
+         OR EXISTS (
+           SELECT FROM catalog_admin_catalog_item_detail_pages AS detail
+           WHERE detail.catalog_item_id = item.catalog_item_id
+             AND detail.description ILIKE $2 ESCAPE '\\'
+         )
          OR EXISTS (
            SELECT FROM catalog_external_product_references AS source
            WHERE source.catalog_item_id = item.catalog_item_id
@@ -254,6 +260,8 @@ pub const ITEMS: List = List {
         Either("hasSourceReferences", FLAG),
         Either("hasImages", FLAG),
         Either("missingRequiredFields", FLAG),
+        // The whole id of an item, as part of one would find nearly all.
+        Text("search"),
     ],
     load: "SELECT catalog_item_id, title, status
      FROM catalog_admin_catalog_item_list_pages

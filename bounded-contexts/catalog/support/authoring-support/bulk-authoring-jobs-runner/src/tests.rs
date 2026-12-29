@@ -380,7 +380,7 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
             ("blueprint filters", 2285, 0x97d3_0693_ae4b_6660),
             ("category filters", 2088, 0xbb85_b6e7_5559_2352),
             ("reference data filters", 4753, 0xe495_3eb3_2e06_13fa),
-            ("item filters", 15024, 0x5850_23bb_da33_bd72),
+            ("item filters", 15427, 0x365b_bd7a_c803_558c),
         ]
     );
 }

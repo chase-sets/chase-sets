@@ -800,10 +800,14 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.activity.outcome.changed": "Price changed",
   "pricing.features.repricingPolicies.ui.activity.outcome.skipped": "No change",
   "pricing.features.repricingPolicies.ui.activity.outcome.pauseRequested": "Pause requested",
+  "pricing.features.repricingPolicies.ui.activity.outcome.pauseRequestedNoStart": "Pause requested: no starting price",
   "pricing.features.repricingPolicies.ui.activity.outcome.notifyOnly": "Listed for you to check",
+  "pricing.features.repricingPolicies.ui.activity.outcome.notifyOnlyNoStart":
+    "Listed for you to check: no starting price",
   "pricing.features.repricingPolicies.ui.activity.skip.withinTolerance": "Change too small to make",
   "pricing.features.repricingPolicies.ui.activity.skip.anchorChainExhausted": "No starting price available",
-  "pricing.features.repricingPolicies.ui.activity.skip.terminalHold": "Kept the current price",
+  "pricing.features.repricingPolicies.ui.activity.skip.terminalHold": "Price kept",
+  "pricing.features.repricingPolicies.ui.activity.skip.terminalHoldNoStart": "Price kept: no starting price",
   "pricing.features.repricingPolicies.ui.activity.skip.terminalPause": "Paused by your rule",
   "pricing.features.repricingPolicies.ui.activity.skip.terminalNotifyOnly":
     "Your rule keeps the price and lists it here",

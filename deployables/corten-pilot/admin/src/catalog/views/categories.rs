@@ -51,7 +51,6 @@ pub fn category_list<'a>(
     query: &'a url::CategoryQuery,
     screen: &'a ListScreen<Category>,
     create: Option<Draft<CategoryInput>>,
-    notice: Option<String>,
     bulk: Bulk<'a>,
 ) -> impl Render + 'a {
     let open = create.is_some();
@@ -102,7 +101,7 @@ pub fn category_list<'a>(
             <CategoryForm t={t} id={ids::CREATE} action={&create_action} create form={&create} />
         </CatalogDialog>
         {bulk_dialogs(t, p, bulk.preview, bulk.job)}
-        <Toasts p={p} notice={notice.as_ref()} />
+        <Toasts p={p} notice={None} />
     }
 }
 

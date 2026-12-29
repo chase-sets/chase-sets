@@ -660,6 +660,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "guest" => actor(&["guest-checkout.manage"]),
             // An account that sees items as a seller and may take offers.
             "trader" => actor(&["offers.view", "listings.view", "offers.manage"]),
+            "trader_full" => actor(&["offers.view", "listings.view", "offers.manage", "orders.view"]),
             // A trader of another account, whose listings could fill the item's offers (the
             // seller overlay's matches).
             "filler" => Json(json!({ "actor": {
@@ -2462,7 +2463,7 @@ fn sell_evidence(listing: &str, complete: bool) -> Value {
 /// onboarding and a code the page does not know).
 fn sell_payout(session: &str) -> Value {
     let (status, missing) = match session {
-        "trader" | "lister" | "lookout_moved" | "lookout_changed" => ("ready", json!([])),
+        "trader" | "trader_full" | "lister" | "lookout_moved" | "lookout_changed" => ("ready", json!([])),
         "lookout_pending" => ("pending", json!([])),
         "lookout_restricted" => ("restricted", json!(["individual.verification.document"])),
         _ => ("not-started", json!(["external_account", "provider-onboarding", "bank account", "tax.id"])),
@@ -2618,7 +2619,7 @@ fn sell_list_page(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
         _ => return None,
     };
     let guest = headers.get("x-checkout-anonymous-sell-list-id").and_then(|v| v.to_str().ok()).unwrap_or_default();
-    let has_lines = matches!(session, "trader" | "lister") || session.starts_with("lookout");
+    let has_lines = matches!(session, "trader" | "trader_full" | "lister") || session.starts_with("lookout");
     let sent: Value = serde_json::from_str(body).unwrap_or_default();
     Some(match (method.as_str(), rest) {
         ("GET", "") if waits_for(headers).as_deref() == Some("43") => refusal(
@@ -7179,6 +7180,15 @@ fn discovery_item(stand: &Stand, id: &str) -> Response {
             }
             Json(item).into_response()
         }
+        // The cheapest listing's seller has no room for another order; and nobody has.
+        "cheapest-full" | "all-full" => {
+            let mut item = item();
+            item["slug"] = json!(id);
+            for listing in item["market_listings"].as_array_mut().unwrap() {
+                listing["seller_at_capacity"] = json!(id == "all-full" || listing["listing_id"] == "lst_vault");
+            }
+            Json(item).into_response()
+        }
         "single" => {
             let mut item = item();
             item["slug"] = json!("single");
@@ -7676,6 +7686,29 @@ async fn the_rail_shows_the_chosen_listings_seller_badges_and_never_manual_payou
     assert!(!html.contains("data-seller-badges"), "{html}");
     let (_, _, html) = pilot.send(get(ITEM_PAGE, Some("buyer"))).await;
     assert!(!html.contains("data-seller-badges"), "{html}");
+}
+
+/// Best available is a listing that can be bought: one whose seller has no room for another order
+/// is passed over, and with nobody left the rail does not call the first one that.
+#[tokio::test]
+async fn the_best_available_listing_is_one_whose_seller_can_take_an_order() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/items/cheapest-full", Some("buyer"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html);
+    assert!(page.contains("Best available listing $412.50 Chase Sets \u{b7} 1 available"), "{page}");
+    assert!(html.contains(r#"<input type="hidden" name="lock" value="lst_chase">"#), "{html}");
+    assert!(!page.contains("Temporarily at capacity"), "{page}");
+    // The full one stays in the market, and is shown when it is asked for, as what it is.
+    assert!(page.contains("$389.00 Lowest price"), "{page}");
+    let (_, _, html) = pilot.send(get("/items/cheapest-full?listing=lst_vault", Some("buyer"))).await;
+    let page = text(&html);
+    assert!(page.contains("Selected listing $389.00") && page.contains("Temporarily at capacity"), "{page}");
+
+    let (_, _, html) = pilot.send(get("/items/all-full", Some("buyer"))).await;
+    let page = text(&html);
+    assert!(page.contains("Temporarily at capacity") && !page.contains("Best available listing"), "{page}");
+    assert!(page.contains("Buy this product $389.00 Card Vault"), "{page}");
 }
 
 #[tokio::test]
@@ -18288,6 +18321,8 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
         ("GET", "/sales/order-capacity") if session == "lookout" => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         // A shop with an empty queue has no order waiting to be sent.
         ("GET", "/sales/order-capacity") if session == "empty_shop" => Json(json!({ "open_order_count": 0 })).into_response(),
+        // As many as the limit allows.
+        ("GET", "/sales/order-capacity") if session == "trader_full" => Json(json!({ "open_order_count": 5 })).into_response(),
         ("GET", "/sales/order-capacity") => Json(json!({ "open_order_count": 3 })).into_response(),
         ("GET", "/seller-attention-queue") if session == "lookout" => StatusCode::SERVICE_UNAVAILABLE.into_response(),
         ("GET", "/seller-attention-queue") => Json(attention_queue(session)).into_response(),
@@ -20300,6 +20335,46 @@ async fn the_offer_matches_show_the_snapshot_and_each_match_with_its_actions() {
     let (inputs, _) = short.split_once("<button").unwrap();
     assert!(inputs.starts_with(r#"<input type="hidden" name="intent" value="add-selected-offer"><input type="hidden" name="attemptId" data-submit value=""#), "{short}");
     assert!(short.split("</form>").next().unwrap().contains("disabled"), "{short}");
+}
+
+/// At the open order limit no accepted offer becomes an order, so nothing says the seller can fill
+/// one now: the matches, an offer's page and the Sell List say what stands in the way.
+#[tokio::test]
+async fn a_seller_at_the_open_order_limit_is_told_before_accepting_an_offer() {
+    let pilot = Pilot::new().await;
+    let says = [
+        "You&#39;re at your open order limit",
+        "Your limit is 5. You can&#39;t take another order until you ship one or raise the limit.",
+    ];
+    for page in [OFFER_MATCHES, "/account/offers/matches/off_ready", SELL_LIST_PAGE, "/account/desk/offers"] {
+        let (status, _, html) = pilot.send(get(page, Some("trader_full"))).await;
+        assert_eq!(status, StatusCode::OK, "{page}: {html}");
+        let words = text(&html);
+        for say in says {
+            assert!(words.contains(say), "{page}: {say:?} in {words}");
+        }
+        assert_eq!(hrefs(&html, "Change the limit"), ["/account/listings"], "{page}: {html}");
+        assert!(!words.contains("You have enough"), "{page}: {words}");
+        // Below the limit, or where it cannot be read, nothing is said.
+        let (_, _, html) = pilot.send(get(page, Some("trader"))).await;
+        assert!(!text(&html).contains("open order limit"), "{page}: {html}");
+    }
+    let (_, _, html) = pilot.send(get(OFFER_MATCHES, Some("trader_full"))).await;
+    let words = text(&html);
+    assert!(words.contains("You can fill now 0") && words.contains("At your order limit"), "{words}");
+    assert!(words.contains("Not enough stock"), "a shortage is still said: {words}");
+    // What comes next on an offer's page agrees with the notice, and names the limit only once it is reached.
+    let accept = "Add it to your Sell List to review the final fees";
+    let first = "Ship an order or raise your limit first. Then add this offer to your Sell List";
+    for (session, says, never) in [("trader_full", first, accept), ("trader", accept, first)] {
+        let (_, _, html) = pilot.send(get("/account/offers/matches/off_ready", Some(session))).await;
+        let words = text(&html);
+        assert!(words.contains(says) && !words.contains(never), "{session}: {words}");
+    }
+    // The list drawn again on a change keeps saying it.
+    let events = pilot.events(get("/account/offers/matches/live?clock=UTC", Some("trader_full")), 1).await;
+    let data = &events[0].2;
+    assert!(data.contains("At your order limit") && data.contains("open order limit"), "{data}");
 }
 
 #[tokio::test]
@@ -22670,17 +22745,24 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
                 ("comp-percentile", "hard-ask", json!([]), json!([])),
                 ("lowest-competing-ask", "any-ask", json!([]), json!([])),
                 ("lowest-competing-ask", "any-ask", json!([]), json!(["band-binding"])),
-                ("market-estimate", "market-estimate", ask, json!([])),
+                ("market-estimate", "market-estimate", ask.clone(), json!([])),
                 ("last-sold", "last-sold", json!([]), json!([])),
                 ("curve-objective", "curve-objective", json!([]), json!([])),
+                ("", "", ask.clone(), json!([])),
+                ("", "", ask.clone(), json!([])),
+                ("", "", ask.clone(), json!([])),
+                ("last-sold", "last-sold", json!([]), json!([])),
+                ("last-sold", "last-sold", json!([]), json!([])),
             ];
             let rows: Vec<Value> = starts
                 .into_iter()
                 .enumerate()
                 .map(|(at, (source, stratum, exhausted, flags))| {
                     let (outcome, skip) = match at {
-                        0 => ("pause-requested", Value::Null),
+                        0 | 9 => ("pause-requested", Value::Null),
                         1 => ("skipped", json!("hopeless-forecast-hold")),
+                        7 | 10 => ("notify-only", Value::Null),
+                        8 | 11 => ("skipped", json!("terminal-hold")),
                         _ => ("changed", Value::Null),
                     };
                     let id = format!("lst_{at}");
@@ -22689,7 +22771,8 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
                         "policyId": "pol_7", "productKey": { "catalogItemId": "ci_1", "productId": "p_1" },
                         "evaluatedAt": "2026-10-29T08:00:00.000Z",
                         "trace": { "listingId": id, "ruleIndex": 1, "outcome": outcome, "skipReason": skip,
-                                   "anchor": { "source": source, "stratum": stratum }, "exhaustedAnchors": exhausted,
+                                   "anchor": (!source.is_empty()).then(|| json!({ "source": source, "stratum": stratum })),
+                                   "exhaustedAnchors": exhausted,
                                    "flags": flags, "clamps": { "evidenceFloor": at == 0 }, "targetPriceAmount": "9.80",
                                    "currentPriceAmount": "10.00" },
                         "floorBindingSince": null, "frozenUntil": null, "affectedListingCount": 0,
@@ -23720,7 +23803,6 @@ async fn a_policys_goal_and_activity_are_words_and_never_pricings_codes() {
         "Market estimate, as no listings are priced by hand",
         "Middle of the last 3 sales",
         "Priced from your pricing goal",
-        "Pause requested",
         "Price kept: a sale looks unlikely soon",
         "Raised to the market limit",
     ] {
@@ -23728,6 +23810,29 @@ async fn a_policys_goal_and_activity_are_words_and_never_pricings_codes() {
     }
     for code in ["next-gen", "hard-ask", "any-ask", "band-binding", "curve-objective", "hopeless", "pause-requested"] {
         assert!(!words.contains(code), "{code}: {words}");
+    }
+    let row = |listing: &str| {
+        let row = &html[html.find(&format!(r#"data-repricing-activity-row="{listing}""#)).unwrap()..];
+        text(&row[..row.find("</tr>").unwrap()])
+    };
+    // A row that found no price to start from says so in its result and where the others name theirs.
+    for (listing, result) in [
+        ("lst_7", "Listed for you to check: no starting price"),
+        ("lst_8", "Price kept: no starting price"),
+        ("lst_9", "Pause requested: no starting price"),
+    ] {
+        let row = row(listing);
+        assert!(row.contains(result) && row.contains("No starting price") && !row.contains("None"), "{row}");
+    }
+    // One that names its starting price never says there was none.
+    for (listing, result, start) in [
+        ("lst_0", "Pause requested", "Lowest listing priced by hand"),
+        ("lst_10", "Listed for you to check", "Middle of the last 3 sales"),
+        ("lst_11", "Price kept", "Middle of the last 3 sales"),
+    ] {
+        let row = row(listing);
+        assert!(row.contains(result) && row.contains(start), "{row}");
+        assert!(!row.to_lowercase().contains("no starting price"), "{row}");
     }
 }
 
@@ -24447,7 +24552,7 @@ async fn the_editor_previews_the_compiled_preset_and_activates_only_its_own_prev
     for text in [
         "Prices that would change",
         "Lowest listing priced by hand",
-        "Kept the current price",
+        "Price kept: no starting price",
         "$9.80",
         "Largest change",
         "-10% to below -5%",
@@ -35284,7 +35389,9 @@ async fn a_publication_write_waits_for_its_version_and_says_what_was_refused() {
     // Channels still reads version 3: the page waits, its forms off, and reads itself again.
     let (status, _, html) = pilot.send(get(&to, Some("channeler"))).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(text(&html).contains("Saving your change"), "{html}");
+    // The change is saved by now, so only the page is behind: it never says it is still saving.
+    assert!(text(&html).contains("Your change is saved. This page will show it in a moment."), "{html}");
+    assert!(!text(&html).contains("Saving"), "{html}");
     assert!(html.contains(r#"<meta http-equiv="refresh" content="2">"#) && forms_off(&html), "{html}");
     // Past the wait: still catching up, with Refresh.
     let (_, _, html) = pilot.send(get(&format!("{PUBLICATION}?version=4&until=1"), Some("channeler"))).await;
@@ -35292,7 +35399,7 @@ async fn a_publication_write_waits_for_its_version_and_says_what_was_refused() {
     assert!(html.contains(r#"href="/account/channels/publication/conn_active">Refresh"#), "{html}");
     // The version read: nothing to say.
     let (_, _, html) = pilot.send(get(&format!("{PUBLICATION}?version=3&until=99999999999"), Some("channeler"))).await;
-    assert!(!text(&html).contains("Saving your change"), "{html}");
+    assert!(!text(&html).contains("Your change is saved"), "{html}");
 
     // Made at a version no longer current: Settings changed, with what was typed.
     let form = publication_form(&[("expectedStreamVersion", "2"), ("titlePrefix", "[New] ")]);
