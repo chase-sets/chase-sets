@@ -66,6 +66,26 @@ describe("authenticated Economics override requests", () => {
     expect(channel.key).not.toEqual(native.key);
   });
 
+  it("refuses an override dated on a day that does not exist", () => {
+    const subject = { scope: { kind: "native-marketplace" }, currency: "usd", expectedVersion: 0 };
+    const at = "2026-02-30T06:01:00Z";
+    expect(() =>
+      parseAuthenticatedSetEconomicsOverrideRequest(
+        { ...subject, factName: "turnaroundDays", value: 14, setAt: at },
+        "synthetic-owner-account",
+      ),
+    ).toThrow("setAt must be a valid instant.");
+    expect(() =>
+      parseAuthenticatedClearEconomicsOverrideRequest(
+        { ...subject, factName: "turnaroundDays", clearedAt: at },
+        "synthetic-owner-account",
+      ),
+    ).toThrow("clearedAt must be a valid instant.");
+    expect(() =>
+      parseAuthenticatedClearAllEconomicsOverridesRequest({ ...subject, clearedAt: at }, "synthetic-owner-account"),
+    ).toThrow("clearedAt must be a valid instant.");
+  });
+
   it("injects account identity and closes set, clear, and clear-all shapes", () => {
     const subject = {
       scope: { kind: "channel-connection", connectionId: "synthetic-connection-1" },

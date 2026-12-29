@@ -39,6 +39,21 @@ describe("RecoveredItem", () => {
     );
   });
 
+  it.each(["2026-02-30T00:00:00Z", "2026"])("refuses %s as the time of an operator's action", (identifiedAt) => {
+    const identify = (at: string) =>
+      decideRecoveredItem(stateAfter(created), {
+        type: "IdentifyRecoveredItem",
+        catalogItemId: "cat_1",
+        productId: "product-1",
+        selectedOptions: [],
+        identifiedByUserId: "usr_1",
+        evidenceReferences: ["att_identity"],
+        identifiedAt: at,
+      });
+    expect(identify("2026-07-15T03:00:00Z")).toHaveLength(1);
+    expect(() => identify(identifiedAt)).toThrow("Identification must record a timestamp.");
+  });
+
   it("keeps unidentified or discrepant intake unavailable", () => {
     const state = stateAfter({
       ...created,
