@@ -19,6 +19,8 @@ export const fulfillment: Subject = {
         event_store_events, event_store_streams, event_subscription_checkpoints`,
       // For what a seller changes.
       "INSERT ON event_store_events",
+      // A label is held until its package left.
+      "UPDATE ON fulfillment_postage_label_operations",
       "INSERT, UPDATE ON event_store_streams",
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
     ],

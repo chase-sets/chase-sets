@@ -51,6 +51,15 @@ const LOCATIONS: &str =
     include_str!("../../../../../../inventory/features/storage-locations/read-model/queries.ts");
 const POSTAGE: &str = include_str!("../../../../channel-fulfillment/api/postage-route.ts");
 const PACKAGES: &str = include_str!("../../../../channel-fulfillment/api/package-route.ts");
+const PACKAGE_WORK: &str = include_str!("../../../../channel-fulfillment/api/packages.ts");
+const PACKAGE_RULES: &str =
+    include_str!("../../../../channel-fulfillment/domain/package-shipping.ts");
+const PACKAGE_EVENTS: &str =
+    include_str!("../../../../channel-fulfillment/integrations/package-events.ts");
+const CHANNEL_RUNTIME: &str = include_str!("../../../../channel-fulfillment/api/runtime.ts");
+const BATCHES: &str = include_str!("../../../../channel-fulfillment/api/postage.ts");
+const BATCH_LIMITS: &str = include_str!("../../../../channel-fulfillment/api/postage-contract.ts");
+const BATCH_RULES: &str = include_str!("../../../../channel-fulfillment/domain/postage.ts");
 const PREFERENCES: &str =
     include_str!("../../../../channel-fulfillment/api/shipping-preferences-route.ts");
 const SAVED_PREFERENCES: &str =
@@ -981,6 +990,111 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0x01b2_1a92_f916_9f38,
         ),
+        (PACKAGES, "function requestBody(", "", 0xe610_cd51_17d1_03d4),
+        (PACKAGE_WORK, "const packageIdOf", "", 0x4998_a549_c047_3b01),
+        (
+            PACKAGE_RULES,
+            "export class PackageShippingError",
+            "",
+            0x07b7_e439_bddb_a392,
+        ),
+        (PACKAGE_EVENTS, "function base(", "", 0xd961_7e0f_0b6b_f8b1),
+        (
+            CHANNEL_RUNTIME,
+            "const packageShipping = createChannelPackages({",
+            "\n  });\n",
+            0xace9_5b4a_feed_0274,
+        ),
+        (
+            BATCH_LIMITS,
+            "export const maxPostageOrders",
+            "\n",
+            0x881a_5133_0b98_2d5b,
+        ),
+        (
+            BATCH_RULES,
+            "export function postageBatchId(",
+            "\n}\n",
+            0x387d_8955_82c4_bb01,
+        ),
+        (
+            BATCH_RULES,
+            "export function packageKeyDigest(",
+            "\n}\n",
+            0xd346_7a9b_a822_3f1d,
+        ),
+        (
+            BATCH_RULES,
+            "export function packageState(",
+            "\n    case \"invoking\":",
+            0xe3e8_f6e7_17e1_fe39,
+        ),
+        (
+            BATCHES,
+            "function normalizedBatch(",
+            "\n}\n",
+            0x858a_ea29_fd5a_30f5,
+        ),
+        (
+            BATCHES,
+            "const batchPrefix =",
+            "\nconst maxPayloadBytes",
+            0x64f6_645c_e081_8b90,
+        ),
+        (
+            BATCHES,
+            "function joinedConfirmation(",
+            "\n}\n",
+            0x7bb2_1894_beff_d7ff,
+        ),
+        (
+            BATCHES,
+            "  async function readConfirmation(",
+            "\n  /**\n   * Whether a confirmation",
+            0x7e26_b1bf_b07b_9020,
+        ),
+        (
+            BATCHES,
+            "  async function ledger(",
+            "\n  }\n",
+            0x760f_c64f_77a4_005e,
+        ),
+        (
+            BATCHES,
+            "  async function progress(",
+            "\n    // The batch that replaces a label is named",
+            0xc04f_b44d_b22e_62df,
+        ),
+        (
+            BATCHES,
+            "...(state === \"bought\" && operation && replaced.has(",
+            "paidCents:",
+            0x13a6_bb6e_a363_7ea0,
+        ),
+        (
+            LABEL_WORK,
+            "export async function findPostageOperationsByDigests(",
+            "\n}\n",
+            0xd83c_6f98_a88e_8cb3,
+        ),
+        (
+            LABEL_WORK,
+            "export async function findActivePostagePurchases(",
+            "\n}\n",
+            0x54ea_2fc6_cfc9_0d38,
+        ),
+        (
+            LABEL_WORK,
+            "export function channelLabelVoidDigest(",
+            "\n}\n",
+            0x45a8_a3c8_f18f_0b1c,
+        ),
+        (
+            LABEL_WORK,
+            "export async function lockShippableChannelLabel(",
+            "\n}\n",
+            0x7c19_f518_8b7c_a2d8,
+        ),
     ];
     let changed: Vec<String> = pins
         .iter()
@@ -1065,9 +1179,8 @@ fn what_can_happen_to_a_return_is_named() {
 
 const BASE: &str = "/api/marketplace";
 
-/// What the TypeScript still answers. It buys, prices and gives back postage, sends off the packages of
-/// channel orders and keeps files.
-const LEFT: [&str; 26] = [
+/// What the TypeScript still answers. It buys, prices and gives back postage, and keeps files.
+const LEFT: [&str; 23] = [
     "GET /api/marketplace/operations/return-intake/evidence/{attachmentId}",
     "POST /api/marketplace/account/sales/channel-postage/batch",
     "POST /api/marketplace/account/sales/channel-postage/buy",
@@ -1075,9 +1188,6 @@ const LEFT: [&str; 26] = [
     "POST /api/marketplace/account/sales/channel-postage/documents",
     "POST /api/marketplace/account/sales/channel-postage/drop",
     "POST /api/marketplace/account/sales/channel-postage/labels",
-    "POST /api/marketplace/account/sales/channel-postage/packages/ship",
-    "POST /api/marketplace/account/sales/channel-postage/packages/{packageId}/pack",
-    "POST /api/marketplace/account/sales/channel-postage/packages/{packageId}/write-back/{recordId}/retry",
     "POST /api/marketplace/account/sales/channel-postage/preview",
     "POST /api/marketplace/account/sales/channel-postage/ready",
     "POST /api/marketplace/account/sales/channel-postage/return-label",

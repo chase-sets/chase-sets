@@ -164,7 +164,7 @@ export async function relayed(bench: Bench) {
   const relay = { relayed: true };
   const post = { method: "POST", body: {} };
   for (const [name, status, ask] of [
-    ["a package that is sent", 401, at("/account/sales/channel-postage/packages/ship", "nobody", post)],
+    ["labels that are bought", 401, at("/account/sales/channel-postage/buy", "nobody", post)],
     ["a picture of a return", 401, at("/operations/return-intake/evidence/evidence-1", "nobody")],
     ["a return that is taken in", 401, at(`/operations/return-intake/${id("rsh", 1)}/complete`, "nobody", post)],
     ["a label that is bought", 400, at(`${sent(101)}/label/purchase`, "nobody", post)],

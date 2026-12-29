@@ -1,13 +1,13 @@
 # Fulfillment API
 
 Fifteen reads of the shipments an account is sent and sends, of what it picks, of how it ships, of what
-comes back to a facility, and of what an operator asks about a seller, and seventeen changes: nine of a
-shipment, two of the lists a seller picks from, three of how one ships, what an operator lets a seller do,
-and two of what a facility took in, under `/api/marketplace`, for the
+comes back to a facility, and of what an operator asks about a seller, and twenty changes: nine of a
+shipment, two of the lists a seller picks from, three of the packages of a label batch, three of how one
+ships, what an operator lets a seller do, and two of what a facility took in, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `fulfillment`. Both read the same
 tables and write the same events, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT`
-hands routes back: `fulfillment:writes` all seventeen changes, or a single one by its name, such as
+hands routes back: `fulfillment:writes` all twenty changes, or a single one by its name, such as
 `POST /api/marketplace/account/sales/shipments/{id}/cancel`.
 
 Nothing here sends a file, asks a carrier, or buys, prices or voids postage. Where the TypeScript API
@@ -52,6 +52,9 @@ The other changes are these.
 | --- | --- | --- |
 | `POST /account/sales/channel-picks/preview` | What a list of these orders would be. It stores nothing | `pick_session.rs`, `pick_list.rs` |
 | `POST /account/sales/channel-picks/session` | A list is opened where it was left, or what was counted of it is saved | `pick_session.rs`, `pick_list.rs` |
+| `POST /account/sales/channel-postage/packages/{packageId}/pack` | A package with a label is packed: all of it, or its lines by `counts` | `packages.rs`, `package.rs` |
+| `POST /account/sales/channel-postage/packages/ship` | These packages left | `packages.rs`, `package.rs` |
+| `POST /account/sales/channel-postage/packages/{packageId}/write-back/{recordId}/retry` | A channel that refused what it was told of a parcel is told again | `packages.rs`, `package.rs` |
 | `PUT /account/sales/channel-shipping-preferences` | How the account packs and sends its channel orders | `preferences.rs` |
 | `PUT /account/seller-shipping-setup` | Where the account ships from, and how it makes labels | `setup.rs` |
 | `PUT /guest/seller-shipping-setup` | The same for the list a guest sells from | `setup.rs` |
@@ -134,6 +137,22 @@ stored it.
    and `replace` in the request. Otherwise it is 409 `selection_in_use`.
 6. How somebody last sorted is theirs alone. Opening a list with another `sort` stores it.
 
+## How a package is packed and sent
+
+1. A package is one label of a batch the seller confirmed, named by the `attempt` of that confirmation. Its
+   label is bought by the TypeScript. What it holds and what was done to it are read from the events of the
+   batch, of its orders and of its own, so nothing waits for a page to be up to date.
+2. A batch is read only by the seller who confirmed it, and only while each of its orders is still theirs.
+3. A package is packed, and a channel told again, at the version the caller saw. Otherwise it is 409
+   `stale_package`.
+4. Up to 500 packages are sent at a time, four at once. Each stands on its own: one that cannot leave is told in
+   `left` with its reason, and the rest still leave. One that is not packed yet is packed as it leaves.
+   Sending it again sends nothing twice.
+5. That a package left, and that each of its orders did, is stored in one transaction. It holds the row of the
+   label, and only a label that stands can be used: nobody asked to void it, and no other label replaces it
+   or may do so. An order is marked as sent once, by its first package.
+6. The channel is told by the workers, from the events alone.
+
 ## How the other things are changed
 
 1. None of them needs an `Idempotency-Key`. Preferences and setups that are saved already are told again, and
@@ -189,6 +208,8 @@ For the changes it needs besides:
 1. `SELECT` on `fulfillment_payment_fraud_review_holds`.
 2. `INSERT` on `event_store_events`, and `INSERT` and `UPDATE` on `event_store_streams`.
 3. `USAGE` on the sequence `event_store_events_global_position_seq`.
+4. `UPDATE` on `fulfillment_postage_label_operations`. Nothing here changes it: PostgreSQL asks for the right
+   to lock a row.
 
 ## What it refuses and what it keeps
 
@@ -272,6 +293,11 @@ Of the others:
    names. A return nobody expects at the facility is 404 for a correction, and 409 `reconciliation_conflict`
    for a parcel without a name. A correction the return does not allow is 400 `correction_failed`. A change
    that another writer went before is 409 `stale_intake` for both.
+8. What is asked of packages and cannot be read is 400 `validation_failed`. What a package does not allow is 409,
+   and the words for it are its `code`. A database that fails, or something stored that cannot be read, is 500.
+   The TypeScript answers 409 to those too, except when packages are sent.
+9. The packages that were left are told in the order they were asked for. The TypeScript tells them as they
+   come.
 
 ## Proof
 

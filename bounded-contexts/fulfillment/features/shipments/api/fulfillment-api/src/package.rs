@@ -592,3 +592,183 @@ fn cents(record: &Value) -> Option<f64> {
     }
     Some(total)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const AT: Moment<'static> = Moment {
+        at: "2026-12-29T10:00:00.000Z",
+        version: 1,
+    };
+
+    fn record(order: &str, provider: &str, price: &str) -> Value {
+        json!({
+            "channelFulfillmentRecordId": format!("cfr_{order}"),
+            "externalOrderReference": order,
+            "connectionId": "con_1",
+            "providerKey": provider,
+            "currencyCode": "USD",
+            "lines": [{
+                "quantity": 2,
+                "unitPriceAmount": price,
+                "saleKey": { "orderLineIdentity": format!("{order}/0") },
+            }],
+        })
+    }
+
+    fn package(is_letter: bool, records: &[Value]) -> Result<Package, Fault> {
+        let bought = Bought {
+            id: "cfr_A",
+            batch: "cpb_1",
+            purchase: "cfr_A",
+            seller: "acc_1",
+            is_letter,
+            label: Some(Label {
+                is_test: false,
+                reference: "label_1".into(),
+                tracking: Some("9400".into()).filter(|_| !is_letter),
+                tracking_url: None,
+                carrier: Some("USPS".into()),
+            }),
+        };
+        Package::new(bought, records)
+    }
+
+    fn sent(is_letter: bool, record: Value) -> Value {
+        let (packed, _) = package(is_letter, &[record])
+            .unwrap()
+            .pack(Packing::All, AT)
+            .unwrap();
+        packed.dispatch("attempt", AT).unwrap()["members"][0].clone()
+    }
+
+    #[test]
+    fn a_package_leaves_only_when_all_of_it_is_in() {
+        let new = package(false, &[record("A", "tcgplayer", "1")]).unwrap();
+        assert_eq!(new.dispatch("attempt", AT), Err(UNPACKED));
+        assert_eq!(new.pack(Packing::Done, AT), Err(INCOMPLETE));
+        let counts = |count: i64| Map::from_iter([("A/0".to_owned(), json!(count))]);
+        let (part, event) = new.pack(Packing::Counted(&counts(1)), AT).unwrap();
+        assert!(!part.is_packed);
+        assert_eq!(event["mode"], "line");
+        assert_eq!(event["members"][0]["lines"][0]["packedQuantity"], 1);
+        assert_eq!(part.pack(Packing::All, AT), Err(LINE_SHORT));
+        for count in [0, 3] {
+            let counts = counts(count);
+            let packed = part.pack(Packing::Counted(&counts), AT);
+            assert_eq!(packed, Err(LINE_CHANGED), "{count}");
+        }
+        let (whole, event) = part.pack(Packing::Counted(&counts(2)), AT).unwrap();
+        assert!(whole.is_packed);
+        // What is stored of it is what is read of it.
+        let mut read = new.clone();
+        read.apply(PACKED, &event).unwrap();
+        assert_eq!(read, whole);
+        let event = whole.dispatch("attempt", AT).unwrap();
+        read.apply(DISPATCHED, &event).unwrap();
+        assert_eq!(read.pack(Packing::All, AT), Err(SENT));
+    }
+
+    #[test]
+    fn what_another_label_packed_is_not_in_this_package() {
+        let mut package = package(false, &[record("A", "tcgplayer", "1")]).unwrap();
+        let before = package.clone();
+        let other = json!({ "batchId": "cpb_2", "members": [] });
+        package.apply(PACKED, &other).unwrap();
+        assert_eq!(package, before);
+    }
+
+    #[test]
+    fn a_channel_is_told_what_it_takes() {
+        for (is_letter, provider, price, reason) in [
+            (false, "tcgplayer", "900", None),
+            (false, "ebay", "1", None),
+            (
+                false,
+                "other",
+                "1",
+                Some("connector-capability-unavailable"),
+            ),
+            (true, "tcgplayer", "24.99", None),
+            (true, "tcgplayer", "25", Some("letter-value-limit")),
+            (true, "tcgplayer", "1.999", Some("order-value-unavailable")),
+            (true, "ebay", "1", Some("connector-capability-unavailable")),
+        ] {
+            let told = sent(is_letter, record("A", provider, price));
+            assert_eq!(told.get("reason"), reason.map(Value::from).as_ref());
+            let state = if reason.is_some() {
+                "not-sent"
+            } else {
+                "pending"
+            };
+            assert_eq!(told["state"], state);
+            assert_eq!(told["attemptKey"], "attempt:cfr_A");
+        }
+    }
+
+    #[test]
+    fn only_what_a_channel_refused_is_told_again() {
+        let (mut package, _) = package(false, &[record("A", "tcgplayer", "1")])
+            .unwrap()
+            .pack(Packing::All, AT)
+            .unwrap();
+        assert_eq!(package.retry("cfr_A", "again", AT), Err(NO_RETRY));
+        let event = package.dispatch("attempt", AT).unwrap();
+        package.apply(DISPATCHED, &event).unwrap();
+        assert_eq!(package.retry("cfr_A", "again", AT), Err(NOT_REJECTED));
+        assert_eq!(package.retry("cfr_B", "again", AT), Err(NO_RETRY));
+        let mut refused = json!({
+            "recordId": "cfr_A",
+            "labelReference": "label_1",
+            "attemptKey": "attempt:cfr_A",
+            "kind": "tracking",
+            "state": "rejected",
+        });
+        package.apply(WRITTEN_BACK, &refused).unwrap();
+        let (event, intent) = package.retry("cfr_A", "again", AT).unwrap().unwrap();
+        assert_eq!(event["trackingIdentifier"], "9400");
+        assert_eq!(intent["state"], "pending");
+        package.apply(RETRY_QUEUED, &event).unwrap();
+        assert_eq!(package.retry("cfr_A", "again", AT), Ok(None));
+        assert_eq!(package.retry("cfr_A", "more", AT), Err(NOT_REJECTED));
+        refused["labelReference"] = "label_2".into();
+        let foreign = package.apply(WRITTEN_BACK, &refused);
+        assert!(matches!(foreign, Err(Fault::Refused(NOT_ITS_LABEL))));
+    }
+
+    #[test]
+    fn a_package_has_orders_of_one_channel_each_once() {
+        let (tcgplayer, ebay) = (record("A", "tcgplayer", "1"), record("B", "ebay", "1"));
+        for (records, why) in [
+            ([tcgplayer.clone(), tcgplayer.clone()], TWICE),
+            ([tcgplayer, ebay], TWO_CHANNELS),
+        ] {
+            let Err(Fault::Refused(refused)) = package(false, &records) else {
+                panic!("{}", why.1);
+            };
+            assert_eq!(refused, why);
+        }
+    }
+
+    #[test]
+    fn what_an_order_costs_is_told_in_cents_or_not_at_all() {
+        for (price, total) in [
+            ("1", Some(200.0)),
+            ("0.5", Some(100.0)),
+            ("0.05", Some(10.0)),
+            ("1.", None),
+            (".5", None),
+            ("1.005", None),
+            ("-1", None),
+            ("", None),
+            ("1e2", None),
+            ("90071992547409.92", None),
+        ] {
+            assert_eq!(cents(&record("A", "tcgplayer", price)), total, "{price}");
+        }
+        let mut other = record("A", "tcgplayer", "1");
+        other["currencyCode"] = "CAD".into();
+        assert_eq!(cents(&other), None);
+    }
+}

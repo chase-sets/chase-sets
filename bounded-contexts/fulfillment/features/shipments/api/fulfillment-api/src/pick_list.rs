@@ -531,8 +531,8 @@ fn snapshot(events: &[Row]) -> Option<Value> {
         .then_some(snapshot)
 }
 
-/// `readRecordEntry`: a record with only the events that are `known` to leave it as it was, or none. Its stream was written under the tenant of the
-/// worker that accepted the order, which the seller's session need not have.
+/// `readRecordEntry`: a record to which only what is `known` happened, or none. Its stream was written under
+/// the tenant of the worker that accepted the order, which the seller's session need not have.
 pub fn record(
     seller: &str,
     tenant: &Value,

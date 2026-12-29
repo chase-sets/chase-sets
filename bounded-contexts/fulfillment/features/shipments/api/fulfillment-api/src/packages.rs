@@ -835,3 +835,201 @@ async fn ship(work: &Work<'_>, ids: &[&str]) -> Result<Answer, Failed> {
     let shipped = ids.len() - left.len();
     Ok(Answer::ok(json!({ "shipped": shipped, "left": left })))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ATTEMPT: &str = "0a1b2c3d-0a1b-0a1b-0a1b-0a1b2c3d4e5f";
+
+    fn event(kind: &str, payload: Value) -> Row {
+        let row = json!({
+            "event_type": kind,
+            "tenant_id": "tnt_1",
+            "for_account_id": "acc_1",
+            "payload": payload,
+        });
+        row.as_object().unwrap().clone()
+    }
+
+    fn seller(account: &str) -> Context {
+        Context {
+            tenant_id: "tnt_1".into(),
+            performed_by_user_id: "usr_1".into(),
+            for_account_id: account.into(),
+            trace: None,
+        }
+    }
+
+    fn package(record: &str) -> Value {
+        json!({
+            "recordId": record,
+            "externalOrderReference": record,
+            "tenantId": "tnt_worker",
+            "mailpiece": "parcel",
+        })
+    }
+
+    fn part(n: Value, record: &str) -> Value {
+        json!({ "batch": "cpb_1", "part": n, "recordIds": [record], "packages": [package(record)] })
+    }
+
+    fn head(parts: Value) -> Row {
+        let mut head = part(Value::Null, "cfr_0");
+        head["parts"] = parts;
+        event(CONFIRMED_IN_PARTS, head)
+    }
+
+    #[test]
+    fn a_batch_is_read_whole_or_not_at_all() {
+        let told = |n: i64| event(CONFIRMED_PART, part(json!(n), &format!("cfr_{n}")));
+        let whole = [head(json!(3)), told(2), told(1)];
+        let read = batch(&whole, &seller("acc_1")).unwrap().unwrap();
+        assert_eq!(read.records, ["cfr_0", "cfr_1", "cfr_2"]);
+        let ids: Vec<&str> = read.packages.iter().map(|one| one.id.as_str()).collect();
+        assert_eq!(ids, ["cfr_0", "cfr_1", "cfr_2"]);
+        assert_eq!(batch(&whole, &seller("acc_2")).unwrap(), None);
+        assert_eq!(batch(&[], &seller("acc_1")).unwrap(), None);
+        for events in [
+            vec![head(json!(3)), told(2)],
+            vec![head(json!(3)), told(1), told(1)],
+            vec![head(json!(3)), told(2), told(3)],
+            vec![head(json!(1)), told(1)],
+            vec![head(json!(0))],
+            vec![head(Value::Null)],
+            vec![event(CONFIRMED, json!({ "batch": "cpb_1", "parts": 1 }))],
+        ] {
+            let read = batch(&events, &seller("acc_1"));
+            assert!(matches!(read, Err(Stop::Refused(INCOMPLETE))), "{events:?}");
+        }
+    }
+
+    #[test]
+    fn a_package_names_its_orders_as_it_did_when_it_was_confirmed() {
+        let orders = |change: Value| {
+            let mut package = package("cfr_1");
+            let change = change.as_object().unwrap().clone();
+            package.as_object_mut().unwrap().extend(change);
+            let read = Planned::read(&package).unwrap();
+            (read.id, read.orders)
+        };
+        let two = json!([{ "recordId": "cfr_1" }, { "recordId": "cfr_2" }]);
+        for (change, id, records) in [
+            (json!({}), "cfr_1", &["cfr_1"][..]),
+            (json!({ "orders": [] }), "cfr_1", &["cfr_1"]),
+            (json!({ "orders": two }), "cfr_1", &["cfr_1", "cfr_2"]),
+            (
+                json!({ "others": [{ "recordId": "cfr_3" }] }),
+                "cfr_1",
+                &["cfr_1", "cfr_3"],
+            ),
+            (json!({ "packageId": "box 2" }), "box 2", &["cfr_1"]),
+        ] {
+            let (named, read) = orders(change);
+            assert_eq!(named, id);
+            assert_eq!(read, records);
+        }
+    }
+
+    #[test]
+    fn a_letter_has_no_tracking() {
+        let row = json!({
+            "operation_id": "op_1",
+            "provider_mode": "production",
+            "label": { "providerLabelId": "label_1", "trackingIdentifier": "9400" },
+        });
+        let read = |is_letter| {
+            let purchase = Purchase::read(row.as_object().unwrap(), is_letter);
+            purchase.unwrap().label.unwrap().tracking
+        };
+        assert_eq!(read(true), None);
+        assert_eq!(read(false).as_deref(), Some("9400"));
+    }
+
+    #[test]
+    fn what_is_asked_is_read_as_it_is_meant() {
+        let read = |body: Value| {
+            let fields = body.as_object().unwrap();
+            Pack::read("cfr_1", fields).map(|asked| match asked.how {
+                Packing::All => "all",
+                Packing::Counted(_) => "counted",
+                Packing::Done => "done",
+            })
+        };
+        for (body, how) in [
+            (json!({ "expectedVersion": 0 }), Some("all")),
+            (
+                json!({ "expectedVersion": 1.0, "mode": null, "counts": {} }),
+                Some("all"),
+            ),
+            (
+                json!({ "expectedVersion": 1, "mode": "line" }),
+                Some("done"),
+            ),
+            (
+                json!({ "expectedVersion": 1, "mode": "line", "counts": {} }),
+                Some("counted"),
+            ),
+            (json!({ "expectedVersion": -1 }), None),
+            (json!({ "expectedVersion": 1, "mode": "some" }), None),
+            (json!({ "expectedVersion": 1, "counts": null }), None),
+            (
+                json!({ "expectedVersion": 1, "counts": { "a": 0.5 } }),
+                None,
+            ),
+        ] {
+            assert_eq!(read(body.clone()), how, "{body}");
+        }
+        let ids = |ids: Value| {
+            let fields = Map::from_iter([("packageIds".to_owned(), ids)]);
+            package_ids(&fields).map(|ids| ids.len())
+        };
+        assert_eq!(ids(json!(["b", "a", "b"])), Some(2));
+        assert_eq!(ids(json!(["\u{1f0cf}".repeat(100)])), Some(1));
+        assert_eq!(ids(json!(["\u{1f0cf}".repeat(101)])), None);
+        assert_eq!(ids(json!(vec!["a"; MOST_PACKAGES])), Some(1));
+        assert_eq!(ids(json!(vec!["a"; MOST_PACKAGES + 1])), None);
+        assert_eq!(ids(json!([])), None);
+        for (text, is_one) in [
+            (ATTEMPT.to_owned(), true),
+            (ATTEMPT.to_uppercase(), false),
+            (format!("{ATTEMPT} "), false),
+            (ATTEMPT.replace('-', "0"), false),
+        ] {
+            let fields = Map::from_iter([("attempt".to_owned(), json!(text))]);
+            assert_eq!(uuid(&fields, "attempt").is_some(), is_one, "{text}");
+        }
+    }
+
+    /// The names are `postageBatchId`'s, `packageKeyDigest`'s and `channelLabelVoidDigest`'s.
+    #[test]
+    fn a_label_is_found_by_the_same_names() {
+        let batch = batch_id("acc_1", ATTEMPT);
+        assert_eq!(
+            batch,
+            "cpb_18b4a5f42394296049bd85562f175f4853abe9f314100579fd837bc6cdcbcdf2"
+        );
+        assert_eq!(
+            label_key(&batch, "cfr_1"),
+            "fc56de98bf7787c643a37dcc778060cb430f802e6635a413b42e70827b239901"
+        );
+        assert_eq!(
+            void_key("op_1"),
+            "38e98efa0a9544b6cb0e77d23fa8cf2b0f60875ffc6419a56b4ca283b6ef7a8e"
+        );
+    }
+
+    #[test]
+    fn a_package_is_left_for_a_reason() {
+        for (why, reason) in [
+            (Stop::Overtaken, "changed"),
+            (GONE.into(), "changed"),
+            (Stop::Refused((Why::Short, "")), "short"),
+            (Stop::Refused((Why::TestLabel, "")), "test-label"),
+            (Stop::Refused((Why::NoTracking, "")), "no-tracking"),
+        ] {
+            assert_eq!(why.left().unwrap(), reason);
+        }
+        assert!(Stop::from(INCOMPLETE).left().is_err());
+    }
+}

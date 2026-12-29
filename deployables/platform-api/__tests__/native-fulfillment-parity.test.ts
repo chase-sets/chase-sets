@@ -7,6 +7,7 @@ const intake = () => import("./native-parity/fulfillment-intake");
 const packing = () => import("./native-parity/fulfillment-packing");
 const choices = () => import("./native-parity/fulfillment-choices");
 const picks = () => import("./native-parity/fulfillment-picks");
+const parcels = () => import("./native-parity/fulfillment-packages");
 const settings = () => import("./native-parity/fulfillment-settings");
 
 describeParity(
@@ -47,6 +48,11 @@ describeParity(
     "lists that are saved": async () => (await picks()).saved,
     "lists that somebody holds up": async () => (await picks()).picksHeldUp,
     "hosts that die over a list": async () => (await picks()).picksCut,
+    "what a seller packs": async () => (await parcels()).packed,
+    "what a seller sends off": async () => (await parcels()).shipped,
+    "channels that are told again": async () => (await parcels()).askedAgain,
+    "packages that somebody holds up": async () => (await parcels()).parcelsHeldUp,
+    "hosts that die over a package": async () => (await parcels()).parcelsCut,
     "every change of a shipment in every state": async () => (await packing()).everyState,
     "shipments from the first line to the end": async () => (await packing()).courses,
     "what a change may say": async () => (await packing()).bodies,
@@ -58,6 +64,7 @@ describeParity(
     "everything stored": async () => (await changes()).stored,
     "many at once": async () => (await packing()).races,
     "many choices at once": async () => (await choices()).choicesAtOnce,
+    "many packages at once": async () => (await parcels()).parcelsAtOnce,
     "many lists at once": async () => (await picks()).picksAtOnce,
     "many at once at a facility": async () => (await intake()).facilityAtOnce,
   },
