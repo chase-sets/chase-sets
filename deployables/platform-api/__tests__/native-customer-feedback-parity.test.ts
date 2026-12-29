@@ -2,6 +2,7 @@ import { describeParity } from "./native-parity/spec";
 
 const reads = () => import("./native-parity/customer-feedback-reads");
 const changes = () => import("./native-parity/customer-feedback-changes");
+const writes = () => import("./native-parity/customer-feedback-writes");
 
 describeParity(
   "the native host answers for Customer Feedback",
@@ -16,8 +17,15 @@ describeParity(
     "rows nobody can read": async () => (await changes()).unread,
     "reads after a write": async () => (await changes()).readAfterWrite,
     "what an operator changes": async () => (await changes()).written,
+    "changes of cases that are none": async () => (await writes()).refusals,
+    "every caller on every change": async () => (await writes()).writers,
+    "what the other host changed": async () => (await writes()).across,
+    "histories nobody writes": async () => (await writes()).histories,
+    "changes that somebody holds up": async () => (await writes()).heldUp,
+    "hosts that die and callers who leave": async () => (await writes()).failures,
     "relayed requests": async () => (await changes()).relayed,
     "everything stored": async () => (await changes()).stored,
+    "many at once": async () => (await writes()).races,
     "nothing at all": async () => (await changes()).empty,
   },
 );
