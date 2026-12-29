@@ -156,7 +156,7 @@ describeDb("payment fraud signals for staff", () => {
     await append("pay_5", opened, "2026-12-19T00:00:00.000Z", { providerReviewId: "prv_6" });
 
     const all = await signals();
-    expect(all.items.map(({ kind, payment_id }) => [payment_id, kind])).toEqual([
+    expect(all.items.map((item) => [item.kind === "unreadable" ? null : item.payment_id, item.kind])).toEqual([
       ["pay_5", "review-opened"],
       ["pay_5", "review-closed"],
       ["pay_4", "review-opened"],
