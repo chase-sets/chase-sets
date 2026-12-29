@@ -46,23 +46,24 @@ fn read(text: &[u8]) -> Option<()> {
     if between == b'/' {
         return None;
     }
-    rest.one_of(b"Tt ")?;
+    // `Date.parse` counts three digits of a fraction after a space, and all of them after a T.
+    let counted = if rest.one_of(b"Tt ")? == b' ' { 3 } else { 9 };
     let hour = rest.number(2)?;
     rest.one_of(b":")?;
     let minute = rest.number(2)?;
-    let (mut second, mut millis) = (0, 0);
+    let (mut second, mut fraction) = (0, 0);
     if rest.one_of(b":").is_some() {
         second = rest.number(2)?;
         if rest.one_of(b".").is_some() {
-            millis = rest.digit()? * 100;
-            // `Date.parse` counts three of them, and nine are the most there can be.
-            for worth in [10, 1, 0, 0, 0, 0, 0, 0] {
-                millis += rest.digit().unwrap_or(0) * worth;
+            fraction = rest.digit()?;
+            for place in 1..9 {
+                let digit = rest.digit().unwrap_or(0);
+                fraction += if place < counted { digit } else { 0 };
             }
         }
     }
     // A day ends at 24:00.
-    let is_time = hour < 24 || (hour == 24 && minute + second + millis == 0);
+    let is_time = hour < 24 || (hour == 24 && minute + second + fraction == 0);
     if !is_time || minute > 59 || second > 59 {
         return None;
     }
@@ -102,6 +103,7 @@ mod tests {
             "2024-01-26T10:00+15:59",
             "2024-01-26 10:00:00-00:00",
             "2024-01-26T24:00",
+            "2024-01-26T24:00:00.000Z",
             "2024-01-26 24:00:00.000999999z",
         ] {
             assert!(exists(text), "{text}");
@@ -140,7 +142,8 @@ mod tests {
             "2024-01-26T25:00",
             "2024-01-26T24:01",
             "2024-01-26T24:00:01",
-            "2024-01-26T24:00:00.001",
+            "2024-01-26T24:00:00.0001",
+            "2024-01-26 24:00:00.001",
             "2024-01-26T10:00:00.",
             "2024-01-26T10:00:00.1234567890",
             "2024-01-26T10:00:00,1",
