@@ -608,7 +608,8 @@ export async function heldUp(bench: Bench) {
       const ask = adjust(bench, n, body);
       const title = `${name}, for ${body.quantityDelta}`;
       // Which of its two clocks is first decides what the TypeScript API tells.
-      const late = async () => conflict(`${title}, for long`, await bench.compare.alone(title, "native", ask, "front", 409));
+      const late = async () =>
+        conflict(`${title}, for long`, await bench.compare.alone(title, "native", ask, "front", 409));
       await blocking(bench, hold, late, "inventory");
       version += 1;
       await blocking(
