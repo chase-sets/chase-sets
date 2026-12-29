@@ -70,7 +70,12 @@ type Order = Readonly<{
   row?: Data;
 }>;
 
-const unlinked = (n: number, change: Line = {}): Line => ({ sku: String(700_000 + n), title: `Card ${n}`, ...change });
+const unlinked = (n: number, change: Line = {}): Line => ({
+  sku: String(700_000 + n),
+  title: `Card ${n}`,
+  listing: { condition: null, singleCard: true },
+  ...change,
+});
 const did = (step: string): Stored => [`fulfillment.channel-fulfillment-record.${step}`, {}];
 const listed = (card: string, condition: string, singleCard = true): Line => ({
   title: `${card.split("/").slice(0, 2).join(" \u00b7 ")} \u00b7 ${card.split("/").slice(2).join("/")}`,

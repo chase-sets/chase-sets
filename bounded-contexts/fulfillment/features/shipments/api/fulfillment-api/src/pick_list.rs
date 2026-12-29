@@ -664,14 +664,15 @@ async fn resolve(
                 // The channel's words are all that is known of it.
                 None if line["productId"].is_null() => {
                     let (title, set, number) = listed(&line);
-                    let condition = line["listing"]["condition"].as_str().unwrap_or_default();
+                    let listing = line["listing"].as_object().ok_or_else(unread)?;
+                    let condition = listing.get("condition").and_then(Value::as_str);
                     Card {
                         provider: provider.to_owned(),
                         sku: sale.sku.clone(),
                         linked: None,
                         title,
                         details: Details {
-                            condition: condition.to_owned(),
+                            condition: condition.unwrap_or_default().to_owned(),
                             printing: Some(String::new()),
                             language: Some(String::new()),
                             set,
