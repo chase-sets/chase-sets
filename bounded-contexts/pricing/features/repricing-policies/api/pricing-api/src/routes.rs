@@ -4,7 +4,7 @@
 use crate::{
     CATALOG, MARKETPLACE, NAME, TERMS, activity, attention, authoring, budget, bulk, cancel,
     categories, changes, drafts, dry_runs, economics::Economics, health, maker::Maker, market,
-    market_pages, overrides, policies, recommendations, requests, upload, writer::Writer,
+    market_pages, overrides, policies, recommendations, requests, results, upload, writer::Writer,
 };
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
@@ -16,6 +16,8 @@ use std::sync::Arc;
 
 pub const BULK: &str = "/api/marketplace/account/bulk-reprice";
 pub const BULK_JOB: &str = "/api/marketplace/account/bulk-reprice/jobs/{jobId}";
+pub const TEMPLATE: &str = "/api/marketplace/account/bulk-reprice/template.csv";
+pub const RESULTS: &str = "/api/marketplace/account/bulk-reprice/jobs/{jobId}/results.csv";
 const CANCEL: &str = "/api/marketplace/account/bulk-reprice/jobs/{jobId}/cancel";
 const POLICIES: &str = "/api/marketplace/account/repricing-policies";
 const POLICY: &str = "/api/marketplace/account/repricing-policies/{policyId}";
@@ -122,6 +124,8 @@ pub static CONTEXT: Context = Context {
             // Whether bulk prices are on is asked before who asks.
             read(BULK, Access::Optional, Waits::All),
             read(BULK_JOB, Access::Optional, Waits::All),
+            read(TEMPLATE, Access::Optional, Waits::All),
+            read(RESULTS, Access::Optional, Waits::All),
             read(POLICIES, VIEW, FOLLOWED),
             read(HALT, VIEW, FOLLOWED),
             read(REQUESTS, VIEW, FOLLOWED),
@@ -231,6 +235,8 @@ impl Routes {
         match rule.path {
             BULK => return bulk::is_on(db, caller).await,
             BULK_JOB => return bulk::job(db, caller, call.params.get("jobId")).await,
+            TEMPLATE => return results::template(db).await,
+            RESULTS => return results::results(db, caller, call.params.get("jobId")).await,
             SERIES => return market::series(db, product(&call), query).await,
             STATS => return market::stats(db, product(&call)).await,
             MARKET_PAGES => return market_pages::all(db, query).await,

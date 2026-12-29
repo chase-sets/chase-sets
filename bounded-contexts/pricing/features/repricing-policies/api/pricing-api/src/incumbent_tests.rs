@@ -1064,6 +1064,54 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             BULK_ROUTES,
+            "  app.get(\"/template.csv\", (c) =>",
+            "\n  );\n",
+            0x1,
+        ),
+        (
+            BULK_ROUTES,
+            "  app.get(\"/jobs/:jobId/results.csv\", async (c) => {",
+            "\n  });\n",
+            0x2,
+        ),
+        (
+            BULK_RUNTIME,
+            "  /** The rows of an ended job include",
+            "\n  const processNextBulkRepriceJob:",
+            0x3,
+        ),
+        (
+            BULK_OUTCOMES,
+            "export function unresolvedBulkRepriceRow(",
+            "\n}\n",
+            0x4,
+        ),
+        (
+            BULK_CSV,
+            "export const BULK_REPRICE_CSV_HEADERS =",
+            "\n",
+            0x5,
+        ),
+        (
+            BULK_CSV,
+            "export function buildBulkRepriceCsvTemplate(",
+            "\nfunction validateRow(",
+            0x6,
+        ),
+        (
+            BULK_CSV,
+            "function csvCell(",
+            "\nfunction parseRecords(",
+            0x7,
+        ),
+        (
+            BULK_QUERIES,
+            "export async function listBulkRepriceRows(",
+            "\n}\n",
+            0x8,
+        ),
+        (
+            BULK_ROUTES,
             "function refusalResponse(",
             "\n}\n",
             0x754a_ae1e_6675_1557,
@@ -1303,11 +1351,9 @@ fn the_typescript_is_the_one_this_follows() {
 
 const BASE: &str = "/api/marketplace";
 
-/// A file, or a stream of events.
-const LEFT: [&str; 5] = [
+/// A stream of events.
+const LEFT: [&str; 3] = [
     "/api/marketplace/account/bulk-reprice/jobs/{jobId}/events",
-    "/api/marketplace/account/bulk-reprice/jobs/{jobId}/results.csv",
-    "/api/marketplace/account/bulk-reprice/template.csv",
     "/api/marketplace/account/recommendation-jobs/{jobId}/events",
     "/api/marketplace/account/repricing-policies/dry-runs/{dryRunId}/events",
 ];

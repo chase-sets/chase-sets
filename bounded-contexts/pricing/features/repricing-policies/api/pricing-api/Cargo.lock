@@ -173,6 +173,7 @@ dependencies = [
 name = "chase-sets-pricing-api"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "chase-sets-api-mounts",
  "chase-sets-event-store",
  "chase-sets-owner-writes",

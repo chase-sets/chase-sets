@@ -4,6 +4,8 @@
 
 pub mod coerce;
 mod commits;
+pub mod csv;
+mod file;
 mod freshness;
 mod handled;
 #[cfg(test)]
@@ -17,6 +19,7 @@ mod route_waits;
 pub mod rows;
 
 pub use commits::Commits;
+pub use file::{File, Rest};
 pub use freshness::{
     Patience, Projection, READ_AFTER_WRITE, Subscription, Unfresh, Waited, Waits, wait,
 };
@@ -356,12 +359,14 @@ fn text_of(headers: &HeaderMap, name: &str) -> Option<String> {
     Some(values.map(latin1).collect::<Vec<_>>().join(", "))
 }
 
-/// A JSON answer.
+/// A JSON answer, or a file.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Answer {
     pub status: StatusCode,
     pub headers: Vec<(HeaderName, HeaderValue)>,
+    /// Null beside a file.
     pub body: Value,
+    file: Option<file::Attached>,
     is_relayed: bool,
 }
 
@@ -371,6 +376,7 @@ impl Answer {
             status,
             headers: Vec::new(),
             body,
+            file: None,
             is_relayed: false,
         }
     }
@@ -386,6 +392,18 @@ impl Answer {
 
     pub fn is_relayed(&self) -> bool {
         self.is_relayed
+    }
+
+    pub fn file(file: File) -> Self {
+        Self {
+            file: Some(file::Attached::new(file)),
+            ..Self::ok(Value::Null)
+        }
+    }
+
+    /// The file, for whoever sends it. There is none for the next who asks.
+    pub fn take_file(&self) -> Option<File> {
+        self.file.as_ref()?.take()
     }
 
     pub fn ok(body: Value) -> Self {

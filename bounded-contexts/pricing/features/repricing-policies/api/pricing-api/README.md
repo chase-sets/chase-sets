@@ -1,6 +1,6 @@
 # Pricing API
 
-Twenty-two reads, twenty changes and two requests that only work something out, under
+Twenty-four reads, twenty changes and two requests that only work something out, under
 `/api/marketplace`. The reads are a seller's repricing with its
 policies, what they would do and what became of the prices, what a seller is recommended, what their
 policies and stock come to, and what a product is sold and asked for, which anybody may read. The
@@ -16,6 +16,8 @@ none at all.
 | --- | --- |
 | `GET /account/bulk-reprice` | `bulk.rs` |
 | `GET /account/bulk-reprice/jobs/{jobId}` | `bulk.rs` |
+| `GET /account/bulk-reprice/template.csv` | `results.rs` |
+| `GET /account/bulk-reprice/jobs/{jobId}/results.csv` | `results.rs` |
 | `GET /account/repricing-policies` | `policies.rs` |
 | `GET /account/repricing-policies/{policyId}` | `policies.rs` |
 | `GET /account/repricing-policies/halt` | `policies.rs` |
@@ -62,9 +64,7 @@ none at all.
 The host relays the rest:
 
 1. `POST /account/economics/resolve`, which works something out.
-2. The files: `GET /account/bulk-reprice/template.csv` and
-   `GET /account/bulk-reprice/jobs/{jobId}/results.csv`.
-3. The streams of events of an upload, of a dry run and of a recommendation job.
+2. The streams of events of an upload, of a dry run and of a recommendation job.
 
 A test reads the TypeScript routes and fails when one of them is neither here nor named as relayed.
 `PLATFORM_API_NATIVE_EXCEPT` hands a single route back to the TypeScript.
@@ -118,7 +118,7 @@ Pricing Health is told from these parts:
 The host reads `DATABASE_URL_PRICING`, besides what every context needs. Its login needs `SELECT` on:
 
 1. `platform_policy_documents`.
-2. `pricing_bulk_reprice_jobs` and `pricing_bulk_reprice_rows`.
+2. `pricing_bulk_reprice_jobs`, `pricing_bulk_reprice_rows` and `pricing_bulk_reprice_job_inputs`.
 3. `pricing_repricing_policies`, `pricing_repricing_halts`, `pricing_repricing_listing_outcomes`,
    `pricing_repricing_policy_listing_pauses`, `pricing_repricing_daily_change_budgets` and
    `pricing_repricing_policy_assignments`, a view.
@@ -239,6 +239,11 @@ It also reads three databases of other contexts:
 26. When curves cannot be read, `whatIf` is `unavailable`, the rest of the answer is whole, and the host
     logs `pricing.pricing-health.what-if-failed`. When Commercial Terms cannot be read, Economics are
     `unavailable` and it logs `pricing.economics.terms-read-failed`.
+27. The results of an upload are read 2,000 rows at a time, each page once the one before it is on its way, so
+    a row whose result comes meanwhile is told as it is when its page is read. The TypeScript reads all of
+    them at once. When a page cannot be read the connection ends before the end of the file, which no caller
+    takes for all of it; the first page is read before the answer begins, and then it is 500. A row that an
+    older release left without a result is told from the upload.
 
 ## What a change does
 

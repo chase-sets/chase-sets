@@ -873,6 +873,7 @@ dependencies = [
  "chase-sets-public-presence-api",
  "chase-sets-settlement-api",
  "corten-run",
+ "futures-util",
  "hyper-util",
  "opentelemetry",
  "rustix",
@@ -927,6 +928,7 @@ dependencies = [
 name = "chase-sets-pricing-api"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "chase-sets-api-mounts",
  "chase-sets-event-store",
  "chase-sets-owner-writes",

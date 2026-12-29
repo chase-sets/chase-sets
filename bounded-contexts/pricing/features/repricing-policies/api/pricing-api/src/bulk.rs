@@ -1,6 +1,6 @@
 //! Whether bulk prices are on, and where one upload stands: the reads of
 //! `bulk-reprice-ingestion/api/route.ts` and `getJob` of its `runtime.ts`. `upload.rs` and `cancel.rs`
-//! have its changes.
+//! have its changes, and `results.rs` its files.
 
 use crate::{Row, counted, jobs::Queue, policy, refused, snapshot, text};
 use chase_sets_api_mounts::{
@@ -98,7 +98,7 @@ pub async fn counts(db: &Pool, job: Row) -> Result<Value, Failed> {
     told(job, outcomes.as_deref())
 }
 
-fn is_ended(status: &str) -> bool {
+pub fn is_ended(status: &str) -> bool {
     ["completed", "failed"].contains(&status)
 }
 
