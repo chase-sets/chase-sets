@@ -151,6 +151,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-auth-api"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-event-store",
+ "http",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-auth-identity-membership-runner"
 version = "0.1.0"
 dependencies = [
@@ -808,6 +818,7 @@ name = "chase-sets-platform-api"
 version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
+ "chase-sets-auth-api",
  "chase-sets-auth-request-actor",
  "chase-sets-catalog-api",
  "chase-sets-channels-api",
