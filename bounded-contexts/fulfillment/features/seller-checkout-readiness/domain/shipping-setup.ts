@@ -45,7 +45,7 @@ export type SellerShippingState = Readonly<{
 
 /**
  * The account that shipping turns on for by itself: it saved a setup, and nobody has turned shipping
- * on or off for it. A guest has no account to trust, and an admin's decision is never replaced.
+ * on or off for it. A guest has no account yet, and an admin's decision is never replaced.
  */
 export function accountAwaitingShipping(state: SellerShippingState): AccountId | null {
   return state.owner.kind === "account" && state.setup && !state.support ? state.owner.accountId : null;
