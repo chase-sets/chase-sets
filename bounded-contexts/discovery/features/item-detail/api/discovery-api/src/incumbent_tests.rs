@@ -167,7 +167,7 @@ fn the_typescript_is_the_one_this_follows() {
             SEARCH_QUERIES,
             "function listingSummarySql(",
             "\nexport async function lookupDiscoveryCorrectionTerms(",
-            0x8543_d9ec_eb91_48f2,
+            0x7039_c97b_72e1_f409,
         ),
         (
             SEARCH_QUERIES,
@@ -354,19 +354,19 @@ fn the_typescript_is_the_one_this_follows() {
             SHOPPING_ROUTES,
             "app.get(\"/maintenance/preview\"",
             "\n  app.get(\"/feed-rows\"",
-            0x4b48_64fe_0a5a_8663,
+            0x8c6d_f96c_9bcb_e84b,
         ),
         (
             SHOPPING_ROUTES,
             "app.get(\"/feed-rows\"",
             "\n  app.post(\"/maintenance/sync-jobs\"",
-            0xbf1b_47e0_085e_5c86,
+            0x1f1a_459f_7793_2407,
         ),
         (
             SHOPPING_ROUTES,
             "app.get(\"/diagnostics/snapshot\"",
             "\n  app.post(",
-            0x3c67_86ce_82bc_1518,
+            0xe4de_a8c7_5cae_24a1,
         ),
         (
             SHOPPING_ROUTES,

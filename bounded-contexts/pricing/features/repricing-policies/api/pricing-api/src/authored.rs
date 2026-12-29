@@ -640,6 +640,50 @@ fn made(body: &Value) -> Result<Option<&Value>> {
     Ok(is_made.then_some(source))
 }
 
+/// `presetInput` and `compilePresetBody`: the body of a policy that a preset comes to, with how it was made.
+/// None where the preset or its controls are none an editor has. What else it is given is looked at when the
+/// body is previewed or saved.
+pub fn compiled(given: &Value) -> Option<Value> {
+    let at = |name: &str| given.get(name);
+    let name = at("preset")?.as_str()?;
+    PRESETS.iter().find(|(known, _)| *known == name)?;
+    let days = match at("ageDays") {
+        None => json!(AGE_DAYS[2]),
+        given if name == "slow-stock" => given?.clone(),
+        Some(_) => return None,
+    };
+    let source = json!({ "kind": "preset", "preset": name, "knob": at("knob")?, "ageDays": days });
+    if !at("name")?.is_string() || !at("currencyCode")?.is_string() {
+        return None;
+    }
+    let mode = at("floor")?.get("mode")?.as_str()?;
+    if !["absolute", "cost-basis-plus-margin"].contains(&mode) {
+        return None;
+    }
+    let scope = at("scope")?;
+    let has = |name: &str| scope.get(name).is_some_and(Value::is_array);
+    let is_scope = match scope.get("kind")?.as_str()? {
+        "all-listings" => true,
+        "catalog-filter" => has("categoryIds"),
+        "listing-set" => has("listingIds"),
+        _ => false,
+    };
+    let rules = preset(&source, given).ok()?.filter(|_| is_scope)?;
+    let of = json!({
+        "scope": scope, "excludedListingIds": [], "maxChangesPerDay": 250, "rules": rules,
+    });
+    Some(json!({
+        "name": at("name"),
+        "scope": of["scope"],
+        "excludedListingIds": of["excludedListingIds"],
+        "maxChangesPerDay": of["maxChangesPerDay"],
+        "rules": of["rules"],
+        "authoringIntent": {
+            "version": 1, "compilerVersion": 1, "source": source, "semanticBody": js::identity(&of),
+        },
+    }))
+}
+
 /// `compilePresetBody`: the rules a preset comes to, with the currency and the floor of a directive.
 fn preset(source: &Value, of: &Value) -> Result<Option<Value>> {
     let name = coerce::string(&source["preset"]).ok_or(Refused::Unread)?;
@@ -1004,6 +1048,73 @@ mod tests {
             json!({ "currencyCode": "USD", "floor": { "mode": "absolute", "amount": "1.00" } });
         let rules = preset(&source, &of).unwrap().unwrap_or_default();
         made_of(source, rules)
+    }
+
+    #[test]
+    fn a_preset_comes_to_a_body() {
+        let given = |change: Value| {
+            let mut given = json!({
+                "preset": "premium", "knob": 10, "name": "", "currencyCode": "usd ",
+                "floor": { "mode": "absolute", "amount": "", "note": 1 },
+                "scope": { "kind": "listing-set", "listingIds": [], "note": 1 }, "note": 1,
+            });
+            for (name, value) in change.as_object().unwrap() {
+                match value {
+                    Value::Null => drop(given.as_object_mut().unwrap().remove(name)),
+                    value => given[name] = value.clone(),
+                }
+            }
+            given
+        };
+        let body = compiled(&given(json!({}))).unwrap();
+        let mut parts = [
+            r#"{"name":"","scope":{"kind":"listing-set","listingIds":[],"note":1},"excludedListingIds":[],"#,
+            r#""maxChangesPerDay":250,"rules":[{"conditions":[],"directive":{"currencyCode":"usd ","#,
+            r#""anchorChain":[{"source":"comp-percentile","percentile":75},{"source":"market-estimate"}],"#,
+            r#""offset":{"mode":"percent","percent":10},"floor":{"mode":"absolute","amount":"","note":1},"#,
+            r#""ceiling":null,"tolerance":{"mode":"percent","percent":3},"rounding":{"mode":"none"},"#,
+            r#""maxMovePercent":15,"terminal":{"kind":"hold"}}}],"authoringIntent":{"version":1,"#,
+            r#""compilerVersion":1,"source":{"kind":"preset","preset":"premium","knob":10,"ageDays":45},"#,
+        ]
+        .concat();
+        let semantic = json!({
+            "scope": body["scope"], "excludedListingIds": [], "rules": body["rules"], "maxChangesPerDay": 250,
+        });
+        let semantic = Value::String(js::identity(&semantic));
+        parts.push_str(&format!(r#""semanticBody":{semantic}}}}}"#));
+        assert_eq!(js::stringify(&body), parts);
+
+        let slow = given(json!({ "preset": "slow-stock", "ageDays": 30 }));
+        let slow = compiled(&slow).unwrap();
+        assert_eq!(slow["rules"].as_array().unwrap().len(), 2);
+        assert_eq!(slow["authoringIntent"]["source"]["ageDays"], 30);
+        let still = given(json!({ "preset": "beat-lowest", "knob": 0 }));
+        let still = js::stringify(&compiled(&still).unwrap());
+        assert!(still.contains(r#""offset":{"mode":"percent","percent":0}"#));
+        for change in [
+            json!({ "preset": "another" }),
+            json!({ "preset": null }),
+            json!({ "ageDays": 45 }),
+            json!({ "knob": 30.5 }),
+            json!({ "knob": "10" }),
+            json!({ "knob": -1 }),
+            json!({ "preset": "slow-stock", "ageDays": 13 }),
+            json!({ "preset": "slow-stock", "ageDays": 45.5 }),
+            json!({ "name": null }),
+            json!({ "name": 5 }),
+            json!({ "currencyCode": 5 }),
+            json!({ "floor": "absolute" }),
+            json!({ "floor": { "mode": "another" } }),
+            json!({ "scope": "all-listings" }),
+            json!({ "scope": { "kind": "catalog-filter", "listingIds": [] } }),
+            json!({ "scope": { "kind": "listing-set", "listingIds": "lst_1" } }),
+        ] {
+            assert_eq!(compiled(&given(change.clone())), None, "{change}");
+        }
+        let mut unsaid = given(json!({ "preset": "slow-stock" }));
+        unsaid["ageDays"] = Value::Null;
+        assert_eq!(compiled(&unsaid), None);
+        assert_eq!(compiled(&json!([])), None);
     }
 
     fn goal_of(parameters: Value) -> Value {

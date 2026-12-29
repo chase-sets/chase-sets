@@ -1,10 +1,11 @@
 # Pricing API
 
-Twenty-two reads and ten changes under `/api/marketplace`. The reads are a seller's repricing with its
+Twenty-two reads, twelve changes and two requests that only work something out, under
+`/api/marketplace`. The reads are a seller's repricing with its
 policies, what they would do and what became of the prices, what a seller is recommended, what their
 policies and stock come to, and what a product is sold and asked for, which anybody may read. The
-changes are a seller's own costs, what is to become of their recommendations, and the dry runs of a policy
-and of the goals it could have. They are for the
+changes are a seller's own costs, prices they send as a list, what is to become of their recommendations,
+and the dry runs of a policy and of the goals it could have. They are for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `pricing`. Both read the same
 tables and write the same events and jobs, so requests may be split between them. Nothing here changes a
@@ -35,6 +36,10 @@ none at all.
 | `GET /market-rollups/{catalogItemId}/{productId}/stats` | `market.rs` |
 | `GET /public/market-pages` | `market_pages.rs` |
 | `GET /public/market-pages/{slug}` | `market_pages.rs` |
+| `POST /account/bulk-reprice` | `upload.rs`, `form.rs` |
+| `POST /account/bulk-reprice/jobs/{jobId}/cancel` | `cancel.rs` |
+| `POST /account/repricing-policies/presets/compile` | `drafts.rs` |
+| `POST /account/repricing-policies/scope-preview` | `drafts.rs` |
 | `POST /account/repricing-policies/dry-runs` | `dry_runs.rs` |
 | `POST /account/pricing-health/{policyId}/compute` | `health.rs` |
 | `POST /account/pricing-health/{policyId}/compare` | `health.rs` |
@@ -48,7 +53,7 @@ none at all.
 
 The host relays the rest:
 
-1. Every other `POST`: those of policies, their halt, the goal a policy is given and uploads, and
+1. Every other `POST`: those of policies, their halt and the goal a policy is given, and
    `POST /account/economics/resolve`, which works something out.
 2. The files: `GET /account/bulk-reprice/template.csv` and
    `GET /account/bulk-reprice/jobs/{jobId}/results.csv`.
@@ -90,12 +95,13 @@ Pricing Health is told from these parts:
 1. Everything about repricing needs `pricing.view`, and an upload needs `listings.manage`. Whether
    bulk prices are on is told to every caller with a session or a grant.
 2. All of it is of the caller's account. Another account's upload or policy is not found.
-3. While bulk prices are off, both of their addresses are 404, whoever asks.
+3. While bulk prices are off, all of their addresses are 404, whoever asks.
 4. Recommendations, what became of a request about them, and Pricing Health need `pricing.view`, and are
    of the caller's account.
 5. Market rollups and public market pages are told to everybody, and no answer holds an account.
-6. Every change needs `pricing.manage`, and is of the caller's account. Another account's recommendation
-   is not found.
+6. Every change needs `pricing.manage`, as do the two requests that only work something out. An upload
+   and its end need `listings.manage` instead. All of it is of the caller's account. Another account's
+   recommendation, upload or policy is not found.
 
 ## Database access
 
@@ -104,7 +110,8 @@ The host reads `DATABASE_URL_PRICING`, besides what every context needs. Its log
 1. `platform_policy_documents`.
 2. `pricing_bulk_reprice_jobs` and `pricing_bulk_reprice_rows`.
 3. `pricing_repricing_policies`, `pricing_repricing_halts`, `pricing_repricing_listing_outcomes`,
-   `pricing_repricing_policy_listing_pauses` and `pricing_repricing_daily_change_budgets`.
+   `pricing_repricing_policy_listing_pauses`, `pricing_repricing_daily_change_budgets` and
+   `pricing_repricing_policy_assignments`, a view.
 4. `pricing_repricing_configuration_heads`, `pricing_repricing_configuration_requests` and
    `event_store_events`, for what a policy and the halt are.
 5. `pricing_market_listing_inputs`, `pricing_market_trades` and `pricing_shipping_evidence`, for what
@@ -130,6 +137,10 @@ For the changes its login needs besides:
    `pricing_recommendation_work_units`.
 3. `SELECT` and `INSERT` on `pricing_repricing_dry_runs`, `pricing_repricing_dry_run_jobs` and
    `pricing_repricing_dry_run_job_events`.
+4. `SELECT`, `INSERT` and `UPDATE` on `pricing_bulk_reprice_jobs`, `pricing_bulk_reprice_rows` and
+   `pricing_bulk_reprice_create_rate_limit_buckets`, `SELECT` and `INSERT` on
+   `pricing_bulk_reprice_job_events`, and `SELECT`, `INSERT` and `DELETE` on
+   `pricing_bulk_reprice_job_inputs`.
 
 It also reads three databases of other contexts:
 
@@ -246,6 +257,25 @@ It also reads three databases of other contexts:
 12. When the database cannot be asked, or a history cannot be read, a change is 500. The TypeScript routes for
     recommendations and for `dry-runs` answer 400 there.
 13. A change waits for no projection.
+14. An upload is read from JSON, as rows or as the text of a file, or from a form with a file or a text. Every
+    line is numbered as it was sent, and one that cannot be a price is kept with the reason. What cannot be
+    read, has no rows or has more than the platform policy allows is 400 `validation_failed`.
+15. An upload with an `Idempotency-Key` has one job for its account and key. Sent again with the same rows, at
+    either server, it is answered with that job as it stands now, and with other rows it is 409
+    `attempt_conflict`. Without a key each is an upload of its own.
+16. An account has one upload that goes on. Another is 400 until that one has ended, and leaves nothing behind.
+17. An account that sends more uploads than the platform policy allows is 429 `rate_limited` with
+    `Retry-After`. Every upload counts, also one that is refused.
+18. Cancelling ends the job and gives each row without a result one, together or not at all. A row is failed
+    where its price was certainly never sent, and otherwise unconfirmed: a price may be on its way. The worker
+    then adds what it learns. Cancelling again answers the same, and an upload that ended by itself is 400.
+19. An upload can be up to 34 MiB. A larger one is 413 here. A part of a form in base64 is 400, and half of a
+    surrogate pair in JSON makes it no JSON, which is an upload without rows.
+20. A preset comes to the body of a policy, which nobody stores. What the editor cannot send is 400
+    `validation_failed`.
+21. `scope-preview` counts the listings a scope has and those its policy would price, and names the policies
+    that price the others or would lose theirs. All of it is read in one statement. A policy it would take the
+    place of is looked at before the scope, and is 404 when it is not the caller's.
 
 ## Proof
 

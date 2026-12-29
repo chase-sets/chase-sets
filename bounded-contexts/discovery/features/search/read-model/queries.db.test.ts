@@ -24,6 +24,7 @@ import { listCardVariants } from "./card-variant";
 import { refreshAllSearchIndexMarketSignals } from "./market-signals";
 import { proveNativeSuggestions, type SuggestionViewPublication } from "./native-suggestion-parity.test-support";
 import { rebuildDiscoverySearchIndex } from "./projection";
+import { discoverySearchSchemaMigrations } from "./schema";
 import {
   discoverySearchCursorState,
   searchDiscoveryItems,
@@ -2021,6 +2022,86 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
     ]);
     await bootstrapContextDatabase(discoveryModule, filterPool);
     expect(await definitions()).toEqual(once);
+  }, 120_000);
+
+  it("adds the dimension list key to a table from an earlier release and keeps it through a rebuild", async () => {
+    const option = (optionId: string) => ({ dimensionId: "Finish", optionId, label: "Finish", optionLabel: optionId });
+    const lists = {
+      foil: [option("foil")],
+      also_foil: [option("foil")],
+      foil_twice: [option("foil"), option("foil")],
+      both: [option("foil"), option("plain")],
+      plain: [option("plain")],
+      none: [],
+    };
+    const insert = async () => {
+      for (const [id, list] of Object.entries(lists)) {
+        await filterPool.query(
+          `INSERT INTO discovery_search_items (catalog_item_id, slug, title, status, dimension_filter_values)
+           VALUES ($1, $1, $1, 'active', $2::jsonb)`,
+          [id, JSON.stringify(list)],
+        );
+      }
+    };
+    const search = async () => {
+      const page = await searchDiscoveryItems(
+        filterPool,
+        { dimensionFilters: [{ dimensionId: "Finish", optionId: "foil" }] },
+        { queryVocabulary },
+      );
+      return {
+        items: page.items.map(({ catalog_item_id }) => catalog_item_id).sort(),
+        counts: page.facets?.flatMap(({ values }) => values.map(({ id, count }) => [id, count])),
+      };
+    };
+    // The facet leaves its own selection out, and a list counts once for each item that has it.
+    const expected = {
+      items: ["also_foil", "both", "foil", "foil_twice"],
+      counts: [
+        ["foil", 4],
+        ["plain", 2],
+      ],
+    };
+
+    await filterPool.query("DELETE FROM discovery_search_items");
+    await filterPool.query("ALTER TABLE discovery_search_items DROP COLUMN dimension_list_key");
+    await insert();
+    const migrationId = "20261229_discovery_search_dimension_list_key";
+    const migrateAgain = async () => {
+      await filterPool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [migrationId]);
+      await bootstrapContextDatabase(discoveryModule, filterPool);
+    };
+    const keyIndexes = async () =>
+      (
+        await filterPool.query<{ name: string; definition: string }>(
+          `SELECT indexrelid::regclass::text AS name, substring(pg_get_indexdef(indexrelid) FROM ' USING (.*)$') AS definition
+           FROM pg_index
+           WHERE indrelid = 'discovery_search_items'::regclass AND indisvalid
+             AND pg_get_indexdef(indexrelid) LIKE '%dimension_list_key%'`,
+        )
+      ).rows;
+    await migrateAgain();
+    expect(await search()).toEqual(expected);
+
+    await withPgTransaction(filterPool, (db) => rebuildDiscoverySearchIndex(db));
+    await insert();
+    expect(await search()).toEqual(expected);
+    // Without this index Search reads every item once for each distinct list.
+    const carried = await keyIndexes();
+    expect(carried.map(({ definition }) => definition)).toEqual(["btree (dimension_list_key)"]);
+
+    // A rebuild that copied the table before the index existed swaps in one without it, and the
+    // retired table keeps the name. The migration refuses that, and its next attempt repairs it.
+    for (const { name } of carried) await filterPool.query(`DROP INDEX ${name}`);
+    const lookAtTheServingTable = discoverySearchSchemaMigrations
+      .find((migration) => migration.migrationId === migrationId)
+      ?.statements.at(-1);
+    await expect(filterPool.query(lookAtTheServingTable ?? "")).rejects.toMatchObject({ code: "55P03" });
+    await migrateAgain();
+    expect(await keyIndexes()).toEqual([
+      { name: "discovery_search_items_dimension_list_key_idx", definition: "btree (dimension_list_key)" },
+    ]);
+    expect(await search()).toEqual(expected);
   }, 120_000);
 });
 

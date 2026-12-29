@@ -43,7 +43,7 @@ const SCOPE_LIST_MAX_LIMIT = 200;
 
 export type CatalogScopeRegistryRouteServices = Pick<
   ReturnType<typeof createCatalogScopeRegistryRuntime>,
-  "getScopeRecord" | "listScopeRecords"
+  "getScopeRecord" | "listScopeRecords" | "countScopeCandidates"
 >;
 
 /** The Scope Record shape the browser receives: camelCase, JSON-safe. */
@@ -159,8 +159,9 @@ export function catalogScopeRegistryRoutes(
   });
 
   // Scope Detail: the Scope Record with its language editions (each one's link
-  // state and its pending and accepted alias candidates) and its journey. A
-  // failed alias review read is reported, not thrown.
+  // state and its pending and accepted alias candidates) and its journey, with
+  // how many of its cards wait for review. A failed alias review read is
+  // reported, not thrown.
   app.get("/:id/journey", async (c) => {
     const permissionError = requireCatalogViewPermission(c);
     if (permissionError) {
@@ -177,6 +178,7 @@ export function catalogScopeRegistryRoutes(
       await readCatalogScopeJourney({
         scope: scopeRecordDetailFromRow(scopeRecord, generatedAt),
         generatedAt,
+        countCandidates: services.countScopeCandidates,
         getAliasReview,
       }),
     );

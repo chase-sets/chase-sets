@@ -1,25 +1,7 @@
 {
-  "grants": [
-    {
-      "file": ".github/workflows/catalog-provider-refresh-watch.yml",
-      "jobId": "provider-refresh-watch",
-      "stepAnchor": "uses:./.github/actions/export-managed-postgres-authority",
-      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
-      "purpose": "managed-postgres-boundary"
-    },
-    {
-      "file": ".github/workflows/catalog-provider-refresh-watch.yml",
-      "jobId": "provider-refresh-watch",
-      "stepAnchor": "uses:./.github/actions/export-managed-postgres-authority",
-      "secretName": "SPACES_ACCESS_ID",
-      "purpose": "managed-postgres-boundary"
-    },
-    {
-      "file": ".github/workflows/catalog-provider-refresh-watch.yml",
-      "jobId": "provider-refresh-watch",
-      "stepAnchor": "uses:./.github/actions/export-managed-postgres-authority",
-      "secretName": "SPACES_SECRET_KEY",
-      "purpose": "managed-postgres-boundary"
-    }
-  ]
+  "uses:./.github/actions/export-managed-postgres-authority": {
+    "DIGITALOCEAN_ACCESS_TOKEN": "managed-postgres-boundary",
+    "SPACES_ACCESS_ID": "managed-postgres-boundary",
+    "SPACES_SECRET_KEY": "managed-postgres-boundary"
+  }
 }

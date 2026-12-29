@@ -1,5 +1,5 @@
 //! Moving listings into eBay's Inventory API, as `legacy-listings.test.ts` has it.
-use super::{asking, replies};
+use super::{asking, replies, with, without};
 use crate::{
     Refusal,
     moves::{Outcome, migrate},
@@ -76,6 +76,10 @@ async fn a_refused_request_moved_nothing() {
         refused: vec![("1".into(), why), ("2".into(), why)],
     };
     assert_eq!(came, Ok(outcome));
+    // The number is the first of eBay's errors that has one.
+    let body = json!({ "errors": [{ "errorId": "25001" }, { "errorId": 25002 }] });
+    let (came, _) = after(vec![(400, body)], &["1"]).await;
+    assert_eq!(came.unwrap().refused, [("1".into(), Some(25002))]);
     // Asked too much: the rest is not asked for either.
     let (came, asked) = after(vec![(429, json!({}))], &SEVEN).await;
     let outcome = Outcome {
@@ -86,12 +90,62 @@ async fn a_refused_request_moved_nothing() {
 }
 
 #[tokio::test]
+async fn a_listing_with_an_offer_and_a_success_has_moved_however_ebay_says_so() {
+    let warned = json!({ "warnings": [{ "errorId": 25401 }], "errors": [] });
+    let numbered = json!({
+        "listingId": 1,
+        "inventoryItems": [{ "sku": "item-1" }, { "sku": "item-2", "offerId": 900 }],
+    });
+    let outcome = Outcome {
+        moved: ids(&["1"]),
+        refused: Vec::new(),
+    };
+    for (status, row) in [
+        (201, moved("1")),
+        (200, with(moved("1"), &json!({ "statusCode": 201 }))),
+        (207, with(moved("1"), &warned)),
+        (200, without(moved("1"), "statusCode")),
+        (200, without(moved("1"), "listingId")),
+        (200, with(moved("1"), &numbered)),
+    ] {
+        let what = format!("{status} {row}");
+        let (came, _) = after(vec![(status, json!({ "responses": [row] }))], &["1"]).await;
+        assert_eq!(came.as_ref(), Ok(&outcome), "{what}");
+    }
+}
+
+#[tokio::test]
+async fn a_refused_request_that_answers_for_each_listing_is_read_so() {
+    let rows = json!({ "responses": [refused("1"), moved("2")] });
+    let (came, asked) = after(vec![(400, rows)], &["1", "2"]).await;
+    let outcome = Outcome {
+        moved: ids(&["2"]),
+        refused: vec![("1".into(), Some(25002))],
+    };
+    assert_eq!((came, asked.len()), (Ok(outcome), 1));
+}
+
+#[tokio::test]
 async fn what_may_have_moved_something_is_never_asked_again() {
     let no_offer = json!([{ "sku": "x" }]);
-    let no_offer = super::with(moved("2"), &json!({ "inventoryItems": no_offer }));
+    let no_offer = with(moved("2"), &json!({ "inventoryItems": no_offer }));
     let rows = |rows: Value| json!({ "responses": rows });
+    let second = |change: Value| rows(json!([moved("1"), with(moved("2"), &change)]));
+    let unsaid = |row: Value| without(row, "statusCode");
+    let unnamed = without(moved("1"), "listingId");
     for (status, body) in [
         (500, json!({})),
+        (500, rows(json!([moved("1"), moved("2")]))),
+        (400, json!({ "responses": null })),
+        // An offer beside an error, and one or none without a word on how it went, say neither.
+        (200, second(json!({ "statusCode": 400 }))),
+        (200, second(json!({ "statusCode": 500 }))),
+        (200, second(json!({ "statusCode": null }))),
+        (400, rows(json!([refused("1"), unsaid(moved("2"))]))),
+        (200, rows(json!([moved("1"), unsaid(refused("2"))]))),
+        // Without its number, an answer about two listings names neither.
+        (200, rows(json!([unnamed, moved("2")]))),
+        (200, second(json!({ "listingId": null }))),
         (200, json!({})),
         (200, rows(json!([moved("1")]))),
         (200, rows(json!([moved("1"), moved("1")]))),
