@@ -202,10 +202,7 @@ async function claimed(bench: Bench) {
   await compare.same("claimed by another", 400, claim(own, "stranger"));
   const next = await compare.same("kept once it is claimed", 201, keep(bench, guest));
   for (const side of sides)
-    compare.note(
-      "kept once it is claimed",
-      intentOf(next)(side) === intentOf(own)(side) ? "is the old one" : null,
-    );
+    compare.note("kept once it is claimed", intentOf(next)(side) === intentOf(own)(side) ? "is the old one" : null);
 
   // What is refused is still the guest's.
   const shelve = (status: string) =>
