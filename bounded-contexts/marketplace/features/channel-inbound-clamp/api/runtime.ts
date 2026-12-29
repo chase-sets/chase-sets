@@ -589,7 +589,11 @@ async function assertRequestedListings(db: PgQueryable, input: MarketplaceChanne
   return [...new Set(result.rows.map((row) => row.inventory_item_id))].sort();
 }
 
-async function insertPendingClamp(pool: PgQueryable, input: MarketplaceChannelInboundClampInput, candidate: ItemListing) {
+async function insertPendingClamp(
+  pool: PgQueryable,
+  input: MarketplaceChannelInboundClampInput,
+  candidate: ItemListing,
+) {
   await pool.query(
     `INSERT INTO marketplace_channel_inbound_clamps
      (account_id,connection_id,run_id,listing_id,inventory_item_id,state,observed_stream_version,

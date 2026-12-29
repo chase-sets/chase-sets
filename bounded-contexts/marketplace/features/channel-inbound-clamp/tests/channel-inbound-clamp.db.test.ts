@@ -11,7 +11,11 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import { module as marketplaceModule } from "../../../index";
 import { createMarketplaceServices } from "../../../support/runtime-support/services";
-import type { CreateListingCommand, MarketplaceListingCommand, PublishListingCommand } from "../../listings/domain/domain";
+import type {
+  CreateListingCommand,
+  MarketplaceListingCommand,
+  PublishListingCommand,
+} from "../../listings/domain/domain";
 import { buildMarketplaceListingProjectionHandlers } from "../../listings/read-model/projection";
 import { createMarketplaceChannelInboundClampRuntime } from "../api/runtime";
 

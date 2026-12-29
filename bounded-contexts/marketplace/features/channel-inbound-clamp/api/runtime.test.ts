@@ -455,7 +455,9 @@ function queryClient(options: Readonly<{ created: number; rows: ReturnType<typeo
     query: vi.fn(async (sql: string, parameters?: readonly unknown[]) => {
       if (sql.startsWith("BEGIN") || sql === "COMMIT" || sql === "ROLLBACK") return { rows: [] };
       if (sql.includes("SELECT DISTINCT stream_id"))
-        return { rows: [{ stream_id: "marketplace.listing-listing-requested", inventory_item_id: "inventory-shared" }] };
+        return {
+          rows: [{ stream_id: "marketplace.listing-listing-requested", inventory_item_id: "inventory-shared" }],
+        };
       if (sql.includes("event_type='marketplace.listing.created'")) {
         return {
           rows: Array.from({ length: options.created }, (_, index) => ({
