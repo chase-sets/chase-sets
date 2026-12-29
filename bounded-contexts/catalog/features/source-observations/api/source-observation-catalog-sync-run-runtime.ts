@@ -103,12 +103,20 @@ export function recordCatalogScopeSyncFailureForLinkedJob(
   });
 }
 
-/** Importing again spends provider credits, and only a Scope Sync Batch checks them against a limit. */
+/** This sync would spend provider credits, and only a Scope Sync Batch checks them against a limit. */
 export class CatalogSyncCreditLimitRequiredError extends Error {
   constructor() {
-    super("Importing again from a provider that spends credits needs a Scope Sync Batch.");
+    super("Importing from a provider that spends credits needs a Scope Sync Batch.");
     this.name = "CatalogSyncCreditLimitRequiredError";
   }
+}
+
+/** Only a sync that skips the unit may take one that spends credits without a batch's limit. */
+function catalogSyncUnitNeedsCreditLimit(
+  unit: Pick<CatalogSyncRunSelectedUnitSnapshot, "providerKey">,
+  fastForwardJobId: string | null,
+): boolean {
+  return !fastForwardJobId && catalogSyncProviderConsumesCredits(unit.providerKey);
 }
 
 async function isActiveExtensionScope(db: PgQueryable, scope: CatalogSyncScope, lock = false) {
@@ -246,20 +254,36 @@ export function createCatalogScopeSyncStateRuntime({
     importAgainSince?: string,
   ): Promise<string | null> {
     if (!catalogSyncUnitMayBeSkipped(unit, scopeHoldsConflicts)) return null;
-    let state: Awaited<ReturnType<typeof readCatalogScopeSyncUnitState>> = null;
-    for (const scopeKey of scopeKeys) {
-      state = await readCatalogScopeSyncUnitState(deps.db, {
-        scopeKey,
-        providerKey: unit.providerKey,
-        unitKey: unit.unitKey,
-      });
-      if (state) break;
-    }
+    const state = await readCatalogScopeSyncUnitState(deps.db, {
+      scopeKeys,
+      providerKey: unit.providerKey,
+      unitKey: unit.unitKey,
+    });
     if (!state?.last_job_id || !catalogSyncUnitIsSettled(unit, state)) return null;
 
     const priorJob = await integrationJobStore.get(state.last_job_id);
     if (priorJob?.status !== "completed") return null;
     return importAgainSince && Date.parse(priorJob.createdAt) < Date.parse(importAgainSince) ? null : state.last_job_id;
+  }
+
+  async function listCatalogSyncUnitsNeedingCreditLimit(
+    preview: CatalogSyncProviderParticipationPreview,
+  ): Promise<readonly string[]> {
+    const units = selectedCatalogSyncRunUnits(preview).filter((unit) =>
+      catalogSyncProviderConsumesCredits(unit.providerKey),
+    );
+    const needing = await Promise.all(
+      units.map(async (unit) => {
+        // Blocked candidates only make a sync ask free providers again.
+        const jobId = await resolveCatalogScopeSyncFastForwardJobId(
+          catalogSyncUnitScopeKeys(preview.scope, unit),
+          unit,
+          false,
+        );
+        return catalogSyncUnitNeedsCreditLimit(unit, jobId) ? [unit.unitKey] : [];
+      }),
+    );
+    return needing.flat();
   }
 
   async function scopeHoldsConflicts(
@@ -552,9 +576,13 @@ export function createCatalogScopeSyncStateRuntime({
 
   const services: Pick<
     IntegrationJobServices,
-    "previewCatalogSyncScope" | "getCatalogSyncRun" | "getCatalogScopeSyncState"
+    | "previewCatalogSyncScope"
+    | "listCatalogSyncUnitsNeedingCreditLimit"
+    | "getCatalogSyncRun"
+    | "getCatalogScopeSyncState"
   > = {
     previewCatalogSyncScope,
+    listCatalogSyncUnitsNeedingCreditLimit,
     getCatalogSyncRun,
     getCatalogScopeSyncState,
   };
@@ -630,13 +658,6 @@ export function createCatalogSyncRunFanoutRuntime(deps: CatalogSyncRunFanoutRunt
     if (selectedUnits.length === 0) {
       throw new Error("Catalog sync scope has no selected eligible provider units.");
     }
-    if (
-      input.importAgainSince &&
-      !input.creditLimitApplied &&
-      selectedUnits.some((unit) => catalogSyncProviderConsumesCredits(unit.providerKey))
-    ) {
-      throw new CatalogSyncCreditLimitRequiredError();
-    }
 
     const browser = selectedUnits.some((unit) => unit.childExecutionScope.execution);
     const planKey = catalogSyncRunIdempotencyKey(input.context, preview.scope, selectedUnits);
@@ -671,7 +692,12 @@ export function createCatalogSyncRunFanoutRuntime(deps: CatalogSyncRunFanoutRunt
 
   async function fanout(
     { catalogSyncRunStore, scopeSyncState, enqueueIntegrationJob, enqueueSetNames }: FanoutOperations,
-    input: { context: EventStoreContext; dispatchKey?: string; importAgainSince?: string },
+    input: {
+      context: EventStoreContext;
+      dispatchKey?: string;
+      importAgainSince?: string;
+      creditLimitApplied?: true;
+    },
     preview: CatalogSyncProviderParticipationPreview,
     selectedUnits: readonly CatalogSyncRunSelectedUnitSnapshot[],
     idempotencyKey: string,
@@ -688,6 +714,30 @@ export function createCatalogSyncRunFanoutRuntime(deps: CatalogSyncRunFanoutRunt
     const existingRun = await findReusableCatalogSyncRun(idempotencyKey, input.context, browser && !!input.dispatchKey);
     if (existingRun) {
       if (!browser || existingRun.childJobs.length > 0) return existingRun;
+    }
+
+    // Idempotent re-sync converges: a unit whose durable scope-state already
+    // shows "settled" for this exact child execution scope is fast-forwarded
+    // onto its prior completed job instead of enqueuing a new provider call.
+    // When every selected unit fast-forwards, the whole "Sync scope" action
+    // is a no-op sync run that completes immediately without touching any
+    // provider — the settled-scope re-run acceptance criterion. A scope that
+    // still holds blocked candidates asks its free providers again, and one the
+    // operator chose to import again asks them all.
+    const holdsConflicts = await scopeHoldsConflicts(preview.scope, selectedUnits);
+    const plannedUnits: { unit: CatalogSyncRunSelectedUnitSnapshot; fastForwardJobId: string | null }[] = [];
+    for (const unit of selectedUnits) {
+      const fastForwardJobId = await resolveCatalogScopeSyncFastForwardJobId(
+        catalogSyncUnitScopeKeys(preview.scope, unit),
+        unit,
+        holdsConflicts,
+        input.importAgainSince,
+      );
+      // Decided before a run or job exists, so a refused sync leaves nothing behind.
+      if (!input.creditLimitApplied && catalogSyncUnitNeedsCreditLimit(unit, fastForwardJobId)) {
+        throw new CatalogSyncCreditLimitRequiredError();
+      }
+      plannedUnits.push({ unit, fastForwardJobId });
     }
 
     const syncRunId = existingRun?.syncRunId ?? createId("job");
@@ -717,23 +767,8 @@ export function createCatalogSyncRunFanoutRuntime(deps: CatalogSyncRunFanoutRunt
       throw error;
     }
 
-    // Idempotent re-sync converges: a unit whose durable scope-state already
-    // shows "settled" for this exact child execution scope is fast-forwarded
-    // onto its prior completed job instead of enqueuing a new provider call.
-    // When every selected unit fast-forwards, the whole "Sync scope" action
-    // is a no-op sync run that completes immediately without touching any
-    // provider — the settled-scope re-run acceptance criterion. A scope that
-    // still holds blocked candidates asks its free providers again, and one the
-    // operator chose to import again asks them all.
-    const holdsConflicts = await scopeHoldsConflicts(preview.scope, selectedUnits);
     const childJobs: CatalogSyncRunChildJobLink[] = [];
-    for (const unit of selectedUnits) {
-      const fastForwardJobId = await resolveCatalogScopeSyncFastForwardJobId(
-        catalogSyncUnitScopeKeys(preview.scope, unit.unitKey),
-        unit,
-        holdsConflicts,
-        input.importAgainSince,
-      );
+    for (const { unit, fastForwardJobId } of plannedUnits) {
       if (fastForwardJobId) {
         childJobs.push({
           providerKey: unit.providerKey,

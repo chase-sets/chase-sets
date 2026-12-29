@@ -26,7 +26,8 @@ logs the text and answers 500. It records what it commits in `Call::commits`, af
 the host turns that into the `Chase-Sets-Commit-*` headers.
 
 Also here, because handlers of several contexts need them: `Query` reads a query string as Hono
-does, `coerce` holds JavaScript's conversions, `money` counts in whole cents, and `Limiter` is the policy-backed rate limiter.
+does, and `Query::raw` is the text for a route that reads it otherwise; `coerce` holds JavaScript's
+conversions, `money` counts in whole cents, and `Limiter` is the policy-backed rate limiter.
 
 About the wait:
 

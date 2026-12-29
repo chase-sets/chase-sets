@@ -1,6 +1,7 @@
 import { everyCaller, type Bench } from "./bench";
 import { accounts, id, type CallerName } from "./callers";
 import type { Answers } from "./compare";
+import { alike, pikachu, preview, printings, suggest } from "./discovery-search";
 import {
   items as known,
   listings as listed,
@@ -391,6 +392,13 @@ export async function callers(bench: Bench) {
     ["GET", "/categories", 200],
     ["GET", "/categories/pokemon", 200],
     ["GET", "/items/booster-box", 200],
+    ["GET", suggest("q=pika"), 200],
+    ["GET", preview("search=pikachu"), 200],
+    ["GET", printings(pikachu), 200],
+    ["GET", printings(), 400],
+    ["GET", alike(pikachu), 200],
+    ["GET", alike("nothing"), 404],
+    ["GET", "/sets/scarlet-violet", 200],
   ]);
   await everyCaller(bench, "accounts.view", [
     ["GET", recent, 200],

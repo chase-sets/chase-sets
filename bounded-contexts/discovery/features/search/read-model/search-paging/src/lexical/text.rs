@@ -402,16 +402,16 @@ fn cjk_query(normalized: &str) -> String {
     let mut result = String::with_capacity(normalized.len());
     while let Some(mut ch) = chars.next() {
         result.push(ch);
-        if cjk(ch) {
-            if let Some(next) = chars.next_if(|&next| cjk(next)) {
+        if cjk(ch)
+            && let Some(next) = chars.next_if(|&next| cjk(next))
+        {
+            result.push(next);
+            ch = next;
+            while let Some(next) = chars.next_if(|&next| cjk(next)) {
+                result.push(' ');
+                result.push(ch);
                 result.push(next);
                 ch = next;
-                while let Some(next) = chars.next_if(|&next| cjk(next)) {
-                    result.push(' ');
-                    result.push(ch);
-                    result.push(next);
-                    ch = next;
-                }
             }
         }
     }

@@ -4,6 +4,7 @@
 //! order leaves any of its streams blocked.
 use super::{
     Endpoint, Error, Projection, Receipt, Retried, Session,
+    clock::Clock,
     lease::fenced_sources,
     member::{Boxed, Member},
     retry::retry_on,
@@ -44,6 +45,7 @@ struct GroupPass<'a> {
     active: &'a dyn Fn() -> bool,
     owner: &'a str,
     token: i64,
+    clock: &'a Clock,
 }
 
 /// The sessions, lease and rebuild of one group recovery round.
@@ -55,12 +57,14 @@ pub(super) struct GroupRebuild<'a> {
     pub(super) token: i64,
     pub(super) generation: i64,
     pub(super) started_at: &'a str,
+    pub(super) clock: &'a Clock,
 }
 
 /// One recovery round: each member's replay pass in manifest order, and
-/// whether every one of them found its subscription caught up.
+/// whether every one of them found its subscription caught up. One whose time
+/// ran out holds the members before that and no session.
 pub(super) struct GroupRound {
-    pub(super) session: Session,
+    pub(super) session: Option<Session>,
     pub(super) members: Vec<MemberPass>,
     pub(super) idle: bool,
 }
@@ -153,15 +157,17 @@ fn run<'a>(
         control,
         owner,
         async move |sources: &[Source], session, active, owner_id, token| {
+            let clock = Clock::new(config.pass_timeout);
             let pass = GroupPass {
                 sources,
                 session,
                 active,
                 owner: owner_id,
                 token,
+                clock: &clock,
             };
-            match tokio::time::timeout(
-                config.pass_timeout,
+            match tokio::time::timeout_at(
+                clock.backstop(),
                 run_members(members, orders, config.pass_timeout, pass),
             )
             .await
@@ -180,7 +186,9 @@ fn run<'a>(
 }
 
 /// Each member's pass in manifest order: a blocked order stops every later one,
-/// and the pass budget defers the rest. `false` means the drain is unconfirmed.
+/// and the pass budget defers the rest. A member whose time runs out ends the pass
+/// as its failure; what the members before it did stands. `false` means the drain
+/// is unconfirmed.
 async fn run_members(
     members: &[Member<'_>],
     orders: &[u32],
@@ -193,19 +201,19 @@ async fn run_members(
         active,
         owner,
         token,
+        clock,
     } = pass;
-    let started = Instant::now();
     let mut longest = Duration::ZERO;
     let mut passes: Vec<MemberPass> = Vec::new();
     for (index, (member, source)) in members.iter().zip(sources).enumerate() {
-        if index > 0 && deferred(started.elapsed(), longest, timeout) {
+        if index > 0 && deferred(clock.elapsed(), longest, timeout) {
             break;
         }
         if halted(orders, &passes, index) {
             continue;
         }
         let began = Instant::now();
-        match step(source, session, active, *member, owner, token).await {
+        match step(source, session, active, *member, owner, token, clock).await {
             (Ok((done, next)), _) => {
                 longest = longest.max(began.elapsed());
                 passes.push(done);
@@ -230,12 +238,13 @@ pub(super) async fn replay_round(
         token,
         generation,
         started_at,
+        clock,
     } = rebuild;
     let mut passes: Vec<MemberPass> = Vec::new();
     let mut idle = true;
     for (member, source) in members.iter().zip(sources) {
         match rebuild_step(
-            source, session, active, *member, owner, token, generation, started_at,
+            source, session, active, *member, owner, token, generation, started_at, clock,
         )
         .await
         {
@@ -244,11 +253,19 @@ pub(super) async fn replay_round(
                 passes.push(done);
                 session = next;
             }
+            (Err(Error::Overrun), true) if !passes.is_empty() => {
+                let round = GroupRound {
+                    session: None,
+                    members: passes,
+                    idle: false,
+                };
+                return (Ok(round), true);
+            }
             (Err(e), drained) => return (Err(e), drained),
         }
     }
     let round = GroupRound {
-        session,
+        session: Some(session),
         members: passes,
         idle,
     };
@@ -266,19 +283,21 @@ pub(super) async fn settle(
         active,
         generation,
         started_at,
+        clock,
         ..
     } = rebuild;
     let Some(&first) = members.first() else {
         return (Err(Error::State), true);
     };
-    let mut target =
-        match Target::rebuilding(session, active, first, generation, started_at.to_owned()).await {
-            Ok(t) => t,
-            Err(e) => return (Err(e), true),
-        };
+    let started_at = started_at.to_owned();
+    let target = Target::rebuilding(session, active, first, generation, started_at, clock);
+    let mut target = match target.await {
+        Ok(t) => t,
+        Err(e) => return (Err(e), true),
+    };
     let keys: Vec<&str> = members.iter().map(|m| m.replay.checkpoint).collect();
     let r = target.settle_rebuild(&keys).await;
-    (r, target.drained())
+    (r.map_err(|error| target.ended(error)), target.drained())
 }
 
 /// The retry of one member's blocked stream on its own source.
@@ -312,8 +331,9 @@ async fn step(
     member: Member<'_>,
     owner: &str,
     token: i64,
+    clock: &Clock,
 ) -> (Result<(MemberPass, Session), Error>, bool) {
-    let mut target = match Target::new(session, active, member).await {
+    let mut target = match Target::new(session, active, member, clock).await {
         Ok(t) => t.with_source(source),
         Err(e) => return (Err(e), true),
     };
@@ -334,7 +354,7 @@ async fn step(
     };
     let blocked = match target.blocked().await {
         Ok(n) => n,
-        Err(e) => return (Err(e), true),
+        Err(e) => return (Err(target.ended(e)), true),
     };
     match target.into_session() {
         Ok(session) => (
@@ -366,6 +386,7 @@ async fn rebuild_step(
     token: i64,
     generation: i64,
     started_at: &str,
+    clock: &Clock,
 ) -> (Result<(MemberPass, bool, Session), Error>, bool) {
     let mut target = match Target::rebuilding(
         session,
@@ -373,6 +394,7 @@ async fn rebuild_step(
         member,
         generation,
         started_at.to_owned(),
+        clock,
     )
     .await
     {
@@ -396,7 +418,7 @@ async fn rebuild_step(
     };
     let blocked = match target.blocked().await {
         Ok(n) => n,
-        Err(e) => return (Err(e), true),
+        Err(e) => return (Err(target.ended(e)), true),
     };
     match target.into_session() {
         Ok(session) => (

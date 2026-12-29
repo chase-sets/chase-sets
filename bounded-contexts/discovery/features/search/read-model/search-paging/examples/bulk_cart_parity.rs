@@ -3,7 +3,8 @@ use std::io::{self, BufReader, BufWriter};
 use chase_sets_discovery_search_paging::{
     bulk_cart::{Preview, PreviewPage, SchemaRow, plan_search},
     lexical::{
-        LexicalRequest, LexicalRows, SearchTerms, Statement, VisibleRows, market_summary_statement,
+        LexicalRankTransport, LexicalRequest, LexicalRows, SearchTerms, Statement, VisibleRows,
+        market_summary_statement,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -29,7 +30,11 @@ struct Output {
 }
 
 fn compare(mut input: Input) -> Result<Output, Box<dyn std::error::Error>> {
-    let plan = plan_search(&mut input.request, input.terms.as_ref())?;
+    let plan = plan_search(
+        &mut input.request,
+        input.terms.as_ref(),
+        LexicalRankTransport::Incumbent,
+    )?;
     let visible = VisibleRows::new(&plan.page, input.rows)?;
     let summary = market_summary_statement(&input.request, visible.ids().to_vec());
     let LexicalRows { items, total, .. } =

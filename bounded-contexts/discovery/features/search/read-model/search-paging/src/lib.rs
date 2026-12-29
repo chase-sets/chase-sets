@@ -464,6 +464,39 @@ mod tests {
     }
 
     #[test]
+    fn a_cursor_field_of_any_kind_becomes_the_text_javascript_makes_of_it() {
+        let first = |json: &str| {
+            let request = PagingRequest {
+                cursor: Some(URL_SAFE_NO_PAD.encode(json)),
+                ..PagingRequest::default()
+            };
+            let plan = PagePlan::new(&request, 1, true).unwrap();
+            match (plan.cursor_state, plan.list_bindings.into_iter().next()) {
+                (CursorState::Cursor, Some(Binding::Text(title))) => Some(title),
+                _ => None,
+            }
+        };
+        for (json, title) in [
+            (r#" {"title":[1,[null,-2.50],true,"a"]} "#, "1,,-2.5,true,a"),
+            (
+                r#"{"title":{"$serde_json::private::Number":"1"}}"#,
+                "[object Object]",
+            ),
+            (r#"{"title":1234567890123456789}"#, "1234567890123456800"),
+            (r#"{"title":-1e400}"#, "-Infinity"),
+            (r#"{"title":"a","\u0074itle":"b"}"#, "b"),
+        ] {
+            assert_eq!(first(json).as_deref(), Some(title), "{json}");
+        }
+        assert_eq!(first(r#"["title"]"#), None);
+        assert_eq!(first(r#"{"title":"a"} b"#), None);
+        let nested = |depth| format!(r#"{{"title":{}{}}}"#, "[".repeat(depth), "]".repeat(depth));
+        assert_eq!(first(&nested(126)).as_deref(), Some(""));
+        assert_eq!(first(&nested(127)), None);
+        assert_eq!(first(&nested(100_000)), None);
+    }
+
+    #[test]
     fn only_keyset_lookahead_encodes_the_last_visible_row() {
         let row = CursorRow {
             id: "cat_1".into(),

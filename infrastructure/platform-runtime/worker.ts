@@ -696,6 +696,8 @@ export function createNativeProjectionDispatchRecovery(
       if (reply.kind !== "recovery") {
         if (reply.kind === "contended") return false;
         await throwIfBlocked(signal, heads, cleared);
+        if (reply.overran)
+          throw new Error("Native projection group recovery step ran out of time on its host; a later one goes on.");
         throw new Error("Native projection group recovery step failed; handback required.");
       }
       if (next === "rebuild" && reply.step === "current")
@@ -797,7 +799,12 @@ export function createNativeProjectionDispatchRetry(
   ): Promise<boolean> => {
     const reply = await dispatch.exclusive(() => dispatch.retryStep(signal, streamId, checkpointKey));
     if (reply.kind === "contended") return false;
-    if (reply.kind !== "retry") throw new Error("Native projection stream retry failed on its host.");
+    if (reply.kind !== "retry")
+      throw new Error(
+        reply.overran
+          ? "Native projection stream retry ran out of time on its host."
+          : "Native projection stream retry failed on its host.",
+      );
     progress.started = true;
     options.onRetried?.(reply);
     return reply.reason !== "cascade" && reply.reason !== "deadline";
