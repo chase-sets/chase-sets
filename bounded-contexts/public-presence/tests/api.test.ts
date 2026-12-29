@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import type { ResolvedActor } from "@chase-sets/auth-context";
+import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import {
   createAdminPromoBarRoutes,
   createAdminWaitlistRoutes,
@@ -12,6 +13,7 @@ import {
 import type { PromoBarServices } from "../features/promo-bar/api/runtime";
 import type { PromoBarMessage } from "../features/promo-bar/api/contracts";
 import type { WaitlistServices } from "../features/waitlist/api/runtime";
+import { PublicPresenceDomainError } from "../features/waitlist/domain/common";
 
 function createServices(overrides: Partial<WaitlistServices> = {}) {
   const services = {
@@ -497,6 +499,63 @@ describe("public presence API", () => {
       { signupId: "wls_public", games: ["pokemon"] },
       expect.anything(),
     );
+  });
+
+  it.each(['"text"', "7", "true", "null", "[]", "{"])("refuses a body that is not an object: %s", async (body) => {
+    const services = createServices();
+    const app = publicAppFor(services);
+    for (const path of ["/waitlist", "/waitlist/wls_public/cohort-quality"]) {
+      const response = await app.request(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-forwarded-for": "203.0.113.42" },
+        body,
+      });
+      expect(response.status, path).toBe(400);
+      await expect(response.json()).resolves.toMatchObject({ error: { code: "validation_failed" } });
+    }
+    expect(services.submitWaitlistSignup).not.toHaveBeenCalled();
+    expect(services.provideWaitlistCohortQuality).not.toHaveBeenCalled();
+  });
+
+  it("answers a failure of its own without the driver's words, and a refusal with its reason", async () => {
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const driver = async (): Promise<never> => {
+      throw new Error("connect ECONNREFUSED 10.0.0.4:5432");
+    };
+    const refusal = async (): Promise<never> => {
+      throw new PublicPresenceDomainError("A reason to show.");
+    };
+    const post = (app: Hono<PublicPresenceApiEnv>, path: string) => {
+      app.onError(errorHandler);
+      return app.request(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-forwarded-for": "203.0.113.43" },
+        body: JSON.stringify(validSignup),
+      });
+    };
+    const answers = (fails: () => Promise<never>) => {
+      const services = createServices({
+        submitWaitlistSignup: fails,
+        provideWaitlistCohortQuality: fails,
+        admitWave: fails,
+      });
+      return Promise.all([
+        post(publicAppFor(services), "/waitlist"),
+        post(publicAppFor(services), "/waitlist/wls_public/cohort-quality"),
+        post(adminAppFor(services, actorWithPermissions(["public-presence.manage"])), "/waitlist/waves/1/admit"),
+      ]);
+    };
+
+    for (const response of await answers(driver)) {
+      expect(response.status).toBe(500);
+      await expect(response.text()).resolves.not.toContain("ECONNREFUSED");
+    }
+    const refused = await answers(refusal);
+    expect(refused.map((response) => response.status)).toEqual([400, 400, 409]);
+    for (const response of refused) {
+      await expect(response.json()).resolves.toMatchObject({ error: { message: "A reason to show." } });
+    }
+    quiet.mockRestore();
   });
 
   it("rejects a cohort-quality save for a malformed signup id", async () => {
