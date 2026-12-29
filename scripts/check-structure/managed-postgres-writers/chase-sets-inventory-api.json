@@ -11,7 +11,7 @@
   ],
   "consumers": {
     "src/acquired.rs": "32d990ad50f793f6f6601a65043d346a968b7dca760777b640be07e784171e91",
-    "src/adjustments.rs": "a2f8d54ea2772e9c126b17512d6b36e1796351097963b916266008aca293ab0c",
+    "src/adjustments.rs": "acd09c02a96e6eaed8492c577cb25307397eb6acd63e315b417a74230b362db2",
     "src/attempts.rs": "7b748f25e4e0dad303709125795ef6da68499278e3857ed5c4871f6b3065fea1",
     "src/cards.rs": "a71c183ec778f97394ffa1fdd34472f75fb0552905e52d78bb295eb14c18cf5f",
     "src/certificates.rs": "767334293309ce939ceb020d683c7e1c7dfbaca149b1755cfcf9cb984070b656",
@@ -19,7 +19,7 @@
     "src/collisions.rs": "db3950a711db84c6c79b3ff3284af931780f62df14d8f00a1193bd5c242e6baa",
     "src/comparison.rs": "3f25c9ffbfa514c6f56c1046e0197a120cdbb76b9412a8d95975906977d4c215",
     "src/imports.rs": "2e63d7dfacc029a098e89f9cb8163a2e160cc8fec74e0c2ad8ab1e386a50e665",
-    "src/incumbent_tests.rs": "7f7cdc78934aea6f85f0358c4349cccf0ded1e182cfb57fca73f108e146c3c38",
+    "src/incumbent_tests.rs": "30fc53c0ed00ef89dbf87331fbe6139d9aa40fec7c686877d6822d9da3570315",
     "src/items.rs": "16f5d5a638e625638b52167bf577abcd7536028ca71e7d87d5f81bea7814c53f",
     "src/lib.rs": "843734c19674ba05eec894736b3f0a1fb871d0d17be8e2e6ec7f9641117ffe88",
     "src/location_changes.rs": "44abac7d05dd268e7e99f35ae28ebe836789fe026e55b3bc1d8a01062cadf861",

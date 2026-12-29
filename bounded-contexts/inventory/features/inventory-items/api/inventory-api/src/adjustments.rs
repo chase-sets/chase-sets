@@ -30,14 +30,13 @@ const FIELDS: [&str; 9] = [
     "acquisitionOccurredAt",
 ];
 /// `inventoryCallerSelectableAdjustmentReasons`
-pub const REASONS: [&str; 7] = [
+pub const REASONS: [&str; 6] = [
     OFFLINE,
     "damaged",
     "lost",
     "found",
     CORRECTION,
     "intake",
-    "return-restocked",
 ];
 const OFFLINE: &str = "sold-offline";
 const CORRECTION: &str = "correction";
@@ -61,6 +60,10 @@ pub const NOT_SOLD: &str = "Choose Sold outside Chase Sets to keep this sale.";
 pub const NOT_THEIRS: &str = "Only an owner or manager can keep a sale that cancels orders.";
 pub const UNCONFIRMED: &str = "Confirm that the affected orders will be cancelled and refunded, and that this can lower your reputation.";
 
+/// What a restock decision calls the change it makes.
+pub const RESTOCKED: &str = "return-restocked";
+pub const NOT_FOR_A_RETURN: &str =
+    "Copies from a return go back into stock from the return. Choose another reason.";
 pub const NOT_WHOLE: &str = "Inventory mutation quantity must be a safe integer.";
 pub const NOT_VALID: &str = "Inventory mutation quantity is invalid.";
 pub const NO_CORRECTION: &str =
@@ -287,12 +290,12 @@ impl Change {
         payload
     }
 
-    /// A history whose changes have no reason cannot be read again.
+    /// `ensureStockChangeReason`, for a change that no return asks for.
     fn needs_reason(&self) -> Result<(), Stop> {
-        if self.reason.is_empty() {
-            Err(Stop::refused(NO_REASON))
-        } else {
-            Ok(())
+        match self.reason.as_str() {
+            "" => Err(Stop::refused(NO_REASON)),
+            RESTOCKED => Err(Stop::refused(NOT_FOR_A_RETURN)),
+            _ => Ok(()),
         }
     }
 }
@@ -418,6 +421,9 @@ async fn add(
     if quantity == 0 {
         return Err(Stop::refused(NO_CHANGE));
     }
+    if total.checked_add(quantity).is_none_or(|total| total > MOST) {
+        return Err(Stop::refused(NOT_VALID));
+    }
     let time::Parsed::Ms(ms) = time::parse(&now()) else {
         return Err(Failed("a clock that tells no time".into()).into());
     };
@@ -425,9 +431,6 @@ async fn add(
     payload["acquisitionOccurrence"] = acquired.fact(ms)?;
     payload["receipt"] = cost.unwrap_or(&Cost::Unknown).fact(quantity);
     change.needs_reason()?;
-    if total.checked_add(quantity).is_none_or(|total| total > MOST) {
-        return Err(Stop::refused(NOT_VALID));
-    }
     stock::close(work, account, id).await?;
     if total <= 0 {
         certificates::claim(work, account, id, &stock.card).await?;
@@ -446,6 +449,12 @@ async fn take(
     mode: Mode,
     role: Option<&str>,
 ) -> Result<Value, Stop> {
+    // Asked before the item is: what orders have may leave nothing to take, and then the collision
+    // alone is recorded.
+    if quantity > MOST {
+        return Err(Stop::refused(NOT_VALID));
+    }
+    change.needs_reason()?;
     let (account, id) = (&change.account, &change.item);
     let stock = stock::item(work, account, id).await?;
     let (version, total) = (stock.item.version, stock.item.total);
@@ -508,7 +517,6 @@ async fn take(
             events: vec![event(collisions::RECORDED, recorded)],
         });
     }
-    change.needs_reason()?;
     stock::close(work, account, id).await?;
     work.append_all(&adding).await?;
     for (at, (hold, _)) in released.iter().enumerate() {
@@ -653,6 +661,7 @@ mod tests {
                 NO_REASON,
             ),
             (json!({ "reasonCode": 1 }), NO_REASON),
+            (json!({ "reasonCode": RESTOCKED }), NO_REASON),
             (json!({ "note": false, "collisionMode": "any" }), NO_NOTE),
             (json!({ "collisionMode": "any" }), NO_MODE),
             (json!({ "collisionMode": 1 }), NO_MODE),
@@ -767,6 +776,10 @@ mod tests {
             })
         );
         assert_eq!(change.needs_reason(), Err(Stop::refused(NO_REASON)));
+        let change = read(&with(&json!({ "reason": " return-restocked " })), None).unwrap();
+        assert_eq!(change.needs_reason(), Err(Stop::refused(NOT_FOR_A_RETURN)));
+        let change = read(&with(&json!({ "reason": "Return-restocked" })), None).unwrap();
+        assert_eq!(change.needs_reason(), Ok(()));
         // Neither more nor less: it is refused once the item is known.
         let change = read(&json!({}), None).unwrap();
         assert!(matches!(change.what, What::More { quantity: 0, .. }));

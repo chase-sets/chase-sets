@@ -79,6 +79,8 @@ export async function refused(bench: Bench) {
   const unreadable = "Inventory stock history is unavailable";
   const correction = { quantityDelta: 0, reasonCode: "correction", receiptCost: { kind: "unknown" } };
   const orders = "Honor offline cannot displace";
+  const notForAReturn = "Copies from a return go back into stock from the return.";
+  const tooMany = "Inventory mutation quantity is invalid.";
   for (const [name, n, body, word, status = 400] of [
     ["a body that is no JSON", stock.free, "{", notAccepted],
     ["a list", stock.free, [], notAccepted],
@@ -115,6 +117,12 @@ export async function refused(bench: Bench) {
       less(-1, { reasonCode: "sold-external-channel" }),
       "Choose why the quantity changed.",
     ],
+    [
+      "a reason only a return has",
+      stock.free,
+      more(1, { reasonCode: "return-restocked" }),
+      "Choose why the quantity changed.",
+    ],
     ["a note that is no text", stock.free, more(1, { note: 5 }), "The note must be text."],
     ["a choice nobody knows", stock.free, less(-1, { collisionMode: "both" }), "Choose whether to keep the orders"],
     ["a sale of more", stock.free, honored(1), "when you're taking stock away"],
@@ -141,6 +149,19 @@ export async function refused(bench: Bench) {
     ["nothing, at a cost", stock.free, more(0, { receiptCost: actual("1") }), "Only receipts can carry a cost."],
     ["more than there is", stock.free, less(-11), "cannot fall below zero"],
     ["more than there is, to a sale", stock.free, honored(-11), "cannot fall below zero"],
+    ["more for no reason", stock.free, more(1, { reason: " \t" }), "Choose why the quantity changed."],
+    ["less for no reason", stock.free, less(-1, { reason: undefined }), "Choose why the quantity changed."],
+    ["more that a return brought", stock.free, more(1, { reason: " return-restocked " }), notForAReturn],
+    ["less that a return brought", stock.free, less(-1, { reason: " return-restocked " }), notForAReturn],
+    ["a sale that a return brought", stock.free, honored(-1, { reason: "return-restocked" }), notForAReturn],
+    ["more than an item holds", stock.free, more(2_147_483_647), tooMany],
+    ["more than an item holds, for no reason", stock.free, more(2_147_483_647, { reason: "" }), tooMany],
+    ["less than an item holds at most", stock.free, less(-2_147_483_647), "cannot fall below zero"],
+    ["less than any item holds", stock.free, less(-2_147_483_648, { reason: "" }), tooMany],
+    ["less than any item holds, of an item nobody has", 999, less(-2_147_483_648), tooMany],
+    ["less for no reason, of an item nobody has", 999, less(-1, { reason: "" }), "Choose why the quantity changed."],
+    ["more for no reason, of an item nobody has", 999, more(1, { reason: "" }), "Inventory item not found."],
+    ["less for no reason than there is", stock.free, less(-11, { reason: "" }), "Choose why the quantity changed."],
     ["a reason that has no text", stock.free, more(1, { reason: { toString: 1 } }), "", 500],
     ["a number that has none", stock.free, more({ valueOf: 1, toString: 1 }), "", 500],
     ["a reason that cannot be stored", stock.free, more(1, { reason: "a\u0000b" }), "", 500],
@@ -191,16 +212,11 @@ export async function refused(bench: Bench) {
     await compare.same(unnamed, 400, adjust(bench, stock.free, more(1), { attempt: "" })),
     notAccepted,
   );
-  // Only the native host refuses these.
-  for (const [name, body, word] of [
-    ["for no reason", more(1, { reason: " \t" }), "Choose why the quantity changed."],
-    ["less for no reason", less(-1, { reason: undefined }), "Choose why the quantity changed."],
-    ["to more than an item holds", more(2_147_483_647), "Inventory mutation quantity is invalid."],
-    ["for half a character", JSON.stringify(more(1)).replace(reason, "\\ud800"), notAccepted],
-  ] as const) {
-    const { text } = await compare.alone(`a change ${name}`, "native", adjust(bench, stock.free, body), "front", 400);
-    compare.note(`a change ${name}`, text.includes(word) ? null : `says ${text}`);
-  }
+  // Only the native host refuses this.
+  const half = "a change for half a character";
+  const torn = adjust(bench, stock.free, JSON.stringify(more(1)).replace(reason, "\\ud800"));
+  const { text } = await compare.alone(half, "native", torn, "front", 400);
+  compare.note(half, text.includes(notAccepted) ? null : `says ${text}`);
   compare.note("refused changes", (await count(bench)) === before ? null : "stored events");
   const kept = (await count(bench, "inventory_mutation_attempts")) - attempts;
   compare.note("refused changes", kept === 0 ? null : `kept ${kept} receipts`);
@@ -436,6 +452,9 @@ export async function kept(bench: Bench) {
     says(bench, title, answers, word);
     await again(bench, title, 200, ask, answers);
   }
+  // Earlier releases stored changes and holds that say no reason.
+  await changedTo(bench, "more of an item that says no reason", adjust(bench, stock.unsaid, more(1)), 4);
+  await changedTo(bench, "less of an item that says no reason", adjust(bench, stock.unsaid, less(-1)), 5);
   const own = "less of what the seller set aside";
   says(
     bench,

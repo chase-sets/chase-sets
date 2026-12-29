@@ -14,7 +14,7 @@ use crate::{
     gate::{Gate, skus},
     input::{Asked, Input, Terms},
     matching::Records,
-    plan::{self, Entry, Plan, Setting, Short, Target, insufficient, short},
+    plan::{self, ABOVE, Entry, MOST, Plan, Setting, Short, Target, insufficient, short},
     selection::{product, read_choices},
     snapshot::Mode,
 };
@@ -505,6 +505,9 @@ impl<'a> Row<'a> {
         if quantity <= 0 {
             return Ok((None, 0));
         }
+        if quantity > MOST {
+            return Err(Undone::Refused(ABOVE.into()));
+        }
         let id = made(self.id, "inv");
         let item = NewItem {
             id: &id,
@@ -618,11 +621,7 @@ impl<'a> Row<'a> {
             stock => stock?.ok_or(Refused)?,
         };
         let left = stock.item.total + change.delta;
-        let short = if left < 0 {
-            Some(Short::BelowZero)
-        } else {
-            (left < stock.held).then_some(Short::Held(stock.held.into()))
-        };
+        let short = Short::of(left.into(), stock.held.into(), change.delta.into());
         if let Some(short) = short {
             return Err(Undone::Refused(insufficient(change.mode, &short)));
         }

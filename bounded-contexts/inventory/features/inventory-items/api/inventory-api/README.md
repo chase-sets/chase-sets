@@ -164,8 +164,9 @@ For its changes it also needs:
     says that it took too long. Both are 409 `conflict`.
 12. A body with half a character, a number no double holds or more than 128 levels of nesting is 400
     here. A place with more than 10,000 events is 500 here.
-13. A change of stock without a reason, or to more than 2,147,483,647, is 400 `validation_failed` here.
-    An item could not be read again after the one, nor listed after the other.
+13. A change of stock needs a reason, which `return-restocked` is not: only a restock decision makes such
+    a change. An item has 2,147,483,647 at most, and no more is taken away at once. Anything else is 400
+    `validation_failed`. Events that were stored with a blank reason are still read.
 14. A change of stock that waited 5 seconds for another one is always 409 `conflict` here.
 
 ## Proof
