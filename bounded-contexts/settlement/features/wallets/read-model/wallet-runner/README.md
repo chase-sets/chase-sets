@@ -18,7 +18,7 @@ change fails here until it is mirrored.
 
 ## What it writes
 
-`plan` in `src/lib.rs` turns each of the 24 stored facts into the incumbent's
+`plan` in `src/lib.rs` turns each of the 25 stored facts into the incumbent's
 statements, with every value sent as text, as node-postgres sends it.
 
 1. A ledger entry, an entry that becomes available and a movement of Prepaid
@@ -34,6 +34,9 @@ statements, with every value sent as text, as node-postgres sends it.
    the one it takes back gets the notice, which names both. Both sides write
    these rows to `notification_outbox` in the transaction that moves the
    adjustment's page, and a repeated fact enqueues nothing.
+
+5. The first of two approvals writes who gave it, its reasons and the limits of
+   that time. The adjustment stays `requested` and no notice is written.
 
 The shared outbox's rules on age and retention cover these rows whichever runner
 wrote them; see `docs/architecture/postgres-retention-sweeps.md`. The operator's

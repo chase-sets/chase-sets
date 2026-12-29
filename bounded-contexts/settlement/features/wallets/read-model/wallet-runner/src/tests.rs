@@ -8,8 +8,8 @@ const PINS: [(&str, usize, u64); 5] = [
     ("projection.ts", 20135, 0x1c5e_11e5_868d_8a04),
     (
         "wallet-adjustment-projection.ts",
-        12903,
-        0x28f2_78a7_2729_a127,
+        14288,
+        0x83f1_19cc_a17b_f24c,
     ),
     (
         "wallet-adjustment-display-reference.ts",
@@ -193,6 +193,7 @@ fn the_statements_are_the_incumbents() {
     ];
     let adjustments = [
         sql::REQUESTED_PAGE,
+        sql::FIRST_APPROVED_PAGE,
         sql::APPROVED_PAGE,
         sql::REJECTED_PAGE,
         sql::POSTED_PAGE,
@@ -628,7 +629,14 @@ fn adjustment_fact() -> Value {
 
 #[test]
 fn an_adjustment_binds_the_incumbents_values() {
-    let cases: [(&str, &str, &[&str]); 5] = [
+    let cases: [(&str, &str, &[&str]); 6] = [
+        (
+            FIRST_APPROVED,
+            sql::FIRST_APPROVED_PAGE,
+            &[
+                ID, "usr_2", "t-2", "null", "false", "true", "100.00", "50.00", "15",
+            ],
+        ),
         (
             REQUESTED,
             sql::REQUESTED_PAGE,
@@ -677,12 +685,38 @@ fn an_adjustment_binds_the_incumbents_values() {
 
 #[test]
 fn an_approval_without_its_controls_quarantines() {
-    let mut data = adjustment_fact();
-    data["controls"] = json!(null);
-    assert_eq!(stop(APPROVED, data.clone()), Stop::Poison("controls"));
-    // A member of a text is undefined, which binds NULL.
-    data["controls"] = json!("none");
-    assert_eq!(shown(&planned(APPROVED, data)[0])[8..], ["null"; 3]);
+    for (kind, limits) in [(FIRST_APPROVED, 6), (APPROVED, 8)] {
+        let mut data = adjustment_fact();
+        data["controls"] = json!(null);
+        assert_eq!(stop(kind, data.clone()), Stop::Poison("controls"));
+        // A member of a text is undefined, which binds NULL.
+        data["controls"] = json!("none");
+        assert_eq!(shown(&planned(kind, data)[0])[limits..], ["null"; 3]);
+    }
+}
+
+/// The reasons are written as they stand. Only the approval has a list for none.
+#[test]
+fn a_first_approval_binds_its_reasons() {
+    let reasons = json!(["high-value-credit", "reversal \"é\""]);
+    for (reasons, first, both) in [
+        (
+            Some(reasons),
+            Some(r#"["high-value-credit","reversal \"é\""]"#),
+            r#"["high-value-credit","reversal \"é\""]"#,
+        ),
+        (Some(json!([])), Some("[]"), "[]"),
+        (Some(json!(null)), Some("null"), "[]"),
+        (None, None, "[]"),
+    ] {
+        let mut data = adjustment_fact();
+        if let Some(reasons) = reasons {
+            data["elevationReasons"] = reasons;
+        }
+        let bound = |kind, at: usize| planned(kind, data.clone())[0].values[at].clone();
+        assert_eq!(bound(FIRST_APPROVED, 3).as_deref(), first);
+        assert_eq!(bound(APPROVED, 4).as_deref(), Some(both));
+    }
 }
 
 #[test]

@@ -182,6 +182,21 @@ pub const REQUESTED_PAGE: &str = r#"INSERT INTO settlement_wallet_adjustment_pag
            )
            ON CONFLICT (adjustment_id) DO NOTHING"#;
 
+/// One of two approvals, with the limits of that time.
+pub const FIRST_APPROVED_PAGE: &str = r#"UPDATE settlement_wallet_adjustment_pages
+         SET approved_by = $2,
+             approved_at = $3,
+             elevation_required = TRUE,
+             elevation_reasons = $4::jsonb,
+             creates_or_increases_negative_balance = $5,
+             reversal_after_funds_settled = $6,
+             high_value_credit_threshold_amount = $7,
+             high_value_debit_threshold_amount = $8,
+             recent_auth_max_age_minutes = $9,
+             updated_at = $3
+         WHERE adjustment_id = $1
+           AND status = 'requested'"#;
+
 /// One that was approved, with the limits of that time.
 pub const APPROVED_PAGE: &str = r#"UPDATE settlement_wallet_adjustment_pages
          SET status = 'approved',
