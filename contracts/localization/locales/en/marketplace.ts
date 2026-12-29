@@ -130,7 +130,7 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.api.route.error.awayWindowReasonRequired": "Choose a reason for the away window.",
   "marketplace.features.listings.api.route.error.awayWindowInstantRequired": "Choose a start time for the away window.",
   "marketplace.features.listings.api.route.error.orderCapacityInvalid":
-    "Enter a whole-number order capacity of at least 1.",
+    "Enter a whole number from 1 to 2,147,483,647.",
   "marketplace.features.listings.api.route.error.photoMultipartRequired": "Upload listing photos using the photo form.",
   "marketplace.features.listings.api.route.error.photoReplacementRequired": "Choose a replacement photo.",
   "marketplace.features.listings.api.route.error.idInvalid": "Check the ID and try again.",

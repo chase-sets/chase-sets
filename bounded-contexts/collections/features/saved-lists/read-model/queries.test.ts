@@ -203,6 +203,7 @@ describe("Saved List read-model queries", () => {
           catalog_updated_at: null,
           catalog_options: [],
         },
+        { ...base, is_cover: true },
       ],
     });
 

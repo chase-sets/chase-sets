@@ -42,7 +42,7 @@ use crate::{
     api::{Availability, AwayScope, FeeLockRow, ListingPage, ListingRow, SellerMetrics, StatusCounts},
     app::url,
     clock::Clock,
-    seller_listings::{Filters, ListingsForm, ListingsScreen, Place, REASONS},
+    seller_listings::{Filters, ListingsForm, ListingsScreen, MAX_ORDER_CAPACITY, Place, REASONS},
     text::{ListingRecoveryMsg, Pilot, SellerListingsMsg},
     views::{Fold, ListingRecoveryNotice},
 };
@@ -718,6 +718,7 @@ fn CapacityPart<'a>(t: SellerListingsMsg, screen: &'a ListingsScreen) -> impl Re
                             type="number"
                             inputmode="numeric"
                             min="1"
+                            max={MAX_ORDER_CAPACITY.to_string()}
                             step="1"
                             name={f.max_open_orders}
                             value={&value}

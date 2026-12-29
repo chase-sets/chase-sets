@@ -8782,7 +8782,7 @@ export const englishTranslations = {
   "marketplace.features.listings.api.route.error.inventoryItemNotFound": "Inventory item not found.",
   "marketplace.features.listings.api.route.error.inventorySnapshotInvalid": "Check the inventory details and try again.",
   "marketplace.features.listings.api.route.error.listingNotFound": "Listing not found.",
-  "marketplace.features.listings.api.route.error.orderCapacityInvalid": "Enter a whole-number order capacity of at least 1.",
+  "marketplace.features.listings.api.route.error.orderCapacityInvalid": "Enter a whole number from 1 to 2,147,483,647.",
   "marketplace.features.listings.api.route.error.photoMultipartRequired": "Upload listing photos using the photo form.",
   "marketplace.features.listings.api.route.error.photoReplacementRequired": "Choose a replacement photo.",
   "marketplace.features.listings.api.route.error.photosBusy": "Too many photos are being processed right now. Try again in a minute.",
