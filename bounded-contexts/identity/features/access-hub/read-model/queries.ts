@@ -3,7 +3,12 @@ import { accountPublicColumns, getAccount, listAccounts } from "../../accounts/r
 import type { AccountRow } from "../../accounts/read-model/queries";
 import type { ApiKeyRow } from "../../api-keys/read-model/queries";
 import type { InvitationRow } from "../../invitations/read-model/queries";
-import type { MembershipRow } from "../../memberships/read-model/queries";
+import {
+  seesFormerMembers,
+  withholdMemberContacts,
+  type MembershipReader,
+  type MembershipRow,
+} from "../../memberships/read-model/queries";
 import type { User } from "../../users/ui/contracts";
 import type {
   AccessHome,
@@ -24,6 +29,8 @@ export type AccessHomeQuery = Readonly<{
   includeMemberships?: boolean;
   includeInvitations?: boolean;
   includeApiKeys?: boolean;
+  /** Whose contact details the memberships awaiting review may show. */
+  reader?: MembershipReader;
   now?: Date;
 }>;
 
@@ -169,6 +176,7 @@ async function listApiKeysNeedingRotation(db: PgQueryable, scopeAccountId: strin
 }
 
 export async function getAccessHome(db: PgQueryable, params: AccessHomeQuery = {}): Promise<AccessHome> {
+  const { reader } = params;
   const [accounts, pendingInvitations, suspendedAccounts, membershipsAwaitingReview, apiKeysNeedingRotation] =
     await Promise.all([
       listScopedAccounts(db, params),
@@ -187,7 +195,9 @@ export async function getAccessHome(db: PgQueryable, params: AccessHomeQuery = {
       pending_invitations: pendingInvitations,
       api_keys_needing_rotation: apiKeysNeedingRotation,
       suspended_accounts: suspendedAccounts,
-      memberships_awaiting_review: membershipsAwaitingReview,
+      memberships_awaiting_review: reader
+        ? membershipsAwaitingReview.map((membership) => withholdMemberContacts(reader, membership))
+        : membershipsAwaitingReview,
     },
   };
 }
@@ -209,14 +219,7 @@ export type AccountAccessHubFocus = Readonly<{
 }>;
 
 /** What the reader of an account's workspace may see of the people in it. */
-export type AccountAccessHubReader = Readonly<{
-  userId: string;
-  /** Members' emails and phones, and the invitations. */
-  people: boolean;
-  apiKeys: boolean;
-  /** People whose membership is revoked, and their API keys. */
-  formerMembers: boolean;
-}>;
+export type AccountAccessHubReader = MembershipReader & Readonly<{ apiKeys: boolean }>;
 
 /** Leaves out the memberships of former members, and with them their people and API keys. */
 function currentOnly(include: boolean) {
@@ -267,7 +270,7 @@ async function listAccountMemberships(
   focus: AccountAccessHubFocus,
 ) {
   // Whoever manages the team also finds the revoked memberships, to reinstate one.
-  const current = currentOnly(reader.people || reader.formerMembers);
+  const current = currentOnly(seesFormerMembers(reader));
   const membershipIds = [...(focus.membershipIds ?? [])];
   const userIds = [...(focus.userIds ?? [])];
   const [page, focused, count] = await Promise.all([
@@ -542,11 +545,7 @@ export async function getAccountAccessHub(
     users: users.rows.map((user) =>
       showsContactsOf(user.user_id) ? user : { ...user, primary_email: null, contact_methods: [] },
     ),
-    memberships: memberships.rows.map((membership) =>
-      showsContactsOf(membership.user_id) && (reader.formerMembers || membership.status !== "revoked")
-        ? membership
-        : { ...membership, user_primary_email: null },
-    ),
+    memberships: memberships.rows.map((membership) => withholdMemberContacts(reader, membership)),
     invitations: invitations.rows,
     api_keys: apiKeys.rows.map((apiKey) =>
       showsContactsOf(apiKey.user_id) ? apiKey : { ...apiKey, user_primary_email: null },
