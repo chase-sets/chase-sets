@@ -393,10 +393,7 @@ fn answered(done: Result<Option<Value>, Stop>) -> Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        mutations::TIMED_OUT,
-        stock::Item,
-    };
+    use crate::{mutations::TIMED_OUT, stock::Item};
 
     fn sale(more: &Value) -> Result<Sale, String> {
         let mut body = json!({ "quantity": 2, "channel": "in-store", "idempotencyKey": " key " });
