@@ -1780,6 +1780,26 @@ describe("support request domain", () => {
         expect(decideSupportRequest(proposed, propose(null))).toEqual([]);
       });
 
+      it.each(["full-refund", "partial-refund"] as const)(
+        "starts no remedy on a %s, which is refunded with the decision",
+        (resolutionType) => {
+          const waiting = after();
+          const decided = {
+            ...waiting,
+            returnRefundGateStatus: null,
+            resolution: { ...waiting.resolution!, resolutionType },
+          };
+          const refused =
+            "This case's refund was already sent with the decision, so it can't be paid again through a remedy.";
+          expect(() => decideSupportRequest(decided, propose(null))).toThrow(refused);
+          // A proposal from before this rule can still be corrected, but not approved.
+          const proposed = { ...decided, remedyApproval: after(propose(null)).remedyApproval };
+          expect(() => decideSupportRequest(proposed, approve)).toThrow(refused);
+          expect(decideSupportRequest(proposed, propose(null))).toEqual([]);
+          expect(decideSupportRequest(proposed, correct)).toHaveLength(1);
+        },
+      );
+
       it("does not move the remedy forward when support records the delivery by hand", () => {
         const authorized = after(propose(null), approve);
         const recorded = after(propose(null), approve, delivery);
