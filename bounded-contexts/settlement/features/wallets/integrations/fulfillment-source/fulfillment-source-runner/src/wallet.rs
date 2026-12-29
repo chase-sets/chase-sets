@@ -2,9 +2,9 @@
 //! status, the entries and the spend holds `evolveWallet` keeps, and the
 //! `OpenWallet`, `PostLedgerEntry`, `CreditSellerCapture`,
 //! `MarkLedgerEntryAvailable`, `RefundBalanceCredit`, `ReleaseSpendHold`,
-//! `RetireSpendHold` and `SetSpendHoldExpiry` branches of `decideWallet`. `refund`
-//! has the ones of a refund to the card, and `funding` the ones of money the
-//! account adds by card.
+//! `RetireSpendHold`, `SetSpendHoldExpiry` and `EvaluateNegativeBalanceCollections`
+//! branches of `decideWallet`. `refund` has the ones of a refund to the card, and
+//! `funding` the ones of money the account adds by card, which `shown` tells.
 //! Every command also takes back the lost card disputes that nothing waits on.
 use crate::{PURCHASE, Stop};
 use chase_sets_projection_runner::{
@@ -20,6 +20,7 @@ pub use prepaid::Prepaid;
 pub mod funding;
 pub mod prepaid;
 pub mod refund;
+mod shown;
 
 pub const OPENED: &str = "settlement.wallet.opened";
 pub const POSTED: &str = "settlement.wallet.ledger-entry-posted";
@@ -37,6 +38,7 @@ pub const PROOF_CREDIT: &str = "settlement.wallet.staging-proof-credit-posted";
 const MAX_CENTS: i64 = 999_999_999_999;
 /// `DEFAULT_SPEND_HOLD_TTL_MS`.
 const HOLD_MS: i64 = 72 * 60 * 60 * 1000;
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const USD: &str = "usd";
 /// `BALANCE_CREDIT_REFUND_ENTRY_PREFIX`.
 const RETURNED: &str = "led_balance_credit_refund_";
@@ -176,6 +178,8 @@ pub struct Wallet {
     credited: i64,
     debited: i64,
     status: Standing,
+    /// Since when it owes money (`negativeBalanceStartedAt`).
+    since: Option<Value>,
     entries: Vec<Entry>,
     holds: Vec<Hold>,
     added: Added,
@@ -272,9 +276,16 @@ impl Wallet {
                     entry.cleared = data.get("availableAt") != Some(&Value::Null);
                 }
             }
-            ENTERED => self.status = Standing::Negative,
-            COLLECTIONS => self.status = Standing::Collections,
-            RECOVERED => self.status = Standing::Good,
+            ENTERED | COLLECTIONS => {
+                let (status, since) = if kind == ENTERED {
+                    (Standing::Negative, "enteredAt")
+                } else {
+                    (Standing::Collections, "negativeSince")
+                };
+                self.status = status;
+                self.since = data.get(since).cloned();
+            }
+            RECOVERED => (self.status, self.since) = (Standing::Good, None),
             HOLD_PLACED => {
                 let amount = member(data, "amount")?;
                 let portions = prepaid::portions(data)?;
@@ -541,6 +552,33 @@ impl Wallet {
         let balance = format_cents(next);
         let data = json!({ "accountId": account, "balanceAmount": balance, key: at });
         Some((kind, data))
+    }
+
+    /// `EvaluateNegativeBalanceCollections`: collections open for an account that has
+    /// owed `threshold` cents or more for so many days, once.
+    pub fn collect(&self, threshold: i64, days: i64, at: &str) -> Result<Vec<Event>, Stop> {
+        let account = self.account.as_ref().ok_or(Stop::Poison)?;
+        let since = self.since.as_ref().filter(|since| !since.is_null());
+        let (Standing::Negative, Some(since)) = (self.status, since) else {
+            return self.settled(Vec::new());
+        };
+        let moment = |at: &str| match time::parse(at) {
+            Parsed::Ms(ms) => Ok(ms),
+            _ => Err(Stop::Time),
+        };
+        let earliest = moment(since.as_str().ok_or(Stop::Data)?)? + days * DAY_MS;
+        if self.available > -threshold || moment(at)? < earliest {
+            return self.settled(Vec::new());
+        }
+        let data = json!({
+            "accountId": account,
+            "balanceAmount": format_cents(self.available),
+            "negativeSince": since,
+            "thresholdAmount": amount(threshold)?,
+            "gracePeriodDays": days,
+            "openedAt": at,
+        });
+        self.settled(vec![(COLLECTIONS, data)])
     }
 
     /// `MarkLedgerEntryAvailable`: a pending credit's funds are available, and the
