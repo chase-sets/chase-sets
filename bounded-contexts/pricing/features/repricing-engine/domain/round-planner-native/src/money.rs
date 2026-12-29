@@ -79,7 +79,7 @@ pub fn amount(cents: i128) -> Result<String> {
 }
 
 /// `centsToSignedMoneyAmount`.
-pub(crate) fn signed_amount(cents: i128) -> Result<String> {
+pub fn signed_amount(cents: i128) -> Result<String> {
     if !(-MAX_CENTS..=MAX_CENTS).contains(&cents) {
         return Err(Refusal::thrown(
             "Money cents must be between -999999999999 and 999999999999.",

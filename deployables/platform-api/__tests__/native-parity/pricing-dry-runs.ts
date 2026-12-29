@@ -115,8 +115,9 @@ export async function previews({ compare, at }: Bench) {
     compare.note(name, told.length === count ? null : `are ${told.length}`);
     return told;
   };
-  // All but the stranger's and the two that have no job of the owner's, and the one that was asked for.
-  const all = Object.keys(runs).length - 3 + 1;
+  // All but the stranger's and the two that have no job of the owner's, with the one that was asked for
+  // and the one of Pricing Health.
+  const all = Object.keys(runs).length - 3 + 2;
   const [first] = await shown("the dry runs", "", 25);
   await shown("every dry run", "?limit=100", all);
   await shown("the last dry run", "?limit=1", 1);

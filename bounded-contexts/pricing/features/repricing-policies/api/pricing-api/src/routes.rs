@@ -2,8 +2,8 @@
 //! mounts. The prefix is Marketplace's too, so a path names this context only as a whole.
 
 use crate::{
-    CATALOG, MARKETPLACE, NAME, activity, attention, authoring, budget, bulk, categories, dry_runs,
-    market, market_pages, policies, recommendations,
+    CATALOG, MARKETPLACE, NAME, TERMS, activity, attention, authoring, budget, bulk, categories,
+    dry_runs, economics::Economics, health, market, market_pages, policies, recommendations,
 };
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
@@ -28,6 +28,7 @@ const DRY_RUNS: &str = "/api/marketplace/account/repricing-policies/dry-runs";
 const DRY_RUN: &str = "/api/marketplace/account/repricing-policies/dry-runs/{dryRunId}";
 const TRACES: &str = "/api/marketplace/account/repricing-policies/dry-runs/{dryRunId}/traces";
 
+const HEALTH: &str = "/api/marketplace/account/pricing-health";
 const RECOMMENDATIONS: &str = "/api/marketplace/account/recommendations";
 const RECOMMENDATION: &str = "/api/marketplace/account/recommendations/{id}";
 const RECOMMENDATION_JOB: &str = "/api/marketplace/account/recommendation-jobs/{jobId}";
@@ -103,6 +104,7 @@ pub static CONTEXT: Context = Context {
             read(DRY_RUN, VIEW, Waits::All),
             read(TRACES, VIEW, Waits::All),
             read(ACTIVITY, VIEW, Waits::All),
+            read(HEALTH, VIEW, Waits::All),
             told(RECOMMENDATIONS),
             told(RECOMMENDATION),
             told(RECOMMENDATION_JOB),
@@ -136,7 +138,7 @@ pub static CONTEXT: Context = Context {
             "pricing-seller-market-evidence-projection": "channels" "v1", "identity" "v1";
         },
     },
-    reads: &[CATALOG, MARKETPLACE],
+    reads: &[CATALOG, MARKETPLACE, TERMS],
     settings: &[],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
@@ -145,6 +147,7 @@ struct Routes {
     db: Pool,
     catalog: Pool,
     marketplace: Pool,
+    terms: Pool,
 }
 
 impl Routes {
@@ -153,6 +156,7 @@ impl Routes {
             db: hosted.database(NAME),
             catalog: hosted.database(CATALOG),
             marketplace: hosted.database(MARKETPLACE),
+            terms: hosted.database(TERMS),
         }
     }
 }
@@ -176,7 +180,8 @@ impl Routes {
             MARKET_PAGE => return market_pages::one(db, call.params.get("slug")).await,
             _ => {}
         }
-        let account = &call.signed_in()?.account_id;
+        let caller = call.signed_in()?;
+        let account = &caller.account_id;
         match rule.path {
             POLICIES => policies::all(db, account).await,
             POLICY => policies::one(db, account, call.params.get("policyId")).await,
@@ -195,6 +200,10 @@ impl Routes {
             ACTIVITY => {
                 let policy = call.params.get("policyId");
                 activity::page(db, &self.marketplace, account, policy, query).await
+            }
+            HEALTH => {
+                let terms = &self.terms;
+                health::health(Economics { db, terms }, caller, query).await
             }
             RECOMMENDATIONS => recommendations::all(db, account, query).await,
             RECOMMENDATION => recommendations::one(db, account, call.params.get("id")).await,
@@ -232,7 +241,7 @@ mod tests {
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         let hosted = Hosted::new(
-            HashMap::from([NAME, CATALOG, MARKETPLACE].map(|name| (name, pool.clone()))),
+            HashMap::from([NAME, CATALOG, MARKETPLACE, TERMS].map(|name| (name, pool.clone()))),
             HashMap::new(),
             Arc::new(Limits::new(pool)),
         );
@@ -287,6 +296,11 @@ mod tests {
             (BUDGET, "day=2026-02-30"),
             (PREREQUISITES, "policyId=pol_1"),
             (DRY_RUNS, "limit=101"),
+            (HEALTH, "policyId="),
+            (HEALTH, "goals"),
+            (HEALTH, "goals={}"),
+            (HEALTH, "goals=["),
+            (HEALTH, "limit=1"),
         ] {
             refused(path, query, r#"{"error":{"code":"validation_failed"}}"#).await;
         }
