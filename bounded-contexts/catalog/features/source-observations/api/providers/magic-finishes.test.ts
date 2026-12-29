@@ -42,6 +42,9 @@ const scryfallCard = {
   finishes: ["nonfoil", "foil"],
   tcgplayer_id: 14240,
 };
+const face = (side: string) => ({
+  image_uris: { normal: `https://cards.scryfall.io/normal/${side}/0/0/${scryfallId}.jpg` },
+});
 const mtgjsonCard = {
   uuid: mtgjsonId,
   name: "Fury Sliver",
@@ -126,6 +129,21 @@ describe("Magic card finishes", () => {
       printed_name: printedName,
     });
     expect(observations.map(({ normalized }) => (normalized as { name: string }).name)).toEqual([name, name]);
+  });
+  it.each([
+    ["its own", { card_faces: [{ name: "Fury" }, { name: "Sliver" }] }, scryfallCard.image_uris.normal],
+    [
+      "its front's",
+      { image_uris: undefined, card_faces: [face("front"), face("back")] },
+      face("front").image_uris.normal,
+    ],
+    ["no", { image_uris: undefined, card_faces: [{ name: "Fury" }, face("back")] }, undefined],
+  ])("shows a two-sided card by %s picture", async (_, card, url) => {
+    for (const unitKey of [SCRYFALL_MTG_SINGLE_CARD_REFERENCE_DATA_UNIT_KEY, SCRYFALL_MTG_IMAGE_EVIDENCE_UNIT_KEY]) {
+      const observations = await observe(unitKey, card);
+      const pictures = observations.map(({ normalized }) => (normalized as { imageUrls: readonly string[] }).imageUrls);
+      expect(pictures).toEqual(observations.map(() => (url ? [url] : [])));
+    }
   });
   it("records a card again when its printed name is set aside, and no other card", async () => {
     const hash = async (lang: string, printedName?: string) =>

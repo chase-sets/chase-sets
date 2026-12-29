@@ -105,6 +105,13 @@ export const channelsEnglishTranslations = {
   "channels.ebay.matches.unmatched": "No matching stock",
   "channels.ebay.matches.duplicate": "This item appears more than once on eBay.",
   "channels.ebay.matches.unsupported": "We can’t verify that this listing can be managed.",
+  "channels.ebay.matches.blocker.format":
+    "This is an auction or classified ad. Chase Sets can only manage fixed-price listings.",
+  "channels.ebay.matches.blocker.inactive": "This listing isn’t active on eBay.",
+  "channels.ebay.matches.blocker.details":
+    "eBay didn’t give us this card’s condition details. Check the condition, grader, grade and certificate number in Seller Hub, then check again.",
+  "channels.ebay.matches.blocker.contradiction":
+    "eBay gives two different conditions for this card. Correct its condition in Seller Hub, then check again.",
   "channels.ebay.matches.unknown": "Listing details unavailable",
   "channels.ebay.matches.choose": "Choose matching stock, or leave a listing unmatched if it’s separate stock.",
   "channels.ebay.matches.skip": "Leave unmatched",

@@ -732,7 +732,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             }
             // A seller who may read its listings but not change them (the last two's payouts are
             // pending and restricted).
-            "lookout" | "lookout_pending" | "lookout_restricted" | "lookout_moved" | "lookout_changed" | "lookout_dark" => {
+            "lookout" | "lookout_pending" | "lookout_restricted" | "lookout_waiting" | "lookout_moved" | "lookout_changed"
+            | "lookout_dark" => {
                 actor(&["listings.view"])
             }
             // One that also has an address book.
@@ -33028,8 +33029,8 @@ async fn checkouts_reasons_for_a_seller_not_ready_fall_on_their_fields() {
     let cases = [
         ("chk_hold", "Support has to review this sale before you can confirm it.", None),
         ("chk_block", "You can’t confirm this sale. Contact support if you think that’s wrong.", Some("labelPreference")),
-        ("chk_label", "Shipping isn’t turned on for this label choice yet.", Some("labelPreference")),
-        ("chk_provider", "Shipping isn’t turned on for this label choice yet.", Some("labelPreference")),
+        ("chk_label", "Shipping isn’t on for this label choice.", Some("labelPreference")),
+        ("chk_provider", "Shipping isn’t on for this label choice.", Some("labelPreference")),
         ("chk_ship", "This doesn’t match your shipping setup Nothing was sold.", None),
         ("chk_stale", "We couldn’t confirm everything this sale needs. Go back to your Sell List", None),
         (
@@ -33077,7 +33078,8 @@ async fn seller_checkout_starts_from_the_shipping_setup_and_says_what_it_still_n
 
     for (session, words, next, to) in [
         ("lookout_pending", "Save your shipping setup first", "Shipping setup", "/sell/shipping-setup"),
-        ("lookout_restricted", "Shipping isn’t turned on for you yet", "Contact support", "/contact"),
+        ("lookout_restricted", "but shipping is turned off for it, so you can’t confirm a sale.", "Contact support", "/contact"),
+        ("lookout_waiting", "Shipping isn’t on yet", "Try again", "readinessSourceRevision=rev_7"),
         ("lookout_dark", "We couldn’t check your shipping setup", "Try again", "readinessSourceRevision=rev_7"),
     ] {
         let (status, _, html) = pilot.send(get(&at, Some(session))).await;
@@ -35551,6 +35553,24 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             "adoption":if adopted { json!({"moved":1,"refused":[{"title":"Pikachu · Jungle 60/64","errorId":25002}]}) } else { Value::Null },
             "deferred":if case == "ebay_deferred" { json!("seller-cooldown") } else { Value::Null },
         })).into_response());
+    }
+    // Each row is titled by why Chase Sets can't manage that listing.
+    if rest == "connections/ebay_unmanaged/listing-matches" {
+        let rows: Vec<_> = UNMANAGED
+            .iter()
+            .map(|(why, _)| {
+                json!({"title":format!("Listing {why}"),"quantity":null,"priceUsd":"28.00","certificate":null,
+                    "status":"unsupported","blocker":why,"choices":[]})
+            })
+            .chain([json!({"title":"Listing older","quantity":1,"priceUsd":null,"status":"unsupported","choices":[]})])
+            .collect();
+        return Some(
+            Json(json!({
+                "found":rows.len(),"needsAccess":false,"linked":0,"pending":0,"proof":"snapshot","quantityChanges":0,
+                "priceChanges":0,"unknown":0,"held":true,"canReview":true,"needsReview":0,"untouched":0,"rows":rows
+            }))
+            .into_response(),
+        );
     }
     if rest == "connections/conn_active/listing-matches" {
         if body.contains("stale") {
@@ -38026,6 +38046,43 @@ async fn ebay_labels_say_where_they_stand_and_what_became_of_each() {
     let (status, _, html) = pilot.send(get("/account/channels/ebay/ebay_down/labels", Some("channeler"))).await;
     assert_eq!(status, StatusCode::CONFLICT, "{html}");
     assert!(text(&html).contains("We couldn’t read your custom labels. Try again."), "{html}");
+}
+
+/// Why Channels says that a listing it read can't be managed, and what the seller reads for it.
+const UNMANAGED: [(&str, &str); 16] = [
+    ("format", "Chase Sets can only manage fixed-price listings."),
+    ("marketplace", "Listed on another eBay site."),
+    ("on-hold", "eBay is reviewing this listing."),
+    ("lot", "Lots stay on eBay."),
+    ("ended", "This listing isn’t active on eBay."),
+    ("inactive", "This listing isn’t active on eBay."),
+    ("price", "Give it a fixed price in US dollars"),
+    ("quantity", "Set the quantity available in Seller Hub"),
+    ("copies", "Set the quantity available in Seller Hub"),
+    ("sold-out", "Set the quantity available in Seller Hub"),
+    ("grader", "Add the grader, grade and certificate number"),
+    ("certificate", "Add the grader, grade and certificate number"),
+    ("grading", "Add the grader, grade and certificate number"),
+    ("descriptors", "eBay didn’t give us this card’s condition details."),
+    ("contradiction", "eBay gives two different conditions for this card."),
+    ("something newer", "We can’t verify that this listing can be managed."),
+];
+
+#[tokio::test]
+async fn an_ebay_listing_that_cannot_be_managed_says_why() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/account/channels/ebay/ebay_unmanaged/listings", Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    let older = ("older", "We can’t verify that this listing can be managed.");
+    // The reason stands in front of its listing's title.
+    let mut from = 0;
+    for (why, said) in UNMANAGED.into_iter().chain([older]) {
+        let title = format!("Listing {why}");
+        let at = from + words[from..].find(&title).unwrap_or_else(|| panic!("{title}: {words}"));
+        assert!(words[from..at].contains(said), "{why}: {}", &words[from..at]);
+        from = at + title.len();
+    }
 }
 
 #[tokio::test]
@@ -40765,9 +40822,10 @@ fn script_types_match_the_server() {
 /// Fulfillment's seller shipping setup (`/api/marketplace/{account|guest}/seller-shipping-setup`).
 /// `shipper` has one saved whose prepaid label the platform supports, and so do `trader` and
 /// `lookout`, from the address their sales are confirmed with, and `lister`, from an address that is
-/// not a saved one, in small letters, with labels decided later. `lookout_restricted`'s awaits
-/// support, `lookout_dark`'s cannot be read, and any other account has none.
-/// The guest sell list `anon_ship` has one awaiting support, `anon_down`'s cannot be read, and any
+/// not a saved one, in small letters, with labels decided later. `lookout_restricted`'s was
+/// turned off by support, `lookout_waiting`'s is not on yet, `lookout_dark`'s cannot be read, and any
+/// other account has none.
+/// The guest sell list `anon_ship` has one that is never turned on, `anon_down`'s cannot be read, and any
 /// other has none. A save answers with what it sent, unless its city is `Unknown` (refused, 400),
 /// `Conflict` (409) or `Down` (503). Like the API, it refuses any query.
 fn shipping_setup_api(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Option<Response> {
@@ -40794,11 +40852,15 @@ fn shipping_setup_api(session: &str, method: &Method, uri: &Uri, headers: &Heade
                 json!({ "origin": origin, "labelPreference": "seller-label-later", "shipFromLocationId": "sfl_guest" }),
                 "missing",
             ),
-            (None, "trader" | "lookout" | "lookout_restricted" | "lookout_book") => read(
+            (None, "trader" | "lookout" | "lookout_restricted" | "lookout_waiting" | "lookout_book") => read(
                 json!({ "origin": { "name": "Demo Collector", "line1": "42 Binder Lane", "line2": null, "city": "Evanston",
                     "state": "IL", "postalCode": "60201", "country": "US" },
                     "labelPreference": "prepaid-label", "shipFromLocationId": "sfl_2" }),
-                if session == "lookout_restricted" { "missing" } else { "enabled" },
+                match session {
+                    "lookout_restricted" => "revoked",
+                    "lookout_waiting" => "missing",
+                    _ => "enabled",
+                },
             ),
             (None, "lister") => read(
                 json!({ "origin": { "name": "Lister Cards", "line1": "9 Dock Street", "line2": null, "city": "Evanston",
@@ -40872,6 +40934,19 @@ async fn shipping_setup_shows_an_accounts_saved_setup_and_whether_the_platform_s
     assert_eq!(calls[0].path, "/api/marketplace/account/seller-shipping-setup");
     assert!(!calls[0].headers.contains_key("x-checkout-anonymous-sell-list-id"));
 
+    // One that support turned shipping off for.
+    let (_, _, html) = pilot.send(get(SHIPPING_SETUP, Some("lookout_restricted"))).await;
+    let shown = text(&html);
+    assert!(
+        shown.contains("but shipping is turned off for it. You can&#39;t finish a sale until it&#39;s on. Contact support"),
+        "{shown}"
+    );
+    // One that is not on yet, which is not told that support turned it off.
+    let (_, _, html) = pilot.send(get(SHIPPING_SETUP, Some("lookout_waiting"))).await;
+    let shown = text(&html);
+    assert!(shown.contains("but shipping isn&#39;t on for your account yet. Reload this page in a minute."), "{shown}");
+    assert!(!shown.contains("turned off"), "{shown}");
+
     // An account with none: the empty form, the country US and a prepaid label.
     let (status, _, html) = pilot.send(get(SHIPPING_SETUP, Some("seller"))).await;
     assert_eq!(status, StatusCode::OK);
@@ -40889,7 +40964,8 @@ async fn a_guests_shipping_setup_is_the_guest_sell_lists_and_without_one_the_pag
     let (status, _, html) = pilot.send(req).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("shipping isn&#39;t turned on for it yet. You can&#39;t finish a sale until it is."), "{shown}");
+    assert!(shown.contains("To finish a sale, sign in and save your shipping setup in your account."), "{shown}");
+    assert!(!shown.contains("Contact support"), "support has nothing to turn on for a guest: {shown}");
     assert!(html.contains(r#"<option value="seller-label-later" selected>"#), "{html}");
     let calls = shipping_setup_calls(&pilot);
     assert_eq!(calls.last().unwrap().path, "/api/marketplace/guest/seller-shipping-setup");
