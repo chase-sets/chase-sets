@@ -1,39 +1,13 @@
 {
-  "grants": [
-    {
-      "file": ".github/workflows/platform-preview-cleanup.yml",
-      "jobId": "discover-preview-cleanup",
-      "stepAnchor": "name:Configure staging Kubernetes context for preview sweep#6",
-      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
-      "purpose": "digitalocean-ops"
-    },
-    {
-      "file": ".github/workflows/platform-preview-cleanup.yml",
-      "jobId": "discover-preview-cleanup",
-      "stepAnchor": "name:Resolve cleanup targets#7",
-      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
-      "purpose": "digitalocean-ops"
-    },
-    {
-      "file": ".github/workflows/platform-preview-cleanup.yml",
-      "jobId": "discover-preview-cleanup",
-      "stepAnchor": "name:Resolve cleanup targets#7",
-      "secretName": "SPACES_ACCESS_ID",
-      "purpose": "spaces-evidence"
-    },
-    {
-      "file": ".github/workflows/platform-preview-cleanup.yml",
-      "jobId": "discover-preview-cleanup",
-      "stepAnchor": "name:Resolve cleanup targets#7",
-      "secretName": "SPACES_SECRET_KEY",
-      "purpose": "spaces-evidence"
-    },
-    {
-      "file": ".github/workflows/platform-preview-cleanup.yml",
-      "jobId": "discover-preview-cleanup",
-      "stepAnchor": "uses:digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
-      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
-      "purpose": "digitalocean-ops"
-    }
-  ]
+  "uses:digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f": {
+    "DIGITALOCEAN_ACCESS_TOKEN": "digitalocean-ops"
+  },
+  "name:Configure staging Kubernetes context for preview sweep": {
+    "DIGITALOCEAN_ACCESS_TOKEN": "digitalocean-ops"
+  },
+  "name:Resolve cleanup targets": {
+    "DIGITALOCEAN_ACCESS_TOKEN": "digitalocean-ops",
+    "SPACES_ACCESS_ID": "spaces-evidence",
+    "SPACES_SECRET_KEY": "spaces-evidence"
+  }
 }
