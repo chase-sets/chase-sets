@@ -93,8 +93,15 @@ export function createCatalogProviderIntegrationProfileVersionStore(
   db: PgQueryable,
 ): CatalogProviderIntegrationProfileVersionStore {
   return {
-    seedProfileVersions: (versions = catalogProviderIntegrationProfileVersions) =>
-      withProfileVersionTransaction(db, (queryable) => seedProfileVersionsInTransaction(queryable, versions)),
+    seedProfileVersions: async (versions = catalogProviderIntegrationProfileVersions) => {
+      const { seeded, notActivated } = await withProfileVersionTransaction(db, (queryable) =>
+        seedProfileVersionsInTransaction(queryable, versions),
+      );
+      for (const builtIn of notActivated) {
+        console.log(JSON.stringify({ event: "catalog-provider-profile-built-in-not-activated", ...builtIn }));
+      }
+      return seeded;
+    },
     upsertProfileVersion: (version, guard) => upsertProfileVersion(db, version, guard),
     listProfileVersions: (providerKey) => listProfileVersions(db, providerKey),
     getProfileVersion: (providerKey, profileVersion, selector) =>
@@ -123,16 +130,42 @@ export async function seedCatalogProviderIntegrationProfileVersions(
   return createCatalogProviderIntegrationProfileVersionStore(db).seedProfileVersions();
 }
 
+/** A built-in version the seed stored as deprecated, because an operator's version is active in its place. */
+type BuiltInProfileVersionNotActivated = Readonly<{
+  providerKey: string;
+  ingestionUnitKey: string;
+  builtInProfileKey: string;
+  builtInProfileVersion: string;
+  /** Whether this load stored the version for the first time, so the release brought it. */
+  firstLoad: boolean;
+  activeProfileKey: string;
+  activeProfileVersion: string;
+}>;
+
 async function seedProfileVersionsInTransaction(
   db: PgQueryable,
   versions: readonly CatalogProviderIntegrationProfileVersionRecord[],
-): Promise<readonly CatalogProviderIntegrationProfileVersionRecord[]> {
+): Promise<
+  Readonly<{
+    seeded: readonly CatalogProviderIntegrationProfileVersionRecord[];
+    notActivated: readonly BuiltInProfileVersionNotActivated[];
+  }>
+> {
   await lockProviderProfileVersionRows(
     db,
     versions.map((version) => version.providerKey),
   );
 
+  // Only an operator replaces a version an operator activated. The operator's mark on the active row
+  // is enough to see that; the built-in version it replaced carries none.
+  const operatorActiveVersions = (await listProfileVersions(db)).filter(
+    (version) => version.active && version.lifecycle === "active" && isAdminAuthoredProfileVersion(version),
+  );
+  const operatorVersionInPlaceOf = (version: CatalogProviderIntegrationProfileVersionRecord) =>
+    operatorActiveVersions.find((candidate) => catalogProviderProfileVersionsCompete(candidate, version)) ?? null;
+
   const seeded: CatalogProviderIntegrationProfileVersionRecord[] = [];
+  const notActivated: BuiltInProfileVersionNotActivated[] = [];
   for (const version of versions) {
     const existing = await getProfileVersion(db, version.providerKey, version.profileVersion, {
       profileKey: version.profileKey,
@@ -142,10 +175,26 @@ async function seedProfileVersionsInTransaction(
       seeded.push(existing);
       continue;
     }
-    seeded.push(await upsertProfileVersionSnapshot(db, version));
+    const inPlace = version.active && version.lifecycle === "active" ? operatorVersionInPlaceOf(version) : null;
+    if (inPlace) {
+      notActivated.push({
+        providerKey: version.providerKey,
+        ingestionUnitKey: catalogProviderProfileVersionIngestionUnitKey(version),
+        builtInProfileKey: version.profileKey,
+        builtInProfileVersion: version.profileVersion,
+        firstLoad: existing === null,
+        activeProfileKey: inPlace.profileKey,
+        activeProfileVersion: inPlace.profileVersion,
+      });
+    }
+    seeded.push(await upsertProfileVersionSnapshot(db, inPlace ? deprecatedProfileVersion(version) : version));
   }
-  await assertSeededActiveProfileVersions(db, versions);
-  return seeded;
+  // An operator's active version may have a profile key of its own, which this check would not find.
+  await assertSeededActiveProfileVersions(
+    db,
+    versions.filter((version) => !operatorVersionInPlaceOf(version)),
+  );
+  return { seeded, notActivated };
 }
 
 async function upsertProfileVersion(
@@ -436,19 +485,23 @@ async function deprecateProfileVersion(
     throw new Error(`Catalog provider profile version ${providerKey}@${profileVersion} was not found.`);
   }
 
-  const deprecated: CatalogProviderIntegrationProfileVersionRecord = {
-    ...existing,
+  return upsertProfileVersion(db, deprecatedProfileVersion(existing));
+}
+
+function deprecatedProfileVersion(
+  version: CatalogProviderIntegrationProfileVersionRecord,
+): CatalogProviderIntegrationProfileVersionRecord {
+  return {
+    ...version,
     lifecycle: "deprecated",
     active: false,
-    executableMappingContract: existing.executableMappingContract
+    executableMappingContract: version.executableMappingContract
       ? {
-          ...existing.executableMappingContract,
+          ...version.executableMappingContract,
           lifecycle: "deprecated",
         }
       : undefined,
   };
-
-  return upsertProfileVersion(db, deprecated);
 }
 
 function selectProfileVersion(
