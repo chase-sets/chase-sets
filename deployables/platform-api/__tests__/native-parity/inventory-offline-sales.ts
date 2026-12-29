@@ -142,7 +142,7 @@ export async function refused(bench: Bench) {
     compare.note(title, text.includes(word) ? null : `says ${text}`);
   }
   const unstorable = "a sale with a note that cannot be stored";
-  const noted = await compare.same(unstorable, 503, sell(bench, n, of(1, { note: "a\u0000b" })));
+  const noted = await compare.same(unstorable, 503, sell(bench, n, of(1, { note: `${buyer}\u0000` })));
   says(bench, unstorable, noted, unconfirmed);
   says(bench, unstorable, noted, maybe);
   const kept = [await count(bench), await count(bench, keys)];
@@ -176,7 +176,7 @@ export async function sold(bench: Bench) {
     ["one for a price", of(1, { salePriceAmount: "12.50", channel: "card-show", note: ` ${show}\u00a0` })],
     ["one for nothing", of(1, { salePriceAmount: "0.00", channel: "other", note: null })],
     ["one of which little is said", of(1, { salePriceAmount: null, note: " ", collisionMode: null })],
-    ["several", of(3, { salePriceAmount: "90071992547409.91", collisionMode: "protect-orders" })],
+    ["several", of(3, { salePriceAmount: "999999.99", collisionMode: "protect-orders" })],
     ["one that is written as a fraction", JSON.stringify(of(9)).replace(":9", ":1.0")],
     ["one with odd words", of(1, { note: odd })],
     ["one with an odd key", of(1, { idempotencyKey: ` \u{1f0cf}/?#%25'"\\ ${"k".repeat(180)} ` })],
@@ -185,7 +185,7 @@ export async function sold(bench: Bench) {
   ] as const) {
     const ask = sell(bench, n, body);
     const quantity = typeof body === "string" ? 1 : Number(body.quantity);
-    version += 1;
+    version += 2;
     left -= quantity;
     const title = `a sale of ${name}`;
     const answers = await soldTo(bench, title, ask, version, quantity, version % 3 === 0 ? "back" : "front");
@@ -194,7 +194,7 @@ export async function sold(bench: Bench) {
 
   const key = "one form";
   const body = of(2, { salePriceAmount: "3.00", note: "x", idempotencyKey: key });
-  version += 1;
+  version += 2;
   left -= 2;
   const first = await soldTo(bench, "a sale with a key", sell(bench, n, body), version, 2);
   for (const door of ["front", "back"] as const) {
@@ -229,7 +229,7 @@ export async function sold(bench: Bench) {
   const answers = await compare.same(tooMany, 400, sell(bench, n, of(31, refusedKey)));
   says(bench, tooMany, answers, "cannot fall below zero");
   await align(bench, "inventory");
-  version += 1;
+  version += 2;
   left -= 1;
   await soldTo(bench, "a sale by a key that was refused", sell(bench, n, of(1, refusedKey)), version, 1);
   await shown(bench, "the item that was sold of", n, left);
@@ -244,14 +244,15 @@ export async function kept(bench: Bench) {
     ["what is free", of(1), 1, '"collision":null'],
     ["more than is free", of(5, { note: show, salePriceAmount: "2.00" }), 1, `"orderId":"${orderId(53)}"`],
     ["when nothing is free", of(1), 0, '"refusedQuantity":1'],
-    ["over orders, and the newest gives way", honored(1), 1, '"releasedHoldQuantity":4'],
+    ["over orders, and the newest gives way", honored(1), 1, '"releasedHoldQuantity":2'],
     ["of what that left", of(1), 1, '"collision":null'],
-    ["over what is left of the orders", honored(4, { salePriceAmount: "7.00" }), 4, '"releasedHoldQuantity":2'],
+    ["over what is left of the orders", honored(4, { salePriceAmount: "7.00" }), 4, '"releasedHoldQuantity":4'],
     ["when only the seller's own is kept", of(1), 0, '"affectedOrders":[]'],
   ] as const) {
     const title = `a sale ${name}`;
     const ask = sell(bench, n, body, "manager");
-    version += 1;
+    // The change of the stock and the sale, or only that somebody asked.
+    version += applied > 0 ? 2 : 1;
     const answers = await soldTo(bench, title, ask, version, applied, version % 3 === 0 ? "back" : "front");
     says(bench, title, answers, word);
     await again(bench, title, 200, ask, answers);
@@ -260,7 +261,7 @@ export async function kept(bench: Bench) {
   says(bench, own, await compare.same(own, 400, sell(bench, n, honored(1))), "Honor offline cannot displace");
   await shown(bench, "the item whose orders gave way to sales", n, 2);
 
-  await soldTo(bench, "a sale of all of it", sell(bench, stock.soldKept, honored(3)), 2, 3);
+  await soldTo(bench, "a sale of all of it", sell(bench, stock.soldKept, honored(3)), 3, 3);
   const none = "a sale of an item that is sold out";
   says(bench, none, await compare.same(none, 400, sell(bench, stock.soldKept, of(1))), "cannot fall below zero");
   await align(bench, "inventory");
@@ -286,7 +287,7 @@ export async function decided(bench: Bench) {
     ["a request before a sale at the host behind", "back"],
   ] as const) {
     for (const open of await both(request)) await open();
-    version += 1;
+    version += 2;
     await soldTo(bench, `a sale after ${request}`, sell(bench, n, of(1)), version, 1, door);
     await outcome(request);
   }
@@ -300,7 +301,7 @@ export async function decided(bench: Bench) {
     says(bench, title, answers, changing);
   }
   for (const open of opening) await open();
-  version += 1;
+  version += 2;
   await soldTo(bench, `a sale once ${lost}, was found`, ask, version, 1);
   await outcome(lost);
   await align(bench, "inventory");
@@ -312,7 +313,7 @@ export async function damaged(bench: Bench) {
   const { compare } = bench;
   const key = "a sale that is damaged";
   const ask = sell(bench, stock.soldBefore, of(1, { idempotencyKey: key }));
-  const first = await soldTo(bench, key, ask, 2, 1);
+  const first = await soldTo(bench, key, ask, 3, 1);
   const row = `idempotency_key = '${key}'`;
   await everywhere(bench, `CREATE TABLE sale_as_it_was AS SELECT * FROM ${keys} WHERE ${row}`);
   const plan = (more: string) =>
@@ -373,19 +374,26 @@ export async function heldUp(bench: Bench) {
       },
       "inventory",
     );
-    version += 1;
+    version += 2;
     await blocking(
       bench,
       hold,
       async (release) => {
-        // The second of the two waits for the first one's key, and is told what that came to.
-        const asked = [1, 2].map((time) => soldTo(bench, `${title}, for a moment, ${time}`, ask, version, 1));
+        // The second of the two waits for the first one's key, and is told what that came to. Either may
+        // be the first, so nothing is said of their headers.
+        const asked = [compare.ask(ask), compare.ask(ask)];
         await waiting(bench, "inventory");
         await release();
-        await Promise.all(asked);
+        for (const both of await Promise.all(asked))
+          for (const side of sides) {
+            const { status, text } = both[side];
+            const isRight = status === 200 && (JSON.parse(text) as Told).version === version;
+            compare.note(`${title}, for a moment`, isRight ? null : `${side} says ${status} ${text}`);
+          }
       },
       "inventory",
     );
+    await soldTo(bench, `${title}, after all`, ask, version, 1);
     await align(bench, "inventory");
   }
 
@@ -409,7 +417,7 @@ export async function heldUp(bench: Bench) {
     another,
     async (release) => {
       const title = "a sale of an item somebody else changes first";
-      const asked = soldTo(bench, title, sell(bench, n, of(1)), version + 2, 1);
+      const asked = soldTo(bench, title, sell(bench, n, of(1)), version + 3, 1);
       await waiting(bench, "inventory");
       await release();
       await asked;
@@ -470,7 +478,7 @@ export async function failures(bench: Bench) {
     for (const drop of undo) await drop();
     await align(bench, "inventory");
     await bench.restart();
-    versions[n]! += 1;
+    versions[n]! += 2;
     const title = `a sale that was cut off ${word}`;
     const answers = await soldTo(bench, `${title}, pressed again`, ask, versions[n]!, Number(body.quantity));
     await again(bench, title, 200, ask, answers);

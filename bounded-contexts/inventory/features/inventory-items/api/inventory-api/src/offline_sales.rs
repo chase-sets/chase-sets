@@ -9,7 +9,7 @@ use crate::{
     adjustments::ADJUSTED,
     collisions::Mode,
     digest,
-    mutations::{Making, OVERTAKEN, Stop, Work, event, text},
+    mutations::{Making, Stop, Work, event, text},
     reductions::{self, OFFLINE, Reduction, reduce},
     refused,
     stock::Stock,
@@ -42,6 +42,8 @@ const LIMIT: Duration = Duration::from_secs(60);
 /// `Number.MAX_SAFE_INTEGER`
 const SAFE: f64 = 9_007_199_254_740_991.0;
 
+/// What `ConfigurationEpochError` begins with.
+const EPOCH: &str = "Configuration epoch: ";
 const RECORDED: &str = "inventory.item.offline-sale-recorded";
 const REASON: &str = "Offline sale";
 
@@ -380,8 +382,9 @@ fn answered(done: Result<Option<Value>, Stop>) -> Answer {
         Err(Stop::Refused(message)) => return refused(&message),
         Ok(None) => ("the key was used for another sale".into(), OTHER_DETAILS),
         Err(Stop::Reserved(_)) => ("a decision on the stock is still open".into(), CHANGING),
-        Err(Stop::Overtaken(why)) if why == OVERTAKEN => (why, CHANGING),
-        Err(Stop::Overtaken(why)) => (why, UNKNOWN),
+        // A step that got no answer in time is told in the same words by the TypeScript.
+        Err(Stop::Overtaken(why)) if why.starts_with(EPOCH) => (why, UNKNOWN),
+        Err(Stop::Overtaken(why)) => (why, CHANGING),
         Err(Stop::Failed(Failed(why))) => (why.into(), UNKNOWN),
     };
     tracing::error!(%why, "Offline sale not confirmed.");
@@ -393,7 +396,10 @@ fn answered(done: Result<Option<Value>, Stop>) -> Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{mutations::TIMED_OUT, stock::Item};
+    use crate::{
+        mutations::{OVERTAKEN, TIMED_OUT},
+        stock::Item,
+    };
 
     fn sale(more: &Value) -> Result<Sale, String> {
         let mut body = json!({ "quantity": 2, "channel": "in-store", "idempotencyKey": " key " });
@@ -587,6 +593,11 @@ mod tests {
             (Stop::refused("No."), 400, "No."),
             (Stop::Reserved(vec![]), 503, CHANGING),
             (Stop::Overtaken(OVERTAKEN.into()), 503, CHANGING),
+            (
+                Stop::Overtaken("Owner predicate write pending original terminal settlement.".into()),
+                503,
+                CHANGING,
+            ),
             (Stop::Overtaken(TIMED_OUT.into()), 503, UNKNOWN),
             (
                 Stop::Overtaken("Configuration epoch: another".into()),
