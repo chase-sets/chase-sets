@@ -87,6 +87,13 @@ export function ebayCardConditionKey(descriptors: EbayCondition["descriptors"]) 
   return ebayConditionKey({ condition: graded ? gradedCondition : ungradedCondition, descriptors });
 }
 
+// The condition a key names, without its descriptors, and whether every descriptor has a value.
+export function readEbayConditionKey(key: string) {
+  if (!key.startsWith("[")) return { condition: key, readable: true };
+  const [condition, ...descriptors] = JSON.parse(key) as [string, ...[string, string][]];
+  return { condition, readable: descriptors.every(([, value]) => value !== "") };
+}
+
 // A slab's certificate as a comparable value. Text without a real number
 // ("N/A", "0") identifies nothing.
 export function ebayCertificate(value: string | null | undefined) {
