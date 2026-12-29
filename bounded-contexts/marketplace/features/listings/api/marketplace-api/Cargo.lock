@@ -184,7 +184,9 @@ dependencies = [
  "chase-sets-marketplace-review-moderation-runner",
  "chase-sets-marketplace-review-support-runner",
  "chase-sets-marketplace-review-sweeps-runner",
+ "chase-sets-marketplace-seller-availability-sweeps-runner",
  "chase-sets-marketplace-seller-metrics-runner",
+ "chase-sets-policy-documents",
  "chase-sets-projection-runner",
  "http",
  "serde_json",
@@ -346,6 +348,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-marketplace-seller-availability-sweeps-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-marketplace-seller-metrics-runner"
 version = "0.1.0"
 dependencies = [
@@ -359,6 +369,17 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "time",
+]
+
+[[package]]
+name = "chase-sets-policy-documents"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "http",
+ "serde_json",
 ]
 
 [[package]]

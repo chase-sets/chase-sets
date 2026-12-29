@@ -24,6 +24,8 @@ describeParity(
     "attempts nobody can read": async () => (await states()).damaged,
     "reviews that are reported": async () => (await reports()).reported,
     "reports nobody can read": async () => (await reports()).damaged,
+    // Before a host dies: a new one counts from nothing.
+    "more than an account may send": async () => (await together()).limited,
     "changes behind another": async () => (await together()).heldUp,
     "changes that broke off": async () => (await together()).failures,
     "everyone who would change a policy": async () => (await policies()).writers,
@@ -51,7 +53,6 @@ describeParity(
     "drafts of listings that are refused": async () => (await drafts()).draftRefusals,
     "drafts of listings that are kept": async () => (await drafts()).draftsKept,
     "more drafts than an address may send": async () => (await drafts()).draftsLimited,
-    "more than an account may send": async () => (await together()).limited,
   },
   limits,
 );
