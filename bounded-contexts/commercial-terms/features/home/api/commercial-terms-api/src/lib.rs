@@ -9,7 +9,6 @@ mod fees;
 mod home;
 #[cfg(test)]
 mod incumbent_tests;
-mod instant;
 mod preview;
 mod routes;
 mod schedules;

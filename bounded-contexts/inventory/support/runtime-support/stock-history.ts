@@ -52,6 +52,11 @@ function text(value: unknown): string {
   return value;
 }
 
+/** A reason says why and decides nothing. Earlier releases stored changes and holds with a blank one. */
+function reason(value: unknown) {
+  requireHistory(typeof value === "string");
+}
+
 function quantity(value: unknown): number {
   requireHistory(typeof value === "number" && Number.isSafeInteger(value) && value > 0);
   return value;
@@ -121,7 +126,7 @@ export function validateInventoryItemStockHistory(input: {
       switch (event.eventType) {
         case "inventory.item.adjusted":
           requireHistory(typeof payload.quantityDelta === "number" && Number.isSafeInteger(payload.quantityDelta));
-          text(payload.reason);
+          reason(payload.reason);
           total += payload.quantityDelta;
           break;
         case "inventory.item.stock-authority-claimed":
@@ -156,7 +161,7 @@ export function foldInventoryStockHold(input: {
   requireHistory(input.streamId === `inventory.hold-${holdId}` && first.eventType === "inventory.hold.placed");
   requireHistory(placed.accountId === input.accountId && placed.itemId === input.itemId);
   const heldQuantity = quantity(placed.quantity);
-  text(placed.reason);
+  reason(placed.reason);
   requireHistory(placed.notes === null || placed.notes === undefined || typeof placed.notes === "string");
   const initialPurpose = placed.purpose;
   requireHistory(initialPurpose === "manual" || initialPurpose === "checkout" || initialPurpose === "order");

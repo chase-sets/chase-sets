@@ -1,6 +1,6 @@
 import type { AggregateDecider, AggregateEvolver, DomainEvent } from "@chase-sets/event-core";
 import { isIsoInstant } from "@chase-sets/primitives/iso-utc-timestamp";
-import { normalizeMoneyAmount } from "@chase-sets/primitives/money";
+import { normalizeMoneyAmount, tryMoneyToCents } from "@chase-sets/primitives/money";
 import { assert, assertNever, normalizeOptionalText } from "../../../support/runtime-support/common";
 
 export const recoveredItemDispositions = [
@@ -333,6 +333,11 @@ function operatorTime(value: string, message: string): string {
   return normalized;
 }
 
+function money(value: string) {
+  assert(tryMoneyToCents(value) !== null, "Enter the amounts in dollars and cents.");
+  return normalizeMoneyAmount(value);
+}
+
 function dispositionFact(
   state: RecoveredItemState,
   command: DecideRecoveredItemDispositionCommand,
@@ -539,8 +544,8 @@ export const decideRecoveredItem: AggregateDecider<RecoveredItemState, Recovered
       assertActive(state);
       assert(state.disposition !== null, "Recovered value requires a recorded disposition.");
       const existing = state.recoveryRecords[command.recoveryId];
-      const grossAmount = normalizeMoneyAmount(command.grossAmount);
-      const costAmount = normalizeMoneyAmount(command.costAmount);
+      const grossAmount = money(command.grossAmount);
+      const costAmount = money(command.costAmount);
       const currencyCode = required(command.currencyCode, "Recovery currency is required.").toUpperCase();
       if (existing) {
         assert(

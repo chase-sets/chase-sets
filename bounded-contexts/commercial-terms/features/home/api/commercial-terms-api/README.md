@@ -35,6 +35,8 @@ These are all the routes the context has. A test reads the TypeScript routes and
 
 [`native-public-fee-windows`](../../../../support/runtime-support/native-public-fee-windows) reads the
 stored text of a policy and holds what each was at launch.
+[`native-policy-documents`](../../../../../../infrastructure/platform-policy/native-policy-documents) stores a
+policy document that is made or changed, for this context and any other.
 
 ## Who may do what
 

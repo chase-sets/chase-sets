@@ -3424,6 +3424,14 @@ describe("inventory import batch runtime", () => {
         reason:
           "This row takes away more than you have at this location. It was not imported. Check the quantity, then upload this row again.",
       },
+      {
+        name: "an Add row that adds more than an item can hold",
+        existing: { total: 2_147_483_647, held: 0 },
+        mode: "add",
+        quantity: 1,
+        reason:
+          "This row would bring this item above 2,147,483,647, the most we can record. It was not imported. Check the quantity, then upload this row again.",
+      },
     ] as const)("refuses $name and imports the rest", async ({ existing, mode, quantity, reason }) => {
       const { services, adjustments, creations, importRows } = workspace(existing);
       const batch = await importRows(mode, [
