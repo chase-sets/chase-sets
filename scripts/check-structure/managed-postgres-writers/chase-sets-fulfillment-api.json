@@ -10,7 +10,7 @@
   ],
   "consumers": {
     "src/actions.rs": "e8018408f65f739a710eb6d4c33d0a2b1e8d5db7e2d1a1a059e1769552ef924d",
-    "src/changes.rs": "dcd10eefe87a50f8a1aec105e45e04805ff28a994f99bc5c6cb2988c9d2f0735",
+    "src/changes.rs": "121db3d5b51e5f67ac5472b50c1c5d5dfc3363ec1bd2b63e0798f7e18ad50aaa",
     "src/command_center.rs": "9ca042c63b9f5c111983dac07acd5ee277e4a446da282b310d17472fa9c36007",
     "src/incumbent_tests.rs": "6d2c6c28a1859179d109a2821c7bed747b1d3f354eeb7f50b4892e46eab11aea",
     "src/lib.rs": "fc9d34efd7a5ad9c70a47f3465a667ce15f8f09c4bb64c3a4f5236c24734b775",
