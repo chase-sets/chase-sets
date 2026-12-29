@@ -83,10 +83,6 @@ import {
   buildPaymentTransactionalEmailProjectionHandlers,
   PAYMENTS_PAYMENT_TRANSACTIONAL_EMAIL_PROJECTION,
 } from "../integrations/transactional-email/transactional-email-projector";
-import {
-  buildPaymentFraudAlertProjectionHandlers,
-  PAYMENTS_FRAUD_ALERT_PROJECTION,
-} from "../integrations/fraud-alerts/fraud-alert-projection";
 import { buildPaymentProjectionHandlers } from "../read-model/projection";
 import {
   assignSavedCheckoutInstrumentsToSetupGrant,
@@ -4193,10 +4189,6 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           notificationOutbox,
           PAYMENTS_PAYMENT_TRANSACTIONAL_EMAIL_PROJECTION,
         ),
-      }),
-      createProjectionHandlerSet({
-        projectionName: PAYMENTS_FRAUD_ALERT_PROJECTION,
-        handlers: buildPaymentFraudAlertProjectionHandlers(notificationOutbox, PAYMENTS_FRAUD_ALERT_PROJECTION),
       }),
     ],
   };
