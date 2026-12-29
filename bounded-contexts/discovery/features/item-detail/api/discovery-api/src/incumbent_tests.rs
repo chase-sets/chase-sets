@@ -504,9 +504,9 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             SELECTION,
-            "export function getApplicableProductSelectionOptions<",
-            "\n}\n",
-            0xaedf_132e_7737_63fc,
+            "function applies(",
+            "\n/**\n * Returns, in canonical order",
+            0x34b5_adab_f53a_ee30,
         ),
         (
             ALERT_REQUESTS,

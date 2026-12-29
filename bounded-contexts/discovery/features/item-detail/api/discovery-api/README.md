@@ -55,7 +55,8 @@ the seven other contexts that share the prefix, and these of Discovery.
 
 ## Who may do what
 
-1. All but seller details and the two lists are open. No credential is looked at.
+1. The reads of items, sets, listings, sellers and categories are open, but for seller details. For an
+   open one no credential is looked at.
 2. Seller details are about the signed-in caller's own account. They need `listings.view`, with
    `offers.view` for the offers and `listings.manage` for the stock, and are 403 without either.
    Anyone signed in is told 404 of a missing item before that.
