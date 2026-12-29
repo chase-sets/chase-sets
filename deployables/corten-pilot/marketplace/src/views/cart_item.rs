@@ -137,8 +137,10 @@ pub fn ChangedSummary(t: CartMsg) -> impl Patch {
     }
 }
 
+/// The cart's totals and its way on. `paused` offers no checkout while a change is not known to have
+/// applied, as it may still land after the checkout started: the way on is the cart, read again.
 #[component(css = CartItem)]
-pub fn OrderSummary<'a>(t: CartMsg, screen: &'a CartScreen, document: bool) -> impl Patch {
+pub fn OrderSummary<'a>(t: CartMsg, screen: &'a CartScreen, paused: bool, document: bool) -> impl Patch {
     let readiness = screen.readiness.as_ref();
     let subtotal = readiness.and_then(|r| r.estimated_subtotal.as_ref());
     let checkout = readiness.map(|r| &r.declined).filter(|s| s.status == "ready");
@@ -191,7 +193,9 @@ pub fn OrderSummary<'a>(t: CartMsg, screen: &'a CartScreen, document: bool) -> i
                 delivered={delivered}
                 review={readiness.is_some() && !screen.ready()}
                 primary={html! {
-                    if let Some(snapshot) = checkout {
+                    if paused {
+                        <CheckoutLink href={&url::Cart::default().href()} label={t.page_refresh_cart()} primary />
+                    } else if let Some(snapshot) = checkout {
                         <CheckoutForm
                             snapshot={(!matches!(screen.delivery, Delivery::Failed)).then_some(snapshot)}
                             label={t.page_check_out()} primary quoted={quote.is_some()}
