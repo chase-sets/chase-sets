@@ -230,6 +230,7 @@ async function checkOtherPages(width) {
       ["help", "/help", 200],
       ["help-category", "/help/selling", 200],
       ["welcome", "/welcome?signup=wls_01&key=k-1&role=sell", 200],
+      ["welcome-again", "/welcome?signup=wls_01&already=1&role=sell", 200],
       ["founders-terms", "/founders", 200],
       ["missing", "/no-such-page", 404],
     ]) {
