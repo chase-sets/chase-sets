@@ -437,6 +437,7 @@ pub fn CartItem<'a>(t: CartMsg, p: Pilot, line: &'a Line, paused: bool, unsaved:
                     data-unsaved={unsaved}
                     on:connect={handlers::sendsItself(target)}
                     on:change={handlers::commit(event)}
+                    on:submit={handlers::inTurn(event, target)}
                     on:corten:error={handlers::unsent(target)}
                 >
                     {SubmitKey::field(f.attempt)}
@@ -706,7 +707,6 @@ pub fn CheckoutForm<'a>(snapshot: Option<&'a Snapshot>, label: &'a str, primary:
             method="post"
             action={url::CartCheckout}
             data-checks-out
-            on:connect={handlers::goesOn(ElementId::of(&CartUnconfirmedId))}
             on:submit={handlers::checkOut(event, target, ElementId::of(&CartUnconfirmedId))}
         >
             if let (true, Some(snapshot)) = (quoted, snapshot) {

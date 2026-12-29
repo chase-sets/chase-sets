@@ -151,27 +151,68 @@ const scenes = {
     await stayed(page, sent, [`quantity ${PIKACHU} 2`, `quantity ${PIKACHU} 4`]);
   },
 
-  // The first line's answer opens the cart again, which cuts the second line's write off: the runtime
-  // then loads the cart in full, and that page sends the second quantity again and checks out.
-  async "two lines, answered one by one"() {
+  // The page an answer leads to would cut off a write still out, so the second line's waits its turn.
+  async "two lines"() {
     const { page, sent, release } = await open();
+    const writes = [typed, `quantity ${CHARIZARD} 4`];
     await quantity(page, PIKACHU).fill("3");
     await quantity(page, CHARIZARD).fill("4");
     await checkOut(page).tap();
-    await expect.poll(() => sent.length).toBe(2);
-    const writes = [typed, `quantity ${CHARIZARD} 4`];
-    await release("continue", 1);
     await pause(page);
-    assert(!sent.includes("checkout"), "checkout waits for the second line");
-    await expect(checkOut(page)).toHaveAttribute("aria-busy", "true");
+    assert.deepEqual(sent, writes.slice(0, 1));
     await release();
-    await page.waitForURL((url) => url.pathname.startsWith("/checkout/")).catch(() => release());
-    await page.waitForURL((url) => url.pathname.startsWith("/checkout/"));
-    assert.equal(new URL(page.url()).pathname, "/checkout/buy/session/chk_cart_3x4");
-    assert.deepEqual([sent.slice(0, 2), sent.at(-1)], [writes, "checkout"]);
+    await expect.poll(() => sent.length).toBe(2);
+    await expect(checkOut(page)).toHaveAttribute("aria-busy", "true");
+    await pause(page);
+    assert.deepEqual(sent, writes, "checkout waits for the second line");
+    await release();
+    await started(page, sent, [3, 4], writes);
+  },
+
+  // The second line's was not sent: it stays as typed, with its button, and goes with the next press.
+  async "two lines, the first refused"() {
+    const { page, sent, release } = await open();
+    await quantity(page, PIKACHU).fill("7");
+    await quantity(page, CHARIZARD).fill("4");
+    await checkOut(page).tap();
+    await release();
+    await expect(page.getByText("Only 2 are available.", { exact: true })).toBeVisible();
+    await stayed(page, sent, [`quantity ${PIKACHU} 7`]);
+    await expect(quantity(page, CHARIZARD)).toHaveValue("4");
+    await expect(line(page, CHARIZARD).getByRole("button", { name: "Update quantity", exact: true })).toBeVisible();
+    await quantity(page, PIKACHU).fill("2");
+    await checkOut(page).tap();
+    await release();
+    await expect.poll(() => sent.length).toBe(3);
+    await release();
+    await page.waitForURL((url) => url.pathname === "/checkout/buy/session/chk_cart_2x4");
     assert.equal(sent.filter((one) => one === "checkout").length, 1);
   },
 
+  // Two writes out at once, one of which the other's page may cut off: whatever comes of the press,
+  // no checkout is started from a cart without both.
+  async "a quantity and a line removed"() {
+    const { page, sent, release } = await open();
+    await quantity(page, PIKACHU).fill("3");
+    await quantity(page, PIKACHU).press("Tab");
+    await expect.poll(() => sent.length).toBe(1);
+    await line(page, CHARIZARD)
+      .getByRole("button", { name: /^Remove: / })
+      .tap();
+    await expect.poll(() => sent.length).toBe(2);
+    await checkOut(page).tap();
+    await pause(page);
+    assert(!sent.includes("checkout"));
+    await release();
+    await page.waitForTimeout(1500);
+    if (!new URL(page.url()).pathname.startsWith("/checkout/")) {
+      await expect(line(page, CHARIZARD)).toHaveCount(0);
+      assert(!sent.includes("checkout"));
+      await checkOut(page).tap();
+    }
+    await page.waitForURL((url) => url.pathname === "/checkout/buy/session/chk_cart_3x0");
+    assert.equal(sent.filter((one) => one === "checkout").length, 1);
+  },
   async "a line removed"() {
     const { page, sent, release } = await open();
     await line(page, CHARIZARD)
@@ -227,8 +268,12 @@ const scenes = {
     await stayed(page, sent, [typed]);
     await page.screenshot({ path: fileURLToPath(new URL("cart-unconfirmed-390-light.png", pictures)) });
     // What the field shows goes first when Check out is pressed again.
+    // After a lost answer the runtime loads the cart in full, and the press does not outlive the page.
     await checkOut(page).tap();
     await release();
+    await expect(quantity(page, PIKACHU)).toHaveAttribute("value", "3");
+    await stayed(page, sent, [typed, typed]);
+    await checkOut(page).tap();
     await started(page, sent, [3, 1], [typed, typed]);
   },
 
@@ -258,7 +303,7 @@ const scenes = {
     await expect(quantity(page, PIKACHU)).toBeFocused();
   },
 
-  // Such a browser loads the cart again instead of drawing it here: that page goes on to checkout.
+  // Such a browser loads the cart again instead of drawing it here, and the press does not outlive the page.
   async "a browser that opens the cart anew after a write"() {
     const { page, sent, release } = await open({
       before: (page) =>
@@ -268,10 +313,13 @@ const scenes = {
     await quantity(page, PIKACHU).fill("3");
     await checkOut(page).tap();
     await release();
+    await expect(quantity(page, PIKACHU)).toHaveAttribute("value", "3");
+    await stayed(page, sent, [typed]);
+    await checkOut(page).tap();
     await started(page, sent, [3, 1], [typed]);
   },
 
-  // What waited belongs to the cart that takes this one's place, not to one opened later.
+  // The press belongs to the cart it was made on.
   async "another page opened while the write is out"() {
     const { page, sent, release } = await open();
     await quantity(page, PIKACHU).fill("3");
