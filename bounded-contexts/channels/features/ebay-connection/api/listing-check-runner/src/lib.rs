@@ -4,6 +4,7 @@
 //! incumbent.
 pub mod census;
 pub mod condition;
+pub mod described;
 pub mod draft;
 pub mod judge;
 pub mod matching;
