@@ -2,9 +2,9 @@
 //! mounts. The prefix is Marketplace's too, so a path names this context only as a whole.
 
 use crate::{
-    CATALOG, MARKETPLACE, NAME, TERMS, activity, attention, authoring, budget, bulk, categories,
-    dry_runs, economics::Economics, health, maker::Maker, market, market_pages, overrides,
-    policies, recommendations, requests,
+    CATALOG, MARKETPLACE, NAME, TERMS, activity, attention, authoring, budget, bulk, cancel,
+    categories, drafts, dry_runs, economics::Economics, health, maker::Maker, market, market_pages,
+    overrides, policies, recommendations, requests, upload,
 };
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 pub const BULK: &str = "/api/marketplace/account/bulk-reprice";
 pub const BULK_JOB: &str = "/api/marketplace/account/bulk-reprice/jobs/{jobId}";
+const CANCEL: &str = "/api/marketplace/account/bulk-reprice/jobs/{jobId}/cancel";
 const POLICIES: &str = "/api/marketplace/account/repricing-policies";
 const POLICY: &str = "/api/marketplace/account/repricing-policies/{policyId}";
 const HALT: &str = "/api/marketplace/account/repricing-policies/halt";
@@ -25,6 +26,8 @@ const ACTIVITY: &str = "/api/marketplace/account/repricing-policies/{policyId}/a
 const BUDGET: &str = "/api/marketplace/account/repricing-policies/budget";
 const CATEGORIES: &str = "/api/marketplace/account/repricing-policies/categories";
 const PREREQUISITES: &str = "/api/marketplace/account/repricing-policies/authoring-prerequisites";
+const PRESET: &str = "/api/marketplace/account/repricing-policies/presets/compile";
+const SCOPE: &str = "/api/marketplace/account/repricing-policies/scope-preview";
 const DRY_RUNS: &str = "/api/marketplace/account/repricing-policies/dry-runs";
 const DRY_RUN: &str = "/api/marketplace/account/repricing-policies/dry-runs/{dryRunId}";
 const TRACES: &str = "/api/marketplace/account/repricing-policies/dry-runs/{dryRunId}/traces";
@@ -134,6 +137,9 @@ pub static CONTEXT: Context = Context {
             read(STATS, Access::Open, Waits::All),
             read(MARKET_PAGES, Access::Open, Waits::All),
             read(MARKET_PAGE, Access::Open, Waits::All),
+            // As its reads: whether bulk prices are on is asked first.
+            rule(Method::POST, BULK, Access::Optional, SILENT, Waits::None),
+            rule(Method::POST, CANCEL, Access::Optional, SILENT, Waits::None),
             change(REFRESH, TOLD),
             change(APPLY, TOLD),
             change(DISMISS, TOLD),
@@ -141,6 +147,8 @@ pub static CONTEXT: Context = Context {
             change(SET_COST, SILENT),
             change(CLEAR_COST, SILENT),
             change(CLEAR_COSTS, SILENT),
+            change(PRESET, SILENT),
+            change(SCOPE, SILENT),
             change(DRY_RUNS, SILENT),
             change(COMPUTE, SILENT),
             change(COMPARE, SILENT),
@@ -249,10 +257,20 @@ impl Routes {
 
     async fn change(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
         use overrides::Change::{Clear, ClearAll, Set};
+        match rule.path {
+            BULK => return upload::start(&self.db, call).await,
+            CANCEL => {
+                let id = call.params.get("jobId");
+                return cancel::cancel(&self.db, call.caller.as_ref(), id).await;
+            }
+            _ => {}
+        }
         let maker = Maker::new(call.signed_in()?, call.trace.clone(), call.commits.clone());
         let (db, maker, body) = (&self.db, &maker, call.body);
         let policy = call.params.get("policyId");
         match rule.path {
+            PRESET => drafts::compile(body).await,
+            SCOPE => drafts::scope(db, maker.account(), body).await,
             DRY_RUNS => dry_runs::request(db, maker, body).await,
             COMPUTE => health::compute(db, maker, policy).await,
             COMPARE => health::compare(db, maker, policy, body).await,
@@ -343,6 +361,7 @@ mod tests {
             CLEAR_COSTS => {
                 r#"{"scope":{"kind":"native-marketplace"},"currency":"usd","expectedVersion":0,"clearedAt":"2026-12-01T10:00:00Z"}"#
             }
+            SCOPE => r#"{"scope":{"kind":"all-listings"}}"#,
             DRY_RUNS => {
                 r#"{"scope":{"kind":"all-listings"},"maxChangesPerDay":1,"rules":[{"conditions":[],"directive":{"currencyCode":"USD","anchorChain":[{"source":"last-sold"}],"offset":{"mode":"percent","percent":0},"floor":{"mode":"absolute","amount":"1.00"},"ceiling":null,"tolerance":{"mode":"percent","percent":0},"rounding":{"mode":"none"},"maxMovePercent":null,"terminal":{"kind":"hold"}}}]}"#
             }
@@ -352,7 +371,9 @@ mod tests {
 
     #[tokio::test]
     async fn every_rule_has_a_handler_that_asks_the_database() {
-        for rule in CONTEXT.mount.rules {
+        // A preset comes to its body without the database.
+        let rules = CONTEXT.mount.rules.iter();
+        for rule in rules.filter(|rule| rule.path != PRESET) {
             let query = match rule.path {
                 SERIES => "currencyCode=USD&from=2026-01-01&to=2026-01-31",
                 _ => "",
@@ -445,11 +466,24 @@ mod tests {
             (DRY_RUNS, "", unsaid.clone()),
             (DRY_RUNS, "null", unsaid.clone()),
             (DRY_RUNS, r#"{"replacingPolicyId":null}"#, unsaid.clone()),
-            (DRY_RUNS, "[]", unsaid),
+            (DRY_RUNS, "[]", unsaid.clone()),
             (
                 DRY_RUNS,
                 r#"{"rules":[]}"#,
                 r#"{"error":{"code":"validation_failed","message":"Invalid policy command.","details":[{"message":"A repricing policy must define at least one rule."}]}}"#.into(),
+            ),
+            (PRESET, "", unsaid.clone()),
+            (PRESET, "null", unsaid.clone()),
+            (PRESET, "{}", unsaid.clone()),
+            (SCOPE, "", unsaid.clone()),
+            (SCOPE, "null", unsaid.clone()),
+            (SCOPE, "5", unsaid.clone()),
+            (SCOPE, r#"{"replacingPolicyId":null}"#, unsaid.clone()),
+            (SCOPE, "{}", unsaid.clone()),
+            (
+                SCOPE,
+                r#"{"scope":{"kind":"all-listings"},"excludedListingIds":null}"#,
+                unsaid.clone(),
             ),
             (COMPARE, "{", goals(health::UNPARSED)),
             (COMPARE, "[]", goals(health::ONLY_GOALS)),

@@ -31,6 +31,24 @@ pub const SHOWN: Display = Display {
     cache_seconds: 86_400,
 };
 
+/// `BULK_REPRICE_INGESTION_LAUNCH_POLICY_VALUE`: they are off until a policy says otherwise.
+pub const BULK_PRICES: Bulk = Bulk {
+    is_on: false,
+    most_rows: 250_000,
+    most_uploads: 10,
+    window_ms: 60_000,
+};
+
+/// How many prices a seller may send at once, and how often.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bulk {
+    pub is_on: bool,
+    pub most_rows: i64,
+    /// Of one account within one window.
+    pub most_uploads: i64,
+    pub window_ms: i64,
+}
+
 /// How the market of a product is shown.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Display {
@@ -86,9 +104,8 @@ async fn resolved<T>(
     value.map(Some).ok_or_else(unread)
 }
 
-/// Whether bulk prices are on. They are off until a policy says otherwise.
-pub async fn bulk_prices_are_on(db: &Pool, now: &str) -> Result<bool, Failed> {
-    Ok(resolved(db, BULK, now, bulk).await?.unwrap_or(false))
+pub async fn bulk_prices(db: &Pool, now: &str) -> Result<Bulk, Failed> {
+    Ok(resolved(db, BULK, now, bulk).await?.unwrap_or(BULK_PRICES))
 }
 
 /// For how many days a listing has to be held at its floor before its seller is told.
@@ -144,27 +161,27 @@ fn shown(policy: &Map<String, Value>) -> Option<Display> {
     })
 }
 
-/// `decodeBulkRepriceIngestionPolicyValue`, of which these reads need `enabled` alone.
-fn bulk(policy: &Map<String, Value>) -> Option<bool> {
-    let enabled = policy.get("enabled")?.as_bool()?;
-    let dial = |name: &str, least: f64, most: f64| {
-        let dial = coerce::number(policy.get(name)?)?;
-        (dial.fract() == 0.0 && (least..=most).contains(&dial)).then_some(())
-    };
-    dial("chunkSize", 1.0, 500.0)?;
-    dial("yieldIntervalMs", 0.0, 60_000.0)?;
-    dial("maxActiveJobsPerAccount", 1.0, 1.0)?;
-    dial("maxRowsPerUpload", 1.0, 1_000_000.0)?;
+/// `decodeBulkRepriceIngestionPolicyValue`, but for the dials of its worker.
+fn bulk(policy: &Map<String, Value>) -> Option<Bulk> {
+    whole(policy, "chunkSize", 1, 500)?;
+    whole(policy, "yieldIntervalMs", 0, 60_000)?;
+    whole(policy, "maxActiveJobsPerAccount", 1, 1)?;
     // These two came later, so a policy without them has the launch values.
-    for (name, least, most) in [
-        ("createJobRateLimitMax", 1.0, 1_000.0),
-        ("createJobRateLimitWindowMs", 1_000.0, 86_400_000.0),
-    ] {
-        if policy.get(name).is_some_and(|value| !value.is_null()) {
-            dial(name, least, most)?;
-        }
-    }
-    Some(enabled)
+    let later = |name: &str, launch: i64, least: i64, most: i64| match policy.get(name) {
+        None | Some(Value::Null) => Some(launch),
+        Some(_) => whole(policy, name, least, most),
+    };
+    Some(Bulk {
+        is_on: policy.get("enabled")?.as_bool()?,
+        most_rows: whole(policy, "maxRowsPerUpload", 1, 1_000_000)?,
+        most_uploads: later("createJobRateLimitMax", BULK_PRICES.most_uploads, 1, 1_000)?,
+        window_ms: later(
+            "createJobRateLimitWindowMs",
+            BULK_PRICES.window_ms,
+            1_000,
+            86_400_000,
+        )?,
+    })
 }
 
 /// `decodeForecastLedgerPolicyValue`. A policy without a value has the launch one.
@@ -290,17 +307,27 @@ mod tests {
             "enabled": true, "chunkSize": 200, "yieldIntervalMs": 25, "maxActiveJobsPerAccount": 1,
             "maxRowsPerUpload": 250_000,
         });
-        for (change, on) in [
-            (json!({}), Some(true)),
-            (json!({ "enabled": false }), Some(false)),
+        let on = Some(Bulk {
+            is_on: true,
+            ..BULK_PRICES
+        });
+        let dials = json!({
+            "maxRowsPerUpload": 3, "createJobRateLimitMax": 1_000, "createJobRateLimitWindowMs": "1000",
+        });
+        let dialled = Bulk {
+            is_on: true,
+            most_rows: 3,
+            most_uploads: 1_000,
+            window_ms: 1_000,
+        };
+        for (change, told) in [
+            (json!({}), on),
+            (json!({ "enabled": false }), Some(BULK_PRICES)),
+            (dials, Some(dialled)),
             // `Number(value)` takes more than numbers.
-            (
-                json!({ "chunkSize": "50", "yieldIntervalMs": null }),
-                Some(true),
-            ),
-            (json!({ "maxActiveJobsPerAccount": true }), Some(true)),
-            (json!({ "createJobRateLimitMax": null }), Some(true)),
-            (json!({ "createJobRateLimitMax": 1_000 }), Some(true)),
+            (json!({ "chunkSize": "50", "yieldIntervalMs": null }), on),
+            (json!({ "maxActiveJobsPerAccount": true }), on),
+            (json!({ "createJobRateLimitMax": null }), on),
             (json!({ "enabled": "true" }), None),
             (json!({ "chunkSize": 501 }), None),
             (json!({ "chunkSize": 1.5 }), None),
@@ -311,7 +338,8 @@ mod tests {
             (json!({ "createJobRateLimitMax": 0 }), None),
             (json!({ "createJobRateLimitWindowMs": 999 }), None),
         ] {
-            assert_eq!(bulk(&changed(policy.clone(), &change)), on, "{change}");
+            let read = bulk(&changed(policy.clone(), &change));
+            assert_eq!(read, told, "{change}");
         }
         assert_eq!(bulk(&Map::new()), None);
     }
