@@ -33,7 +33,6 @@
     "generate:agent-connector-packaging": "node ./scripts/generate-agent-connector-packaging.mjs",
     "generate:brand-icons": "node ./scripts/generate-brand-icons.mjs",
     "generate:design-system-component-index": "node ./scripts/generate-design-system-component-index.mjs",
-    "regenerate:lockfile-bound-artifacts": "node ./scripts/check-structure/regenerate-lockfile-bound-artifacts.mjs",
     "ds:regen": "node ./scripts/ds-regen.mjs",
     "campaign:market-data": "node ./scripts/campaign-market-data-snippets.mjs",
     "dev": "node ./scripts/dev-system.mjs dev",

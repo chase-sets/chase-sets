@@ -187,12 +187,12 @@ test("admits only production launchers of their own generated bundle without a t
   ]);
 });
 
-test("names the lockfile-bound regenerator when its script-battery admission is removed", () => {
-  const root = mkdtempSync(path.join(os.tmpdir(), "heavy-slot-regenerator-fixture-"));
+test("names a package script when its script-battery admission is removed", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "heavy-slot-admission-fixture-"));
   temporaryRoots.push(root);
-  const regeneratorPath = "scripts/check-structure/regenerate-lockfile-bound-artifacts.mjs";
+  const regeneratorPath = "scripts/regenerate-artifacts.mjs";
   const guardedRegenerator = [
-    'import { acquireHeavySlot } from "../lib/heavy-slot.mjs";',
+    'import { acquireHeavySlot } from "./lib/heavy-slot.mjs";',
     'acquireHeavySlot("script-battery");',
     "",
   ].join("\n");
@@ -200,7 +200,7 @@ test("names the lockfile-bound regenerator when its script-battery admission is 
     "package.json": JSON.stringify({
       private: true,
       scripts: {
-        "regenerate:lockfile-bound-artifacts": `node ./${regeneratorPath}`,
+        "regenerate:artifacts": `node ./${regeneratorPath}`,
       },
     }),
     [regeneratorPath]: guardedRegenerator,
@@ -219,10 +219,7 @@ test("names the lockfile-bound regenerator when its script-battery admission is 
   const mutant = checkHeavySlotCoverage(root);
   assert.deepEqual(mutant.entrypoints, [regeneratorPath]);
   assert.deepEqual(mutant.unresolved, []);
-  assert.match(
-    mutant.violations.join("\n"),
-    /scripts\/check-structure\/regenerate-lockfile-bound-artifacts\.mjs does not activate/,
-  );
+  assert.match(mutant.violations.join("\n"), /scripts\/regenerate-artifacts\.mjs does not activate/);
 });
 
 test("fails closed for an unreviewed tracked Node package-script entry point", () => {
