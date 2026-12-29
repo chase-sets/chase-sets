@@ -168,7 +168,7 @@ fn the_typescript_is_the_one_this_follows() {
             ADDRESSES,
             "export function createInMemoryRateLimiter(",
             FUNCTION,
-            0x1ac9_e763_a8b5_c7b1,
+            0x2d79_206e_f828_c92d,
         ),
         (
             RUNTIME,

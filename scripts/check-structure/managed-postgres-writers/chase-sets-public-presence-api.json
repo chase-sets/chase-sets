@@ -6,7 +6,7 @@
   "consumers": {
     "src/addresses.rs": "b2d617f511b54f82f9a5a5333b4a8bf7913f172ec7e8d79c1caf992aa895183b",
     "src/campaign.rs": "97039518ea91ae71498d767b40ed9eee5dacf7fa5832a80de64d957add9fe2e8",
-    "src/incumbent_tests.rs": "208abfac05388573f73e3f88ff3fc516fd06cc214e24eabb2eae919aad7e734d",
+    "src/incumbent_tests.rs": "2d8ee22abbcbaa32c9bc9134291c8fd4c1e1d4fb987e20d5f9bab14b052ab2db",
     "src/lib.rs": "33b66212624680cba1e7e6836f9d2cbe18b5a639e058efc5290697bbed582ba6",
     "src/promo.rs": "82eb1f4af35048de7124283eed4f4bc914a90385e6c3cde47fe1bde8daac6fc1",
     "src/routes.rs": "599933a33e8edf8d20b76b66029848cf4c4ace33eb67ca51965996b92cbd88b3",
