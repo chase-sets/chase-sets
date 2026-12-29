@@ -96,6 +96,19 @@ const READABLE: [&str; 11] = [
     "en", "es", "fr", "de", "it", "pt", "ja", "ko", "ru", "zhs", "zht",
 ];
 
+/// `sanitizeScryfallCard`: a card with two printed sides has its pictures on each side only, so
+/// its front's are the card's.
+fn take_front(card: &mut Map<String, Value>) {
+    if card.get("image_uris").is_some_and(|uris| !uris.is_null()) {
+        return;
+    }
+    let front = card.get("card_faces").and_then(|faces| faces.get(0));
+    let front = front.and_then(|face| face.get("image_uris"));
+    if let Some(uris) = front.filter(|uris| uris.is_object()).cloned() {
+        card.insert("image_uris".to_owned(), uris);
+    }
+}
+
 /// `sanitizeScryfallCard`: a printed name in another language is none a collector can read, so the
 /// card goes by its English one.
 fn set_aside(card: &mut Map<String, Value>) {
@@ -121,6 +134,7 @@ pub fn payloads(unit: &str, card: &RawValue) -> Result<Vec<Value>, String> {
         return Err(missing.into());
     };
     card.shift_remove("prices");
+    take_front(&mut card);
     set_aside(&mut card);
     let id = card.get("id").and_then(plain);
     if id.is_none_or(|id| js::trim(&id).is_empty()) {

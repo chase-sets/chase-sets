@@ -10,6 +10,7 @@ import type { ChannelStockAllocationBufferPolicyValue } from "../../listing-comp
 import type { ChannelExistingOffer } from "../../listing-composition/domain/contracts";
 import { matchEbayListings, parseMatchCommand, type ListingCheckpoint, type Scan } from "../domain/listing-matches";
 import { censusLimits, type CensusLimits, type LegacyCensus } from "../domain/legacy-listings";
+import { describeEbayOffers, missingEbayFacts } from "../domain/offer-details";
 import { EbaySetupError } from "../domain/setup-material";
 import { lockEbayConnectionBinding } from "../read-model/binding";
 import { matchingStock, linkVersion, readScanHead } from "../read-model/listing-matches";
@@ -184,7 +185,7 @@ export function createEbayListingMatches(deps: {
         latest = checkpoint;
         await saveProgress(deps.db, job, checkpoint);
       };
-      const offers = await discoverEbayOffers(deps.read ?? readEbaySetupJson, before.grant, signal, {
+      const read = await discoverEbayOffers(deps.read ?? readEbaySetupJson, before.grant, signal, {
         resume: latest,
         save,
         prior: before.head?.payload.assigned ?? [],
@@ -215,6 +216,10 @@ export function createEbayListingMatches(deps: {
         }
       };
       const census = await readCensus();
+      const offers = describeEbayOffers(read, census, target.connectionId, before.head?.payload.assigned ?? []);
+      const missing = missingEbayFacts(offers);
+      if (missing)
+        console.warn("[channels] facts of a seller's eBay listings are missing", { ...missing, search: census.status });
       const identities = [
         ...offers,
         ...(census.status === "complete"
