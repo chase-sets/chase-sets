@@ -35,7 +35,8 @@ let last = 0;
 const next = () => named((last += 1));
 
 type Sent = Readonly<{ body?: unknown; attempt?: string | null; caller?: CallerName }>;
-const headers = (attempt: string | null) => (attempt === null ? {} : { "Inventory-Mutation-Attempt": attempt });
+const headers = (attempt: string | null): Readonly<Record<string, string>> =>
+  attempt === null ? {} : { "Inventory-Mutation-Attempt": attempt };
 const add = ({ at }: Bench, { body = whole, attempt = next(), caller = "owner" }: Sent = {}) =>
   at(places, caller, { method: "POST", body, headers: headers(attempt) });
 const change = ({ at }: Bench, path: string, { body = whole, attempt = next(), caller = "owner" }: Sent = {}) =>
@@ -58,7 +59,8 @@ async function changedTo(
   version: number,
   door: "front" | "back" = "front",
 ) {
-  const { native } = await bench.compare.same(name, 200, (side) => change(bench, path(side), sent), { door });
+  const once = { attempt: next(), ...sent };
+  const { native } = await bench.compare.same(name, 200, (side) => change(bench, path(side), once), { door });
   const found = native.json<Told>().version;
   bench.compare.note(name, found === version ? null : `is version ${found}, not ${version}`);
 }
@@ -444,9 +446,9 @@ export async function races(bench: Bench) {
   const must = (name: string, found: number, expected: number) =>
     compare.note(name, found === expected ? null : `${found}, not ${expected}`);
   const many = (ask: () => Ask) => Array.from({ length: crowded }, ask);
-  const crowd = async (name: string, asks: readonly Ask[]) => {
+  const crowd = async (name: string, asks: readonly Ask[], told = [200, 201, 409]) => {
     const before = await count(bench);
-    const answers = await atOnce(bench, name, [200, 201, 409], asks);
+    const answers = await atOnce(bench, name, told, asks);
     return { answers: answers.filter(({ status }) => status < 400), stored: (await count(bench)) - before };
   };
   let where = "";
@@ -467,10 +469,12 @@ export async function races(bench: Bench) {
   );
   must("one place changed many times: events", changes.stored, changes.answers.length);
   compare.note("one place changed many times", changes.answers.length > 0 ? null : "nobody was first");
-  const mixed = await crowd("one place put away while it is told anew", [
-    ...many(() => change(bench, where)),
-    change(bench, where, { body: { ...whole, isArchived: true } }),
-  ]);
+  // Whoever comes after it was put away is refused.
+  const mixed = await crowd(
+    "one place put away while it is told anew",
+    [...many(() => change(bench, where)), change(bench, where, { body: { ...whole, isArchived: true } })],
+    [200, 400, 409],
+  );
   compare.note("one place put away while it is told anew", mixed.stored >= mixed.answers.length ? null : "lost events");
   const gaps = await count(
     bench,
