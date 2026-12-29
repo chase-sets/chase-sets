@@ -120,6 +120,15 @@ TCGdex records some printings wrongly for whole sets. The corrections, in `card-
 
 The last two apply only when the prices name a printing and do not tell editions apart. TCGdex repeats those prices for a card's other languages, so they are corrected the same way.
 
+TCGdex also marks a finish when only a special copy of the card has it: a World Championship deck's copy of a holo without foil, stamped with the player's name, or a prize pack's foil copy of a common. Such a finish creates no observation (`specialCopyFinishes`), so the copy is not imported until Catalog can name it. A finish is left out when all of this holds:
+
+- Every version TCGdex details of that finish carries a stamp other than `1st-edition`. Jumbo versions do not count.
+- The card has a version without such a stamp in another finish. A card that is stamped in every finish keeps them all, because the stamped print is the card.
+- TCGplayer's prices do not name that finish.
+- It is not a reverse foil stamped with the set's logo, which is how EX Team Rocket Returns to EX Unseen Forces (`ex7` to `ex10`) print their reverse foils.
+
+The rule reads the stamp only as "special", not by name, because the players' names are open-ended. When it leaves out `Standard Set`, no other variant takes the card's own external key: that key may already belong to an Item made for the special copy. It reads TCGdex's English words, which TCGdex also sends for Japanese and Chinese cards. German, French, Spanish, Italian and Portuguese cards have translated words, so the rule leaves them alone.
+
 Provider option queries are profile-driven. The TCGdex profile declares language,
 Series, and Expansion query aliases, parent value policy, named transport
 operations, and option DTO output selectors. Runtime supplies those operations

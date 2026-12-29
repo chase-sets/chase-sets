@@ -152,6 +152,128 @@ describe("the variants of a TCGdex card", () => {
     expect(holo(cosmos, version("holo", 5, { foil: "tinsel" }))).toEqual([]);
   });
 
+  it("makes no Item of a World Championship deck's copy, and keeps the card's own source key free", () => {
+    // TCGdex swsh10.5-029 and swsh10.5-058, holos copied without foil for the decks of two players.
+    const zapdos = {
+      variants: { holo: true, normal: true, reverse: true },
+      variants_detailed: [
+        version("holo", 276954),
+        version("reverse", 276954),
+        version("normal", 637603, { stamp: ["jesse-parker"] }, 815464),
+      ],
+      pricing: { tcgplayer: { holofoil: { productId: 276954 }, "reverse-holofoil": { productId: 276954 } } },
+    };
+    expect(read(zapdos)).toEqual([
+      ["Standard Set Foil", "tcgplayer product:276954"],
+      ["Parallel Set - Reverse Foil", "tcgplayer product:276954:reverse-holofoil"],
+    ]);
+    const slaking = {
+      variants: { holo: true, normal: true },
+      variants_detailed: [version("holo", 276980), version("normal", 541774, { stamp: ["gabriel-fernandez"] })],
+      pricing: { tcgplayer: { holofoil: { productId: 276980 } } },
+    };
+    expect(read(slaking)).toEqual([["Standard Set Foil", "tcgplayer product:276980"]]);
+  });
+
+  it.each([
+    ["a player nobody listed yet", "holo", "normal", ["some-later-champion"]],
+    ["prize packs", "normal", "holo", ["player-rewards-program"]],
+    ["pre-release staff", "normal", "holo", ["pre-release", "staff"]],
+    ["a pre-release, with the set's logo", "holo", "normal", ["set-logo"]],
+    ["a league", "normal", "holo", ["poke-ball-league"]],
+    ["a championship", "normal", "holo", ["regional-championships"]],
+    ["a holiday calendar", "normal", "holo", ["snowflake"]],
+    ["a store", "normal", "holo", ["build-a-bear"]],
+  ])("makes no Item of a finish printed only for %s", (_name, ordinary, stamped, stamp) => {
+    const card = {
+      variants: { [ordinary]: true, [stamped]: true },
+      variants_detailed: [version(ordinary, 1), version(stamped, 2, { stamp })],
+    };
+    const label = ordinary === "holo" ? "Standard Set Foil" : "Standard Set*";
+    expect(read(card)).toEqual([[label, "tcgplayer product:1"]]);
+  });
+
+  it.each([
+    ["the card's marks", ["holofoil", "standard", "reverse-holofoil"], ["holo", "normal", "reverse"]],
+    ["the detailed versions", ["holo", "normal", "reverse"], ["holofoil", "standard", "reverseholo"]],
+  ])("recognizes a special copy when %s use the profile's other names", (_name, marks, types) => {
+    const [holo = "", normal = "", reverse = ""] = types;
+    const card = {
+      variants: Object.fromEntries(marks.map((mark) => [mark, true])),
+      variants_detailed: [version(holo, 1), version(reverse, 1), version(normal, 2, { stamp: ["jesse-parker"] })],
+    };
+    expect(read(card)).toEqual([
+      ["Standard Set Foil", "tcgplayer product:1"],
+      ["Parallel Set - Reverse Foil", "tcgplayer product:1:reverse-holofoil"],
+    ]);
+  });
+
+  it("recognizes an ordinary print by any name the profile knows its finish by", () => {
+    const labels = (card: Card) => read(card).map(([label]) => label);
+    const holo = [version("holofoil", 1), version("holo", 2, { stamp: ["winner"] }), version("normal", 3)];
+    expect(labels({ variants: { holo: true, normal: true }, variants_detailed: holo })).toEqual([
+      "Standard Set*",
+      "Standard Set Foil",
+    ]);
+    const reverse = (stamp: string) => ({
+      variants: { normal: true, reverse: true },
+      variants_detailed: [version("normal", 1), version("reverseholo", 1, { stamp: [stamp] })],
+    });
+    const both = ["Standard Set*", "Parallel Set - Reverse Foil"];
+    expect(labels(reverse("set-logo"))).toEqual(both);
+    const sold = { normal: { productId: 1 }, "reverse-holofoil": { productId: 1 } };
+    expect(labels({ ...reverse("pokemon-center"), pricing: { tcgplayer: sold } })).toEqual(both);
+  });
+
+  it("keeps the finishes of a card that has no ordinary print at all", () => {
+    // TCGdex 30th-001: the stamp is on every copy there is.
+    const stamped = version("holo", 1, { stamp: ["30th-anniversary"] });
+    expect(read({ variants: { holo: true }, variants_detailed: [stamped] })).toEqual([
+      ["Standard Set Foil*", "tcgplayer product:1"],
+    ]);
+    // Neither a jumbo nor another stamped finish is an ordinary print.
+    const both = [version("normal", 2, { size: "jumbo" }), version("normal", 3, { stamp: ["winner"] }), stamped];
+    expect(read({ variants: { holo: true, normal: true }, variants_detailed: both })).toEqual([
+      ["Standard Set*", "tcgplayer product:3"],
+      ["Standard Set Foil", "tcgplayer product:1"],
+    ]);
+  });
+
+  it("keeps the reverse foil that carries the set's logo, priced or not", () => {
+    // TCGdex ex7 to ex10, where every reverse foil has the logo.
+    const card = {
+      variants: { normal: true, reverse: true },
+      variants_detailed: [version("normal", 1), version("reverse", 1, { stamp: ["set-logo"] })],
+    };
+    expect(read(card)).toEqual([
+      ["Standard Set*", "tcgplayer product:1"],
+      ["Parallel Set - Reverse Foil", "tcgplayer product:1:reverse-holofoil"],
+    ]);
+  });
+
+  it("keeps a finish TCGplayer sells, whatever TCGdex stamps it with", () => {
+    // TCGdex bw4-90, a card named Pokemon Center.
+    const card = {
+      variants: { normal: true, reverse: true },
+      variants_detailed: [version("normal", 1), version("reverse", 1, { stamp: ["pokemon-center"] })],
+    };
+    const labels = (...sections: readonly string[]) => {
+      const tcgplayer = Object.fromEntries(sections.map((section) => [section, { productId: 1 }]));
+      return read({ ...card, pricing: { tcgplayer } }).map(([label]) => label);
+    };
+    expect(labels("normal", "reverse-holofoil")).toEqual(["Standard Set*", "Parallel Set - Reverse Foil"]);
+    expect(labels("normal")).toEqual(["Standard Set*"]);
+    expect(labels()).toEqual(["Standard Set*"]);
+  });
+
+  it("does not take a 1st Edition stamp for a special print", () => {
+    const card = {
+      variants: { firstEdition: true, holo: true, normal: true },
+      variants_detailed: [version("holo", 1), version("normal", 2, firstEdition)],
+    };
+    expect(read(card).map(([label]) => label)).toEqual(["Standard Set*", "Standard Set Foil", "1st Edition"]);
+  });
+
   it("keeps one Item for a card TCGdex marks no variant on", () => {
     expect(read({})).toEqual([["Standard Set*"]]);
     expect(read({ variants: { normal: false } })).toEqual([["Standard Set*"]]);
