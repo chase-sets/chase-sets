@@ -151,6 +151,7 @@ function services(): FulfillmentShipmentServices {
     })),
     recoverShipmentMutation: vi.fn(async () => ({ receiptKind: "absent", commandKind: null })),
     chooseNextStep: vi.fn(async ({ choose }) => choose()),
+    readChosenStep: vi.fn(async () => null),
     voidLabel: vi.fn(async (params) => ({ shipmentId: params.shipmentId, version: 6 })),
     cancelShipment: vi.fn(async (params) => ({ shipmentId: params.shipmentId, version: 7 })),
     dispatchShipment: vi.fn(async (params) => ({ shipmentId: params.shipmentId, version: 7 })),

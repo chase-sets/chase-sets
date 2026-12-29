@@ -101,7 +101,7 @@ import {
   ShipmentHistoryPoisonedError,
 } from "../domain/mutation-attempt";
 import { assertShipmentActionAllowed, type ShipmentActionName } from "../domain/shipment-action";
-import { chooseNextShipmentStep, keyUsedForAnotherRequest } from "../domain/next-step-choice";
+import { chooseNextShipmentStep, keyUsedForAnotherRequest, readChosenShipmentStep } from "../domain/next-step-choice";
 import { buildFulfillmentCommandCenter, type FulfillmentCommandCenter } from "../read-model/command-center";
 import {
   claimAmbiguousPostageOperation,
@@ -371,6 +371,10 @@ export type FulfillmentShipmentServices = Readonly<{
     }>,
     context: EventStoreContext,
   ) => Promise<ShipmentActionName>;
+  readChosenStep: (
+    params: Readonly<{ shipmentId: string; sellerAccountId: string; mutationAttemptId: string }>,
+    context: EventStoreContext,
+  ) => Promise<ShipmentActionName | null>;
   recoverShipmentMutation: (
     params: Readonly<{ shipmentId: string; sellerAccountId: string; mutationAttemptId: string }>,
     context: EventStoreContext,
@@ -3696,6 +3700,8 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
     },
     chooseNextStep: async ({ mutationAttemptId, ...params }, context) =>
       chooseNextShipmentStep({ ...params, key: mutationAttemptId, eventStore: deps.eventStore, context }),
+    readChosenStep: async ({ mutationAttemptId, ...params }, context) =>
+      readChosenShipmentStep({ ...params, key: mutationAttemptId, eventStore: deps.eventStore, context }),
     recoverShipmentMutation: async (params, context) => {
       const streamId = `fulfillment.shipment-${params.shipmentId}`;
       const loadShipment = () => repository.load(streamId);

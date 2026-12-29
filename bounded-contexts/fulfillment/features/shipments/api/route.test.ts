@@ -92,6 +92,7 @@ function createServices(): FulfillmentShipmentServices {
     returnShipment: vi.fn(async () => ({ shipmentId: "shp_1", version: 6 })),
     raiseShipmentException: vi.fn(async () => ({ shipmentId: "shp_1", version: 7 })),
     chooseNextStep: vi.fn(async ({ choose }) => choose()),
+    readChosenStep: vi.fn(async () => null),
     recoverShipmentMutation: vi.fn(async () => ({
       schemaVersion: 1 as const,
       shipmentId: "shp_1",

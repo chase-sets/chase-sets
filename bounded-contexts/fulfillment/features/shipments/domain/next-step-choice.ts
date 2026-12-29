@@ -15,26 +15,52 @@ export const SHIPMENT_NEXT_STEP_CHOSEN = "fulfillment.shipment-next-step-chosen.
 /** What a caller is told whose key already stands for something else. */
 export const keyUsedForAnotherRequest = "This idempotency key was already used for another request. Use a new key.";
 
+type ChoiceKey = Readonly<{
+  eventStore: EventStore;
+  context: EventStoreContext;
+  key: string;
+  shipmentId: string;
+  sellerAccountId: string;
+}>;
+
+function choiceStreamId({ context, sellerAccountId, key }: ChoiceKey): string {
+  const tenantId = String(context.tenantId);
+  const digest = fulfillmentMutationKeyDigest({ tenantId, sellerAccountId, subjectKind: "shipment", key });
+  // Not a `fulfillment.shipment-` stream: those are shipments and their finished attempts.
+  return `fulfillment.next-shipment-step-${tenantId}-${sellerAccountId}-${digest}`;
+}
+
+async function readChoice(input: ChoiceKey) {
+  const events = await readCompleteStream(input.eventStore, { streamId: choiceStreamId(input) });
+  if (events.length === 0) return null;
+  assertCompleteHistoryTenant(events, String(input.context.tenantId));
+  const { payload, eventType } = events[0]!;
+  const action = SHIPMENT_ACTION_NAMES.find((name) => name === payload.action);
+  if (events.length !== 1 || eventType !== SHIPMENT_NEXT_STEP_CHOSEN || !action) {
+    throw new ShipmentHistoryPoisonedError();
+  }
+  if (payload.shipmentId !== input.shipmentId) throw new FulfillmentMutationConflictError(keyUsedForAnotherRequest);
+  return { action, requestHash: payload.requestHash };
+}
+
+/** The step already stored under a key, whether or not it was made, or null. A key of another shipment is refused. */
+export async function readChosenShipmentStep(input: ChoiceKey): Promise<ShipmentActionName | null> {
+  return (await readChoice(input))?.action ?? null;
+}
+
 /**
  * The step a request for "the next step" stands for. It is chosen once and stored under the request's key before
  * anything is done, so asking again with the key never means a later step, even when the first request did nothing.
  */
 export async function chooseNextShipmentStep(
-  input: Readonly<{
-    eventStore: EventStore;
-    context: EventStoreContext;
-    key: string;
-    shipmentId: string;
-    sellerAccountId: string;
-    request: Readonly<Record<string, unknown>>;
-    choose: () => ShipmentActionName;
-  }>,
+  input: ChoiceKey &
+    Readonly<{
+      request: Readonly<Record<string, unknown>>;
+      choose: () => ShipmentActionName;
+    }>,
 ): Promise<ShipmentActionName> {
   const tenantId = String(input.context.tenantId);
   const { sellerAccountId, shipmentId } = input;
-  const digest = fulfillmentMutationKeyDigest({ tenantId, sellerAccountId, subjectKind: "shipment", key: input.key });
-  // Not a `fulfillment.shipment-` stream: those are shipments and their finished attempts.
-  const streamId = `fulfillment.next-shipment-step-${tenantId}-${sellerAccountId}-${digest}`;
   const requestHash = fulfillmentMutationRequestHash({
     commandKind: "next-step",
     tenantId,
@@ -44,17 +70,11 @@ export async function chooseNextShipmentStep(
   });
 
   const chosen = async () => {
-    const events = await readCompleteStream(input.eventStore, { streamId });
-    if (events.length === 0) return null;
-    assertCompleteHistoryTenant(events, tenantId);
-    const action = SHIPMENT_ACTION_NAMES.find((name) => name === events[0]!.payload.action);
-    if (events.length !== 1 || events[0]!.eventType !== SHIPMENT_NEXT_STEP_CHOSEN || !action) {
-      throw new ShipmentHistoryPoisonedError();
-    }
-    if (events[0]!.payload.shipmentId !== shipmentId || events[0]!.payload.requestHash !== requestHash) {
+    const choice = await readChoice(input);
+    if (choice && choice.requestHash !== requestHash) {
       throw new FulfillmentMutationConflictError(keyUsedForAnotherRequest);
     }
-    return action;
+    return choice?.action ?? null;
   };
 
   const before = await chosen();
@@ -62,7 +82,7 @@ export async function chooseNextShipmentStep(
   const action = input.choose();
   try {
     await input.eventStore.appendToStream({
-      streamId,
+      streamId: choiceStreamId(input),
       expectedVersion: "no_stream",
       context: input.context,
       events: [

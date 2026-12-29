@@ -235,7 +235,10 @@ async function resolveSellerShipmentAction(
           context,
         )
       : asked;
-  if (finished && action !== done) throw new FulfillmentMutationConflictError(keyUsedForAnotherRequest);
+  // A key asked for "the next step" keeps the step it chose, also when that step was never made.
+  const chosen = asked === "advance" ? action : await services.readChosenStep(key, context);
+  if ((chosen && action !== chosen) || (finished && action !== done))
+    throw new FulfillmentMutationConflictError(keyUsedForAnotherRequest);
   return { action, finished };
 }
 

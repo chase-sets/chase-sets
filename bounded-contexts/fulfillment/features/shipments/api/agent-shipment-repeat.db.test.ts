@@ -278,6 +278,43 @@ describeDb("An agent that asks for a shipment step again", () => {
     expect(await types()).toEqual(events);
   });
 
+  it("keeps a key to the step it was given, though that step was never made", async () => {
+    const { services, tool, advance, packing, provider, operations, page, types } = await harness();
+    await packing();
+    const lost = tool("advance-shipment", {
+      ...services,
+      packShipment: async () => {
+        throw new Error("lost");
+      },
+    });
+    await expect(lost(key(1))).rejects.toThrow("lost");
+    const events = await types();
+    for (const [name, more] of [
+      ["raise-shipment-exception", { exceptionType: "other" }],
+      ["cancel-shipment", {}],
+      ["dispatch-shipment", {}],
+      ["purchase-label", {}],
+      ["void-label", {}],
+    ] as const)
+      await expect(tool(name)(key(1), more), name).rejects.toThrow("This idempotency key was already used");
+    expect(await types()).toEqual(events);
+    expect(await operations()).toEqual([]);
+    expect(provider.purchaseUspsLabel).not.toHaveBeenCalled();
+    expect(await advance(key(1))).toMatchObject({ action: "complete-packing" });
+    await page();
+    // A label the key was given to buy may be bought by name too, once.
+    const unsold = tool("advance-shipment", {
+      ...services,
+      purchaseUspsLabel: async () => {
+        throw new Error("lost");
+      },
+    });
+    await expect(unsold(key(2))).rejects.toThrow("lost");
+    const bought = await tool("purchase-label")(key(2));
+    await page();
+    expect(await advance(key(2))).toMatchObject({ trackingIdentifier: bought.trackingIdentifier });
+    expect(provider.purchaseUspsLabel).toHaveBeenCalledOnce();
+  });
   it("buys nothing on any path with a key that another step used", async () => {
     const { services, packing, page, provider } = await harness();
     await packing();
