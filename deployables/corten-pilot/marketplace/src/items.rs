@@ -1370,7 +1370,7 @@ impl MarketRedraw {
 }
 
 /// The page's market parts for `<corten-live>` (marketplace's `useRealtimePatchedSnapshot` on
-/// the item's topics): on each change to the item (`item:{id}`, which its listings', offers' and
+/// the item's topics): as the stream opens and on each change to the item (`item:{id}`, which its listings', offers' and
 /// Pricing's market stats' patches name), the item is read again, and its market summary, market
 /// book (with the Sales tab's history when it is the tab shown) and the mobile dock are drawn
 /// again. The rail and the options are not: they hold forms, and a redraw is a read the buyer

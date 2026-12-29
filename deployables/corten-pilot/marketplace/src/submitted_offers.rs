@@ -453,7 +453,7 @@ pub(crate) async fn change(
     render(&req, &viewer, &config, &headers, place, receipt, Some(outcomes), None, None, StatusCode::OK).await
 }
 
-/// The counts and the rows again on each change to the account's offers (marketplace's
+/// The counts and the rows again as the stream opens and on each change to the account's offers (marketplace's
 /// `useRealtimePatchedSnapshot` on `account:{id}:offers`, which patches the rows and reloads
 /// for the counts; the pilot reads the list again, so each redraw is complete).
 pub(crate) async fn live(

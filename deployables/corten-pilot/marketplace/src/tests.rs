@@ -11476,12 +11476,14 @@ async fn a_change_to_a_listing_draws_its_header_purchase_and_seller_again_and_no
     assert!(html.contains(r#"<corten-live src="/listings/psa-8/live/lst_psa_8"></corten-live>"#), "{html}");
     let events = pilot.events(get("/listings/psa-8/live/lst_psa_8", None), 2).await;
     assert_eq!(events.iter().map(|(e, c, _)| (e.as_str(), c.as_str())).collect::<Vec<_>>(), [("patch", "c1"), ("patch", "c2")]);
-    let (_, _, data) = &events[0];
-    for id in [r#"id="listing-head""#, r#"id="listing-buy""#, r#"id="listing-seller""#] {
-        assert!(data.contains(id), "{id}: {data}");
+    for (_, cursor, data) in &events {
+        for id in [r#"id="listing-head""#, r#"id="listing-buy""#, r#"id="listing-seller""#] {
+            assert!(data.contains(id), "{cursor} {id}: {data}");
+        }
+        let form = r#"<form method="post" action="/listings/psa-8/buy">"#;
+        assert!(data.contains(form) && data.contains("$749.00"), "{cursor}: {data}");
+        assert!(!data.contains(r#"name="reason""#), "{cursor}: the report form keeps what was typed: {data}");
     }
-    assert!(data.contains(r#"<form method="post" action="/listings/psa-8/buy">"#) && data.contains("$749.00"), "{data}");
-    assert!(!data.contains(r#"name="reason""#), "the report form keeps what was typed: {data}");
     let calls = pilot.stand.calls.lock().unwrap().clone();
     assert!(calls.iter().any(|c| c.path == "/api/realtime/public/events?topic=listing%3Alst_psa_8"), "the listing's topic only");
     let reads = calls.iter().filter(|c| c.path == "/api/marketplace/listings/psa-8").count();

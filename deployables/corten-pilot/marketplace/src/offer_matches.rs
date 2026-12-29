@@ -121,7 +121,7 @@ pub(crate) async fn list(
     })
 }
 
-/// The list's parts again on each change to the account's offer matches.
+/// The list's parts again as the stream opens and on each change to the account's offer matches.
 pub(crate) async fn live(
     req: Req,
     Caller(OfferReviewer(viewer)): Caller<OfferReviewer>,

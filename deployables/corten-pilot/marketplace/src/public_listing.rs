@@ -96,7 +96,7 @@ pub(crate) async fn page(
 }
 
 /// The page's parts for `<corten-live>` (discovery's `useRealtimePatchedSnapshot` on the listing's
-/// topics): on each change to the listing (`listing:{id}`, which its patches name), the listing is
+/// topics): as the stream opens and on each change to the listing (`listing:{id}`, which its patches name), the listing is
 /// read again and its header, purchase column and seller's card are drawn again. Report Listing is
 /// not: it holds what the user typed. A listing the read no longer finds, or whose slug now names
 /// another listing than the one the page was drawn for, says it is not found, as marketplace's page

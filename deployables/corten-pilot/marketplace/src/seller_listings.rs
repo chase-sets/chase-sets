@@ -813,7 +813,7 @@ async fn send_batch(
 }
 
 /// The list's parts for `<corten-live>` (marketplace's `useRealtimePatchedSnapshot` on
-/// `account:{id}:listings`): on each change to the account's listings, the page of listings and
+/// `account:{id}:listings`): as the stream opens and on each change to the account's listings, the page of listings and
 /// the fee lock report are read again and drawn again: the counts, the rows (a box the seller
 /// checked keeps its mark) and the report. Marketplace patches the rows it is sent, and reloads
 /// the page when the stream asks it to sync; the pilot reads again, so each redraw is complete.

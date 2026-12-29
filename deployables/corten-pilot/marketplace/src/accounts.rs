@@ -227,7 +227,7 @@ pub(crate) async fn page(
 }
 
 /// The page's parts for `<corten-live>` (discovery's `useRealtimePatchedSnapshot` on the account's
-/// topics): on each change to the account (`public-account:{id}`, which its listings' patches and
+/// topics): as the stream opens and on each change to the account (`public-account:{id}`, which its listings' patches and
 /// its own name), the account is read again and its standing and listings are drawn again. The
 /// feedback is not: its Report review dialogs hold what the user typed, and no patch changes it.
 /// The listings are the page the address names, and past the API's bound the count stays the one
