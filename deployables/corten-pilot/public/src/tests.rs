@@ -130,7 +130,7 @@ static COHORTS: Mutex<Vec<(serde_json::Value, Option<String>)>> = Mutex::new(Vec
 
 /// Public Presence: live fee terms (card 3.25% + $0.30, bank 0%), two titled promo messages and an
 /// untitled one, a counter of 1200, and a waitlist that refuses `refused@`, limits `limited@`
-/// and fails `down@`; `wls_01`'s referral summary (12th of 40, one of three referrals) and
+/// and fails `down@`, knows `again@` already and answers `before@` without a key; `wls_01`'s referral summary (12th of 40, one of three referrals) and
 /// cohort-quality saves, `wls_goal`'s summary (the goal reached, the place not caught up),
 /// `wls_other`'s (just signed up) and `wls_down`'s, which fails; any other signup is not found.
 fn presence(path: &str, headers: &HeaderMap, body: &[u8]) -> Response {
@@ -172,8 +172,13 @@ fn presence(path: &str, headers: &HeaderMap, body: &[u8]) -> Response {
                 (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": { "code": "rate_limited", "message": "Too many requests." } }))).into_response()
             } else if email.starts_with("down@") {
                 StatusCode::INTERNAL_SERVER_ERROR.into_response()
-            } else {
+            } else if email.starts_with("again@") {
+                Json(json!({ "id": "wls_01", "version": 3, "status": "already-joined" })).into_response()
+            } else if email.starts_with("before@") {
                 (StatusCode::CREATED, Json(json!({ "id": "wls_01", "version": 1, "status": "joined" }))).into_response()
+            } else {
+                (StatusCode::CREATED, Json(json!({ "id": "wls_01", "version": 1, "status": "joined", "answersKey": "k-1" })))
+                    .into_response()
             }
         }
         _ => (StatusCode::NOT_FOUND, Json(json!({ "error": { "code": "not_found", "message": "Not found." } }))).into_response(),
@@ -911,7 +916,7 @@ async fn joining_sends_the_signup_and_goes_to_the_welcome_page() {
     assert_eq!(status, StatusCode::SEE_OTHER, "{page}");
     assert_eq!(
         headers[header::LOCATION],
-        "/welcome?signup=wls_01&fresh=1&role=buy&variant=seller_first_v2&game=pokemon&attributed=1"
+        "/welcome?signup=wls_01&key=k-1&fresh=1&role=buy&variant=seller_first_v2&game=pokemon&attributed=1"
     );
     {
         let signups = SIGNUPS.lock().unwrap();
@@ -930,7 +935,17 @@ async fn joining_sends_the_signup_and_goes_to_the_welcome_page() {
     let form = "panel=final&email=grace%40example.com&role=both&interests=bulk-listing&page_path=%2F";
     let (status, headers, _) = site.post("/", form, Some(("203.0.113.7", "198.51.100.1"))).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
-    assert_eq!(headers[header::LOCATION], "/welcome?signup=wls_01&fresh=1&role=both&variant=seller_first_v1");
+    assert_eq!(headers[header::LOCATION], "/welcome?signup=wls_01&key=k-1&fresh=1&role=both&variant=seller_first_v1");
+    // An address that was on the list before, and an answer without a key.
+    for (email, location) in [
+        ("again", "/welcome?signup=wls_01&already=1&role=sell&variant=seller_first_v1"),
+        ("before", "/welcome?signup=wls_01&fresh=1&role=sell&variant=seller_first_v1"),
+    ] {
+        let form = format!("panel=hero&email={email}%40example.com&role=sell&page_path=%2F");
+        let (status, headers, _) = site.post("/", &form, None).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(headers[header::LOCATION], location);
+    }
     let signups = SIGNUPS.lock().unwrap();
     let (signup, client) = signups.iter().find(|(s, _)| s["email"] == "grace@example.com").unwrap();
     assert_eq!(signup["interests"], json!(["bulk-listing"]));
@@ -1076,7 +1091,7 @@ async fn the_sitemap_lists_the_home_page_and_the_public_policy_pages_first() {
 async fn the_welcome_page_says_where_the_signup_stands_and_asks_a_seller_the_wave_questions() {
     let site = Site::new(true, "https://chasesets.com").await;
     let (status, headers, page) = site
-        .get("/welcome?signup=wls_01&fresh=1&role=sell&variant=seller_first_v2&game=pokemon&game=zzz&attributed=1", None)
+        .get("/welcome?signup=wls_01&key=k-1&fresh=1&role=sell&variant=seller_first_v2&game=pokemon&game=zzz&attributed=1", None)
         .await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(!cache(&headers).starts_with("public"), "about one signup: {headers:?}");
@@ -1107,17 +1122,29 @@ async fn the_welcome_page_says_where_the_signup_stands_and_asks_a_seller_the_wav
     assert!(page.contains(r#"<input type="checkbox" name="games" value="pokemon" checked>"#), "{page}");
     assert!(page.contains(r#"<input type="checkbox" name="games" value="yu-gi-oh">"#), "{page}");
     assert!(
-        page.contains(r#"action="/welcome?signup=wls_01&amp;fresh=1&amp;role=sell&amp;variant=seller_first_v2&amp;game=pokemon&amp;game=zzz&amp;attributed=1" data-patch"#),
+        page.contains(r#"action="/welcome?signup=wls_01&amp;key=k-1&amp;fresh=1&amp;role=sell&amp;variant=seller_first_v2&amp;game=pokemon&amp;game=zzz&amp;attributed=1" data-patch"#),
         "{page}"
     );
     assert!(page.contains(r#"data-attributed="1""#) && page.contains(r#"data-variant="seller_first_v2""#), "{page}");
     assert!(page.contains(r#"href="/founders""#), "{page}");
 
-    // A buyer is not asked; nor is a bookmark without its role.
-    let (_, _, page) = site.get("/welcome?signup=wls_01&role=buy", None).await;
-    assert!(!page.contains(r#"name="games""#), "{page}");
-    let (_, _, page) = site.get("/welcome?signup=wls_01", None).await;
-    assert!(!page.contains(r#"name="games""#), "{page}");
+    // The key is in this page's own two forms alone, and no other page is told this address.
+    let theirs = [r#"value="/welcome?signup=wls_01&amp;key=k-1&amp;"#, r#"action="/welcome?signup=wls_01&amp;key=k-1&amp;"#];
+    assert!(theirs.iter().all(|form| page.contains(form)), "{page}");
+    assert_eq!(page.matches("k-1").count(), theirs.len(), "{page}");
+    assert!(page.contains(r#"<meta name="referrer" content="strict-origin""#), "{page}");
+
+    // A buyer is not asked; nor is a bookmark without its role, nor a seller whose answers could not be saved.
+    for path in ["/welcome?signup=wls_01&key=k-1&role=buy", "/welcome?signup=wls_01&key=k-1", "/welcome?signup=wls_01&role=sell"]
+    {
+        let (_, _, page) = site.get(path, None).await;
+        assert!(!page.contains(r#"name="games""#), "{path}: {page}");
+    }
+    // An address that was on the list before is told so, and that nothing of it changed.
+    let (_, _, page) = site.get("/welcome?signup=wls_01&already=1&role=sell", None).await;
+    assert!(page.contains(">You are already on the list</h1>") && page.contains(r#"data-already="1""#), "{page}");
+    assert!(page.contains("your place and your answers stay as they were"), "{page}");
+    assert!(!page.contains(">You are on the list</h1>") && !page.contains(r#"name="games""#), "{page}");
     // The goal reached; a place not caught up says it is updating; a failed read is the same.
     let (_, _, page) = site.get("/welcome?signup=wls_goal", None).await;
     assert!(page.contains("Referral goal reached.") && page.contains(r#"max="3" value="3""#), "{page}");
@@ -1158,7 +1185,8 @@ async fn the_pages_after_signup_call_the_founders_offer_a_draft_and_access_by_in
         "0% seller fees on beta",
     ];
     let mut pages = Vec::new();
-    for path in ["/welcome?signup=wls_01&role=sell", "/compare/tcgplayer", "/compare/ebay", faq, "/sales-fees", "/press"] {
+    for path in ["/welcome?signup=wls_01&key=k-1&role=sell", "/compare/tcgplayer", "/compare/ebay", faq, "/sales-fees", "/press"]
+    {
         let (status, _, page) = site.get(path, None).await;
         assert_eq!(status, StatusCode::OK, "{path}: {page}");
         let lower = page.to_lowercase();
@@ -1216,7 +1244,7 @@ async fn the_pages_after_signup_call_the_founders_offer_a_draft_and_access_by_in
 #[tokio::test]
 async fn a_wave_answer_saves_one_field_with_a_script_and_every_answered_field_without_one() {
     let site = Site::new(true, "https://chasesets.com").await;
-    let path = "/welcome?signup=wls_01&role=sell";
+    let path = "/welcome?signup=wls_01&key=k-1&role=sell";
     // With a script: the field the form names, a cleared size sent as cleared, and the status in place.
     let req = Request::post(path)
         .header(header::HOST, "localhost:7797")
@@ -1235,7 +1263,7 @@ async fn a_wave_answer_saves_one_field_with_a_script_and_every_answered_field_wi
     let body = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
     assert!(body.contains(">Saved</p>") && main_of(&body).contains(r#"role="status""#), "{body}");
     let (sent, client) = COHORTS.lock().unwrap().pop().unwrap();
-    assert_eq!(sent, json!({ "inventorySize": null }), "only the field that changed");
+    assert_eq!(sent, json!({ "answersKey": "k-1", "inventorySize": null }), "only the field that changed");
     assert_eq!(client.as_deref(), Some("203.0.113.9"), "the visitor's address, which the limiter keys on");
 
     // Without one: Save sends the answered fields, and the page says so.
@@ -1247,21 +1275,21 @@ async fn a_wave_answer_saves_one_field_with_a_script_and_every_answered_field_wi
         )
         .await;
     assert_eq!(status, StatusCode::SEE_OTHER);
-    assert_eq!(headers[header::LOCATION], "/welcome?signup=wls_01&role=sell&saved=1");
+    assert_eq!(headers[header::LOCATION], "/welcome?signup=wls_01&key=k-1&role=sell&saved=1");
     let (sent, _) = COHORTS.lock().unwrap().pop().unwrap();
     assert_eq!(
         sent,
-        json!({ "games": ["pokemon", "yu-gi-oh"], "inventorySize": "100_to_500" }),
+        json!({ "answersKey": "k-1", "games": ["pokemon", "yu-gi-oh"], "inventorySize": "100_to_500" }),
         "an empty store link is not cleared"
     );
-    let (_, _, page) = site.get("/welcome?signup=wls_01&role=sell&saved=1", None).await;
+    let (_, _, page) = site.get("/welcome?signup=wls_01&key=k-1&role=sell&saved=1", None).await;
     assert!(page.contains(">Saved</p>"), "{page}");
 
     // A save that fails says so; a signup that is not one is not found.
-    let (status, headers, _) = site.post("/welcome?signup=wls_other&role=sell", "field=all&games=pokemon", None).await;
+    let (status, headers, _) = site.post("/welcome?signup=wls_other&key=k-1&role=sell", "field=all&games=pokemon", None).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert!(headers[header::LOCATION].to_str().unwrap().ends_with("&saved=0"));
-    let (_, _, page) = site.get("/welcome?signup=wls_other&role=sell&saved=0", None).await;
+    let (_, _, page) = site.get("/welcome?signup=wls_other&key=k-1&role=sell&saved=0", None).await;
     assert!(page.contains("That didn&#39;t save."), "{page}");
     let (status, _, _) = site.post("/welcome?signup=nope", "field=all", None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
