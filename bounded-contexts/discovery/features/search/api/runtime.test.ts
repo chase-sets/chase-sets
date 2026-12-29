@@ -583,6 +583,32 @@ describe("Discovery search runtime telemetry", () => {
       expect(services.searchEmbeddings).toBeDefined();
     },
   );
+  it("answers every different search with text results while asking the provider within its limit", async () => {
+    const fetchRequest = vi.fn<typeof fetch>(async () =>
+      Response.json({ data: [{ index: 0, embedding: Array.from({ length: 1_024 }, () => 1) }] }),
+    );
+    vi.stubGlobal("fetch", fetchRequest);
+    const recordSearchQuery = vi.fn();
+    const services = createDiscoveryServices(deps().db as never, {
+      notificationOutbox: {} as never,
+      searchEmbeddingConfig: { apiKey: "fake-key", rolloutValue: "on", rescueValue: "on" },
+      searchTelemetry: { recordSearchQuery },
+    });
+    const { searchItems } = services.items.search;
+    for (let i = 0; i < 100; i++) {
+      await expect(searchItems({ search: `nothing like ${"x".repeat(i + 1)}` })).resolves.toMatchObject({
+        retrievalMode: "lexical",
+      });
+    }
+    await Promise.all(Array.from({ length: 50 }, (_, i) => searchItems({ search: `at once ${"y".repeat(i + 1)}` })));
+    expect(fetchRequest).toHaveBeenCalledTimes(60);
+    const outcomes = recordSearchQuery.mock.calls.map(([signal]) => signal.queryEmbeddingOutcome);
+    expect(outcomes.filter((outcome) => outcome === "loaded")).toHaveLength(60);
+    expect(outcomes.filter((outcome) => outcome === "over-limit")).toHaveLength(90);
+    expect(recordSearchQuery).toHaveBeenLastCalledWith(
+      expect.objectContaining({ outcome: "success", queryEmbeddingWaiterDurationMs: 0 }),
+    );
+  });
   it.each([
     ["fresh", undefined, "fresh"],
     [
