@@ -1456,7 +1456,7 @@ describe("searchDiscoveryItems facets", () => {
           return { rows: summaryRows as readonly unknown[] as T[] };
         }
 
-        if (sql.includes("facet.value->>'fieldId'")) {
+        if (sql.includes("element->>'fieldId' = ")) {
           const fieldId = String(values.at(-2));
           started.push(fieldId);
           if (fieldId === "field_one") {
@@ -1565,7 +1565,7 @@ describe("searchDiscoveryItems facets", () => {
           return { rows: summaryRows as readonly unknown[] as T[] };
         }
 
-        if (sql.includes("facet.value->>'fieldId'")) {
+        if (sql.includes("element->>'fieldId' = ")) {
           const fieldId = values.at(-2);
           return {
             rows: [
@@ -1578,7 +1578,7 @@ describe("searchDiscoveryItems facets", () => {
           };
         }
 
-        if (sql.includes("facet.value->>'typeKey'")) {
+        if (sql.includes("element->>'typeKey' = ")) {
           const typeKey = values.at(-2);
           return {
             rows: [
@@ -1591,7 +1591,7 @@ describe("searchDiscoveryItems facets", () => {
           };
         }
 
-        if (sql.includes("facet.value->>'dimensionId'")) {
+        if (sql.includes("element->>'dimensionId' = ")) {
           const dimensionId = values.at(-2);
           return {
             rows: [
