@@ -4,16 +4,19 @@
 //!
 //! The change, what is told of it and the end of its attempt are stored together, under the locks that everybody takes
 //! who changes the account's methods. So the same request twice, also at two hosts, makes one change.
+//!
+//! The answer names none of the events that were stored, as in TypeScript: the methods it is about are read from their
+//! own rows, and no projection is behind them.
 
 use crate::{
-    NAME, Row, affordances,
+    Row, affordances,
     attempts::{self, Attempt, Come, Unlike},
     methods::{self, View},
 };
-use chase_sets_api_mounts::{Acting, Answer, Call, Commits, Failed, coerce};
+use chase_sets_api_mounts::{Acting, Answer, Call, Failed, coerce};
 use chase_sets_event_store::{
-    Append, Context, DbError, Expected, NewEvent, Param, Pool, Session, StoreError, Stored, Type,
-    append, append_all, now, read_to_head,
+    Append, Context, DbError, Expected, NewEvent, Param, Pool, Session, StoreError, Type, append,
+    append_all, now, read_to_head,
 };
 use chase_sets_projection_runner::js;
 use http::StatusCode;
@@ -107,7 +110,6 @@ pub async fn choose(db: &Pool, call: Call, acting: Option<&Acting>) -> Result<An
             for_account_id: caller.account_id.clone(),
             trace: call.trace.clone(),
         },
-        commits: call.commits.clone(),
     };
     let body = match call.body.read().await {
         Ok(body) => coerce::parse(&body).unwrap_or(Value::Null),
@@ -133,7 +135,6 @@ struct Chooser<'a> {
     db: &'a Pool,
     /// Every event is stored for the account whose methods these are.
     context: Context,
-    commits: Commits,
 }
 
 impl Chooser<'_> {
@@ -207,10 +208,7 @@ impl Chooser<'_> {
             events: &events,
         };
         match append(session, started).await {
-            Ok(stored) => {
-                self.commits.record(NAME, &stored);
-                Ok(Come::Begun)
-            }
+            Ok(_) => Ok(Come::Begun),
             Err(StoreError::Conflict) => match come(session, attempt).await? {
                 Come::Nowhere => Err(Stop::Unconfirmed),
                 come => Ok(come),
@@ -233,18 +231,16 @@ impl Chooser<'_> {
             let lock = format!("payments:{of}");
             session.query(LOCK, &[(&lock, Type::TEXT)]).await?;
         }
-        let mut stored = Vec::new();
         let row = match come(session, attempt).await? {
             Come::Done => Some(self.done(session, method).await?),
             Come::Nowhere => return Err(Stop::Unconfirmed),
             Come::Begun if self.usable(session, method).await?.is_none() => None,
             Come::Begun => {
-                stored = self.change(session, attempt, method).await?;
+                self.change(session, attempt, method).await?;
                 methods::one(session, self.account(), method).await?
             }
         };
         session.commit().await?;
-        self.commits.record(NAME, &stored);
         Ok(row)
     }
 
@@ -253,7 +249,7 @@ impl Chooser<'_> {
         session: &mut Session,
         attempt: &Attempt<'_>,
         method: &str,
-    ) -> Result<Vec<Stored>, Stop> {
+    ) -> Result<(), Stop> {
         let account = self.account();
         let at = now();
         let of: [Param<'_>; 3] = [
@@ -293,8 +289,8 @@ impl Chooser<'_> {
                 events: &[attempt.completed()],
             },
         ];
-        let stored = append_all(session, &appends).await?;
-        Ok(stored.into_iter().flatten().collect())
+        append_all(session, &appends).await?;
+        Ok(())
     }
 }
 

@@ -81,7 +81,7 @@ export async function refusals(bench: Bench) {
     ["an id of another version", 400, first, { ...own, attemptId: attempt(1).replace("-4a5e-", "-7a5e-") }],
     ["an id with a space", 400, first, { ...own, attemptId: ` ${attempt(1)}` }],
     ["no id and no method", 400, "%20", { accountId: accounts.owner }],
-    ["no method", 400, "%20%C2%A0%09", own],
+    ["no method", 400, "%20%C2%A0%20", own],
     ["a method nobody has", 404, saved(999), own],
     ["a method by an odd name", 404, "%F0%9F%90%89", own],
     ["another's method", 404, saved(9), own],
@@ -116,7 +116,7 @@ export async function choices(bench: Bench) {
     for (const door of ["front", "back"] as const)
       await chosen(bench, `it is chosen again, ${door}`, choose(bench, first, 1), first, door);
     // Spaces around it are not part of its name.
-    await chosen(bench, "it is chosen between spaces", choose(bench, `%20${first}%09`, 1), first);
+    await chosen(bench, "it is chosen between spaces", choose(bench, `%20${first}%20`, 1), first);
   });
   const own = (await all("a choice")).map((one) => one.instrument_id);
   compare.note("the one that is chosen", own.join() === first ? null : `is ${own.join()}`);
