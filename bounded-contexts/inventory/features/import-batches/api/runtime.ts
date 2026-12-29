@@ -36,9 +36,11 @@ import { listNativeInventoryExportItems } from "../../inventory-items/read-model
 import { acquisitionDateRefusal } from "../../inventory-items/domain/acquisition-date";
 import { getStorageLocation, listStorageLocations } from "../../storage-locations/read-model/queries";
 import {
+  ensureRecordableStock,
   InsufficientStockError,
   InventoryDomainError,
   StockHistoryUnreadableError,
+  StockLimitError,
 } from "../../../support/runtime-support/common";
 import {
   withInventoryMutationAttempt,
@@ -100,6 +102,7 @@ import {
   ImportRowStockRefused,
   insufficientStockMessage,
   severalEntriesToReduceMessage,
+  stockLimitMessage,
   unreadableStockMessage,
   type InventoryImportRowRefusal,
 } from "../domain/stock-refusals";
@@ -1050,7 +1053,7 @@ async function planRefusalMessages(
   );
 }
 
-/** Refuses a row before it writes anything when its entries can't give up the stock the row takes away. */
+/** Refuses a row before it writes anything when its entries can't take the change the row makes. */
 function requireStockForRow(entries: readonly StockEntry[], quantityDelta: number) {
   if (quantityDelta === 0) return;
   const total = entries.reduce((sum, entry) => sum + entry.total_quantity, 0);
@@ -1061,12 +1064,14 @@ function requireStockForRow(entries: readonly StockEntry[], quantityDelta: numbe
   if (total + quantityDelta < held) {
     throw new InsufficientStockError("Import cannot reduce total quantity below active held quantity.", "held", held);
   }
+  if (quantityDelta > 0) ensureRecordableStock(total + quantityDelta);
 }
 
 /** What the seller reads on a row whose stock can't change; null for any other failure. */
 function stockRefusalMessage(row: Pick<InventoryImportCommitInputRow, "quantity_mode">, error: unknown): string | null {
   if (error instanceof ImportRowStockRefused) return error.message;
   if (error instanceof StockHistoryUnreadableError) return unreadableStockMessage;
+  if (error instanceof StockLimitError) return stockLimitMessage;
   return error instanceof InsufficientStockError ? insufficientStockMessage(row.quantity_mode, error) : null;
 }
 

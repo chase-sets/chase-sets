@@ -23,6 +23,8 @@ import {
   assertNever,
   ensureInteger,
   ensurePositiveInteger,
+  ensureRecordableStock,
+  ensureStockChangeReason,
   InsufficientStockError,
   normalizeLabel,
 } from "../../../support/runtime-support/common";
@@ -185,6 +187,7 @@ export const decideInventoryItem: AggregateDecider<InventoryItemState, Inventory
     case "CreateInventoryItem":
       assert(state.id === null, "Inventory item has already been created.");
       ensurePositiveInteger(command.totalQuantity, "Inventory items require a positive total quantity.");
+      ensureRecordableStock(command.totalQuantity);
       const createAcquisitionOccurrence = normalizeAcquisitionOccurrence(
         command.acquisitionOccurrence,
         command.commandOccurredAt,
@@ -254,6 +257,8 @@ export const decideInventoryItem: AggregateDecider<InventoryItemState, Inventory
           command.heldQuantity,
         );
       }
+      // An item already above the limit can still be brought down.
+      if (command.quantityDelta > 0) ensureRecordableStock(state.totalQuantity + command.quantityDelta);
       const adjustmentAcquisitionOccurrence =
         command.quantityDelta > 0
           ? normalizeAcquisitionOccurrence(command.acquisitionOccurrence, command.commandOccurredAt)
@@ -268,7 +273,7 @@ export const decideInventoryItem: AggregateDecider<InventoryItemState, Inventory
           data: {
             itemId: state.id!,
             quantityDelta: command.quantityDelta,
-            reason: normalizeLabel(command.reason),
+            reason: ensureStockChangeReason(command.reason),
             ...(command.reasonCode !== undefined ? { reasonCode: command.reasonCode } : {}),
             ...(command.note !== undefined ? { note: normalizeOptionalText(command.note) } : {}),
             sourceRef: command.sourceRef ?? null,

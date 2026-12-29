@@ -55,6 +55,14 @@ describe("Inventory stock history at the loaded version", () => {
     expect(() => validate(events, version, total)).not.toThrow();
   });
 
+  it.each(["", "  "])("reads a change an earlier release stored with the reason %j", async (reason) => {
+    const events = await history();
+    const blank = events.map((event, index) =>
+      index === 1 ? { ...event, payload: { ...event.payload, reason } } : event,
+    );
+    expect(() => validate(blank, 4, 5)).not.toThrow();
+  });
+
   it("rejects short history and a loaded-prefix total mismatch even when the tail matches", async () => {
     const events = await history();
     expect(() => validate(events.slice(0, 1), 2, 5)).toThrow("reconciliation is required");
@@ -79,7 +87,7 @@ describe("Inventory stock history at the loaded version", () => {
     ["malformed payload", (event) => ({ ...event, payload: null as never })],
     ["foreign item", (event) => ({ ...event, payload: { ...event.payload, itemId: "inv_foreign" } })],
     ["noninteger delta", (event) => ({ ...event, payload: { ...event.payload, quantityDelta: 0.5 } })],
-    ["missing reason", (event) => ({ ...event, payload: { ...event.payload, reason: "" } })],
+    ["missing reason", (event) => ({ ...event, payload: { ...event.payload, reason: undefined } })],
     ["negative running total", (event) => ({ ...event, payload: { ...event.payload, quantityDelta: -3 } })],
     [
       "unsafe running total",
@@ -146,6 +154,12 @@ describe("Inventory stock history at the loaded version", () => {
         tenantId: "tnt_history",
       });
     expect(fold(events)).toMatchObject({ active: false, quantity: 1 });
+    const because = (reason: unknown) => ({
+      ...events[0],
+      payload: { ...events[0].payload, reason } as StoredEvent["payload"],
+    });
+    expect(fold([because(" ")])).toMatchObject({ active: true, quantity: 1 });
+    expect(() => fold([because(undefined)])).toThrow("reconciliation is required");
     expect(() => fold([events[0], { ...events[1], tenantId: "tnt_channels_worker" }])).toThrow(
       "reconciliation is required",
     );

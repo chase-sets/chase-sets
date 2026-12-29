@@ -24,6 +24,16 @@ export class InsufficientStockError extends InventoryDomainError {
   }
 }
 
+/** The most of one item that can be recorded: its total is stored as a 32-bit integer. */
+export const MAX_STOCK_QUANTITY = 2_147_483_647;
+
+/** A change that asks for, or would leave, more of an item than `MAX_STOCK_QUANTITY`. */
+export class StockLimitError extends InventoryDomainError {
+  public constructor() {
+    super("Inventory mutation quantity is invalid.");
+  }
+}
+
 /**
  * The recorded events of an item or its holds don't add up to a stock we can rely on. A change between two reads can
  * look like this once. When a second read says the same, reading again won't help.
@@ -68,6 +78,17 @@ export function ensureNonNegativeInteger(value: number, message: string) {
   ensureInteger(value, message);
   assert(value >= 0, message);
   return value;
+}
+
+export function ensureRecordableStock(quantity: number) {
+  if (quantity > MAX_STOCK_QUANTITY) throw new StockLimitError();
+}
+
+/** Why stock changed, as it is recorded. */
+export function ensureStockChangeReason(value: string): string {
+  const reason = normalizeLabel(value);
+  assert(reason.length > 0, "Choose why the quantity changed.");
+  return reason;
 }
 
 /** The request object, once it is known to carry nothing outside `allowed`. */

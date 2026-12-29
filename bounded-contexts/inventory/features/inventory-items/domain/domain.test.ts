@@ -47,6 +47,39 @@ describe("inventory item domain", () => {
     expect(offline[0]?.data).toHaveProperty("requestIdempotencyKey", "offline-key");
     expect(offline.every((event) => !("csatOutcomeFact" in event.data))).toBe(true);
   });
+  it("refuses a total above what can be recorded and a change without a reason", () => {
+    const most = 2_147_483_647;
+    const create = (totalQuantity: number) =>
+      decideInventoryItem(initialInventoryItemState, {
+        type: "CreateInventoryItem",
+        ...unknownAcquisition,
+        itemId: "inv_many" as never,
+        accountId: "acc_1" as never,
+        catalogItemId: "cat_1" as never,
+        productId: "cat_1::" as never,
+        storageLocationId: "loc_1",
+        totalQuantity,
+      });
+    const adjust = (total: number, quantityDelta: number, reason = "Correction") =>
+      decideInventoryItem(
+        { ...create(1).reduce(evolveInventoryItem, initialInventoryItemState), totalQuantity: total },
+        {
+          type: "AdjustInventoryItemQuantity",
+          quantityDelta,
+          heldQuantity: 0,
+          reason,
+          ...(quantityDelta > 0 ? unknownAcquisition : {}),
+        },
+      );
+    expect(create(most)[0]?.data).toMatchObject({ totalQuantity: most });
+    expect(() => create(most + 1)).toThrow("Inventory mutation quantity is invalid.");
+    expect(adjust(most - 1, 1)).toHaveLength(1);
+    expect(() => adjust(most, 1)).toThrow("Inventory mutation quantity is invalid.");
+    // An item already above it can still be brought down.
+    expect(adjust(most + 10, -1)).toHaveLength(1);
+    for (const reason of ["", " \n"])
+      for (const delta of [1, -1]) expect(() => adjust(5, delta, reason)).toThrow("Choose why the quantity changed.");
+  });
   it("requires a source-authored uppercase currency alongside every acquisition amount", () => {
     const create = {
       type: "CreateInventoryItem" as const,

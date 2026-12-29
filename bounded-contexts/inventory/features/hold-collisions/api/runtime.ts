@@ -13,7 +13,11 @@ import { normalizeMoneyAmount } from "@chase-sets/primitives/money";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { AccountId, EventId, InventoryItemId } from "@chase-sets/primitives/typed-ids";
 import type { InventoryRuntimeDeps } from "../../../support/runtime-support";
-import { InventoryDomainError } from "../../../support/runtime-support/common";
+import {
+  ensureRecordableStock,
+  ensureStockChangeReason,
+  InventoryDomainError,
+} from "../../../support/runtime-support/common";
 import {
   loadInventoryStockHolds,
   validateInventoryItemStockHistory,
@@ -133,6 +137,9 @@ export function createInventoryHoldCollisionRuntime(deps: InventoryRuntimeDeps):
 
   return {
     reduceItem: async (params, context) => {
+      // Checked here too: when holds leave nothing to take, the collision is all that gets recorded.
+      ensureRecordableStock(params.requestedQuantity);
+      ensureStockChangeReason(params.reason);
       const mode = params.mode ?? "protect-orders";
       const normalizedNote = params.note === undefined ? undefined : normalizeInventoryAdjustmentNote(params.note);
       const offlineSale = normalizeOfflineSaleReduction(params.offlineSale);
