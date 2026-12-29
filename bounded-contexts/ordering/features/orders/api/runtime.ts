@@ -805,6 +805,7 @@ function openDemand(
   }
   return { demand, candidates, locked };
 }
+
 function planShippingAllowanceBps(lines: SellerOrderDraft["lines"]) {
   const values = lines.map((line) => line.shippingAllowancePercentageBps);
   const unique = [...new Set(values)];
