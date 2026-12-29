@@ -557,6 +557,7 @@ export const categoryHostImageCrates = Object.freeze([
 // closure adds to the ones above.
 export const apiHostImageCrates = Object.freeze([
   "bounded-contexts/auth/support/auth-support/request-actor",
+  "bounded-contexts/auth/support/runtime-support/auth-api",
   "bounded-contexts/channels/features/connections/api/channels-api",
   "bounded-contexts/checkout/features/sessions/api/checkout-api",
   "bounded-contexts/collections/features/saved-lists/api/collections-api",
@@ -593,6 +594,7 @@ export const apiHostImageCrates = Object.freeze([
   "bounded-contexts/settlement/features/payouts/api/settlement-api",
   "bounded-contexts/settlement/features/payouts/read-model/native-payout-policy-windows",
   "deployables/platform-api/native",
+  "infrastructure/event-core-postgres/native-owner-writes",
   "infrastructure/observability/native",
   "infrastructure/platform-policy/native-policy-documents",
 ]);

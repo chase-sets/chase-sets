@@ -2866,7 +2866,7 @@ fn scope_records(query: &str) -> Response {
 
 /// A scope's page's reads and writes. `scp_paf` has two editions (its Japanese alias pending), a
 /// draft coverage with a provider available and one mapped, and a job of each kind; `scp_one` has
-/// one edition and nothing to review; `scp_down`'s coverage and jobs cannot be read; `scp_gone`
+/// one edition and nothing to review; `scp_blocked` and `scp_done` count their cards; `scp_down`'s coverage and jobs cannot be read; `scp_gone`
 /// is not there. A write whose reason (or provider) is `refuse` is refused.
 fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Response> {
     let scope = |id: &str, editions: &[&str], status: &str| {
@@ -2916,6 +2916,21 @@ fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Res
         (Method::GET, path @ ("/scope-records/scp_one/journey" | "/scope-records/scp_down/journey")) => {
             let id = path.trim_start_matches("/scope-records/").trim_end_matches("/journey");
             Json(journey(scope(id, &["en"], "active"), Value::Null, "ready", ["complete"; 5], 0)).into_response()
+        }
+        (Method::GET, "/scope-records/scp_blocked/journey") => {
+            let stages = ["complete", "complete", "complete", "current", "current"];
+            let mut answer = journey(scope("scp_blocked", &["en"], "active"), Value::Null, "conflict", stages, 0);
+            answer["overview"]["cards"] = json!({ "total": 30, "ready": 4, "blocked": 3, "stale": 1, "promoted": 22 });
+            answer["overview"]["complete"] = json!(false);
+            Json(answer).into_response()
+        }
+        (Method::GET, path @ ("/scope-records/scp_done/journey" | "/scope-records/scp_empty/journey")) => {
+            let id = path.trim_start_matches("/scope-records/").trim_end_matches("/journey");
+            let n = if id == "scp_done" { 1547 } else { 0 };
+            let mut answer = journey(scope(id, &["en"], "active"), Value::Null, "ready", ["complete"; 5], 0);
+            answer["overview"]["cards"] = json!({ "total": n, "ready": 0, "blocked": 0, "stale": 0, "promoted": n });
+            answer["overview"]["complete"] = json!(n > 0);
+            Json(answer).into_response()
         }
         (Method::GET, "/scope-records/scp_gone/journey") => {
             refusal(StatusCode::NOT_FOUND, "not_found", "Scope record not found.")
@@ -6711,6 +6726,45 @@ async fn a_scopes_page_draws_its_journey_coverage_jobs_and_editions_from_the_cat
     let (_, _, html) = pilot.send(get("/catalog/scopes/scp_paf?jobs=c2", Some("staff"))).await;
     assert!(pilot.catalog_calls().iter().any(|c| c.path.ends_with("&status=completed&cursor=c2")));
     assert!(html.contains(r#"href="/catalog/scopes/scp_paf">"#) && !html.contains("?jobs="), "first page, no next: {html}");
+}
+
+#[tokio::test]
+async fn a_scopes_journey_says_what_its_candidates_wait_for() {
+    let pilot = Pilot::new().await;
+    // Blocked: how many, with a link to them, and what else waits.
+    let (_, _, html) = pilot.send(get("/catalog/scopes/scp_blocked", Some("staff"))).await;
+    for words in [
+        "Needs review",
+        "Candidates that can&#39;t be promoted until their conflicts are settled: 3",
+        "Import this scope again to refresh them: 1",
+        "Candidates ready to promote: 4",
+        "Blocked: 3. Ready to promote: 4. Need a new import: 1",
+        "Promoted: 22 of 30",
+    ] {
+        assert!(html.replace("&#x27;", "&#39;").contains(words), "{words}: {html}");
+    }
+    assert!(
+        html.contains(
+            r#"href="/catalog/scopes/scp_blocked?section=source-observation-review&amp;filter.status=has-conflicts#wb-candidates""#
+        ),
+        "{html}"
+    );
+    assert!(!html.contains("language-editions section below"), "it has no language link to review: {html}");
+
+    // Every card promoted: complete, not ready to promote.
+    let (_, _, html) = pilot.send(get("/catalog/scopes/scp_done", Some("staff"))).await;
+    for words in ["This scope is complete", "Candidates promoted: 1547", "Nothing waits for review", "Promoted: 1547 of 1547"] {
+        assert!(html.contains(words), "{words}: {html}");
+    }
+    assert!(!html.contains("This scope is ready to promote") && !html.contains("Show blocked candidates"), "{html}");
+
+    // No card yet.
+    let (_, _, html) = pilot.send(get("/catalog/scopes/scp_empty", Some("staff"))).await;
+    assert!(html.contains("Nothing imported yet") && !html.contains("This scope is ready to promote"), "{html}");
+
+    // A Catalog API that does not count them yet keeps its old words.
+    let (_, _, html) = pilot.send(get("/catalog/scopes/scp_one", Some("staff"))).await;
+    assert!(html.contains("No pending candidates") && html.contains("This scope is ready to promote"), "{html}");
 }
 
 #[tokio::test]

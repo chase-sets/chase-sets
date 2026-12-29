@@ -114,7 +114,7 @@ import {
   createSupportEvidenceAttachmentStorage,
   openPlatformSupportEvidenceCanonicalizer,
 } from "./bootstrap-storage";
-import { createImageWorkBudget } from "./image-work-budget";
+import { createImageWorkLine } from "./image-work-line";
 const observability = getObservabilityRuntime();
 const logger = observability.logger;
 registerPostWriteConsistencyRecorder(recordPostWriteConsistencyEvent);
@@ -282,10 +282,10 @@ await runPlatformApiStartup(runtimePools, logger, async () => {
   };
   const returnIntakeEvidenceStorage = createReturnIntakeEvidenceStorage(config.listingPhotoStorage);
   const supportEvidenceAttachmentStorage = createSupportEvidenceAttachmentStorage(config.listingPhotoStorage);
-  const imageWork = createImageWorkBudget();
+  const imageWork = createImageWorkLine();
   const supportEvidenceCanonicalizer = await openPlatformSupportEvidenceCanonicalizer(
     ["production", "staging", "preview"].includes(config.deploymentEnvironment ?? "dev"),
-    imageWork.evidenceRedraw,
+    imageWork,
   );
 
   if (config.paymentProcessor.kind === "fake") {
@@ -350,7 +350,7 @@ await runPlatformApiStartup(runtimePools, logger, async () => {
       checkoutObservabilityTelemetry,
       waitlistAnalyticsRecorder,
       listingPhotoStorage,
-      listingPhotoImageWork: imageWork.listingPhoto,
+      listingPhotoImageWork: imageWork,
       listingPhotoDelivery: listingPhotoStorage.publicDelivery,
       returnIntakeEvidenceStorage,
       // One queue for both, so their photos together stay within the process's memory.

@@ -29,10 +29,11 @@ export type EvidenceGovernanceCode =
 
 /**
  * Default maximum decoded pixels (width * height) accepted for a single source
- * image (~24 MP). sharp's own `limitInputPixels` guards the decoder; this is
- * the domain-level budget applied to the reported dimensions.
+ * image (25 MP, above the 24.5 MP of a default iPhone photo). sharp's own
+ * `limitInputPixels` guards the decoder; this is the domain-level budget
+ * applied to the reported dimensions.
  */
-export const DEFAULT_LISTING_EVIDENCE_MAX_SOURCE_PIXELS = 24_000_000;
+export const DEFAULT_LISTING_EVIDENCE_MAX_SOURCE_PIXELS = 25_000_000;
 
 /** Sum of every stored asset byte (source + variants) for one evidence entry. */
 export function listingPhotoStoredBytes(photo: MarketplaceListingPhoto): number {

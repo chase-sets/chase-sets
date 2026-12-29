@@ -4,7 +4,7 @@ import { module as platformOperationsModule } from "@chase-sets/platform-operati
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
 import { createPlatformApiHost } from "../src/app";
 import { closePlatformApiPools, createPlatformApiPools } from "../src/database-pools";
-import { createImageWorkBudget } from "../src/image-work-budget";
+import { createImageWorkLine } from "../src/image-work-line";
 
 /**
  * The registry forwards only the host ports a context declares, so a port that main.ts supplies but
@@ -44,7 +44,7 @@ describe("support evidence host ports", () => {
     }
   });
 
-  it("forwards the shared image work budget from the real host to Marketplace", async () => {
+  it("forwards the shared image work line from the real host to Marketplace", async () => {
     const pools = createPlatformApiPools({
       runtimeProfile: "public",
       sharedDatabaseUrl: "postgresql://localhost/shared",
@@ -52,7 +52,7 @@ describe("support evidence host ports", () => {
       port: 6182,
     });
     const create = vi.spyOn(marketplaceModule, "createServices");
-    const listingPhotoImageWork = createImageWorkBudget().listingPhoto;
+    const listingPhotoImageWork = createImageWorkLine();
     try {
       createPlatformApiHost({
         runtimeProfile: "public",

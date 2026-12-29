@@ -144,6 +144,7 @@ async function deployedAdmin(world: World, serverNow: () => string) {
     "/api/catalog/scope-records",
     catalogScopeRegistryRoutes({
       getScopeRecord: async () => null,
+      countScopeCandidates: async () => ({ total: 0, ready: 0, blocked: 0, stale: 0, promoted: 0 }),
       listScopeRecords: async (params?: CatalogScopeRecordListParams) => {
         scopeListCalls += 1;
         const domain = params?.productDomain as "one-piece" | "lorcana";
