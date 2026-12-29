@@ -77,6 +77,9 @@ pub struct SlipOrder {
     /// Only once the package shipped.
     #[serde(default)]
     pub channel: Option<SlipOrderChannel>,
+    /// Names the order once it can have a return label; that page says whether it can now.
+    #[serde(default)]
+    pub return_record_id: Option<String>,
 }
 
 /// How marking a shipped order on its channel stands.

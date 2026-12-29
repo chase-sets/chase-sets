@@ -88,6 +88,7 @@ mod record_card;
 mod recovery;
 mod repricing_editor;
 mod repricing_page;
+mod return_label_page;
 mod review_card;
 mod reviews_page;
 mod save_dialog;
@@ -182,6 +183,7 @@ pub use repricing_editor::ReviseSection;
 pub use repricing_page::{
     RepricingEditorSection, RepricingPage, RepricingPolicyCatchingUp, RepricingPolicyPage, repricing_dry_run_part,
 };
+pub use return_label_page::ReturnLabelPage;
 pub use review_card::unsettled;
 pub use reviews_page::{ReviewAnchorId, ReviewPage, ReviewPreparing, ReviewsPage};
 pub use save_dialog::SaveDialog;
@@ -562,6 +564,7 @@ pub const SALE_SHIPMENTS: &[Component] = &[
     PickPage,
     PostagePage,
     ShipToPage,
+    ReturnLabelPage,
     crate::postage_settings::PostageSettingsPage,
     BatchDocumentsPage,
     Fold,

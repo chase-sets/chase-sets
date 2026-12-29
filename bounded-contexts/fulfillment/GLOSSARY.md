@@ -51,6 +51,21 @@ Notes:
 - An eBay order is not offered a second box. What eBay is sent for a shipped order names every line of it, and a second number sent that way takes the place of the first. With replacements only, exactly one label of an eBay order can be marked shipped, so one number is ever sent.
 - Each label is one purchase in the postage ledger, so its charge, its refund and the order's postage cost count it once.
 
+## Channel Return Label
+
+A **Channel Return Label** is a label a seller buys for a channel order that left, so its buyer can send it back. It is a purchase of its own, never a retry of the order's label and never one of the order's packages. A return of a Chase Sets order is a Return Shipment instead.
+
+Notes:
+
+- It is offered once the order is marked shipped here. In test mode, where nothing ships, an order with a bought test label is enough.
+- It goes from the buyer's address, which the seller enters, to the storage location the order shipped from, at its address now. The marketplaces give no address once an order left. The entered address goes to the postage provider and is not kept: the purchase holds a hash of it.
+- It is a tracked USPS Ground Advantage parcel of the order's planned size and weight, without insurance or signature. The seller pays for it from their wallet and gives it to the buyer.
+- The seller confirms one reviewed price. The same confirmation sent again is the same purchase, and of several confirmations made while the order had the same return labels one buys. A purchase starts within 15 minutes of its confirmation or never.
+- An order has one standing return label. Another can be bought once the first is given back. A label the carrier did not refund still stands.
+- A purchase that stopped is checked, never bought again as a new one: a check looks at the one shipment the purchase made, and buys that same shipment only if it was never sold.
+- Its tracking number is shown to the seller and never sent to a marketplace.
+- What it cost is part of the order's postage when the order's own label was bought here too.
+
 ## Channel Shipping Preferences
 
 **Channel Shipping Preferences** are one seller account's choice of how its channel orders are packed and sent: the most cards in a letter, what an envelope and a parcel's packing weigh, and the service for expedited orders. Until a seller saves their own, the active postage policy decides. They never change a carrier or value rule: a package too thick, heavy or valuable for a letter ships as a parcel. A postage review pins the preferences it used, and a confirmed batch keeps them whatever is saved later.
