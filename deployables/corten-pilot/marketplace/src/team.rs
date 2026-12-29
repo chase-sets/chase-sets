@@ -2,7 +2,8 @@
 //! a role, and each member (Change role, then Remove behind a dialog or Add back) and invitation
 //! (Send again, and Cancel behind a dialog, while it is pending). Every rule is the API's: who may be
 //! invited, which roles may be granted, that the last owner keeps the account. The page offers only
-//! what the API would take: no role above the reader's own, and nothing that leaves no owner.
+//! what the API would take: no role above the reader's own, and nothing that leaves no owner. Who may
+//! not manage the team reads its people by name, and is told what Identity leaves out for them.
 //!
 //! Each write is an Identity account-management attempt, as the shipping addresses' are: the
 //! form's `SubmitKey` is the `Idempotency-Key`, an answer the pilot did not get is asked about at
@@ -36,7 +37,7 @@ use crate::{
     api::{
         AccountAction, AccountAnswer, Addresses as _, ApiError, Invitation, LAST_OWNER, Membership, TeamCalls as _, UNRECORDED,
     },
-    app::{Shared, read_failed, sign_in, url},
+    app::{MEMBERSHIPS_MANAGE, Shared, read_failed, sign_in, url},
     auth::{TeamOwner, Viewer},
     clock::Clock,
     recovery::valid_attempt,
@@ -215,12 +216,13 @@ async fn render(
     let clock = Clock::of(req);
     let receipt = Receipt::from_param(read.after_write);
     let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
-    let ((memberships, mut invitations), pending) = match caller.team().await {
+    let manage = viewer.actor.can(MEMBERSHIPS_MANAGE);
+    let ((memberships, mut invitations), pending) = match caller.team(manage).await {
         Ok(team) => (team, false),
         // The write's projection is not readable yet: the team as it was, marked as updating.
         Err(error) if receipt.is_some() && error.catching_up() => {
             let plain = config.platform.caller(headers, config.proto, None);
-            match plain.team().await {
+            match plain.team(manage).await {
                 Ok(team) => (team, true),
                 Err(error) => return read_failed(req, Some(viewer), error, None),
             }

@@ -7,6 +7,8 @@ import {
   getAccountAccessHub,
 } from "./queries";
 
+const everything = { userId: "usr_operator", people: true, apiKeys: true, formerMembers: true };
+
 const account = {
   account_id: "acc_card_vault",
   name: "Card Vault LLC",
@@ -175,7 +177,7 @@ describe("Access hub read model", () => {
       ],
     });
 
-    const hub = await getAccountAccessHub(db, account.account_id);
+    const hub = await getAccountAccessHub(db, account.account_id, everything);
 
     expect(hub).toMatchObject({
       account,
@@ -221,7 +223,7 @@ describe("Access hub read model", () => {
       },
     });
 
-    const hub = await getAccountAccessHub(db, account.account_id);
+    const hub = await getAccountAccessHub(db, account.account_id, everything);
 
     expect(hub).toMatchObject({
       membership_total: 7619,
@@ -269,7 +271,7 @@ describe("Access hub read model", () => {
       totals: { memberships: 900, users: 900, invitations: 900, pendingInvitations: 900, apiKeys: 900 },
     });
 
-    const hub = await getAccountAccessHub(db, account.account_id, {
+    const hub = await getAccountAccessHub(db, account.account_id, everything, {
       userIds: ["usr_focus"],
       membershipIds: ["mbr_p1"],
       invitationIds: ["ivt_focus"],
@@ -306,7 +308,7 @@ describe("Access hub read model", () => {
 
   it("answers nothing for an account that does not exist, reading no team", async () => {
     const query = vi.fn(async () => ({ rows: [] }));
-    expect(await getAccountAccessHub({ query } as unknown as PgQueryable, "acc_missing")).toBeNull();
+    expect(await getAccountAccessHub({ query } as unknown as PgQueryable, "acc_missing", everything)).toBeNull();
     expect(query).toHaveBeenCalledTimes(1);
   });
 
