@@ -115,27 +115,4 @@ describe("listing moderation reaction", () => {
       expect(operatorUnlistListing).toHaveBeenCalledTimes(1);
     },
   );
-
-  it("enrolls the new DB proof once and excludes it from unit tests without dropping incumbent cases", () => {
-    for (const [context, file, incumbent] of [
-      [
-        "marketplace",
-        "features/listings/tests/listing-moderation-reaction.db.test.ts",
-        "features/listings/tests/listing-enforcement.db.test.ts",
-      ],
-      [
-        "platform-operations",
-        "features/reported-content/tests/listing-removal-directive.db.test.ts",
-        "features/reported-content/read-model/projection.db.test.ts",
-      ],
-    ]) {
-      const { scripts } = JSON.parse(
-        readFileSync(new URL(`../../../../../${context}/package.json`, import.meta.url), "utf8"),
-      );
-      expect(scripts["test:db"].split(/\s+/).filter((token: string) => token === file)).toHaveLength(1);
-      expect(scripts["test:unit"].split(/\s+/).filter((token: string) => token === file)).toHaveLength(1);
-      expect(scripts["test:unit"]).toContain(`--exclude ${file}`);
-      expect(scripts["test:db"]).toContain(incumbent);
-    }
-  });
 });

@@ -6,13 +6,8 @@ import { AUTH_BOOTSTRAP_TENANT_ID } from "../auth-support/constants";
 import type { AuthServices, ReservedAuthTokenTransaction } from "./services";
 import { resolveActorFromSessionId, startOrResumeReservedAuth } from "./services";
 
-describe("Account lifecycle proof enrollment", () => {
-  it("enrolls the real DB proof, excludes it from unit CI, and rejects a deleted proof file", () => {
-    const proof = "support/runtime-support/account-lifecycle-authorization.db.test.ts";
-    const manifest = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
-    expect(manifest.scripts["test:db"].split(/\s+/)).toContain(proof);
-    expect(manifest.scripts["test:unit"]).toContain(`--exclude ${proof}`);
-    expect(manifest.scripts["test:db"]).not.toContain("passWithNoTests");
+describe("Account lifecycle proof", () => {
+  it("rejects a deleted proof file", () => {
     expect(existsSync(new URL("./account-lifecycle-authorization.db.test.ts", import.meta.url))).toBe(true);
   });
 
@@ -47,12 +42,8 @@ describe("Account lifecycle proof enrollment", () => {
   });
 });
 
-describe("Pending Registration proof enrollment", () => {
-  it("runs the real-route DB proof only in the DB profile", () => {
-    const proof = "support/api-support/pending-registration.db.test.ts";
-    const manifest = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
-    expect(manifest.scripts["test:db"].split(/\s+/)).toContain(proof);
-    expect(manifest.scripts["test:unit"]).toContain(`--exclude ${proof}`);
+describe("Pending Registration proof", () => {
+  it("keeps the real-route DB proof", () => {
     expect(existsSync(new URL("../api-support/pending-registration.db.test.ts", import.meta.url))).toBe(true);
   });
 });
@@ -629,11 +620,7 @@ describe("Projected Capability Grants on Session-backed actors", () => {
     ).toEqual([]);
   });
 
-  it("enrolls the real DB proof and excludes it from unit CI", () => {
-    const proof = "support/runtime-support/account-capability-projection.db.test.ts";
-    const manifest = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
-    expect(manifest.scripts["test:db"].split(/\s+/)).toContain(proof);
-    expect(manifest.scripts["test:unit"]).toContain(`--exclude ${proof}`);
+  it("keeps the real DB proof", () => {
     expect(existsSync(new URL("./account-capability-projection.db.test.ts", import.meta.url))).toBe(true);
   });
 

@@ -524,12 +524,12 @@ const inheritedOwnerWaivers = Object.freeze({
   "scripts/check-structure/brand-foil-sites.test.mjs": "brand-foil checks do not spawn the guard",
   "scripts/check-structure/brand-mark-representations.test.mjs": "icon checks do not spawn the guard",
   "scripts/check-structure/browser-e2e-disclosure-guard.test.mjs": "disclosure fixture does not spawn the guard",
-  "scripts/check-structure/channels-context-foundation.test.mjs":
-    "channels partition checks invoke only workspaceScriptNames, not the guarded CLI",
   "scripts/check-structure/provider-scope-picker-shape-guard.test.mjs":
     "provider shape fixture does not spawn the guard",
   "scripts/check-structure/regenerate-lockfile-bound-artifacts.test.mjs":
     "regenerator fixture does not spawn the guard",
+  "scripts/check-structure/rust-postgres-client-rule.test.mjs":
+    "imports only the managed Postgres guard's file listing; it never runs the guarded command",
   "scripts/digitalocean-platform-config.test.mjs": "workspace fixture does not spawn the guard",
   "scripts/discovery-suggestion-parity-scope.test.mjs":
     "scope fixtures mention the managed Postgres guard only as an input path; they do not spawn it",
