@@ -383,6 +383,20 @@ describe("invitation auth routes", () => {
       accept.mockRestore();
     }
   });
+  it("counts one whose password was compared with the one set aside", async () => {
+    const accept = vi
+      .spyOn(journey, "acceptInvitationAttempt")
+      .mockRejectedValue(new WeakPasswordError("password_too_short", true));
+    try {
+      const app = buildApp(createServices());
+      const statuses: number[] = [];
+      for (let attempt = 0; attempt < 6; attempt++)
+        statuses.push((await app.request("/invitations/accept", keyedRequest)).status);
+      expect(statuses).toEqual([400, 400, 400, 400, 400, 429]);
+    } finally {
+      accept.mockRestore();
+    }
+  });
   it.each([
     ["auth.invitation.accept.ip", "local", 10],
     ["auth.invitation.accept.identifier", "invitation:ivt_1", 5],

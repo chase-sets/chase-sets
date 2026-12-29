@@ -145,7 +145,7 @@ fn PasswordForms<'a>(p: Pilot, screen: &'a DetailsScreen) -> impl Render {
                                 kind={Kind::Password { refused: screen.replace.has(f.new_password) }}
                                 auto="new-password"
                                 required={true}
-                                hint={None}
+                                hint={Some(p.sign_in_new_password_hint())}
                                 errors={&replace}
                             />
                         </FormFields>

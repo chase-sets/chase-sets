@@ -152,6 +152,8 @@ pub(crate) async fn write(
     match (error.status(), error.code()) {
         (_, Some("current_password_incorrect")) => errors.add(f.password, p.check_details_wrong()),
         (_, Some("new_password_required")) => errors.add(f.new_password, p.account_pages_security_password_empty()),
+        (_, Some("password_too_short")) => errors.add(f.new_password, p.sign_in_error_password_short()),
+        (_, Some("password_too_common")) => errors.add(f.new_password, p.sign_in_error_password_common()),
         (_, Some("current_password_required" | "recent_sign_in_required")) => errors.add_form(p.check_details_stale()),
         (Some(StatusCode::TOO_MANY_REQUESTS), _) => {
             status = StatusCode::TOO_MANY_REQUESTS;

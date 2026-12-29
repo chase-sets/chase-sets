@@ -287,10 +287,13 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
     if (invitationDecision.limited) {
       return rateLimitExceededJsonResponse("auth.invitation.accept.identifier", invitationDecision);
     }
-    // Only somebody with a good invitation gets this far, and choosing a better password is no guess at anything.
-    const refuseWeakPassword = (weakness: PasswordWeakness) => {
-      invitationAcceptIpRateLimiter.uncount(publicClientRequestKey(c.req.raw));
-      invitationAcceptIdentifierRateLimiter.uncount(`invitation:${invitationId || "unknown"}`);
+    // Only somebody with a good invitation gets this far, and choosing a better password is no guess at anything
+    // unless it was compared with the one a first proof set aside.
+    const refuseWeakPassword = (weakness: PasswordWeakness, guessed = false) => {
+      if (!guessed) {
+        invitationAcceptIpRateLimiter.uncount(publicClientRequestKey(c.req.raw));
+        invitationAcceptIdentifierRateLimiter.uncount(`invitation:${invitationId || "unknown"}`);
+      }
       return c.json(weakPassword(weakness), 400);
     };
     if (hasAttempt) {
@@ -321,7 +324,7 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
       } catch (error) {
         if (error instanceof UserUnavailableError) return c.json(userUnavailable(), 403);
         if (error instanceof SignInEndedError) return c.json(signInEnded(), 401);
-        if (error instanceof WeakPasswordError) return refuseWeakPassword(error.code);
+        if (error instanceof WeakPasswordError) return refuseWeakPassword(error.code, error.guessed);
         if (error instanceof InvitationAttemptError)
           return c.json(
             { error: { code: error.code, message: t("auth.invitationAttempt.safeRecovery") } },
@@ -461,7 +464,7 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
     const evidence = firstProof ?? began;
     if (firstProof && body.password) {
       const setAsideWeakness = await answerSetAsidePassword(services, { userId, password: String(body.password) });
-      if (setAsideWeakness) return refuseWeakPassword(setAsideWeakness);
+      if (setAsideWeakness) return refuseWeakPassword(setAsideWeakness, true);
     }
 
     const existingPasswordCredential = body.password ? await getPasswordCredentialByUserId(services.db, userId) : null;

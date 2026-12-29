@@ -516,6 +516,17 @@ type Answer = Readonly<{ status: number; body: AnswerBody; location: string | nu
     },
   );
 
+  it.each([true, false])(
+    "limits how often an invitation can guess at the earlier password (as one attempt: %s)",
+    async (asAttempt) => {
+      await registeredEarlier();
+      const accept = await invited(asAttempt);
+      const statuses: number[] = [];
+      for (let guess = 0; guess < 6; guess += 1) statuses.push((await accept(`guess ${guess}`)).status);
+      expect(statuses).toEqual([400, 400, 400, 400, 400, 429]);
+    },
+  );
+
   it("finishes with the next link when ending what came before failed part way", async () => {
     const earlier = await registeredEarlier();
     failIdentity = /agent-grants\/end/;

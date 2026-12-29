@@ -27253,11 +27253,25 @@ async fn the_details_page_asks_for_the_password_and_shows_what_was_entered_befor
     let (status, _, html) = pilot.send(post(DETAILS, "prover", "intent=confirm-password&password=often", false)).await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     assert!(html.contains("Too many wrong passwords"), "{html}");
+
+    // The rule for a new password is said beforehand, and so is why one was refused.
+    let (_, _, html) = pilot.send(get(DETAILS, Some("prover"))).await;
+    assert!(text(&html).contains("At least 12 characters."), "{}", text(&html));
+    for (password, why) in [
+        ("typed-short", "Use at least 12 characters for your password."),
+        ("typed-common", "That password is too easy to guess."),
+    ] {
+        let body = format!("intent=replace-password&new_password={password}");
+        let (status, _, html) = pilot.send(post(DETAILS, "prover", &body, false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(text(&html).contains(why) && !html.contains(password), "{password}: {}", text(&html));
+    }
+    let refused = auth_calls(&pilot, "/api/auth/password").len();
     for body in ["intent=confirm-password&password=right", "intent=replace-password&new_password=typed-new"] {
         let (status, headers, _) = pilot.send(post(DETAILS, "prover", body, false)).await;
         assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, DETAILS), "{body}");
     }
-    let sent: Value = serde_json::from_str(&auth_calls(&pilot, "/api/auth/password")[0].body).unwrap();
+    let sent: Value = serde_json::from_str(&auth_calls(&pilot, "/api/auth/password")[refused].body).unwrap();
     assert_eq!(sent, json!({ "currentPassword": "", "newPassword": "typed-new" }));
 
     // Whatever the role, the person may answer for their password; the account's pages are for who may open them.

@@ -188,7 +188,7 @@ export async function acceptInvitationAttempt(
       if (proof.outcome === "refused") throw new UserUnavailableError();
       if (input.password) {
         const weakness = await answerSetAsidePassword(services, { userId: user.userId, password: input.password });
-        if (weakness) throw new WeakPasswordError(weakness);
+        if (weakness) throw new WeakPasswordError(weakness, true);
       }
       return proof;
     };
