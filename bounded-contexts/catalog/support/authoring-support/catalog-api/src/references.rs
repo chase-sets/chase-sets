@@ -287,7 +287,10 @@ fn relationships(sent: Vec<Relationship>) -> Result<Value, Refused> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::authored::tests::{Life, lives};
+    use crate::{
+        authored::tests::{Life, lives},
+        command::Record,
+    };
 
     fn a_type() -> Value {
         json!({ "key": " Set ", "name": "Set", "attributeKeys": ["code", " Released ", "released"] })
