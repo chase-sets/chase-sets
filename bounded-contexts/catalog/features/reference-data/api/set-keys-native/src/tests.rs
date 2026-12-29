@@ -11,6 +11,12 @@ const LEASES: &str =
     include_str!("../../../../../../../infrastructure/event-core-postgres/row-lease.ts");
 const EVENT_STORE: &str =
     include_str!("../../../../../../../infrastructure/event-core-postgres/event-store.ts");
+const GROUPS: &str = include_str!(
+    "../../../../../../../infrastructure/bounded-context-runtime/projection-groups.ts"
+);
+const CHECKPOINTS: &str = include_str!(
+    "../../../../../../../infrastructure/bounded-context-runtime/subscription-store.ts"
+);
 const TABLE: &str =
     include_str!("../../../../operator-session/read-model/set-name-request-schema.ts");
 
@@ -263,6 +269,24 @@ fn the_rules_are_the_incumbent_text() {
             "export function isSetTypeKey(",
             "\nasync function readRecord(",
             0xc044_9092_eac8_7db3,
+        ),
+        (
+            RULES,
+            "\nconst RECORDS_PROJECTION",
+            "\ntype HolderRow",
+            0x8e97_3064_e236_1986,
+        ),
+        (
+            GROUPS,
+            "export function projectionGroupRowsIncompleteSql(",
+            "\n}\n",
+            0x6935_7d30_3057_bdb2,
+        ),
+        (
+            CHECKPOINTS,
+            "export function subscriptionCheckpointsRequireRecoverySql(",
+            "\n}\n",
+            0x4186_4ba2_c69c_141d,
         ),
         (
             RULES,

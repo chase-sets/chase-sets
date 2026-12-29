@@ -18,7 +18,7 @@ its own.
 - `hold`, or `TAKE`, `CONFIRM` and `RELEASE`, is the lease that every creation of a set or an
   expansion takes, natively or not. That a key is free holds only while the caller has it.
 
-Its caller is [the bulk review lane](../../../source-observations/api/bulk-review-jobs-runner/README.md).
+The operators' routes are in [the Catalog API](../../../../support/authoring-support/catalog-api/README.md).
 
 ## Using it
 
@@ -32,14 +32,13 @@ incumbent waits 5 seconds for an operator and 30 for a promotion.
 
 `holders` needs an open READ COMMITTED transaction. It lets go of the lock that appends share before
 it reads, so the transaction never holds up the appends of others. While it waits for one, those that
-start later wait too, as for every reader of the event store. The wait ends with the caller's
-`lock_timeout` or `statement_timeout`.
+start later wait too, as for every reader of the event store. The caller's `lock_timeout` ends the wait.
 
 ## Differences from the TypeScript
 
 1. `holders` reads the projected and the unprojected records in one statement, and waits for appends
-   once before it. The TypeScript reads the unprojected ones first, page by page, and waits before
-   each page.
+   once before it. The TypeScript reads the unprojected ones first, page by page, waits before each
+   page, and reads again if the read model lost rows meanwhile.
 2. A database error is the caller's own.
 
 ## Grants

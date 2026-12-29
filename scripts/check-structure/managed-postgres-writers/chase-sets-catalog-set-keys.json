@@ -5,6 +5,6 @@
   "through": ["chase-sets-catalog-scope-registry-runner", "chase-sets-projection-runner"],
   "consumers": {
     "src/lib.rs": "0a979dbea062b837e720e4275deb57ed433d46cd33e3b0db09c484d643b42f0e",
-    "src/tests.rs": "c8c61bd9b1f35f44456f9a05129cc13c73699de38496c6b61d338eb50adb6c50"
+    "src/tests.rs": "2f98ec556363557d98e594aaf24ccfac1191ac844da6677fa2ed4b1abb3eeb69"
   }
 }
