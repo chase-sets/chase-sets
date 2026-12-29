@@ -131,8 +131,16 @@ export async function refusals(bench: Bench) {
     [`listing/${encodeURIComponent(odd)}`, "unlist", "invalid-listing-removal-directive"],
   ] as const satisfies readonly (readonly [Target, string, string])[])
     for (const more of [{}, { key: key() }, { seen: none }] as const)
-      await refused(`${action} of ${path} with ${Object.keys(more).join()}`, reason, act(bench, path, { action }, more));
-  await refused("a note of spaces", "note-required", act(bench, review, { action: "withdraw-review", note: " \ufeff" }));
+      await refused(
+        `${action} of ${path} with ${Object.keys(more).join()}`,
+        reason,
+        act(bench, path, { action }, more),
+      );
+  await refused(
+    "a note of spaces",
+    "note-required",
+    act(bench, review, { action: "withdraw-review", note: " \ufeff" }),
+  );
 
   for (const [path, reason] of [
     ["listing/lst_nobody", "target-not-queued"],
@@ -194,7 +202,9 @@ const last = async ({ databases }: Bench) => {
 /** One host answers for what the other did, before and after the page has it. */
 export async function across(bench: Bench) {
   const { compare, at } = bench;
-  const all = Object.entries(wishes).flatMap(([kind, actions]) => actions.map((action) => [kind as Kind, action] as const));
+  const all = Object.entries(wishes).flatMap(([kind, actions]) =>
+    actions.map((action) => [kind as Kind, action] as const),
+  );
   for (const [n, [kind, action]] of all.entries()) {
     const [here, there]: readonly [Door, Door] = n % 2 ? ["back", "front"] : ["front", "back"];
     const target = await queued(bench, kind);
@@ -216,7 +226,10 @@ export async function across(bench: Bench) {
         compare.note(`${name} again, ${door}, ${side}`, answer.text === done[side].text ? null : "is another one");
       for (const [what, other] of [
         ["another note", { action, note: "Another." }],
-        ["another action", { action: action === "dismiss" ? "escalate-account-suspension" : "dismiss", note: wish.note }],
+        [
+          "another action",
+          { action: action === "dismiss" ? "escalate-account-suspension" : "dismiss", note: wish.note },
+        ],
       ] as const) {
         const { native } = await compare.same(`${name} with ${what}, ${door}`, 400, act(bench, target, other, first), {
           door,
@@ -236,7 +249,12 @@ export async function across(bench: Bench) {
     await bench.sync();
     const shown = await compare.same(`the page after ${name}`, 200, read);
     told(bench, `the page after ${name}`, shown, { last_action: action, response_open: false });
-    if (n < 2) await compare.same("the page before what comes next", 503, after(bench, page, { [context]: position + 1 }, operator));
+    if (n < 2)
+      await compare.same(
+        "the page before what comes next",
+        503,
+        after(bench, page, { [context]: position + 1 }, operator),
+      );
 
     // The page names what it showed as it reads it, or as the answer told it.
     const { recordedAt } = done.native.json<Told>();
@@ -283,7 +301,11 @@ export async function taken(bench: Bench) {
     const target = await queued(bench, kind);
     await twice(`a ${kind}, ${doors[0]}`, target, doors);
     await bench.sync();
-    const page = await compare.same(`the page of a ${kind} somebody looked at`, 200, at(`${paths.reported}/${target}`, operator));
+    const page = await compare.same(
+      `the page of a ${kind} somebody looked at`,
+      200,
+      at(`${paths.reported}/${target}`, operator),
+    );
     expected(
       bench,
       `the page of a ${kind} somebody looked at`,
@@ -305,7 +327,11 @@ export async function taken(bench: Bench) {
       );
     await twice(`a ${kind} that was reported again, ${doors[1]}`, target, [doors[1], doors[0]]);
     await bench.sync();
-    await compare.same(`the page of a ${kind} that was reported again`, 200, at(`${paths.reported}/${target}`, operator));
+    await compare.same(
+      `the page of a ${kind} that was reported again`,
+      200,
+      at(`${paths.reported}/${target}`, operator),
+    );
   }
   await twice("one that was acted on before it was reported", `listing/${acted.before}`, ["front", "back"]);
   const unstarted = await queued(bench, "listing", { response_started_at: null, first_reported_at: ago(day) });
@@ -322,30 +348,47 @@ const audit = {
 export async function heldUp(bench: Bench) {
   const { compare, databases } = bench;
   const other = key();
-  const beside = (target: Target, kind: string, payload: Readonly<Record<string, JsonValue>>) => (client: PgPoolClient, side: Side) => {
-    const [targetType, targetId] = target.split("/") as [string, string];
-    const streamId = `platform-operations.reported-content-${targetType}-${targetId}`;
-    return createPostgresEventStore({ pool: databases.on(side, context) }).appendToStreamsInTransaction(client, [
-      {
-        streamId,
-        expectedVersion: "no_stream",
-        context: audit,
-        events: [
-          {
-            eventType: `platform-operations.reported-content.${kind}`,
-            payload: { targetType, targetId, operatorUserId: id("usr", 9), ...payload },
-          },
-        ],
-      },
-    ]);
-  };
+  const beside =
+    (target: Target, kind: string, payload: Readonly<Record<string, JsonValue>>) =>
+    (client: PgPoolClient, side: Side) => {
+      const [targetType, targetId] = target.split("/") as [string, string];
+      const streamId = `platform-operations.reported-content-${targetType}-${targetId}`;
+      return createPostgresEventStore({ pool: databases.on(side, context) }).appendToStreamsInTransaction(client, [
+        {
+          streamId,
+          expectedVersion: "no_stream",
+          context: audit,
+          events: [
+            {
+              eventType: `platform-operations.reported-content.${kind}`,
+              payload: { targetType, targetId, operatorUserId: id("usr", 9), ...payload },
+            },
+          ],
+        },
+      ]);
+    };
   const now = new Date().toISOString();
   const action = { actionId: other, action: "dismiss", note: null, recordedAt: now };
   const look = { startedAt: reported, acknowledgedAt: now };
   for (const [name, [kind, payload], status, ask] of [
-    ["an action behind another", ["action-recorded", action], 409, (target) => act(bench, target, dismiss, { key: key(), seen: none })],
-    ["the same action behind itself", ["action-recorded", action], 200, (target) => act(bench, target, dismiss, { key: other, seen: none })],
-    ["an action behind a look", ["acknowledged", look], 200, (target) => act(bench, target, dismiss, { key: key(), seen: none })],
+    [
+      "an action behind another",
+      ["action-recorded", action],
+      409,
+      (target) => act(bench, target, dismiss, { key: key(), seen: none }),
+    ],
+    [
+      "the same action behind itself",
+      ["action-recorded", action],
+      200,
+      (target) => act(bench, target, dismiss, { key: other, seen: none }),
+    ],
+    [
+      "an action behind a look",
+      ["acknowledged", look],
+      200,
+      (target) => act(bench, target, dismiss, { key: key(), seen: none }),
+    ],
     ["an action without a page", ["action-recorded", action], 200, (target) => act(bench, target, dismiss)],
     ["a look behind another", ["acknowledged", look], 200, (target) => take(bench, target)],
     ["a look behind an action", ["action-recorded", action], 400, (target) => take(bench, target)],
@@ -405,7 +448,10 @@ export async function races(bench: Bench) {
       times(() => one),
       () => 2,
     );
-    bench.compare.note("one action many times", new Set(same.map(({ text }) => text)).size === 1 ? null : "is told as many");
+    bench.compare.note(
+      "one action many times",
+      new Set(same.map(({ text }) => text)).size === 1 ? null : "is told as many",
+    );
     const page = await queued(bench);
     await crowd(
       bench,
@@ -430,7 +476,10 @@ export async function races(bench: Bench) {
       times(() => look),
       () => 1,
     );
-    bench.compare.note("many who look at once", new Set(looks.map(({ text }) => text)).size === 1 ? null : "is told as many");
+    bench.compare.note(
+      "many who look at once",
+      new Set(looks.map(({ text }) => text)).size === 1 ? null : "is told as many",
+    );
   }
   await gaps(bench);
   await bench.sync();

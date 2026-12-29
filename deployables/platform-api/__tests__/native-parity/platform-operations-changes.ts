@@ -268,7 +268,11 @@ export async function relayed(bench: Bench) {
     ["what was said in public, by nobody", 401, at("platform/public-doc-reviews", "nobody")],
     ["an action nobody knows", 400, at(`${paths.alerts}/rsk_b/actions`, operator, { method: "POST", body: {} })],
     ["an action, by a seller", 403, at(`${paths.alerts}/rsk_b/actions`, "owner", { method: "POST", body: {} })],
-    ["a report that is taken back", 404, at(`${paths.reported}/listing/lst_b/acknowledge`, operator, { method: "DELETE" })],
+    [
+      "a report that is taken back",
+      404,
+      at(`${paths.reported}/listing/lst_b/acknowledge`, operator, { method: "DELETE" }),
+    ],
   ] as const satisfies readonly (readonly [string, number, Ask])[])
     await compare.same(`relayed: ${name}`, status, ask, relay);
 
