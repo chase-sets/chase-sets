@@ -8,6 +8,7 @@ const structure = () => import("./native-parity/catalog-structure");
 const contents = () => import("./native-parity/catalog-contents");
 const items = () => import("./native-parity/catalog-items");
 const publishing = () => import("./native-parity/catalog-publishing");
+const queues = () => import("./native-parity/catalog-queues");
 
 describeParity(
   "the native host answers for the Catalog",
@@ -42,6 +43,10 @@ describeParity(
     "keys of sets and expansions": async () => (await setKeys()).keys,
     "the lease for the key of a set": async () => (await setKeys()).leased,
     "a key of a set that is being written": async () => (await setKeys()).awaited,
+    "other names to review": async () => (await queues()).names,
+    "sets and how far each is": async () => (await queues()).sets,
+    "what providers offer": async () => (await queues()).offered,
+    "changes of many that are under way": async () => (await queues()).jobs,
     "localized text": async () => (await changes()).texts,
     "reads after a write": async () => (await changes()).readAfterWrite,
     "relayed requests": async () => (await changes()).relayed,
