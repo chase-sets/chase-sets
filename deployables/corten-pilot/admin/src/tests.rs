@@ -8197,7 +8197,8 @@ async fn a_platform_admin_turns_an_accounts_shipping_on_with_a_reason() {
     };
     let (_, _, html) = pilot.send(get("/access/accounts/acc_1", Some("access-admin"))).await;
     let waiting = card(&html);
-    for words in ["shipping turns on by itself the next time", "Use prepaid labels", "Turn shipping on", r#"value="initialize""#] {
+    for words in ["shipping turns on by itself the next time", "Use prepaid labels", "Turn shipping on", r#"value="initialize""#]
+    {
         assert!(waiting.replace("&#39;", "'").contains(words), "{words}: {waiting}");
     }
     assert!(!waiting.contains("<select"), "there is one thing to do first: {waiting}");
