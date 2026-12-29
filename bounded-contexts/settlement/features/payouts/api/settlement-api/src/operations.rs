@@ -203,7 +203,7 @@ const JOB_EVENTS: &str = chase_sets_api_mounts::job_events!(
 );
 
 /// The job of `GET /payouts/reconciliation/jobs/:jobId/events`, which has been looked for.
-pub fn watched(db: &Pool, account: Option<&str>, job: &str) -> impl Job {
+pub fn watched(db: &Pool, account: Option<&str>, job: &str) -> impl Job + use<> {
     let of = (db.clone(), account.map(str::to_owned), job.to_owned());
     Stored::new(db, JOB_EVENTS, job, move || {
         let (db, account, job) = of.clone();
