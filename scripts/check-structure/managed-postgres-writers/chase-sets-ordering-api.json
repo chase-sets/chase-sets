@@ -1,24 +1,35 @@
 {
   "dir": "bounded-contexts/ordering/features/orders/api/ordering-api",
-  "holds": "The native Ordering routes hold the append of an order that its buyer or seller cancels, with the purchase limits it gives back, and of a postage policy that is made, changed, activated or retired, and read purchases, sales, accepted offers, the orders of a checkout, order capacity, postage policies and review outcomes.",
-  "manifest": "7236ebe5205f0d813bab0762a79dcc8a6b0d7a85d39b76c9e245a826778b20b6",
+  "holds": "The native Ordering routes hold the append of the orders of a checkout, with the claims that keep a checkout, a purchase limit and a seller's open orders, the append of an order that its buyer or seller cancels, with the purchase limits it gives back, and of a postage policy that is made, changed, activated or retired, and read what a checkout can be bought from, purchases, sales, accepted offers, the orders of a checkout, order capacity, postage policies and review outcomes.",
+  "manifest": "68a6a7d0e7ee8c2d3e89aab409ac22989cb2ce9ed5e1f63cba8a57a06202adb9",
   "through": [
     "chase-sets-api-mounts",
     "chase-sets-event-store",
+    "chase-sets-ordering-offer-acceptance-runner",
     "chase-sets-ordering-review-opportunity-runner",
     "chase-sets-ordering-support-cancellation-runner",
     "chase-sets-projection-runner"
   ],
   "consumers": {
-    "src/cancel.rs": "fe2be933a37a7ff1ead7ed580ff2bfde9275af71f7abf84b071a317f65858c61",
-    "src/changes.rs": "c271ad8d03855cce3c224100480d3df6bf3c76bd6e287ee3c2d22f1549b922f8",
-    "src/checkout.rs": "0f2148bcb508160344c553e6737497ca13fffb457d37179a911aad954e630511",
-    "src/incumbent_tests.rs": "9faa9f055d4ac9c04baa0bd75a08a98cff47100bd2c1b76f90db1aaf1f0ac928",
-    "src/lib.rs": "f32f998b9c90c602a42311c1e0a834a7750729db00ff292e1b3d67529debb1e3",
+    "src/cancel.rs": "6ca77e7228fd43a02b5db61ea7e0172fce07db8e2c58a015a7d44f290bfe060d",
+    "src/changes.rs": "3224fe20b2e762d98dee9ae54f699934bb50b1af9e89075ac19c77c729382fc4",
+    "src/checkout.rs": "2a5d849cc0573c057231487f8824d37dc591cc9e52516c6bf7970d1aeffc7d2f",
+    "src/checkout/asked.rs": "460541e959cd895a4c2655769406aa79fa95e0b35da6e7ba7912e5549199b074",
+    "src/checkout/claims.rs": "2941719e183222d0d103a9a46e2bc33155b6adf46f130b12d505b4b7a49a93de",
+    "src/checkout/confirm.rs": "ed1d3e16f8911743d0b030b2d8237fac5b6670d550f5db7ca1b1ca5c555fc513",
+    "src/checkout/fee.rs": "605767009dd70e499b699b9837dcf350f73b2d5c3e994e154931993a5b14ab3a",
+    "src/checkout/holds.rs": "5f440a9dcca900627fbadd3ae6317905081c6445f0aaf8ada3841b6ca5d0755f",
+    "src/checkout/plan.rs": "4ec755350d718d5e61c1c7b93ed407750884436c227a9d3e9097b891a773ef21",
+    "src/checkout/preview.rs": "0269b7c728b00829190650e6b7da133350f0c7d20cbcfa0612fad98b0b613b5a",
+    "src/checkout/promise.rs": "e42932f882fcbf450539832ca8367fb196eb131e10bb876fa34b40a3f6b782a7",
+    "src/checkout/supply.rs": "60193556f930e18ddc09eb6563a7e0cdc18a300a50968df5c8e4812055617523",
+    "src/checkout/triage.rs": "ecb876457679f9fb1687f3b54caf7728f6ce08020353865d896a5c3f75414b7b",
+    "src/incumbent_tests.rs": "12e12edaf6070ba18cc043d2f3fe22d3aac18f035d84af2cb01217364bd1c26b",
+    "src/lib.rs": "979b0b1c3c7f8fe3dc9e6d2bffdc4db1304d847f0f6eb4a57972772368f79bbe",
     "src/orders.rs": "f45949196338809e4d7dd3eb65b8f963154aed77f427475d60450e843d13fa56",
     "src/postage.rs": "9b0cf7b21d7b219783eec7fd7f419c6cd4e9b83d407030e281a9ebd5a4b6bbb3",
     "src/postage_changes.rs": "016afd9d781a06e4f66f7163876e3ea726115dedb98e2e5c0cfa5a5575af2e86",
     "src/review.rs": "748b76f2f04500068300575a7b79209932ad3bd9d821fac77107d197eac7b6d2",
-    "src/routes.rs": "1bc308d92e5d097b836a370aa67b4d2bc870a52cc8ebf9b935f1b5f40b621693"
+    "src/routes.rs": "a343570972f7959c46718a900c60afb59e3e5d6c5a7a83b42e7b2031626985e1"
   }
 }

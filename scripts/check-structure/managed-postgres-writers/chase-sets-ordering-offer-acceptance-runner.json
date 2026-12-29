@@ -10,7 +10,7 @@
     "src/money.rs": "ec912ee7bab7b998e63ffb1ce7b3ff90a0d9dcb8e1da97a3b8dd9583096000f4",
     "src/order.rs": "0542063959a52c4ac0082ac330f8543414e6c1450c9108ed4130fab14d30c996",
     "src/plan.rs": "dc52a1442f195e0b8fa9ea56d2390b086b3e593dce307c714b51c704ea52b739",
-    "src/postgres.rs": "642d67682474ece6536f5e4d7a324b6576b6bd716ec7e15f52c3d7db5ae8c6d7",
+    "src/postgres.rs": "ff7379d894c54f52bc5f8681fc8337a64ef2e6bb47c09315f254f72c3e1028a2",
     "src/rates.rs": "1e08bcf200072d678b74f961c07cd10baf9ad87db5c14f6c407b035cc1302f54",
     "src/tests.rs": "aa9bb2def74f9bbfa101bdc0106b18261a43cde93dcf8793bfd3b3374208e9c1"
   }
