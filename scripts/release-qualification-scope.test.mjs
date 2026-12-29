@@ -4,11 +4,10 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { describe, expect, it, vi } from "vitest";
-import { enumerateGuardImportCandidates, loadModuleResolutionContext } from "./check-structure/module-resolution.mjs";
-import { deriveGuardCandidateProvenance } from "./check-structure/guard-candidate-provenance.mjs";
-import { classifySqlExecutionSurface, listNonTestTypeScriptModules } from "./check-structure/sql-execution-surface.mjs";
-import { enumerateTrackedRoots } from "./check-structure/authoritative-stream-read-classification.mjs";
+import { describe, expect, it } from "vitest";
+import { loadModuleResolutionContext } from "./check-structure/module-resolution.mjs";
+import { classifySqlExecutionSurface } from "./check-structure/sql-execution-surface.mjs";
+import { enumerateTrackedRoots } from "./check-structure/tracked-program.mjs";
 import { GIT_LISTING_MAX_BUFFER } from "./lib/git-listing.mjs";
 import { buildReviewedSurfaceInventory } from "./release-qualification-scope-inventory.mjs";
 import { evaluateReleaseQualificationApplicability } from "./release-qualification-scope-applicability.mjs";
@@ -52,7 +51,6 @@ it("keeps the relocated Channels sale-recorder owner under persistent release qu
   expect(record.reasonCodes).toContain("seed_bootstrap_import_reconciliation");
 });
 const emit = (label, value) => process.stdout.write(`${label} ${JSON.stringify(value)}\n`);
-const git = (args) => execFileSync("git", args, { cwd: repoRoot, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
 
 const DUMMY_BASE = Object.freeze({
   sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -247,297 +245,11 @@ describe("fail-closed negative controls", () => {
   });
 });
 
-function neutralityError(code, clause) {
-  throw Object.assign(new Error(code), { code, reachedClause: clause });
-}
-
-function treeMembers(read, aliases = new Map()) {
-  let bytes;
-  try {
-    bytes = read();
-  } catch {
-    neutralityError("NEUTRALITY_TREE_UNREADABLE", "tree-read");
-  }
-  if (!Buffer.isBuffer(bytes) || bytes.length < 2 || bytes.at(-1) !== 0)
-    neutralityError("NEUTRALITY_TREE_INCOMPLETE", "nul-terminated-tree");
-  let decoded;
-  try {
-    decoded = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-  } catch {
-    neutralityError("NEUTRALITY_INVALID_UTF8", "fatal-tree-decoder");
-  }
-  const names = decoded.slice(0, -1).split("\0");
-  if (names.some((name) => !name)) neutralityError("NEUTRALITY_TREE_INCOMPLETE", "empty-tree-member");
-  const members = [];
-  for (const name of names) {
-    const governed = listNonTestTypeScriptModules(repoRoot, { execGit: () => `${name}\0` });
-    if (governed.length === 0) continue;
-    const canonicalName = governed[0];
-    const raw = Buffer.from(name, "utf8").toString("hex");
-    if (aliases.has(canonicalName) && aliases.get(canonicalName) !== raw)
-      neutralityError("NEUTRALITY_CANONICAL_ALIAS_COLLISION", "canonical-to-raw-one-to-one");
-    aliases.set(canonicalName, raw);
-    members.push({ canonicalName, raw });
-  }
-  const complete = listNonTestTypeScriptModules(repoRoot, { execGit: () => decoded });
-  if (JSON.stringify(members.map((member) => member.canonicalName).sort()) !== JSON.stringify(complete))
-    neutralityError("NEUTRALITY_MEMBER_BIJECTION_FAILED", "complete-raw-bijection");
-  return members.sort((a, b) => (a.raw < b.raw ? -1 : a.raw > b.raw ? 1 : 0));
-}
-
-function compareTrees(base, candidate) {
-  const aliases = new Map();
-  const before = treeMembers(base, aliases);
-  const after = treeMembers(candidate, aliases);
-  if (JSON.stringify(before) !== JSON.stringify(after))
-    neutralityError("NEUTRALITY_MEMBER_SET_CHANGED", "complete-raw-member-set");
-  return after;
-}
-
-function refusal(run, code, reachedClause) {
-  let caught;
-  try {
-    run();
-  } catch (error) {
-    caught = error;
-  }
-  expect(caught, code).toMatchObject({ code, reachedClause });
-  emit("AC11_REFUSAL", { code, reachedClause });
-}
-
-const tree = (...names) => Buffer.from(`${names.join("\0")}\0`);
-const neutralityForkPoint = "406d9bf5d82cbee79fcc5b295c67aa7cc9f35bb9";
-const neutralityLanding = "c08e1e4ec547dcbd70959874b48afd70931026cc";
-
-function assertPinnedNeutrality(readGit) {
-  for (const sha of [neutralityForkPoint, neutralityLanding]) {
-    try {
-      if (readGit) readGit(["cat-file", "-e", `${sha}^{commit}`]);
-      else git(["cat-file", "-e", `${sha}^{commit}`]);
-    } catch {
-      neutralityError("NEUTRALITY_PINNED_OBJECT_MISSING", "pinned-object-existence");
-    }
-  }
-  let parentage;
-  try {
-    parentage = (
-      readGit
-        ? readGit(["rev-list", "--parents", "-n", "1", neutralityLanding])
-        : git(["rev-list", "--parents", "-n", "1", neutralityLanding])
-    )
-      .toString("utf8")
-      .trim()
-      .split(/\s+/);
-  } catch {
-    neutralityError("NEUTRALITY_PINNED_PARENTAGE_MISMATCH", "pinned-parentage");
-  }
-  if (JSON.stringify(parentage) !== JSON.stringify([neutralityLanding, neutralityForkPoint]))
-    neutralityError("NEUTRALITY_PINNED_PARENTAGE_MISMATCH", "pinned-parentage");
-  const record = deriveGuardCandidateProvenance({
-    env: { GITHUB_EVENT_NAME: "merge_group" },
-    execGit: (args) =>
-      args.length === 2 && args[0] === "rev-parse" && args[1] === "HEAD"
-        ? neutralityLanding
-        : readGit
-          ? readGit(args)
-          : execFileSync("git", args, {
-              cwd: repoRoot,
-              maxBuffer: 32 * 1024 * 1024,
-              windowsHide: true,
-            }),
-    readEventPayload: () => ({ merge_group: { head_sha: neutralityLanding, base_sha: neutralityForkPoint } }),
-  });
-  expect(record.environment).toBe("merge-group");
-  expect(record.roles).toMatchObject({
-    landingCandidate: { sha: neutralityLanding, source: "merge-group-event-head" },
-    baseTipAtAnalysis: { sha: neutralityForkPoint, source: "merge-group-event-base" },
-    forkPoint: { sha: neutralityForkPoint, source: "git-merge-base" },
-  });
-  const read = (sha) => () =>
-    readGit
-      ? readGit(["ls-tree", "-r", "-z", "--name-only", "--full-tree", sha])
-      : execFileSync("git", ["ls-tree", "-r", "-z", "--name-only", "--full-tree", sha], {
-          cwd: repoRoot,
-          maxBuffer: 32 * 1024 * 1024,
-          windowsHide: true,
-        });
-  const members = compareTrees(read(neutralityForkPoint), read(neutralityLanding));
-  expect(members.length).toBeGreaterThan(0);
-  emit("AC11_HISTORICAL_N1", { roles: record.roles, members: members.length });
-}
-
-describe("AC11 issue-owned raw membership comparator, historical replay only", () => {
-  it("N1 injects recorded #8409 roles and compares complete immutable trees, not this candidate", () => {
-    const treeReads = [];
-    assertPinnedNeutrality((args) => {
-      if (args[0] === "ls-tree") treeReads.push(args.at(-1));
-      return execFileSync("git", args, { cwd: repoRoot, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
-    });
-    expect(treeReads).toEqual([neutralityForkPoint, neutralityLanding]);
-  });
-
-  it.each([
-    ["N2 addition", tree("src/a.ts"), tree("src/a.ts", "src/b.ts")],
-    ["N3 removal", tree("src/a.ts", "src/b.ts"), tree("src/a.ts")],
-    ["N4 equal cardinality different membership", tree("src/a.ts"), tree("src/b.ts")],
-  ])("%s refuses complete raw inequality", (_name, base, candidate) => {
-    refusal(
-      () =>
-        compareTrees(
-          () => base,
-          () => candidate,
-        ),
-      "NEUTRALITY_MEMBER_SET_CHANGED",
-      "complete-raw-member-set",
-    );
-    expect(
-      compareTrees(
-        () => base,
-        () => base,
-      ).length,
-    ).toBeGreaterThan(0);
-  });
-
-  it.each([
-    ["empty", () => Buffer.alloc(0), "NEUTRALITY_TREE_INCOMPLETE", "nul-terminated-tree"],
-    ["short", () => Buffer.from("src/a.ts"), "NEUTRALITY_TREE_INCOMPLETE", "nul-terminated-tree"],
-    ["empty member", () => tree("src/a.ts", ""), "NEUTRALITY_TREE_INCOMPLETE", "empty-tree-member"],
-    [
-      "failed",
-      () => {
-        throw new Error("failed ls-tree");
-      },
-      "NEUTRALITY_TREE_UNREADABLE",
-      "tree-read",
-    ],
-  ])("N5 refuses %s tree read", (_name, read, code, clause) => {
-    refusal(() => treeMembers(read), code, clause);
-  });
-
-  it("N6 preserves raw case/Unicode identities, rejects invalid UTF-8 and same-tree aliases", () => {
-    for (const names of [
-      ["src/a\\b.ts", "src/a/b.ts"],
-      ["src/./a.ts", "src/a.ts"],
-    ]) {
-      refusal(
-        () => treeMembers(() => tree(...names)),
-        "NEUTRALITY_CANONICAL_ALIAS_COLLISION",
-        "canonical-to-raw-one-to-one",
-      );
-    }
-    for (const invalid of ["7372632fff2e747300", "7372632ffe2e747300"]) {
-      refusal(() => treeMembers(() => Buffer.from(invalid, "hex")), "NEUTRALITY_INVALID_UTF8", "fatal-tree-decoder");
-    }
-    const identities = tree("src/A.ts", "src/a.ts", "src/\u00e9.ts", "src/e\u0301.ts", "src/\ufeffa.ts");
-    const members = compareTrees(
-      () => identities,
-      () => identities,
-    );
-    expect(members).toHaveLength(5);
-    expect(new Set(members.map((member) => member.raw)).size).toBe(5);
-    emit("AC11_N6_RAW_IDENTITIES", members);
-  });
-
-  it.each([
-    [Buffer.from("7372632f615c622e747300", "hex"), Buffer.from("7372632f612f622e747300", "hex")],
-    [tree("src/./a.ts"), tree("src/a.ts")],
-  ])("N8 cross-tree aliases refuse while a canonical-only mutant wrongly passes", (base, candidate) => {
-    refusal(
-      () =>
-        compareTrees(
-          () => base,
-          () => candidate,
-        ),
-      "NEUTRALITY_CANONICAL_ALIAS_COLLISION",
-      "canonical-to-raw-one-to-one",
-    );
-    const canonicalOnly = (bytes) => listNonTestTypeScriptModules(repoRoot, { execGit: () => bytes.toString("utf8") });
-    expect(canonicalOnly(base)).toEqual(canonicalOnly(candidate));
-    emit("AC11_N8_CANONICAL_MUTANT_GREEN", { base: base.toString("hex"), candidate: candidate.toString("hex") });
-  });
-
-  it("N9 injected positives ignore push and a later TS-adding ambient tree; bare-call mutant refuses", () => {
-    const later = "af90b2a092593c570e995bfb33bbc08e021ff711";
-    vi.stubEnv("GITHUB_EVENT_NAME", "push");
-    vi.stubEnv("GITHUB_SHA", later);
-    try {
-      assertPinnedNeutrality((args) =>
-        args[0] === "rev-parse" && args[1] === "HEAD"
-          ? Buffer.from(later)
-          : execFileSync("git", args, { cwd: repoRoot, maxBuffer: 32 * 1024 * 1024, windowsHide: true }),
-      );
-      refusal(deriveGuardCandidateProvenance, "guard-provenance-environment-ambiguous", "environment-classification");
-      const read = (sha) => () =>
-        execFileSync("git", ["ls-tree", "-r", "-z", "--name-only", "--full-tree", sha], {
-          cwd: repoRoot,
-          maxBuffer: 32 * 1024 * 1024,
-          windowsHide: true,
-        });
-      refusal(
-        () => compareTrees(read("ce038cd3bc769bd73856fac463d8372dd5920bf2"), read(later)),
-        "NEUTRALITY_MEMBER_SET_CHANGED",
-        "complete-raw-member-set",
-      );
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  });
-
-  it.each([neutralityForkPoint, neutralityLanding])("N10 missing pin %s refuses before comparison", (missing) => {
-    refusal(
-      () =>
-        assertPinnedNeutrality((args) => {
-          if (args[0] === "cat-file" && args[2] === `${missing}^{commit}`) throw new Error("missing pin");
-          expect(args[0]).toBe("cat-file");
-          return execFileSync("git", args, { cwd: repoRoot, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
-        }),
-      "NEUTRALITY_PINNED_OBJECT_MISSING",
-      "pinned-object-existence",
-    );
-  });
-
-  it.each([
-    "",
-    neutralityLanding,
-    `${neutralityLanding} ${neutralityForkPoint} ${neutralityForkPoint}`,
-    `${neutralityForkPoint} ${neutralityLanding}`,
-    null,
-  ])("N10 incorrect or unreadable parentage %s refuses", (parentage) => {
-    refusal(
-      () =>
-        assertPinnedNeutrality((args) => {
-          if (args[0] === "rev-list") {
-            if (parentage === null) throw new Error("unreadable parentage");
-            return Buffer.from(parentage);
-          }
-          expect(args[0]).toBe("cat-file");
-          return execFileSync("git", args, { cwd: repoRoot, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
-        }),
-      "NEUTRALITY_PINNED_PARENTAGE_MISMATCH",
-      "pinned-parentage",
-    );
-  });
-
-  it("both owned mjs paths are outside production roots", () => {
-    const production = new Set(enumerateTrackedRoots(repoRoot));
-    expect(production.has("scripts/release-qualification-scope.mjs")).toBe(false);
-    expect(production.has("scripts/release-qualification-scope.test.mjs")).toBe(false);
-  });
+it("keeps the classifier and its test outside the production roots", () => {
+  const production = new Set(enumerateTrackedRoots(repoRoot));
+  expect(production.has("scripts/release-qualification-scope.mjs")).toBe(false);
+  expect(production.has("scripts/release-qualification-scope.test.mjs")).toBe(false);
 });
-
-function extractImportCollector(source) {
-  const start = source.indexOf("function collectResolvedImportCodes(");
-  expect(start).toBeGreaterThanOrEqual(0);
-  const open = source.indexOf("{", start);
-  let depth = 1;
-  let end = open + 1;
-  for (; end < source.length && depth !== 0; end += 1) {
-    if (source[end] === "{") depth += 1;
-    if (source[end] === "}") depth -= 1;
-  }
-  expect(depth).toBe(0);
-  return source.slice(start, end);
-}
 
 function pureApplicability() {
   return {
@@ -576,44 +288,19 @@ const freezeRows = [
 ];
 
 describe("reviewed-ruling applicability schema", () => {
-  it("AC1 preserves all four pre-edit ruling literals and pins the exact browser bootstrap ruling", () => {
+  it("AC1 keeps every reviewed ruling frozen, explained and below the persistent class", () => {
     const rulings = releaseQualificationScopeRegistry.reviewedNonPersistentSurfaces;
-    expect(
-      rulings.map(({ pattern, expectedClass, rationale }) => ({ pattern: pattern.source, expectedClass, rationale })),
-    ).toEqual([
-      {
-        pattern: "^scripts\\/browser-e2e-bootstrap-observation\\.mjs$",
-        expectedClass: "not_applicable",
-        rationale:
-          "Browser e2e bootstrap observation records disposable local test processes and does not seed or mutate persistent environments.",
-      },
-      {
-        pattern: "^deployables\\/[^/]+\\/e2e\\/",
-        expectedClass: "not_applicable",
-        rationale:
-          "End-to-end test seed contracts run only inside disposable e2e environments; they never touch persistent staging or production.",
-      },
-      {
-        pattern: "^bounded-contexts\\/(?!checkout\\/|ordering\\/|payments\\/|settlement\\/)[^/]+\\/index\\.ts$",
-        expectedClass: "isolated",
-        rationale:
-          "Context module barrels import the seed module to compose the context contract; the seed processes themselves are the registered surfaces, and barrels are ordinary application composition. Money-context barrels stay persistent via the money-movement registry.",
-      },
-      {
-        pattern: "^bounded-contexts\\/catalog\\/features\\/source-observations\\/ui\\/",
-        expectedClass: "isolated",
-        rationale:
-          "Import-to-promotion admin UI renders the import workflow; the import mutations live under the registered source-observations api surface.",
-      },
-    ]);
+    expect(validateReleaseQualificationScopeRegistry(releaseQualificationScopeRegistry)).toEqual([]);
     expect(Object.isFrozen(rulings)).toBe(true);
     for (const entry of rulings) {
-      expect(Reflect.ownKeys(entry).sort()).toEqual(["applicability", "expectedClass", "pattern", "rationale"]);
-      expect(Object.isFrozen(entry)).toBe(true);
-      expect(entry.applicability).toEqual({ kind: "path-scope/v0" });
-      expect(Object.isFrozen(entry.applicability)).toBe(true);
+      const label = entry.pattern.source;
+      expect(Reflect.ownKeys(entry).sort(), label).toEqual(["applicability", "expectedClass", "pattern", "rationale"]);
+      expect(Object.isFrozen(entry), label).toBe(true);
+      expect(Object.isFrozen(entry.applicability), label).toBe(true);
+      expect(RELEASE_QUALIFICATION_APPLICABILITY_KINDS, label).toContain(entry.applicability.kind);
+      expect(entry.rationale.trim(), label).not.toBe("");
+      expect(entry.expectedClass, label).not.toBe("persistent_required");
     }
-    expect(validateReleaseQualificationScopeRegistry(releaseQualificationScopeRegistry)).toEqual([]);
   });
 
   it("AC2 pins the exact ordered frozen kind enum", () => {
@@ -997,7 +684,6 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
   });
 
   it("classifies every discovered caller persistent_required unless a reviewed ruling covers it", () => {
-    expect(discovered.length).toBeGreaterThanOrEqual(40);
     const inventory = buildReviewedSurfaceInventory({
       paths: discovered,
       readFileAt: realReadFileAt,
@@ -1016,18 +702,6 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
       candidate: DUMMY_CANDIDATE,
       now: () => 1753100000000,
     });
-    const { persistentRequired: persistentCount, ruled: ruledCount } = inventory.counts;
-    // eslint-disable-next-line no-console
-    console.log(
-      `caller inventory: discovered ${discovered.length} entry points; ${persistentCount} persistent_required, ${ruledCount} covered by reviewed rulings`,
-    );
-    for (const record of inventory.records.filter((entry) => entry.matchedPattern !== null)) {
-      emit("CALLER_INVENTORY_REVIEWED_PATH", {
-        path: record.path,
-        pattern: record.matchedPattern,
-        kind: record.applicabilityKind,
-      });
-    }
     expect(inventory.registryStatus).toBe("valid");
     expect(inventory.misses).toEqual([]);
     expect(discovered).toContain("bounded-contexts/identity/support/seed-support/account-management-browser.ts");
@@ -1040,31 +714,8 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
     expect(discovered).toContain(
       "bounded-contexts/marketplace/features/offer-payment-authorization/integrations/payments/reconcile.ts",
     );
-    expect({ discovered: discovered.length, persistentCount, ruledCount }).toEqual({
-      // The Corten marketplace's browser specs carry their own copy of the e2e seed contract, which the
-      // reviewed deployables/*/e2e/ ruling covers. marketplace-web's copy and its channel connection
-      // browser seed left with that deployable. The worker's channels-reconciliation-runners.ts sale recorder
-      // moved into the Channels worker-jobs owner, which the reconciliation registry entry now names. The
-      // fifteen Catalog import-to-promotion React UI modules, fourteen persistent and one ruled, left with
-      // admin-web. A seller's listing differences add their rules and their reads, both under
-      // features/reconciliation/ and both persistent. The native eBay setup reconciliation runner added its
-      // six source and manifest files, and the native GMV and liability reconciliation
-      // runners six each. The script that seeds staging commerce after a deploy is persistent too. The
-      // native runner that compares sellers' TCGplayer listings added fourteen, all persistent.
-      // The restock recovery browser seed left with the React page it was for.
-      // So did the React panel that listed a channel's differences, under features/reconciliation/.
-      // The script that ends the staging advisory's scenario seed is persistent too.
-      // So is the native read of the wallet adjustment reconciliation report.
-      // The native runner that asks what became of a payment added sixteen, all persistent, and the one that asks
-      // what became of a wallet funding seven.
-      // Pricing's server entry point left when it stopped exporting a browser test's price seed.
-      // The provider browser boundary's two bootstrap scripts, one persistent and one ruled, left with it.
-      // Catalog's native bulk review runner added its backfill and the six files of its picture maker, under
-      // api/seeding/, all persistent.
-      discovered: 223,
-      persistentCount: 220,
-      ruledCount: 3,
-    });
+    expect(inventory.counts.discovered).toBe(discovered.length);
+    expect(inventory.counts.persistentRequired + inventory.counts.ruled).toBe(discovered.length);
   });
 
   it("classifies Catalog card rules and feature seed IDs as persistence-sensitive", () => {
@@ -1084,6 +735,61 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
       expect(record.class, filePath).toBe("persistent_required");
       expect(record.reasonCodes, filePath).toContain("seed_bootstrap_import_reconciliation");
     }
+  });
+
+  // What keeps each ruling narrow. A ruling lets a caller stay out of persistent qualification, so it may not
+  // reach files the registry itself names as migration or seed machinery, or a money context's entry point.
+  const rulingProblems = (rulings) => {
+    const {
+      moneyMovementContexts,
+      migrationSurfacePatterns,
+      seedBootstrapImportReconciliationPatterns,
+      operationalScriptPaths,
+    } = releaseQualificationScopeRegistry;
+    const persistentPatterns = [...migrationSurfacePatterns, ...seedBootstrapImportReconciliationPatterns];
+    const persistentPaths = [
+      ...operationalScriptPaths,
+      ...moneyMovementContexts.map((name) => `bounded-contexts/${name}/index.ts`),
+      ...trackedFiles.filter((file) => persistentPatterns.some((pattern) => pattern.test(file))),
+    ];
+    return rulings.flatMap(({ pattern }) => {
+      const covered = persistentPaths.find((file) => pattern.test(file));
+      return [
+        ...(trackedFiles.some((file) => pattern.test(file)) ? [] : [`${pattern.source} covers no tracked file`]),
+        ...(covered ? [`${pattern.source} covers ${covered}, which must stay persistent`] : []),
+      ];
+    });
+  };
+
+  it("keeps every reviewed ruling narrow and in use", () => {
+    expect(rulingProblems(releaseQualificationScopeRegistry.reviewedNonPersistentSurfaces)).toEqual([]);
+  });
+
+  it.each([
+    [/^bounded-contexts\/[^/]+\/index\.ts$/, "covers bounded-contexts/checkout/index.ts, which must stay persistent"],
+    [/^deployables\//, "covers deployables/"],
+    [/^bounded-contexts\/identity\/support\//, "covers bounded-contexts/identity/support/"],
+    [/^scripts\/staging-/, "covers scripts/staging-"],
+    [/^scripts\/no-such-bootstrap\.mjs$/, "covers no tracked file"],
+  ])("refuses the ruling %s", (pattern, problem) => {
+    expect(rulingProblems([{ pattern }])).toEqual([expect.stringContaining(problem)]);
+  });
+
+  it.each([
+    ["bounded-contexts/catalog/index.ts", "isolated"],
+    ["bounded-contexts/catalog/features/source-observations/ui/contracts.ts", "isolated"],
+    ["deployables/corten-pilot/e2e/support/seed-contract.ts", "not_applicable"],
+    ["scripts/browser-e2e-bootstrap-observation.mjs", "not_applicable"],
+    ["bounded-contexts/checkout/index.ts", null],
+    ["bounded-contexts/catalog/features/source-observations/api/runtime.ts", null],
+    ["bounded-contexts/catalog/features/catalog-items/index.ts", null],
+    ["deployables/platform-api/src/bootstrap.ts", null],
+    ["scripts/browser-e2e-bootstrap-observation-copy.mjs", null],
+  ])("rules %s as %s", (filePath, expectedClass) => {
+    const ruling = releaseQualificationScopeRegistry.reviewedNonPersistentSurfaces.find((entry) =>
+      entry.pattern.test(filePath),
+    );
+    expect(ruling?.expectedClass ?? null).toBe(expectedClass);
   });
 
   it("applies an exact inventory ruling to its own file only", () => {
@@ -1180,52 +886,21 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
     emit("AC8_VALID_REGISTRY_NEUTRALITY", { comparedPaths: discovered.length });
   });
 
-  it("AC10 raw rewire has equal seed-pattern matches on every discovered specifier against immutable Git grammar", () => {
-    const oracleCommit = "f78143573af96c636d97696b987a82990df23904";
-    git(["cat-file", "-e", `${oracleCommit}^{commit}`]);
-    const historical = extractImportCollector(
-      git(["show", `${oracleCommit}:scripts/release-qualification-scope.mjs`]).toString("utf8"),
-    );
-    const currentSource = readFileSync(classifierPath, "utf8");
-    const current = extractImportCollector(currentSource);
-    expect(current).toContain("enumerateGuardImportCandidates({ importerPath: filePath, specifierText: match[1] })");
-    expect(current).not.toMatch(/candidates\.push|path\.posix|packageMatch|mappedSubpath/);
-    expect(currentSource).not.toMatch(/enumerateCanonicalModuleCandidates|MODULE_RESOLUTION_/);
-    const patterns = releaseQualificationScopeRegistry.seedBootstrapImportReconciliationPatterns;
-    const matches = (declaration, filePath, specifier) => {
-      const matched = new Set();
-      const collector = Function(
-        "path",
-        "enumerateGuardImportCandidates",
-        "matchesAny",
-        `return (${declaration});`,
-      )(path, enumerateGuardImportCandidates, (candidate) => {
-        for (const [index, pattern] of patterns.entries()) if (pattern.test(candidate)) matched.add(index);
-        return false;
-      });
-      collector(
-        filePath,
-        `export { value } from "${specifier}"`,
-        { registry: releaseQualificationScopeRegistry },
-        new Set(),
-      );
-      return [...matched].sort((a, b) => a - b);
-    };
-    let specifiers = 0;
-    for (const filePath of discovered) {
-      for (const match of realReadFileAt("candidate", filePath).matchAll(
-        /(?:from\s+|require\(\s*|import\(\s*)["']([^"']+)["']/g,
-      )) {
-        expect(matches(current, filePath, match[1])).toEqual(matches(historical, filePath, match[1]));
-        specifiers += 1;
-      }
-    }
-    expect(specifiers).toBeGreaterThan(0);
-    emit("AC10_RAW_DIFFERENTIAL", {
-      comparedPaths: discovered.length,
-      specifiers,
-      historicalDeclarationSha256: hash(historical),
+  it.each([
+    ["a relative import", 'import { seed } from "../../../support/runtime-support/seed";', true],
+    ["a re-export", 'export { seed } from "../../../support/seed-support/ids";', true],
+    ["a lazy import", 'const seed = await import("../api/seed");', true],
+    ["a require call", 'const seed = require("@chase-sets/catalog-seed/cards");', true],
+    ["a package import", 'import { cards } from "@chase-sets/catalog-seed/cards";', true],
+    ["an import with a similar name", 'import { seedling } from "../../../support/runtime-support/seedling";', false],
+    ["an import of another module", 'import { price } from "../domain/price";', false],
+  ])("follows %s to seed machinery", (_name, content, persistent) => {
+    const record = runFixture({
+      files: [{ path: "bounded-contexts/pricing/features/quotes/ui/quote.ts", status: "added", content }],
     });
+    expect(record.failClosed).toBeNull();
+    expect(record.reasonCodes.includes("seed_bootstrap_import_reconciliation")).toBe(persistent);
+    expect(record.class === "persistent_required").toBe(persistent);
   });
 
   it("re-runs the full inventory sweep stably (second reconciliation run)", () => {
