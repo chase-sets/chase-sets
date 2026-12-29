@@ -899,10 +899,10 @@ mod tests {
         assert_eq!(base_36(0), "0");
         assert_eq!(base_36(u32::MAX), "1z141z3");
         for (value, hash) in [
-            (json!([]), "@empty"),
+            (json!([]), "cr_w7k42t"),
             (
                 json!({ "b": 1.0, "a": "\u{1f409}", "B": [null, true], "a_b": {} }),
-                "@mixed",
+                "cr_ubjog2",
             ),
         ] {
             assert_eq!(hashed(&value), hash, "{value}");
