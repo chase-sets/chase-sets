@@ -1,6 +1,6 @@
 # Public Presence API
 
-Seven reads and five changes: what visitors see of the waitlist and the promo bar, what the staff who look
+Eight reads and five changes: what visitors see of the waitlist and the promo bar, what the staff who look
 after both see, and the messages they put up. They are for the [native platform API](../../../../../deployables/platform-api/native/README.md). The
 TypeScript routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `public-presence`. Both read
 and write the same tables, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT` hands single
@@ -12,6 +12,7 @@ routes back, such as `PUT /api/public-presence/admin/promo-bar-messages/{message
 | `GET /waitlist/{signupId}/referral-summary` | nothing | `standing.rs` |
 | `GET /promo-bar-messages` | nothing | `promo.rs` |
 | `GET /admin/waitlist` and `/admin/waitlist/metrics` | `public-presence.view` | `waitlist.rs` |
+| `GET /admin/waitlist/export` | `public-presence.view` | `waitlist.rs` |
 | `GET /admin/waitlist/campaign-analytics` | `public-presence.view` | `campaign.rs` |
 | `GET /admin/promo-bar-messages` | `public-presence.view` | `promo.rs` |
 | `POST /admin/promo-bar-messages` | `public-presence.view` | `promo.rs`, with `message.rs` |
@@ -25,8 +26,7 @@ routes back, such as `PUT /api/public-presence/admin/promo-bar-messages/{message
 
 1. `GET /policy-values`, which is put together from the policies of other contexts and names its own
    `Cache-Control`.
-2. `GET /admin/waitlist/export`, which answers with a file.
-3. What the waitlist is told: a signup, what someone sells, a referral link, a wave that is let in and what a
+2. What the waitlist is told: a signup, what someone sells, a referral link, a wave that is let in and what a
    visitor did on the page.
 
 A test fails when the context has a route that is neither served nor in this list.
@@ -82,6 +82,8 @@ looks into Identity's `event_store_events`.
     the TypeScript tells it. Nothing writes either.
 14. A signup at an infinite time makes every `/referral-summary` 500, where the TypeScript answers. Nothing
     writes one.
+15. `/admin/waitlist/export` is a file of the first 500 signups that `/admin/waitlist` would list. It takes the
+    same `role`, `interest`, `search` and `sort`, and passes over a page.
 
 Of a change:
 

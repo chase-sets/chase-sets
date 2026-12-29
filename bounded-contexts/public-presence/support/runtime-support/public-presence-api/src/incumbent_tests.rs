@@ -124,6 +124,13 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             API,
+            "app.get(\"/waitlist/export\", async (c) => {",
+            ROUTE,
+            0x1,
+        ),
+        (API, "function csvCell(", "\n}\n", 0x2),
+        (
+            API,
             "app.get(\"/waitlist/metrics\", async (c) => {",
             ROUTE,
             0xa972_1fc7_c294_c458,
@@ -367,8 +374,7 @@ const PARTS: [(&str, &str, &str); 6] = [
 ];
 
 /// What is left to the TypeScript. The README says why.
-const LEFT: [&str; 7] = [
-    "GET /api/public-presence/admin/waitlist/export",
+const LEFT: [&str; 6] = [
     "GET /api/public-presence/policy-values",
     "POST /api/public-presence/admin/waitlist/referral-link/provision",
     "POST /api/public-presence/analytics/waitlist",

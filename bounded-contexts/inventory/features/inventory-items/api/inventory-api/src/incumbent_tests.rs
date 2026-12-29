@@ -49,6 +49,7 @@ const IMPORTS: &str = include_str!("../../../../import-batches/read-model/querie
 const SHADOWS: &str = include_str!("../../../../import-batches/read-model/connector-shadows.ts");
 const REVIEW: &str = include_str!("../../../../import-batches/domain/import-batch-review.ts");
 const PROFILES: &str = include_str!("../../../../import-batches/domain/import-source-profiles.ts");
+const IMPORT_CSV: &str = include_str!("../../../../import-batches/domain/csv.ts");
 const HELD: &str = include_str!("../../../../import-batches/domain/row-held-reason.ts");
 const JOB_KINDS: &str = include_str!("../../../../import-batches/domain/job-kinds.ts");
 const LEDGER_ROUTES: &str = include_str!("../../../../import-batches/api/ledger-route.ts");
@@ -395,6 +396,49 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0x9067_49d4_f76e_53a1,
         ),
+        (
+            IMPORT_ROUTES,
+            "app.get(\"/templates/native-csv\", async (c) => {",
+            "\n  });\n",
+            0x1,
+        ),
+        (
+            IMPORT_ROUTES,
+            "app.get(\"/exports/native-csv\", async (c) => {",
+            "\n  });\n",
+            0x2,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "    getNativeCsvTemplate: async (params) => {",
+            "\n    resolveAccountSkuMappingsToInventoryItems:",
+            0x3,
+        ),
+        (
+            IMPORT_CSV,
+            "export const nativeInventoryImportCsvTemplateHeaders = [",
+            "\n/**\n",
+            0x4,
+        ),
+        (
+            IMPORT_CSV,
+            "function nativeInventoryExportOptionColumns(",
+            "\nfunction parseRecords(",
+            0x5,
+        ),
+        (
+            QUERIES,
+            "export async function listNativeInventoryExportItems(",
+            "\n}\n",
+            0x6,
+        ),
+        (
+            LEDGER_ROUTES,
+            "  app.get(\"/template.csv\", (c) =>",
+            "\n  );\n",
+            0x7,
+        ),
+        (LEDGER, "export const ledgerHeader =", "\nconst columns", 0x8),
         (LEDGER_ROUTES, "const uuid =", ";\n", 0x4e66_8b44_f98f_d500),
         (
             LEDGER_ROUTES,
@@ -931,12 +975,9 @@ fn a_kind_is_named_in_the_same_words() {
 
 const BASE: &str = "/api/inventory";
 
-/// A file, or a stream of events. `relayed` names the one list of a rule's own that is left as well.
-const LEFT: [&str; 4] = [
-    "/api/inventory/import-batches/exports/native-csv",
+/// A stream of events. `relayed` names the one list of a rule's own that is left as well.
+const LEFT: [&str; 1] = [
     "/api/inventory/import-batches/jobs/{jobId}/events",
-    "/api/inventory/import-batches/templates/native-csv",
-    "/api/inventory/switching-tools/template.csv",
 ];
 
 /// The function that registers the routes of each part, and the file that has it.

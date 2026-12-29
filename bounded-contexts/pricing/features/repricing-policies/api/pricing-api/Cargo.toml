@@ -5,7 +5,6 @@ edition = "2024"
 publish = false
 
 [dependencies]
-bytes = "1"
 chase-sets-api-mounts = { path = "../../../../../../infrastructure/bounded-context-runtime/native-api-mounts" }
 chase-sets-event-store = { path = "../../../../../../infrastructure/event-core-postgres/native-event-store" }
 chase-sets-owner-writes = { path = "../../../../../../infrastructure/event-core-postgres/native-owner-writes" }

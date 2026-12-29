@@ -20,6 +20,7 @@ const STANDING: &str = "/api/public-presence/waitlist/{signupId}/referral-summar
 const PROMO_BAR: &str = "/api/public-presence/promo-bar-messages";
 const WAITLIST: &str = "/api/public-presence/admin/waitlist";
 const METRICS: &str = "/api/public-presence/admin/waitlist/metrics";
+const EXPORT: &str = "/api/public-presence/admin/waitlist/export";
 const CAMPAIGN: &str = "/api/public-presence/admin/waitlist/campaign-analytics";
 const MESSAGES: &str = "/api/public-presence/admin/promo-bar-messages";
 const MESSAGE: &str = "/api/public-presence/admin/promo-bar-messages/{messageId}";
@@ -79,6 +80,7 @@ pub static CONTEXT: Context = Context {
                 WAITLIST,
                 Waits::On(&["public-presence-waitlist-projection"]),
             ),
+            of_staff(EXPORT, Waits::All),
             of_staff(METRICS, Waits::All),
             of_staff(CAMPAIGN, Waits::All),
             of_staff(MESSAGES, Waits::All),
@@ -179,6 +181,7 @@ impl Routes {
             }
             PROMO_BAR => promo::shown(db).await,
             WAITLIST => waitlist::list(db, &call.query).await,
+            EXPORT => waitlist::export(db, &call.query).await,
             METRICS => match waves::in_force(db).await? {
                 Ok(waves) => waitlist::metrics(db, &waves).await,
                 Err(refusal) => Ok(refusal),

@@ -10,7 +10,7 @@ use crate::{
     upload::Line,
 };
 use chase_sets_api_mounts::{
-    Answer, Caller, Failed, File,
+    Answer, Bytes, Caller, Failed, File,
     csv::{self, Lines, Quotes, Style},
     rows::{self, Bind},
 };
@@ -119,7 +119,7 @@ struct Reading {
 }
 
 impl Reading {
-    async fn page(self) -> Result<(bytes::Bytes, Option<Self>), Failed> {
+    async fn page(self) -> Result<(Bytes, Option<Self>), Failed> {
         let mut binds = vec![
             Bind::Text(&self.job),
             Bind::Whole(self.after.unwrap_or(i64::MIN)),

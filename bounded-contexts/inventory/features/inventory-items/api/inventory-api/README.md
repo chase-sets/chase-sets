@@ -1,11 +1,11 @@
 # Inventory API
 
-Nineteen reads of what a seller has in stock, where it came from and where it may be sold, two changes
+Twenty-two reads of what a seller has in stock, where it came from and where it may be sold, two changes
 of where it is kept and two of how much there is, under `/api/inventory`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `inventory`. Both read and write the
 same tables, so requests may be split between them, and either answers a change the other made. Nothing
-here sends a file or asks for work.
+here asks for work.
 
 | Route | Handler |
 | --- | --- |
@@ -28,6 +28,9 @@ here sends a file or asks for work.
 | `GET /import-batches/sources` | `imports.rs` |
 | `GET /import-batches/{id}` | `imports.rs` |
 | `GET /import-batches/jobs/{jobId}` | `imports.rs` |
+| `GET /import-batches/templates/native-csv` | `files.rs` |
+| `GET /import-batches/exports/native-csv` | `files.rs` |
+| `GET /switching-tools/template.csv` | `files.rs` |
 | `GET /switching-tools` | `switching.rs`, `comparison.rs` |
 | `GET /channel-skus` | `channel_skus.rs` |
 | `GET /channel-skus/items` | `channel_skus.rs` |
@@ -37,9 +40,7 @@ The host relays the rest:
 
 1. Every other change. A test names each of them, and fails when a route is neither here nor there.
 2. `GET /channel-skus/items?group=awaiting-form`: it keeps what its reader was shown.
-3. The files: `GET /import-batches/templates/native-csv`, `GET /import-batches/exports/native-csv` and
-   `GET /switching-tools/template.csv`.
-4. The stream `GET /import-batches/jobs/{jobId}/events`.
+3. The stream `GET /import-batches/jobs/{jobId}/events`.
 
 `selection.rs` reads a card's product schema: which options were chosen, which are graded and which are
 still to choose. `import_sources.json` holds the source profiles as `GET /import-batches/sources` tells
@@ -158,8 +159,9 @@ For its changes it also needs:
    that leaves some out as well.
 4. A stored option that cannot be read is left out of its item, and the item is told with the others. A
    card whose choices cannot be read costs its items their summary, has no way to be counted in, and
-   leaves a listing of it only to be ignored. The export marks such an option and logs how many there
-   are, in the TypeScript alone, to which it is left.
+   leaves a listing of it only to be ignored. The export marks such an option, and once all of it is on
+   its way the host logs how many items have one, with the ids of 50, as
+   `inventory.export.options-unreadable`.
 5. An item tells what was paid for each of its lots from its own events, which are read whole. Where they
    do not agree with each other or with the item it is 400 `validation_failed`, and tells nothing.
 6. A record is compared with the stock as it is at one moment: every statement of
@@ -184,6 +186,11 @@ For its changes it also needs:
 14. A change of stock that waited 5 seconds for another one is always 409 `conflict` here.
 15. A sale whose key was taken and never ended is 503 `offline_sale_unconfirmed` here. The TypeScript looks
     for its event first. No sale leaves such a key: it is taken and ended in one transaction.
+16. The export says which items it has, in which order, and which options have a column at one moment. It
+    then reads 2,000 items at a time, each page once the one before it is on its way, so an item that
+    changes meanwhile is told as it is when its page is read. The TypeScript reads all of them at once. When a page
+    cannot be read, or an item has an option by then that has no column, the connection ends before the end of the
+    file, which no caller takes for all of it. The first page is read before the answer begins, and then it is 500.
 
 ## Proof
 

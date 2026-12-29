@@ -10,6 +10,7 @@ mod certificates;
 mod channel_skus;
 mod collisions;
 mod comparison;
+mod files;
 mod imports;
 #[cfg(test)]
 mod incumbent_tests;

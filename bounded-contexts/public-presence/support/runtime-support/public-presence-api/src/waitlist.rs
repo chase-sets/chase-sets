@@ -2,12 +2,13 @@
 
 use crate::waves::Wave;
 use chase_sets_api_mounts::{
-    Answer, Failed, Page, Query,
+    Answer, Failed, File, Page, Query,
+    csv::{self, Lines, Quotes, Style},
     rows::{self, Bind},
 };
 use chase_sets_event_store::Pool;
 use chase_sets_projection_runner::js;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::{
     sync::{Mutex, PoisonError},
     time::{Duration, Instant},
@@ -48,6 +49,10 @@ impl Asked {
         self.texts.push(text);
         let place = format!("${}", self.texts.len());
         self.only += &format!(" AND {}", condition.replace('$', &place));
+    }
+
+    fn binds(&self) -> Vec<Bind<'_>> {
+        self.texts.iter().map(|text| Bind::Text(text)).collect()
     }
 
     fn of(query: &Query) -> Self {
@@ -95,11 +100,81 @@ pub async fn list(db: &Pool, query: &Query) -> Result<Answer, Failed> {
         Ok(page) => page,
         Err(refusal) => return Ok(refusal),
     };
-    let Asked { from, only, texts } = Asked::of(query);
-    let mut binds: Vec<Bind<'_>> = texts.iter().map(|text| Bind::Text(text)).collect();
+    let asked = Asked::of(query);
+    let Asked { from, only, .. } = &asked;
     let sql = format!("SELECT count(*)::int4 AS total FROM {from} AS signups WHERE {only}");
-    let total = rows::all(db, &sql, &binds).await?;
+    let total = rows::all(db, &sql, &asked.binds()).await?;
     let total = total.first().and_then(|row| row.get("total")).cloned();
+    let items = signups(db, query, &asked, &page).await?;
+    let count = items.len();
+    Ok(Answer::ok(json!({
+        "items": items,
+        "total": total.ok_or_else(rows::unread)?,
+        "count": count,
+    })))
+}
+
+/// The columns of the file.
+pub const EXPORTED: [&str; 16] = [
+    "email",
+    "role",
+    "interests",
+    "page_path",
+    "referrer",
+    "utm_source",
+    "utm_medium",
+    "utm_campaign",
+    "referred_by_signup_id",
+    "referral_count",
+    "games",
+    "has_store_link",
+    "store_url",
+    "inventory_size",
+    "submitted_at",
+    "updated_at",
+];
+/// How many signups the file has at most.
+pub const MOST_EXPORTED: i64 = 500;
+
+/// `GET /admin/waitlist/export`
+pub async fn export(db: &Pool, query: &Query) -> Result<Answer, Failed> {
+    let page = Page {
+        limit: MOST_EXPORTED,
+        offset: 0,
+    };
+    let signups = signups(db, query, &Asked::of(query), &page).await?;
+    let mut lines = Lines::new(Style {
+        quotes: Quotes::Always,
+        guarded: &[],
+    });
+    lines.add(EXPORTED);
+    for signup in &signups {
+        lines.add(EXPORTED.map(|column| cell(&signup[column])));
+    }
+    let name = "chase-sets-waitlist.csv";
+    let file = File::whole(csv::MEDIA, name, lines.into_bytes());
+    Ok(Answer::file(file))
+}
+
+/// `csvCell`: what a list holds stands between semicolons.
+fn cell(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::String(text) => text.clone(),
+        Value::Array(parts) => parts.iter().map(cell).collect::<Vec<_>>().join("; "),
+        other => other.to_string(),
+    }
+}
+
+/// A page of the signups that are asked for.
+async fn signups(
+    db: &Pool,
+    query: &Query,
+    asked: &Asked,
+    page: &Page,
+) -> Result<Vec<Map<String, Value>>, Failed> {
+    let Asked { from, only, .. } = asked;
+    let mut binds = asked.binds();
     let by_referrals = match query.get("sort") {
         Some("referrals") => "referral_count DESC, ",
         _ => "",
@@ -115,13 +190,7 @@ pub async fn list(db: &Pool, query: &Query) -> Result<Answer, Failed> {
         WHERE {only} ORDER BY {by_referrals}updated_at DESC, signup_id DESC \
         LIMIT ${limit} OFFSET ${offset}"
     );
-    let items = rows::all(db, &sql, &binds).await?;
-    let count = items.len();
-    Ok(Answer::ok(json!({
-        "items": items,
-        "total": total.ok_or_else(rows::unread)?,
-        "count": count,
-    })))
+    rows::all(db, &sql, &binds).await
 }
 
 /// `GET /admin/waitlist/metrics`
@@ -250,6 +319,20 @@ mod tests {
                 texts: texts.iter().map(|text| (*text).to_owned()).collect(),
             };
             assert_eq!(Asked::of(&Query::parse(Some(query))), wanted, "{query}");
+        }
+    }
+
+    #[test]
+    fn a_cell_holds_a_text_or_a_list_of_them() {
+        for (value, told) in [
+            (json!(null), ""),
+            (json!("=a"), "=a"),
+            (json!(3), "3"),
+            (json!(false), "false"),
+            (json!([]), ""),
+            (json!(["a", null, "b;"]), "a; ; b;"),
+        ] {
+            assert_eq!(cell(&value), told, "{value}");
         }
     }
 

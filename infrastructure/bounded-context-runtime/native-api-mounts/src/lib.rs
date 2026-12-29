@@ -18,6 +18,7 @@ mod reaction;
 mod route_waits;
 pub mod rows;
 
+pub use bytes::Bytes;
 pub use commits::Commits;
 pub use file::{File, Rest};
 pub use freshness::{
@@ -29,7 +30,6 @@ pub use page::Page;
 pub use query::Query;
 pub use reaction::{Reaction, Reader};
 
-use bytes::Bytes;
 use chase_sets_event_store::{DbError, Pool, StoreError, Trace};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use serde_json::{Value, json};
