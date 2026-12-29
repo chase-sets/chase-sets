@@ -1699,7 +1699,9 @@ const CHECKOUT_SESSIONS: &str = "/api/marketplace/account/checkout-sessions/";
 ///
 /// `chk_cart_2x1` was started from a cart of two and one (`cart_version`): once the cart holds
 /// anything else, every read and write of it is refused as stale. `chk_split_stale`'s packages
-/// changed, and `chk_unready`'s cart can no longer be sent.
+/// changed, and `chk_unready`'s cart can no longer be sent. `chk_paying_<code>` reads until Pay now,
+/// which is refused with that code, as every read after it is. `chk_paying_lost_<code>`'s Pay now has
+/// no answer, and every read after it is refused with the code.
 fn checkout_sessions(
     stand: &Stand,
     session: &str,
@@ -1813,6 +1815,17 @@ fn checkout_sessions(
         "chk_split_stale" => return Some(changed("split_group_handoff_stale")),
         "chk_unready" => return Some(changed("unresolved_fulfillment")),
         _ => {}
+    }
+    if let Some(code) = id.strip_prefix("chk_paying_") {
+        let (lost, code) = code.strip_prefix("lost_").map_or((false, code), |code| (true, code));
+        let paid = format!("paying:{id}");
+        if write == "confirm" {
+            stand.kept.lock().unwrap().insert(paid, json!({}));
+            return Some(if lost { StatusCode::BAD_GATEWAY.into_response() } else { changed(code) });
+        }
+        if stand.kept.lock().unwrap().contains_key(&paid) {
+            return Some(changed(code));
+        }
     }
     if *method == Method::GET && write.is_empty() {
         return Some(match id {
@@ -7030,6 +7043,31 @@ async fn a_lost_answer_is_looked_up_once_and_one_not_found_pauses_the_cart_until
     let fieldsets = fieldsets(&html);
     assert_eq!(fieldsets.len(), 5, "two steppers, two removes, one lock: {html}");
     assert!(fieldsets.iter().all(|f| f.contains("disabled")), "every line write is paused: {html}");
+}
+
+/// The change may still land after a checkout started from the cart as it is drawn here, so the
+/// one way on is the cart read again, which offers both ways to check out.
+#[tokio::test]
+async fn a_ready_cart_checks_out_only_once_a_change_that_got_no_answer_is_settled() {
+    let pilot = Pilot::new().await;
+    let ways = |html: &str| {
+        let ways = forms_to(html, "/account/cart/checkout");
+        (ways.iter().filter(|f| f.contains("Check out")).count(), ways.iter().filter(|f| f.contains("Use lower price")).count())
+    };
+    let body = format!("attempt={}&line_id=cli_pikachu&quantity=9", new_attempt());
+    for scripted in [false, true] {
+        let (status, _, html) = pilot.send(post(QUANTITY, "counting_paused", &body, scripted)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{html}");
+        assert!(html.contains(r#"data-attempt="ambiguous""#), "{html}");
+        assert!(!text(&html).contains("Some items need attention"), "the cart is ready: {html}");
+        assert_eq!(ways(&html), (0, 0), "no checkout from a cart that may still change: {html}");
+        assert!(!html.contains("lower price") && !html.contains(r#"href="/checkout"#), "{html}");
+        let bar = html.split_once(r#"aria-label="Check out""#).expect("the bar").1;
+        assert!(bar.contains(r#"href="/account/cart">Refresh cart<"#), "the bar leads to the cart: {bar}");
+    }
+    let (status, _, html) = pilot.send(get(CART_SCREEN, Some("counting_paused"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert_eq!(ways(&html), (1, 1), "the cart read again checks out: {html}");
 }
 
 #[tokio::test]
@@ -25369,6 +25407,36 @@ async fn a_checkout_whose_cart_changed_since_it_started_says_so_and_leads_to_the
     // The same address is the checkout while the cart is as it was.
     let (status, _, html) = pilot.send(get("/checkout/buy/session/chk_cart_1x1", Some("payer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
+}
+
+/// The cart can change between the page and Pay now. A Pay now that was refused for it started no
+/// payment, and the page says so. One that got no answer may have, so its page says neither.
+#[tokio::test]
+async fn pay_now_refused_for_a_changed_cart_says_nothing_was_paid_and_one_with_no_answer_does_not() {
+    const CHANGED: &str = "Your cart changed after this checkout was started";
+    const NOT_STARTED: &str = "Your payment has not started.";
+    let with_card = Pilot::new().await;
+    let without_card = Pilot::configured(|config| config.stripe_publishable_key = None).await;
+    for (pilot, card) in [(&with_card, format!("&{CARD_TOKEN}")), (&without_card, String::new())] {
+        let body = checkout_body(&format!("intent=confirm-checkout{card}"));
+        for code in ["readiness_snapshot_stale", "split_group_handoff_stale", "unresolved_fulfillment"] {
+            for lost in ["", "lost_"] {
+                let at = format!("/checkout/buy/session/chk_paying_{lost}{code}");
+                let confirms = || checkout_writes(pilot).iter().filter(|(write, _)| write == "confirm").count();
+                let before = confirms();
+                let (status, _, html) = pilot.send(post(&at, "payer", &body, false)).await;
+                assert_eq!(confirms(), before + 1, "{at}: Pay now is sent, and once");
+                let page = text(&html);
+                if lost.is_empty() {
+                    assert_eq!(status, StatusCode::CONFLICT, "{at}: {html}");
+                    assert!(page.contains(CHANGED) && page.contains(NOT_STARTED), "{at}: {page}");
+                } else {
+                    assert_eq!(status, StatusCode::BAD_GATEWAY, "{at}: {html}");
+                    assert!(!page.contains(CHANGED) && !page.contains(NOT_STARTED), "{at}: {page}");
+                }
+            }
+        }
+    }
 }
 
 #[tokio::test]

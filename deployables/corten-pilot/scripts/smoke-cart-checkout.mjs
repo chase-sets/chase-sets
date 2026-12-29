@@ -76,6 +76,8 @@ const quantity = (page, id) => line(page, id).getByRole("spinbutton", { name: "Q
 const checkOut = (page) => page.locator(".cart-item__bar").getByRole("button", { name: "Check out", exact: true });
 const unconfirmed = (page) => page.getByText(/^We couldn’t confirm your last change\./);
 const pause = (page) => page.waitForTimeout(300);
+const lowerPrice = (page) => page.getByRole("button", { name: "Use lower price", exact: true });
+const refresh = (page) => page.locator(".cart-item__bar").getByRole("link", { name: "Refresh cart", exact: true });
 
 /** The checkout of a cart with `one` Pikachu and `two` Charizards, and what it took to get there. */
 async function started(page, sent, [one, two], writes) {
@@ -228,7 +230,7 @@ const scenes = {
   async "a lower price taken"() {
     const { page, sent, release } = await open();
     await quantity(page, PIKACHU).fill("3");
-    await page.getByRole("button", { name: "Use lower price", exact: true }).tap();
+    await lowerPrice(page).tap();
     await pause(page);
     assert.deepEqual(sent, [typed]);
     await release();
@@ -248,15 +250,6 @@ const scenes = {
     await checkOut(page).tap();
     await release();
     await started(page, sent, [2, 1], [`quantity ${PIKACHU} 7`, `quantity ${PIKACHU} 2`]);
-  },
-
-  async "a quantity whose answer is lost at the API"() {
-    const { page, sent, release } = await open();
-    await quantity(page, PIKACHU).fill("9");
-    await checkOut(page).tap();
-    await release();
-    await expect(page.locator('[data-attempt="ambiguous"]')).toBeVisible();
-    await stayed(page, sent, [`quantity ${PIKACHU} 9`]);
   },
 
   async "a write that gets no answer"() {
@@ -349,6 +342,38 @@ const scenes = {
     await started(page, sent, [3, 1], [typed]);
   },
 };
+
+/** A change that may still apply: the cart offers no way to check out until it is read again. */
+for (const width of [390, 1280])
+  for (const theme of ["light", "dark"])
+    for (const js of [true, false])
+      scenes[`a quantity whose answer is lost at the API at ${width}, ${theme}${js ? "" : ", without a script"}`] =
+        async () => {
+          const { page, sent, release } = await open({ width, theme, js });
+          await expect(lowerPrice(page)).toBeVisible();
+          await quantity(page, PIKACHU).fill("9");
+          if (js) {
+            await checkOut(page).click();
+            await release();
+          } else {
+            await line(page, PIKACHU).getByRole("button", { name: "Update quantity", exact: true }).click();
+          }
+          await expect(page.locator('[data-attempt="ambiguous"]')).toBeVisible();
+          await pause(page);
+          assert.deepEqual(sent, [`quantity ${PIKACHU} 9`]);
+          await expect(checkOut(page)).toHaveCount(0);
+          await expect(lowerPrice(page)).toHaveCount(0);
+          await page.evaluate(() => document.fonts.ready);
+          assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+          const name = `cart-paused-${width}-${theme}${js ? "" : "-no-script"}.png`;
+          await page.screenshot({ path: fileURLToPath(new URL(name, pictures)) });
+          await refresh(page).click();
+          await expect(lowerPrice(page)).toBeVisible();
+          assert.equal(new URL(page.url()).pathname, "/account/cart");
+          await expect(quantity(page, PIKACHU)).toHaveAttribute("value", "1");
+          await checkOut(page).click();
+          await started(page, sent, [1, 1], [`quantity ${PIKACHU} 9`]);
+        };
 
 /** A checkout left open while its cart changed: an old tab, or Back. */
 for (const width of [390, 1280])
