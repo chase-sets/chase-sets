@@ -885,7 +885,7 @@ describe("render platform Helm values", () => {
       ].map((name) => ({ name, secret: true, secretKey: name })),
     ]);
     expect(new Set(doksProductionNativeProjectionGroups).size).toBe(doksProductionNativeProjectionGroups.length);
-    // Staging lists production's groups first, in the same order, then its own step.
+    // Staging lists production's groups first, in the same order, then its own steps.
     expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
     expect(doksStagingNativeProjectionGroups.slice(0, doksProductionNativeProjectionGroups.length)).toEqual(
       doksProductionNativeProjectionGroups,
@@ -894,14 +894,19 @@ describe("render platform Helm values", () => {
       "fraud-alert,order-email,payout-email,payment-email,refund-email," +
         "shipment-email,support-email,waitlist-email,alert-notify," +
         "hold-reaction,scoring-reaction,moderate-review,moderate-listing," +
-        "moderate-profile,founder-number,founders-window,payout-hold",
+        "moderate-profile,founder-number,founders-window,payout-hold," +
+        "order-page,ship-cancel,listing-supply,support-cancel,reserve-outcome,payment-capture," +
+        "review-orders,review-ships,review-support,review-notice," +
+        "case-opening,hold-facts,evidence-erasure,ebay-setup," +
+        "order-source,fraud-hold,group-admission,shipment-source,collision-case,returned-stock,recovered-intake," +
+        "channel-order,channel-shipped,shipped-outcome,balance-pause,buyer-instrument,instrument-check,offer-work",
     );
     const [stagingList, ...stagingBindings] = doksStagingWorkerNativeGroupsEnv;
     expect(stagingList).toEqual({
       name: "WORKER_NATIVE_PROJECTION_GROUPS",
       value: doksStagingNativeProjectionGroups.join(","),
     });
-    // That step needs no database that production's groups do not.
+    // Those steps need no database that production's groups do not.
     expect(stagingBindings).toEqual([
       ...doksProductionWorkerNativeGroupsEnv.slice(1),
       { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
