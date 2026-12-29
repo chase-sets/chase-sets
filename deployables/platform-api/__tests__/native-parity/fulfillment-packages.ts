@@ -62,17 +62,16 @@ export async function packed(bench: Bench) {
       await compare.same(`${name}: by ${who}`, status, post(bench, path, {}, who as CallerName));
     }
   }
-  for (const [name, change] of [
-    ...[undefined, null, -1, 0.5, "0", 9_007_199_254_740_992].map((version) => [
-      `the version ${version}`,
-      { expectedVersion: version },
-    ]),
-    ...["", "ALL", 1, true].map((mode) => [`the mode ${JSON.stringify(mode)}`, { mode }]),
-    ...[null, [], 1, { a: 0.5 }, { a: "1" }, { a: null }].map((counts) => [
-      `the counts ${JSON.stringify(counts)}`,
-      { counts },
-    ]),
-  ] as readonly (readonly [string, Data])[])
+  const odd: readonly (readonly [string, Data])[] = [
+    ...[undefined, null, -1, 0.5, "0", 9_007_199_254_740_992].map(
+      (version) => [`the version ${version}`, { expectedVersion: version }] as const,
+    ),
+    ...["", "ALL", 1, true].map((mode) => [`the mode ${JSON.stringify(mode)}`, { mode }] as const),
+    ...[null, [], 1, { a: 0.5 }, { a: "1" }, { a: null }].map(
+      (counts) => [`the counts ${JSON.stringify(counts)}`, { counts }] as const,
+    ),
+  ];
+  for (const [name, change] of odd)
     await refused(bench, `${name} of a package`, 400, invalid, packing(bench, "counted", 0, change));
 
   const pack = async (name: string, status: number, code: string, ask: Ask) => {

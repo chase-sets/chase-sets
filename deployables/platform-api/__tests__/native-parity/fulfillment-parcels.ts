@@ -253,7 +253,7 @@ const batches = {
   },
 } satisfies Readonly<Record<string, Batch>>;
 export type BatchName = keyof typeof batches;
-export function attemptOf(name: BatchName) {
+export function attemptOf(name: string) {
   const digits = sha(name);
   return [
     [0, 8],
@@ -267,7 +267,7 @@ export function attemptOf(name: BatchName) {
 }
 
 /** `postageBatchId` */
-function batchNamed(name: BatchName) {
+function batchNamed(name: string) {
   return `cpb_${sha(`channel-postage-batch/v1\n${seller}\n${attemptOf(name)}`)}`;
 }
 /** `packageKeyDigest` */
@@ -291,7 +291,7 @@ export const packageStream = (box: string) => `fulfillment.channel-package-${box
 export const recordStream = (order: string) => `fulfillment.channel-fulfillment-record-${recordNamed(order)}`;
 
 const ordersOf = (name: string, { orders = { "": {} } }: Box) => Object.keys(orders).map((order) => order || name);
-function confirmationOf(name: BatchName, boxes: Readonly<Record<string, Box>>) {
+function confirmationOf(name: string, boxes: Readonly<Record<string, Box>>) {
   const packages = Object.entries(boxes).map(([box, given]) => {
     const [first, ...others] = ordersOf(box, given).map((order) => ({
       recordId: recordNamed(order),
@@ -370,7 +370,7 @@ const streams: readonly Appended[] = [
     account: seller,
   })),
   ...Object.entries<Batch>(batches).flatMap(([name, { boxes, as, ...by }]) => {
-    const batch = confirmationOf(name as BatchName, boxes);
+    const batch = confirmationOf(name, boxes);
     const packages = Object.entries(boxes).filter(([, { then }]) => then);
     return [
       {
