@@ -4,13 +4,14 @@
 use crate::{
     NAME,
     changes::{self, Step},
-    command_center, preferences, recovery, returns,
+    command_center, operator, preferences, recovery, returns,
     setup::{self, Owner},
     shipments::{self, Side},
+    unshipped,
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
-    Rule, Subscription, Waits,
+    Access, Acting, Answer, Answering, Answers, Call, Caller, Context, Failed, Hosted, Mount,
+    Projection, Refusals, Rule, Subscription, Waits, coerce,
 };
 use chase_sets_event_store::Pool;
 use http::{Method, StatusCode};
@@ -38,7 +39,13 @@ const GUEST_SETUP: &str = "/api/marketplace/guest/seller-shipping-setup";
 const INTAKE: &str = "/api/marketplace/operations/return-intake";
 const EXPECTED: &str = "/api/marketplace/operations/return-intake/resolve";
 
+const SUPPORT: &str = "/api/marketplace/operations/seller-shipping-support";
+const SUPPORT_OF: &str = "/api/marketplace/operations/accounts/{accountId}/seller-shipping-support";
+const UNSHIPPED: &str = "/api/marketplace/operations/accounts/{accountId}/unshipped-orders";
+
 const ORDERING: &str = "ordering";
+const IDENTITY: &str = "identity";
+const CHANNELS: &str = "channels";
 /// The list a guest sells from, which Checkout's server names.
 const GUEST_LIST: &str = "x-checkout-anonymous-sell-list-id";
 /// What the session of a guest who buys may do. No other session has it.
@@ -82,16 +89,20 @@ const fn refusing(path: &'static str, waits: Waits) -> Rule {
     rule(path, Access::Optional, NO_WORDS, waits)
 }
 
-/// A change looks at the shipment's own events, so it waits for nothing. It refuses for itself, because
-/// it looks for its key first.
-const fn change(path: &'static str) -> Rule {
+/// A change looks at stored events, so it waits for nothing. It refuses for itself: that of a shipment
+/// looks for its key first, and the others have a header on every answer.
+const fn change(method: Method, path: &'static str) -> Rule {
     Rule {
-        method: Method::POST,
+        method,
         path,
         access: Access::Optional,
         refusals: NO_WORDS,
         waits: Waits::None,
     }
+}
+
+const fn post(path: &'static str) -> Rule {
+    change(Method::POST, path)
 }
 
 /// Who may change a shipment, once the key of the change can be read.
@@ -104,8 +115,17 @@ pub(crate) static MANAGES: Rule = Rule {
 };
 /// Who may ask what became of a change, once its key can be read.
 pub(crate) static RECOVERS: Rule = read(RECOVERY, SHIPMENTS);
-/// Who may see how an account ships its channel orders.
+/// Who may see how an account ships its channel orders, and who of them may change it.
 static PREFERS: Rule = rule(PREFERENCES, VIEW, NO_WORDS, Waits::All);
+static CHOOSES: Rule = Rule {
+    method: Method::PUT,
+    path: PREFERENCES,
+    access: Access::Permission("fulfillment.manage"),
+    refusals: NO_WORDS,
+    waits: Waits::None,
+};
+/// What an operator of the platform holds besides the role. The owner of an account holds it too.
+const CLOSES_ACCOUNTS: &str = "accounts.manage";
 
 /// Each source a projection reads, with the version its checkpoint carries.
 macro_rules! projections {
@@ -132,18 +152,27 @@ pub static CONTEXT: Context = Context {
             read(PACKING_SLIPS, SHIPMENTS),
             read(ONE_SOLD, SHIPMENTS),
             refusing(RECOVERY, SHIPMENTS),
-            change(START),
-            change(LINE),
-            change(PACK),
-            change(LABEL),
-            change(DISPATCH),
-            change(DELIVER),
-            change(EXCEPTION),
-            change(CANCEL),
-            change(RETURN),
+            post(START),
+            post(LINE),
+            post(PACK),
+            post(LABEL),
+            post(DISPATCH),
+            post(DELIVER),
+            post(EXCEPTION),
+            post(CANCEL),
+            post(RETURN),
             refusing(PREFERENCES, Waits::All),
+            change(Method::PUT, PREFERENCES),
             refusing(SETUP, Waits::All),
+            change(Method::PUT, SETUP),
             rule(GUEST_SETUP, Access::Open, NO_WORDS, Waits::All),
+            Rule {
+                access: Access::Open,
+                ..change(Method::PUT, GUEST_SETUP)
+            },
+            post(SUPPORT),
+            refusing(SUPPORT_OF, Waits::All),
+            refusing(UNSHIPPED, Waits::All),
             rule(INTAKE, TAKE_IN, INTAKE_WORDS, Waits::All),
             rule(EXPECTED, TAKE_IN, INTAKE_WORDS, Waits::All),
         ],
@@ -163,8 +192,8 @@ pub static CONTEXT: Context = Context {
             "fulfillment-channel-tracking-writeback-subscription": "channels" "v1";
         },
     },
-    // For the postage policy in force.
-    reads: &[ORDERING],
+    // For the postage policy in force, who is an operator, and the orders a channel shows.
+    reads: &[ORDERING, IDENTITY, CHANNELS],
     settings: &[],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
@@ -172,6 +201,8 @@ pub static CONTEXT: Context = Context {
 struct Routes {
     db: Pool,
     ordering: Pool,
+    identity: Pool,
+    channels: Pool,
 }
 
 impl Routes {
@@ -179,26 +210,49 @@ impl Routes {
         Self {
             db: hosted.database(NAME),
             ordering: hosted.database(ORDERING),
+            identity: hosted.database(IDENTITY),
+            channels: hosted.database(CHANNELS),
         }
     }
 }
 
 impl Answers for Routes {
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
-        Box::pin(async move { self.handle(rule, call).await })
+        self.answer_acting(rule, call, None)
+    }
+
+    fn answer_acting(
+        self: Arc<Self>,
+        rule: &'static Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Answering {
+        Box::pin(async move { self.handle(rule, call, acting).await })
     }
 }
 
 impl Routes {
-    async fn handle(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
-        if rule.method == Method::POST {
-            return self.change(rule, call).await;
-        }
+    async fn handle(
+        &self,
+        rule: &Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Result<Answer, Failed> {
+        let is_read = rule.method == Method::GET;
         match rule.path {
+            PREFERENCES => {
+                let answer = self.preferences(is_read, call).await;
+                return answer.map(preferences::private);
+            }
+            SETUP | GUEST_SETUP => return Ok(self.setup(rule, call).await),
+            SUPPORT => return Ok(self.change_support(call, acting).await),
+            SUPPORT_OF => return Ok(self.support(&call, acting).await),
+            UNSHIPPED => {
+                let answer = self.unshipped(&call, acting).await;
+                return answer.map(preferences::private);
+            }
             RECOVERY => return self.recovery(call).await,
-            PREFERENCES => return self.preferences(call).await,
-            SETUP => return Ok(self.setup(call).await),
-            GUEST_SETUP => return Ok(self.guest_setup(call).await),
+            _ if !is_read => return self.change(rule, call).await,
             _ => {}
         }
         let (db, query, id) = (&self.db, &call.query, call.params.get("id"));
@@ -216,6 +270,7 @@ impl Routes {
         }
     }
 
+    /// A change of a shipment.
     async fn change(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
         let key = match key(&call) {
             Ok(key) => key,
@@ -251,26 +306,99 @@ impl Routes {
         Ok(recovery::read(&self.db, call.signed_in()?, shipment, &key).await)
     }
 
-    async fn preferences(&self, call: Call) -> Result<Answer, Failed> {
-        if let Some(refused) = PREFERS.refuse(call.caller.as_ref()) {
-            return Ok(preferences::private(refused));
+    async fn preferences(&self, is_read: bool, call: Call) -> Result<Answer, Failed> {
+        let caller = call.caller.as_ref();
+        let chooses = || CHOOSES.refuse(caller).filter(|_| !is_read);
+        if let Some(refused) = PREFERS.refuse(caller).or_else(chooses) {
+            return Ok(refused);
         }
-        preferences::read(&self.db, &self.ordering, &call.signed_in()?.account_id).await
+        let (db, ordering) = (&self.db, &self.ordering);
+        if is_read {
+            preferences::read(db, ordering, &call.signed_in()?.account_id).await
+        } else {
+            preferences::save(db, ordering, call).await
+        }
     }
 
-    async fn setup(&self, call: Call) -> Answer {
+    /// Reads or saves where a seller or a guest ships from.
+    async fn setup(&self, rule: &Rule, call: Call) -> Answer {
         if !call.query.is_empty() {
             return setup::invalid();
         }
-        match call.caller.as_ref().filter(|caller| !caller.may(GUEST)) {
-            Some(caller) => setup::read(&self.db, Owner::account(&caller.account_id)).await,
-            None => setup::forbidden(),
+        let list = call.header(GUEST_LIST);
+        let (owner, caller) = if rule.path == GUEST_SETUP {
+            (list.as_deref().and_then(Owner::anonymous), None)
+        } else {
+            match call.caller.as_ref().filter(|caller| !caller.may(GUEST)) {
+                Some(caller) => (Owner::account(&caller.account_id), Some(caller)),
+                None => return setup::forbidden(),
+            }
+        };
+        if rule.method == Method::GET {
+            return setup::read(&self.db, owner).await;
+        }
+        let Some(owner) = owner else {
+            return setup::invalid();
+        };
+        match call.body.read().await {
+            Ok(body) => {
+                let (db, commits) = (&self.db, &call.commits);
+                setup::save(db, commits, owner, caller, call.trace, &body).await
+            }
+            Err(refused) => setup::unkept(refused),
         }
     }
 
-    async fn guest_setup(&self, call: Call) -> Answer {
-        let list = call.header(GUEST_LIST).filter(|_| call.query.is_empty());
-        setup::read(&self.db, list.as_deref().and_then(Owner::anonymous)).await
+    /// The operator who asks, or what is said to anybody else.
+    async fn operator<'a>(
+        &self,
+        caller: Option<&'a Caller>,
+        acting: Option<&'a Acting>,
+    ) -> Result<(&'a Caller, &'a Acting), Answer> {
+        let (caller, acting) = caller.zip(acting).ok_or_else(setup::forbidden)?;
+        let admitted = operator::admit(&self.identity, caller, acting).await;
+        admitted.map_err(setup::refused).map(|()| (caller, acting))
+    }
+
+    async fn support(&self, call: &Call, acting: Option<Acting>) -> Answer {
+        match self.operator(call.caller.as_ref(), acting.as_ref()).await {
+            Ok(_) => setup::read_support(&self.db, call.params.get("accountId")).await,
+            Err(refused) => refused,
+        }
+    }
+
+    async fn change_support(&self, call: Call, acting: Option<Acting>) -> Answer {
+        if call.caller.is_none() {
+            return setup::forbidden();
+        }
+        let body = match call.body.read().await {
+            Ok(body) => body,
+            Err(refused) => return setup::unkept(refused),
+        };
+        let Some(body) = coerce::parse(&body) else {
+            return setup::invalid();
+        };
+        let operator = self.operator(call.caller.as_ref(), acting.as_ref()).await;
+        let (caller, acting) = match operator {
+            Ok(operator) => operator,
+            Err(refused) => return refused,
+        };
+        let (db, commits) = (&self.db, &call.commits);
+        let membership = &acting.membership_id;
+        setup::change_support(db, commits, caller, membership, call.trace, &body).await
+    }
+
+    async fn unshipped(&self, call: &Call, acting: Option<Acting>) -> Result<Answer, Failed> {
+        let Some(caller) = &call.caller else {
+            let (status, code) = (StatusCode::UNAUTHORIZED, "authentication_required");
+            return Ok(Answer::refused(status, code, None));
+        };
+        let is_operator = acting.is_some_and(|acting| acting.is_platform_admin());
+        if !is_operator || !caller.may(CLOSES_ACCOUNTS) {
+            let (status, code) = (StatusCode::FORBIDDEN, "authorization_forbidden");
+            return Ok(Answer::refused(status, code, None));
+        }
+        unshipped::read(&self.db, &self.channels, call.params.get("accountId")).await
     }
 }
 

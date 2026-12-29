@@ -1,14 +1,17 @@
-//! Where a seller ships from and how they make their labels, asked before a checkout: `readSetup` in
-//! `seller-checkout-readiness`, with `domain/shipping-setup.ts`.
+//! Where a seller ships from and how they make their labels, asked before a checkout, and which labels
+//! an operator lets them make: `seller-checkout-readiness`, with `domain/shipping-setup.ts`.
 
-use crate::Row;
+use crate::{NAME, Row, recovery::hex};
 use chase_sets_api_mounts::{
-    Answer,
+    Answer, Caller, Commits, coerce,
     rows::{Bind, all},
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{
+    AppendIdentified, Context, DbError, Expected, Identified, NewEvent, Pool, Session, StoreError,
+    Stored, Trace, Type, append_identified, create_id,
+};
 use chase_sets_fulfillment_order_source_runner::creation::address;
-use chase_sets_projection_runner::js;
+use chase_sets_projection_runner::{js, postgres::row::node_row};
 use http::{HeaderValue, StatusCode, header};
 use serde_json::{Map, Value, json};
 
@@ -18,6 +21,14 @@ SELECT s.current_version, e.stream_version, e.recorded_at, e.event_type, e.paylo
 FROM event_store_streams s LEFT JOIN event_store_events e
   ON e.stream_id = s.stream_id AND e.stream_version = s.current_version
 WHERE s.stream_id = $1";
+
+/// What is held while a setup is changed, by the name of its stream or of a receipt.
+const LOCK: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
+
+const RECEIPT: &str = "\
+SELECT stream_id, stream_version, stream_version AS current_version, recorded_at, event_type, payload
+FROM event_store_events
+WHERE event_id = $1";
 
 /// `isActiveAccount`
 const STATUS: &str = "SELECT status FROM fulfillment_account_pages WHERE account_id = $1";
@@ -33,6 +44,23 @@ const ENABLED: &str = "enabled";
 const REVOKED: &str = "revoked";
 const MISSING: &str = "missing";
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+
+/// Why there is no answer: the code its caller is told.
+pub(crate) type Said = &'static str;
+
+const INVALID: Said = "invalid-input";
+pub(crate) const FORBIDDEN: Said = "forbidden";
+const UNAVAILABLE: Said = "source-unavailable";
+const TAKEN_OVER: Said = "invalidated";
+const CONFLICTING: Said = "conflicting-operation";
+const NOT_BEGUN: Said = "support-not-initialized";
+
+/// `fulfillmentSystemContext`: who acts for a guest, and when shipping turns on by itself.
+const SYSTEM_TENANT: &str = "tnt_fulfillment";
+const SYSTEM_USER: &str = "usr_fulfillment_system";
+const SYSTEM_ACCOUNT: &str = "acc_fulfillment_system";
+/// What is told of shipping that turned on by itself.
+const BY_ITSELF: &str = "The seller saved a shipping setup and their account is active.";
 
 type Fields = Map<String, Value>;
 
@@ -69,6 +97,13 @@ impl<'a> Owner<'a> {
             Self::Anonymous(id) => ("anonymous", id),
         };
         format!("fulfillment.seller-shipping-{kind}:{id}")
+    }
+
+    fn told(self) -> Value {
+        match self {
+            Self::Account(id) => json!({ "kind": "account", "accountId": id }),
+            Self::Anonymous(id) => json!({ "kind": "anonymous", "anonymousSellListId": id }),
+        }
     }
 }
 
@@ -146,6 +181,15 @@ fn support(value: Option<&Value>) -> Option<Support> {
     is_launched.then_some(support)
 }
 
+fn supported(support: Support) -> Value {
+    let of = |is_enabled: bool| if is_enabled { ENABLED } else { REVOKED };
+    json!({
+        "launchPolicyId": LAUNCH_POLICY,
+        PREFERENCES[0]: of(support[0]),
+        PREFERENCES[1]: of(support[1]),
+    })
+}
+
 /// A field that is there and null is none, and anything else must be read.
 fn nullable<'a, T>(
     value: Option<&'a Value>,
@@ -164,6 +208,16 @@ struct Setup<'a> {
     location: &'a str,
 }
 
+impl Setup<'_> {
+    fn told(&self) -> Value {
+        json!({
+            "origin": self.origin,
+            "labelPreference": self.preference,
+            "shipFromLocationId": self.location,
+        })
+    }
+}
+
 #[derive(Debug, PartialEq)]
 struct State<'a> {
     owner: Owner<'a>,
@@ -174,6 +228,28 @@ struct State<'a> {
 }
 
 impl<'a> State<'a> {
+    /// What an owner of whom nothing is stored has.
+    fn none(owner: Owner<'a>) -> Self {
+        Self {
+            owner,
+            revision: 0.0,
+            setup: None,
+            support: None,
+            merged_into: None,
+        }
+    }
+
+    /// What is stored of it.
+    fn told(&self) -> Value {
+        json!({
+            "owner": self.owner.told(),
+            "revision": self.revision,
+            "setup": self.setup.as_ref().map(Setup::told),
+            "support": self.support.map(supported),
+            "mergedIntoAccountId": self.merged_into,
+        })
+    }
+
     /// `parseShippingState`
     fn stored(value: Option<&'a Value>) -> Option<Self> {
         let known = [
@@ -300,8 +376,8 @@ impl<'a> State<'a> {
     }
 }
 
-/// `decodeSellerShippingRow` and `setupResult`.
-fn told(row: &Row, owner: Owner<'_>) -> Option<Value> {
+/// `decodeSellerShippingRow`: what is so since a row was stored, and when that was.
+fn decoded<'a>(row: &'a Row, owner: Owner<'_>) -> Option<(State<'a>, &'a str)> {
     let payload = closed(row.get("payload"), &["state", "operation", "audit"])?;
     let state = State::stored(payload.get("state"))?;
     let revision = |column: &str| row.get(column)?.as_str()?.parse::<i64>().ok();
@@ -318,6 +394,12 @@ fn told(row: &Row, owner: Owner<'_>) -> Option<Value> {
     // A year of more than four digits is written longer.
     let recorded_at = row.get("recorded_at")?.as_str();
     let recorded_at = recorded_at.filter(|time| time.len() == 24)?;
+    Some((state, recorded_at))
+}
+
+/// `setupResult` of what is stored.
+fn told(row: &Row, owner: Owner<'_>) -> Option<Value> {
+    let (state, recorded_at) = decoded(row, owner)?;
     let status = match (&state.setup, state.support) {
         _ if state.merged_into.is_some() => "invalidated",
         (Some(setup), Some(support)) => {
@@ -328,42 +410,42 @@ fn told(row: &Row, owner: Owner<'_>) -> Option<Value> {
         _ => MISSING,
     };
     let setup = state.setup.filter(|_| state.merged_into.is_none());
-    let setup = setup.map(|setup| {
-        json!({
-            "origin": setup.origin,
-            "labelPreference": setup.preference,
-            "shipFromLocationId": setup.location,
-        })
-    });
     Some(json!({
-        "setup": setup,
-        "revision": version,
+        "setup": setup.as_ref().map(Setup::told),
+        "revision": state.revision,
         "recordedAt": recorded_at,
         "supportStatus": status,
     }))
 }
 
-fn refused(status: StatusCode, code: &str) -> Answer {
+/// The answer to a request that is refused: `app.onError`.
+pub fn refused(code: Said) -> Answer {
+    let status = match code {
+        FORBIDDEN => StatusCode::FORBIDDEN,
+        INVALID => StatusCode::BAD_REQUEST,
+        TAKEN_OVER | CONFLICTING | NOT_BEGUN => StatusCode::CONFLICT,
+        _ => StatusCode::SERVICE_UNAVAILABLE,
+    };
     unkept(Answer::refused(status, code, None))
 }
 
 /// Nothing keeps an answer of this route.
-fn unkept(mut answer: Answer) -> Answer {
+pub fn unkept(mut answer: Answer) -> Answer {
     let no_store = HeaderValue::from_static("no-store");
     answer.headers.push((header::CACHE_CONTROL, no_store));
     answer
 }
 
 pub fn invalid() -> Answer {
-    refused(StatusCode::BAD_REQUEST, "invalid-input")
+    refused(INVALID)
 }
 
 fn unavailable() -> Answer {
-    refused(StatusCode::SERVICE_UNAVAILABLE, "source-unavailable")
+    refused(UNAVAILABLE)
 }
 
 pub fn forbidden() -> Answer {
-    refused(StatusCode::FORBIDDEN, "forbidden")
+    refused(FORBIDDEN)
 }
 
 pub async fn read(db: &Pool, owner: Option<Owner<'_>>) -> Answer {
@@ -411,6 +493,434 @@ async fn is_active(db: &Pool, account: &str) -> Option<bool> {
     Some(status.is_some_and(|status| status == "active"))
 }
 
+/// A caller who acts for their own account.
+pub(crate) fn acting_for(caller: &Caller, trace: Option<Trace>) -> Context {
+    Context {
+        tenant_id: caller.tenant_id.clone(),
+        performed_by_user_id: caller.user_id.clone(),
+        for_account_id: caller.account_id.clone(),
+        trace,
+    }
+}
+
+fn by_the_system(trace: Option<Trace>) -> Context {
+    Context {
+        tenant_id: SYSTEM_TENANT.into(),
+        performed_by_user_id: SYSTEM_USER.into(),
+        for_account_id: SYSTEM_ACCOUNT.into(),
+        trace,
+    }
+}
+
+/// `saveSetup`: stores where an owner ships from. `caller` is none for a guest.
+pub async fn save(
+    db: &Pool,
+    commits: &Commits,
+    owner: Owner<'_>,
+    caller: Option<&Caller>,
+    trace: Option<Trace>,
+    body: &[u8],
+) -> Answer {
+    let Some((origin, preference)) = coerce::parse(body).as_ref().and_then(asked_setup) else {
+        return invalid();
+    };
+    let context = caller.map_or_else(
+        || by_the_system(trace.clone()),
+        |caller| acting_for(caller, trace.clone()),
+    );
+    let setup = json!({ "origin": origin, "labelPreference": preference });
+    let change = Change {
+        owner,
+        context: &context,
+        operation: json!({ "kind": "setup", "setup": setup }),
+        receipt: None,
+    };
+    let location = create_id("sfl");
+    let made = change.make(db, commits, |now| {
+        if now.merged_into.is_some() {
+            return Err(TAKEN_OVER);
+        }
+        let is_so = |saved: &Setup| saved.origin == origin && saved.preference == preference;
+        if now.setup.as_ref().is_some_and(is_so) {
+            return Ok(None);
+        }
+        let setup = Setup {
+            origin: origin.clone(),
+            preference,
+            location: &location,
+        };
+        Ok(Some(Next {
+            kind: SETUP,
+            state: json!(setup.told()),
+            field: "setup",
+            audit: Value::Null,
+        }))
+    });
+    match made.await {
+        Ok(row) => told(&row, owner).map_or_else(unavailable, |told| unkept(Answer::ok(told))),
+        Err(said) => refused(said),
+    }
+}
+
+/// `parseShippingSetup`
+fn asked_setup(body: &Value) -> Option<(Value, &'static str)> {
+    let asked = closed(Some(body), &["origin", "labelPreference"])?;
+    let origin = origin(asked.get("origin"))?;
+    Some((origin, preference(asked.get("labelPreference"))?))
+}
+
+/// `readSupport`: which labels an account may make, and which it chose. Never where it ships from.
+pub async fn read_support(db: &Pool, account: &str) -> Answer {
+    let Some(owner) = Owner::account(account) else {
+        return invalid();
+    };
+    let Ok(rows) = all(db, LATEST, &[Bind::Text(&owner.stream())]).await else {
+        return unavailable();
+    };
+    let state = match rows.first().map(|row| decoded(row, owner)) {
+        Some(Some((state, _))) => state,
+        Some(None) => return unavailable(),
+        None => State::none(owner),
+    };
+    let support = state.support.map(|support| {
+        let mut told = supported(support);
+        if let Some(told) = told.as_object_mut() {
+            told.shift_remove("launchPolicyId");
+        }
+        told
+    });
+    unkept(Answer::ok(json!({
+        "labelPreference": state.setup.map(|setup| setup.preference),
+        "support": support,
+    })))
+}
+
+/// What an operator asks to change.
+#[derive(Debug, PartialEq)]
+struct Asked<'a> {
+    owner: Owner<'a>,
+    action: &'a str,
+    /// Which kind of label, unless shipping is turned on for the first time.
+    label: Option<&'static str>,
+    reason: &'a str,
+    operation: &'a str,
+}
+
+impl<'a> Asked<'a> {
+    fn of(body: &'a Value) -> Option<Self> {
+        let known = [
+            "owner",
+            "action",
+            "labelPreference",
+            "reason",
+            "operationId",
+        ];
+        let body = closed(Some(body), &known)?;
+        let owner = Owner::stored(body.get("owner"))?;
+        let action = body.get("action")?.as_str()?;
+        let label = match action {
+            "initialize" if !body.contains_key("labelPreference") => None,
+            "enable" | "revoke" => Some(preference(body.get("labelPreference"))?),
+            _ => return None,
+        };
+        let given = body.get("reason")?.as_str()?;
+        let (reason, operation) = (js::trim(given), body.get("operationId")?.as_str()?);
+        let is_said = !reason.is_empty()
+            && js::length(given) <= 500
+            && (1..=160).contains(&operation.len())
+            && operation.bytes().all(is_word);
+        is_said.then_some(Self {
+            owner,
+            action,
+            label,
+            reason,
+            operation,
+        })
+    }
+
+    fn support(&self, before: Option<Support>) -> Result<Support, Said> {
+        let Some(label) = self.label else {
+            return match before {
+                Some(_) => Err(CONFLICTING),
+                None => Ok([true, true]),
+            };
+        };
+        let mut support = before.ok_or(NOT_BEGUN)?;
+        for (known, is_enabled) in PREFERENCES.iter().zip(&mut support) {
+            if *known == label {
+                *is_enabled = self.action == "enable";
+            }
+        }
+        Ok(support)
+    }
+}
+
+/// `changeSupport`, for an operator who may.
+pub async fn change_support(
+    db: &Pool,
+    commits: &Commits,
+    caller: &Caller,
+    membership: &str,
+    trace: Option<Trace>,
+    body: &Value,
+) -> Answer {
+    if js::trim(membership).is_empty() || js::length(membership) > 160 {
+        return forbidden();
+    }
+    let asked = named(&caller.user_id, "usr_").and_then(|_| Asked::of(body));
+    let Some(asked) = asked else {
+        return invalid();
+    };
+    let said = json!({
+        "reason": asked.reason,
+        "operationId": asked.operation,
+        "userId": caller.user_id,
+        "membershipId": membership,
+    });
+    let change = Change {
+        owner: asked.owner,
+        context: &acting_for(caller, trace),
+        operation: supporting(asked.owner, asked.action, asked.label, &said),
+        receipt: Some(receipt_id(asked.operation)),
+    };
+    let made = change.make(db, commits, |now| {
+        if now.merged_into.is_some() {
+            return Err(TAKEN_OVER);
+        }
+        let support = asked.support(now.support)?;
+        Ok(Some(supported_next(now, support, &said)))
+    });
+    let row = match made.await {
+        Ok(row) => row,
+        Err(said) => return refused(said),
+    };
+    match decoded(&row, asked.owner) {
+        Some((state, recorded_at)) => unkept(Answer::ok(json!({
+            "support": state.support.map(supported),
+            "revision": state.revision,
+            "recordedAt": recorded_at,
+        }))),
+        None => unavailable(),
+    }
+}
+
+/// `supportReceiptId`: the event an operation of an operator is stored as.
+fn receipt_id(operation: &str) -> String {
+    format!(
+        "evt_{}",
+        hex(&format!("seller-shipping-support:{operation}"))
+    )
+}
+
+fn with(mut fields: Value, said: &Value) -> Value {
+    if let (Some(fields), Some(said)) = (fields.as_object_mut(), said.as_object()) {
+        fields.extend(said.clone());
+    }
+    fields
+}
+
+fn supporting(owner: Owner<'_>, action: &str, label: Option<&str>, said: &Value) -> Value {
+    let asked = json!({
+        "kind": "support",
+        "owner": owner.told(),
+        "action": action,
+        "labelPreference": label,
+    });
+    with(asked, said)
+}
+
+fn supported_next(now: &State<'_>, support: Support, said: &Value) -> Next {
+    let audit = json!({
+        "owner": now.owner.told(),
+        "before": now.support.map(supported),
+        "after": supported(support),
+        "revision": now.revision + 1.0,
+    });
+    Next {
+        kind: SUPPORT,
+        field: "support",
+        state: supported(support),
+        audit: with(audit, said),
+    }
+}
+
+/// The event a change becomes: what its state has instead of what was there.
+struct Next {
+    kind: &'static str,
+    field: &'static str,
+    state: Value,
+    audit: Value,
+}
+
+/// One change of what is stored for an owner, and who makes it.
+struct Change<'a> {
+    owner: Owner<'a>,
+    context: &'a Context,
+    operation: Value,
+    /// The id of its event, where the same operation may be sent again.
+    receipt: Option<String>,
+}
+
+/// Why a change was not made. The log has what its caller is not told.
+fn failed(why: &StoreError) -> Said {
+    tracing::error!(%why, "A shipping setup could not be stored.");
+    UNAVAILABLE
+}
+
+fn unread(why: DbError) -> Said {
+    failed(&StoreError::Db(why))
+}
+
+async fn first(session: &mut Session, sql: &str, of: &str) -> Result<Option<Row>, Said> {
+    let rows = session.query(sql, &[(&of, Type::TEXT)]).await;
+    let rows = rows.map_err(unread)?;
+    let row = rows.first().map(node_row).transpose();
+    row.map_err(|_| UNAVAILABLE)
+}
+
+impl Change<'_> {
+    /// `mutate`: the row that is stored last then, whether or not this change stored it.
+    async fn make(
+        &self,
+        db: &Pool,
+        commits: &Commits,
+        decide: impl FnOnce(&State<'_>) -> Result<Option<Next>, Said>,
+    ) -> Result<Row, Said> {
+        let mut session = db.session().await.map_err(unread)?;
+        session.begin().await.map_err(unread)?;
+        let made = self.within(&mut session, decide).await;
+        let (row, stored) = match made {
+            Ok(made) => made,
+            Err(said) => {
+                // A connection that cannot roll back is closed, which does.
+                let _ = session.rollback().await;
+                return Err(said);
+            }
+        };
+        session.commit().await.map_err(unread)?;
+        commits.record(NAME, &stored);
+        Ok(row)
+    }
+
+    async fn within(
+        &self,
+        session: &mut Session,
+        decide: impl FnOnce(&State<'_>) -> Result<Option<Next>, Said>,
+    ) -> Result<(Row, Vec<Stored>), Said> {
+        let stream = self.owner.stream();
+        for held in self.receipt.iter().chain([&stream]) {
+            let of: [_; 1] = [(held as _, Type::TEXT)];
+            session.execute(LOCK, &of).await.map_err(unread)?;
+        }
+        if let Some(receipt) = &self.receipt
+            && let Some(row) = first(session, RECEIPT, receipt).await?
+        {
+            let known = ["state", "operation", "audit"];
+            let payload = closed(row.get("payload"), &known).ok_or(INVALID)?;
+            let is_same = row.get("stream_id") == Some(&stream.into())
+                && payload.get("operation") == Some(&self.operation);
+            return if is_same {
+                Ok((row, Vec::new()))
+            } else {
+                Err(CONFLICTING)
+            };
+        }
+
+        let mut stored = Vec::new();
+        let mut row = first(session, LATEST, &stream).await?;
+        let next = {
+            let now = match &row {
+                Some(row) => decoded(row, self.owner).ok_or(UNAVAILABLE)?.0,
+                None => State::none(self.owner),
+            };
+            if now.revision >= MAX_SAFE_INTEGER {
+                return Err(UNAVAILABLE);
+            }
+            decide(&now)?.map(|next| (now.revision, now.told(), next))
+        };
+        if let Some((revision, state, next)) = next {
+            let id = self.receipt.clone();
+            let id = id.unwrap_or_else(|| create_id("evt"));
+            let event = next.after(revision, state, self.operation.clone());
+            stored.extend(append(session, &stream, revision, self.context, id, event).await?);
+            row = first(session, LATEST, &stream).await?;
+        }
+        let row = row.ok_or(UNAVAILABLE)?;
+        let begun = self.begin_shipping(session, &row, &stream).await?;
+        if begun.is_empty() {
+            return Ok((row, stored));
+        }
+        stored.extend(begun);
+        let row = first(session, LATEST, &stream).await?;
+        Ok((row.ok_or(UNAVAILABLE)?, stored))
+    }
+
+    /// `startShipping`: turns shipping on for an active account that saved a setup, unless somebody
+    /// turned it on or off before.
+    async fn begin_shipping(
+        &self,
+        session: &mut Session,
+        row: &Row,
+        stream: &str,
+    ) -> Result<Vec<Stored>, Said> {
+        let (now, _) = decoded(row, self.owner).ok_or(UNAVAILABLE)?;
+        let Owner::Account(account) = self.owner else {
+            return Ok(Vec::new());
+        };
+        if now.setup.is_none() || now.support.is_some() {
+            return Ok(Vec::new());
+        }
+        let status = first(session, STATUS, account).await?;
+        if status.is_none_or(|row| row.get("status") != Some(&"active".into())) {
+            return Ok(Vec::new());
+        }
+        let operation = format!("system_{}", hex(stream));
+        let said = json!({
+            "userId": SYSTEM_USER,
+            "membershipId": "system",
+            "reason": BY_ITSELF,
+            "operationId": operation,
+        });
+        let next = supported_next(&now, [true, true], &said);
+        let asked = supporting(self.owner, "initialize", None, &said);
+        let event = next.after(now.revision, now.told(), asked);
+        let context = by_the_system(self.context.trace.clone());
+        let id = receipt_id(&operation);
+        append(session, stream, now.revision, &context, id, event).await
+    }
+}
+
+impl Next {
+    /// The event that follows a state of this revision.
+    fn after(self, revision: f64, mut state: Value, operation: Value) -> NewEvent {
+        state[self.field] = self.state;
+        state["revision"] = json!(revision + 1.0);
+        NewEvent {
+            kind: self.kind,
+            payload: json!({ "state": state, "operation": operation, "audit": self.audit }),
+            metadata: Value::Null,
+        }
+    }
+}
+
+async fn append(
+    session: &mut Session,
+    stream: &str,
+    revision: f64,
+    context: &Context,
+    id: String,
+    event: NewEvent,
+) -> Result<Vec<Stored>, Said> {
+    let append = AppendIdentified {
+        stream,
+        expected: Expected::Version(revision as i64),
+        context,
+        events: &[Identified { id, event }],
+    };
+    let stored = append_identified(session, &[append]).await;
+    let stored = stored.map_err(|why| failed(&why))?;
+    Ok(stored.into_iter().flatten().collect())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
