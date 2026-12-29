@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 /// `REPRICING_POLICY_PERCENT_MAGNITUDE_CAP`
 const MOST_PERCENT: f64 = 1_000.0;
 /// `Number.MAX_SAFE_INTEGER`
-const MOST_SAFE: f64 = 9_007_199_254_740_991.0;
+pub const MOST_SAFE: f64 = 9_007_199_254_740_991.0;
 
 /// How far the one knob of each preset goes, and how old a listing has to be for the last of them.
 pub const PRESETS: [(&str, [i64; 3]); 4] = [
@@ -56,12 +56,12 @@ fn number(value: Option<&Value>) -> Option<f64> {
     value.and_then(Value::as_f64)
 }
 
-fn whole(value: Option<&Value>, least: f64, most: f64) -> bool {
+pub fn whole(value: Option<&Value>, least: f64, most: f64) -> bool {
     number(value).is_some_and(|value| value.fract() == 0.0 && (least..=most).contains(&value))
 }
 
 /// `tryMoneyToCents`
-fn unsigned(amount: &str) -> Option<i64> {
+pub fn unsigned(amount: &str) -> Option<i64> {
     cents(amount).filter(|_| !amount.starts_with('-'))
 }
 
@@ -116,14 +116,36 @@ fn own(value: Option<&Value>) -> Result<Map<String, Value>> {
 /// The scope, exclusions, rules and daily limit that are kept of a body, with how its seller made it if
 /// the body still says what that comes to.
 pub fn kept(body: &Value) -> Result<Value> {
-    let at = |name: &str| body.get(name);
-    let rules = rules(at("rules"))?;
-    let scope = scope(at("scope"))?;
-    let excluded = match at("excludedListingIds") {
-        given if is_falsy(given) => Vec::new(),
-        given => ids(given, "Excluded listing id")?,
-    };
-    let most = at("maxChangesPerDay");
+    let rules = rules(body.get("rules"))?;
+    let scope = scope(body.get("scope"))?;
+    let excluded = excluded(body)?;
+    together(body, &scope, &excluded, &rules)
+}
+
+/// The same with the name, for a policy that is changed. What is wrong with it is said in another order.
+pub fn revised(body: &Value) -> Result<Map<String, Value>> {
+    let name = trimmed(body.get("name"))?;
+    holds(!name.is_empty(), "Repricing policy name must not be blank.")?;
+    let scope = scope(body.get("scope"))?;
+    let excluded = excluded(body)?;
+    let rules = rules(body.get("rules"))?;
+    let mut revised = Map::from_iter([("name".to_owned(), name.into())]);
+    if let Value::Object(kept) = together(body, &scope, &excluded, &rules)? {
+        revised.extend(kept);
+    }
+    Ok(revised)
+}
+
+fn excluded(body: &Value) -> Result<Vec<String>> {
+    match body.get("excludedListingIds") {
+        given if is_falsy(given) => Ok(Vec::new()),
+        given => ids(given, "Excluded listing id"),
+    }
+}
+
+/// The daily limit is looked at last.
+fn together(body: &Value, scope: &Value, excluded: &[String], rules: &[Value]) -> Result<Value> {
+    let most = body.get("maxChangesPerDay");
     if !whole(most, 1.0, 500.0) {
         return told("Max changes per day must be a whole number between 1 and 500.");
     }
@@ -145,7 +167,7 @@ pub fn kept(body: &Value) -> Result<Value> {
     Ok(kept)
 }
 
-fn is_falsy(value: Option<&Value>) -> bool {
+pub fn is_falsy(value: Option<&Value>) -> bool {
     match value {
         None | Some(Value::Null | Value::Bool(false)) => true,
         Some(Value::String(text)) => text.is_empty(),
@@ -608,18 +630,49 @@ fn shipping(given: &Map<String, Value>) -> Settings {
     }
 }
 
+/// `authoringBodyKey`: what a body asks for, however it was made.
+fn semantic(body: &Value) -> String {
+    let excluded = Some(&body["excludedListingIds"]).filter(|ids| !ids.is_null());
+    js::identity(&json!({
+        "scope": body["scope"],
+        "excludedListingIds": excluded.unwrap_or(&json!([])),
+        "rules": body["rules"],
+        "maxChangesPerDay": body["maxChangesPerDay"],
+    }))
+}
+
+/// `bindGoalAuthoringIntent`: a body with the goal that is all it aims for, if it is one.
+pub fn aimed(mut body: Value) -> Result<Value> {
+    let anchor = &body["rules"][0]["directive"]["anchorChain"][0];
+    if anchor["source"] != "curve-objective" {
+        return Ok(body);
+    }
+    let intent = json!({
+        "version": 1,
+        "compilerVersion": 1,
+        "source": {
+            "kind": "goal",
+            "goalId": anchor["goalId"],
+            "goalVersion": anchor["goalVersion"],
+            "parameters": anchor["parameters"],
+        },
+        "semanticBody": semantic(&body),
+    });
+    body["authoringIntent"] = intent;
+    if made(&body)?.is_none()
+        && let Some(body) = body.as_object_mut()
+    {
+        body.shift_remove("authoringIntent");
+    }
+    Ok(body)
+}
+
 /// `recognizeAuthoringIntent`: how a seller made a body, if it still is what that comes to. The rules
 /// were read before.
 fn made(body: &Value) -> Result<Option<&Value>> {
     let intent = &body["authoringIntent"];
     let is_first = |name: &str| intent[name].as_f64() == Some(1.0);
-    let excluded = Some(&body["excludedListingIds"]).filter(|ids| !ids.is_null());
-    let semantic = js::identity(&json!({
-        "scope": body["scope"],
-        "excludedListingIds": excluded.unwrap_or(&json!([])),
-        "rules": body["rules"],
-        "maxChangesPerDay": body["maxChangesPerDay"],
-    }));
+    let semantic = semantic(body);
     if !is_first("version") || !is_first("compilerVersion") || intent["semanticBody"] != semantic {
         return Ok(None);
     }
@@ -1154,6 +1207,17 @@ mod tests {
         far["authoringIntent"]["source"]["knob"] = json!(31);
         // A goal's parameter that is left to its default is not all of what it comes to.
         let part = goal_of(json!({}));
+        for (whole, is_aimed) in [(&whole, true), (&part, false)] {
+            let mut bare = whole.clone();
+            bare.as_object_mut().unwrap().remove("authoringIntent");
+            let aimed = aimed(bare.clone()).unwrap();
+            let intent = aimed.get("authoringIntent");
+            assert_eq!(intent.is_some(), is_aimed);
+            for name in ["source", "semanticBody"] {
+                let own = intent.map(|intent| &intent[name]);
+                assert!(own.is_none_or(|own| *own == whole["authoringIntent"][name]));
+            }
+        }
         for body in [other, later, unlike, far, part] {
             assert!(kept(&body).unwrap().get("authoringIntent").is_none());
         }

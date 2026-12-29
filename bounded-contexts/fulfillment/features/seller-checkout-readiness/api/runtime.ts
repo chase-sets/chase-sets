@@ -11,7 +11,7 @@ import {
   type PostgresEventStore,
 } from "@chase-sets/event-core-postgres";
 import { parseIsoUtcTimestamp, type IsoUtcTimestamp } from "@chase-sets/primitives/iso-utc-timestamp";
-import { createId, type AccountId, type EventId } from "@chase-sets/primitives/typed-ids";
+import { createId, type AccountId, type EventId, type TenantId, type UserId } from "@chase-sets/primitives/typed-ids";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import type {
   SellerCheckoutLabelPreference,
@@ -20,14 +20,15 @@ import type {
   SellerCheckoutReadinessReader,
 } from "../domain/contract";
 import {
+  accountAwaitingShipping,
   closedObject,
+  launchedShippingSupport,
   parseLabelPreference,
   parseShippingOwner,
   parseShippingSetup,
   parseShippingState,
   parseShippingSupport,
   sameShippingOrigin,
-  sellerShippingLaunchPolicyId,
   SellerShippingError,
   shippingId,
   shippingOwnerKey,
@@ -60,6 +61,14 @@ const eventTypes = [
   "fulfillment.seller-shipping.support-recorded.v1",
   "fulfillment.seller-shipping.anonymous-invalidated.v1",
 ];
+/** Who acts when no signed-in person does: for a guest, and when shipping turns on by itself. */
+export const fulfillmentSystemContext: EventStoreContext = {
+  tenantId: "tnt_fulfillment" as TenantId,
+  audit: { performedByUserId: "usr_fulfillment_system" as UserId, forAccountId: "acc_fulfillment_system" as AccountId },
+};
+
+const supportReceiptId = (operationId: string) =>
+  `evt_${createHash("sha256").update(`seller-shipping-support:${operationId}`).digest("hex")}` as EventId;
 const streamFor = (owner: SellerCheckoutReadinessOwner) => `fulfillment.seller-shipping-${shippingOwnerKey(owner)}`;
 
 function decodeRevision(value: unknown): number {
@@ -148,11 +157,7 @@ function validateRecordedOperation(
   let expected: SellerShippingSupport;
   if (operation.action === "initialize") {
     if (before !== null || operation.labelPreference !== null) throw new SellerShippingError("source-unavailable");
-    expected = {
-      launchPolicyId: sellerShippingLaunchPolicyId,
-      "prepaid-label": "enabled",
-      "seller-label-later": "enabled",
-    };
+    expected = launchedShippingSupport;
   } else {
     if (!before || (operation.action !== "enable" && operation.action !== "revoke"))
       throw new SellerShippingError("source-unavailable");
@@ -220,6 +225,18 @@ export async function loadSellerShippingState(
   return decodeSellerShippingRow(result.rows[0]!, owner);
 }
 
+/**
+ * Whether the account may sell, as Identity last told Fulfillment: the same `active` that listings and
+ * orders ask for. An account Fulfillment hasn't heard of yet may not.
+ */
+async function isActiveAccount(db: PgQueryable, accountId: AccountId): Promise<boolean> {
+  const result = await db.query<{ status: string }>(
+    "SELECT status FROM fulfillment_account_pages WHERE account_id = $1",
+    [accountId],
+  );
+  return result.rows[0]?.status === "active";
+}
+
 function setupResult(record: SellerShippingRecordedState | null): SellerShippingSetupResult {
   const state = record?.state;
   return {
@@ -262,6 +279,59 @@ export function createSellerShippingSetupServices(
     return { membershipId: decision.membershipId };
   }
 
+  /** Turns shipping on for an account that saved a setup, in the transaction that holds its stream's lock. */
+  async function startShipping(client: PgQueryable, record: SellerShippingRecordedState) {
+    const { owner, revision } = record.state;
+    const accountId = accountAwaitingShipping(record.state);
+    if (!accountId || !(await isActiveAccount(client, accountId))) return { record, events: [] };
+    const stream = streamFor(owner);
+    const operationId = `system_${createHash("sha256").update(stream).digest("hex")}`;
+    // The fields an admin's change has, so that every release reads both alike.
+    const said = {
+      userId: fulfillmentSystemContext.audit.performedByUserId,
+      membershipId: "system",
+      reason: "The seller saved a shipping setup and their account is active.",
+      operationId,
+    };
+    const state = parseShippingState({ ...record.state, revision: revision + 1, support: launchedShippingSupport });
+    const events = await eventStore.appendToStreamInTransaction(client, {
+      streamId: stream,
+      expectedVersion: revision,
+      context: fulfillmentSystemContext,
+      events: [
+        {
+          eventId: supportReceiptId(operationId),
+          eventType: eventTypes[1]!,
+          payload: {
+            state,
+            operation: { kind: "support", owner, action: "initialize", labelPreference: null, ...said },
+            audit: { owner, before: null, after: state.support, revision: state.revision, ...said },
+          } as JsonObject,
+        },
+      ],
+    });
+    if (events.length !== 1 || events[0]!.streamVersion !== state.revision)
+      throw new SellerShippingError("source-unavailable");
+    return { record: { state, recordedAt: events[0]!.recordedAt }, events };
+  }
+
+  /**
+   * The owner's record, for a read that depends on whether shipping is on. An account that saved its
+   * setup before shipping turned on by itself, or before Fulfillment knew it, gets it here.
+   */
+  async function loadStarted(owner: SellerCheckoutReadinessOwner): Promise<SellerShippingRecordedState | null> {
+    const record = await loadSellerShippingState(pool, owner);
+    const accountId = record && accountAwaitingShipping(record.state);
+    if (!accountId || !(await isActiveAccount(pool, accountId))) return record;
+    const started = await withPgTransaction(pool, async (client) => {
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [streamFor(owner)]);
+      const current = await loadSellerShippingState(client, owner);
+      return current ? startShipping(client, current) : { record, events: [] };
+    });
+    recordCommittedEvents(started.events);
+    return started.record;
+  }
+
   async function mutate(
     owner: SellerCheckoutReadinessOwner,
     operation: JsonObject,
@@ -272,9 +342,7 @@ export function createSellerShippingSetupServices(
     operationId?: string,
   ): Promise<SellerShippingRecordedState> {
     const validOwner = parseShippingOwner(owner);
-    const receiptId = operationId
-      ? (`evt_${createHash("sha256").update(`seller-shipping-support:${operationId}`).digest("hex")}` as EventId)
-      : undefined;
+    const receiptId = operationId ? supportReceiptId(operationId) : undefined;
     const result = await withPgTransaction(pool, async (client) => {
       if (receiptId) await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [receiptId]);
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [streamFor(validOwner)]);
@@ -311,7 +379,7 @@ export function createSellerShippingSetupServices(
       const next = change(current);
       if (!next) {
         if (!previous) throw new SellerShippingError("source-unavailable");
-        return { record: previous, events: [] };
+        return startShipping(client, previous);
       }
       if (current.revision >= Number.MAX_SAFE_INTEGER) throw new SellerShippingError("source-unavailable");
       const state = parseShippingState({ ...next.state, revision: current.revision + 1 });
@@ -329,7 +397,8 @@ export function createSellerShippingSetupServices(
       });
       if (events.length !== 1 || events[0]!.streamVersion !== state.revision)
         throw new SellerShippingError("source-unavailable");
-      return { record: { state, recordedAt: events[0]!.recordedAt }, events };
+      const started = await startShipping(client, { state, recordedAt: events[0]!.recordedAt });
+      return { record: started.record, events: [...events, ...started.events] };
     });
     recordCommittedEvents(result.events);
     return result.record;
@@ -381,7 +450,7 @@ export function createSellerShippingSetupServices(
   return {
     readReadiness,
     async readSetup(owner: SellerCheckoutReadinessOwner): Promise<SellerShippingSetupResult> {
-      return setupResult(await loadSellerShippingState(pool, parseShippingOwner(owner)));
+      return setupResult(await loadStarted(parseShippingOwner(owner)));
     },
     async saveSetup(
       owner: SellerCheckoutReadinessOwner,
@@ -466,11 +535,7 @@ export function createSellerShippingSetupServices(
           let support: SellerShippingSupport;
           if (action === "initialize") {
             if (current.support !== null) throw new SellerShippingError("conflicting-operation");
-            support = {
-              launchPolicyId: sellerShippingLaunchPolicyId,
-              "prepaid-label": "enabled",
-              "seller-label-later": "enabled",
-            };
+            support = launchedShippingSupport;
           } else {
             if (!current.support || !preference) throw new SellerShippingError("support-not-initialized");
             support = { ...current.support, [preference]: action === "enable" ? "enabled" : "revoked" };
@@ -497,7 +562,8 @@ export function createSellerShippingSetupServices(
     async resolveOrigin(owner: SellerCheckoutReadinessOwner, input: unknown): Promise<SellerShippingOriginResolution> {
       try {
         const selected = parseShippingSetup(input);
-        const record = await loadSellerShippingState(pool, parseShippingOwner(owner));
+        // Checkout reads readiness next and requires this revision, so shipping turns on here and not there.
+        const record = await loadStarted(parseShippingOwner(owner));
         if (!record?.state.setup) return { status: "blocked", fact: "missing" };
         if (record.state.mergedIntoAccountId !== null) return { status: "blocked", fact: "stale" };
         const setup = record.state.setup;

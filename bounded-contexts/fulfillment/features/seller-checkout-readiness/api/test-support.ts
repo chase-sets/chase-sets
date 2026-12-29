@@ -52,6 +52,8 @@ export const initialize = {
 // restart and concurrent-writer proof lives in production-source.db.test.ts.
 export function createShippingTestHarness(authority: OperatorAuthority | undefined = grantedAuthority) {
   const memory = createInMemoryEventStore();
+  /** Each account's status in Fulfillment's copy of Identity's accounts. An account not here is unknown. */
+  const accounts = new Map<string, string>();
   function row(event: StoredEvent) {
     return {
       current_version: String(event.streamVersion),
@@ -69,6 +71,9 @@ export function createShippingTestHarness(authority: OperatorAuthority | undefin
       if (events.length) rows = [row(events[events.length - 1]!)];
     } else if (sql.includes("WHERE event_id")) {
       rows = memory.allEvents.filter((event) => event.eventId === values?.[0]).map(row);
+    } else if (sql.includes("FROM fulfillment_account_pages")) {
+      const status = accounts.get(String(values?.[0]));
+      if (status) rows = [{ status }];
     } else if (!/^(BEGIN|COMMIT|ROLLBACK|SELECT pg_advisory_xact_lock)/.test(sql)) {
       throw new Error(`Unexpected fake SQL: ${sql}`);
     }
@@ -98,6 +103,7 @@ export function createShippingTestHarness(authority: OperatorAuthority | undefin
     makeServices,
     pool,
     events: memory.allEvents,
+    accounts,
     app,
     setActor: (value: ResolvedActor | null) => {
       currentActor = value;

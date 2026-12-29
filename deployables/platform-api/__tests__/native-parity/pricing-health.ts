@@ -28,7 +28,7 @@ type Health = Readonly<{
 }>;
 
 /** What a stock would list for is hashed with the time it was asked for, which each side has of its own. */
-const told = ({ text }: Answer) =>
+export const told = ({ text }: Answer) =>
   readable(text.replace(/"snapshotHash":"[0-9a-f]{64}"/gu, '"snapshotHash":"of its own time"'));
 const same = async ({ compare, at }: Bench, name: string, path: string, caller: CallerName = "recovery") => {
   const { native } = await compare.same(name, 200, at(path, caller), { told });
