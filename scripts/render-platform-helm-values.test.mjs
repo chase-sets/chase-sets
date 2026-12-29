@@ -851,12 +851,12 @@ describe("render platform Helm values", () => {
     // Auth's, Commercial Terms', Collections', Checkout's and Customer Feedback's with the bindings they add, then
     // Discovery's, Marketplace's, Authenticity's and Pricing's read models with five more bindings, then those left in
     // Catalog, Ordering, Payments, Settlement, Fulfillment and Platform Operations on the same bindings, and last those of
-    // Channels and Public Presence with two more, followed by ten on the bindings before them.
+    // Channels and Public Presence with two more, followed by the rest on the bindings before them.
     expect(doksProductionWorkerNativeGroupsEnv).toEqual([
       {
         name: "WORKER_NATIVE_PROJECTION_GROUPS",
         value:
-          "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row,auth-user,auth-account,auth-membership,auth-invitation,auth-capability,auth-session,terms-account,saved-list,list-picker,shared-page,list-catalog,cart,checkout-session,checkout-supply,checkout-offer,pay-affordance,payment-summary,cart-catalog,policy-feedback,csat-invitation,feedback-case,case-attention,csat-analytics,policy-discovery,market,item-detail,discovery-offer,listing-photo,alert-page,policy-market,listing-catalog,account-page,review-account,metrics-orders,metrics-ships,metrics-support,offer-policy,offer-payment,managed-offer,offer,review-hold,review,listing-page,authenticity,product-contents,admin-item,seller-accounts,sell-list,listing-options,list-valuation,economics,forecast-ledger,market-estimate,repricing-halt,repricing-eval,repricing-policy,recommendation,price-fulfill,price-market,price-orders,price-inventory,price-catalog,ship-evidence,market-trades,policy-identity,founder-claim,inv-catalog,turnaround-pub,scope-registry,postage-policy,policy-ordering,ordering-supply,ordering-account,review-opp,money-timeline,payment-page,policy-payments,dispute-evidence,payment-orders,refunds,wallet-funding,payments-risk,payout-readiness,coverage,payouts,support-hold,policy-settle,settle-risk,fulfill-account,channel-record,shipment-page,return-shipment,policy-ops,account-appeal,terms-attention,support-orders,return-label,ops-feedback,evidence-locator,support-page,affected-line,doc-review,risk-alert,reported-content,appeal-interest,compliance-sales,item-facts,channel-connect,sync-run,policy-channels,waitlist,policy-presence,wallets,cart-picture,listing-picture,policy-terms,seller-evidence,channel-catalog,channel-stock,channel-listing,channel-state,support-return,order-email,payout-email,payment-email,refund-email,shipment-email,support-email,waitlist-email,alert-notify,hold-reaction,scoring-reaction,moderate-review,moderate-listing,moderate-profile,founder-number,founders-window,payout-hold",
+          "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row,auth-user,auth-account,auth-membership,auth-invitation,auth-capability,auth-session,terms-account,saved-list,list-picker,shared-page,list-catalog,cart,checkout-session,checkout-supply,checkout-offer,pay-affordance,payment-summary,cart-catalog,policy-feedback,csat-invitation,feedback-case,case-attention,csat-analytics,policy-discovery,market,item-detail,discovery-offer,listing-photo,alert-page,policy-market,listing-catalog,account-page,review-account,metrics-orders,metrics-ships,metrics-support,offer-policy,offer-payment,managed-offer,offer,review-hold,review,listing-page,authenticity,product-contents,admin-item,seller-accounts,sell-list,listing-options,list-valuation,economics,forecast-ledger,market-estimate,repricing-halt,repricing-eval,repricing-policy,recommendation,price-fulfill,price-market,price-orders,price-inventory,price-catalog,ship-evidence,market-trades,policy-identity,founder-claim,inv-catalog,turnaround-pub,scope-registry,postage-policy,policy-ordering,ordering-supply,ordering-account,review-opp,money-timeline,payment-page,policy-payments,dispute-evidence,payment-orders,refunds,wallet-funding,payments-risk,payout-readiness,coverage,payouts,support-hold,policy-settle,settle-risk,fulfill-account,channel-record,shipment-page,return-shipment,policy-ops,account-appeal,terms-attention,support-orders,return-label,ops-feedback,evidence-locator,support-page,affected-line,doc-review,risk-alert,reported-content,appeal-interest,compliance-sales,item-facts,channel-connect,sync-run,policy-channels,waitlist,policy-presence,wallets,cart-picture,listing-picture,policy-terms,seller-evidence,channel-catalog,channel-stock,channel-listing,channel-state,support-return,order-email,payout-email,payment-email,refund-email,shipment-email,support-email,waitlist-email,alert-notify,hold-reaction,scoring-reaction,moderate-review,moderate-listing,moderate-profile,founder-number,founders-window,payout-hold,order-page,ship-cancel,listing-supply,support-cancel,reserve-outcome,payment-capture,review-orders,review-ships,review-support,review-notice,case-opening,hold-facts,evidence-erasure,ebay-setup,order-source,fraud-hold,group-admission,shipment-source,returned-stock,recovered-intake,channel-order,channel-shipped,shipped-outcome,balance-pause,buyer-instrument,instrument-check,offer-work",
       },
       { name: "BOOTSTRAP_DATABASE_URL_INVENTORY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_INVENTORY" },
       { name: "BOOTSTRAP_DATABASE_URL_IDENTITY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_IDENTITY" },
@@ -885,26 +885,19 @@ describe("render platform Helm values", () => {
       ].map((name) => ({ name, secret: true, secretKey: name })),
     ]);
     expect(new Set(doksProductionNativeProjectionGroups).size).toBe(doksProductionNativeProjectionGroups.length);
-    // Staging lists production's groups first, in the same order, then its own steps. `fraud-alert` among them is
-    // staging's alone.
-    const shared = doksStagingNativeProjectionGroups.filter((group) => group !== "fraud-alert");
-    expect(doksProductionNativeProjectionGroups).not.toContain("fraud-alert");
-    expect(doksStagingNativeProjectionGroups).toHaveLength(shared.length + 1);
+    // Staging lists production's groups in the same order, with two of its own among them.
+    const own = ["fraud-alert", "collision-case"];
     expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
-    expect(shared.slice(0, doksProductionNativeProjectionGroups.length)).toEqual(doksProductionNativeProjectionGroups);
-    expect(shared.slice(doksProductionNativeProjectionGroups.length).join(",")).toBe(
-      "order-page,ship-cancel,listing-supply,support-cancel,reserve-outcome,payment-capture," +
-        "review-orders,review-ships,review-support,review-notice," +
-        "case-opening,hold-facts,evidence-erasure,ebay-setup," +
-        "order-source,fraud-hold,group-admission,shipment-source,collision-case,returned-stock,recovered-intake," +
-        "channel-order,channel-shipped,shipped-outcome,balance-pause,buyer-instrument,instrument-check,offer-work",
+    expect(doksStagingNativeProjectionGroups.filter((group) => own.includes(group))).toEqual(own);
+    expect(doksStagingNativeProjectionGroups.filter((group) => !own.includes(group))).toEqual(
+      doksProductionNativeProjectionGroups,
     );
     const [stagingList, ...stagingBindings] = doksStagingWorkerNativeGroupsEnv;
     expect(stagingList).toEqual({
       name: "WORKER_NATIVE_PROJECTION_GROUPS",
       value: doksStagingNativeProjectionGroups.join(","),
     });
-    // Those steps need no database that production's groups do not.
+    // Those two need no database that production's groups do not.
     expect(stagingBindings).toEqual([
       ...doksProductionWorkerNativeGroupsEnv.slice(1),
       { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
