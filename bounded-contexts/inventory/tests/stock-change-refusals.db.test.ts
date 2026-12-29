@@ -9,6 +9,7 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
+import { getEventCommitMetadata, runWithEventCommitMetadata } from "@chase-sets/event-core/consistency";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import { createId } from "@chase-sets/primitives/typed-ids";
@@ -276,6 +277,17 @@ describeDb("stock changes that could not be read or shown afterwards", () => {
       expect(await total(itemId)).toBe(outcome === "restocked" ? 9 : 7);
     },
   );
+
+  it("says which event a changed channel allocation was stored as, so a read can wait for it", async () => {
+    const inventoryItemId = await add(5);
+    const command = { accountId: "acc_seller", inventoryItemId, mode: "shared-pool" as const, partitions: [] };
+    const [result, committed] = await runWithEventCommitMetadata(async () => [
+      await services.channelStockAllocations.set({ ...command, expectedRevision: 0 }, context),
+      getEventCommitMetadata(),
+    ]);
+    expect(result).toMatchObject({ kind: "applied" });
+    expect(committed.sources).toMatchObject([{ sourceContextName: "inventory", eventIds: [expect.any(String)] }]);
+  });
 
   it("still answers a repeat of a change that was stored without a reason", async () => {
     const itemId = await add(5);
