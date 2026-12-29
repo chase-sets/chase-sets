@@ -41,7 +41,7 @@ const cardRows: readonly Row[] = [
     card_variant: "Holofoil",
     card_number: "4/102",
   }),
-  // Made by hand, so what it calls a variant is no printing Catalog knows.
+  // Its printing is told, though nothing says what kind of item it is.
   cardRow(cards.plain, { card_variant: "Foil" }),
   cardRow(cards.draft, { status: "draft", product_schema: whole }),
   cardRow(cards.unnamed, { title: " ", product_schema: { dimensions: [] } }),
@@ -64,13 +64,12 @@ const cardRows: readonly Row[] = [
   cardRow(cards.beside, { product_schema: guarded("nm", { dimensionId: "form", optionIds: ["slab"] }) }),
   // Whether it can be graded depends on the grade, which is chosen after it.
   cardRow(cards.awaiting, { product_schema: guarded("slab", { dimensionId: "grade", optionIds: ["ten"] }) }),
-  // No card, so its variant is the form it is sold in.
+  // No card, so it has no printing.
   cardRow(cards.accented, {
     title: "Pokémon Übung",
     subtitle: "100%_sure",
     card_number: "007",
     blueprint_id: "bpr_seed_magic_sealed_product",
-    card_variant: "booster-pack",
   }),
 ];
 
