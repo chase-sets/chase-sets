@@ -466,7 +466,7 @@ const retryReservations: readonly Row[] = [
   reservation(broken.noRoot, again(broken.noRoot, retryOf([inputs.plain], "card", "7.00"))),
 ];
 
-const method = (n: number, change: Row = {}) => ({
+export const method = (n: number, change: Row = {}) => ({
   instrument_id: id("sci", n),
   account_id: accounts.owner,
   payment_method_category: "card",
@@ -574,6 +574,73 @@ const fundingRows: readonly Row[] = [
   funding(301, {}, accounts.stranger),
 ];
 
+/** Fundings that their own events tell of, by what is special about each. No page has them. */
+export const funded = { quoted: 401, captured: 402, refunded: 403, disputed: 404, ofStranger: 405 } as const;
+/** Histories that no funding has. */
+export const unfunded = { noQuote: 411, unknownEvent: 412, oddRefund: 413 } as const;
+const quoted = (n: number, account: string = accounts.owner): Event => [
+  "payments.wallet-funding-quoted",
+  {
+    fundingId: id("wfp", n),
+    accountId: account,
+    requestedAmount: "20.00",
+    feeAmount: "0.88",
+    grossAmount: "20.88",
+    currencyCode: "usd",
+    quoteFingerprint: "cd".repeat(32),
+    quotedAt: "2026-12-01T09:59:00.000Z",
+    savedInstrumentId: null,
+  },
+];
+const claimed: Event = ["payments.wallet-funding-submission-claimed", { at: "2026-12-01T09:59:30.000Z" }];
+const begun: Event = [
+  "payments.wallet-funding-created",
+  { processorPaymentReference: "pi_funding_events", processorRedirectUrl: null },
+];
+const paid: Event = ["payments.wallet-funding-captured", { occurredAt: "2026-12-01T10:00:00.000Z" }];
+const paidBack = (refundAmount: string): Event => [
+  "payments.wallet-funding-refunded",
+  { refundId: id("wfr", 9), refundAmount },
+];
+const fundingHistories: readonly (readonly [n: number, events: readonly Event[]])[] = [
+  [funded.quoted, [quoted(funded.quoted)]],
+  [funded.captured, [quoted(funded.captured), claimed, begun, paid]],
+  [
+    funded.refunded,
+    [
+      quoted(funded.refunded),
+      claimed,
+      begun,
+      paid,
+      [
+        "payments.wallet-funding-refund-attention-recorded",
+        {
+          reason: "reservation-after-refusal",
+          reservation: { refundId: id("wfr", 9), accountId: accounts.owner, amount: "5.00" },
+          at: "2026-12-02T11:00:00.000Z",
+        },
+      ],
+      paidBack("5.00"),
+      paidBack("2.50"),
+      ["payments.wallet-funding-refund-failed", { refundId: id("wfr", 9), refundAmount: "2.50" }],
+    ],
+  ],
+  [
+    funded.disputed,
+    [
+      quoted(funded.disputed),
+      begun,
+      paid,
+      ["payments.wallet-funding-dispute-recorded", { disputeId: "dp_1", lifecycle: "opened" }],
+      ["payments.wallet-funding-fraud-warning-recorded", { warningId: "issfr_1" }],
+    ],
+  ],
+  [funded.ofStranger, [quoted(funded.ofStranger, accounts.stranger), claimed]],
+  [unfunded.noQuote, [paid]],
+  [unfunded.unknownEvent, [quoted(unfunded.unknownEvent), ["payments.wallet-funding-parity-noted", {}]]],
+  [unfunded.oddRefund, [quoted(unfunded.oddRefund), paid, paidBack("much")]],
+];
+
 const contextOf = {
   tenantId: "tnt_identity",
   audit: { performedByUserId: id("usr", 1), forAccountId: accounts.owner },
@@ -608,9 +675,11 @@ export async function seedPayments(urls: ContextUrls): Promise<Fixture> {
     for (const source of Object.keys(noted) as (keyof typeof noted)[])
       await noteEvents(api.pools[source], source, noted[source]);
     const store = createPostgresEventStore({ pool: api.pools.payments });
-    for (const [n, events] of [...histories, ...retries])
+    const ofPayments = [...histories, ...retries].map(([n, all]) => [`payments.payment-${payment(n)}`, all] as const);
+    const ofFundings = fundingHistories.map(([n, all]) => [`payments.wallet-funding-${id("wfp", n)}`, all] as const);
+    for (const [streamId, events] of [...ofPayments, ...ofFundings])
       await store.appendToStream({
-        streamId: `payments.payment-${payment(n)}`,
+        streamId,
         expectedVersion: "no_stream",
         context: contextOf,
         events: events.map(([eventType, payload]) => ({

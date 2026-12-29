@@ -260,7 +260,8 @@ export async function relayed(bench: Bench) {
     ["methods that are reconciled", 401, at("/account/payment-methods/reconcile", "nobody", post)],
     ["a funding that is begun", 401, at(walletFundings, "nobody", post)],
     ["whether funds can be added", 200, at(`${walletFundings}/availability`, "owner")],
-    ["one funding", 404, at(`${walletFundings}/${id("wfp", 999)}`, "owner")],
+    ["a funding that is checked", 401, at(`${walletFundings}/${id("wfp", 1)}/check`, "nobody", post)],
+    ["a method that is removed", 401, at(`${methods}/${id("sci", 1)}/remove`, "nobody", post)],
     ["a payment asked of the provider", 200, at(checked(pages.captured), "owner")],
     ["one of another, asked of the provider", 404, at(checked(pages.ofStranger), "owner")],
     ["one asked of the provider by nobody", 401, at(checked(pages.captured), "nobody")],
@@ -286,7 +287,7 @@ export async function relayed(bench: Bench) {
   await bench.restart();
 }
 
-/** Nothing has been written, and nothing private is in what the native host tells others. */
+/** Both sides have the same rows, and nothing private is in what the native host tells others. */
 export async function stored({ compare, databases, fixture, hosts }: Bench) {
   for (const [table, key] of [
     ["payments_payment_pages", "payment_id"],
@@ -296,8 +297,10 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["payments_provider_webhook_events", "provider_event_id"],
     ["payments_order_inputs", "order_id"],
     ["payments_saved_checkout_instruments", "instrument_id"],
+    ["payments_saved_checkout_instrument_audit", "audit_id"],
     ["payments_wallet_funding_pages", "funding_id"],
     ["event_store_events", "global_position"],
+    ["event_store_streams", "stream_id"],
   ] as const) {
     const on = (side: Side) => databases.on(side, "payments");
     const rows = await compare.rows(table, on, `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${key}`);

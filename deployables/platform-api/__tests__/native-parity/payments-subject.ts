@@ -14,6 +14,12 @@ export const payments: Subject = {
       `SELECT ON event_projection_blocked_streams, event_projection_group_generations,
         event_projection_group_revisions, event_projection_poison_events, event_projection_recovery_markers,
         event_store_events, event_subscription_applications, event_subscription_checkpoints`,
+      // Choosing the method an account pays with.
+      "UPDATE ON payments_saved_checkout_instruments",
+      "SELECT, INSERT ON payments_saved_checkout_instrument_audit",
+      "INSERT ON event_store_events",
+      "SELECT, INSERT, UPDATE ON event_store_streams",
+      "USAGE ON SEQUENCE event_store_events_global_position_seq",
     ],
     "commercial-terms": ["SELECT ON platform_policy_documents"],
     settlement: ["SELECT ON settlement_wallet_pages, settlement_wallet_spend_holds, event_store_events"],

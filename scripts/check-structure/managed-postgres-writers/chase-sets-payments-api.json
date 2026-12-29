@@ -1,23 +1,27 @@
 {
   "dir": "bounded-contexts/payments/features/payments/api/payments-api",
-  "holds": "The native Payments routes read payments, checkout starts, order inputs, saved methods, wallet fundings, the checkout fee policy and what a checkout costs, for which they read Settlement wallets.",
-  "manifest": "51a689f792aa9cc4d0ca275e9680e4281b00fceb082f97887c8962f688c77340",
+  "holds": "The native Payments routes read payments, checkout starts, order inputs, saved methods, wallet fundings, the checkout fee policy and what a checkout costs, for which they read Settlement wallets, and hold the choice of the method an account pays with, its note and the append of what is told of it.",
+  "manifest": "89986b3ce16ff0e95fdcc12e4e02d6f92072444a1d561afd498425bd56ffb9a1",
   "through": [
     "chase-sets-api-mounts",
     "chase-sets-event-store",
+    "chase-sets-payments-wallet-funding-runner",
     "chase-sets-projection-runner",
     "chase-sets-settlement-fulfillment-source-runner"
   ],
   "consumers": {
+    "src/affordances.rs": "101a224bcaaf52c93cf78db3033557913615d71e5bba67264c0344694cf95e6b",
+    "src/attempts.rs": "2aa004426121e4a969d846024d7cdfef20a518c3658cbc121567b0ec53bcebf2",
     "src/checkout.rs": "7c0a784796eaff1f38095ba6c90a6ac8d4cf0c03d4c840fa576a68b7ee7070fc",
+    "src/chosen.rs": "afb2e04c231a0a804d83b3349823512a8b2944ca2d2163766c178617112c295b",
     "src/fees.rs": "e8b68e7ae005f587ca9410bfb74f589c0644322794492cd7fa2b71641987c06d",
     "src/fold.rs": "1a809c6882189b4160fe861c51bffb12c3a438ca216560653d4d80cdc452748d",
-    "src/funding.rs": "08aa2593fb0a01b46282e0daf686446b0e2fe93d3419ad4dad3d5942313c043e",
-    "src/incumbent_tests.rs": "58a8cc4c1e7f09860262589bc2db5ee567d8650ac5195d5e7ed1bf1a4e4b14f6",
-    "src/lib.rs": "1e5bfa20310d8b4af99a45c195d10a7194cb05a2ec04b628d80626628120220d",
-    "src/methods.rs": "4a4499ebd1a7226a9869d6cb2a5097f9a52d15a3063ae798ddaa6337812e00ec",
+    "src/funding.rs": "6fecea6e784d27886ec6ae42c56bf3466c0ee42e6b9a832f1f5915469b60a784",
+    "src/incumbent_tests.rs": "14e224a053954d56ac43447e15fd472d259dae3f8405bc90ce739efd6608fb6c",
+    "src/lib.rs": "b98cb6080de9d9d1e939a695dcd8ceb3ce26c8202369d1dbf141f83b864abffe",
+    "src/methods.rs": "19caad04130998dddd4d29d19e4e739cd43a3f7d8a5c6af7a7093c98a1d74faf",
     "src/orders.rs": "9c0f4aabf34c77fbd1955160a1c88e0bda3a76e6dda307022e59155c0361d47c",
-    "src/payments.rs": "20f163a25627c4ddfd2fd4ad2640646f6748b34eae3dce8041c173c1c0b7d617",
-    "src/routes.rs": "d6f1f02e46786f84e1c300137c9569fc8c19c9b33d7f15f1b36db422cae2639b"
+    "src/payments.rs": "3b1478cf42b2aa5add7e3cf24bed82d9f82b1d62678ea9795f9b24e11f390135",
+    "src/routes.rs": "6af437a6942a67484545fe7ed705eed0c3278159f62143669a4141a2ede57e68"
   }
 }
