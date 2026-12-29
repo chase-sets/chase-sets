@@ -194,12 +194,11 @@ export async function written(bench: Bench) {
     "feedback",
     201,
     post(paths.feedback, "owner", { ...about("inventory-adjust"), ...more }),
-    relay,
   );
   // Until when nobody is asked is a week from now, on each side.
   const later = ({ text }: Answer) => readable(text.replace(/(?<="snoozedUntil":")[^"]+/u, "next week"));
   const never = post(`${paths.feedback}/dismiss`, "owner", about("listing-update"));
-  await compare.same("not now", 200, never, { ...relay, told: later });
+  await compare.same("not now", 200, never, { told: later });
   for (const [name, path, body] of [
     ["an action", `${paths.reported}/listing/lst_undisposed/actions`, { action: "dismiss", note: theirWords }],
     ["another action", `${paths.alerts}/rsk_none/actions`, { action: "acknowledge", note: theirWords }],
@@ -222,7 +221,7 @@ export async function written(bench: Bench) {
       const { path } = mine(side);
       return { ...post(paths.feedback, operator, {}), path: `${path}/review` };
     };
-    await compare.same("a look at it", 200, reviewed, relay);
+    await compare.same("a look at it", 200, reviewed);
     await bench.sync();
     const { native: seen } = await compare.same("the feedback that was looked at", 200, mine);
     expected(bench, "the feedback that was looked at", seen, () => seen.json<Line>().status, "reviewed");

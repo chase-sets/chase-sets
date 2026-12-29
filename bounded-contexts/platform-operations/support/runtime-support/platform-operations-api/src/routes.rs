@@ -1,5 +1,5 @@
-//! The routes themselves: who may call each, and the read or the change behind it. `api.ts` and the route files it
-//! mounts.
+//! The routes themselves: who may call each, and the read or the change behind it. `api.ts` and the
+//! route files it mounts.
 
 use crate::{
     NAME, alerts, attention, comparisons, feedback,
@@ -454,11 +454,7 @@ mod tests {
     const SAID: &str = r#"{"rating":1,"topic":"other","workflow":"offer-submit","sourceRoutePath":"/",
         "body":"One.","feedbackIds":["pfb_1"]}"#;
 
-    async fn asked(
-        rule: &'static Rule,
-        query: &str,
-        body: &'static str,
-    ) -> Result<Answer, Failed> {
+    async fn asked(rule: &'static Rule, query: &str, body: &'static str) -> Result<Answer, Failed> {
         let limits = chase_sets_event_store::Limits {
             connections: 1,
             idle: Duration::ZERO,

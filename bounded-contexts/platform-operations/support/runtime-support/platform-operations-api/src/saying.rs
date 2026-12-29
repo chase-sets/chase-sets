@@ -235,8 +235,8 @@ impl Asked {
 
 /// `assertNoCustomerIdentityOverride`, and a body that is null, which has no parts to look at.
 fn own(body: &Value) -> Result<(), Stop> {
-    let names = |name: &&str| body.get(**name).is_some_and(|value| !value.is_null());
-    if IDENTITY.iter().any(|name| names(&name)) {
+    let names = |name: &&str| body.get(*name).is_some_and(|value| !value.is_null());
+    if IDENTITY.iter().any(names) {
         return Err(Stop::NotYours);
     }
     match body.is_null() {
@@ -474,12 +474,7 @@ pub async fn note(
     answered(noted(db, id, body, maker).await)
 }
 
-async fn noted(
-    db: &Pool,
-    id: &str,
-    body: Option<&Value>,
-    maker: &Maker,
-) -> Result<Answer, Stop> {
+async fn noted(db: &Pool, id: &str, body: Option<&Value>, maker: &Maker) -> Result<Answer, Stop> {
     let body = body.filter(|body| !body.is_null());
     let body = body.ok_or(Stop::Refused(UNREADABLE))?;
     let words = text(body, "body")?;
@@ -506,7 +501,7 @@ fn worded(text: &str) -> Result<&str, Stop> {
     let text = js::trim(text);
     match js::length(text) {
         0 => Err(Stop::Refused(NO_NOTE)),
-        ..=2000 => holdable(text),
+        1..=2000 => holdable(text),
         _ => Err(Stop::Refused(LONG_NOTE)),
     }
 }
@@ -675,7 +670,12 @@ mod tests {
             let told = said(&with("followUpConsent", consent)).unwrap();
             assert_eq!(told["followUpConsent"], kept);
         }
-        for none in [json!(null), json!([]), json!("offer"), json!({ "type": "offer" })] {
+        for none in [
+            json!(null),
+            json!([]),
+            json!("offer"),
+            json!({ "type": "offer" }),
+        ] {
             let told = said(&with("relatedEntities", none)).unwrap();
             assert_eq!(told["relatedEntities"], json!([]));
             assert_eq!(told["relatedEntityKey"], Value::Null);
@@ -706,7 +706,10 @@ mod tests {
             (with("sourceRoutePath", json!("/\0")), HOLDS_NULL),
             (with("comment", json!("a".repeat(1001))), LONG_COMMENT),
             (with("comment", json!("a\0")), HOLDS_NULL),
-            (with("relatedEntities", json!([{ "type": odd }])), UNREADABLE),
+            (
+                with("relatedEntities", json!([{ "type": odd }])),
+                UNREADABLE,
+            ),
             (
                 with("relatedEntities", json!([{ "type": "a", "id": "\0" }])),
                 HOLDS_NULL,
@@ -764,7 +767,8 @@ mod tests {
         let archived = after(&[SUBMITTED, REVIEWED, ARCHIVED]);
         let event = told(Step::Review, &new).unwrap().unwrap();
         assert_eq!(event.kind, REVIEWED);
-        let wanted = json!({ "feedbackId": "pfb_1", "reviewedByUserId": "usr_1", "reviewedAt": AT });
+        let wanted =
+            json!({ "feedbackId": "pfb_1", "reviewedByUserId": "usr_1", "reviewedAt": AT });
         assert_eq!(event.payload, wanted);
         for feedback in [&new, &reviewed] {
             let event = told(Step::Archive, feedback).unwrap().unwrap();
