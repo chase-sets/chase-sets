@@ -25,7 +25,6 @@ use corten::{
     prelude::*,
 };
 use futures_util::StreamExt;
-use platform::realtime::Tick;
 
 use crate::{
     api::{Caller, Discovery as _, ListingReport, Marketplace as _, MetricsChips, PublicAccount},
@@ -228,7 +227,7 @@ pub(crate) async fn page(
 }
 
 /// The page's parts for `<corten-live>` (discovery's `useRealtimePatchedSnapshot` on the account's
-/// topics): on each change to the account (`public-account:{id}`, which its listings' patches and
+/// topics): as the stream opens and on each change to the account (`public-account:{id}`, which its listings' patches and
 /// its own name), the account is read again and its standing and listings are drawn again. The
 /// feedback is not: its Report review dialogs hold what the user typed, and no patch changes it.
 /// The listings are the page the address names, and past the API's bound the count stays the one
@@ -250,17 +249,9 @@ pub(crate) async fn live(
     let (t, p): (AccountMsg, Pilot) = (req.t(), req.t());
     let (id, place) = (route.id.to_owned(), route.query);
     let topic = format!("public-account:{id}");
-    let changes = config.platform.caller(&headers, config.proto, None).client(client).changes(&[&topic], since.0);
+    let changes = config.platform.caller(&headers, config.proto, None).client(client).redraws(&[&topic], since.0);
     let fragments = changes
-        .take_while(|tick| std::future::ready(!matches!(tick, Tick::Refused(_))))
-        .filter_map(|tick| {
-            std::future::ready(match tick {
-                Tick::Changed(cursor, _) => Some(cursor),
-                // The page was drawn just now; a reconnect resumes from its last cursor.
-                Tick::Opened(_) | Tick::Refused(_) => None,
-            })
-        })
-        .then(move |cursor| {
+        .then(move |(cursor, _)| {
             let (config, headers, id, place) = (config.clone(), headers.clone(), id.clone(), place.clone());
             async move {
                 let caller = config.platform.caller(&headers, config.proto, None);
