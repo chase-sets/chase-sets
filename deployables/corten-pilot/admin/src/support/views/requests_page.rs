@@ -606,8 +606,13 @@ fn RequestSheet<'a>(
                 </Fold>
                 if detail.return_gate() == Some(ReturnGate::Delivery) {
                     let typed = screen.typed.as_ref().filter(|form| form.intent == "record-return");
+                    let (about, hint) = if detail.remedy_decides() {
+                        (p.support_return_arrived_remedy_about(), p.support_return_arrived_remedy_hint())
+                    } else {
+                        (p.support_return_arrived_about(), p.support_return_arrived_hint())
+                    };
                     <Fold title={p.support_return_arrived_title()} note={None} open={typed.is_some()}>
-                        <p class={Muted}>{p.support_return_arrived_about()}</p>
+                        <p class={Muted}>{about}</p>
                         <div class={Card}>
                             <form class={Form} method="post" action={&action}>
                                 <input type="hidden" name={ActionForm::FIELDS.intent} value="record-return">
@@ -620,7 +625,7 @@ fn RequestSheet<'a>(
                                         aria-describedby={ArrivedHintId}
                                     >
                                 </label>
-                                <p id={ArrivedHintId} class={Small}>{p.support_return_arrived_hint()}</p>
+                                <p id={ArrivedHintId} class={Small}>{hint}</p>
                                 <button type="submit" class={outline()}>{p.support_return_arrived_submit()}</button>
                             </form>
                         </div>
@@ -1340,18 +1345,26 @@ fn CaseContext<'a>(t: Sup, detail: &'a Detail) -> impl Render {
 }
 
 /// A returned item the refund waits on: how long its seller has, or that they reported a problem with it, and
-/// Release the refund. The form names no amount, as the decision has it.
+/// Release the refund. The form names no amount, as the decision has it. A refund that goes with a remedy is
+/// followed there, on the remedy's own terms.
 #[component(css = RequestsPage)]
 fn ReturnedItem<'a>(t: Sup, p: Pilot, detail: &'a Detail, href: &'a str, now: SystemTime) -> impl Render {
     let gate = detail.return_gate().filter(|gate| *gate != ReturnGate::Delivery);
     let due = detail.return_refund_release_due_at.as_deref();
     let late = due.and_then(parse_timestamp).is_some_and(|at| at <= now);
+    let remedy = detail.remedy_decides();
     html! {
         if let Some(gate) = gate {
             <section class={Part}>
                 <h3 class={SubTitle {}}>{p.support_return_title()}</h3>
                 <div class={Card}>
                     match gate {
+                        ReturnGate::Disputed if remedy => {
+                            <p>{p.support_return_disputed_remedy(&when(t, detail.return_condition_disputed_at.as_deref()))}</p>
+                            <p>{p.support_return_disputed_reason()}</p>
+                            <p>{p.support_return_remedy()}</p>
+                        }
+                        _ if remedy => { <p>{p.support_return_remedy()}</p> }
                         ReturnGate::Disputed => {
                             <p>{p.support_return_disputed(&when(t, detail.return_condition_disputed_at.as_deref()))}</p>
                             <p>{p.support_return_disputed_reason()}</p>
@@ -1361,15 +1374,17 @@ fn ReturnedItem<'a>(t: Sup, p: Pilot, detail: &'a Detail, href: &'a str, now: Sy
                     }
                 </div>
                 // It sends money and is not undone, so it takes a press to open it and one to do it.
-                <Fold title={p.support_return_release_title()} note={None} open={false}>
-                    <form class={(Card, Form)} method="post" action={href}>
-                        <input type="hidden" name={ActionForm::FIELDS.intent} value="release-return-refund">
-                        <p id={ReleaseAboutId}>{p.support_return_release_about()}</p>
-                        <button type="submit" class={outline()} aria-describedby={ReleaseAboutId}>
-                            {p.support_return_release()}
-                        </button>
-                    </form>
-                </Fold>
+                if !remedy {
+                    <Fold title={p.support_return_release_title()} note={None} open={false}>
+                        <form class={(Card, Form)} method="post" action={href}>
+                            <input type="hidden" name={ActionForm::FIELDS.intent} value="release-return-refund">
+                            <p id={ReleaseAboutId}>{p.support_return_release_about()}</p>
+                            <button type="submit" class={outline()} aria-describedby={ReleaseAboutId}>
+                                {p.support_return_release()}
+                            </button>
+                        </form>
+                    </Fold>
+                }
             </section>
         }
     }

@@ -31677,9 +31677,14 @@ fn ended_return(id: &str, buyer: bool) -> Option<Value> {
 }
 
 /// A return that is still going, by how far it is: its label is being made, it is ready to send, with the
-/// carrier, or back. No platform remedy runs, as when the two parties agreed on the return themselves.
+/// carrier, or back. No platform remedy runs, as when the two parties agreed on the return themselves, unless
+/// the id says that one runs, is proposed or is done.
 fn live_return(id: &str, buyer: bool) -> Option<Value> {
-    let (status, label, gate) = match id {
+    let (base, remedy) = match id.rsplit_once('_')? {
+        (base, "remedied" | "proposed" | "completed") => (base, id.rsplit('_').next()),
+        _ => (id, None),
+    };
+    let (status, label, gate) = match base {
         "sup_making" => ("requested", "pending", "awaiting-return-delivery"),
         "sup_send" => ("ready-to-ship", "ready", "awaiting-return-delivery"),
         "sup_moving" => ("in-transit", "ready", "awaiting-return-delivery"),
@@ -31695,7 +31700,7 @@ fn live_return(id: &str, buyer: bool) -> Option<Value> {
     row["case_presentation"] = json!("decision-made");
     row["flow"]["title"] = json!("Product arrived damaged");
     row["return_refund_gate_status"] = json!(gate);
-    row["return_refund_release_due_at"] = match id {
+    row["return_refund_release_due_at"] = match base {
         "sup_back" | "sup_objected" | "sup_unscanned" => json!("2099-01-25 00:00:00+00"),
         _ => Value::Null,
     };
@@ -31707,6 +31712,21 @@ fn live_return(id: &str, buyer: bool) -> Option<Value> {
     if label == "pending" {
         for field in ["tracking_identifier", "label_document_url", "postage_amount_cents", "postage_currency"] {
             shipping[field] = Value::Null;
+        }
+    }
+    if let Some(remedy) = remedy {
+        let status = &mut support_row(if buyer { "buyer" } else { "seller" })["customerRemedyStatus"];
+        status["state"] = json!(match remedy {
+            "remedied" => "awaiting-intake",
+            "proposed" => "proposed-under-review",
+            _ => "completed",
+        });
+        status["terminal"] = json!(remedy == "completed");
+        status["nextAction"] = json!("none");
+        row["customerRemedyStatus"] = status.take();
+        if remedy != "proposed" {
+            row["remedy"] = json!({ "status": if remedy == "completed" { "completed" } else { "in-progress" } });
+            row["case_presentation"] = json!(if remedy == "completed" { "remedy-completed" } else { "remedy-in-progress" });
         }
     }
     Some(row)
@@ -31975,6 +31995,7 @@ async fn a_returned_item_says_what_its_refund_waits_for() {
     // Support recorded its delivery, whatever its carrier said last.
     let seller = case("sup_unscanned", "case_ended_seller").await;
     assert!(seller.contains("The item is back") && seller.contains("The buyer gets the refund after Jan 25, 2099"), "{seller}");
+    assert!(seller.contains("Tracking: 9400TEST"), "{seller}");
     // A seller may have reported a problem another way.
     let seller = case("sup_objected", "case_ended_seller").await;
     assert!(seller.contains("You told us something is wrong with it."), "{seller}");
@@ -31984,6 +32005,22 @@ async fn a_returned_item_says_what_its_refund_waits_for() {
         assert!(shown.contains("The item is back, and support has to decide"), "{shown}");
         assert!(shown.contains("Waiting for support to decide") && !shown.contains("item to be checked"), "{shown}");
     }
+    // A refund that goes with a remedy is sent on the remedy's terms, so no day is promised for it.
+    for (id, progress) in [
+        ("sup_back_remedied", "Refund in progress"),
+        ("sup_objected_remedied", "Refund in progress"),
+        ("sup_back_proposed", "Waiting for support to decide"),
+    ] {
+        for session in ["case_ended", "case_ended_seller"] {
+            let shown = case(id, session).await;
+            assert!(shown.contains("The item is back") && shown.contains(progress), "{id}, {session}: {shown}");
+            assert!(!shown.contains("refund after Jan 25, 2099") && !shown.contains("refund waits until"), "{id}, {session}: {shown}");
+            let timing = shown.contains("The refund can be submitted after Chase Sets receives and checks the item.");
+            assert!(timing || session == "case_ended_seller", "{id}: the buyer is told what it waits for: {shown}");
+        }
+    }
+    let done = case("sup_back_completed", "case_ended").await;
+    assert!(!done.contains("The item is back") && done.contains("Refund complete"), "{done}");
 }
 
 #[tokio::test]

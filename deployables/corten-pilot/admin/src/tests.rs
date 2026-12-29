@@ -1220,7 +1220,19 @@ fn support_requests(method: &Method, rest: &str, body: &str, remedies: bool) -> 
             Json(detail).into_response()
         }
         // A return whose refund waits for the item, for the seller's look at it, or for support.
-        (Method::GET, "/ops/req_return_waits" | "/ops/req_return_back" | "/ops/req_return_disputed") => {
+        (
+            Method::GET,
+            "/ops/req_return_waits" | "/ops/req_return_back" | "/ops/req_return_disputed" | "/ops/req_return_waits_remedy"
+            | "/ops/req_return_back_remedy" | "/ops/req_return_back_proposed" | "/ops/req_return_back_refused"
+            | "/ops/req_return_disputed_remedy",
+        ) => {
+            // The last word says whether a remedy decides its refund.
+            let (rest, remedy) = match rest.rsplit_once('_') {
+                Some((rest, "remedy")) => (rest, json!({ "remedy": { "remedyId": "rmd_9", "effects": [] } })),
+                Some((rest, "proposed")) => (rest, json!({ "remedy_approval": { "status": "approval-pending" } })),
+                Some((rest, "refused")) => (rest, json!({ "remedy_approval": { "status": "correction-requested" } })),
+                _ => (rest, json!({})),
+            };
             let (id, gate, due, disputed) = match rest {
                 "/ops/req_return_waits" => ("req_return_waits", "awaiting-return-delivery", Value::Null, Value::Null),
                 "/ops/req_return_back" => {
@@ -1241,6 +1253,7 @@ fn support_requests(method: &Method, rest: &str, body: &str, remedies: bool) -> 
                 "flow": { "allowedResolutions": ["full-refund"] },
             });
             detail.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            detail.as_object_mut().unwrap().extend(remedy.as_object().unwrap().clone());
             Json(detail).into_response()
         }
         (
@@ -9632,6 +9645,19 @@ async fn support_releases_a_returns_refund_or_records_that_the_item_came_back() 
     let waits = sheet("req_return_waits").await;
     assert!(waits.contains(record) && !waits.contains(release), "{waits}");
     assert!(waits.contains("a day more than five days ago releases the refund soon after you save"), "{waits}");
+    // A refund that goes with a remedy is not sent for the return, so nothing here says or does that.
+    for id in ["req_return_back_remedy", "req_return_back_proposed", "req_return_disputed_remedy"] {
+        let html = sheet(id).await;
+        assert!(html.contains("This refund goes with its remedy") && !html.contains(release), "{id}: {html}");
+        assert!(!html.contains("refund goes out") && !html.contains("The refund waits until you act"), "{id}: {html}");
+        assert_eq!(html.contains("reported a problem with the item on May 20, 2026"), id.contains("disputed"), "{id}: {html}");
+    }
+    let waits = sheet("req_return_waits_remedy").await;
+    assert!(waits.contains(record) && waits.contains("so this doesn’t send it"), "{waits}");
+    assert!(!waits.contains("releases the refund") && !waits.contains("within minutes"), "{waits}");
+    // A proposal that support sent back decides nothing.
+    let refused = sheet("req_return_back_refused").await;
+    assert!(refused.contains("The buyer’s refund goes out after that") && refused.contains(release), "{refused}");
     for id in ["req_1", "req_done", "req_ended_closed"] {
         let html = sheet(id).await;
         assert!(!html.contains(release) && !html.contains(record), "{id}: no return is waited for: {html}");

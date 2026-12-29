@@ -716,6 +716,13 @@ impl Detail {
         }
     }
 
+    /// Whether a remedy decides the refund: one that runs, or a proposed one that support can still approve
+    /// (`refundWaitsForNoRemedySql`). The refund is then never sent for the return alone.
+    pub fn remedy_decides(&self) -> bool {
+        let proposed = |w: &RemedyWorkflow| matches!(w.status.as_str(), "reservation-pending" | "approval-pending" | "approved");
+        self.remedy.is_some() || self.remedy_approval.as_ref().is_some_and(proposed)
+    }
+
     /// Whether the request has a remedy lifecycle to show (admin-web's condition for its panel).
     pub fn has_remedy(&self) -> bool {
         self.decided_refund().is_some() || self.remedy_approval.is_some() || self.remedy.is_some()

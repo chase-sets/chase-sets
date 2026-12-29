@@ -10930,17 +10930,22 @@ impl SupportRequest {
         self.return_refund_gate_status.as_deref().and_then(ReturnCheck::of)
     }
 
+    /// Whether a remedy decides the refund: one that runs, or a proposed one that support can still approve.
+    /// The refund is then never sent for the return alone.
+    pub fn remedy_decides(&self) -> bool {
+        let proposed = |s: &CustomerRemedyStatus| matches!(s.state, RemedyState::Proposed | RemedyState::AwaitingCoverage);
+        self.remedy.as_ref().is_some_and(|r| !r.is_null()) || self.customer_remedy_status.as_ref().is_some_and(proposed)
+    }
+
     /// The return this case's refund waits for, with how far it is. None once the return ended or its refund
     /// was let go. An item being checked is back, whatever its carrier last said.
     pub fn open_return(&self) -> Option<(&ReturnShipping, ReturnStage)> {
-        if self.return_check().is_some() {
-            return Some((self.return_shipping.as_ref()?, ReturnStage::Back));
-        }
         let over = self.return_ending.is_some()
             || self.return_refund_gate_status.as_deref() == Some("return-refund-released")
             || self.customer_remedy_status.as_ref().is_some_and(|status| status.terminal);
         let shipping = self.return_shipping.as_ref().filter(|_| !over)?;
-        Some((shipping, shipping.stage()?))
+        let stage = if self.return_check().is_some() { ReturnStage::Back } else { shipping.stage()? };
+        Some((shipping, stage))
     }
 }
 

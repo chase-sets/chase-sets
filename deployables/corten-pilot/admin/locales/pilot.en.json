@@ -30,6 +30,8 @@
     "overdue": "The seller had until {date} to check the item. The buyer’s refund goes out within minutes.",
     "disputed": "The seller reported a problem with the item on {date}. The refund waits until you act.",
     "disputed_reason": "What the seller wrote isn’t shown here yet. Ask them about it before you decide.",
+    "disputed_remedy": "The seller reported a problem with the item on {date}.",
+    "remedy": "The item is back. This refund goes with its remedy, so the seller’s time to check the item doesn’t send it. Follow it under Remedy lifecycle.",
     "release_about": "This sends the buyer’s refund now and ends the seller’s time to report a problem. You can’t undo it.",
     "release_title": "Send the refund now",
     "release": "Release the refund",
@@ -38,6 +40,8 @@
     "arrived_about": "The carrier’s report normally does this within minutes. Use this only when the item is back and the carrier didn’t report it.",
     "arrived_on": "Day it came back",
     "arrived_hint": "Leave it empty for today. The seller’s five days to check the item start on this day, so a day more than five days ago releases the refund soon after you save.",
+    "arrived_remedy_about": "Use this only when the item is back and the carrier didn’t report it. This refund goes with its remedy, so this doesn’t send it.",
+    "arrived_remedy_hint": "Leave it empty for today. The seller’s five days to check the item start on this day.",
     "arrived_submit": "Record the return",
     "arrived": "The return is recorded. The seller’s time to check the item has started.",
     "arrived_invalid": "Enter a date, today or earlier. Nothing was recorded."

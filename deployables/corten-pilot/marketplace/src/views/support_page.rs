@@ -407,18 +407,20 @@ fn OpenReturn<'a>(
     role: Role,
 ) -> impl Render {
     let buyer = role == Role::Buyer;
+    // A remedy sends its refund on its own terms, which `refund_timing` says.
+    let waits = request.return_check().filter(|_| !request.remedy_decides());
     let title = match (stage, buyer) {
         (ReturnStage::MakingLabel, true) => t.shipping_buyer_making(),
         (ReturnStage::MakingLabel, false) => t.shipping_seller_making(),
         (ReturnStage::ToSend, true) => t.shipping_buyer_send(),
         (ReturnStage::ToSend, false) => t.shipping_seller_waiting(),
         (ReturnStage::OnItsWay, _) => t.shipping_on_its_way(),
-        (ReturnStage::Back, _) if request.return_check() == Some(ReturnCheck::Disputed) => p.support_check_reported_title(),
+        (ReturnStage::Back, _) if waits == Some(ReturnCheck::Disputed) => p.support_check_reported_title(),
         (ReturnStage::Back, _) => t.shipping_back(),
     };
     // What the refund waits for once the item is back.
     let refund_after = request.return_refund_release_due_at.as_deref().map(|at| clock.moment(at));
-    let check = match (request.return_check(), buyer, &refund_after) {
+    let check = match (waits, buyer, &refund_after) {
         (Some(ReturnCheck::Disputed), true, _) => Some(p.support_check_buyer_reported().to_owned()),
         (Some(ReturnCheck::Disputed), false, _) => Some(p.support_check_seller_reported().to_owned()),
         (Some(ReturnCheck::Open), true, Some(at)) => Some(p.support_check_buyer_after(at).to_string()),
@@ -467,7 +469,11 @@ fn refund_progress(t: SupportMsg, p: Pilot, request: &SupportRequest) -> String 
         coded(t, "resolution.progress", &request.case_presentation)
     } else {
         match request.open_return() {
-            _ if request.return_check() == Some(ReturnCheck::Disputed) => p.support_check_progress(),
+            _ if request.return_check() == Some(ReturnCheck::Disputed)
+                || (request.return_check().is_some() && request.remedy_decides()) =>
+            {
+                p.support_check_progress()
+            }
             Some((_, ReturnStage::Back)) => t.page_resolution_refund_waits_check(),
             Some(_) => t.page_resolution_refund_waits_return(),
             None => t.page_resolution_refund_pending(),
