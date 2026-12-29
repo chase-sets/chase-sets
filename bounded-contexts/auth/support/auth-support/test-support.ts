@@ -56,6 +56,16 @@ export type AuthServicesFakeOverrides = Readonly<{
   [key: string]: unknown;
 }>;
 
+/** What a mocked database was asked to email, as `recipient: title`. */
+export function queuedEmails(calls: readonly (readonly unknown[])[]) {
+  return calls
+    .filter(([sql]) => String(sql).includes("INSERT INTO notification_outbox"))
+    .map(([, params]) => {
+      const [message, channel] = [6, 7].map((at) => JSON.parse(String((params as readonly unknown[])[at])));
+      return `${channel.to[0].email}: ${message.title}`;
+    });
+}
+
 /**
  * Shared AuthServices test double. The `sessions.commandHandler` /
  * `sessions.getSession` pair below was previously re-implemented
