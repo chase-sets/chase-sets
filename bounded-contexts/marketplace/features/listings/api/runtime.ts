@@ -15,6 +15,7 @@ import type { CommandHandler } from "@chase-sets/event-core/command-handler";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresAggregateSnapshotStore } from "@chase-sets/event-core-postgres";
+import { inventoryItemIdForDraftRow } from "@chase-sets/inventory-draft-listing";
 import type { ProductKey } from "@chase-sets/primitives/catalog-identity";
 import {
   createId,
@@ -70,15 +71,13 @@ import {
   type MarketplaceListingEvent,
   type MarketplaceListingState,
   type InventoryCapacityRecoveryBlock,
+  type InventoryDraftSource,
 } from "../domain/domain";
 import type { MarketplaceListingFeeLock } from "../domain/fee-lock";
 import { evaluateListingEvidenceReadiness } from "../domain/listing-evidence-readiness";
 import { createListingEvidenceRequirementSnapshot } from "../domain/evidence-requirement-snapshot";
 import { resolveListingEvidenceEvaluation, resolveListingEvidenceRequirements } from "./evidence-requirement-resolver";
-import {
-  assertEvidenceCountAndBytesWithinBudget,
-  DEFAULT_LISTING_EVIDENCE_MAX_SOURCE_PIXELS,
-} from "../domain/evidence-governance";
+import { assertEvidenceCountAndBytesWithinBudget } from "../domain/evidence-governance";
 import { buildMarketplaceListingEvidenceReadiness, buildMarketplaceListingReadiness } from "./evidence-readiness";
 import { buildListingEvidenceSnapshot, type ListingEvidenceSnapshot } from "../domain/evidence-snapshot";
 import {
@@ -175,6 +174,8 @@ const LISTING_PHOTO_UPLOAD_CONTENT_TYPES = new Set(["image/jpeg", "image/png", "
 const LISTING_PHOTO_JPEG_BACKGROUND = { r: 255, g: 255, b: 255 };
 const LISTING_PHOTO_JPEG_QUALITY = 90;
 const LISTING_PHOTO_JPEG_MAX_BYTES = 15_000_000;
+// No stored photo is larger: uploads were limited to this before their stored copy was made smaller.
+const STORED_LISTING_PHOTO_MAX_PIXELS = 24_000_000;
 
 /**
  * Bump whenever `evolveMarketplaceListing`'s fold shape changes in a way
@@ -444,7 +445,8 @@ type MarketplaceListingCoreServices = Readonly<{
     listingId: ListingId;
     version: number;
     feeQuoteFingerprint: string;
-    recordedGradedCard?: NonNullable<MarketplaceListingState["gradedCard"]> & { certificationNumber: null };
+    /** Inventory's grading as this draft holds it: its number only where the draft took that too. */
+    recordedGradedCard?: NonNullable<MarketplaceListingState["gradedCard"]>;
   }>;
   createListingFromInventorySnapshot: (
     params: MarketplaceListingAttemptParams &
@@ -1138,7 +1140,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     ) => Promise<Readonly<{ feeLock: MarketplaceListingFeeLock | null; quantityCap: number }>>,
     context: EventStoreContext,
     stamp: ListingAttempt | null = null,
-    creationSource?: "inventory-import-draft",
+    creationSource?: InventoryDraftSource,
     earlierListingIds?: readonly string[],
   ): Promise<{ version: number; state: MarketplaceListingState }> {
     const appendToStreams = deps.eventStore.appendToStreams;
@@ -2066,7 +2068,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     params: MarketplaceCreateListingParams,
     context: EventStoreContext,
     options: Readonly<{
-      creationSource?: "inventory-import-draft";
+      creationSource?: InventoryDraftSource;
       prepare?: () => Promise<void>;
       onlyIfUnlisted?: Readonly<{ earlierListingIds: readonly string[] }>;
     }> = {},
@@ -2122,7 +2124,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     listingId: ListingId,
     attempt: ListingAttempt | null,
     context: EventStoreContext,
-    creationSource?: "inventory-import-draft",
+    creationSource?: InventoryDraftSource,
     onlyIfUnlisted?: Readonly<{ earlierListingIds: readonly string[] }>,
   ): Promise<MarketplaceCreateListingResult> {
     const streamId = `marketplace.listing-${listingId}`;
@@ -2528,7 +2530,6 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         "Listing quantity caps cannot exceed created available inventory.",
       );
       const recorded = await resolveInventoryRecordedItem(params);
-      const gradedCard = recorded.gradedCard && { ...recorded.gradedCard, certificationNumber: null };
       await upsertBatchInventorySnapshot({ ...params, gradedCard: recorded.gradedCard });
       const result = await createListingWithSource(
         {
@@ -2545,14 +2546,20 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
           listingPhotoUploads: params.listingPhotoUploads,
         },
         context,
-        { creationSource: "inventory-import-draft" },
+        {
+          creationSource:
+            params.inventoryItemId === inventoryItemIdForDraftRow(params.importRowId)
+              ? "inventory-new-item-draft"
+              : "inventory-import-draft",
+        },
       );
       assert(result.feeQuoteFingerprint, "Listing fee quote fingerprint is missing.");
+      const certificationNumber = result.state.gradedCard?.certificationNumber ?? null;
       return {
         listingId: result.listingId,
         version: result.version,
         feeQuoteFingerprint: result.feeQuoteFingerprint,
-        ...(gradedCard ? { recordedGradedCard: gradedCard } : {}),
+        ...(recorded.gradedCard ? { recordedGradedCard: { ...recorded.gradedCard, certificationNumber } } : {}),
       };
     },
     createListingFromInventorySnapshot: async (params, context) => {
@@ -2637,7 +2644,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         imageWork(async () => {
           const source = await photoStorage.getObject(photo.assetSet.source.storageKey);
           if (!source) return null;
-          return sharp(source.body, { limitInputPixels: DEFAULT_LISTING_EVIDENCE_MAX_SOURCE_PIXELS })
+          return sharp(source.body, { limitInputPixels: STORED_LISTING_PHOTO_MAX_PIXELS })
             .flatten({ background: LISTING_PHOTO_JPEG_BACKGROUND })
             .jpeg({ quality: LISTING_PHOTO_JPEG_QUALITY })
             .toBuffer();
