@@ -20,11 +20,12 @@ describeParity(
     "attempts nobody can read": async () => (await states()).damaged,
     "reviews that are reported": async () => (await reports()).reported,
     "reports nobody can read": async () => (await reports()).damaged,
+    // Before a host dies: a new one counts from nothing.
+    "more than an account may send": async () => (await together()).limited,
     "changes behind another": async () => (await together()).heldUp,
     "changes that broke off": async () => (await together()).failures,
     "everything stored": async () => (await states()).stored,
     "many at once": async () => (await together()).races,
-    "more than an account may send": async () => (await together()).limited,
   },
   limits,
 );
