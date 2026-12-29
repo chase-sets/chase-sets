@@ -192,8 +192,8 @@ pub static CONTEXT: Context = Context {
             "fulfillment-channel-tracking-writeback-subscription": "channels" "v1";
         },
     },
-    // For the postage policy in force, who is an operator, and the orders a channel shows.
-    reads: &[ORDERING, IDENTITY, CHANNELS],
+    // For the orders a channel shows, who is an operator, and the postage policy in force.
+    reads: &[CHANNELS, IDENTITY, ORDERING],
     settings: &[],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };

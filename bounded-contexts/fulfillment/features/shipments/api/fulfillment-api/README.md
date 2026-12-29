@@ -1,11 +1,12 @@
 # Fulfillment API
 
-Twelve reads of the shipments an account is sent and sends, of how it ships, and of what comes back to
-a facility, and nine changes a seller makes to a shipment, under `/api/marketplace`, for the
+Fourteen reads of the shipments an account is sent and sends, of how it ships, of what comes back to a
+facility, and of what an operator asks about a seller, and thirteen changes: nine of a shipment, three of
+how one ships, and what an operator lets a seller do, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `fulfillment`. Both read the same
 tables and write the same events, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT`
-hands routes back: `fulfillment:writes` all nine changes, or a single one by its name, such as
+hands routes back: `fulfillment:writes` all thirteen changes, or a single one by its name, such as
 `POST /api/marketplace/account/sales/shipments/{id}/cancel`.
 
 Nothing here sends a file, asks a carrier, or buys, prices or voids postage. Where the TypeScript API
@@ -25,9 +26,11 @@ writes while it reads, this leaves the request to it (point 9 of what it refuses
 | `GET /guest/seller-shipping-setup` | `setup.rs` |
 | `GET /operations/return-intake` | `returns.rs` |
 | `GET /operations/return-intake/resolve` | `returns.rs` |
+| `GET /operations/accounts/{accountId}/seller-shipping-support` | `setup.rs`, `operator.rs` |
+| `GET /operations/accounts/{accountId}/unshipped-orders` | `unshipped.rs` |
 
-The changes are below `/account/sales/shipments/{id}`. Their handler is `changes.rs`, and `packing.rs`
-decides them.
+The changes of a shipment are below `/account/sales/shipments/{id}`. Their handler is `changes.rs`, and
+`packing.rs` decides them.
 
 | Route | What it asks for |
 | --- | --- |
@@ -41,19 +44,26 @@ decides them.
 | `POST /exception` | It is held up: an `exceptionType` with `notes` |
 | `POST /cancel` | It is not sent, because its order was cancelled |
 
+The other changes are these.
+
+| Route | What it asks for | Handler |
+| --- | --- | --- |
+| `PUT /account/sales/channel-shipping-preferences` | How the account packs and sends its channel orders | `preferences.rs` |
+| `PUT /account/seller-shipping-setup` | Where the account ships from, and how it makes labels | `setup.rs` |
+| `PUT /guest/seller-shipping-setup` | The same for the list a guest sells from | `setup.rs` |
+| `POST /operations/seller-shipping-support` | Which labels an operator lets a seller make | `setup.rs`, `operator.rs` |
+
 The host relays the rest: the other changes, the carrier's webhook, and these reads.
 
 1. `GET /account/sales/channel-picks/ready`.
 2. `GET /operations/return-intake/evidence/{attachmentId}`, which sends a picture.
-3. `GET /operations/accounts/{accountId}/unshipped-orders` and
-   `GET /operations/accounts/{accountId}/seller-shipping-support`.
 
 A test names every route that is relayed, and fails when the TypeScript gains one that is in neither list.
 
 ## Who may read what
 
-1. Every route but the two setups and the two of a facility needs `fulfillment.view` and reads only what
-   the session's account bought, sold or saved. Another account's shipment is not found, and is left out of
+1. Every route but the two setups, the two of a facility and the two of an operator needs `fulfillment.view`
+   and reads only what the session's account bought, sold or saved. Another account's shipment is not found, and is left out of
    the packing slips.
 2. A buyer is not told what belongs to the seller. The place a parcel starts from, the label, the
    postage and its cost, errors and refunds of the label are null. Conflicts, corrected addresses and
@@ -68,6 +78,11 @@ A test names every route that is relayed, and fails when the TypeScript gains on
 7. What comes back to a facility is told to who holds `return-intake.view`, which no role of a seller or a
    buyer has. They read all of a return: both addresses, the label, its cost, and who took the parcel in.
    A return is found only at the facility it is expected at.
+
+8. An operator is a platform administrator with a session of their own. For what a seller may do with
+   labels, Identity's own events of the membership must say so too: the role a session has is a copy. An
+   operator reads which labels an account may make and which it chose, never where it ships from.
+9. What a seller still has to ship is told to an operator who also holds `accounts.manage`, as counts only.
 
 A test compares the columns kept from a buyer with those the TypeScript names.
 
@@ -96,11 +111,29 @@ A test compares the columns kept from a buyer with those the TypeScript names.
 What other contexts do about a change follows from its event alone, so it does not depend on which host
 stored it.
 
+## How the other things are changed
+
+1. None of them needs an `Idempotency-Key`. Preferences and setups that are saved already are told again, and
+   nothing is stored. An operator's change has an `operationId`, which is the id of its event: the same
+   operation is told again as it was then, and another one with that id is refused.
+2. Preferences need `fulfillment.view` and `fulfillment.manage`. They are saved whole, over the version the
+   caller saw. They are held to the limits of the postage policy in force. When another request saves first,
+   this one is done if that saved the same, and is refused otherwise.
+3. An account's setup is saved by any session of the account but that of a guest who buys. A guest's is saved
+   for the list `X-Checkout-Anonymous-Sell-List-Id` names, until that list belongs to an account. Each new
+   setup is a place of its own.
+4. A setup, and what an operator changes, is decided and stored in one transaction. It holds the same two
+   advisory locks as the TypeScript: of the operation, where there is one, and of the owner's stream.
+5. An active account that saves a setup before anybody turned shipping on or off for it gets shipping turned on
+   in the same transaction.
+
 ## Database access
 
-The host reads `DATABASE_URL_FULFILLMENT` and `DATABASE_URL_ORDERING`, besides what every context needs.
-In Ordering's database its login needs `SELECT` on `ordering_postage_policy_pages`. In Fulfillment's it
-needs `SELECT` on:
+The host reads `DATABASE_URL_FULFILLMENT`, `DATABASE_URL_ORDERING`, `DATABASE_URL_IDENTITY` and
+`DATABASE_URL_CHANNELS`, besides what every context needs. Its login needs `SELECT` on
+`ordering_postage_policy_pages` in Ordering's database, on `event_store_events` in Identity's, and on
+`channel_fulfillment_orders` and `channels_connection_facts` in Channels'. In Fulfillment's it needs `SELECT`
+on:
 
 1. `fulfillment_shipment_pages`, `fulfillment_shipment_line_pages`,
    `fulfillment_shipment_exception_pages`, `fulfillment_shipment_conflict_pages`,
@@ -156,7 +189,10 @@ For the changes it needs besides:
     `Chase-Sets-Read-Target-Context` names Fulfillment, and otherwise for those of the context it names, or
     of others under the prefix.
 
-Of a change:
+14. What a seller still has to ship is every order its channel shows as not shipped, but those marked as sent
+    here, and every shipment that has not left. A database that fails is 500.
+
+Of a change of a shipment:
 
 1. Whatever a change is refused for, once its body is read, is 400 `validation_failed`. The words tell the
    caller why, or that it failed on our side. The log has the cause then.
@@ -168,6 +204,21 @@ Of a change:
 4. A history nobody writes, such as a shipment without lines, is told as a failure on our side. The TypeScript
    repeats the rule that was broken.
 5. A body of more than the host's limit is 413.
+
+Of the others:
+
+1. Preferences that are no whole set, or that name no version, are 400 `validation_failed`. One outside the
+   limits is 400 `over_limit` with its `field`, and an older version is 409 `preferences_changed`. A policy that
+   cannot be read is 503 `sources_unavailable`, and nothing is saved.
+2. A setup or an operator's change that cannot be read is 400 `invalid-input`. A guest's list that belongs to an
+   account is 409 `invalidated`. An operation that was another is 409 `conflicting-operation`, and so is turning
+   shipping on twice. Changing one kind of label before that is 409 `support-not-initialized`.
+3. Whoever is no operator is 403 `forbidden`, and an operator whose membership cannot be read is 503
+   `authority-unavailable`. A caller with a session is told of a body that is no JSON before that.
+4. What is stored and cannot be read, or a database that fails, is 503 `source-unavailable`. For preferences it
+   is 500.
+5. JSON with half of a surrogate pair, or a number too large for a double, is refused as no JSON. The TypeScript
+   refuses it too, except for half of a pair in an address or a reason, which PostgreSQL cannot store.
 
 ## Proof
 
