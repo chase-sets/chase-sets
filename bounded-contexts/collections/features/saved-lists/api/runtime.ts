@@ -7,6 +7,7 @@ import type { EventStore, EventStoreError } from "@chase-sets/event-core/event-s
 import type { EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
 import type { JsonObject, JsonValue } from "@chase-sets/primitives/json";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
+import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 import { createSavedListEventCodec } from "../domain/codec";
 import {
   savedListCommandReceiptSchemaVersion,
@@ -868,5 +869,5 @@ function isConcurrencyConflict(error: unknown): error is EventStoreError {
 }
 
 function assertNever(value: never): never {
-  throw new Error(`Unhandled Saved List variant: ${JSON.stringify(value)}`);
+  throw new Error(unhandledVariantMessage(value));
 }
