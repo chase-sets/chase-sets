@@ -47,8 +47,31 @@ Here, for a route this host owns (`src/native.rs`):
    context recognizes a repeated command itself. A write runs to its end when its caller leaves.
    A handler may leave a `GET` to the TypeScript API after it has read the database
    (`Answer::relayed`). The request is then sent on as it came, and that API answers and counts it.
+   What it reads counts towards the memory all answers may hold at once (see below).
 7. The commit headers, on an error too if something was committed before it. The wake relay has
    already been told of the commit, by the append itself.
+
+## How much answers may hold
+
+All answers share the container's memory with the relay, so what they hold is bounded
+(`room.rs` of the [event store](../../../infrastructure/event-core-postgres/native-event-store/README.md)).
+The rows of a request count as they arrive, by what is made of them, until the caller has taken the
+last byte. Half of the container's 128 MiB is for that: 16 MiB for requests that hold up to 2 MiB each,
+and 48 MiB for the others. A small answer therefore never waits for a large one.
+
+1. A `GET` that needs more than it has gives up its rows, waits for as much as it turned out to need,
+   and is run again from its beginning. So its handler may run more than once.
+2. A `GET` whose rows count more than 24 MiB, or that found no room within
+   `DATABASE_POOL_CONNECTION_TIMEOUT_MS`, is left to the TypeScript API, and
+   `platform-api.native.no-room` is logged. A saved list of 1,000 lines is about 16 MiB.
+3. A write is never left to the TypeScript API. It may hold up to 48 MiB, waits for 24 of them while it
+   keeps its connection, and fails with 500 if there is no room. It rolls back what it had not committed.
+4. A body counts before it is read, by its `Content-Length`. Without room for it in time, the answer is
+   503 `unavailable` and nothing was read. One over 16 MiB never has room, so its route stays with the
+   TypeScript API: Pricing's `POST /api/marketplace/account/bulk-reprice` takes up to 34 MiB.
+5. A task that a handler starts by itself is not counted, and neither are the answers of `Session::batch`.
+
+The sizes are constants for the memory the chart gives the host. Change both together.
 
 ## How a route moves
 

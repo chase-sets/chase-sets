@@ -6,6 +6,7 @@ describeParity(
   {
     "every caller on every route": async () => (await import("./native-parity/collections-reads")).callers,
     reads: async () => (await import("./native-parity/collections-reads")).reads,
+    "long lists": async () => (await import("./native-parity/collections-long-lists")).longLists,
     additions: async () => (await import("./native-parity/collections-additions")).additions,
     "what a guest keeps": async () => (await import("./native-parity/collections-guests")).guestLists,
     "reads after a write": async () => (await import("./native-parity/collections-guests")).readAfterWrite,
