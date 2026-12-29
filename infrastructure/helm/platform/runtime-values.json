@@ -493,6 +493,10 @@
       "command": "pnpm --filter @chase-sets/app-platform-api run start:production",
       "env": [
         {
+          "name": "MALLOC_ARENA_MAX",
+          "value": "2"
+        },
+        {
           "name": "CHASE_SETS_DEPLOYMENT_INSTANCE",
           "value": ""
         },

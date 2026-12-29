@@ -41,6 +41,9 @@ component that the host gets too, so a value or a secret keeps one source; a nam
 not set stops the render. With `componentEnv` the host also gets `HOSTS` (the component's Service name
 and every ingress host with a path to it) and the certificate authority of the database it reaches.
 
+`platform-api` runs with `MALLOC_ARENA_MAX=2`. The image library frees large buffers from several threads, and with glibc's
+usual number of arenas the process keeps more of that memory after each photo until it reaches its limit.
+
 ## Ingress And TLS
 
 DOKS ingress always serves the live environment hostnames when `doksIngress.enabled=true`. In production the apex and `www` route to `public-corten`; on staging `www` routes to `public-corten` and the apex to `marketplace-corten`. `admin` routes to `admin-corten`, and marketplace hosts route to `marketplace-corten` (in production only when marketplace public exposure is enabled). A preview's `pr-<n>` and `pr-<n>-marketplace` hosts route wholly to `platform-api`, since no public or marketplace app runs in a preview. Provider webhooks, MCP, UCP, well-known, `/channel-connector`, and `/api` paths route to `platform-api` before web catch-alls.
