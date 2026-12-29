@@ -1,10 +1,14 @@
-//! The routes themselves: who may call each, and the read behind it. `api.ts` and the route files it
+//! The routes themselves: who may call each, and the read or the change behind it. `api.ts` and the route files it
 //! mounts.
 
-use crate::{NAME, attention, dashboard};
+use crate::{
+    NAME, attention,
+    cases::{self, Maker},
+    dashboard,
+};
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
-    Rule, Subscription, Waits,
+    Rule, Subscription, Waits, coerce,
 };
 use chase_sets_event_store::Pool;
 use http::Method;
@@ -12,6 +16,13 @@ use std::sync::Arc;
 
 const DASHBOARD: &str = "/api/customer-feedback";
 const ATTENTION: &str = "/api/customer-feedback/attention";
+const FOLLOW_UP: &str = "/api/customer-feedback/cases/{caseId}/follow-up";
+const REOPEN: &str = "/api/customer-feedback/cases/{caseId}/reopen";
+
+const OF_CASES: Refusals = Refusals {
+    signed_out: Some("Authentication required."),
+    forbidden: Some("Forbidden."),
+};
 
 /// No read names what it waits for, so each waits for everything the context projects.
 const fn read(path: &'static str, access: Access, refusals: Refusals) -> Rule {
@@ -21,6 +32,17 @@ const fn read(path: &'static str, access: Access, refusals: Refusals) -> Rule {
         access,
         refusals,
         waits: Waits::All,
+    }
+}
+
+/// A change of a case looks at the case's own events, so it waits for nothing.
+const fn change(path: &'static str, access: Access) -> Rule {
+    Rule {
+        method: Method::POST,
+        path,
+        access,
+        refusals: OF_CASES,
+        waits: Waits::None,
     }
 }
 
@@ -56,11 +78,13 @@ pub static CONTEXT: Context = Context {
                     "support.notify",
                     "customer-feedback.privacy.export-sensitive-feedback",
                 ]),
-                Refusals {
-                    signed_out: Some("Authentication required."),
-                    forbidden: Some("Forbidden."),
-                },
+                OF_CASES,
             ),
+            change(
+                FOLLOW_UP,
+                Access::AnyOf(&["support.notify", "support.platform.manage"]),
+            ),
+            change(REOPEN, Access::Permission("support.platform.manage")),
         ],
         relayed: &[],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
@@ -186,8 +210,25 @@ impl Routes {
         match rule.path {
             DASHBOARD => dashboard::read(db, query).await,
             ATTENTION => attention::read(db, query).await,
+            FOLLOW_UP => self.follow_up(call).await,
+            REOPEN => {
+                let maker = Maker::new(call.signed_in()?, call.trace.clone(), call.commits.clone());
+                cases::reopen(db, call.params.get("caseId"), &maker).await
+            }
             _ => Err(unhandled()),
         }
+    }
+
+    async fn follow_up(&self, call: Call) -> Result<Answer, Failed> {
+        let caller = call.signed_in()?.clone();
+        let body = match call.body.read().await {
+            Ok(body) => body,
+            Err(refused) => return Ok(refused),
+        };
+        // One that is not JSON fails, as in the TypeScript.
+        let body = coerce::parse(&body).ok_or_else(|| Failed("a body that is not JSON".into()))?;
+        let maker = Maker::new(&caller, call.trace, call.commits);
+        cases::follow_up(&self.db, call.params.get("caseId"), &body, &maker).await
     }
 }
 
@@ -204,6 +245,15 @@ mod tests {
 
     /// What a route answers over a database that never does.
     async fn answered(rule: &'static Rule, query: &str) -> Result<Answer, Failed> {
+        asked(rule, "fbcase_1", query, "{}").await
+    }
+
+    async fn asked(
+        rule: &'static Rule,
+        case: &str,
+        query: &str,
+        body: &'static str,
+    ) -> Result<Answer, Failed> {
         let limits = chase_sets_event_store::Limits {
             connections: 1,
             idle: Duration::ZERO,
@@ -224,10 +274,10 @@ mod tests {
         };
         let call = Call {
             caller: Some(caller),
-            params: rule.params(rule.path),
+            params: rule.params(&rule.path.replace("{caseId}", case)),
             query: Query::parse(Some(query)),
             headers: HeaderMap::new(),
-            body: Body::empty(),
+            body: Body::new(async move { Ok(body.into()) }),
             trace: None,
             commits: Commits::default(),
         };
@@ -246,6 +296,12 @@ mod tests {
     #[tokio::test]
     async fn what_cannot_be_read_is_refused_without_the_database() {
         for rule in CONTEXT.mount.rules {
+            if rule.method == Method::POST {
+                let refused = asked(rule, "ord_1", "", "null").await.unwrap();
+                assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", rule.path);
+                assert_eq!(refused.body["error"]["details"][0]["field"], "caseId");
+                continue;
+            }
             let refused = answered(rule, "limit=ten").await.unwrap();
             assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", rule.path);
             assert_eq!(
@@ -253,6 +309,16 @@ mod tests {
                 "{}",
                 rule.path
             );
+        }
+        let mut rules = CONTEXT.mount.rules.iter();
+        let rule = rules.find(|rule| rule.path == FOLLOW_UP).unwrap();
+        for (body, told) in [
+            ("{", "a body that is not JSON"),
+            ("", "a body that is not JSON"),
+            ("null", "a body that has no fields"),
+        ] {
+            let failed = asked(rule, "fbcase_1", "", body).await;
+            assert_eq!(failed, Err(Failed(told.into())), "{body}");
         }
     }
 }

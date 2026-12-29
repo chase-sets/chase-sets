@@ -1,6 +1,8 @@
-import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { JsonObject } from "@chase-sets/primitives/json";
 import type { Bench } from "./bench";
 import { accounts, id, insert } from "./callers";
+import { context } from "./pricing-policies";
 import { ownWords, words } from "./pricing-words";
 import { ago, day, hour, minute } from "./times";
 
@@ -58,8 +60,67 @@ const jobs: Readonly<Record<string, Job>> = {
 export const jobPath = "/account/recommendation-jobs";
 export const job = (name: keyof typeof jobs) => `${jobPath}/${id("job", 500 + Object.keys(jobs).indexOf(name))}`;
 
+const proposed = (n: number, change: JsonObject = {}) => ({
+  eventType: "pricing.recommendation.proposed",
+  payload: {
+    recommendationId: id("rec", n),
+    catalogItemId: id("cat", 50),
+    sellerAccountId: accounts.owner,
+    actionType: "active-listing-price-update",
+    listingId: id("lst", 2_000),
+    inventoryItemId: null,
+    marketPriceAmount: 5.25,
+    marketCurrency: "USD",
+    marketSignalType: "market-estimate",
+    currentPriceAmount: 4.99,
+    recommendedListAmount: 5.1,
+    reason: words,
+    quantityCap: null,
+    observedAt: "2026-12-01T10:00:00.000Z",
+    ...change,
+  },
+});
+const since = (n: number, what: string, change: JsonObject) => ({
+  eventType: `pricing.recommendation.${what}`,
+  payload: { recommendationId: id("rec", n), ...change },
+});
+const snapshot = (n: number, change: JsonObject = {}) => ({
+  eventType: "pricing.market-price-snapshot.recorded",
+  payload: {
+    recommendationId: id("rec", n),
+    catalogItemId: id("cat", 50),
+    sellerAccountId: accounts.owner,
+    marketPriceAmount: 5.25,
+    marketCurrency: "USD",
+    observedAt: "2026-12-01T10:00:00.000Z",
+    ...change,
+  },
+});
+const at = "2026-12-02T10:00:00.000Z";
+/** The recommendations that have a stream, by their number. The others are only in the owner's feed. */
+const histories: Readonly<Record<number, readonly Readonly<{ eventType: string; payload: JsonObject }>[]>> = {
+  1: [proposed(1)],
+  2: [proposed(2), since(2, "applied", { appliedListingId: id("lst", 2_000), appliedAt: at })],
+  3: [proposed(3), since(3, "failed", { errorMessage: words, failedAt: at })],
+  4: [snapshot(4), proposed(4), since(4, "dismissed", { dismissedAt: at })],
+  5: [snapshot(5)],
+  6: [since(6, "renamed", { reason: "nobody knows this" }), proposed(6, { recommendedListAmount: 0.1 + 0.2 })],
+  // Whose it is was never recorded.
+  7: [snapshot(7, { sellerAccountId: null })],
+  9: [since(9, "published", { recommendedListAmount: 1, reason: "", publishedAt: at })],
+  ...Object.fromEntries([20, 21, 22, 23].map((n) => [n, [proposed(n)]])),
+};
+
 /** The cards and listings of what a policy can be made of are the ones that are told of here. */
-export async function seedRecommendations(db: PgQueryable) {
+export async function seedRecommendations(db: PgTransactionalPool) {
+  const store = createPostgresEventStore({ pool: db });
+  for (const [n, events] of Object.entries(histories))
+    await store.appendToStream({
+      streamId: `pricing.recommendation-${id("rec", Number(n))}`,
+      expectedVersion: "no_stream",
+      context,
+      events,
+    });
   for (let n = 1; n <= count + 2; n += 1)
     await insert(db, "pricing_recommendation_pages", {
       recommendation_id: id("rec", n),

@@ -71,7 +71,7 @@ function createServices(): FulfillmentShipmentServices {
       failed: 0,
       problems: [],
     })),
-    cancelShipmentForCancelledOrder: vi.fn(async () => ({ shipmentId: "shp_1" as never, version: 2 })),
+    cancelShipmentForCancelledOrder: vi.fn(async () => ({ shipmentIds: ["shp_1" as never] })),
     startPackingShipment: vi.fn(async () => ({ shipmentId: "shp_1", version: 2 })),
     confirmPackingLine: vi.fn(async () => ({ shipmentId: "shp_1", version: 3 })),
     unconfirmPackingLine: vi.fn(async () => ({ shipmentId: "shp_1", version: 4 })),
