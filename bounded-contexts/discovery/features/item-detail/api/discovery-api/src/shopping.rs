@@ -34,10 +34,10 @@ pub const FORBIDDEN: &str = "Google Shopping sync requires Google Shopping acces
 pub const NO_SUCH_JOB: &str = "Google Shopping sync job not found.";
 
 /// What JavaScript says of a time it cannot write.
-const NO_TIME: &str = "Invalid time value";
+pub const NO_TIME: &str = "Invalid time value";
 const NO_SEARCH: &str = "The search holds a character no row can have.";
 
-fn invalid(message: &str) -> Answer {
+pub fn invalid(message: &str) -> Answer {
     Answer::error(StatusCode::BAD_REQUEST, "validation_failed", message)
 }
 
@@ -47,14 +47,14 @@ fn some(query: &Query, name: &str) -> Option<f64> {
     (number.is_finite() && number > 0.0).then_some(number)
 }
 
-fn now_ms() -> i64 {
+pub fn now_ms() -> i64 {
     let since = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
     i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
 }
 
-struct Reads<'a>(&'a Pool);
+pub struct Reads<'a>(pub &'a Pool);
 
 impl Reads<'_> {
     async fn all<T: DeserializeOwned>(
