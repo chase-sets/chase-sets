@@ -235,6 +235,15 @@ mod tests {
 
     /// What a route answers over a database that never does.
     async fn answered(rule: &'static Rule, account: &str, query: &str) -> Result<Answer, Failed> {
+        asked(rule, account, query, "").await
+    }
+
+    async fn asked(
+        rule: &'static Rule,
+        account: &str,
+        query: &str,
+        body: &'static str,
+    ) -> Result<Answer, Failed> {
         let limits = chase_sets_event_store::Limits {
             connections: 1,
             idle: Duration::ZERO,
@@ -251,26 +260,57 @@ mod tests {
             tenant_id: "tnt_1".into(),
             user_id: "usr_1".into(),
             account_id: account.into(),
-            permissions: vec!["commercial-terms.view"],
+            permissions: vec![VIEW, MANAGE, MANAGE_AGREEMENTS],
         };
         let call = Call {
             caller: (rule.access != Access::Open).then_some(caller),
             params: rule.params(&rule.path.replace("{id}", "doc_1")),
             query: Query::parse(Some(query)),
             headers: HeaderMap::new(),
-            body: Body::empty(),
+            body: Body::new(async move { Ok(body.into()) }),
             trace: None,
             commits: Commits::default(),
         };
-        (CONTEXT.answers)(&hosted).answer(rule, call).await
+        let acting = Acting {
+            membership_id: "mbr_1".into(),
+            role_key: "platform-admin".into(),
+            session_id: Some("ses_1".into()),
+        };
+        let answers = (CONTEXT.answers)(&hosted);
+        answers.answer_acting(rule, call, Some(acting)).await
     }
 
     #[tokio::test]
     async fn every_rule_has_a_handler_that_asks_the_database() {
+        let body = r#"{
+            "label": "Fees", "accountType": "business", "accountId": "acc_1", "amount": "1",
+            "marketplaceSalesFeePercentageBps": 1, "marketplaceSalesFeeFixedAmount": "0",
+            "shippingAllowancePercentageBps": 1, "enabledJurisdictions": ["US"],
+            "base": { "percentageBps": 1, "fixedAmount": "0" }, "methodAdjustments": [],
+            "optInThresholdAmount": "1", "bands": [{
+                "minOrderValueAmount": "0", "category": "any", "flatAmount": "1",
+                "percentageBps": 1, "capAmount": "1"
+            }],
+            "status": "active", "effectiveFrom": "2026-01-01"
+        }"#;
         for rule in CONTEXT.mount.rules {
-            let told = answered(rule, "acc_1", "").await;
-            assert!(told.is_err(), "{}", rule.path);
+            let told = asked(rule, "acc_1", "", body).await;
+            assert!(told.is_err(), "{} {} {told:?}", rule.method, rule.path);
             assert_ne!(told, Err(unhandled()), "{}", rule.path);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_change_is_read_before_the_database_is_asked() {
+        for rule in CONTEXT.mount.rules {
+            if rule.method == Method::GET {
+                continue;
+            }
+            let told = asked(rule, "acc_1", "", "{").await;
+            assert_eq!(told, Err(Failed("a body that is not JSON".into())));
+            let told = asked(rule, "acc_1", "", "null").await.unwrap();
+            assert_eq!(told.status, StatusCode::BAD_REQUEST);
+            assert_eq!(told.body["error"]["code"], "validation_failed");
         }
     }
 

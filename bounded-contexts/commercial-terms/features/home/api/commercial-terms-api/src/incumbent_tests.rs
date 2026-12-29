@@ -21,6 +21,23 @@ const AUTHENTICITY_ROUTES: &str = include_str!("../../../../authenticity-fee/api
 const AUTHENTICITY: &str = include_str!("../../../../authenticity-fee/domain/policy.ts");
 const PUBLISHED_ROUTES: &str = include_str!("../../../../marketplace-sales-fee/api/route.ts");
 const PUBLISHED: &str = include_str!("../../../../marketplace-sales-fee/domain/policy.ts");
+const SCHEDULE_CHANGES: &str = include_str!("../../../../schedules/api/runtime.ts");
+const AGREEMENT_CHANGES: &str = include_str!("../../../../agreements/api/runtime.ts");
+const AGREEMENT_ACCOUNT: &str = include_str!("../../../../agreements/api/account-id.ts");
+const RESOLUTIONS: &str = include_str!("../../../../resolutions/api/runtime.ts");
+const RESOLVED: &str = include_str!("../../../../resolutions/read-model/resolve.ts");
+const RUNTIME: &str = include_str!("../../../../../support/runtime-support/policy-runtime.ts");
+const WINDOWS: &str = include_str!("../../../../../support/runtime-support/policy-window.ts");
+const EARLIER: &str =
+    include_str!("../../../../../support/runtime-support/legacy-policy-events.ts");
+const DEFINITION: &str =
+    include_str!("../../../../../../../infrastructure/platform-policy/define-policy.ts");
+const DOCUMENTS: &str =
+    include_str!("../../../../../../../infrastructure/platform-policy/domain.ts");
+const COMMANDS: &str =
+    include_str!("../../../../../../../infrastructure/platform-policy/commands.ts");
+const INSTANTS: &str =
+    include_str!("../../../../../../../contracts/primitives/iso-utc-timestamp.ts");
 const COMMON: &str = include_str!("../../../../../support/runtime-support/common.ts");
 const TERMS: &str = include_str!("../../../../../support/runtime-support/terms-policy.ts");
 const RESOLVER: &str =
@@ -54,6 +71,10 @@ fn hash(text: &str) -> u64 {
 const LIST: &str = "app.get(\"/\", async (c) => {";
 const ONE: &str = "app.get(\"/:id\", async (c) => {";
 const ACCESS: &str = "function requireAccess(";
+const MAKE: &str = "app.post(\"/\", async (c) => {";
+const CHANGE: &str = "app.put(\"/:id\", async (c) => {";
+const VALUE: &str = "function policyValueFromBody(";
+const COMMAND: &str = "function documentCommandBody(";
 const ROUTE: &str = "\n  });\n";
 const FUNCTION: &str = "\n}\n";
 
@@ -173,6 +194,170 @@ fn the_typescript_is_the_one_this_follows() {
             "\nexport async function findOverlappingActivePolicyDocument(",
             0xcd8d_81ca_2b76_bb78,
         ),
+        (
+            SCHEDULE_ROUTES,
+            "function scheduleCommandBody(",
+            FUNCTION,
+            0,
+        ),
+        (SCHEDULE_ROUTES, MAKE, ROUTE, 0),
+        (SCHEDULE_ROUTES, CHANGE, ROUTE, 0),
+        (
+            SCHEDULE_CHANGES,
+            "    async createSchedule(",
+            "    listSchedules: (params)",
+            0,
+        ),
+        (
+            AGREEMENT_ROUTES,
+            "function statedShippingAllowance(",
+            FUNCTION,
+            0,
+        ),
+        (
+            AGREEMENT_ROUTES,
+            "function agreementCommandBody(",
+            FUNCTION,
+            0,
+        ),
+        (AGREEMENT_ROUTES, MAKE, ROUTE, 0),
+        (AGREEMENT_ROUTES, CHANGE, ROUTE, 0),
+        (
+            AGREEMENT_CHANGES,
+            "function statedShippingAllowance(",
+            FUNCTION,
+            0,
+        ),
+        (
+            AGREEMENT_CHANGES,
+            "  async function assertAccountExists(",
+            "    listAccountAgreements: (params)",
+            0,
+        ),
+        (
+            AGREEMENT_ACCOUNT,
+            "export function normalizeAgreementAccountIdText(",
+            FUNCTION,
+            0,
+        ),
+        (
+            AGREEMENTS,
+            "export async function getCommercialTermsAccountReference(",
+            FUNCTION,
+            0,
+        ),
+        (CHECKOUT_ROUTES, VALUE, FUNCTION, 0),
+        (CHECKOUT_ROUTES, COMMAND, FUNCTION, 0),
+        (CHECKOUT_ROUTES, MAKE, ROUTE, 0),
+        (CHECKOUT_ROUTES, CHANGE, ROUTE, 0),
+        (AUTHENTICITY_ROUTES, VALUE, FUNCTION, 0),
+        (AUTHENTICITY_ROUTES, COMMAND, FUNCTION, 0),
+        (AUTHENTICITY_ROUTES, MAKE, ROUTE, 0),
+        (AUTHENTICITY_ROUTES, CHANGE, ROUTE, 0),
+        (RESOLUTION_ROUTES, ACCESS, FUNCTION, 0),
+        (RESOLUTION_ROUTES, "app.post(\"/preview\"", ROUTE, 0),
+        (
+            RESOLUTIONS,
+            "export function createResolutionRuntime(",
+            "",
+            0,
+        ),
+        (RESOLVED, "async function getProjectedAccount(", FUNCTION, 0),
+        (RESOLVED, "async function getActiveSchedule(", "\n/**", 0),
+        (
+            RESOLVED,
+            "async function resolveListingTermsBasis(",
+            "\nasync function openListingTermsSession(",
+            0,
+        ),
+        (
+            PUBLISHED,
+            "export function quoteMarketplaceSalesFee(",
+            FUNCTION,
+            0,
+        ),
+        (
+            COMMON,
+            "export function ensureIsoTimestamp(",
+            "\nexport function normalizeLabel(",
+            0,
+        ),
+        (
+            COMMON,
+            "export function normalizeCommercialAccountType(",
+            "\nexport function numberToMoneyAmount(",
+            0,
+        ),
+        (
+            COMMON,
+            "export function applyFeeFormula(",
+            "\nfunction numberToCents(",
+            0,
+        ),
+        (
+            TERMS,
+            "const SCHEDULE_SCHEMA_SUMMARY =",
+            "\n/** Schema-declared",
+            0,
+        ),
+        (
+            TERMS,
+            "export function commercialTermsSchedulePolicy(",
+            "",
+            0,
+        ),
+        (
+            RUNTIME,
+            "const POLICY_DOCUMENT_STREAM_PREFIX =",
+            "\nexport type ",
+            0,
+        ),
+        (
+            RUNTIME,
+            "export const evolveCommercialTermsPolicyDocument:",
+            "\n};\n",
+            0,
+        ),
+        (
+            RUNTIME,
+            "async function assertNoActiveOverlap(",
+            FUNCTION,
+            0,
+        ),
+        (
+            RUNTIME,
+            "  function isConcurrencyConflict(",
+            "    resolvePolicy: resolver",
+            0,
+        ),
+        (WINDOWS, "function parseEffectiveBound(", "", 0),
+        (
+            EARLIER,
+            "export function upcastLegacyScheduleCreated(",
+            "",
+            0,
+        ),
+        (DEFINITION, "export function definePolicy", FUNCTION, 0),
+        (
+            DOCUMENTS,
+            "export function normalizePolicyEffectiveWindow(",
+            "",
+            0,
+        ),
+        (
+            COMMANDS,
+            "export function buildCreatePolicyDocumentCommand",
+            "",
+            0,
+        ),
+        (
+            POLICIES,
+            "export async function findOverlappingActivePolicyDocument(",
+            FUNCTION,
+            0,
+        ),
+        (INSTANTS, "const ISO_INSTANT_RE =", FUNCTION, 0),
+        (INSTANTS, "export function isIsoInstant(", FUNCTION, 0),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -201,11 +386,13 @@ const PARTS: [(&str, &str); 7] = [
     ),
 ];
 
-/// The paths a function registers a `GET` for, with its parameters as a rule writes them.
-fn reads(under: &str, code: &str) -> Vec<String> {
-    let registered = code.split("app.get(").skip(1);
+/// What a function registers, each with its method, and with its parameters as a rule writes them.
+fn routes(under: &str, code: &str) -> Vec<String> {
+    let registered = code.split("\n  app.").skip(1);
     registered
         .map(|rest| {
+            let (method, rest) = rest.split_once('(').unwrap();
+            let method = method.to_uppercase();
             let path = rest.split('"').nth(1).unwrap();
             let segments = path
                 .split('/')
@@ -214,14 +401,14 @@ fn reads(under: &str, code: &str) -> Vec<String> {
                     None => segment.to_owned(),
                 });
             let path = segments.collect::<Vec<_>>().join("/");
-            format!("{under}{}", path.trim_end_matches('/'))
+            format!("{method} {under}{}", path.trim_end_matches('/'))
         })
         .collect()
 }
 
-/// A read the TypeScript gains must be moved here, or be left to it on purpose. None is left.
+/// A route the TypeScript gains must be moved here, or be left to it on purpose. None is left.
 #[test]
-fn every_read_is_here() {
+fn every_route_is_here() {
     let mut offered = Vec::new();
     let mut mounted = Vec::new();
     for (builder, base) in [
@@ -239,18 +426,15 @@ fn every_read_is_here() {
                 .unwrap_or_else(|| panic!("{function} is not known here"));
             let code = part(source, &format!("export function {function}("), FUNCTION);
             let under = format!("{base}{}", under.trim_end_matches('/'));
-            offered.extend(reads(&under, &code));
+            offered.extend(routes(&under, &code));
             mounted.push(function.to_owned());
         }
     }
     assert_eq!(mounted, PARTS.map(|(name, _)| name));
     offered.sort_unstable();
     let rules = CONTEXT.mount.rules.iter();
-    let mut here: Vec<&str> = rules
-        .map(|rule| {
-            assert_eq!(rule.method, Method::GET);
-            rule.path
-        })
+    let mut here: Vec<String> = rules
+        .map(|rule| format!("{} {}", rule.method, rule.path))
         .collect();
     here.sort_unstable();
     assert_eq!(here, offered);
@@ -330,6 +514,10 @@ fn a_read_waits_for_what_the_context_names() {
     };
     let mut named = Vec::new();
     for rule in CONTEXT.mount.rules {
+        if rule.method != Method::GET {
+            assert_eq!(rule.waits, Waits::None, "{}", rule.path);
+            continue;
+        }
         let is_open = rule.access == Access::Open;
         let mount = &mounts[usize::from(is_open)];
         let base = mount["mountPath"].as_str().unwrap();
@@ -405,6 +593,7 @@ fn a_caller_reads_the_same_words() {
                 "agreements",
                 "checkoutProcessingFee",
                 "authenticityFee",
+                "resolutions",
             ] {
                 said.extend(told.map(|told| (format!("{part}.api.route.{key}"), told)));
             }

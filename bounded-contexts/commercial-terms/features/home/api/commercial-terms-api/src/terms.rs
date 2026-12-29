@@ -203,9 +203,8 @@ pub async fn revise(
         Kind::Agreement => (ACCOUNT, agreements::NOT_FOUND),
     };
     let of = found(db, sql, &[(&id, Type::TEXT)]).await?;
-    let of = of
-        .ok_or_else(|| Stop::refused(missing))?
-        .unwrap_or_default();
+    let of = of.ok_or_else(|| Stop::refused(missing))?;
+    let of = of.unwrap_or_else(|| "null".into());
     let policy = match kind {
         Kind::Schedule if is_account_type(&of) => format!("commercial-terms.schedule.{of}"),
         Kind::Schedule => return Err(Stop::refused("Schedule policy value must be an object.")),
