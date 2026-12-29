@@ -271,7 +271,7 @@ export type ConnectorClaimCapability = (typeof connectorClaimCapabilities)[numbe
 export const connectorJournalMemberLimit = 4096;
 
 export type ReserveConnectorClaimedOperationsInput = ReserveClaimedOutboundOperationsInput &
-  Readonly<{ capabilities: readonly ConnectorClaimCapability[] }>;
+  Readonly<{ capabilities: readonly ConnectorClaimCapability[]; letterMessages?: boolean }>;
 
 export const stagedHoldReasons = [
   "unavailable",

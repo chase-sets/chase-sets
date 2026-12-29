@@ -792,10 +792,9 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
     expect(ruling?.expectedClass ?? null).toBe(expectedClass);
   });
 
-  it("pins both browser bootstrap callers and discriminates the exact inventory ruling", () => {
-    const bootstrap = "scripts/provider-object-disposition/browser-boundary/bootstrap.mjs";
-    const controls = "scripts/provider-object-disposition/browser-boundary/bootstrap-controls.mjs";
-    const adjacent = "scripts/provider-object-disposition/browser-boundary/SYNTHETIC-bootstrap.mjs";
+  it("applies an exact inventory ruling to its own file only", () => {
+    const bootstrap = "scripts/browser-e2e-bootstrap-observation.mjs";
+    const adjacent = "scripts/SYNTHETIC-browser-e2e-bootstrap-observation.mjs";
     const classify = (filePath, readFileAt = realReadFileAt) =>
       classifyReleaseQualificationScope({
         base: DUMMY_BASE,
@@ -810,11 +809,10 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
       const expected = entries.find((entry) => entry.pattern.test(filePath))?.expectedClass ?? "persistent_required";
       return record.class === expected || record.class === "persistent_required";
     };
-    expect(discovered).toEqual(expect.arrayContaining([bootstrap, controls]));
+    expect(discovered).toContain(bootstrap);
     const record = classify(bootstrap);
     expect(record.class).toBe("not_applicable");
-    expect(classify(controls).class).toBe("persistent_required");
-    expect(rulings.some((entry) => entry.pattern.test(controls))).toBe(false);
+    expect(rulings.some((entry) => entry.pattern.test(adjacent))).toBe(false);
     expect(meetsInventory(bootstrap, record)).toBe(true);
     expect(
       meetsInventory(
@@ -1009,7 +1007,6 @@ describe("registration contract drift (fail-closed registration)", () => {
   });
 
   it("registers every workflow, action, deployable, and infrastructure directory", () => {
-    expect(releaseQualificationScopeRegistry.workflows["browser-boundary-timeout-verifier.yml"]).toBe("ci");
     const tracked = execFileSync("git", ["ls-files"], {
       cwd: repoRoot,
       encoding: "utf8",

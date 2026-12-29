@@ -65,6 +65,14 @@ describe("planCensus", () => {
     expect(() => planCensus(["allocation"], "on")).toThrow("exactly when");
     expect(() => planCensus(["market"], "yes")).toThrow("on or off");
   });
+
+  it("requires the prepaid balance setting exactly when funding-source is named", () => {
+    expect(planCensus(["payment-source", "funding-source"], undefined, "on").prepaid).toBe(true);
+    expect(planCensus(["funding-source"], undefined, "off").prepaid).toBe(false);
+    expect(() => planCensus(["funding-source"], undefined)).toThrow("exactly when");
+    expect(() => planCensus(["payment-source"], undefined, "on")).toThrow("exactly when");
+    expect(() => planCensus(["funding-source"], undefined, "yes")).toThrow("on or off");
+  });
 });
 
 describe("censusSourceUrl", () => {

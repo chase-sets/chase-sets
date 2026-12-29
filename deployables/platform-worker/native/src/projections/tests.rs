@@ -2022,6 +2022,13 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
             "",
         ),
         (
+            "order-dispatch",
+            &reservations::DISPATCH_REPLAY,
+            &[][..],
+            &["FULFILLMENT", "INVENTORY", "MARKETPLACE"][..],
+            "",
+        ),
+        (
             "group-admission",
             &group_admission::REPLAY,
             &[][..],
@@ -2112,7 +2119,7 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
         // target, keeps their databases, and is refused without any of them
         // (Catalog's is always bound).
         let further: &[&str] = match name {
-            "order-reserve" => &["marketplace"],
+            "order-reserve" | "order-dispatch" => &["marketplace"],
             "channel-order" => &["ordering", "catalog", "inventory"],
             _ => &[],
         };

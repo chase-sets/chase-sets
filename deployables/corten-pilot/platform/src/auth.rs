@@ -367,6 +367,13 @@ impl Credential<'_> {
         self.challenge_id.trim().is_empty() || self.webauthn_response.trim().is_empty()
     }
 
+    /// The credential's id when Auth answered a sign-in with it that it has no such passkey: the browser
+    /// can stop offering it (`passkey::forget`). Never for any other refusal, since the passkey may still
+    /// sign somebody in.
+    pub fn unknown_to_auth(&self, error: &ApiError) -> Option<String> {
+        (error.code() == Some(PASSKEY_UNKNOWN)).then(|| self.external_credential_id.to_owned())
+    }
+
     /// Its fields as Auth's calls name them, `label` included for a new passkey.
     pub fn json(&self) -> serde_json::Map<String, Value> {
         let mut fields = serde_json::Map::new();
@@ -377,6 +384,9 @@ impl Credential<'_> {
         fields
     }
 }
+
+/// Auth's code for a sign-in with a passkey it does not have.
+const PASSKEY_UNKNOWN: &str = "passkey_unknown";
 
 /// A passkey sign-in (`POST /api/auth/passkeys/sign-in`).
 pub async fn passkey(
@@ -398,6 +408,12 @@ pub enum Refusal {
     InvitationRequired,
     DisposableEmail,
     ConsentUnavailable,
+    /// Auth has no such passkey: it was removed, or never added.
+    PasskeyUnknown,
+    /// The passkey does not sign in with the email. It says nothing of whether the email has an account.
+    PasskeyRefused,
+    /// Nothing was wrong with what was typed: the passkey's challenge ran out, or it was not checked.
+    PasskeyUnconfirmed,
     /// Too many attempts (429).
     RateLimited,
     /// Any other refusal: the request failed.
@@ -417,8 +433,12 @@ impl Refusal {
                 "password" => Refusal::InvalidEmailOrPassword,
                 "phone-code-consume" => Refusal::InvalidPhoneCode,
                 "account-selection" => Refusal::InvalidSelection,
+                "passkey-sign-in" | "passkey-register" => Refusal::PasskeyUnconfirmed,
                 _ => Refusal::Failed,
             },
+            401 if code == Some(PASSKEY_UNKNOWN) => Refusal::PasskeyUnknown,
+            401 if code == Some("passkey_refused") => Refusal::PasskeyRefused,
+            401 if code == Some("passkey_challenge_expired") => Refusal::PasskeyUnconfirmed,
             403 if code == Some("registration_admission_required") => Refusal::InvitationRequired,
             403 if code == Some("disposable_email_domain") => Refusal::DisposableEmail,
             400 if matches!(
@@ -435,7 +455,7 @@ impl Refusal {
             429 if code.is_none_or(|c| c == "rate_limited") => Refusal::RateLimited,
             _ => {
                 tracing::warn!("a sign-in was refused: {error}");
-                Refusal::Failed
+                if intent == "passkey-sign-in" { Refusal::PasskeyUnconfirmed } else { Refusal::Failed }
             }
         }
     }
@@ -605,5 +625,18 @@ mod tests {
         assert_eq!(Refusal::of("magic-link-request", &refused(401, None)), Refusal::Failed);
         assert_eq!(Refusal::of("password", &refused(429, None)).status(), StatusCode::TOO_MANY_REQUESTS);
         assert_eq!(Refusal::of("password", &refused(500, Some("internal"))), Refusal::Failed);
+        let passkey = |status, code| Refusal::of("passkey-sign-in", &refused(status, code));
+        assert_eq!(passkey(401, Some("passkey_unknown")), Refusal::PasskeyUnknown);
+        assert_eq!(passkey(401, Some("passkey_refused")), Refusal::PasskeyRefused);
+        assert_eq!(passkey(401, Some("passkey_challenge_expired")), Refusal::PasskeyUnconfirmed);
+        // An Auth from before it named them, and one that broke: nothing was typed either way.
+        assert_eq!(passkey(401, None), Refusal::PasskeyUnconfirmed);
+        assert_eq!(passkey(500, Some("internal")), Refusal::PasskeyUnconfirmed);
+        assert_eq!(
+            Refusal::of("passkey-register", &refused(401, Some("passkey_challenge_expired"))),
+            Refusal::PasskeyUnconfirmed
+        );
+        // Registering takes a name and an email, which may be what is wrong.
+        assert_eq!(Refusal::of("passkey-register", &refused(409, None)), Refusal::Failed);
     }
 }

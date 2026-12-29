@@ -13,9 +13,9 @@ import type { AuthApiEnv } from "./support";
 const { store, identity } = vi.hoisted(() => ({
   store: {
     consumeAccountSelectionTokensForUser: vi.fn(),
-    hasAnotherWayToSignIn: vi.fn(),
     listOtherLiveSessionIds: vi.fn(),
     listPasskeyCredentials: vi.fn(),
+    otherWaysToSignIn: vi.fn(),
     removePasskeyCredential: vi.fn(),
   },
   identity: { disablePasskeySignIn: vi.fn(), registerPasskeyCredential: vi.fn(), resolveSocialLoginSubject: vi.fn() },
@@ -73,9 +73,9 @@ function expectNothingRemoved(services: ReturnType<typeof build>["services"]) {
 useMockReset(...Object.values(store), ...Object.values(identity));
 
 beforeEach(() => {
-  store.hasAnotherWayToSignIn.mockResolvedValue(true);
   store.listOtherLiveSessionIds.mockResolvedValue([]);
   store.listPasskeyCredentials.mockResolvedValue([]);
+  store.otherWaysToSignIn.mockResolvedValue(["password"]);
   store.removePasskeyCredential.mockResolvedValue("removed");
   identity.disablePasskeySignIn.mockResolvedValue({ ok: true });
 });
@@ -107,6 +107,7 @@ describe("GET /passkeys", () => {
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({
       items: [{ id: "crd_phone", addedAt: "2026-11-01T10:00:00.000Z", lastUsedAt: null }],
+      otherWays: ["password"],
       canRemove: true,
     });
   });

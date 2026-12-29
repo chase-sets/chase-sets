@@ -686,6 +686,88 @@ describe("commercial terms resolver", () => {
     });
   });
 
+  describe("for a caller that can wait for the record", () => {
+    const schedule = {
+      schedule_id: "cts_launch",
+      marketplace_sales_fee_percentage_bps: 500,
+      marketplace_sales_fee_fixed_amount: "0.00",
+      marketplace_sales_fee_cap_amount: "25.00",
+      shipping_allowance_percentage_bps: 500,
+    };
+    const request = { accountId: "acc_test", amount: "100.00", effectiveAt: "2026-07-15T00:00:00.000Z" };
+    const recorded = (db: PgQueryable, accountId = request.accountId) => {
+      const getAccount = vi.fn(async (id: string) => ({
+        account_id: id,
+        account_type: "personal" as const,
+        status: "active",
+      }));
+      const resolver = createCommercialTermsResolver({ db, accountSource: { getAccount } });
+      return { getAccount, resolver, answer: resolver.resolveRecordedListingTerms({ ...request, accountId }) };
+    };
+    const failingAgreementRead = (error: Error): PgQueryable => {
+      const db = createDb({ schedule });
+      return {
+        query: async <TRow>(sql: string, params?: readonly unknown[]) => {
+          if (String(params?.[0] ?? "").startsWith("commercial-terms.agreement.")) throw error;
+          return db.query<TRow>(sql, params);
+        },
+      };
+    };
+
+    it("answers with the same terms as every other read once the account is recorded", async () => {
+      const { answer, resolver } = recorded(createDb({ schedule }));
+      expect(await answer).toEqual({ kind: "terms", terms: await resolver.resolveListingTerms(request) });
+    });
+
+    it("waits for an account without a row instead of asking Identity or using the standard rate", async () => {
+      const { answer, getAccount } = recorded(createDb({ accountMissing: true, schedule }));
+      expect(await answer).toEqual({ kind: "wait", reason: "account-terms" });
+      expect(getAccount).not.toHaveBeenCalled();
+      expect(accountSourceTelemetryRecorder).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["is no number", "22P02"],
+      ["is too large", "22003"],
+    ])("waits while a stored share %s", async (_what, code) => {
+      const { answer } = recorded(failingAgreementRead(Object.assign(new Error("unreadable share"), { code })));
+      expect(await answer).toEqual({ kind: "wait", reason: "fee-document" });
+    });
+
+    it.each([
+      ["an inactive account", createDb({ accountStatus: "suspended", schedule })],
+      ["an account without any terms", createDb({ schedule: null })],
+      [
+        "a founders window without its agreement",
+        createDb({
+          foundersWindow: { startedAt: "2026-07-01T00:00:00.000Z", endsAt: "2026-08-30T00:00:00.000Z" },
+          schedule,
+        }),
+      ],
+      [
+        "a fee above the price",
+        createDb({
+          schedule: {
+            ...schedule,
+            marketplace_sales_fee_fixed_amount: "200.00",
+            marketplace_sales_fee_cap_amount: "500.00",
+          },
+        }),
+      ],
+    ])("has no terms for %s, which waiting would not change", async (_what, db) => {
+      expect(await recorded(db).answer).toEqual({ kind: "none" });
+    });
+
+    it("never waits for an id that no account can have", async () => {
+      expect(await recorded(createDb({ accountMissing: true, schedule }), "seller-1").answer).toEqual({ kind: "none" });
+    });
+
+    it("passes a failed read on", async () => {
+      const outage = Object.assign(new Error("connection lost"), { code: "08006" });
+      await expect(recorded(failingAgreementRead(outage)).answer).rejects.toBe(outage);
+    });
+  });
+
   it("falls back to the schedule when the account agreement is inactive or out of range", async () => {
     const resolver = createCommercialTermsResolver({
       db: createDb({

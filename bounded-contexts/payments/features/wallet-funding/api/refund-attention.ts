@@ -1,5 +1,10 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 
+/** The processor does not say whether it took a captured funding's money back, or gave a paid refund's back. */
+export const RETURNED_MONEY_UNKNOWN = "funding-returned-money-unknown";
+/** It is asked again every hour, so this many hours without an answer is not a passing fault. */
+const RETURNED_MONEY_UNKNOWN_HOURS = 6;
+
 /** A refund of the payment that the funding did not make, as the last complete list showed it. */
 export type WalletFundingForeignRefundItem = Readonly<{
   processorRefundReference: string;
@@ -19,6 +24,8 @@ export type WalletFundingForeignRefundItem = Readonly<{
  * - `waiting`: a refund that cannot go on by itself. `reason` is its exception, or
  *   `refund-success-after-failure-unverified` while a late success has not been checked. A refused
  *   creation held beside other refunds of the payment carries what the last complete list showed.
+ *   `funding-returned-money-unknown` names no refund: for hours the processor has not said whether the
+ *   funding's payment was disputed or a paid refund of it failed. It ends by itself with an answer.
  *
  * `acknowledgement` is set once an operator has taken the matter on: for a recorded matter by
  * acknowledging it, for a held refused creation by having it looked at again since what the list
@@ -83,7 +90,15 @@ const ITEMS = `
     FROM payments_wallet_funding_pages p, jsonb_each(COALESCE(p.state->'refunds', '{}'::jsonb)) r
     WHERE r.value->>'exception' = 'create-rejected-unknown-live-refund'
       OR jsonb_typeof(r.value->'unverifiedSuccess') = 'object'
-  ), items AS (SELECT * FROM recorded UNION ALL SELECT * FROM waiting)`;
+  ), unanswered AS (
+    SELECT c.funding_id, c.account_id, 'waiting' AS kind, '${RETURNED_MONEY_UNKNOWN}' AS reason,
+      NULL::text AS refund_id, NULL::text AS processor_refund_reference, NULL::text AS status,
+      NULL::text AS operation_status,
+      to_char(c.returned_money_unanswered_since AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS at,
+      NULL::int AS attention_index, NULL::jsonb AS acknowledgement, NULL::jsonb AS other_refunds
+    FROM payments_wallet_funding_creation_reservations c
+    WHERE c.returned_money_unanswered_since <= now() - interval '${RETURNED_MONEY_UNKNOWN_HOURS} hours'
+  ), items AS (SELECT * FROM recorded UNION ALL SELECT * FROM waiting UNION ALL SELECT * FROM unanswered)`;
 
 type OtherRefunds = Readonly<{ foreignRefunds?: unknown; liveRefundTotal?: unknown }>;
 

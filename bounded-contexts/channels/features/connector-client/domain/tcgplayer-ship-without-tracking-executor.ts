@@ -11,12 +11,14 @@ import {
   type OperationUnit,
 } from "./operation-protocol";
 import type { TrackingWriteBackExecution } from "./tcgplayer-tracking-writeback-executor";
+import { createShippedMessageDelivery, type ShippedMessagePorts } from "./tcgplayer-shipped-message";
 
 type Attempt = Extract<OperationUnit["members"][number], { operationKind: typeof shipWithoutTrackingOperationKind }>;
-type Ports = Readonly<{
-  clock: Readonly<{ now(): number }>;
-  providerOrigin: string;
-}>;
+type Ports = ShippedMessagePorts &
+  Readonly<{
+    clock: Readonly<{ now(): number }>;
+    providerOrigin: string;
+  }>;
 
 const dispatchDeadlineMs = 120_000;
 const leaseMarginMs = 30_000;
@@ -111,6 +113,22 @@ export function createTcgplayerShipWithoutTrackingExecutor(ports: Ports): Connec
       : { kind: "unavailable" as const, reason: "detail-unavailable" as const };
   };
 
+  const deliverMessage = createShippedMessageDelivery(ports);
+  /** The buyer hears only about a letter TCGplayer shows as shipped without tracking, never one shipped another way. */
+  const reportApplied = async (
+    attempt: Attempt,
+    digest: string,
+    execution: TrackingWriteBackExecution,
+    signal: AbortSignal,
+    verified: boolean,
+  ): Promise<ExecutorResult> => {
+    const { payload } = attempt;
+    if (payload.version === 1) return outcome(attempt, digest, { kind: "applied", message: "disabled" });
+    const message =
+      payload.shippedMessage && !verified ? "message-not-sent" : await deliverMessage(payload, execution, signal);
+    return outcome(attempt, digest, { kind: "applied", message });
+  };
+
   return {
     key: shipWithoutTrackingOperationKind,
     accepts: [[shipWithoutTrackingOperationKind, "ship-without-tracking"]],
@@ -146,7 +164,7 @@ export function createTcgplayerShipWithoutTrackingExecutor(ports: Ports): Connec
         return outcome(attempt, digest, { kind: "not-attempted", reason: "detail-unavailable" });
       }
       if (before.kind === "detail" && (before.shipped || before.hasTracking))
-        return outcome(attempt, digest, { kind: "applied", message: "disabled" });
+        return reportApplied(attempt, digest, execution, signal, before.verified);
       if (before.kind !== "detail") return outcome(attempt, digest, { kind: "not-attempted", reason: before.reason });
 
       let response: Response;
@@ -167,7 +185,7 @@ export function createTcgplayerShipWithoutTrackingExecutor(ports: Ports): Connec
         try {
           const after = await readDetail(execution, signal, payload);
           return after.kind === "detail" && after.verified
-            ? outcome(attempt, digest, { kind: "applied", message: "disabled" })
+            ? reportApplied(attempt, digest, execution, signal, true)
             : outcome(attempt, digest, { kind: "outcome-unknown", reason: "unprovable-response" });
         } catch {
           return outcome(attempt, digest, { kind: "outcome-unknown", reason: "unprovable-response" });
@@ -177,7 +195,7 @@ export function createTcgplayerShipWithoutTrackingExecutor(ports: Ports): Connec
         try {
           const after = await readDetail(execution, signal, payload);
           if (after.kind === "detail" && (after.shipped || after.hasTracking))
-            return outcome(attempt, digest, { kind: "applied", message: "disabled" });
+            return reportApplied(attempt, digest, execution, signal, after.verified);
           if (after.kind === "detail")
             return outcome(attempt, digest, { kind: "rejected", reason: "provider-rejected" });
         } catch {

@@ -284,6 +284,9 @@ export type CatalogItemServices = Readonly<{
   projectors: readonly ProjectionHandlerSet[];
 }>;
 
+// The attention queue names the fields a draft lacks with the check that publishing uses.
+export { fieldName as catalogItemPublicationFieldName, publicationPreconditionForRow };
+
 export function createCatalogItemRuntime(deps: CatalogRuntimeDeps): CatalogItemServices {
   const aggregateRuntime = createAggregateCommandHandler({
     eventStore: deps.eventStore,

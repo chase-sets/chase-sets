@@ -1742,7 +1742,7 @@ describe("shared CI gate plan", () => {
     }
   });
 
-  it("labels local static evidence after the source job, not the installed browser boundary", () => {
+  it("labels local static evidence after the source job, not the separate Static Checks job", () => {
     const scope = classifyChanges({ changedFiles: ["scripts/ci-gate-plan.mjs"] });
     const plan = createCiGatePlan({ mode: "merge-group", scope });
     expect(plan.gates.find(({ id }) => id === "static")).toMatchObject({
