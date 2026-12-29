@@ -441,6 +441,11 @@ export async function limits(bench: Bench) {
     [accounts.stranger, offer("perOrder")],
   );
 
+  // All there is of it is held for the checkout, which still counts for its limit.
+  const { holdsOfDay } = checkouts;
+  await made(bench, "what it holds of a day", body(holdsOfDay, [locked("heldOfDay", 2)]), 1);
+  must(bench, "what was held of a day", await left(bench, holdsOfDay), "limit claimed 2,source created");
+
   for (const n of [311, 312]) await made(bench, "one of a seller who can take two", body(n, [locked("capped")]), 1);
   await refused(bench, "one more of that seller", post(bench, confirmPath, body(313, [locked("capped")])), nothing);
   // One seller has promised the place they have, so only the other's order is made.
@@ -449,6 +454,7 @@ export async function limits(bench: Bench) {
   const told = native.json<Made>();
   must(bench, "who has promised", told.rejectedSellerAccountIds.join(), sellers.promised);
   must(bench, "the orders of who has not", told.orderIds.length, 1);
+  must(bench, "what the buyer took of who has promised", await left(bench, 314), "limit released 1,source created");
   await compare.same("one of a seller who has promised, again", 201, post(bench, confirmPath, asked), { door: "back" });
 }
 

@@ -50,6 +50,7 @@ export const things = {
   oddLocks: 27,
   signal: 28,
   heavy: 29,
+  heldOfDay: 30,
 } as const;
 export type Thing = keyof typeof things;
 
@@ -186,6 +187,7 @@ const kinds: Readonly<Partial<Record<Thing, Offered>>> = {
   foreign: { listed: { price_currency_code: "EUR" } },
   raced: { total: 40, listed: { max_units_per_day: 3 } },
   signal: { seller: sellers.released },
+  heldOfDay: { total: 2, listed: { max_units_per_day: 2 } },
   heavy: {
     total: 90,
     listed: {
@@ -239,7 +241,7 @@ const listings = [
   }),
   offered("held", { total: 2 }),
   offered("capped", { seller: sellers.capped }),
-  offered("promised", { seller: sellers.promised }),
+  offered("promised", { seller: sellers.promised, listed: { max_units_per_day: 5 } }),
   offered("crowded", { total: 40, seller: sellers.crowded }),
   offered("undone", { seller: sellers.capped }),
 ].flat();
@@ -296,6 +298,7 @@ export const checkouts = {
   ended: 704,
   ofAnother: 705,
   boughtNow: 706,
+  holdsOfDay: 707,
   made: 711,
   madeByAnother: 712,
   finished: 713,
@@ -424,7 +427,12 @@ const tables = [
   ],
   [
     "ordering_inventory_hold_inputs",
-    [hold(1, "held", 2), hold(2, "plain", 1), hold(3, "plain", 3, { status: "released", released_at: ago(hour) })],
+    [
+      hold(1, "held", 2),
+      hold(2, "plain", 1),
+      hold(3, "plain", 3, { status: "released", released_at: ago(hour) }),
+      hold(4, "heldOfDay", 2),
+    ],
   ],
   [
     "ordering_order_source_claims",
@@ -508,9 +516,11 @@ async function seedTables(db: PgTransactionalPool) {
 }
 
 async function seedHolds(db: PgTransactionalPool) {
-  const { holds, expired, ended, ofAnother, boughtNow } = checkouts;
+  const { holds, expired, ended, ofAnother, boughtNow, holdsOfDay } = checkouts;
+  const ofDay = { holdId: id("hld", 804), inventoryItemId: item("heldOfDay"), listingId: offer("heldOfDay") };
   for (const [n, events] of [
     [holds, holding(holds)],
+    [holdsOfDay, holding(holdsOfDay, ofDay)],
     [expired, holding(expired, { expiresAt: ago(hour) })],
     [
       ended,
