@@ -230,7 +230,9 @@ const soldLine = (of: string, n: number, card_variant: string | null) => ({
   quantity: 2,
   card_variant,
 });
-const orders = [id("ord", parcels.full), id("ord", parcels.bare)] as const;
+/** Whose first and third lines came back in a return, and what that return was sent out as. */
+const [cameBack, sentOutAs] = [id("ord", 1), id("ord", 8_001)];
+const orders = [id("ord", parcels.full), id("ord", parcels.bare), cameBack, sentOutAs] as const;
 const soldLines: readonly Row[] = [
   soldLine(orders[0], 1, words),
   // An order from before the printing was kept. The third line has no order line at all.
@@ -238,6 +240,11 @@ const soldLines: readonly Row[] = [
   // The same order line of another order.
   soldLine(orders[1], 1, "Reverse Holofoil"),
   soldLine(orders[1], 3, sellerWords),
+  soldLine(cameBack, 1, "Reverse Holofoil"),
+  soldLine(cameBack, 3, null),
+  // A return is told by its own order, not by that of the shipment it came out with.
+  soldLine(sentOutAs, 1, "Holofoil"),
+  soldLine(sentOutAs, 3, "Holofoil"),
 ];
 
 const operation = (n: number, change: Row = {}) => ({

@@ -362,6 +362,52 @@ describe("Sell List acceptance of a managed Offer", () => {
     });
   });
 
+  it.each([
+    ["seller_order_capacity_reached", 409, "This would take you past your open order limit (5)."],
+    ["offer_order_admission_unavailable", 503, "We can't accept offers right now."],
+  ])("stops at a %s refusal, says why, and reports what was accepted before it", async (code, status, message) => {
+    const refusal = new MarketplaceApiError(status, { error: { code, message } });
+    const fingerprint = "managed:off_managed@2:lst_seller";
+    const alone = createManagedMarketplace();
+    alone.acceptOfferMatch.mockRejectedValueOnce(refusal);
+    await expect(
+      performMarketplaceHandoff(alone.api, "slc_chk_1", [reviewedSelectedOffer(fingerprint)]),
+    ).rejects.toMatchObject({ message, lines: [{ lineId: "sll_selected", status: "not-attempted", detail: message }] });
+
+    const target = { listingId: "lst_product", quantity: 1 };
+    const later = createManagedMarketplace();
+    later.acceptOfferMatch.mockImplementation(async (offerId, body) => {
+      if (offerId === "off_product_next") throw refusal;
+      return { offerId, listingId: body.listingId };
+    });
+    const selected = reviewedSelectedOffer(fingerprint);
+    await expect(
+      performMarketplaceHandoff(later.api, "slc_chk_1", [
+        {
+          line: productLine,
+          readinessAction: "smart-match",
+          review: {
+            ...selected.review,
+            lineId: productLine.line_id,
+            lineType: "product",
+            selectedOffer: null,
+            productOfferTargets: [
+              { ...target, offerId: "off_product", feeQuoteFingerprint: "managed:off_product@2:lst_product" },
+              { ...target, offerId: "off_product_next", feeQuoteFingerprint: "managed:off_product_next@2:lst_product" },
+            ],
+          },
+        },
+        selected,
+      ]),
+    ).rejects.toMatchObject({
+      message,
+      lines: [
+        { lineId: "sll_product", status: "partial", detail: message },
+        { lineId: "sll_selected", status: "not-attempted", detail: "Not attempted." },
+      ],
+    });
+  });
+
   it("keeps a selected Offer unavailable when Marketplace cannot quote its acceptance", async () => {
     const marketplace = createManagedMarketplace();
     marketplace.previewOfferAcceptanceTerms.mockRejectedValueOnce(new Error("Offer not found."));

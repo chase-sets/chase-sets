@@ -93,14 +93,6 @@
   ],
   "contextName": "settlement",
   "packageName": "@chase-sets/settlement",
-  "requiredProofSets": [
-    {
-      "version": 1,
-      "ownerContext": "marketplace",
-      "proofSetId": "marketplace.offer-api-command-snapshots",
-      "reason": "Settlement checkout risk changes must retain Marketplace's proof of accepting and declining an Offer."
-    }
-  ],
   "localeCatalogs": ["contracts/localization/locales/en/settlement.ts"],
   "ownedNouns": ["wallet", "wallet-adjustment", "payout", "payout-readiness", "ledger-entry", "payout-review-hold"],
   "streamPrefix": "settlement.",

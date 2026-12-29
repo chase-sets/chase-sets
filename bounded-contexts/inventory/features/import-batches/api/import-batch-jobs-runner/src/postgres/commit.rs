@@ -2,7 +2,7 @@
 //! stock and asks for its draft listing (`processNextCommitBatchWorkUnit` and
 //! `commitSingleRow` of api/runtime.ts).
 use super::{
-    batch, column,
+    batch, certificate, column,
     create::OPEN,
     cutover::SHADOW,
     execute, failed, now_ms, progress, query,
@@ -554,7 +554,7 @@ impl<'a> Row<'a> {
         handler: &mut Handler<'_>,
         item: &NewItem<'_>,
         options: &Value,
-    ) -> Result<(), Error> {
+    ) -> Result<(), Undone> {
         let intent = item.intent(options)?;
         let step = self.attempt.step("item", "item-create", item.id, &intent);
         if self.scope.begin(handler, &step).await?.is_some() {
@@ -582,9 +582,12 @@ impl<'a> Row<'a> {
             (Some(last), Some(_)) => last.version,
             (Some(_), None) => return Err(Refused.into()),
             (None, _) => {
+                let payload = item.created(&product, grade.as_ref());
+                let graded = Some(&payload["gradedCard"]);
+                certificate::claim(handler, self.account, item.id, graded).await?;
                 let created = Decided {
                     kind: "inventory.item.created",
-                    payload: item.created(&product, grade.as_ref()),
+                    payload,
                 };
                 let context = &self.scope.context;
                 handler.append(context, &stream, 0, &[created]).await?;
@@ -592,7 +595,7 @@ impl<'a> Row<'a> {
             }
         };
         let result = json!({ "itemId": item.id, "version": version });
-        self.scope.complete(handler, &step, &result).await
+        Ok(self.scope.complete(handler, &step, &result).await?)
     }
 
     /// `adjustItem` of inventory-items/api/runtime.ts.
@@ -622,6 +625,9 @@ impl<'a> Row<'a> {
         };
         if let Some(short) = short {
             return Err(Undone::Refused(insufficient(change.mode, &short)));
+        }
+        if stock.item.total <= 0 && left > 0 {
+            certificate::claim(handler, self.account, item, None).await?;
         }
         let version = stock.item.version;
         let adjusted = Decided {

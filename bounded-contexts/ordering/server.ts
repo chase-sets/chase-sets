@@ -3,6 +3,8 @@ export { createOrderingRequestApiClient } from "./support/request-support/api-cl
 export type { CheckoutFulfillmentPreview } from "./features/orders/api/contracts";
 export { createMountedOrderingApiBindings } from "./support/runtime-support/mounted-api-bindings";
 export { resolveOrderRecipient, resolveShipmentOrderId } from "./features/orders/read-model/queries";
+/** Holds an open Order place for each Offer Marketplace is about to accept; the API host binds it to Marketplace. */
+export { createOfferOrderAdmission } from "./features/orders/api/offer-order-admission";
 /** Orders kept past their payment deadline, for Platform Operations' `listOrdersPastPaymentDeadline` host port. */
 export { listOrdersPastPaymentDeadline } from "./features/orders/read-model/queries";
 /** A seller's paid orders, for the sale earnings `platform-api` assembles for Channels. */

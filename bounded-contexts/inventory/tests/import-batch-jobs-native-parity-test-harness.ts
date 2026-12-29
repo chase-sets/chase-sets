@@ -190,7 +190,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
         GRANT SELECT,UPDATE ON inventory_import_batch_jobs,inventory_import_connector_shadows,inventory_switch_cutover_baselines,inventory_channel_sku_links,event_owner_stream_reservations TO ${target.role};
         GRANT SELECT,INSERT ON inventory_import_batch_job_events,event_store_events TO ${target.role};
         GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO ${target.role};
-        GRANT SELECT,INSERT,UPDATE ON inventory_import_batch_work_units,inventory_import_batches,inventory_import_batch_rows,inventory_import_draft_listing_outbox,inventory_channel_sku_fences,inventory_mutation_attempts,event_store_streams,event_owner_stream_invalidations TO ${target.role}`);
+        GRANT SELECT,INSERT,UPDATE ON inventory_import_batch_work_units,inventory_import_batches,inventory_import_batch_rows,inventory_import_draft_listing_outbox,inventory_channel_sku_fences,inventory_mutation_attempts,event_store_streams,event_owner_stream_invalidations,inventory_certificate_holders TO ${target.role}`);
   await control.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO ${leases.role};
         GRANT SELECT,INSERT,UPDATE ON platform_scheduled_runners TO ${leases.role}`);
   await requests.query(`GRANT SELECT ON event_configuration_store_identity TO ${terminals.role};
@@ -396,8 +396,11 @@ const terminals = (db: PgQueryable) =>
     db,
     "SELECT request_id,status,binding::text AS binding,CASE WHEN updated_at>created_at THEN 'moved' END AS moved FROM event_request_terminals ORDER BY 1",
   );
+/** Which item each certificate was taken by. */
+const holders = (db: PgQueryable) =>
+  all(db, "SELECT to_jsonb(h)::text AS holder FROM inventory_certificate_holders h ORDER BY 1");
 const kept = [
-  ...[batches, rowsOf, claimsKept, baselines, events, heads, attempts, drafts, fences, reservations, closures],
+  ...[batches, rowsOf, claimsKept, baselines, events, heads, attempts, drafts, fences, reservations, closures, holders],
 ] as const;
 // The row count of every table but the job events', which `told` compares: a lane
 // that wrote anywhere else would show.
@@ -599,6 +602,11 @@ async function importJobs(admin: PgTransactionalPool, config: Configuration, sta
     const params = { batchId: batch, accountId: account as AccountId };
     return mirror((await imports.enqueueCommitBatchJob(params, attempt(account))).jobId);
   };
+  /** A seller's own addition of one to an item, through the incumbent. */
+  const addOne = (db: PgTransactionalPool, itemId: string) =>
+    services
+      .get(db)!
+      .items.adjustItem({ accountId: SELLER as AccountId, itemId, quantityDelta: 1, reason: "Found" }, attempt(SELLER));
   const gone = () =>
     onBoth(
       "TRUNCATE inventory_import_batch_job_inputs,inventory_import_batches,inventory_import_batch_jobs,inventory_import_connector_shadows,inventory_switch_cutover_baselines CASCADE",
@@ -607,7 +615,7 @@ async function importJobs(admin: PgTransactionalPool, config: Configuration, sta
   const unstocked = async () => {
     await gone();
     await onBoth(
-      "TRUNCATE inventory_items,event_store_streams,event_store_events,inventory_mutation_attempts,inventory_import_draft_listing_outbox,inventory_channel_sku_fences,event_owner_stream_reservations,event_owner_stream_invalidations RESTART IDENTITY CASCADE",
+      "TRUNCATE inventory_items,event_store_streams,event_store_events,inventory_mutation_attempts,inventory_import_draft_listing_outbox,inventory_channel_sku_fences,event_owner_stream_reservations,event_owner_stream_invalidations,inventory_certificate_holders RESTART IDENTITY CASCADE",
     );
     for (const db of [requests, otherRequests]) await db.query("TRUNCATE event_request_terminals");
   };
@@ -806,6 +814,7 @@ async function importJobs(admin: PgTransactionalPool, config: Configuration, sta
       askSavedList,
       askLive,
       askCommit,
+      addOne,
       gone,
       unstocked,
       lapse,
@@ -816,7 +825,7 @@ async function importJobs(admin: PgTransactionalPool, config: Configuration, sta
       comeDue,
     },
     ...{ state, unitStates, rowStates, census, batchState, receipts, refusals, note, parity, both },
-    ...{ until, asleep, waiting, ended, quiet, hinder, unhinder, elsewhere, depose, schedules },
+    ...{ until, busy, asleep, waiting, ended, quiet, hinder, unhinder, elsewhere, depose, schedules },
   };
 }
 

@@ -273,6 +273,16 @@ Notes:
 
 **Cleanup Complete** is the Cleanup Authority state reached only when every declared reservation has complete Inventory authority, the Hold set matches the confirmed set exactly, and every Hold was causally released for the governed reason. Zero Holds qualify only when every request was rejected.
 
+## Offer Order Admission
+
+**Offer Order Admission** is Ordering's answer to Marketplace, before an Offer is accepted, on whether the seller has room under their Order Capacity for the order that acceptance would create.
+
+Notes:
+
+- An admitted attempt holds one place for each future Order for 15 minutes. Offers with the same source, buyer, destination and ship-from address become one Order and share a place.
+- Carts count held places as taken. The at-capacity signal and the open order count sellers see do not.
+- Creating the Order uses the place. An accepted Offer gets its Order even when its place has expired.
+
 ## Planned Counter Orders
 
 These planned terms pre-register upcoming counter-order language. They are not shipped behavior until Ordering adds the corresponding commerce commitments, drawer accounting, order facts, and read models.

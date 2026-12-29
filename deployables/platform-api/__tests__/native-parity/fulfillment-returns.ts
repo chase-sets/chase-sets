@@ -354,7 +354,7 @@ export async function queues(bench: Bench) {
 
 type Resolved = Readonly<{
   version: number;
-  shipment: Readonly<{ expected_items: readonly Readonly<{ line_id: string }>[] }>;
+  shipment: Readonly<{ expected_items: readonly Readonly<{ line_id: string; card_variant: string | null }>[] }>;
 }>;
 
 /** The one return an identifier stands for at a facility, with the version its next change must name. */
@@ -377,6 +377,9 @@ export async function resolved(bench: Bench) {
     const items = told.shipment.expected_items.map((item) => Number(item.line_id.slice(-16))).join();
     const right = version === steps.length + 1 ? "3,4,1" : "";
     compare.note(name, items === right ? null : `expects ${items}`);
+    const printings = told.shipment.expected_items.map((item) => item.card_variant ?? "none").join();
+    const sold = right && "none,none,Reverse Holofoil";
+    compare.note(`the printings of ${name}`, printings === sold ? null : `are ${printings}`);
   }
   for (const [name, path, status] of [
     ["one of another facility", expected(parcels.full, facilities.tidy), 404],

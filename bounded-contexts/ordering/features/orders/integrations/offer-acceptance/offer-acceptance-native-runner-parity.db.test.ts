@@ -155,6 +155,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
         GRANT SELECT,INSERT,UPDATE ON event_projection_poison_events,event_projection_blocked_streams TO ordering_offer_acceptance_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO ordering_offer_acceptance_target_writer;
         GRANT SELECT,INSERT,UPDATE ON ordering_offer_acceptance_inputs,ordering_seller_order_capacity_inputs TO ordering_offer_acceptance_target_writer;
+        GRANT SELECT,UPDATE ON ordering_offer_order_admissions TO ordering_offer_acceptance_target_writer;
         GRANT SELECT,INSERT ON ordering_seller_open_order_claims,ordering_ended_offer_batches TO ordering_offer_acceptance_target_writer;
         GRANT SELECT ON ordering_market_listing_inputs,ordering_inventory_item_inputs,ordering_inventory_hold_inputs,ordering_inventory_pending_hold_claims,ordering_order_pages,ordering_order_line_pages,ordering_listing_purchase_limit_claims,ordering_postage_policy_pages,ordering_catalog_card_variants,platform_policy_documents TO ordering_offer_acceptance_target_writer`);
   await control.query(
@@ -328,8 +329,12 @@ async function outcome(db: PgQueryable, since: string) {
   const { rows: capacity } = await db.query(
     "SELECT seller_account_id,max_open_orders FROM ordering_seller_order_capacity_inputs ORDER BY 1",
   );
+  const { rows: admissions } = await db.query(
+    "SELECT to_jsonb(a)::text AS place FROM ordering_offer_order_admissions a ORDER BY attempt_id,source_id,order_key",
+  );
   return {
     events,
+    admissions,
     heads: heads.map((head) => ({ ...head, stream_id: plain(head.stream_id) })),
     ledger: ledger.map((row) => ({
       ...row,
@@ -1137,7 +1142,37 @@ it.skipIf(!config)(
         await accepted(offer("b9", { ...tight, sellerAccountId: "acc_tight", buyerAccountId: "acc_z_buyer" }));
         await accepted(offer("b10", { ...tight, sellerAccountId: "acc_tight", buyerAccountId: "acc_z_buyer" }));
         await accepted(offer("b8", { ...tight, acceptanceBatchSize: 1 }));
+        // The places Marketplace reserved before it accepted them.
+        const unexpired = "2126-01-01T00:00:00.000Z";
+        const place = (attempt: string, source: string, seller: string, expires = unexpired, key = "key") =>
+          insert("ordering_offer_order_admissions", {
+            attempt_id: attempt,
+            source_id: source,
+            order_key: key,
+            seller_account_id: seller,
+            status: "reserved",
+            expires_at: expires,
+          });
+        await place("att_b4", "off_b4", "acc_busy");
+        await place("att_b4_again", "off_b4", "acc_busy");
+        await place("att_b5_expired", "off_b5", "acc_busy", at);
+        await place("att_b7_no_cap", "off_b7", "acc_free");
+        await place("att_b7_other_source", "off_b7_unaccepted", "acc_free");
+        await place("att_b8", "bat_b8", "acc_tight", unexpired, "one");
+        await place("att_b8", "bat_b8", "acc_tight", unexpired, "two");
+        await place("att_b8_other_seller", "bat_b8", "acc_other");
+        await place("att_other_source", "off_unaccepted", "acc_tight");
         await drained("b");
+        for (const db of [native, inc]) {
+          const { rows } = await db.query<{ attempt_id: string }>(
+            "SELECT DISTINCT attempt_id FROM ordering_offer_order_admissions WHERE status='reserved' ORDER BY 1",
+          );
+          expect(rows.map((row) => row.attempt_id)).toEqual([
+            "att_b7_other_source",
+            "att_b8_other_seller",
+            "att_other_source",
+          ]);
+        }
         note("b-blocked", JSON.stringify(await blocked()));
         expect((await ordered()).map(([source]) => source)).toEqual([
           "off_b1",
