@@ -39766,6 +39766,43 @@ async fn a_write_the_api_limits_by_address_names_the_visitors_own() {
     }
 }
 
+/// Corten's runtime draws a write's own page only in the layout it was sent from (`corten-shell`),
+/// and reloads otherwise, which loses what the page says about the write. Every write here reads
+/// the visitor's address, which is part of that key, so the page it was sent from has to as well.
+#[tokio::test]
+async fn a_write_that_answers_with_its_page_keeps_the_layout_it_was_sent_from() {
+    let pilot = Pilot::new().await;
+    let at: std::net::SocketAddr = "203.0.113.21:50000".parse().unwrap();
+    let bulk = "q=partial&attempt=bulk-attempt-partial-0123456789";
+    let password = "intent=password&email=collector%40example.test&password=wrong";
+    let cases = [
+        (get("/search?q=partial", Some("watcher")), post(BULK, "watcher", bulk, true), "Card 3: No listings are available."),
+        (get("/sign-in", None), post_signed_out("/sign-in", password), r#"role="alert""#),
+        // An error page.
+        (get(SELL_LIST_PAGE, None), post_signed_out(SELL_LIST_PAGE, "intent=not-one"), "This request could not be completed."),
+    ];
+    for (mut page, mut write, says) in cases {
+        let path = page.uri().path().to_owned();
+        page.headers_mut().insert(header::ACCEPT, BROWSER_ACCEPT.parse().unwrap());
+        write.headers_mut().insert("corten", "action".parse().unwrap());
+        write.headers_mut().insert("prefer", "corten-draws=whole".parse().unwrap());
+        let mut nav = Request::get(page.uri().clone()).body(Body::empty()).unwrap();
+        *nav.headers_mut() = page.headers().clone();
+        nav.headers_mut().remove(header::ACCEPT);
+        nav.headers_mut().insert("corten", "nav".parse().unwrap());
+        for req in [&mut page, &mut nav, &mut write] {
+            req.extensions_mut().insert(corten::PeerAddr(at));
+        }
+        let (_, shown, html) = pilot.send(page).await;
+        assert!(shown.contains_key("corten-shell"), "{path}: {html}");
+        let (_, visited, _) = pilot.send(nav).await;
+        assert_eq!(visited["corten-shell"], shown["corten-shell"], "{path}, visited from another page");
+        let (_, wrote, html) = pilot.send(write).await;
+        assert!(html.contains(says), "{path}: {html}");
+        assert_eq!(wrote["corten-shell"], shown["corten-shell"], "{path}: its answer would be dropped for a reload");
+    }
+}
+
 /// A line taken off a visitor's Sell List is limited by address too, on the Sell List's own page.
 #[tokio::test]
 async fn a_visitors_sell_list_change_names_their_address() {
