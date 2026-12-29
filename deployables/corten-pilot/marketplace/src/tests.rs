@@ -13014,9 +13014,11 @@ async fn the_packing_slips_print_each_shipment_named_once_in_the_format_chosen()
         "{shown}"
     );
     assert!(
-        shown.contains("Items Item Product Qty Twilight Masquerade Elite Trainer Box Sealed Elite Trainer Box Standard Qty: 1 Charizard Raw \u{b7} Near Mint Qty: 1"),
+        shown.contains("Items \u{b7} Order: ORD-D116ACF7 Item Product Qty Twilight Masquerade Elite Trainer Box Sealed Elite Trainer Box Standard Qty: 1 Charizard Raw \u{b7} Near Mint Qty: 1"),
         "{shown}"
     );
+    // Print repeats the table's head on every sheet a long slip takes, so each says whose cards it lists.
+    assert_eq!(html.matches("ORD-D116ACF7</th>").count(), 2, "{html}");
     assert!(shown.contains("Packing slips do not include prices or payment details."), "{shown}");
     assert!(!shown.contains('$'), "the postage each shipment carries is not on its slip: {shown}");
     // A slip without its addresses has no Ship from, and its Ship to is empty, as marketplace's.

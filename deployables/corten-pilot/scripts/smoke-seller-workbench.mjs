@@ -1862,7 +1862,7 @@ async function printings(width, theme, js) {
     ["match", "trader", "/account/offers/matches/off_ready", longest],
     ["listings", "lister", "/account/listings", longest, "Open: Charizard, " + longest, 2],
     ["listing", "lister", "/account/listings/lst_active", longest],
-    ["purchase", "shopper", "/account/purchases/ord_prints", longest, "Acidic Slime, Foil evidence"],
+    ["purchase", "shopper", "/account/purchases/ord_prints", longest],
     ["sale", "merchant", "/account/sales/ord_prints", longest],
     ["shipment-bought", "shipper", "/account/shipments/shp_prints", longest],
     ["shipment-sold", "shipper", sales + "/shp_prints", longest],
@@ -1879,9 +1879,9 @@ async function printings(width, theme, js) {
     await expect(shown).toHaveCount(count);
     const said = shown.first();
     await expect(said).toBeVisible();
-    if (control) {
-      const named = main.getByLabel(control, { exact: true }).or(main.getByAltText(control, { exact: true }));
-      await expect(named.first()).toBeVisible();
+    if (control) await expect(main.getByLabel(control, { exact: true }).first()).toBeVisible();
+    if (name === "purchase") {
+      await expect(main.getByAltText("Acidic Slime, Foil evidence", { exact: true }).first()).toBeVisible();
     }
     const fits = await said.evaluate((el) => {
       const words = document.createRange();
@@ -1943,6 +1943,53 @@ async function printedSlips() {
     assert.ok(cut <= 1, `Nothing on the ${format} slip is cut off, but ${cut} px are`);
     const theme = await page.evaluate(() => document.documentElement.dataset.theme ?? "light");
     await capture(page, "printing-slip-paper-" + format, theme);
+  }
+  // Paper is white in dark mode too, chosen here or by the device: every word, line and fill of a sheet is what
+  // light mode gives it, on screen and printed, and nothing dark is left on the paper around it.
+  for (const [name, session, path] of [
+    ["packing", "shipper", printedSlip + "letter"],
+    ["packing-thermal", "shipper", printedSlip + "thermal-4x6"],
+    ["label", "stock_shipper", labels + "&format=letter"],
+  ]) {
+    for (const media of ["screen", "print"]) {
+      const drawn = [];
+      for (const [mode, device] of [
+        ["light", "light"],
+        ["dark", "light"],
+        ["system", "dark"],
+      ]) {
+        await context.addCookies([
+          { name: "chase_sets_session", value: session, url: origin },
+          { name: "chase_sets_color_mode", value: mode, url: origin },
+        ]);
+        await page.emulateMedia({ media, colorScheme: device });
+        await page.setViewportSize({ width: 816, height: 1056 });
+        await visit(page, path);
+        const sheet = await page.evaluate(() => {
+          const { colorScheme } = getComputedStyle(document.documentElement);
+          const { backgroundColor, backgroundImage } = getComputedStyle(document.body);
+          const parts = document.querySelectorAll("main [data-format] > article, main [data-format] > article *");
+          return {
+            colorScheme,
+            around: [backgroundColor, backgroundImage],
+            parts: Array.from(parts, (el) => {
+              const { color, backgroundColor, borderBottomColor } = getComputedStyle(el);
+              return `${el.localName}.${el.className}: ${color} on ${backgroundColor}, ${borderBottomColor}`;
+            }),
+          };
+        });
+        assert.equal(sheet.colorScheme, mode === "light" ? "light" : "dark", `${path} is drawn in ${mode} mode`);
+        drawn.push(sheet);
+        if (media === "screen" && mode === "dark") await capture(page, "slip-sheet-" + name, "dark");
+      }
+      const [light, dark, system] = drawn;
+      assert.match(light.parts[0], /^article.* on rgb\(255, 255, 255\)/);
+      assert.deepEqual(dark.parts, light.parts, `${path} in dark mode on ${media}`);
+      assert.deepEqual(system.parts, light.parts, `${path} on a dark device on ${media}`);
+      if (media === "print") {
+        for (const { around } of drawn) assert.deepEqual(around, ["rgb(255, 255, 255)", "none"], `${path}'s paper`);
+      }
+    }
   }
   await context.close();
 }
