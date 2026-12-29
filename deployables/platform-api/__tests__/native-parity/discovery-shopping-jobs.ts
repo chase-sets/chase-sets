@@ -46,15 +46,8 @@ export const requested = (woken: Woken) => async (bench: Bench) => {
     await compare.same(`${path} of a size that is no number`, 500, post(bench, path, { batchSize: odd }));
   for (const name of ["limit", "refreshWindowDays"])
     await compare.same(`a ${name} that is no number`, 500, post(bench, due, { [name]: odd }));
-  for (const days of [1e9, 1e300, "1e9"])
+  for (const days of [750_000, 1e9, 1e300, "1e9"])
     await compare.same(`what is due in ${days} days`, 400, post(bench, due, { refreshWindowDays: days }));
-  await compare.alone(
-    "what is due before the first year",
-    "native",
-    post(bench, due, { refreshWindowDays: 750_000 }),
-    "front",
-    400,
-  );
   const refused = (await count(bench, jobs)) - before;
   compare.note("refused jobs", refused === 0 ? null : `added ${refused}`);
 

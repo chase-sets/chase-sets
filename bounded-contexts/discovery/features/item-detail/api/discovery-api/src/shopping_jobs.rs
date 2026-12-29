@@ -44,8 +44,10 @@ const NOTIFY: &str = "SELECT pg_notify('discovery_google_shopping_sync_job_event
 /// The members of a request. One that is not JSON has none, and one without any to read fails: it is
 /// read before the errors of a request are told.
 async fn read(body: Body) -> Result<Result<Value, Answer>, Failed> {
-    let read = members(body, "mode").await;
-    read.map_err(|_| Failed("a request has no members to read".into()))
+    match members(body).await {
+        Ok(Value::Null) => Err(Failed("a request has no members to read".into())),
+        read => Ok(read),
+    }
 }
 
 fn mode(body: &Value) -> &'static str {

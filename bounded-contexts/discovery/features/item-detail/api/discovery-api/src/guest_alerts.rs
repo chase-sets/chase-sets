@@ -6,12 +6,9 @@ use crate::{
     products::{Chosen, in_order},
     refusal::{Stop, members, text},
 };
-use chase_sets_api_mounts::{
-    Answer, Call, Failed, Limit, Limiter, Limits,
-    rows::{self, Bind, unread},
-};
-use chase_sets_event_store::{Pool, create_id};
-use chase_sets_projection_runner::{js, time};
+use chase_sets_api_mounts::{Answer, Call, Failed, Limit, Limiter, Limits, rows::unread};
+use chase_sets_event_store::{Param, Pool, Session, Type, column, create_id};
+use chase_sets_projection_runner::{js, postgres::row::node_row, time};
 use discovery_seller_overlay::{collation::EnglishOfferCollation, projection::OfferCollation};
 use http::StatusCode;
 use serde_json::{Map, Value};
@@ -34,6 +31,9 @@ const MOST: usize = 20;
 /// `ANONYMOUS_PRODUCT_ALERT_TTL_MS`
 const KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
+/// The saves of one guest wait for each other, in both APIs: `saveForGuest`.
+const WAIT: &str = "SET LOCAL lock_timeout = '2s'";
+const ALONE: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
 const EXPIRE: &str = "UPDATE discovery_anonymous_product_alert_intents \
     SET status = 'expired', updated_at = now() \
     WHERE anonymous_owner_id = $1 AND status = 'active' AND expires_at <= now()";
@@ -42,7 +42,7 @@ const SAME: &str = "SELECT intent_id FROM discovery_anonymous_product_alert_inte
         AND market_side = $2 AND catalog_catalog_item_id = $3 AND product_id = $4 \
         AND selected_options = $5::jsonb AND threshold_amount IS NOT DISTINCT FROM $6::numeric \
         AND threshold_currency_code IS NOT DISTINCT FROM $7 \
-    ORDER BY updated_at DESC LIMIT 1";
+    ORDER BY updated_at DESC LIMIT 1 FOR UPDATE";
 const AGAIN: &str = "UPDATE discovery_anonymous_product_alert_intents \
     SET source_path = $2, product_summary = $3, expires_at = $4::timestamptz, updated_at = now() \
     WHERE intent_id = $1";
@@ -105,7 +105,7 @@ pub async fn keep(
         let refused = Answer::error(StatusCode::TOO_MANY_REQUESTS, code, TOO_OFTEN);
         return Ok(refused.retry_after(seconds));
     }
-    let body = match members(call.body, "sourcePath").await? {
+    let body = match members(call.body).await {
         Ok(body) => body,
         Err(refused) => return Ok(refused),
     };
@@ -119,60 +119,93 @@ pub async fn keep(
     let product = asked.resolve(db, collation).await?;
     let until = until().ok_or_else(|| Failed("no time to keep it until".into()))?;
     let chosen = js::stringify(&options(&product.options));
-    let summary = Bind::Maybe(product.summary.as_deref());
-    // What makes two of them the same.
-    let asked = [
-        Bind::Text(guest),
-        Bind::Text(asked.side),
-        Bind::Text(&product.item),
-        Bind::Text(&product.id),
-        Bind::Text(&chosen),
-        Bind::Maybe(amount.as_deref()),
-        Bind::Maybe(currency.as_deref()),
-    ];
-
-    rows::all(db, EXPIRE, &asked[..1]).await?;
-    let known = rows::all(db, SAME, &asked).await?;
-    let stored = if let Some(known) = known.first() {
-        Stop::unless_stored(path)?;
-        let id = known["intent_id"].as_str().ok_or_else(unread)?;
-        let again = [
-            Bind::Text(id),
-            Bind::Text(path),
-            summary,
-            Bind::Text(&until),
-        ];
-        rows::all(db, &format!("{AGAIN} {TOLD}"), &again).await?
-    } else {
-        if rows::all(db, ACTIVE, &asked[..1]).await?.len() >= MOST {
-            return Err(Stop::said(TOO_MANY));
-        }
-        Stop::unless_stored(path)?;
-        let id = create_id("pai");
-        let [guest, side, item, of_item, chosen, amount, currency] = asked;
-        let kept = [
-            Bind::Text(&id),
-            guest,
-            Bind::Text(path),
-            side,
-            item,
-            of_item,
-            chosen,
-            summary,
-            amount,
-            currency,
-            Bind::Text(&until),
-        ];
-        rows::all(db, &format!("{KEEP} {TOLD}"), &kept).await?
+    let wish = Wish {
+        guest,
+        path,
+        // What makes two of them the same.
+        of: [
+            (&guest, Type::TEXT),
+            (&asked.side, Type::TEXT),
+            (&product.item, Type::TEXT),
+            (&product.id, Type::TEXT),
+            (&chosen, Type::TEXT),
+            (&amount, Type::TEXT),
+            (&currency, Type::TEXT),
+        ],
+        summary: product.summary,
+        until,
     };
-    let intent = stored.into_iter().next().ok_or_else(unread)?;
+    let mut session = db.session().await?;
+    session.begin().await?;
+    let intent = match wish.save(&mut session).await {
+        Ok(intent) => intent,
+        Err(stop) => {
+            // A connection that cannot roll back is closed, which does.
+            let _ = session.rollback().await;
+            return Err(stop);
+        }
+    };
+    session.commit().await?;
     Ok(Answer::new(StatusCode::CREATED, told(intent, collation)?))
+}
+
+/// What a guest asks to keep, once nothing is wrong with it.
+struct Wish<'a> {
+    guest: &'a str,
+    path: &'a str,
+    of: [Param<'a>; 7],
+    summary: Option<String>,
+    until: String,
+}
+
+impl Wish<'_> {
+    /// Keeps it, alone among the saves of its guest, so that there is one of each and no more than so many.
+    async fn save(&self, session: &mut Session) -> Result<Map<String, Value>, Stop> {
+        let name = format!("discovery.guest-product-alerts:{}", self.guest);
+        session.batch(WAIT).await?;
+        session.query(ALONE, &[(&name, Type::TEXT)]).await?;
+        session.execute(EXPIRE, &self.of[..1]).await?;
+        let known = session.query(SAME, &self.of).await?;
+        let stored = if let Some(known) = known.first() {
+            let id: String = column(known, 0)?;
+            let again: [Param<'_>; 4] = [
+                (&id, Type::TEXT),
+                (&self.path, Type::TEXT),
+                (&self.summary, Type::TEXT),
+                (&self.until, Type::TEXT),
+            ];
+            session.query(&format!("{AGAIN} {TOLD}"), &again).await?
+        } else {
+            if session.query(ACTIVE, &self.of[..1]).await?.len() >= MOST {
+                return Err(Stop::said(TOO_MANY));
+            }
+            let id = create_id("pai");
+            let [guest, side, item, product, chosen, amount, currency] = self.of.clone();
+            let kept: [Param<'_>; 11] = [
+                (&id, Type::TEXT),
+                guest,
+                (&self.path, Type::TEXT),
+                side,
+                item,
+                product,
+                chosen,
+                (&self.summary, Type::TEXT),
+                amount,
+                currency,
+                (&self.until, Type::TEXT),
+            ];
+            session.query(&format!("{KEEP} {TOLD}"), &kept).await?
+        };
+        let stored = stored.first().map(node_row);
+        Ok(stored.and_then(Result::ok).ok_or_else(unread)?)
+    }
 }
 
 /// A path of the shop itself.
 fn internal(path: &str) -> Result<&str, Stop> {
     match js::trim(path) {
-        "" => Err(Stop::said(NO_PATH)),
+        // No column holds a text with a NUL.
+        path if path.is_empty() || path.contains('\0') => Err(Stop::said(NO_PATH)),
         path if path.starts_with('/') && !path.starts_with("//") => Ok(path),
         _ => Err(Stop::said(ODD_PATH)),
     }
@@ -245,7 +278,9 @@ mod tests {
     #[test]
     fn a_path_leads_within_the_shop() {
         assert_eq!(internal(" /items/a?b=//c "), Ok("/items/a?b=//c"));
-        assert_eq!(internal("\u{feff} "), Err(Stop::said(NO_PATH)));
+        for none in ["\u{feff} ", "/a\0b"] {
+            assert_eq!(internal(none), Err(Stop::said(NO_PATH)));
+        }
         for path in ["items", "//elsewhere.example", "https://elsewhere.example"] {
             assert_eq!(internal(path), Err(Stop::said(ODD_PATH)), "{path}");
         }

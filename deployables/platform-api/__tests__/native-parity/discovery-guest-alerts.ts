@@ -3,7 +3,7 @@ import { accounts, id, type CallerName } from "./callers";
 import { strike, type Caught } from "./collections-failures";
 import type { Answers, Ask, Door } from "./compare";
 import { sides, type Side } from "./databases";
-import { bare, chosen, count, goodAsks, refusedAsks, wanted } from "./discovery-alerts";
+import { bare, chosen, count, failingAsks, goodAsks, refusedAsks, wanted } from "./discovery-alerts";
 import { ownWords } from "./discovery-fixtures";
 import { ago, day, minute } from "./times";
 
@@ -60,11 +60,12 @@ export async function guests(bench: Bench) {
     ["a path of spaces", kept({ sourcePath: " \ufeff" })],
     ["a path that is no path", kept({ sourcePath: "items" })],
     ["a path to elsewhere", kept({ sourcePath: "//elsewhere.example" })],
-    ["a path that is no text", kept({ sourcePath: { toString: 1, valueOf: 1 } })],
     ["a path with a zero", kept({ sourcePath: "/a\u0000b" })],
     ...refusedAsks.map(([name, change]) => [name, kept(change)] as const),
   ] as const)
     await compare.same(`kept: ${name}`, 400, keep(bench, nobody, body));
+  for (const [name, change] of [["a path that is no text", { sourcePath: { toString: 1, valueOf: 1 } }], ...failingAsks] as const)
+    await compare.same(`kept: ${name}`, 500, keep(bench, nobody, kept(change)));
   const stored = (await count(bench, intents)) - before;
   compare.note("what is refused", stored === 0 ? null : `stored ${stored}`);
 
@@ -170,6 +171,28 @@ export async function crowds(bench: Bench) {
   compare.note("guests at once", ids === crowded ? null : `keep ${ids}`);
   const stored = (await count(bench, intents)) - before;
   compare.note("guests at once", stored === crowded ? null : `stored ${stored}`);
+
+  // The saves of one guest wait for each other, whichever host takes them.
+  const one = "anon_in_a_hurry";
+  const waits = `anonymous_owner_id = '${one}' AND status = 'active'`;
+  const same = await atOnce(
+    bench,
+    "one wish many times",
+    [201],
+    Array.from({ length: crowded }, () => keep(bench, one)),
+  );
+  const found = new Set(same.map((answer) => answer.json<Intent>().intent_id)).size;
+  compare.note("one wish many times", found === 1 ? null : `is ${found}`);
+  const many = await atOnce(
+    bench,
+    "one guest's wishes",
+    [201, 400],
+    Array.from({ length: 24 }, (_, n) => keep(bench, one, kept({ ...bare, thresholdAmount: `${n + 1}` }))),
+  );
+  const refused = many.filter(({ status }) => status === 400).length;
+  compare.note("one guest's wishes", refused === 5 ? null : `are refused ${refused} times`);
+  const waiting = await count(bench, intents, waits);
+  compare.note("one guest's wishes", waiting === 20 ? null : `are ${waiting}`);
 }
 
 /** The host dies before what a guest asks for is kept, or as it is, and the guest asks again. */

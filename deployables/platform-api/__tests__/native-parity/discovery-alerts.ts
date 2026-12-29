@@ -84,8 +84,10 @@ export const refusedAsks: readonly (readonly [name: string, change: Row])[] = [
   ["no product", { productId: null }],
   ["no such item", { catalogItemId: id("cit", 899) }],
   ["an item that is a draft", { catalogItemId: id("cit", 3), productId: `${id("cit", 3)}::`, selectedOptions: [] }],
-  ["an item that is no text", { catalogItemId: { toString: 1, valueOf: 1 } }],
   ["an item with a zero", { catalogItemId: "a\u0000b" }],
+  ["a product with a zero", { productId: "a\u0000b" }],
+  ["an option with a zero", chosen({ dim_form: "raw\u0000" })],
+  ["an amount with a zero", { thresholdAmount: "1\u00002" }],
   ["another product of the item", { productId: raw.productId }],
   ["the product of another item", { productId: bare.productId }],
   ["a product without its options", { productId: wanted.card }],
@@ -98,11 +100,6 @@ export const refusedAsks: readonly (readonly [name: string, change: Row])[] = [
   ["an option that does not go with another", chosen({ dim_form: "graded", dim_company: "cgc", dim_grade: "ten" })],
   ["too few options", chosen({ dim_form: "graded", dim_company: "cgc" })],
   ["an option twice", { ...raw, selectedOptions: [...raw.selectedOptions, ...raw.selectedOptions] }],
-  [
-    "an option that is no text",
-    { selectedOptions: [{ dimensionId: "dim_form", optionId: { toString: 1, valueOf: 1 } }] },
-  ],
-  ["words that are no text", { productSummary: { toString: 1, valueOf: 1 } }],
   ["an amount alone", { thresholdCurrencyCode: null }],
   ["a currency alone", { thresholdAmount: " " }],
   ["less than nothing", { thresholdAmount: "-1" }],
@@ -115,6 +112,18 @@ export const refusedAsks: readonly (readonly [name: string, change: Row])[] = [
   ["a currency with two letters", { thresholdCurrencyCode: "us" }],
   ["a currency with a number", { thresholdCurrencyCode: "us1" }],
   ["a currency in another script", { thresholdCurrencyCode: "\u00fcsd" }],
+];
+
+const odd = { toString: 1, valueOf: 1 };
+/** What fails, because it cannot become a text. */
+export const failingAsks: readonly (readonly [name: string, change: Row])[] = [
+  ["an item that is no text", { catalogItemId: odd }],
+  ["a product that is no text", { productId: odd }],
+  ["an option that is no text", { selectedOptions: [{ dimensionId: "dim_form", optionId: odd }] }],
+  ["words that are no text", { productSummary: odd }],
+  ["an amount that is no text", { thresholdAmount: odd }],
+  ["a currency that is no text", { thresholdCurrencyCode: odd }],
+  ["an item nobody can read", { catalogItemId: wanted.odd }],
 ];
 
 /** What an alert may be asked for, with the product it is of. */
@@ -202,20 +211,23 @@ export async function created(bench: Bench) {
     ["a text", '"x"'],
   ] as const)
     await compare.same(`an alert of ${name}`, 400, post(bench, alerts, body));
-  for (const [name, own] of refusedAsks)
-    for (const attemptId of [undefined, attempt("refused")])
-      await compare.same(`an alert for ${name}, ${attemptId}`, 400, set(bench, { ...own, attemptId }));
+  for (const [status, asks] of [
+    [400, refusedAsks],
+    [500, failingAsks],
+  ] as const)
+    for (const [name, own] of asks)
+      for (const attemptId of [undefined, attempt("refused")])
+        await compare.same(`an alert for ${name}, ${attemptId}`, status, set(bench, { ...own, attemptId }));
   for (const [name, attemptId] of [
     ["is too short", "x".repeat(21)],
     ["is too long", "x".repeat(129)],
     ["has a space", `${"x".repeat(21)} x`],
     ["has a letter of elsewhere", `${"x".repeat(21)}é`],
     ["is a number", 5],
-    ["is no text", { toString: 1, valueOf: 1 }],
   ] as const)
     await compare.same(`an attempt that ${name}`, 400, set(bench, { attemptId }));
+  await compare.same("an attempt that is no text", 500, set(bench, { attemptId: odd }));
 
-  await compare.alone("an item nobody can read", "native", set(bench, { catalogItemId: wanted.odd }), "front", 500);
   const stored = (await count(bench, events)) - before;
   compare.note("refused alerts", stored === 0 ? null : `stored ${stored}`);
 
@@ -318,7 +330,7 @@ export async function changed(bench: Bench) {
     [8, "delete"],
   ] as const)
     await compare.same(`${verb} of the page ${n}`, 400, change(bench, id("alr", n), verb));
-  for (const of of ["PAL_1", "%F0%9F%90%89", "a%2Fb", "'--"])
+  for (const of of ["PAL_1", "%F0%9F%90%89", "pal%00", "a%2Fb", "'--"])
     await compare.same(`a change of ${of}`, 400, change(bench, of, "pause"));
 }
 
@@ -355,12 +367,12 @@ export async function crowds(bench: Bench) {
     const answers = await atOnce(
       bench,
       `${verb} many times`,
-      [200, 400],
+      [200, 409],
       times(() => change(bench, own!, verb)),
     );
     const overtaken = "Expected stream version does not match current version.";
     for (const { status, text } of answers) {
-      const isRight = status === 400 ? text.includes(overtaken) : JSON.parse(text).version === version;
+      const isRight = status === 409 ? text.includes(overtaken) : JSON.parse(text).version === version;
       compare.note(`${verb} many times`, isRight ? null : `is told ${status} and something else`);
     }
     must(`the events after ${verb}`, await count(bench, events, ofStream(own!)), version);

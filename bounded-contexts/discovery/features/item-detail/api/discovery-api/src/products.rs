@@ -264,12 +264,12 @@ pub async fn resolve(
     compare: impl Fn(&str, &str) -> Ordering,
 ) -> Result<Product, Stop> {
     let needed = |text: &str, why: &str| match js::trim(text) {
-        "" => Err(Stop::said(why)),
+        // No column holds a text with a NUL.
+        text if text.is_empty() || text.contains('\0') => Err(Stop::said(why)),
         text => Ok(text.to_owned()),
     };
     let item = needed(item, NO_ITEM)?;
     let id = needed(id, NO_PRODUCT)?;
-    Stop::unless_stored(&item)?;
     let row = rows::all(db, ITEM, &[Bind::Text(&item)]).await?;
     let row = row.into_iter().next();
     let Some(mut row) = row.filter(|row| row["status"] == "active") else {

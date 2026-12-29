@@ -222,7 +222,7 @@ impl Alerts<'_> {
 
     /// `POST /account/product-alerts`
     pub async fn create(&self, body: Body) -> Result<Answer, Stop> {
-        let body = match members(body, "marketSide").await? {
+        let body = match members(body).await {
             Ok(body) => body,
             Err(refused) => return Ok(refused),
         };
@@ -287,7 +287,9 @@ impl Alerts<'_> {
 
     /// `POST /account/product-alerts/{id}/pause`, `/resume` and `/delete`
     pub async fn change(&self, id: &str, change: Change) -> Result<Answer, Stop> {
-        Stop::unless_stored(id)?;
+        if id.contains('\0') {
+            return Err(Stop::said(NOT_FOUND));
+        }
         let of = [Bind::Text(self.maker.account()), Bind::Text(id)];
         let page = rows::all(self.db, PAGE, &of).await?;
         if page.first().is_none_or(|page| page["status"] == "deleted") {

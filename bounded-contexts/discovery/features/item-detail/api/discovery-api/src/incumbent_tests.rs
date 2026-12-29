@@ -46,6 +46,7 @@ const ALERT_QUERIES: &str = include_str!("../../../../product-alerts/read-model/
 const ALERTS: &str = include_str!("../../../../product-alerts/api/runtime.ts");
 const ALERT: &str = include_str!("../../../../product-alerts/domain/domain.ts");
 const ALERT_REQUESTS: &str = include_str!("../../../../product-alerts/api/contracts.ts");
+const REFUSALS: &str = include_str!("../../../../../support/runtime-support/domain-error.ts");
 const PRODUCTS: &str = include_str!("../../../domain/product-resolution.ts");
 const SELECTION: &str = include_str!("../../../../../../../contracts/product-selection/index.ts");
 const RATE_LIMITS: &str = include_str!("../../../../../../../contracts/http/rate-limit.ts");
@@ -382,6 +383,12 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             SHOPPING_ROUTES,
+            "const FIRST_CUTOFF",
+            "\nfunction requireGoogleShoppingSyncAccess(",
+            0x9753_bfeb_f2f8_e4e6,
+        ),
+        (
+            SHOPPING_ROUTES,
             "function requireGoogleShoppingSyncAccess(",
             "",
             0xba40_d309_4145_d946,
@@ -493,7 +500,7 @@ fn the_typescript_is_the_one_this_follows() {
             PRODUCTS,
             "export function summarizeSelections(",
             "",
-            0xa50a_23d2_ead1_3ab4,
+            0x8fd0_b547_6a4e_e928,
         ),
         (
             SELECTION,
@@ -511,25 +518,37 @@ fn the_typescript_is_the_one_this_follows() {
             ALERTS,
             "const ANONYMOUS_PRODUCT_ALERT_TTL_MS",
             "\n\n",
-            0xce7f_a7b7_4c33_facb,
+            0x3c97_cb96_d6e7_1d3f,
         ),
         (
             ALERTS,
             "function normalizeRequiredText(",
             "\nexport type ProductAlertServices",
-            0x4ffa_220d_1eb7_1eb2,
+            0x4422_c84c_1c72_92b6,
         ),
         (
             ALERTS,
             "export function createProductAlertRuntime(",
-            "\n  async function releaseClaimedAnonymousProductAlertIntent(",
-            0x9bc3_2347_16d0_8312,
+            "\n  const claimCommand = (",
+            0xf2b7_0efd_eed7_608b,
+        ),
+        (
+            ALERTS,
+            "function saveForGuest<T>(",
+            "\n  return {\n",
+            0x1d06_ac62_fcd6_cf71,
+        ),
+        (
+            REFUSALS,
+            "export class DiscoveryDomainError",
+            "",
+            0xf89c_a865_9fb8_7dc8,
         ),
         (
             ALERTS,
             "    createProductAlert: createAccountProductAlert,",
             "\n    getAnonymousProductAlertIntent,",
-            0x8b8d_db5d_6a1c_bfd8,
+            0x09c5_419a_9d02_4247,
         ),
         (
             ALERT,
@@ -541,7 +560,7 @@ fn the_typescript_is_the_one_this_follows() {
             ALERT,
             "export const decideProductAlert",
             "",
-            0x6215_021c_cff0_583f,
+            0xbc4f_e323_495d_b35d,
         ),
         (
             ALERT_ROUTES,
@@ -553,13 +572,13 @@ fn the_typescript_is_the_one_this_follows() {
             ALERT_ROUTES,
             "function parseSelectedOptions(",
             "\nexport function createProductAlertRoutes(",
-            0x6578_a1b4_1291_bba0,
+            0xf93c_1811_2947_1222,
         ),
         (
             ALERT_ROUTES,
             "app.post(\"/product-alerts\", ",
             "\n  app.post(",
-            0x5b98_2850_b349_a705,
+            0x4d6e_a8f6_be02_4285,
         ),
         (
             ALERT_ROUTES,
@@ -571,7 +590,7 @@ fn the_typescript_is_the_one_this_follows() {
             ALERT_ROUTES,
             "export function createGuestProductAlertRoutes(",
             "",
-            0x6d19_c36e_4003_99f7,
+            0xe653_5277_2d90_563a,
         ),
         (
             RATE_LIMITS,
@@ -583,19 +602,19 @@ fn the_typescript_is_the_one_this_follows() {
             SHOPPING_ROUTES,
             "app.post(\"/sync-jobs\"",
             "\n  app.get(",
-            0xf076_dc7e_49f2_988b,
+            0xb6cf_b2cb_4fb2_9d0b,
         ),
         (
             SHOPPING_ROUTES,
             "app.post(\"/maintenance/sync-jobs\"",
             "\n  app.get(",
-            0x7c26_8276_47ca_be49,
+            0xd1ed_5e7b_1139_a763,
         ),
         (
             SHOPPING_ROUTES,
             "app.post(\"/diagnostics/refresh-jobs\"",
             "\n  app.get(",
-            0x8b98_ae38_b96d_5b42,
+            0xf80b_6d63_5f24_43bb,
         ),
         (
             SHOPPING_ROUTES,
