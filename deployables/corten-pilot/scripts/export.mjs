@@ -2133,7 +2133,7 @@ const outputs = [
   ["platform/tokens/tokens.resolver.json", json(designTokens.resolver)],
 ];
 // Outputs that carry the brand foil's values are written on every run, --check included, and are not
-// committed: the structure gate (scripts/check-structure/brand-foil-sites.mjs) allows those values
+// committed: the structure gate (scripts/check-structure/brand-foil-owners.mjs) allows those values
 // only in the design system's registered carriers. Run this script before building the pilot.
 const GENERATED = new Set([
   "public/favicon.svg",

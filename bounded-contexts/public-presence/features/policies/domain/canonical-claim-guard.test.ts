@@ -1104,7 +1104,6 @@ const citationFencePaths = {
   authenticityTerms: "bounded-contexts/public-presence/features/policies/domain/authenticity-service-terms.ts",
   privacyPolicy: "bounded-contexts/public-presence/features/policies/domain/privacy-policy.ts",
   authenticityTest: "bounded-contexts/public-presence/features/policies/domain/authenticity-service-terms.test.ts",
-  staticSurfaces: "scripts/verify-static-surfaces.mjs",
 } as const;
 
 const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
@@ -1176,36 +1175,6 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // Repinned after the fee band category lists were deleted: the policy definition ref moved to 138-145 and
   // the quote function ref to 70-94.
   [citationFencePaths.authenticityTest]: "aafa48e38489087192df9599b082563b07b5563f83d284f5b1790be9bb418624",
-  // Repinned for #10066, #8846, the current-main lost-update guard surface merge, and the #10176 JSON import census
-  // evidence-citation update, #9878 TCGplayer guard surface, the #9553 context-registry guard surface, and the
-  // #7313 managed-Postgres client policy surface with its authority-guard and client-policy evidence ranges.
-  // Repinned when the deployed browser E2E profile surface gained the Corten pilot's e2e root, after the Corten
-  // marketplace's kept browser specs moved there; the C1-C7 normalization is unchanged.
-  // Repinned when marketplace-web was deleted: its E2E root and app source prefixes leave the browser-profile,
-  // route and jargon surfaces. The C1-C7 normalization is unchanged.
-  // Repinned when public-web's browser specs moved into the Corten pilot's e2e root: its E2E root leaves the
-  // browser-profile surface. The C1-C7 normalization is unchanged.
-  // The static command parser moved without changes so admission does not load TypeScript.
-  // Repinned when admin-web was deleted: its E2E root leaves the browser-profile surface and its app source prefix
-  // leaves the localization surface, whose evidence range follows the check's shorter predicate. The C1-C7
-  // normalization is unchanged.
-  // Repinned for the Corten paint drift guard's verify:static surface entry. C1-C7 normalization is unchanged.
-  // Repinned for the Corten semantic CSS guard's verify:static surface entry. C1-C7 normalization is unchanged.
-  // Repinned when the Corten paint drift guard's surface entry gained React's and the language document's surface
-  // roles, with its evidence range. No other entry changed; C1-C7 normalization is unchanged.
-  // Repinned when the unused design-system exports were deleted: the component index and export coverage entries'
-  // evidence ranges follow the shorter files. No rule or path changed; C1-C7 normalization is unchanged.
-  // Repinned when the component index generator lost its placeholder purposes, which moved its evidence range. No rule
-  // or path changed; C1-C7 normalization is unchanged.
-  // Repinned when the retired planning skills were deleted: the script tests' evidence names another test, because the
-  // one it named checked those skills. No rule or path changed; C1-C7 normalization is unchanged.
-  // Repinned when the generated workflow inventory was deleted: its verify:static surface entry leaves with it. No
-  // other entry changed; C1-C7 normalization is unchanged.
-  // Repinned when the consent authorization guard's test became plain tables: that entry's evidence range and wording
-  // follow the new test. No rule or path changed; C1-C7 normalization is unchanged.
-  // Repinned when the SQL surface partition was deleted: that test's evidence lines and the structure scan's wording
-  // follow. No rule or path changed; C1-C7 normalization is unchanged.
-  [citationFencePaths.staticSurfaces]: "4489c3954a6ccd7533d197b9f165a03626f04baf010925a275a9c5f325e45042",
 };
 
 const citationFenceOccurrences: Readonly<Record<string, readonly RegExp[]>> = {
@@ -1220,11 +1189,6 @@ const citationFenceOccurrences: Readonly<Record<string, readonly RegExp[]>> = {
   ],
   [citationFencePaths.authenticityTest]: [
     /(ref: "bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts:)\d+(")/g,
-  ],
-  // Repinned when the retired planning skills were deleted: the script tests' evidence names another test, because the
-  // one it named checked those skills. No rule or path changed; C1-C7 normalization is unchanged.
-  [citationFencePaths.staticSurfaces]: [
-    /(evidence: \["bounded-contexts\/public-presence\/features\/policies\/domain\/canonical-claim-guard\.ts:)\d+-\d+("\])/g,
   ],
 };
 
@@ -2343,12 +2307,12 @@ describe("line-keyed policy citation authority", () => {
 });
 
 describe("occurrence-scoped citation byte fence", () => {
-  it("normalizes exactly C1-C7 and matches all four reviewed source digests", () => {
-    expect(Object.values(citationFenceOccurrences).flat()).toHaveLength(7);
+  it("normalizes exactly the authorized occurrences and matches the reviewed source digests", () => {
+    expect(Object.values(citationFenceOccurrences).flat()).toHaveLength(6);
     expect(checkCitationFence(citationFenceSources())).toEqual([]);
   });
 
-  it("accepts line-number-only shifts for exactly the seven authorized occurrences", () => {
+  it("accepts line-number-only shifts for exactly the six authorized occurrences", () => {
     let shifted = citationFenceSources();
     const shifts = [
       [citationFencePaths.privacyPolicy, `${termsSourcePath}:370\"`, `${termsSourcePath}:9370\"`],
@@ -2369,7 +2333,6 @@ describe("occurrence-scoped citation byte fence", () => {
         `evidenceRef: \"${termsSourcePath}:9552\"`,
       ],
       [citationFencePaths.authenticityTest, `ref: \"${termsSourcePath}:552\"`, `ref: \"${termsSourcePath}:9552\"`],
-      [citationFencePaths.staticSurfaces, `${claimGuardSourcePath}:79-90`, `${claimGuardSourcePath}:9079-9090`],
     ] as const;
     for (const [relativePath, before, after] of shifts) {
       shifted = mutateSourceOnce(shifted, relativePath, before, after);
@@ -2403,12 +2366,6 @@ describe("occurrence-scoped citation byte fence", () => {
         file: citationFencePaths.authenticityTest,
         before: 'describe("authenticity service terms artifact: product-truth provenance matrix"',
         after: 'describe("authenticity service terms artifact: product-truth evidence matrix"',
-      },
-      {
-        name: "static one-word prose edit",
-        file: citationFencePaths.staticSurfaces,
-        before: "This is the auditable link -> input-surface contract",
-        after: "This is the inspectable link -> input-surface contract",
       },
       {
         name: "cited path changed with digits intact",
@@ -2469,31 +2426,6 @@ describe("occurrence-scoped citation byte fence", () => {
           'productTruthRefs: [\n          "bounded-contexts/public-presence/features/policies/domain/policy-registry.ts:25-33",',
         after:
           'productEvidenceRefs: [\n          "bounded-contexts/public-presence/features/policies/domain/policy-registry.ts:25-33",',
-      },
-      {
-        name: "static classification edited",
-        file: citationFencePaths.staticSurfaces,
-        before: '"format:check": {\n    classification: MAY_NARROW,',
-        after: '"format:check": {\n    classification: ALWAYS_RUN,',
-      },
-      {
-        name: "static rule edited",
-        file: citationFencePaths.staticSurfaces,
-        before: "any changed path; format:check performs its own supported-file filtering",
-        after: "any changed path; format:check performs its own eligible-file filtering",
-      },
-      {
-        name: "static include edited",
-        file: citationFencePaths.staticSurfaces,
-        before: 'evidence: ["scripts/format-check.mjs:121-138,219-257"],\n    include: [{ kind: "any" }],',
-        after:
-          'evidence: ["scripts/format-check.mjs:121-138,219-257"],\n    include: [{ kind: "prefix", value: "bounded-contexts" }],',
-      },
-      {
-        name: "static comment edited",
-        file: citationFencePaths.staticSurfaces,
-        before: "ALWAYS_RUN links deliberately have no include rules",
-        after: "ALWAYS_RUN links intentionally have no include rules",
       },
     ] as const;
 

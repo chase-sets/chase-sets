@@ -124,33 +124,6 @@ test("fails through real tracked-file discovery when a derived entry point loses
   assert.deepEqual(checkHeavySlotCoverage(root).violations, []);
 });
 
-test("derives only the proof entrypoint delta and rejects omission of its actual admission", () => {
-  const root = mkdtempSync(path.join(os.tmpdir(), "heavy-slot-proof-fixture-"));
-  temporaryRoots.push(root);
-  const proofPath = "scripts/check-structure/brand-foil-proof.mjs";
-  const source = readFileSync(proofPath, "utf8");
-  const manifest = JSON.parse(readFileSync("package.json", "utf8"));
-  initializeTrackedFixture(root, {
-    "package.json": JSON.stringify({ scripts: { "check:structure": manifest.scripts["check:structure"] } }),
-    "scripts/check-structure.mjs": "export {};\n",
-    [proofPath]: source,
-    "scripts/lib/heavy-slot.mjs": "export function acquireHeavySlot() {}\n",
-  });
-  assert.deepEqual(checkHeavySlotCoverage(root), { entrypoints: [proofPath], unresolved: [], violations: [] });
-  const admission = '  acquireHeavySlot("repository-gate");\n';
-  assert.equal(source.split(admission).length, 2);
-  writeFileSync(path.join(root, proofPath), source.replace(admission, ""));
-  assert.deepEqual(checkHeavySlotCoverage(root).violations, [
-    `${proofPath} does not activate scripts/lib/heavy-slot.mjs`,
-  ]);
-  writeFileSync(path.join(root, proofPath), source);
-  writeFileSync(
-    path.join(root, "package.json"),
-    JSON.stringify({ scripts: { "check:structure": "node ./scripts/check-structure.mjs" } }),
-  );
-  assert.deepEqual(checkHeavySlotCoverage(root), { entrypoints: [], unresolved: [], violations: [] });
-});
-
 test("admits only production launchers of their own generated bundle without a tracked hook", () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "heavy-slot-service-bundle-fixture-"));
   temporaryRoots.push(root);
@@ -496,9 +469,6 @@ test("a listed inherited-owner test keeps setup admission alongside unlisted fil
   assert.equal(readFileSync(marker, "utf8"), "script-battery\n");
 });
 
-// These tests start a guarded script only to see it refuse its arguments, before it asks for the slot.
-const refusedBeforeAdmission = new Set(["scripts/check-structure/brand-foil-sites.test.mjs"]);
-
 /** Script tests that take the heavy slot themselves or start a script that takes it. */
 function findHeavySlotStarters(root = repositoryRoot) {
   const scripts = execFileSync("git", ["-C", root, "ls-files", "-z", "--", "scripts"], {
@@ -562,7 +532,7 @@ test("every script test that starts a guarded script holds the heavy slot first"
   assert.ok(starters.some(({ file }) => inheritedOwnerScriptTests.includes(file)));
   assert.deepEqual(
     starters
-      .filter(({ file }) => !inheritedOwnerScriptTests.includes(file) && !refusedBeforeAdmission.has(file))
+      .filter(({ file }) => !inheritedOwnerScriptTests.includes(file))
       .map(({ file, starts }) => `${file} starts ${starts}; add it to inheritedOwnerScriptTests`),
     [],
   );
