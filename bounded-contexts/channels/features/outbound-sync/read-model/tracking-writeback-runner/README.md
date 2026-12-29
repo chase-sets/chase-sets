@@ -21,10 +21,12 @@ sends an eBay shipment.
   order.
 - Only USPS, UPS and FedEx tracking is sent. A letter without tracking goes to
   TCGplayer alone.
-- A tracked TCGplayer order carries the buyer's message once. The pass takes
-  the incumbent's advisory lock for the order, looks for a message already
-  queued or sent, then renders the seller's saved template or the default.
-  A disabled or broken template, or a missing tracking page, sends none.
+- A TCGplayer order, by letter or parcel, carries the buyer's message once. The
+  pass takes the incumbent's advisory lock for the order, looks for a message
+  already queued or sent, then renders the seller's saved template or the
+  default. A disabled or broken template, or a missing tracking page, sends
+  none. A letter's payload is version 2 and a parcel's version 1; both keep the
+  page's link.
 - An eBay retry keeps the lines and shipping day of the order's first row in
   the package.
 - Both inserts are `ON CONFLICT (operation_id) DO NOTHING`, and the id comes
@@ -64,8 +66,10 @@ binary against the incumbent on separate schemas of one disposable database
 over the same stored Fulfillment facts. It compares both tables except eBay's
 two insert-time clocks, the checkpoint, the ledger and quarantine through:
 
-- each channel, message rule and order that is passed by, and the type filter
-- retries after a refused and an accepted write-back, and a repeated try
+- each channel, message rule and order that is passed by, for parcels and
+  letters, and the type filter
+- retries after a refused, an accepted and an unconfirmed write-back, and a
+  repeated try
 - handback in both directions
 - a coerced member, which stalls the native pass alone
 - replay in place over claimed rows with one of each removed, and operator
