@@ -55,11 +55,12 @@ stored text of a policy and holds what each was at launch.
    table and of a history that all documents of its policy share. That history gains an event together with the
    document's own, in one transaction, so two changes at once cannot both miss each other. When another writer
    was first, the change is decided again, five times at most.
-3. The checkout fee and the authenticity fee have no such history. Their changes ask the table.
+3. For the checkout fee and the authenticity fee only the table is asked.
 4. A schedule or an agreement from before policies were documents has events of its own kind. It is changed like
    any other, and its next event is of the new kind.
-5. There is no key to send with a change. Whoever lost the answer looks at the list, or sends the same again:
-   making a schedule or an agreement twice is refused, because the first one holds at that time.
+5. There is no key to send with a change. Whoever lost the answer looks at the list before sending it again. A
+   second schedule or agreement in force at the same time is refused, and a change sent twice is stored twice
+   with the same content.
 6. Texts of times are stored as they were given.
 7. The answer to a new schedule tells what `previewAmount` would cost the caller's account, or null where that
    cannot be told. By then the schedule is stored.
@@ -104,6 +105,21 @@ For the changes it needs besides:
    the accounts and the policy documents, because `/agreements/:id` takes their path too. Every other read
    waits for all there are. The permission is checked first, where the TypeScript waits first.
 9. The home does not log what it could not tell.
+
+Of a change, and of what a sale would cost:
+
+1. A time is a day, or a day with a time and a zone, as in `2026-07-01` or `2026-07-01T14:00:00Z`; without a
+   zone it is in UTC. Any other is refused with `Effective from must be an ISO timestamp.` or its like. Most of
+   the odd ones (a year of six digits, a part of a second after `24:00`) get other words from the TypeScript.
+2. What a sale would cost is asked for any time PostgreSQL reads. One it does not read is refused with its own
+   words for the kind of mistake. While an account founds something the time must be one this host reads too:
+   the TypeScript also takes what only JavaScript does.
+3. A connection or a commit that was lost is 500, and so is an event in the history that nobody writes. The
+   TypeScript answers 400 with the words of the error.
+4. A stored percentage that is no number is 500 where a sale is priced. It does not stop a change that replaces it.
+5. A history of more than 10,000 events is 500.
+6. The routes of a fee change documents of that fee only. Any other id is refused like one that does not exist.
+7. What a sale would cost is not counted in the metrics of terms that were looked for.
 
 ## Proof
 

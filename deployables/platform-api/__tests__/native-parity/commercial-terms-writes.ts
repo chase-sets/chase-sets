@@ -465,7 +465,8 @@ export async function quotes(bench: Bench) {
   await at(400, "2026-07-01T14:00:00.000Z");
   await at(400, "2026-08-01T14:00:00.499Z");
   await at(200, "2026-08-01T14:00:00.500Z");
-  await at(400, "2026-07-01");
+  await at(200, "2026-07-01");
+  await at(400, "2026-07-02");
   await at(400, "2026-07-15 10:00:00+05:30");
   await at(400, "yesterday");
   const agreed = (fixed: string) =>
