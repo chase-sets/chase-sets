@@ -11,9 +11,10 @@ import { GIT_LISTING_MAX_BUFFER } from "./lib/git-listing.mjs";
 const execFileAsync = promisify(execFile);
 const repositoryRoot = path.resolve(".");
 const wrapperPath = path.join(repositoryRoot, "infrastructure/platform-runtime/typescript-resolver-register.mjs");
-const registrationPattern = /register\(\s*"[^"]*\/typescript-resolver(?:-register)?\.mjs"/u;
+const resolverPath = path.join(repositoryRoot, "infrastructure/platform-runtime/typescript-resolver.mjs");
+// Every script that names the resolver, so that one with a misspelt registration is found too.
 const registeringScripts = trackedScripts().filter((file) =>
-  registrationPattern.test(readFileSync(path.join(repositoryRoot, file), "utf8")),
+  readFileSync(path.join(repositoryRoot, file), "utf8").includes("typescript-resolver"),
 );
 // Follows every literal import from one script and reports those Node cannot resolve, without running any of them.
 const walkerSource = `import { statSync } from "node:fs";
@@ -105,6 +106,13 @@ console.log(JSON.stringify({ before, after }));
 describe("scripts that register the TypeScript resolver", () => {
   it("are found by what they contain", () => {
     expect(registeringScripts).toContain("scripts/discovery-search-identity-terms-populate.mjs");
+  });
+
+  it.each(registeringScripts)("%s registers the real resolver", (file) => {
+    const source = readFileSync(path.join(repositoryRoot, file), "utf8");
+    const [, registered] = /\bregister\(\s*"([^"]+)",\s*import\.meta\.url\s*\)/u.exec(source) ?? [];
+    expect(registered, "register the resolver by its path from this script").toBeDefined();
+    expect(path.resolve(repositoryRoot, path.dirname(file), registered)).toBe(resolverPath);
   });
 
   it.each(registeringScripts)("%s and everything it imports resolves", async (file) => {

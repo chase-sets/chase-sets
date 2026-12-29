@@ -314,7 +314,7 @@ const resolver = await import(resolverUrl);
 assert.equal(typeof resolver.resolve, "function");
 register(resolverUrl);
 // Importing the command loaded its static imports. The modules it loads later are read from its own source.
-const roots = new Set([...content.toString("utf8").matchAll(/\bimport\(\s*"(\.[^"]+)"/g)].map(([, specifier]) => specifier));
+const roots = new Set([...content.toString("utf8").matchAll(/\bimport\(\s*["']([^"']+)["']/g)].map(([, specifier]) => specifier));
 const modules = new Map();
 for (const specifier of roots) {
   modules.set(specifier, await import(import.meta.resolve(specifier, entrypointUrl.href)));

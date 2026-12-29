@@ -120,7 +120,7 @@ test("final runtime stage copies only the population command and enforces native
 test("exact Dockerfile assertion accepts the command and imports what it loads without calling main or opening connections", () => {
   const result = runAssertion(fixture());
   assert.equal(result.status, 0, result.error?.message ?? result.stderr);
-  assert.match(result.stdout, /native import assertion passed \(3 modules it loads later; no main or connections\)/);
+  assert.match(result.stdout, /native import assertion passed \(4 modules it loads later; no main or connections\)/);
   assert.equal((result.stdout.match(/sha256=[a-f0-9]{64}/g) ?? []).length, 1);
 });
 
@@ -153,7 +153,7 @@ test("exact Dockerfile assertion rejects unrelated scripts", () => {
 
 test("a module the command starts to load is imported without being listed", () => {
   const f = fixture();
-  const added = 'export const later = () => import("../infrastructure/missing-new-root.ts");';
+  const added = "export const later = () => import('../infrastructure/missing-new-root.ts');";
   const content = `${readFileSync(path.join(f.root, entrypoint), "utf8").trim()}\n${added}\n`;
   for (const root of [f.root, f.input]) put(root, entrypoint, content);
   const result = runAssertion(f);
@@ -162,7 +162,7 @@ test("a module the command starts to load is imported without being listed", () 
   put(f.root, "infrastructure/missing-new-root.ts", "export const present: boolean = true;");
   const repaired = runAssertion(f);
   assert.equal(repaired.status, 0, repaired.stderr);
-  assert.match(repaired.stdout, /4 modules it loads later/);
+  assert.match(repaired.stdout, /5 modules it loads later/);
 });
 
 test("exact Dockerfile assertion rejects missing expected exports", () => {
