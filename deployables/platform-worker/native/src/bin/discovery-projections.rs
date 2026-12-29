@@ -252,22 +252,28 @@ fn reply<T: Line>(result: Result<Option<T>, Error>) -> String {
     match result {
         Ok(Some(done)) => done.line(),
         Ok(None) => "contended\n".into(),
-        Err(_) => "failed\n".into(),
+        Err(error) => failure(error).into(),
+    }
+}
+
+/// A pass whose time ran out gave its lease back: only its own group waits.
+fn failure(error: Error) -> &'static str {
+    match error {
+        Error::Overrun => "overrun\n",
+        _ => "failed\n",
     }
 }
 
 /// One leased recovery step: `recovery <owner> <token> <step>`.
 fn recovery_reply(result: RecoveryOutcome) -> String {
-    let Ok(Some(Recovered {
+    let Recovered {
         owner_id,
         fencing_token,
         step,
-    })) = result
-    else {
-        return match result {
-            Ok(None) => "contended\n".into(),
-            _ => "failed\n".into(),
-        };
+    } = match result {
+        Ok(Some(recovered)) => recovered,
+        Ok(None) => return "contended\n".into(),
+        Err(error) => return failure(error).into(),
     };
     let step = match step {
         Recovery::Current => "current".into(),

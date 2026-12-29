@@ -37,3 +37,7 @@ url = "2"
 [[example]]
 name = "durable_job_lane_runner_parity"
 required-features = ["native-postgres"]
+
+[[example]]
+name = "pass_deadline_runner_parity"
+required-features = ["native-postgres"]
