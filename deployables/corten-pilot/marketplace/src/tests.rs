@@ -31731,6 +31731,8 @@ fn live_return(id: &str, buyer: bool) -> Option<Value> {
         "sup_send" => ("ready-to-ship", "ready", "awaiting-return-delivery"),
         "sup_moving" => ("in-transit", "ready", "awaiting-return-delivery"),
         "sup_back" => ("delivered", "ready", "awaiting-return-inspection"),
+        // Its carrier has delivered it, and nobody has recorded that on the case.
+        "sup_unrecorded" => ("delivered", "ready", "awaiting-return-delivery"),
         "sup_objected" => ("delivered", "ready", "return-condition-disputed"),
         // Support recorded its delivery, so its carrier's own word is an old one.
         "sup_unscanned" => ("expired", "ready", "awaiting-return-inspection"),
@@ -32066,16 +32068,18 @@ async fn a_returned_item_says_what_its_refund_waits_for() {
         }
     }
     // A proposal that ran out leaves the refund to support, so no day is promised for it either.
-    for (session, told) in
-        [("case_ended", "We haven’t sent your refund yet."), ("case_ended_seller", "We haven’t sent the buyer’s refund yet.")]
-    {
-        let shown = case("sup_back_lapsed", session).await;
-        assert!(
-            shown.contains("The item is back") && shown.contains(told) && shown.contains("Not sent yet"),
-            "{session}: {shown}"
-        );
-        assert!(!shown.contains("Jan 25, 2099") && !shown.contains("item to be checked"), "{session}: {shown}");
+    for id in ["sup_back_lapsed", "sup_unrecorded_lapsed"] {
+        for (session, told) in
+            [("case_ended", "We haven’t sent your refund yet."), ("case_ended_seller", "We haven’t sent the buyer’s refund yet.")]
+        {
+            let shown = case(id, session).await;
+            assert!(shown.contains("The item is back") && shown.contains(told), "{id}, {session}: {shown}");
+            assert!(shown.contains("Not sent yet"), "{id}, {session}: {shown}");
+            assert!(!shown.contains("Jan 25, 2099") && !shown.contains("item to be checked"), "{id}, {session}: {shown}");
+        }
     }
+    let objected = case("sup_objected_lapsed", "case_ended").await;
+    assert!(objected.contains("Your refund waits until support has decided."), "{objected}");
     let done = case("sup_back_completed", "case_ended").await;
     assert!(!done.contains("The item is back") && done.contains("Refund complete"), "{done}");
 }
