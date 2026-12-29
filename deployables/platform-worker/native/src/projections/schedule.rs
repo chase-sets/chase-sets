@@ -122,6 +122,9 @@ pub fn awaits(group: &str) -> &'static [&'static str] {
             "catalog-dimension-projection:catalog:v1",
             "catalog-field-projection:catalog:v1",
         ],
+        "founders-window" => {
+            &[chase_sets_commercial_terms_founders_window_runner::ACCOUNTS_CHECKPOINT]
+        }
         "listing-photo" => {
             &[chase_sets_discovery_listing_photo_runner::MARKETPLACE_LISTING_PHOTOS_KEY]
         }
