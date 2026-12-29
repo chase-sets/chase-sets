@@ -309,6 +309,37 @@ describeDb("policy changes that cannot be stored", () => {
     expect(await standingStatus()).toBe("OPEN");
   });
 
+  it("finds a change that waits for good behind more than a page of storable ones", async () => {
+    const policyId = await policy();
+    await leaveStuck(`/${policyId}/revise`, { ...dryRunBody, name: "Waiting name" }, "synthetic-stuck");
+    const prepared = JSON.stringify({ append: { streamId: "synthetic", events: [] }, state: {} });
+    await pool.query(
+      `INSERT INTO pricing_repricing_configuration_heads
+         (key, seller_account_id, creation_revision, requested_revision, installed_revision)
+       SELECT 'pricing.repricing-activation:' || $1 || ':' || n, $1, 0, 1, 0 FROM generate_series(1, 205) AS n`,
+      [accountId],
+    );
+    await pool.query(
+      `INSERT INTO pricing_repricing_configuration_requests
+         (key, requested_revision, request_key, fingerprint, prepared, prepared_hash, receipt, seller_account_id)
+       SELECT 'pricing.repricing-activation:' || $1 || ':' || n, 1, 'storable-' || n, '{}', $2, $3,
+         jsonb_build_object('requestKey', 'storable-' || n, 'requestedRevision', 1, 'status', 'accepted-pending'), $1
+       FROM generate_series(1, 205) AS n`,
+      [accountId, prepared, createHash("sha256").update(prepared).digest("hex")],
+    );
+    const { post, services } = host();
+    expect((await post("/halt", { engaged: true })).status).toBe(200);
+    expect(await services.getPolicyConfigurationStatus(accountId, policyId)).toMatchObject({
+      installedState: { name: "Synthetic" },
+      request: { status: "applied" },
+    });
+    // The storable ones still wait for their own installation.
+    const waiting = await pool.query(
+      "SELECT 1 FROM pricing_repricing_configuration_heads WHERE installed_revision < requested_revision",
+    );
+    expect(waiting.rows).toHaveLength(205);
+  });
+
   it("clears again when an earlier clearing did not finish", async () => {
     const policyId = await policy();
     await leaveStuck(`/${policyId}/revise`, { ...dryRunBody, name: "Waiting name" }, "synthetic-stuck");
