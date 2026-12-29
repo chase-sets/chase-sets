@@ -290,3 +290,16 @@ async fn stale_reclaim_cannot_resume_the_first_chunk() {
     assert_eq!(db.committed, [1]);
     assert!(db.writes.is_empty());
 }
+
+#[test]
+fn an_event_the_pass_had_no_time_for_has_not_failed() {
+    use SubscriptionHandlerFailureKind::{OutOfTime, TransactionBudgetExceeded, Transient};
+    // The other two are recorded, and the budget's ends in quarantine.
+    for (error, kind) in [
+        (Error::Overrun, OutOfTime),
+        (Error::TransactionBudget, TransactionBudgetExceeded),
+        (Error::Database, Transient),
+    ] {
+        assert_eq!(classify(&fixture(), &error).kind, kind);
+    }
+}

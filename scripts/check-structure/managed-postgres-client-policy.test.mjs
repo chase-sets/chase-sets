@@ -550,6 +550,7 @@ describe("managed Postgres Rust client recognition", () => {
     "src/postgres/member.rs",
     "src/postgres/target.rs",
     "src/postgres/idle.rs",
+    "src/postgres/clock.rs",
     "src/postgres/lease.rs",
     "src/postgres/handler.rs",
     "src/postgres/append.rs",
@@ -573,6 +574,7 @@ describe("managed Postgres Rust client recognition", () => {
     "src/postgres/group.rs",
     "src/postgres/group_recovery.rs",
     "examples/durable_job_lane_runner_parity.rs",
+    "examples/pass_deadline_runner_parity.rs",
   ];
   function writerFiles() {
     const files = nativeFiles();

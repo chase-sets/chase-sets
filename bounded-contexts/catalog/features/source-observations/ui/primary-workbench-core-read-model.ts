@@ -211,6 +211,7 @@ export function buildCatalogPrimaryWorkbenchCore(
     canManage,
     generatedAt,
     catalogSyncPreview: input.catalogSyncPreview ?? null,
+    creditLimitUnitKeys: input.creditLimitUnitKeys,
     readinessBlockers,
     routeContext,
     sourceScopeWorkset,

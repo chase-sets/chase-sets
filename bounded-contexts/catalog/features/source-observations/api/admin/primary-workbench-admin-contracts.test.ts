@@ -923,6 +923,7 @@ describe("Catalog primary workbench admin contracts", () => {
               role: "primary",
               requirement: "required",
               selected: true,
+              needsCreditLimit: false,
               eligibility: "eligible",
               childExecutionScope: {
                 provider: "tcgdex",

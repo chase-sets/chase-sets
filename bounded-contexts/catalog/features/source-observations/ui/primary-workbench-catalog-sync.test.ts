@@ -69,6 +69,89 @@ describe("Catalog sync workbench read model", () => {
     expect(catalogSyncScopeFromReadModel(sync)?.productForm).toBe("single-card");
   });
 
+  describe("a unit that spends credits", () => {
+    const scrydex = "scrydex:one-piece:single-card:source-observation-import";
+    const tcgdex = "tcgdex:one-piece:single-card:source-observation-import";
+    const planned = (unitKeys: readonly string[], creditLimitUnitKeys: readonly string[]) =>
+      catalogSyncFor({
+        canManage: true,
+        generatedAt: "2026-12-28T00:00:00.000Z",
+        readinessBlockers: [],
+        routeContext: { providerKey: null, unitKey: null },
+        sourceScopeWorkset: {
+          selectedScope: {
+            hasConcreteScope: true,
+            label: "A set",
+            scope: { expansionId: "ref_set", languageCode: "en" },
+          },
+          units: [{ productDomain: "one-piece", productForm: "single-card" }],
+        },
+        creditLimitUnitKeys,
+        catalogSyncPreview: {
+          status: "ready",
+          startAllowed: true,
+          explanation: "Ready.",
+          blockers: [],
+          estimate: {
+            totalEstimatedRequestCount: 5,
+            estimateState: "estimated",
+            estimateReason: null,
+            creditConsumingProviders: [{ providerKey: "scrydex", displayName: "Scrydex", unitKeys: [scrydex] }],
+          },
+          units: unitKeys.map((unitKey) => ({
+            providerKey: unitKey.split(":")[0],
+            unitKey,
+            displayName: unitKey,
+            role: "primary-source-observation",
+            requirement: "optional",
+            selected: true,
+            eligibility: "eligible",
+            childExecutionScope: {},
+            estimate: { estimateState: "estimated", estimatedRequestCount: unitKey === scrydex ? 4 : 1 },
+            blockers: [],
+          })),
+        },
+      } as unknown as Parameters<typeof catalogSyncFor>[0]);
+    const boxes = (sync: ReturnType<typeof planned>) =>
+      sync.preview.units.map((entry) => [entry.unitKey, entry.selected, entry.needsCreditLimit]);
+
+    it("starts unselected, with its reason, when the sync would be refused for it", () => {
+      const sync = planned([tcgdex, scrydex], [scrydex]);
+
+      expect(boxes(sync)).toEqual([
+        [tcgdex, true, false],
+        [scrydex, false, true],
+      ]);
+      // What Start would send, and what the page says it costs, leave the unit out too.
+      expect(catalogSyncScopeFromReadModel(sync)?.providerParticipation).toEqual({
+        requiredUnitKeys: [],
+        selectedUnitKeys: [tcgdex],
+        excludedUnitKeys: [scrydex],
+      });
+      expect(sync.preview.estimate).toMatchObject({ totalEstimatedRequestCount: 1, creditConsumingProviders: [] });
+      expect(sync.preview.startAllowed).toBe(true);
+      expect(sync.action.state).toBe("available");
+    });
+
+    it("stays selected when it is already imported", () => {
+      const sync = planned([tcgdex, scrydex], []);
+
+      expect(boxes(sync)).toEqual([
+        [tcgdex, true, false],
+        [scrydex, true, false],
+      ]);
+      expect(sync.preview.estimate.totalEstimatedRequestCount).toBe(5);
+    });
+
+    it("leaves nothing to start when it is the set's only unit", () => {
+      const sync = planned([scrydex], [scrydex]);
+
+      expect(boxes(sync)).toEqual([[scrydex, false, true]]);
+      expect(sync.preview.startAllowed).toBe(false);
+      expect(sync.action).toMatchObject({ state: "blocked", blockers: ["unit-selection-required"] });
+    });
+  });
+
   it("recalculates the aggregate estimate and metered-provider callout after opt-out", () => {
     const preview = {
       estimate: {
@@ -117,6 +200,7 @@ function unit(input: {
     role: "supplementary",
     requirement: "optional",
     selected: true,
+    needsCreditLimit: false,
     eligibility: "eligible",
     childExecutionScope: {},
     estimate: {

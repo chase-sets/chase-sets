@@ -294,6 +294,7 @@ function surfaceSources(
     },
     previewCatalogSyncScope: async (scope) =>
       wireShape(await services.previewCatalogSyncScope({ scope: parseCatalogSyncScope(scope), context })),
+    listCatalogSyncUnitsNeedingCreditLimit: (preview) => services.listCatalogSyncUnitsNeedingCreditLimit(preview),
   };
 }
 

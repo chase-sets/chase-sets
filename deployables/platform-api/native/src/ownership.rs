@@ -90,6 +90,15 @@ impl Ownership {
         Ok(owned)
     }
 
+    /// Leaves a route to the TypeScript API because of another setting. Here it does not matter
+    /// whether an enabled context has it.
+    pub fn hand_back(&mut self, method: &Method, path: &str) {
+        for route in &mut self.routes {
+            let rule = route.owned.rule;
+            route.handed_back |= rule.method == *method && rule.path == path;
+        }
+    }
+
     pub fn contexts(&self) -> &[&'static Context] {
         &self.contexts
     }
