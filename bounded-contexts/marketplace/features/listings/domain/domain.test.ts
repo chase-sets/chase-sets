@@ -1007,6 +1007,38 @@ describe("marketplace Graded Item Details on a created Listing", () => {
     });
   });
 
+  describe("a draft for an item its own Inventory row made", () => {
+    const draft = (certificationNumber: string | null) =>
+      decideMarketplaceListing(
+        initialMarketplaceListingState,
+        {
+          ...createListingCommand,
+          gradedCard: gradedCard({ certificationNumber }),
+          certificateNumberFormats: [psaFormat],
+        },
+        "inventory-new-item-draft",
+      ).reduce(evolveMarketplaceListing, initialMarketplaceListingState);
+
+    it("takes the number Inventory recorded and can be published with it", () => {
+      const created = draft("1234 5678");
+      expect(created.gradedCard).toEqual(gradedCard({ certificationNumber: "12345678" }));
+      expect(decideMarketplaceListing(created, publishListingCommand)).toEqual([
+        expect.objectContaining({ type: "marketplace.listing.published" }),
+      ]);
+    });
+
+    it.each([null, "123", "PSA12345678", "1234\u00005678"])(
+      "is still made, without a number, when Inventory's is %j, and can't be published until the seller sets one",
+      (recorded) => {
+        const created = draft(recorded);
+        expect(created.gradedCard).toEqual(gradedCard({ certificationNumber: null }));
+        expect(() => decideMarketplaceListing(created, publishListingCommand)).toThrow(
+          "Add a certification number before publishing this Listing.",
+        );
+      },
+    );
+  });
+
   it("refuses to set a certification number on an ungraded Listing", () => {
     const raw = decideMarketplaceListing(initialMarketplaceListingState, createListingCommand).reduce(
       evolveMarketplaceListing,

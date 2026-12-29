@@ -1,7 +1,11 @@
 import { createHash } from "node:crypto";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
-import { inventoryDraftListingMessageSchema, listingIdForInventoryDraftRow } from "@chase-sets/inventory-draft-listing";
+import {
+  inventoryDraftListingMessageSchema,
+  inventoryItemIdForDraftRow,
+  listingIdForInventoryDraftRow,
+} from "@chase-sets/inventory-draft-listing";
 import type { AccountId, InventoryItemId } from "@chase-sets/primitives/typed-ids";
 import { assert, InventoryDomainError } from "../../../support/runtime-support/common";
 import { enqueueInventoryDraftListingMessage } from "../../import-batches/api/draft-listing-delivery";
@@ -92,8 +96,9 @@ export function createListedSlabServices(
       .update(JSON.stringify([accountId, slab.source]))
       .digest("hex")
       .slice(0, 32);
-    const itemId = `inv_slab_${id}` as InventoryItemId;
     const rowId = `imr_slab_${id}`;
+    // Named after its row, so Marketplace knows the item's certificate is this draft's own.
+    const itemId = inventoryItemIdForDraftRow(rowId) as InventoryItemId;
     const added = { outcome: "added", itemId, listingId: listingIdForInventoryDraftRow(rowId) } as const;
     const [created, ...changes] = await deps.readItem(itemId);
     if (created) {
