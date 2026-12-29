@@ -122,7 +122,7 @@ export const foundersOfferTermsPolicyArtifact: PublicPolicyArtifact<
           {
             assertion:
               "Purchase-limit edits change only purchase limits; this is structural evidence, not a dedicated behavioral test.",
-            evidenceRef: `${listingDomain}:985-994; ${listingDomain}:1283-1287`,
+            evidenceRef: `${listingDomain}:986-995; ${listingDomain}:1283-1287`,
           },
           {
             assertion:

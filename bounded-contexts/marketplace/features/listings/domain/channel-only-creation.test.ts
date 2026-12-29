@@ -81,6 +81,22 @@ describe("channel-only Listing creation", () => {
     );
   });
 
+  it("needs a graded card's certification number, since a channel is never asked to publish without one", () => {
+    for (const certificationNumber of [null, "", " \t "])
+      expect(() =>
+        decideMarketplaceListing(initialMarketplaceListingState, {
+          ...create,
+          gradedCard: {
+            gradingCompany: "PSA",
+            grade: "10",
+            certificationNumber,
+            population: null,
+            conditionDescriptors: [],
+          },
+        }),
+      ).toThrow("Graded cards require a certification number.");
+  });
+
   it("commits only a draft with a hidden complete reference pair and no native enrollment", () => {
     const { events, state } = created();
     expect(events.map((event) => event.type)).toEqual(["marketplace.listing.created"]);

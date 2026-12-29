@@ -234,6 +234,13 @@ fn listings(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: &
                 "Listing evidence is incomplete for the active policy.",
             ));
         }
+        if listing["inventoryItemId"] == "inv_slab" {
+            return Some(refusal(
+                StatusCode::CONFLICT,
+                "listing_certification_number_required",
+                "Add a certification number before publishing this Listing.",
+            ));
+        }
         listing["published"] = json!(true);
         listing["publishedWith"] = sent["feeQuoteFingerprint"].clone();
         return Some(committed(StatusCode::OK, "marketplace", "31", json!({ "listingId": id, "version": 2 })));
@@ -666,7 +673,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // A seller who said some TCGplayer listings are graded slabs and is marking them.
             "slab_seller" | "unlinked_seller" => actor(&["inventory.view", "inventory.manage"]),
             // A seller who brings the slabs they list on eBay into their inventory.
-            "slab_lister" => {
+            // `slab_shelves` keeps them in more than one place.
+            "slab_lister" | "slab_shelves" => {
                 actor(&["channels.view", "channels.manage", "inventory.view", "inventory.manage", "listings.view", "listings.manage"])
             }
             // Sellers whose storage locations (`stock_dark`) or recent imports (`batches_dark`)
@@ -1454,6 +1462,10 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             Some("44") => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
             _ if session == "channel_solo" => {
                 Json(json!({ "items": [location("loc_main", "Main shelf", false)] })).into_response()
+            }
+            _ if session == "slab_shelves" => {
+                let shelves = [("loc_main", "Main shelf"), ("loc_back", "Back room"), ("loc_other", "Shop floor")];
+                Json(json!({ "items": shelves.map(|(id, name)| location(id, name, false)) })).into_response()
             }
             // The archived one is from before a location needed an address.
             _ => {
@@ -5052,6 +5064,8 @@ fn unlisted_stock_api(session: &str, method: &Method, uri: &Uri, body: &str) -> 
                     item("inv_8".into(), "Card 8", Some("4.50"), Some("out-of-stock"), None),
                     item("inv_9".into(), "Card 9", Some("4.50"), Some("inventory-item-not-found"), None),
                     item("inv_10".into(), "Card 10", Some("4.50"), Some("unexpected-error"), Some("lst_draft_too")),
+                    item("inv_11".into(), "Card 11", Some("4.50"), Some("certification-number-required"), Some("lst_graded")),
+                    item("inv_12".into(), "Card 12", Some("4.50"), Some("certification-number-invalid"), None),
                 ]
             }
             _ => vec![],
@@ -17343,6 +17357,13 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
             if sent["priceAmount"] == "1.00" {
                 return Some(refusal(StatusCode::BAD_REQUEST, "command-rejected", "Listing price is below the marketplace minimum."));
             }
+        if sent["inventoryItemId"] == "inv_misnumbered" {
+            return Some(refusal(
+                StatusCode::BAD_REQUEST,
+                "listing_certification_number_invalid",
+                "Enter a certification number in the format Chase Sets accepts for this grading company.",
+            ));
+        }
             let id = sent["listingIdOverride"].as_str().unwrap_or("lst_new").to_owned();
             let mut record = sent;
             record["photos"] = json!(photos);
@@ -17977,6 +17998,37 @@ async fn publish_goes_to_the_listing_says_when_evidence_blocks_it_and_keeps_a_re
     assert!(page.contains("The listing was saved as a draft and not published. Open the draft"), "{page}");
     assert!(html.contains(r#"href="/account/listings/lst_2b6f3c1e4d2a4b8e9f001234567890ab""#), "{html}");
 }
+
+/// Graded stock may be added without its certification number: its listing is a draft that asks for
+/// it, whichever button made it.
+#[tokio::test]
+async fn a_graded_card_without_its_number_becomes_a_draft_that_asks_for_it() {
+    let pilot = Pilot::new().await;
+    for (attempt, intent, event) in [
+        (ATTEMPT, "create-listing", ""),
+        ("1b6f3c1e-4d2a-4b8e-9f00-1234567890ab", "create-and-publish-listing", "evidenceEvent=publication_blocked&"),
+    ] {
+        let form = inventory_create(attempt, intent, "inv_slab", "45.00");
+        let (status, headers, html) = pilot.send(post_multipart(LISTING_NEW, "lister", &form, &[])).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{intent}: {html}");
+        let id = crate::listing::listing_id(attempt).unwrap();
+        let to = headers[header::LOCATION].to_str().unwrap();
+        assert!(to.starts_with(&format!("/account/listings/{id}?{event}afterWrite=")), "{to}");
+    }
+    let (_, _, html) = pilot.send(get("/account/listings/lst_graded?evidenceEvent=publication_blocked", Some("lister"))).await;
+    assert!(html.contains(r##"<a href="#certification-form">Add the certification number</a>"##), "{html}");
+
+    // A number that is wrong on the stock makes no listing, and this form has no field for it.
+    let form = inventory_create("2b6f3c1e-4d2a-4b8e-9f00-1234567890ab", "create-listing", "inv_misnumbered", "45.00");
+    let (status, _, html) = pilot.send(post_multipart(LISTING_NEW, "lister", &form, &[])).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    let page = text(&html);
+    assert!(page.contains(WRONG_NUMBER) && !page.contains("Enter a certification number"), "{page}");
+}
+
+/// A certification number is part of the stock it was added with, so it is put right there.
+const WRONG_NUMBER: &str = "The certification number on this stock doesn’t fit its grading company, so we can’t make a \
+                            listing from it. Take it out of your stock, then add it again with the right number.";
 
 #[tokio::test]
 async fn a_catalog_product_ensures_its_listing_stock_and_creates_from_its_snapshot() {
@@ -34960,6 +35012,9 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     if let Some(id) = rest.strip_prefix("connections/").and_then(|r| r.strip_suffix("/listing-labels")) {
         return Some(ebay_labels(id, body));
     }
+    if let Some(id) = rest.strip_prefix("connections/").and_then(|r| r.strip_suffix("/listing-stock")) {
+        return Some(ebay_stock(id, body));
+    }
     if rest == "connections/ebay_checking/listing-matches" {
         return Some(Json(json!({"state":"checking","checked":128,"total":245})).into_response());
     }
@@ -37491,6 +37546,316 @@ async fn ebay_matches_lead_to_labels_only_where_they_are_offered() {
     // Only a check that found listings without a label asks for more.
     let asked = |id: &str| pilot.stand.calls.lock().unwrap().iter().any(|c| c.path.ends_with(&format!("/{id}/listing-labels")));
     assert!(asked("ebay_slabs") && !asked("ebay_census"));
+}
+
+/// Graded cards in a connection's eBay listings. `ebay_legacy` does not offer them, `ebay_down` cannot be read, and
+/// `ebay_stock_<stage>` is at that stage. Any other shows a list, until a body asks for something: `read` reads, and
+/// `add` and `finish` add, but for a proof `gone` (something changed) or `lost` (no answer).
+fn ebay_stock(id: &str, body: &str) -> Response {
+    if body.contains("gone") {
+        return (StatusCode::CONFLICT, Json(json!({"error":{"code":"generation-conflict"}}))).into_response();
+    }
+    if body.contains("lost") || id == "ebay_down" {
+        return StatusCode::BAD_GATEWAY.into_response();
+    }
+    if id == "ebay_legacy" {
+        return Json(json!({"enabled":false})).into_response();
+    }
+    let mut view = json!({"enabled":true,"needs":null,"stage":null,"reason":null,"list":null,
+        "storageLocationIds":["loc_main"],"unfinished":0,"results":[]});
+    let stage = match id.strip_prefix("ebay_stock_") {
+        Some("none") => return Json(view).into_response(),
+        Some(needs @ ("access" | "check")) => {
+            view["needs"] = json!(needs);
+            return Json(view).into_response();
+        }
+        Some(stage) => stage,
+        None if body.contains(r#""intent":"read""#) => "reading",
+        None => "ready",
+    };
+    view["stage"] = json!(stage);
+    let one_grade = json!([{"optionId":"grade_9","label":"Mint 9"}]);
+    let two_grades = json!([{"optionId":"grade_gem","label":"Gem Mint 10"},{"optionId":"grade_pristine","label":"Pristine 10"}]);
+    let choice = |key: &str, title: Value, grades: &Value| {
+        json!({"key":key,"listingId":format!("id-{key}"),"title":title,
+        "priceUsd":"45.00","certificate":format!("cert-{key}"),"companyId":"company_psa","company":"PSA","grades":grades})
+    };
+    match stage {
+        "failed" => view["reason"] = json!("incomplete"),
+        "seller-daily" | "app-daily" => {
+            view["stage"] = json!("failed");
+            view["reason"] = json!(stage);
+        }
+        "many" => {
+            let choices: Vec<Value> = (1..=27).map(|n| choice(&format!("k{n}"), Value::Null, &one_grade)).collect();
+            view["stage"] = json!("ready");
+            view["storageLocationIds"] = json!(["loc_main", "loc_back"]);
+            view["list"] = json!({"proof":"shown","total":230,"choices":choices,"skipped":[]});
+        }
+        "single" => {
+            view["stage"] = json!("ready");
+            view["list"] =
+                json!({"proof":"shown","total":1,"choices":[choice("ponyta", json!(PONYTA), &one_grade)],"skipped":[]});
+        }
+        "ready" | "partly" => {
+            view["stage"] = json!("ready");
+            view["list"] = json!({"proof":"shown","total":3,"choices":[
+                choice("ponyta", json!(PONYTA), &one_grade),
+                choice("ten", json!("twilight <b>Masquerade</b>"), &two_grades),
+                choice("odd", json!("broken card"), &one_grade)
+            ],"skipped":[
+                {"reason":"not-a-slab","count":120,"titles":["Mew 8/64"]},
+                {"reason":"in-inventory","count":1,"titles":["Abra 43/102"]}
+            ]});
+            if stage == "partly" || body.contains("cat_etb") {
+                view["unfinished"] = json!(2);
+            }
+        }
+        "done" => {
+            let result = |id: &str, reason: Value| {
+                json!({"listingId":id,"title":format!("Card {id}"),"certificate":format!("cert-{id}"),
+                "added":reason.is_null(),"reason":reason,"itemId":if reason.is_null() { json!("inv_1") } else { Value::Null },
+                "draftId":if reason.is_null() { json!("lst_1") } else { Value::Null }})
+            };
+            view["stage"] = json!("ready");
+            view["list"] = json!({"proof":"shown","total":0,"choices":[],"skipped":[]});
+            view["results"] = json!([
+                result("1", Value::Null),
+                result("2", json!("certificate")),
+                result("3", json!("location")),
+                result("4", json!("card")),
+                result("5", json!("unchecked"))
+            ]);
+        }
+        _ => {}
+    }
+    Json(view).into_response()
+}
+
+/// The page's own inputs that start chosen.
+fn stock_chosen(html: &str) -> Vec<&str> {
+    let inputs = html.split("<input ").filter_map(|tag| tag.split('>').next());
+    let own = |tag: &&str| ["listing", "card.", "grade."].iter().any(|name| tag.contains(&format!(r#"name="{name}"#)));
+    inputs.filter(own).filter(|tag| tag.contains(" checked")).collect()
+}
+
+/// What the page asked Channels to do.
+fn stock_writes(pilot: &Pilot) -> Vec<Value> {
+    let calls = pilot.stand.calls.lock().unwrap();
+    let writes = calls.iter().filter(|c| c.method == Method::POST && c.path.ends_with("/listing-stock"));
+    writes.map(|c| serde_json::from_str(&c.body).unwrap()).collect()
+}
+
+#[tokio::test]
+async fn ebay_stock_lists_the_cards_that_can_be_added_and_ticks_none_unasked() {
+    let pilot = Pilot::new().await;
+    let path = "/account/channels/ebay/conn_active/stock";
+    let (status, _, html) = pilot.send(get(path, Some("slab_lister"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    for expected in [
+        "Nothing changes on eBay, and nothing goes on sale here.",
+        "3 graded cards can be added",
+        PONYTA,
+        "$45.00",
+        "PSA Mint 9",
+        "cert-ponyta",
+        "eBay listing id-ponyta",
+        "twilight &lt;b&gt;Masquerade&lt;/b&gt;",
+        "121 listings can’t be added here",
+        "Its grader, grade and certificate number aren’t all filled in on eBay.",
+        "Its certificate number is already in your inventory.",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    assert_eq!(html.matches(r#"name="listing""#).count(), 3, "{html}");
+    assert_eq!(stock_chosen(&html), Vec::<&str>::new());
+    assert_eq!(hrefs(&html, "Add only this one")[0], format!("{path}?listing=ponyta"));
+
+    // Sent without a tick, it says so and shows the list again.
+    let (status, _, html) = pilot.send(get(&format!("{path}?picked=yes"), Some("slab_lister"))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    assert!(text(&html).contains("Tick at least one listing first.") && html.contains(r#"name="listing""#), "{html}");
+    // With only one listing there is nothing to choose between.
+    let (_, _, html) = pilot.send(get("/account/channels/ebay/ebay_stock_single/stock", Some("slab_lister"))).await;
+    assert!(stock_chosen(&html).len() == 1 && !html.contains("Add only this one"), "{html}");
+    assert_eq!(stock_writes(&pilot), Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn ebay_stock_suggests_cards_for_the_picked_listings_and_chooses_none() {
+    let pilot = Pilot::new().await;
+    let path = "/account/channels/ebay/conn_active/stock";
+    let (status, _, html) =
+        pilot.send(get(&format!("{path}?picked=yes&listing=ponyta&listing=ten&listing=odd"), Some("slab_lister"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    for expected in [
+        "Choose the cards for 3 listings",
+        "Base Set #60",
+        "Twilight Masquerade Elite Trainer Box",
+        "Which 10 is it?",
+        "Pristine 10",
+        "We couldn’t search for this card.",
+        "Leave this one out",
+        "Stored at Main shelf",
+        "you can fill in the cost later",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    assert!(html.contains(r#"name="card.ponyta" value="cat_slab""#) && html.contains(r#"name="grade.ten" value="grade_gem""#));
+    assert!(html.contains(r#"name="grade.ponyta" value="grade_9""#) && html.contains(r#"name="proof" value="shown""#), "{html}");
+    // Only "Leave this one out" starts chosen, once for each listing with cards.
+    let chosen = stock_chosen(&html);
+    assert!(chosen.len() == 2 && chosen.iter().all(|tag| tag.contains(r#"value="""#)), "{chosen:?}");
+    assert_eq!(hrefs(&html, "Back to all listings"), [path]);
+
+    // One listing alone takes other words for its card.
+    let (_, _, html) = pilot.send(get(&format!("{path}?listing=odd&q=twilight"), Some("slab_lister"))).await;
+    let words = text(&html);
+    assert!(
+        words.contains("Choose the card for 1 listing") && words.contains("Twilight Masquerade Elite Trainer Box"),
+        "{words}"
+    );
+    assert!(html.contains(r#"type="search""#) && html.contains(r#"value="twilight""#), "{html}");
+    assert!(stock_chosen(&html).is_empty() && !words.contains("Leave this one out"), "{html}");
+
+    // A listing that is no longer there leads back to the list.
+    let (status, _, html) = pilot.send(get(&format!("{path}?listing=sold"), Some("slab_lister"))).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(text(&html).contains("something changed after you opened this page"), "{html}");
+    assert!(html.contains(r#"name="listing" value="ponyta""#), "{html}");
+
+    // More than fit: the first 25, and only the locations Channels accepts, with none chosen.
+    let many: Vec<String> = (1..=27).map(|n| format!("listing=k{n}")).collect();
+    let uri = format!("/account/channels/ebay/ebay_stock_many/stock?{}", many.join("&"));
+    let (_, _, html) = pilot.send(get(&uri, Some("slab_shelves"))).await;
+    assert!(text(&html).contains("These are the first 25 you ticked."), "{html}");
+    assert_eq!(html.matches(r#"name="listing""#).count(), 25);
+    assert!(html.contains(r#"<option value="" selected>"#), "{html}");
+    assert!(html.contains(r#"<option value="loc_main">Main shelf</option>"#), "{html}");
+    assert!(html.contains(r#"<option value="loc_back">Back room</option>"#) && !html.contains("Shop floor"), "{html}");
+    assert_eq!(stock_writes(&pilot), Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn ebay_stock_adds_exactly_the_cards_the_seller_chose() {
+    let pilot = Pilot::new().await;
+    let path = "/account/channels/ebay/conn_active/stock";
+    let picks = "intent=add&proof=shown&listing=ponyta&listing=ten&grade.ponyta=grade_9";
+    for (more, expected) in [
+        ("&location=loc_main", "Choose the card for at least one listing. Nothing was added."),
+        ("&card.ten=cat_etb&location=loc_main", "Choose which 10 it is"),
+        ("&card.ponyta=cat_slab", "Choose where the cards are stored."),
+    ] {
+        let (status, _, html) = pilot.send(post(path, "slab_lister", &format!("{picks}{more}"), false)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{html}");
+        let words = text(&html);
+        assert!(words.contains(expected) && words.contains("Choose the cards for 2 listings"), "{expected}: {words}");
+        // What was chosen stays chosen.
+        let kept = html.split("<input ").any(|tag| tag.contains(r#"value="cat_slab""#) && tag.contains(" checked"));
+        assert_eq!(kept, more.contains("cat_slab"), "{html}");
+    }
+    assert_eq!(stock_writes(&pilot), Vec::<Value>::new());
+
+    // One of two: the other stays as it is, and Back sends nothing again.
+    let one = format!("{picks}&card.ponyta=cat_slab&card.ten=&location=loc_main");
+    let (status, headers, _) = pilot.send(post(path, "slab_lister", &one, false)).await;
+    // It lands on what became of each listing, below a list that may be long.
+    let results = format!("{path}#ebay-stock-results");
+    assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, results.as_str()));
+    let both = format!("{picks}&card.ponyta=cat_slab&card.ten=cat_etb&grade.ten=grade_pristine&location=loc_main");
+    pilot.send(post(path, "slab_lister", &both, false)).await;
+    pilot.send(post(path, "slab_lister", "intent=finish", false)).await;
+    pilot.send(post(path, "slab_lister", "intent=read", false)).await;
+    let ponyta = json!({"key":"ponyta","catalogItemId":"cat_slab","gradeId":"grade_9"});
+    let ten = json!({"key":"ten","catalogItemId":"cat_etb","gradeId":"grade_pristine"});
+    assert_eq!(
+        stock_writes(&pilot),
+        [
+            json!({"intent":"add","proof":"shown","storageLocationId":"loc_main","listings":[ponyta]}),
+            json!({"intent":"add","proof":"shown","storageLocationId":"loc_main","listings":[ponyta, ten]}),
+            json!({"intent":"finish"}),
+            json!({"intent":"read"}),
+        ]
+    );
+
+    for (proof, expected) in
+        [("gone", "That did nothing, because something changed"), ("lost", "Some cards may have been added.")]
+    {
+        let body = format!("intent=add&proof={proof}&listing=ponyta&card.ponyta=cat_slab&grade.ponyta=grade_9&location=loc_main");
+        let (status, _, html) = pilot.send(post(path, "slab_lister", &body, false)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{html}");
+        let words = text(&html);
+        assert!(words.contains(expected) && words.contains("3 graded cards can be added"), "{words}");
+    }
+}
+
+#[tokio::test]
+async fn ebay_stock_says_where_it_stands_and_what_became_of_each_listing() {
+    let pilot = Pilot::new().await;
+    for (id, words, button) in [
+        ("ebay_stock_none", "Find graded cards on eBay", true),
+        ("ebay_stock_access", "Chase Sets can’t read your eBay listings yet.", false),
+        ("ebay_stock_check", "Check your eBay listings first.", false),
+        ("ebay_stock_reading", "Reading your eBay listings", false),
+        ("ebay_stock_expired", "more than an hour old", true),
+        ("ebay_stock_failed", "We couldn’t read all of your eBay listings.", true),
+        ("ebay_stock_seller-daily", "as often as we do in one day.", true),
+        ("ebay_stock_app-daily", "today’s eBay request limit.", true),
+        ("ebay_stock_partly", "2 cards aren’t added yet", true),
+        ("ebay_stock_done", "What happened to each listing", true),
+        ("ebay_legacy", "isn’t available yet", false),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/account/channels/ebay/{id}/stock"), Some("slab_lister"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(text(&html).contains(words), "{id}: {html}");
+        assert_eq!(html.contains(r#"name="intent" value="read""#), button, "{id}: {html}");
+        assert_eq!(html.contains(r#"name="intent" value="finish""#), id == "ebay_stock_partly", "{id}: {html}");
+        if id == "ebay_stock_done" {
+            let words = text(&html);
+            for expected in [
+                "a draft needs photos before you can publish it",
+                "let Chase Sets manage that listing",
+                "Its certificate number is already in your inventory.",
+                "That storage location can’t be used.",
+                "Choose another card.",
+                "Your last eBay check didn’t see it for sale.",
+                "No graded card can be added right now",
+            ] {
+                assert!(words.contains(expected), "{expected}: {words}");
+            }
+            // Marketplace makes the draft later and can refuse it, so nothing here says or links to one that exists.
+            assert!(words.contains("Added") && !html.contains("lst_1"), "{html}");
+            assert_eq!(hrefs(&html, "Open in inventory"), ["/account/inventory/items/inv_1"]);
+        }
+    }
+    let (status, _, html) = pilot.send(get("/account/channels/ebay/ebay_down/stock", Some("slab_lister"))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    assert!(text(&html).contains("We couldn’t read this page’s listings. Try again."), "{html}");
+    // Someone who may not add inventory sees why, and no form.
+    let (_, _, html) = pilot.send(get("/account/channels/ebay/conn_active/stock?listing=ponyta", Some("channeler"))).await;
+    assert!(text(&html).contains("You need permission to manage inventory and listings"), "{html}");
+    assert!(!html.contains(r#"name="listing""#) && !html.contains(r#"value="read""#), "{html}");
+}
+
+#[tokio::test]
+async fn ebay_matches_lead_to_adding_graded_cards_only_where_it_is_offered() {
+    let pilot = Pilot::new().await;
+    for (id, session, offered) in [
+        ("ebay_slabs", "slab_lister", true),
+        ("ebay_slabs", "channeler", false),
+        ("ebay_legacy", "slab_lister", false),
+        ("ebay_census", "slab_lister", false),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/account/channels/ebay/{id}/listings"), Some(session))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let link = format!("/account/channels/ebay/{id}/stock");
+        assert_eq!(hrefs(&html, "Add graded cards from eBay"), if offered { vec![link] } else { vec![] }, "{id} {session}");
+    }
+    // Only a check that found cards the inventory lacks asks for more.
+    let asked = |id: &str| pilot.stand.calls.lock().unwrap().iter().any(|c| c.path.ends_with(&format!("/{id}/listing-stock")));
+    assert!(asked("ebay_slabs") && !asked("ebay_legacy") && !asked("ebay_census"));
 }
 
 #[tokio::test]
@@ -40390,6 +40755,7 @@ fn postage_api(action: &str, body: &str) -> Response {
             .into_response()
         }
         "ship-to" | "ship-to/correct" => ship_to_api(action, &sent),
+        action if action.starts_with("return-label") => return_label_api(action, &sent),
         // One more label for an order that has one: `b` can get it, and `9`'s first label is being voided.
         "preview" if sent.get("another").is_some() => {
             assert_eq!(records.len(), 1, "another label is for one order: {sent}");
@@ -40651,7 +41017,7 @@ fn postage_api(action: &str, body: &str) -> Response {
                         {"externalOrderReference":"SHOP-55","lines":lines("Pikachu")}
                     ]},
                     {"number":2,"packageId":"pkg_2","packageVersion":0,"shipTo":null,"shipFrom":null,"state":"bought","labelUrl":"https://labels.test/2.pdf","orders":[
-                        {"externalOrderReference":"SHOP-52","lines":lines("Mew")}
+                        {"externalOrderReference":"SHOP-52","lines":lines("Mew"),"returnRecordId":id('b')}
                     ]}
                 ]
             }))
@@ -42320,6 +42686,334 @@ async fn a_corrected_address_is_kept_changed_or_given_up_and_a_bought_label_keep
     assert!(!own_forms(&theirs) && !shown.contains("Address from eBay"), "{theirs}");
 }
 
+/// Fulfillment's return labels. `a` can have one, `b` has one bought, `c` one not known to be bought,
+/// `9` never shipped and `d` cannot be read now. A purchase from "Lost Answer" is not answered, one
+/// from "Late Price" is refused for its price, and one from "No Funds" is not covered.
+fn return_label_api(action: &str, sent: &Value) -> Response {
+    let id = |digit: char| format!("cfr_{}", digit.to_string().repeat(64));
+    let refused = |status: StatusCode, code: &str, message: &str, next: &str, more: Value| {
+        let mut answer = json!({"error":{"code":code,"message":message,"nextAction":next}});
+        answer.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        (status, Json(answer)).into_response()
+    };
+    let named = |sent: &Value, parts: &[&str]| {
+        let mut keys: Vec<&str> = sent.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, parts, "{sent}");
+    };
+    if action == "return-label/find" {
+        named(sent, &["externalOrderReference"]);
+        let order = |digit: char, reference: &str, channel: &str| json!({"recordId":id(digit),"externalOrderReference":reference,"providerKey":channel});
+        let orders = match sent["externalOrderReference"].as_str().unwrap() {
+            "SHOP-51" => json!([order('a', "SHOP-51", "tcgplayer")]),
+            "SHOP-70" => json!([order('a', "SHOP-70", "tcgplayer"), order('b', "SHOP-70", "ebay")]),
+            _ => json!([]),
+        };
+        return Json(json!({ "orders": orders })).into_response();
+    }
+    let record = sent["recordId"].as_str().expect("the order").to_owned();
+    let shop = json!({"name":"Card Shop","line1":"2 Shop St","city":"Austin","state":"TX","postalCode":"78701","country":"US"});
+    let view = |reference: &str, labels: Value, blocked: Option<(&str, &str, &str)>| {
+        let mut view = json!({"recordId":record,"externalOrderReference":reference,"providerKey":"tcgplayer",
+            "labels":labels,"to":shop,"canReview":blocked.is_none()});
+        if let Some((code, reason, next)) = blocked {
+            view["blocked"] = json!({"code":code,"reason":reason,"nextAction":next});
+        }
+        view
+    };
+    let label = |state: &str, more: Value| {
+        let mut label =
+            json!({"id":RETURN_LABEL,"state":state,"amountCents":512,"currency":"USD","confirmedAt":"2026-12-20T15:00:00.000Z"});
+        label.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        json!([label])
+    };
+    let standing = if record == id('a') {
+        view("SHOP-51", json!([]), None)
+    } else if record == id('b') {
+        view(
+            "SHOP-52",
+            label("bought", json!({"trackingNumber":"9400333","labelUrl":"https://labels.test/return.pdf","canVoid":true})),
+            Some(("exists", "Order SHOP-52 already has a return label.", "Use that label. To buy another, void it first.")),
+        )
+    } else if record == id('c') {
+        view(
+            "SHOP-53",
+            label(
+                "checking",
+                json!({"canCheck":true,"note":"We don't know yet whether this label was bought. Checking never buys a second label."}),
+            ),
+            Some((
+                "busy",
+                "A return label for order SHOP-53 was started and isn't finished.",
+                "Check it below, or try again in a minute.",
+            )),
+        )
+    } else if record == id('9') {
+        view(
+            "SHOP-59",
+            json!([]),
+            Some((
+                "not-shipped",
+                "Order SHOP-59 hasn't been marked shipped here, so there is nothing to return yet.",
+                "Mark it shipped first.",
+            )),
+        )
+    } else if record == id('d') {
+        return refused(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "sources_unavailable",
+            "We couldn't read this order right now.",
+            "Try again in a moment.",
+            json!({}),
+        );
+    } else {
+        return refused(
+            StatusCode::CONFLICT,
+            "selection_unavailable",
+            "We couldn't find that order.",
+            "Check the order number, then try again.",
+            json!({}),
+        );
+    };
+    let from = &sent["from"];
+    if from.is_object() {
+        named(from, &["city", "line1", "line2", "name", "postalCode", "state"]);
+        if from["state"] == "Illinois" {
+            return refused(
+                StatusCode::BAD_REQUEST,
+                "address_invalid",
+                "That address is missing something, or has a part that can't be printed on a label. Nothing was bought.",
+                "Check the name, street, city, two-letter state and ZIP code.",
+                json!({"invalid":["state"]}),
+            );
+        }
+    }
+    match action {
+        "return-label" => {
+            named(sent, &["recordId"]);
+            Json(standing).into_response()
+        }
+        "return-label/review" => {
+            named(sent, &["from", "recordId"]);
+            if standing["canReview"] == false {
+                return refused(
+                    StatusCode::CONFLICT,
+                    "return_blocked",
+                    "A return label can't be bought for this order right now. Nothing was bought.",
+                    "Check the order's return labels below.",
+                    json!({"returns":standing}),
+                );
+            }
+            let short = from["name"] == "No Balance";
+            let mut review = json!({
+                "recordId":record,"externalOrderReference":"SHOP-51","providerKey":"tcgplayer","digest":"5".repeat(64),
+                "from":{"name":from["name"],"line1":from["line1"],"city":from["city"],"state":from["state"],"postalCode":from["postalCode"],"country":"US"},
+                "to":shop,"service":"GroundAdvantage","weightOunces":4,"amountCents":512,"currency":"USD",
+                "funding":{"kind":"wallet","availableCents":if short { 100 } else { 1512 },"balanceAfterCents":if short { -412 } else { 1000 }},
+                "canBuy":!short,"notes":["Its tracking number is shown here and is not sent to TCGplayer.","It has no insurance."]
+            });
+            if short {
+                review["blocker"] = json!({"code":"funding-insufficient","reason":"Your wallet does not cover this label.","nextAction":"Add funds, then review it again."});
+            }
+            Json(review).into_response()
+        }
+        "return-label/buy" => {
+            named(sent, &["amountCents", "attempt", "digest", "from", "recordId"]);
+            assert!(uuid::Uuid::try_parse(sent["attempt"].as_str().unwrap()).is_ok(), "{sent}");
+            assert_eq!((&sent["digest"], &sent["amountCents"]), (&json!("5".repeat(64)), &json!(512)));
+            assert_eq!((&from["line1"], &from["line2"]), (&json!("1 Main St"), &json!("Apt 2")), "the reviewed address: {sent}");
+            match from["name"].as_str().unwrap() {
+                "Lost Answer" => StatusCode::BAD_GATEWAY.into_response(),
+                "Late Price" => refused(
+                    StatusCode::CONFLICT,
+                    "cannot_buy",
+                    "The price or an address changed after you reviewed it. Nothing was bought.",
+                    "Review the price again to buy it.",
+                    json!({}),
+                ),
+                "No Funds" => {
+                    let mut view = standing;
+                    view["notBought"] = json!({"reason":"Your wallet did not cover the return label, so it was not bought.","nextAction":"Add funds, then review it again."});
+                    Json(view).into_response()
+                }
+                _ => Json(standing).into_response(),
+            }
+        }
+        "return-label/check" | "return-label/void" => {
+            named(sent, &["id", "recordId"]);
+            if sent["id"] != RETURN_LABEL {
+                return refused(
+                    StatusCode::CONFLICT,
+                    "not_voidable",
+                    "This return label can't be voided.",
+                    "Check how it stands below.",
+                    json!({}),
+                );
+            }
+            assert_eq!(record, if action.ends_with("check") { id('c') } else { id('b') });
+            Json(standing).into_response()
+        }
+        _ => panic!("{action}"),
+    }
+}
+
+/// The purchase of the stand-in's return labels.
+const RETURN_LABEL: &str = "pop_123e4567-e89b-42d3-a456-426614174999";
+
+#[tokio::test]
+async fn a_return_label_starts_from_the_order_and_is_bought_once_at_the_price_shown() {
+    let pilot = Pilot::new().await;
+    let base = "/account/sales/shipments/postage/return-label";
+    let id = |digit: char| format!("cfr_{}", digit.to_string().repeat(64));
+    let at = |digit: char| format!("{base}?order={}", id(digit));
+
+    // It is found from the postage page or from the order's own bought label.
+    let (_, _, postage) = pilot.send(get("/account/sales/shipments/postage", Some("shipper"))).await;
+    assert!(postage.contains(&format!(r#"href="{base}""#)), "{postage}");
+    let (_, _, viewer) = pilot.send(get("/account/sales/shipments/postage", Some("tracker"))).await;
+    assert!(!viewer.contains(base), "{viewer}");
+    let documents = "/account/sales/shipments/postage/documents?batch=123e4567-e89b-42d3-a456-426614174000";
+    let (_, _, labels) = pilot.send(get(documents, Some("shipper"))).await;
+    assert!(labels.contains(&format!(r#"href="{}""#, at('b'))), "{labels}");
+    assert!(text(&labels).contains("Return label for order SHOP-52"), "{labels}");
+    assert!(!text(&labels).contains("Return label for order SHOP-51"), "only an order that can have one: {labels}");
+
+    // By number: one order opens, two are offered by marketplace, none says what can have one.
+    let (status, _, ask) = pilot.send(get(base, Some("shipper"))).await;
+    assert_eq!(status, StatusCode::OK, "{ask}");
+    assert!(text(&ask).contains("Order number") && ask.contains(r#"name="number""#), "{ask}");
+    let (status, headers, _) = pilot.send(get(&format!("{base}?number=+SHOP-51+"), Some("shipper"))).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers["location"].to_str().unwrap(), at('a'));
+    let (status, _, two) = pilot.send(get(&format!("{base}?number=SHOP-70"), Some("shipper"))).await;
+    assert_eq!(status, StatusCode::OK, "{two}");
+    let shown = text(&two);
+    assert!(shown.contains("Which order is it?") && shown.contains("Order SHOP-70 on TCGplayer"), "{shown}");
+    assert!(shown.contains("Order SHOP-70 on eBay") && two.contains(&at('a')) && two.contains(&at('b')), "{two}");
+    let (status, _, none) = pilot.send(get(&format!("{base}?number=SHOP-0"), Some("shipper"))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{none}");
+    assert!(text(&none).contains("We couldn’t find a shipped order SHOP-0."), "{none}");
+    assert!(none.contains(r#"value="SHOP-0""#), "the number stays: {none}");
+
+    // The buyer's address is asked for, never offered from the browser's own.
+    let (status, _, page) = pilot.send(get(&at('a'), Some("shipper"))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let shown = text(&page);
+    assert!(shown.contains("Order SHOP-51") && shown.contains("Copy it from the order on TCGplayer"), "{shown}");
+    assert!(shown.contains("Your return address") && shown.contains("2 Shop St"), "{shown}");
+    let own = main_of(page.split_once("<main").expect("the page").1);
+    assert_eq!(own.matches(r#"autocomplete="off""#).count(), 6, "{own}");
+    assert!(!page.contains(r#"value="buy""#), "nothing to buy before a price: {page}");
+
+    let address =
+        |name: &str, state: &str| format!("name={name}&line1=1+Main+St&line2=Apt+2&city=Chicago&state={state}&postal_code=60601");
+    let review = |name: &str, state: &str| format!("step=review&{}", address(name, state));
+    let (status, _, wrong) = pilot.send(post(&at('a'), "shipper", &review("Pat+Buyer", "Illinois"), false)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{wrong}");
+    assert!(text(&wrong).contains("Use a two-letter state, territory or military code"), "{wrong}");
+    assert!(text(&wrong).contains("Nothing was bought.") && wrong.contains(r#"value="1 Main St""#), "{wrong}");
+
+    let (status, _, price) = pilot.send(post(&at('a'), "shipper", &review("Pat+Buyer", "IL"), false)).await;
+    assert_eq!(status, StatusCode::OK, "{price}");
+    let shown = text(&price);
+    assert!(shown.contains("Return label for $5.12") && shown.contains("Buy return label for $5.12"), "{shown}");
+    assert!(shown.contains("$10.00") && shown.contains("Pat Buyer") && shown.contains("2 Shop St"), "{shown}");
+    assert!(shown.contains("is not sent to TCGplayer") && shown.contains("It has no insurance."), "{shown}");
+    assert_eq!((hidden(&price, "digest"), hidden(&price, "cents")), ("5".repeat(64), "512".to_owned()));
+    let attempt = hidden(&price, "attempt");
+    let (_, _, again) = pilot.send(post(&at('a'), "shipper", &review("Pat+Buyer", "IL"), false)).await;
+    assert_ne!(hidden(&again, "attempt"), attempt, "each review is confirmed under its own attempt");
+
+    let buy = |name: &str| format!("step=buy&attempt={attempt}&digest={}&cents=512&{}", "5".repeat(64), address(name, "IL"));
+    let (status, headers, bought) = pilot.send(post(&at('a'), "shipper", &buy("Pat+Buyer"), false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{bought}");
+    assert_eq!(headers["location"].to_str().unwrap(), at('a'), "a reload asks for nothing again");
+
+    // Without an answer the same confirmation, and no new one, can be sent again.
+    let (status, _, lost) = pilot.send(post(&at('a'), "shipper", &buy("Lost+Answer"), false)).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{lost}");
+    assert!(text(&lost).contains("Try again. You will not be charged twice."), "{lost}");
+    assert_eq!(hidden(&lost, "attempt"), attempt);
+    assert_eq!((hidden(&lost, "name"), hidden(&lost, "line2")), ("Lost Answer".to_owned(), "Apt 2".to_owned()));
+    assert!(lost.contains(r#"value="buy""#) && !lost.contains(r#"value="review""#), "{lost}");
+
+    // A price that changed, or a wallet that did not cover it, bought nothing: a new review is next.
+    for (name, status, said) in [
+        ("Late+Price", StatusCode::CONFLICT, "changed after you reviewed it. Nothing was bought."),
+        ("No+Funds", StatusCode::OK, "Your wallet did not cover the return label, so it was not bought."),
+    ] {
+        let (answered, _, page) = pilot.send(post(&at('a'), "shipper", &buy(name), false)).await;
+        assert_eq!(answered, status, "{page}");
+        assert!(text(&page).contains(said) && page.contains(r#"value="review""#), "{page}");
+        assert!(!page.contains(r#"value="buy""#) && page.contains(r#"value="1 Main St""#), "{page}");
+    }
+    // A review the wallet does not cover has nothing to confirm.
+    let (_, _, short) = pilot.send(post(&at('a'), "shipper", &review("No+Balance", "IL"), false)).await;
+    assert!(text(&short).contains("Your wallet does not cover this label.") && !short.contains(r#"value="buy""#), "{short}");
+
+    // What no page of ours sends is refused before the API is asked.
+    for body in [buy("Pat").replace("cents=512", "cents=x"), buy("Pat").replace(&attempt, "one"), "step=else".to_owned()] {
+        let (status, _, page) = pilot.send(post(&at('a'), "shipper", &body, false)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {page}");
+    }
+}
+
+#[tokio::test]
+async fn a_return_label_shows_how_it_stands_and_is_checked_or_voided_by_itself() {
+    let pilot = Pilot::new().await;
+    let id = |digit: char| format!("cfr_{}", digit.to_string().repeat(64));
+    let at = |digit: char| format!("/account/sales/shipments/postage/return-label?order={}", id(digit));
+
+    let (status, _, bought) = pilot.send(get(&at('b'), Some("shipper"))).await;
+    assert_eq!(status, StatusCode::OK, "{bought}");
+    let shown = text(&bought);
+    assert!(shown.contains("$5.12") && shown.contains("9400333"), "{shown}");
+    assert!(shown.contains("This tracking number isn’t sent to TCGplayer."), "{shown}");
+    assert!(bought.contains(r#"href="https://labels.test/return.pdf""#), "{bought}");
+    assert!(shown.contains("already has a return label. Use that label. To buy another, void it first."), "{shown}");
+    assert!(!bought.contains(r#"value="review""#) && !bought.contains(r#"value="check""#), "one at a time: {bought}");
+    assert_eq!(hidden(&bought, "label"), RETURN_LABEL);
+    let (status, headers, _) = pilot.send(post(&at('b'), "shipper", &format!("step=void&label={RETURN_LABEL}"), false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers["location"].to_str().unwrap(), at('b'));
+    let (status, _, other) = pilot.send(post(&at('b'), "shipper", "step=void&label=pop_other", false)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{other}");
+    assert!(text(&other).contains("Check how it stands below.") && other.contains("9400333"), "{other}");
+
+    // One not known to be bought is only checked: there is nothing else to press.
+    let (_, _, checking) = pilot.send(get(&at('c'), Some("shipper"))).await;
+    assert!(text(&checking).contains("Checking never buys a second label."), "{checking}");
+    let own = main_of(checking.split_once("<main").expect("the page").1);
+    assert_eq!(own.matches("<form").count(), 1, "{own}");
+    let (status, headers, _) = pilot.send(post(&at('c'), "shipper", &format!("step=check&label={RETURN_LABEL}"), false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers["location"].to_str().unwrap(), at('c'));
+
+    // An order that never left has nothing to return, and a review sent anyway says so.
+    let (_, _, early) = pilot.send(get(&at('9'), Some("shipper"))).await;
+    assert!(text(&early).contains("Mark it shipped first.") && !own_forms(&early), "{early}");
+    let review = "step=review&name=Pat&line1=1+Main+St&line2=&city=Chicago&state=IL&postal_code=60601";
+    let (status, _, refused) = pilot.send(post(&at('9'), "shipper", review, false)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert!(text(&refused).contains("Nothing was bought.") && !own_forms(&refused), "{refused}");
+
+    // Someone who cannot buy labels reads how they stand and is told who can.
+    let (status, _, reader) = pilot.send(get(&at('b'), Some("tracker"))).await;
+    assert_eq!(status, StatusCode::OK, "{reader}");
+    assert!(text(&reader).contains("9400333") && !own_forms(&reader), "{reader}");
+    let (_, _, reader) = pilot.send(get(&at('a'), Some("tracker"))).await;
+    assert!(text(&reader).contains("Ask someone who can buy labels") && !own_forms(&reader), "{reader}");
+    let (status, _, _) = pilot.send(post(&at('a'), "tracker", review, false)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, _, missing) = pilot.send(get(&at('8'), Some("shipper"))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+    let (status, _, _) = pilot.send(get("/account/sales/shipments/postage/return-label?order=first", Some("shipper"))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, down) = pilot.send(get(&at('d'), Some("shipper"))).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{down}");
+}
+
 #[tokio::test]
 async fn slips_without_a_sender_say_why_on_the_page_and_never_on_the_slip() {
     let pilot = Pilot::new().await;
@@ -43422,6 +44116,10 @@ async fn unlisted_stock_too_old_done_or_only_to_look_at() {
         html.contains(r#"href="/account/listings/lst_draft""#) && html.contains(r#"/account/inventory/items/inv_8""#),
         "{html}"
     );
+    // A graded card without its number has a draft to type it on. One whose number is wrong has none.
+    let required = "It needs its certification number before it can go on sale. Finish this listing";
+    assert!(words.contains(required) && html.contains(r#"href="/account/listings/lst_graded""#), "{words}");
+    assert!(words.contains(WRONG_NUMBER) && html.contains(r#"/account/inventory/items/inv_12""#), "{words}");
     assert!(!html.contains(r#"name="price""#), "{html}");
 
     let (_, _, html) = pilot.send(get(UNLISTED, Some("unlisted_none"))).await;

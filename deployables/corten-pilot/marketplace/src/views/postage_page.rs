@@ -115,6 +115,7 @@ pub fn PostagePage<'a>(t: Pilot, input: &'a PostageInput, screen: &'a Screen, ca
                     <h1 class={PageTitle {}}>{t.postage_title()}</h1>
                 </div>
                 <a class={outline()} href={url::PostageSettings{saved:None}}>{t.postage_settings_title()}</a>
+                if can.buy { <a class={outline()} href={url::ReturnLabel{order:None,number:None}}>{t.postage_return_title()}</a> }
             </header>
             match screen {
                 Screen::Choose(choice,can_buy) => { <Choose t={t} input={input} choice={choice} can_buy={*can_buy} /> }

@@ -6,8 +6,8 @@ use crate::{
     turnaround,
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
-    Relayed, Rule, Subscription, Waits,
+    Access, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Mount, Projection,
+    Refusals, Relayed, Rule, Subscription, Waits,
 };
 use chase_sets_event_store::Pool;
 use http::Method;
@@ -114,7 +114,7 @@ pub static CONTEXT: Context = Context {
         relayed: &[Relayed {
             method: Method::GET,
             path: SKU_ITEMS,
-            asked: Some(("group", "awaiting-form")),
+            asked: Some(Asked::Query("group", "awaiting-form")),
         }],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
         projections: projections! {
