@@ -87,7 +87,6 @@ therefore never waits for a large one.
 7. A task that a handler starts by itself is not counted, and neither are the answers of `Session::batch`.
    A handler that makes much more of its rows than they are says so before (`room::makes`), as Channels'
    sale earnings do for the labels they ask for.
-
 8. What is made after the head was sent, such as the next chunk of a file, can neither be run again nor
    left to the TypeScript API. It takes room of a fixed size before it begins (`Room::part`), counts
    nothing, and keeps what its chunk needs. Nothing uses that yet.
