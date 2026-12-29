@@ -178,7 +178,7 @@ For its changes it also needs:
 11. A change that waited 5 seconds for an event stream is told that another was first. The TypeScript
     says that it took too long. Both are 409 `conflict`.
 12. A body with half a character, a number no double holds or more than 128 levels of nesting is 400
-    here. A place with more than 10,000 events is 500 here.
+    here, and so is a sale in a body that is no JSON. A place with more than 10,000 events is 500 here.
 13. A change of stock without a reason, or to more than 2,147,483,647, is 400 `validation_failed` here.
     An item could not be read again after the one, nor listed after the other.
 14. A change of stock that waited 5 seconds for another one is always 409 `conflict` here.
