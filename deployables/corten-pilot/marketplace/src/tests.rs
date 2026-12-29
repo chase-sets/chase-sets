@@ -26311,6 +26311,8 @@ async fn the_status_part_waits_while_the_status_holds_and_redraws_the_page_once_
     assert!(html.contains(r#"id="payment-content""#), "{html}");
     let page = text(&html);
     assert!(page.contains("Payment complete We received your payment."), "{page}");
+    // Ordering has not heard of the payment yet. The purchase it covers is not called unpaid.
+    assert!(page.contains("Paid Total") && !page.contains("Payment due"), "{page}");
     assert_eq!(page.matches("Payment received").count(), 1, "the provider's report is the history's last step: {page}");
     assert!(!html.contains("data-payment-confirm") && !html.contains("payment-watch"), "{html}");
     // Without a script, the page.
