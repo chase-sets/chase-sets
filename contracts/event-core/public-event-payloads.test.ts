@@ -77,6 +77,7 @@ import type {
   PayoutCompletedPayload,
   SupportRequestResolvedPayload,
   WaitlistSignupRecordedPayload,
+  WaitlistAddressReservedPayload,
   WaitlistReferralCodeIssuedPayload,
   WaitlistReferralCodeReservedPayload,
   WaitlistReferralLinkProvisionedPayload,
@@ -1225,6 +1226,10 @@ const partiallyEnrichedFulfillmentShipmentDispatchedPayload = {
 } as const satisfies FulfillmentShipmentDispatchedPayload;
 
 const publicPresenceReferralTypeIdentity = {
+  addressReserved: true satisfies IsExactly<
+    ChaseSetsEventPayloads["public-presence.waitlist-address.reserved"],
+    WaitlistAddressReservedPayload
+  >,
   reserved: true satisfies IsExactly<
     ChaseSetsEventPayloads["public-presence.waitlist-referral-code.reserved"],
     WaitlistReferralCodeReservedPayload
