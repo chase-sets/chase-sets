@@ -10,13 +10,17 @@ import { draftContext, draftMessage, draftProductMeasure } from "../tests/issue-
 const recordedCard = {
   gradingCompany: "PSA",
   grade: "Gem Mint 10",
-  certificationNumber: null,
+  certificationNumber: null as string | null,
   population: null,
   conditionDescriptors: [],
 };
 
-function fixture(answer: typeof recordedCard | null | Error) {
-  const message = draftMessage();
+function fixture(answer: typeof recordedCard | null | Error, inventoryItemId?: string) {
+  const template = draftMessage();
+  const message = {
+    ...template,
+    snapshot: { ...template.snapshot, inventoryItemId: inventoryItemId ?? template.snapshot.inventoryItemId },
+  };
   const { snapshot } = message;
   const memory = createInMemoryEventStore();
   let gradedCard: unknown;
@@ -122,6 +126,16 @@ describe("Inventory import draft grading", () => {
       gradedCard: recordedCard,
       selectedOptions: f.message.snapshot.selectedOptions,
     });
+  });
+
+  it.each([
+    ["inv_c4_1", "12345678", "12345678"],
+    ["inv_c4_1", "1234\u00005678", null],
+    ["inv_c4", "12345678", null],
+  ])("accepts a draft for %s with the recorded number %j as %j", async (itemId, certificationNumber, onDraft) => {
+    const f = fixture({ ...recordedCard, certificationNumber }, itemId);
+    await expect(f.consumer.accept(f.message, draftContext)).resolves.toMatchObject({ source: "message" });
+    expect(acceptedDraft(f)).toMatchObject({ gradedCard: { ...recordedCard, certificationNumber: onDraft } });
   });
 
   it("accepts an ungraded draft with a null graded card", async () => {

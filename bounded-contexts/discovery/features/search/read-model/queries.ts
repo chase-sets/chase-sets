@@ -261,6 +261,15 @@ export function normalizeCategorySet(categories: DiscoverySearchParams["categori
   return [...new Set((categories ?? []).map((category) => category.trim()).filter(Boolean))].sort();
 }
 
+function facetElementMatchSql(column: string, idKey: string, valueKey: string, firstParamIndex: number): string {
+  return `EXISTS (
+         SELECT 1
+         FROM jsonb_array_elements(${column}) AS facet(value)
+         WHERE facet.value->>'${idKey}' = $${firstParamIndex}
+           AND facet.value->>'${valueKey}' = ANY($${firstParamIndex + 1}::text[])
+       )`;
+}
+
 function buildSearchFilter(params: DiscoverySearchParams, options: SearchFilterBuildOptions = {}): BuiltSearchFilter {
   const queryFunction = options.searchQueries?.expanded ? "to_tsquery" : "plainto_tsquery";
   const conditions: string[] = [];
@@ -291,14 +300,7 @@ function buildSearchFilter(params: DiscoverySearchParams, options: SearchFilterB
     id: string,
     selected: readonly string[],
   ) => {
-    conditions.push(
-      `EXISTS (
-         SELECT 1
-         FROM jsonb_array_elements(${itemColumn(column)}) AS facet(value)
-         WHERE facet.value->>'${idKey}' = $${paramIndex}
-           AND facet.value->>'${valueKey}' = ANY($${paramIndex + 1}::text[])
-       )`,
-    );
+    conditions.push(facetElementMatchSql(itemColumn(column), idKey, valueKey, paramIndex));
     values.push(id, selected);
     paramIndex += 2;
   };
@@ -434,8 +436,34 @@ function buildSearchFilter(params: DiscoverySearchParams, options: SearchFilterB
       continue;
     }
 
-    // Dimension values have no token index.
-    pushFacetGroupElements("dimension_filter_values", "dimensionId", "optionId", dimensionId, selectedOptionIds);
+    // Whole games share their dimension values, so each distinct list is compared once and the
+    // items are found by their list's key. The walk goes from one key to the next larger one in
+    // the index, so it reads one row per list and not every item.
+    conditions.push(
+      `${itemColumn("dimension_list_key")} = ANY(ARRAY(
+         WITH RECURSIVE list AS (
+           (SELECT dimension_list_key, dimension_filter_values
+            FROM discovery_search_items
+            ORDER BY dimension_list_key
+            LIMIT 1)
+           UNION ALL
+           SELECT following.dimension_list_key, following.dimension_filter_values
+           FROM list
+           CROSS JOIN LATERAL (
+             SELECT dimension_list_key, dimension_filter_values
+             FROM discovery_search_items
+             WHERE dimension_list_key > list.dimension_list_key
+             ORDER BY dimension_list_key
+             LIMIT 1
+           ) AS following
+         )
+         SELECT list.dimension_list_key
+         FROM list
+         WHERE ${facetElementMatchSql("list.dimension_filter_values", "dimensionId", "optionId", paramIndex)}
+       ))`,
+    );
+    values.push(dimensionId, selectedOptionIds);
+    paramIndex += 2;
   }
 
   if (params.marketActivity) {
@@ -1682,7 +1710,9 @@ const FACET_SUMMARIES = {
     order: FIELD_FACET_ORDER,
   },
   reference: {
-    items: (filter: BuiltSearchFilter) => itemsByEqualList("reference_filter_values", filter),
+    // Whole sets share their references, so equal lists are unpacked once and count for every item.
+    items: (filter: BuiltSearchFilter) =>
+      `SELECT item.reference_filter_values AS elements, COUNT(*) AS items FROM ${filter.from} ${filter.where} GROUP BY item.reference_filter_values`,
     group: "typeKey",
     value: "referenceId",
     label: "referenceLabel",
@@ -1691,7 +1721,7 @@ const FACET_SUMMARIES = {
     order: FIELD_FACET_ORDER,
   },
   dimension: {
-    items: (filter: BuiltSearchFilter) => itemsByEqualList("dimension_filter_values", filter),
+    items: itemsByDimensionList,
     group: "dimensionId",
     value: "optionId",
     label: "optionLabel",
@@ -1711,10 +1741,17 @@ const FACET_SUMMARIES = {
   },
 } as const;
 
-// Whole sets share their references, and whole games their options, so equal lists are
-// unpacked once and count for every item that has them.
-function itemsByEqualList(column: string, filter: BuiltSearchFilter): string {
-  return `SELECT item.${column} AS elements, COUNT(*) AS items FROM ${filter.from} ${filter.where} GROUP BY item.${column}`;
+// The distinct dimension lists of the items, each with its number of items. Grouping by the
+// list's key leaves the lists themselves packed.
+function itemsByDimensionList(filter: BuiltSearchFilter): string {
+  return `SELECT sample.dimension_filter_values AS elements, counted.items
+       FROM (
+         SELECT MIN(item.catalog_item_id) AS catalog_item_id, COUNT(*) AS items
+         FROM ${filter.from}
+         ${filter.where}
+         GROUP BY item.dimension_list_key
+       ) AS counted
+       INNER JOIN discovery_search_items AS sample ON sample.catalog_item_id = counted.catalog_item_id`;
 }
 
 // Every group of one kind with its first values, in one pass over the items. An item's first
@@ -2062,18 +2099,17 @@ async function loadDimensionFacetValues(
        SELECT
          facet.value->>'optionId' AS option_id,
          MAX(facet.value->>'optionLabel') AS label,
-         COUNT(*) FILTER (WHERE facet.counts_item)::integer AS count,
+         COALESCE(SUM(listed.items) FILTER (WHERE facet.counts_item), 0)::integer AS count,
          MAX(facet.value->>'valueKind') AS value_kind,
          MIN(NULLIF(facet.value->>'displayOrder', '')::integer) AS display_order,
          MAX(NULLIF(facet.value->>'numericValue', '')::numeric) AS numeric_value,
          BOOL_OR(facet.value->>'optionId' = ANY($${filter.nextParamIndex + 1}::text[])) AS selected
-       FROM ${filter.from}
+       FROM (${itemsByDimensionList(filter)}) AS listed
        CROSS JOIN LATERAL (
          SELECT element AS value, ROW_NUMBER() OVER (PARTITION BY element->>'optionId') = 1 AS counts_item
-         FROM jsonb_array_elements(item.dimension_filter_values) AS elements(element)
+         FROM jsonb_array_elements(listed.elements) AS elements(element)
          WHERE element->>'dimensionId' = $${filter.nextParamIndex}
        ) AS facet
-       ${filter.where}
        GROUP BY facet.value->>'optionId'
      ),
      ranked AS (

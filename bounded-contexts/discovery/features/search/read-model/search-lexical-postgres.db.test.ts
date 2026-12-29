@@ -3,7 +3,7 @@ import { closeMultiContextTestPools } from "@chase-sets/bounded-context-runtime/
 import { createPgPool, withPgTransaction, type PgQueryable } from "@chase-sets/event-core-postgres";
 import { expect, it } from "vitest";
 import { discoveryMarketSchemaSql } from "../../../support/market-support/schema";
-import { discoverySearchSchemaSql } from "./schema";
+import { discoverySearchDimensionListKeySql, discoverySearchSchemaSql } from "./schema";
 import { compareLexicalDatabase, sample, type LexicalProbe } from "./search-lexical-parity.test-support";
 import { compareDatabaseSearchPages, compareDatabaseSearchResponse } from "./search-response-postgres.test-support";
 import { compareNativeSearch } from "./tests/native-search-postgres.test-support";
@@ -60,6 +60,7 @@ async function seedLexicalFixture(db: PgQueryable) {
   await db.query("CREATE SCHEMA discovery_lexical_parity");
   await db.query("SET LOCAL search_path TO discovery_lexical_parity, public, pg_catalog");
   await db.query(discoverySearchSchemaSql);
+  await db.query(discoverySearchDimensionListKeySql);
   await db.query(discoveryMarketSchemaSql);
   const tied = "2026-01-03T00:00:00.234Z";
   for (const [id, title, category, status, updatedAt] of [
@@ -295,9 +296,14 @@ it.skipIf(!enabled)(
           const query = "search=Charizard&limit=2";
           const fresh = await compareDatabaseSearchResponse(responseBinary, `${query}&includeTotal=true`, reader);
           expect(fresh.phases).toContain("market");
-          expect(fresh.phases).toContain("facet-value");
           expect(fresh.phases).toContain("categories");
           expect(fresh.response).toMatchObject({ count: 2, total: 5, retrievalMode: "lexical" });
+          const filtered = await compareDatabaseSearchResponse(
+            responseBinary,
+            `${query}&dimension.form=raw&includeTotal=true`,
+            reader,
+          );
+          expect(filtered.phases).toContain("facet-value");
           const corrected = await compareDatabaseSearchResponse(
             responseBinary,
             "search=charzard&limit=2&includeTotal=true",

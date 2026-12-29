@@ -155,8 +155,25 @@ pub struct JourneyOverview {
     pub edition_count: usize,
     pub linked_edition_count: usize,
     pub pending_candidate_count: usize,
+    /// The scope's cards; none from a Catalog API of the release before they were counted.
+    #[serde(default)]
+    pub cards: Option<CandidateCounts>,
+    /// Whether the scope has cards and none of them waits for anything.
+    #[serde(default)]
+    pub complete: bool,
     pub promotion_readiness: Promotion,
     pub sync_freshness: Sync,
+}
+
+/// `CatalogScopeCandidateCounts`: the scope's card candidates by what they still wait for,
+/// without the candidate that describes the set itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToJson)]
+pub struct CandidateCounts {
+    pub total: usize,
+    pub ready: usize,
+    pub blocked: usize,
+    pub stale: usize,
+    pub promoted: usize,
 }
 
 /// `CatalogScopeJourneyCondition`.

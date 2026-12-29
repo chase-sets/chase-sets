@@ -750,10 +750,16 @@ export type MarketplaceListingEvent =
   | ListingWithdrawnEvent
   | ListingOfferCommitmentRecordedEvent;
 
+/**
+ * An Inventory draft's item: an earlier one its row only added to (`inventory-import-draft`), or one its own row made
+ * (`inventory-new-item-draft`).
+ */
+export type InventoryDraftSource = "inventory-import-draft" | "inventory-new-item-draft";
+
 export function decideMarketplaceListing(
   state: Readonly<MarketplaceListingState>,
   command: Readonly<MarketplaceListingCommand>,
-  creationSource?: "inventory-import-draft",
+  creationSource?: InventoryDraftSource,
 ): readonly MarketplaceListingEvent[] {
   if (
     state.publicationScope === "channel-only" &&
@@ -821,7 +827,7 @@ export function decideMarketplaceListing(
             command.gradedCard ?? null,
             command.certificateNumberFormats ?? [],
             publicationScope,
-            creationSource === "inventory-import-draft",
+            creationSource,
           ),
           storageLocationName: command.storageLocationName?.trim() ?? null,
           shipFromCode: command.shipFromCode?.trim() ?? null,
@@ -1715,19 +1721,31 @@ function normalizeCertificationNumber(
 /**
  * `gradingCompany` and `grade` are Inventory's display copies and pass through as given. The certification number
  * must hold every Certificate Number Format the Listing Evidence Policy matched for the Listing. Stock may be kept
- * without one, so a native draft is created without it too, and an Inventory import draft never takes the one its
- * supply holds. Neither can be published until the seller sets it. A channel-only Listing always needs it.
+ * without one, so a native draft is created without it too. An Inventory draft takes the number its supply holds only
+ * when its own row made that item, and only when the number holds the formats: added stock may be another card, and a
+ * draft is worth keeping without its number. None of these can be published until the seller sets it. A channel-only
+ * Listing always needs it.
  */
 function normalizeGradedCardDetails(
   details: MarketplaceGradedCardDetails | null,
   certificateNumberFormats: readonly CertificateNumberFormat[],
   publicationScope: "native" | "channel-only",
-  inventoryImportDraft: boolean,
+  creationSource: InventoryDraftSource | undefined,
 ): MarketplaceGradedCardDetails | null {
   if (!details) return null;
 
-  const withoutNumber = inventoryImportDraft || (publicationScope === "native" && !details.certificationNumber?.trim());
-  const certificationNumber = withoutNumber ? null : normalizeCertificationNumber(details, certificateNumberFormats);
+  const withoutNumber =
+    creationSource === "inventory-import-draft" ||
+    (publicationScope === "native" && !details.certificationNumber?.trim());
+  let certificationNumber: string | null = null;
+  if (!withoutNumber) {
+    try {
+      certificationNumber = normalizeCertificationNumber(details, certificateNumberFormats);
+    } catch (error) {
+      if (creationSource !== "inventory-new-item-draft" || !(error instanceof MarketplaceListingDomainError))
+        throw error;
+    }
+  }
 
   const population = details.population
     ? {

@@ -1067,9 +1067,10 @@ describe("searchDiscoveryItems cursor paging", () => {
           `discovery_search_facet_tokens(${column}field_filter_values, 'fieldId', 'value') && $3::text[] AND ` +
           `discovery_search_facet_tokens(${column}reference_filter_values, 'typeKey', 'referenceId') && $4::text[]`,
       );
-      // A dimension group compares its stored elements, and its options keep their case.
+      // A dimension group finds its items by their list's key, and its options keep their case.
       expect(call.sql).not.toContain(`discovery_search_facet_tokens(${column}dimension_filter_values`);
-      expect(call.sql).toContain(`jsonb_array_elements(${column}dimension_filter_values) AS facet(value)`);
+      expect(call.sql).toContain(`${column}dimension_list_key = ANY(ARRAY(`);
+      expect(call.sql).toContain("jsonb_array_elements(list.dimension_filter_values) AS facet(value)");
       expect(call.sql).toContain("facet.value->>'dimensionId' = $5");
       expect(call.sql).toContain("facet.value->>'optionId' = ANY($6::text[])");
       expect(call.values.slice(0, 6)).toEqual(["active", ...tokens, "dim_condition", ["opt_Near_Mint"]]);

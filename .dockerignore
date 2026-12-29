@@ -1197,6 +1197,9 @@ deployables/platform-worker/native/**/target
 !bounded-contexts/auth/support/auth-support/request-actor/**/*.rs
 !bounded-contexts/auth/support/auth-support/request-actor/**/Cargo.toml
 !bounded-contexts/auth/support/auth-support/request-actor/**/Cargo.lock
+!bounded-contexts/auth/support/runtime-support/auth-api/**/*.rs
+!bounded-contexts/auth/support/runtime-support/auth-api/**/Cargo.toml
+!bounded-contexts/auth/support/runtime-support/auth-api/**/Cargo.lock
 !bounded-contexts/checkout/features/sessions/api/checkout-api/**/*.rs
 !bounded-contexts/checkout/features/sessions/api/checkout-api/**/Cargo.toml
 !bounded-contexts/checkout/features/sessions/api/checkout-api/**/Cargo.lock
@@ -1304,6 +1307,7 @@ deployables/platform-worker/native/**/target
 !infrastructure/observability/native/**/Cargo.toml
 !infrastructure/observability/native/**/Cargo.lock
 bounded-contexts/auth/support/auth-support/request-actor/**/target
+bounded-contexts/auth/support/runtime-support/auth-api/**/target
 bounded-contexts/channels/features/connections/api/channels-api/**/target
 bounded-contexts/checkout/features/sessions/api/checkout-api/**/target
 bounded-contexts/collections/features/saved-lists/api/collections-api/**/target
