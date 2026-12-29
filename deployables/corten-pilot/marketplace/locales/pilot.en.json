@@ -444,6 +444,7 @@
     "out_of_stock": "None were left in stock.",
     "photos_required": "It needs photos before it can go on sale at this price.",
     "certification_number": "It needs its certification number before it can go on sale.",
+    "certification_wrong": "The certification number on this stock doesn’t fit its grading company, so we can’t make a listing from it. Take it out of your stock, then add it again with the right number.",
     "item_gone": "It’s no longer in your inventory.",
     "unexpected": "Something went wrong on our side. Work out prices again to retry.",
     "unexpected_draft": "Something went wrong on our side. Its listing is saved as a draft, so you can finish it there.",
