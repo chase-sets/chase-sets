@@ -9908,6 +9908,10 @@ async fn a_change_to_the_item_draws_its_market_parts_again_and_a_reconnect_resum
     again.headers_mut().insert("last-event-id", "c2".parse().unwrap());
     let resumed = pilot.events(again, 1).await;
     assert_eq!(resumed[0].1, "c2", "the change, not the open: {resumed:?}");
+    // It cannot say what the page shows by now, so every part is sent.
+    for id in [r#"id="market-summary""#, r#"id="market-book-section""#, r#"id="item-dock""#] {
+        assert!(resumed[0].2.contains(id), "{id}: {resumed:?}");
+    }
     let streams: Vec<_> = pilot
         .stand
         .calls
