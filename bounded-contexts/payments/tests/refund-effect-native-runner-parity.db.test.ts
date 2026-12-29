@@ -850,28 +850,29 @@ it.skipIf(!config)(
 
         // Remedies: paid by the platform, by the seller and by both. Then those whose refund is not made, each released
         // twice: one that asks for too much, one whose payment is disputed since, one whose order was refunded since,
-        // one whose request has its return's refund, one whose request was skipped, one for a request with no payment
-        // and one for a request nobody knows. Its own refund, made or parked, is no reason to tell anybody.
-        const remedies = [
-          "mplatform",
-          "mseller",
-          "msplit",
-          "mtoomuch",
-          "mtwice",
-          "mparked",
-          "mgone",
-          "mnone",
-          "mother",
-        ];
-        for (const of of remedies) {
+        // one whose request has its return's refund, one whose return's refund is parked, one whose request was
+        // skipped, one for a request with no payment and one for a request nobody knows. Its own refund, made or
+        // parked, is no reason to tell anybody.
+        const returned = ["mother", "mheld"];
+        const remedies = ["mplatform", "mseller", "msplit", "mtoomuch", "mtwice", "mparked", "mgone", "mnone"];
+        for (const of of [...remedies, ...returned]) {
           await pay(of, { [of]: "10.00" });
           await resolve(of, "return-for-refund");
         }
         await pay("mended", { mended: "10.00" });
         await resolve("mended", "partial-refund");
-        await deliverReturn("mother");
-        await releaseReturn("mother");
+        for (const of of returned) {
+          await deliverReturn(of);
+          await releaseReturn(of);
+        }
         await both("s-remedies", "support");
+        const park = (of: string) =>
+          each((db) =>
+            db.query("UPDATE payments_support_refund_effects SET status='manual-review' WHERE support_request_id=$1", [
+              "sup_" + of,
+            ]),
+          );
+        await park("mheld");
         await each(async (db) => {
           await db.query("UPDATE payments_payment_pages SET status='disputed' WHERE payment_id='pay_mgone'");
           await db.query(
@@ -887,14 +888,11 @@ it.skipIf(!config)(
           await remedy("mtwice", "0.00", "1.00");
           await remedy("mtoomuch", "5.01", "5.00");
           await remedy("mother", "4.00", "6.00", { remedyId: "rmd_mother" });
-          for (const of of ["mgone", "mnone", "mended", "unpaid", "stranger"]) await remedy(of, "0.00", "10.00");
+          for (const of of ["mheld", "mgone", "mnone", "mended", "unpaid", "stranger"])
+            await remedy(of, "0.00", "10.00");
         }
         await both("s-remedied", "support");
-        await each((db) =>
-          db.query(
-            "UPDATE payments_support_refund_effects SET status='manual-review' WHERE support_request_id='sup_mparked'",
-          ),
-        );
+        await park("mparked");
         await remedy("mparked", "0.00", "1.00");
         await both("s-parked", "support");
 
@@ -1067,9 +1065,10 @@ it.skipIf(!config)(
           await db.query(
             "UPDATE payments_order_cancellation_refund_effects SET status='failed' WHERE refund_id IS NOT NULL",
           );
+          // Without the requests that a remedy was released for as well: these are effects of one refund each.
           await db.query(
             `UPDATE payments_support_refund_effects SET status='failed'
-              WHERE refund_id ~ '^rfd_support_' AND support_request_id<>'sup_mother'`,
+              WHERE refund_id ~ '^rfd_support_' AND support_request_id<>ALL('{sup_mother,sup_mheld}')`,
           );
         });
         await news();
@@ -1186,42 +1185,42 @@ const expected: readonly string[] = [
   "s-postage=applied 2023:0:0 3015:6:0 |  | ",
   "s-delivered=applied 2033:10:0 3017:2:0 | rafter return-received 10.00; rbefore processing rfd_support_rbefore 5.88; rcostly return-received 10.00; rdispute return-condition-disputed 10.00; rkept return-received 10.00; rnolabel return-received 6.00; rseller return-received 10.00; rvoid return-received 10.00 | pay_rbefore+refund-requested rfd_support_rbefore+refund-requested",
   "s-released=applied 2043:10:0 3017:0:0 | rafter processing rfd_support_rafter 6.50; rcostly skipped 10.00 Order had no remaining refundable amount when the return refund released.; rdispute processing rfd_support_rdispute 6.50; rkept processing rfd_support_rkept 6.50; rnolabel processing rfd_support_rnolabel 6.00; rseller processing rfd_support_rseller 10.00; rvoid processing rfd_support_rvoid 10.00 | pay_rafter+refund-requested rfd_support_rafter+refund-requested pay_rseller+refund-requested rfd_support_rseller+refund-requested pay_rvoid+refund-requested rfd_support_rvoid+refund-requested pay_rkept+refund-requested rfd_support_rkept+refund-requested pay_rdispute+refund-requested rfd_support_rdispute+refund-requested pay_rnolabel+refund-requested rfd_support_rnolabel+refund-requested",
-  "s-remedies=applied 2055:12:0 3017:0:0 | mended skipped Support resolution did not include a refundable amount.; mgone awaiting-return 10.00; mnone awaiting-return 10.00; mother processing rfd_support_mother 10.00; mparked awaiting-return 10.00; mplatform awaiting-return 10.00; mseller awaiting-return 10.00; msplit awaiting-return 10.00; mtoomuch awaiting-return 10.00; mtwice awaiting-return 10.00 | pay_mother+refund-requested rfd_support_mother+refund-requested",
-  "s-remedied=applied 2075:20:0 3017:0:0 | mgone failed 10.00 Captured payment was not found when the remedy refund released.; mnone skipped 10.00 Order had no remaining refundable amount when the remedy refund released.; mparked processing rfd_rem_mparked 1.00; mplatform processing rfd_rem_mplatform 10.00; mseller processing rfd_rem_mseller 3.00; msplit processing rfd_rem_msplit 7.00; mtoomuch manual-review 10.00 Authorized remedy amount exceeds the order's remaining refundable balance.; mtwice processing rfd_rem_mtwice 1.00; rec_remedy_mother attention-required The remedy's refund was not made, because its support request already has another refund.; rec_remedy_rem_mended attention-required The remedy's refund was not made, because its support request's refund had already ended.; rec_remedy_rem_mgone attention-required The remedy's refund was not made, because no captured payment is recorded for it.; rec_remedy_rem_mnone attention-required The remedy's refund was not made, because its order has nothing left to refund.; rec_remedy_rem_mtoomuch attention-required The remedy's refund was not made, because it is more than its order has left to refund.; rec_remedy_rem_stranger attention-required The remedy's refund was not made, because no captured payment is recorded for it.; rec_remedy_rem_unpaid attention-required The remedy's refund was not made, because no captured payment is recorded for it. | pay_mplatform+refund-requested rfd_rem_mplatform+refund-requested pay_mseller+refund-requested rfd_rem_mseller+refund-requested pay_msplit+refund-requested rfd_rem_msplit+refund-requested pay_mparked+refund-requested rfd_rem_mparked+refund-requested pay_mtwice+refund-requested rfd_rem_mtwice+refund-requested",
-  "s-parked=applied 2076:1:0 3017:0:0 | mparked manual-review rfd_rem_mparked 1.00 | ",
-  "w-cancelled=applied 1015:3:0 134:22:0 | behind awaiting-source 2 waiting: payments-payment-projection has not applied the capture of payment pay_behind yet.; nothing awaiting-source 2 waiting: payments-order-input-projection has not applied the cancellation of order ord_nothing yet.; pending awaiting-source 1 waiting: payments-payment-projection has not caught up with this refund: Payment is not captured yet.; unread awaiting-source 2 waiting: payments-order-input-projection has not applied the cancellation of order ord_unread yet. | ",
-  "w-queued=applied 1015:0:0 135:1:0 | unread awaiting-source 3 waiting: payments-order-input-projection has not applied the cancellation of order ord_unread yet. | ",
-  "w-resolved=applied 2078:2:0 3017:0:0 | sbehind awaiting-source 1 waiting: payments-payment-projection has not applied the capture of payment pay_sbehind yet.; sunread awaiting-source 1 waiting: payments-order-input-projection has not applied the creation of order ord_sunread yet. | ",
-  "w-behind=applied 2080:2:0 3018:1:0 | sbehind awaiting-source 3 waiting: payments-payment-projection has not applied the capture of payment pay_sbehind yet. | ",
-  "w-label=applied 2080:0:0 3019:1:0 |  | ",
+  "s-remedies=applied 2058:15:0 3017:0:0 | mended skipped Support resolution did not include a refundable amount.; mgone awaiting-return 10.00; mheld processing rfd_support_mheld 10.00; mnone awaiting-return 10.00; mother processing rfd_support_mother 10.00; mparked awaiting-return 10.00; mplatform awaiting-return 10.00; mseller awaiting-return 10.00; msplit awaiting-return 10.00; mtoomuch awaiting-return 10.00; mtwice awaiting-return 10.00 | pay_mother+refund-requested rfd_support_mother+refund-requested pay_mheld+refund-requested rfd_support_mheld+refund-requested",
+  "s-remedied=applied 2080:22:0 3017:0:0 | mgone failed 10.00 Captured payment was not found when the remedy refund released.; mheld manual-review rfd_support_mheld 10.00; mnone skipped 10.00 Order had no remaining refundable amount when the remedy refund released.; mparked processing rfd_rem_mparked 1.00; mplatform processing rfd_rem_mplatform 10.00; mseller processing rfd_rem_mseller 3.00; msplit processing rfd_rem_msplit 7.00; mtoomuch manual-review 10.00 Authorized remedy amount exceeds the order's remaining refundable balance.; mtwice processing rfd_rem_mtwice 1.00; rec_remedy_mother attention-required The remedy's refund was not made, because its support request already has another refund.; rec_remedy_rem_mended attention-required The remedy's refund was not made, because its support request's refund had already ended.; rec_remedy_rem_mgone attention-required The remedy's refund was not made, because no captured payment is recorded for it.; rec_remedy_rem_mheld attention-required The remedy's refund was not made, because its support request's refund had already ended.; rec_remedy_rem_mnone attention-required The remedy's refund was not made, because its order has nothing left to refund.; rec_remedy_rem_mtoomuch attention-required The remedy's refund was not made, because it is more than its order has left to refund.; rec_remedy_rem_stranger attention-required The remedy's refund was not made, because no captured payment is recorded for it.; rec_remedy_rem_unpaid attention-required The remedy's refund was not made, because no captured payment is recorded for it. | pay_mplatform+refund-requested rfd_rem_mplatform+refund-requested pay_mseller+refund-requested rfd_rem_mseller+refund-requested pay_msplit+refund-requested rfd_rem_msplit+refund-requested pay_mparked+refund-requested rfd_rem_mparked+refund-requested pay_mtwice+refund-requested rfd_rem_mtwice+refund-requested",
+  "s-parked=applied 2081:1:0 3017:0:0 | mparked manual-review rfd_rem_mparked 1.00 | ",
+  "w-cancelled=applied 1015:3:0 138:23:0 | behind awaiting-source 2 waiting: payments-payment-projection has not applied the capture of payment pay_behind yet.; nothing awaiting-source 2 waiting: payments-order-input-projection has not applied the cancellation of order ord_nothing yet.; pending awaiting-source 1 waiting: payments-payment-projection has not caught up with this refund: Payment is not captured yet.; unread awaiting-source 2 waiting: payments-order-input-projection has not applied the cancellation of order ord_unread yet. | ",
+  "w-queued=applied 1015:0:0 139:1:0 | unread awaiting-source 3 waiting: payments-order-input-projection has not applied the cancellation of order ord_unread yet. | ",
+  "w-resolved=applied 2083:2:0 3017:0:0 | sbehind awaiting-source 1 waiting: payments-payment-projection has not applied the capture of payment pay_sbehind yet.; sunread awaiting-source 1 waiting: payments-order-input-projection has not applied the creation of order ord_sunread yet. | ",
+  "w-behind=applied 2085:2:0 3018:1:0 | sbehind awaiting-source 3 waiting: payments-payment-projection has not applied the capture of payment pay_sbehind yet. | ",
+  "w-label=applied 2085:0:0 3019:1:0 |  | ",
   "j-still=ran 6 6 0 | 6 |  | ",
   "j-some=ran 6 6 3 | 6 | behind processing rfd_cancelled_behind 10.00; unread processing rfd_cancelled_unread 10.00; sbehind processing rfd_support_sbehind 8.75 | pay_behind+refund-requested rfd_cancelled_behind+refund-requested pay_unread+refund-requested rfd_cancelled_unread+refund-requested pay_sbehind+refund-requested rfd_support_sbehind+refund-requested",
   "j-refused=ran 3 3 0 | 3 | pending awaiting-source 1 waiting: The refund could not be reserved: Payment has no processor reference. | ",
   "j-failed=ran 3 1 0 ord_pending=record-refused sup_sunread=record-refused | 3 | pending awaiting-source 1 waiting: Deciding the refund failed unexpectedly (record-refused). It is tried again on every run.; sunread awaiting-source 1 waiting: Deciding the refund failed unexpectedly (record-refused). It is tried again on every run. | ",
   "j-failed-again=ran 3 1 0 ord_pending=record-unavailable sup_sunread=record-unavailable | 3 | pending awaiting-source 1 waiting: Deciding the refund failed unexpectedly (record-unavailable). It is tried again on every run.; sunread awaiting-source 1 waiting: Deciding the refund failed unexpectedly (record-unavailable). It is tried again on every run. | ",
   "j-decided=ran 3 3 2 | 3 | pending processing rfd_cancelled_pending 10.00; sunread processing rfd_support_sunread 10.00 | pay_pending+refund-requested rfd_cancelled_pending+refund-requested pay_sunread+refund-requested rfd_support_sunread+refund-requested",
-  "w-moment=applied 1016:1:0 153:3:0 | moment processing rfd_cancelled_moment 10.00 | pay_moment+refund-requested rfd_cancelled_moment+refund-requested",
+  "w-moment=applied 1016:1:0 157:3:0 | moment processing rfd_cancelled_moment 10.00 | pay_moment+refund-requested rfd_cancelled_moment+refund-requested",
   "u-refused=page refused",
-  "u-again=applied 1017:1:0 157:1:0 | undone processing rfd_cancelled_undone 10.00 | pay_undone+refund-requested rfd_cancelled_undone+refund-requested",
+  "u-again=applied 1017:1:0 161:1:0 | undone processing rfd_cancelled_undone 10.00 | pay_undone+refund-requested rfd_cancelled_undone+refund-requested",
   "h-incumbent=handed processing rfd_cancelled_handed 10.00; shanded awaiting-source 1 waiting: payments-payment-projection has not applied the capture of payment pay_shanded yet. | pay_handed+refund-requested rfd_cancelled_handed+refund-requested",
   "h-native-job=ran 2 2 1 | 2 | shanded processing rfd_support_shanded 10.00 | pay_shanded+refund-requested rfd_support_shanded+refund-requested",
-  "h-native=applied 1019:1:0 167:1:0 | back awaiting-source 2 waiting: payments-payment-projection has not applied the capture of payment pay_back yet. | ",
+  "h-native=applied 1019:1:0 171:1:0 | back awaiting-source 2 waiting: payments-payment-projection has not applied the capture of payment pay_back yet. | ",
   "h-incumbent-job=2 | 2 | back processing rfd_cancelled_back 10.00 | pay_back+refund-requested rfd_cancelled_back+refund-requested",
-  "f-first=applied 1024:5:0 199:10:0 | abare processing rfd_cancelled_abare 10.00; abroke processing rfd_cancelled_abroke 10.00; aparked processing rfd_cancelled_aparked 10.00; apends processing rfd_cancelled_apends 10.00; asent processing rfd_cancelled_asent 10.00 | pay_aparked+refund-requested rfd_cancelled_aparked+refund-requested pay_asent+refund-requested rfd_cancelled_asent+refund-requested pay_apends+refund-requested rfd_cancelled_apends+refund-requested pay_abroke+refund-requested rfd_cancelled_abroke+refund-requested pay_abare+refund-requested rfd_cancelled_abare+refund-requested",
-  "f-first-support=applied 2086:5:0 3019:0:0 | bbare processing rfd_support_bbare 10.00; bbroke processing rfd_support_bbroke 10.00; bparked processing rfd_support_bparked 10.00; bpends processing rfd_support_bpends 10.00; bsent processing rfd_support_bsent 10.00 | pay_bparked+refund-requested rfd_support_bparked+refund-requested pay_bsent+refund-requested rfd_support_bsent+refund-requested pay_bpends+refund-requested rfd_support_bpends+refund-requested pay_bbroke+refund-requested rfd_support_bbroke+refund-requested pay_bbare+refund-requested rfd_support_bbare+refund-requested",
-  "f-steps=reset,completed 1024:24:0 211:54:0 | completed | abare refund-requested rfd_cancelled_abare 10.00; abroke manual-review rfd_cancelled_abroke 10.00 Refund rfd_cancelled_abroke failed and has no recorded submission to resume. It needs manual review.; aparked manual-review rfd_cancelled_aparked 10.00 Refund rfd_cancelled_aparked is parked until an operator resumes it.; apends processing rfd_cancelled_apends 10.00; asent refund-requested rfd_cancelled_asent 10.00; back processing rfd_cancelled_back 10.00; behind processing rfd_cancelled_behind 10.00; full skipped rfd_cancelled_full 10.00 Order has no remaining refundable amount while refund rfd_support_full has not completed.; handed processing rfd_cancelled_handed 10.00; late processing rfd_cancelled_late 10.00; mixed processing rfd_cancelled_mixed 10.00; mixother refund-requested rfd_cancelled_mixother 5.00; moment processing rfd_cancelled_moment 10.00; part skipped rfd_cancelled_part 10.58 Order has no remaining refundable amount while refund rfd_support_part, rfd_support_part2 has not completed.; pending processing rfd_cancelled_pending 10.00; plain processing rfd_cancelled_plain 10.00; sh1 processing rfd_cancelled_sh1 10.15; sh3 processing rfd_cancelled_sh3 33.87; uncapped processing rfd_cancelled_uncapped 10.00; undone processing rfd_cancelled_undone 10.00; unread processing rfd_cancelled_unread 10.00; wallet refund-requested rfd_cancelled_wallet 10.00 | ",
-  "f-steps-support=reset,completed 2086:86:0 3019:19:0 | completed | bbare refund-requested rfd_support_bbare 10.00; bbroke manual-review rfd_support_bbroke 10.00 Refund rfd_support_bbroke failed and has no recorded submission to resume. It needs manual review.; bparked manual-review rfd_support_bparked 10.00 Refund rfd_support_bparked is parked until an operator resumes it.; bpends processing rfd_support_bpends 10.00; bsent refund-requested rfd_support_bsent 10.00; feeless processing rfd_support_feeless 48.00; feepast processing rfd_support_feepast 58.70; feesilent processing rfd_support_feesilent 58.70; feestated processing rfd_support_feestated 58.70; full processing rfd_support_full 10.00; more processing rfd_support_more 10.00; part processing rfd_support_part 4.00; part2 processing rfd_support_part2 6.58; part3 skipped rfd_support_part3 10.58 Order has no remaining refundable amount while refund rfd_support_part, rfd_support_part2 has not completed.; shanded processing rfd_support_shanded 10.00; sunread processing rfd_support_sunread 10.00 | ",
+  "f-first=applied 1024:5:0 203:10:0 | abare processing rfd_cancelled_abare 10.00; abroke processing rfd_cancelled_abroke 10.00; aparked processing rfd_cancelled_aparked 10.00; apends processing rfd_cancelled_apends 10.00; asent processing rfd_cancelled_asent 10.00 | pay_aparked+refund-requested rfd_cancelled_aparked+refund-requested pay_asent+refund-requested rfd_cancelled_asent+refund-requested pay_apends+refund-requested rfd_cancelled_apends+refund-requested pay_abroke+refund-requested rfd_cancelled_abroke+refund-requested pay_abare+refund-requested rfd_cancelled_abare+refund-requested",
+  "f-first-support=applied 2091:5:0 3019:0:0 | bbare processing rfd_support_bbare 10.00; bbroke processing rfd_support_bbroke 10.00; bparked processing rfd_support_bparked 10.00; bpends processing rfd_support_bpends 10.00; bsent processing rfd_support_bsent 10.00 | pay_bparked+refund-requested rfd_support_bparked+refund-requested pay_bsent+refund-requested rfd_support_bsent+refund-requested pay_bpends+refund-requested rfd_support_bpends+refund-requested pay_bbroke+refund-requested rfd_support_bbroke+refund-requested pay_bbare+refund-requested rfd_support_bbare+refund-requested",
+  "f-steps=reset,completed 1024:24:0 215:55:0 | completed | abare refund-requested rfd_cancelled_abare 10.00; abroke manual-review rfd_cancelled_abroke 10.00 Refund rfd_cancelled_abroke failed and has no recorded submission to resume. It needs manual review.; aparked manual-review rfd_cancelled_aparked 10.00 Refund rfd_cancelled_aparked is parked until an operator resumes it.; apends processing rfd_cancelled_apends 10.00; asent refund-requested rfd_cancelled_asent 10.00; back processing rfd_cancelled_back 10.00; behind processing rfd_cancelled_behind 10.00; full skipped rfd_cancelled_full 10.00 Order has no remaining refundable amount while refund rfd_support_full has not completed.; handed processing rfd_cancelled_handed 10.00; late processing rfd_cancelled_late 10.00; mixed processing rfd_cancelled_mixed 10.00; mixother refund-requested rfd_cancelled_mixother 5.00; moment processing rfd_cancelled_moment 10.00; part skipped rfd_cancelled_part 10.58 Order has no remaining refundable amount while refund rfd_support_part, rfd_support_part2 has not completed.; pending processing rfd_cancelled_pending 10.00; plain processing rfd_cancelled_plain 10.00; sh1 processing rfd_cancelled_sh1 10.15; sh3 processing rfd_cancelled_sh3 33.87; uncapped processing rfd_cancelled_uncapped 10.00; undone processing rfd_cancelled_undone 10.00; unread processing rfd_cancelled_unread 10.00; wallet refund-requested rfd_cancelled_wallet 10.00 | ",
+  "f-steps-support=reset,completed 2091:91:0 3019:19:0 | completed | bbare refund-requested rfd_support_bbare 10.00; bbroke manual-review rfd_support_bbroke 10.00 Refund rfd_support_bbroke failed and has no recorded submission to resume. It needs manual review.; bparked manual-review rfd_support_bparked 10.00 Refund rfd_support_bparked is parked until an operator resumes it.; bpends processing rfd_support_bpends 10.00; bsent refund-requested rfd_support_bsent 10.00; feeless processing rfd_support_feeless 48.00; feepast processing rfd_support_feepast 58.70; feesilent processing rfd_support_feesilent 58.70; feestated processing rfd_support_feestated 58.70; full processing rfd_support_full 10.00; more processing rfd_support_more 10.00; part processing rfd_support_part 4.00; part2 processing rfd_support_part2 6.58; part3 skipped rfd_support_part3 10.58 Order has no remaining refundable amount while refund rfd_support_part, rfd_support_part2 has not completed.; shanded processing rfd_support_shanded 10.00; sunread processing rfd_support_sunread 10.00 | ",
   "f-current=current",
-  "g-cancellation=reset,completed 1024:24:0 211:54:0",
+  "g-cancellation=reset,completed 1024:24:0 215:55:0",
   "g-news= | ",
   "f-current=current",
-  "g-support=reset,completed 2086:86:0 3019:19:0",
+  "g-support=reset,completed 2091:91:0 3019:19:0",
   "g-news= | ",
   "q-cancellation=applied 1026:2:1 | after processing rfd_cancelled_after 10.00 | pay_after+refund-requested rfd_cancelled_after+refund-requested",
-  "q-support=applied 2092:6:3 | qremedy awaiting-return 10.00; safter processing rfd_support_safter 10.00 | pay_safter+refund-requested rfd_support_safter+refund-requested",
+  "q-support=applied 2097:6:3 | qremedy awaiting-return 10.00; safter processing rfd_support_safter 10.00 | pay_safter+refund-requested rfd_support_safter+refund-requested",
   "r-still=still blocked | still-blocked |  | ",
   "r-still-support=still blocked | still-blocked |  | ",
   "e-steps=reset,recovery stalled | Projection group 'payments.payments-support-refund-effect' cannot complete rebuild with blocked streams.",
   "r-resolved=resolved | resolved | noref processing rfd_cancelled_noref 10.00 | pay_noref+refund-requested rfd_cancelled_noref+refund-requested",
-  "r-after=applied 1026:0:0 225:4:0 |  | ",
+  "r-after=applied 1026:0:0 229:4:0 |  | ",
 ];
