@@ -27,7 +27,7 @@
 //! or available inventory of it.
 use crate::recovery::attempt_text;
 use corten::{
-    LiveResponse,
+    ClientIp, LiveResponse,
     extract::State,
     http::{HeaderMap, StatusCode},
     prelude::*,
@@ -220,6 +220,7 @@ pub(crate) async fn write(
     Caller(OfferReviewer(viewer)): Caller<OfferReviewer>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<ClientIp>,
     Params(route): Params<crate::app::url::offer_matches::OfferMatch<'_>>,
     Form(form): Form<OfferForm>,
 ) -> HtmlResult {
@@ -239,7 +240,7 @@ pub(crate) async fn write(
             };
             let attempt = cart_attempt::attempt_id(attempt_text(&form.attempt_id));
             let write = CartWrite::sell_list_add(&SellListLine::offer_match(&offer), None);
-            let outcome = match cart_attempt::submit(&caller, &attempt, &write).await {
+            let outcome = match cart_attempt::submit(&caller, &attempt, &write, client).await {
                 Ok(outcome) => outcome,
                 Err(StatusCode::UNAUTHORIZED) => return sign_in(&req),
                 Err(status) => return Err(corten::Error::status(status)),

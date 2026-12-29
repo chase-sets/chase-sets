@@ -39625,6 +39625,60 @@ async fn a_guests_pay_now_sends_the_buyers_address_as_the_contact_read_does() {
     }
 }
 
+/// The API limits these writes by the visitor's address. Sent without it they all count as this
+/// app's own, so one visitor could use up everyone's.
+#[tokio::test]
+async fn a_write_the_api_limits_by_address_names_the_visitors_own() {
+    const START: &str =
+        "order_ids=ord_pay&payment_method_category=card&balance_credit_mode=none&requested_balance_credit_amount=";
+    let sell = format!("market=sell&intent=add-product-to-sell-list&product={}&quantity=3", crate::api::segment(OFFERED));
+    let writes = || {
+        [
+            (post_signed_out(ITEM_CART, &buy_body("add-product", "1", VAULT, "", "")), GUEST_CART_ADD),
+            (post_signed_out(BULK, &format!("q=pika&attempt={BULK_ATTEMPT}")), GUEST_CART_BULK),
+            (
+                visitor_post(QUANTITY, Some(GUEST_LINES), &format!("attempt={KEY}&line_id=cli_pikachu&quantity=2")),
+                GUEST_CART_COMMANDS,
+            ),
+            (post_signed_out(SELL_LIST, &sell), GUEST_SELL_LIST),
+            (post_signed_out(LIST, &list_body(ATTEMPT, "400", "USD", "2")), DRAFT_INTENTS),
+            (post_signed_out(WATCH, &watch_body("listing", "300", "USD")), GUEST_ALERT_INTENTS),
+            (post("/account/payments/new", "payer", START, false), "/api/marketplace/account/payments"),
+            (
+                as_guest(Method::POST, "/checkout/payments/pay_failed", "intent=retry-payment"),
+                "/api/marketplace/account/checkout/recover",
+            ),
+        ]
+    };
+    let pilot = Pilot::new().await;
+    for peer in ["203.0.113.21", "198.51.100.34"] {
+        for (mut req, path) in writes() {
+            pilot.stand.calls.lock().unwrap().clear();
+            let at: std::net::SocketAddr = format!("{peer}:50000").parse().unwrap();
+            req.extensions_mut().insert(corten::PeerAddr(at));
+            let (status, _, html) = pilot.send(req).await;
+            assert_eq!(status, StatusCode::SEE_OTHER, "{path}: {html}");
+            let calls = pilot.stand.calls.lock().unwrap().clone();
+            let sent = calls.iter().find(|c| c.method == Method::POST && c.path == path).expect(path);
+            let named = sent.headers.get("x-forwarded-for").and_then(|v| v.to_str().ok());
+            assert_eq!(named, Some(peer), "{path}");
+        }
+    }
+}
+
+/// A line taken off a visitor's Sell List is limited by address too, on the Sell List's own page.
+#[tokio::test]
+async fn a_visitors_sell_list_change_names_their_address() {
+    let pilot = Pilot::new().await;
+    let mut req = post_signed_out(SELL_LIST_PAGE, "intent=remove-sell-list-line&lineId=sll_product");
+    req.headers_mut().insert(header::COOKIE, "chase_sets_anonymous_sell_list=anon_lines".parse().unwrap());
+    req.extensions_mut().insert(corten::PeerAddr("203.0.113.21:50000".parse().unwrap()));
+    let (_, _, html) = pilot.send(req).await;
+    let calls = pilot.stand.calls.lock().unwrap().clone();
+    let sent = calls.iter().find(|c| c.method == Method::POST && c.path.starts_with(GUEST_SELL_LIST)).expect(&html);
+    assert_eq!(sent.headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()), Some("203.0.113.21"), "{}", sent.path);
+}
+
 /// Sign in, offered for an email that already has an account, comes back to the page as it was,
 /// its query kept; the form posts there too.
 #[tokio::test]
