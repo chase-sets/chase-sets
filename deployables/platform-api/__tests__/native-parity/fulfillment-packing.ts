@@ -385,15 +385,24 @@ export async function bodies(bench: Bench) {
       await align(bench);
     }
   // JavaScript reads these, and the native host does not. Neither is taken for an empty body.
-  for (const [name, body] of [
-    ["half of a character", '{"confirmedQuantity":2,"note":"\\ud800"}'],
-    ["a number past all others", '{"confirmedQuantity":2,"note":1e999}'],
-  ] as const) {
-    const shipment = await begun(bench, [started]);
-    const before = await stored(bench);
-    await compare.alone(`a line with ${name}`, "native", ask(bench, shipment, { to, body }), "front", 400);
-    compare.note(`a line with ${name}`, (await stored(bench)) === before ? null : "is stored");
-  }
+  for (const [what, events, path] of [
+    ["a line", [started], to],
+    ["a box", [started, confirmed], "pack"],
+    ["a label", [prepared], "label"],
+    ["an exception", away, "exception"],
+    ["a return", away, "return"],
+  ] as const satisfies readonly (readonly [string, readonly Stored[], string])[])
+    for (const [said, body] of [
+      ["half of a character", '{"exceptionType":"other","note":"\\ud800"}'],
+      ["a number past all others", '{"exceptionType":"other","note":1e999}'],
+    ] as const) {
+      const name = `${what} with ${said}`;
+      const shipment = await begun(bench, events);
+      const before = await stored(bench);
+      const { text } = await compare.alone(name, "native", ask(bench, shipment, { to: path, body }), "front", 400);
+      compare.note(name, text.includes(ours) ? null : text);
+      compare.note(name, (await stored(bench)) === before ? null : "is stored");
+    }
 }
 
 /** Those who act for another account than the owner's. */
@@ -471,6 +480,30 @@ export async function histories(bench: Bench) {
       if (seller) await page(bench, made, { seller_account_id: seller });
       await compare.same(`${change.to} of a shipment ${name}`, status, ask(bench, made, change));
     }
+
+  // What a shipment was made without is no reason to refuse it, but for what is null.
+  for (const [name, missing] of [
+    ["an order", "orderId"],
+    ["a buyer", "buyerAccountId"],
+    ["a destination", "shippingDestinationSnapshot"],
+  ] as const)
+    for (const nothing of [undefined, null])
+      for (const [change, events] of [
+        [start, []],
+        [dispatch, box],
+        [deliver, away],
+        [cancel, [started, calledOff]],
+      ] as const) {
+        made += 1;
+        const [type, data] = making(made);
+        await tell(bench, made, [[type, { ...data, [missing]: nothing }], ...events]);
+        await page(bench, made);
+        const request = ask(bench, made, change);
+        const { typescript, native } = await compare.ask(request);
+        const who = `${change.to} of a shipment with ${nothing === null ? "null for" : "no"} ${name}`;
+        compare.note(who, typescript.status === native.status ? null : `is ${typescript.status} and ${native.status}`);
+        compare.note(who, compare.twins.difference(typescript.text, native.text));
+      }
 
   let reviews = 0;
   const review = async (status: string, ...shipments: readonly number[]) => {

@@ -101,14 +101,16 @@ fn read(step: Step, bytes: &[u8]) -> Result<Option<Value>, Failed> {
     if body.is_some() {
         return Ok(body);
     }
-    // These two take a body that is no JSON for an empty object.
-    if !matches!(step, Step::Line | Step::Return) {
-        return Err(Failed("a body that is not JSON".into()));
-    }
     let text = String::from_utf8_lossy(bytes);
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    let is_json = serde_json::from_str::<IgnoredAny>(text).is_ok();
-    Ok((!is_json).then(|| json!({})))
+    if serde_json::from_str::<IgnoredAny>(text).is_ok() {
+        return Ok(None);
+    }
+    match step {
+        // These two take a body that is no JSON for an empty object.
+        Step::Line | Step::Return => Ok(Some(json!({}))),
+        _ => Err(Failed("a body that is not JSON".into())),
+    }
 }
 /// `String(body[name] ?? usual)`. None where it throws.
 fn text(body: &Value, name: &str, usual: &str) -> Option<String> {
@@ -465,14 +467,22 @@ mod tests {
             for none in ["", "{", "confirmed=true", "[1,]"] {
                 assert_eq!(read(step, none.as_bytes()), empty, "{none}");
             }
-            // JavaScript reads these, so they are not taken for an empty object.
-            for odd in [r#"{"a":"\ud800"}"#, r#"{"confirmedQuantity":1e999}"#] {
-                assert_eq!(read(step, odd.as_bytes()), Ok(None), "{odd}");
-            }
         }
         for step in [Step::Pack, Step::Label, Step::Except] {
             assert!(read(step, b"").is_err());
-            assert!(read(step, br#"{"a":"\ud800"}"#).is_err());
+            assert!(read(step, b"{").is_err());
+        }
+        for step in [
+            Step::Line,
+            Step::Return,
+            Step::Pack,
+            Step::Label,
+            Step::Except,
+        ] {
+            // JavaScript reads these, so they are neither broken nor taken for an empty object.
+            for odd in [r#"{"a":"\ud800"}"#, r#"{"confirmedQuantity":1e999}"#] {
+                assert_eq!(read(step, odd.as_bytes()), Ok(None), "{odd}");
+            }
         }
         assert!(read(Step::Line, b"null").is_err());
         assert_eq!(read(Step::Return, b"null"), Ok(Some(Value::Null)));
