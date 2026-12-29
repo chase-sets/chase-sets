@@ -30,7 +30,6 @@ describe("channel-allocation-preserved-contracts", () => {
       "found",
       "correction",
       "intake",
-      "return-restocked",
     ]);
     expect(inventoryOfflineSaleChannels).toEqual(["in-store", "card-show", "other"]);
   });

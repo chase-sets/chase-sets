@@ -1,7 +1,8 @@
 # Public Presence API
 
-Eight reads and five changes: what visitors see of the waitlist and the promo bar, what the staff who look
-after both see, and the messages they put up. They are for the [native platform API](../../../../../deployables/platform-api/native/README.md). The
+Eight reads and seven changes: what visitors see of the waitlist and the promo bar, what the staff who look
+after both see, the messages they put up, what a seller on the waitlist says they have, and the waves that are
+let in. They are for the [native platform API](../../../../../deployables/platform-api/native/README.md). The
 TypeScript routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `public-presence`. Both read
 and write the same tables, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT` hands single
 routes back, such as `PUT /api/public-presence/admin/promo-bar-messages/{messageId}`.
@@ -18,16 +19,17 @@ routes back, such as `PUT /api/public-presence/admin/promo-bar-messages/{message
 | `POST /admin/promo-bar-messages` | `public-presence.view` | `promo.rs`, with `message.rs` |
 | `PUT` and `DELETE /admin/promo-bar-messages/{messageId}` | `public-presence.view` | `promo.rs`, with `message.rs` |
 | `POST /admin/promo-bar-messages/{messageId}/activate` and `/deactivate` | `public-presence.view` | `promo.rs` |
+| `POST /waitlist/{signupId}/cohort-quality` | nothing | `cohort.rs`, with `signup.rs` |
+| `POST /admin/waitlist/waves/{waveNumber}/admit` | `public-presence.manage` | `admission.rs`, with `signup.rs` |
 
-`waves.rs` reads the policy of the waves for `/metrics`, and `addresses.rs` counts who asks for a
-`/referral-summary`.
+`waves.rs` reads the policy of the waves, and `addresses.rs` counts who asks for a `/referral-summary` and who
+tells a `/cohort-quality`.
 
 ## What the host relays
 
 1. `GET /policy-values`, which is put together from the policies of other contexts and names its own
    `Cache-Control`.
-2. What the waitlist is told: a signup, what someone sells, a referral link, a wave that is let in and what a
-   visitor did on the page.
+2. A signup, a referral link and what a visitor did on the page.
 
 A test fails when the context has a route that is neither served nor in this list.
 
@@ -41,7 +43,11 @@ The host reads `DATABASE_URL_PUBLIC_PRESENCE`. Its login needs `SELECT` on:
 4. `event_projection_blocked_streams`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
 
-For the changes it needs `INSERT`, `UPDATE` and `DELETE` on `public_presence_promo_bar_messages` besides.
+For the changes of messages it needs `INSERT`, `UPDATE` and `DELETE` on `public_presence_promo_bar_messages`
+besides, and for the other two:
+
+1. `INSERT` on `event_store_events`, and `USAGE` on `event_store_events_global_position_seq`.
+2. `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`.
 
 With `READ_CONSISTENCY_HANDLED_EVENTS_ENABLED` it also needs what the host's README lists for that setting.
 The projection behind the waitlist's mail reads Identity too, so a read after a write of Identity's then
@@ -85,7 +91,7 @@ looks into Identity's `event_store_events`.
 15. `/admin/waitlist/export` is a file of the first 500 signups that `/admin/waitlist` would list. It takes the
     same `role`, `interest`, `search` and `sort`, and passes over a page.
 
-Of a change:
+Of a change of a message:
 
 1. Each is one statement on one row, and no event. It waits for nothing, and of two at once the later one
    holds. A `PUT` replaces the whole message, but for its id and when it was made.
@@ -104,6 +110,32 @@ Of a change:
 7. A null character is refused in words of this host's own, and so are a number that does not fit and a
    `title` or `displayOrder` with a `toString` of its own.
 8. What the database fails at is 500, where the TypeScript answers 400 to a `POST` or a `PUT`.
+
+Of `/cohort-quality` and `/admit`:
+
+1. Both read the signup's events, decide, and store at most one event more. They wait for nothing. When
+   somebody else changed the signup meanwhile, nothing is stored and the caller is told so with 409 `conflict`.
+   Whoever lost an answer may ask again, and nothing is stored twice.
+2. What a signup sells is changed by whoever shows the `answersKey` it was answered with. The first event of the
+   stream that the digest of the signup's address names holds a digest of the key. A signup nobody made, one from
+   before these streams and a wrong key are refused in the same words, 400 `validation_failed`. No log has the key.
+3. A visitor tells what they sell under the context's own ids, as in the TypeScript, and a wave is let in under
+   the caller's. The events do not name the trace of the request, as there.
+4. A part that is not told keeps what it was, and games and sizes nobody can have are dropped. Without a shop
+   there is no address of one. Whoever only buys is answered `saved`, and nothing is stored.
+5. An address may tell something 60 times in 10 minutes, counted apart from what it asks, and each host counts
+   for itself.
+6. A body that is no JSON object is 400 `validation_failed`. Only `/admit` takes an empty one, which says nothing.
+   What the TypeScript fails at with 500 is 400 `validation_failed` too: a number no double holds, half of a
+   surrogate pair, a game without a text, a share that no number can be made of, and a shop's address with a null
+   character, which is refused in words of this host's own.
+7. A wave is let in from its day on. The first needs a campaign that brought enough, and the others the report
+   the policy asks for. The numbers of the campaign are read for the first wave alone.
+8. Everyone is let in on their own, so what came before a failure stays, and whoever asks again goes on from
+   there. A wave whose rows are not there yet can name somebody of the wave before, and is 409 then.
+9. The policy is read again for every request. A document that holds no such waves is 409
+   `wave_admission_blocked`, and one with a day that only JavaScript reads is 500, where the TypeScript compares it.
+10. A history of more than 100,000 events is 500.
 
 ## Proof
 

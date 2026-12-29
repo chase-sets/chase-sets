@@ -148,6 +148,8 @@ export function isInventoryAdjustmentReason(value: unknown): value is InventoryA
   return inventoryAdjustmentReasons.includes(value as InventoryAdjustmentReason);
 }
 
+/** What a person or an agent may choose. An external channel sale and a restocked return are recorded by their own
+ * commands, which know the sale or the order. */
 export const inventoryCallerSelectableAdjustmentReasons = [
   "sold-offline",
   "damaged",
@@ -155,7 +157,6 @@ export const inventoryCallerSelectableAdjustmentReasons = [
   "found",
   "correction",
   "intake",
-  "return-restocked",
 ] as const satisfies readonly InventoryAdjustmentReason[];
 
 export type InventoryCallerSelectableAdjustmentReason = (typeof inventoryCallerSelectableAdjustmentReasons)[number];

@@ -62,7 +62,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME,
             "function rowIdForBatchRow",
             "export function indexInventoryImportCommitRows",
-            0x0a8a_b5b5_7b69_36f1,
+            0xc0ec_7d44_99a2_8af7,
         ),
         (
             RUNTIME,

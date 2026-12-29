@@ -4,6 +4,7 @@ const reads = () => import("./native-parity/public-presence-reads");
 const rows = () => import("./native-parity/public-presence-stored");
 const changes = () => import("./native-parity/public-presence-changes");
 const writes = () => import("./native-parity/public-presence-writes");
+const signups = () => import("./native-parity/public-presence-signups");
 
 describeParity(
   "the native host answers for Public Presence",
@@ -29,8 +30,18 @@ describeParity(
     "hosts that die and callers who leave": async () => (await writes()).failures,
     "many changes at once": async () => (await writes()).races,
     "relayed requests": async () => (await changes()).relayed,
+    "what tells nothing new": async () => (await signups()).untold,
+    "whoever has no key": async () => (await signups()).strangers,
+    "every caller on what is told": async () => (await signups()).writers,
+    "what sellers tell": async () => (await signups()).told,
+    "how often one address may tell": async () => (await signups()).limited,
+    "signups somebody else holds": async () => (await signups()).heldUp,
+    "hosts that die while something is told": async () => (await signups()).failures,
+    "a wave before there are enough": async () => (await signups()).tooFew,
     "a campaign that brought enough": async () => (await changes()).enough,
+    "waves that are let in": async () => (await signups()).admitted,
     "everything stored": async () => (await changes()).stored,
+    "many who tell and let in at once": async () => (await signups()).races,
     "nothing at all": async () => (await changes()).empty,
   },
 );

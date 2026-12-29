@@ -3,25 +3,31 @@
 use crate::{
     NAME,
     addresses::{self, Addresses},
-    campaign, promo, standing,
+    admission, campaign, cohort, promo,
+    signup::Maker,
+    standing,
     waitlist::{self, Count},
-    waves,
+    waves::{self, Refusal},
 };
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
-    Rule, Subscription, Waits, coerce,
+    Rule, Subscription, Waits, coerce, rows,
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{Pool, now};
+use chase_sets_projection_runner::js;
 use http::{Method, StatusCode};
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 const COUNT: &str = "/api/public-presence/waitlist/count";
 const STANDING: &str = "/api/public-presence/waitlist/{signupId}/referral-summary";
+const COHORT: &str = "/api/public-presence/waitlist/{signupId}/cohort-quality";
 const PROMO_BAR: &str = "/api/public-presence/promo-bar-messages";
 const WAITLIST: &str = "/api/public-presence/admin/waitlist";
 const METRICS: &str = "/api/public-presence/admin/waitlist/metrics";
 const EXPORT: &str = "/api/public-presence/admin/waitlist/export";
 const CAMPAIGN: &str = "/api/public-presence/admin/waitlist/campaign-analytics";
+const ADMIT: &str = "/api/public-presence/admin/waitlist/waves/{waveNumber}/admit";
 const MESSAGES: &str = "/api/public-presence/admin/promo-bar-messages";
 const MESSAGE: &str = "/api/public-presence/admin/promo-bar-messages/{messageId}";
 const ACTIVATE: &str = "/api/public-presence/admin/promo-bar-messages/{messageId}/activate";
@@ -29,66 +35,73 @@ const DEACTIVATE: &str = "/api/public-presence/admin/promo-bar-messages/{message
 
 pub const TOO_MANY: &str = "Too many waitlist requests. Try again in a few minutes.";
 
-/// These name nothing they wait for, so each waits for everything the context projects.
-const fn of_visitors(path: &'static str) -> Rule {
+/// For everyone. A read here names nothing it waits for, so it waits for everything the context
+/// projects.
+const fn open(method: Method, path: &'static str, waits: Waits) -> Rule {
     Rule {
-        method: Method::GET,
+        method,
         path,
         access: Access::Open,
         refusals: Refusals {
             signed_out: None,
             forbidden: None,
         },
-        waits: Waits::All,
-    }
-}
-
-const OF_STAFF: Refusals = Refusals {
-    signed_out: Some("Sign in to review waitlist signups."),
-    forbidden: Some("You do not have access to waitlist signups."),
-};
-
-const fn of_staff(path: &'static str, waits: Waits) -> Rule {
-    Rule {
-        method: Method::GET,
-        path,
-        access: Access::Permission("public-presence.view"),
-        refusals: OF_STAFF,
         waits,
     }
 }
 
-/// A change of a message is written to its row alone, so it waits for nothing.
-const fn change(method: Method, path: &'static str) -> Rule {
+const fn of_staff(method: Method, path: &'static str, access: Access, waits: Waits) -> Rule {
     Rule {
         method,
         path,
-        access: Access::Permission("public-presence.view"),
-        refusals: OF_STAFF,
-        waits: Waits::None,
+        access,
+        refusals: Refusals {
+            signed_out: Some("Sign in to review waitlist signups."),
+            forbidden: Some("You do not have access to waitlist signups."),
+        },
+        waits,
     }
+}
+
+const VIEW: Access = Access::Permission("public-presence.view");
+
+const fn read(path: &'static str, waits: Waits) -> Rule {
+    of_staff(Method::GET, path, VIEW, waits)
+}
+
+/// A change of a message is written to its row alone, so it waits for nothing.
+const fn change(method: Method, path: &'static str) -> Rule {
+    of_staff(method, path, VIEW, Waits::None)
 }
 
 pub static CONTEXT: Context = Context {
     mount: &Mount {
         name: NAME,
         rules: &[
-            of_visitors(COUNT),
-            of_visitors(STANDING),
-            of_visitors(PROMO_BAR),
-            of_staff(
+            open(Method::GET, COUNT, Waits::All),
+            open(Method::GET, STANDING, Waits::All),
+            open(Method::GET, PROMO_BAR, Waits::All),
+            read(
                 WAITLIST,
                 Waits::On(&["public-presence-waitlist-projection"]),
             ),
-            of_staff(EXPORT, Waits::All),
-            of_staff(METRICS, Waits::All),
-            of_staff(CAMPAIGN, Waits::All),
-            of_staff(MESSAGES, Waits::All),
+            read(EXPORT, Waits::All),
+            read(METRICS, Waits::All),
+            read(CAMPAIGN, Waits::All),
+            read(MESSAGES, Waits::All),
             change(Method::POST, MESSAGES),
             change(Method::PUT, MESSAGE),
             change(Method::DELETE, MESSAGE),
             change(Method::POST, ACTIVATE),
             change(Method::POST, DEACTIVATE),
+            // These two are decided by the events of a signup, and wait for nothing either.
+            open(Method::POST, COHORT, Waits::None),
+            of_staff(
+                Method::POST,
+                ADMIT,
+                Access::Permission("public-presence.manage"),
+                Waits::None,
+            ),
         ],
         relayed: &[],
         projections: PROJECTIONS,
@@ -144,7 +157,9 @@ const PROJECTIONS: &[Projection] = &[
 struct Routes {
     db: Pool,
     count: Count,
-    addresses: Addresses,
+    /// Who asks where a signup stands, and who tells what one sells.
+    asking: Addresses,
+    telling: Addresses,
 }
 
 impl Routes {
@@ -152,7 +167,8 @@ impl Routes {
         Self {
             db: hosted.database(NAME),
             count: Count::default(),
-            addresses: Addresses::default(),
+            asking: Addresses::default(),
+            telling: Addresses::default(),
         }
     }
 }
@@ -170,21 +186,18 @@ impl Routes {
             _ if matches!(rule.waits, Waits::None) => self.change(rule, call).await,
             COUNT => self.count.read(db).await,
             STANDING => {
-                if self.addresses.is_over(&addresses::of(&call)) {
-                    return Ok(Answer::error(
-                        StatusCode::TOO_MANY_REQUESTS,
-                        "rate_limited",
-                        TOO_MANY,
-                    ));
+                if self.asking.is_over(&addresses::of(&call)) {
+                    return Ok(too_many());
                 }
                 standing::read(db, call.params.get("signupId")).await
             }
             PROMO_BAR => promo::shown(db).await,
             WAITLIST => waitlist::list(db, &call.query).await,
             EXPORT => waitlist::export(db, &call.query).await,
-            METRICS => match waves::in_force(db).await? {
-                Ok(waves) => waitlist::metrics(db, &waves).await,
-                Err(refusal) => Ok(refusal),
+            METRICS => match waves::in_force(db, &now()).await? {
+                Ok(policy) => waitlist::metrics(db, &policy.waves).await,
+                Err(Refusal::Told(message)) => Ok(cohort::refused(&message)),
+                Err(Refusal::Thrown) => Err(rows::unread()),
             },
             CAMPAIGN => campaign::read(db).await,
             MESSAGES => promo::all(db).await,
@@ -198,20 +211,52 @@ impl Routes {
             (&Method::DELETE, MESSAGE) => return promo::delete(db, id).await,
             (_, ACTIVATE) => return promo::show(db, id, true).await,
             (_, DEACTIVATE) => return promo::show(db, id, false).await,
+            (_, COHORT) if self.telling.is_over(&addresses::of(&call)) => return Ok(too_many()),
+            // Whom or what a path names comes before what is said of it.
+            (_, COHORT) if !standing::is_id(call.params.get("signupId")) => {
+                return Ok(cohort::refused(standing::NO_ID));
+            }
+            (_, ADMIT) if admission::wave(call.params.get("waveNumber")).is_none() => {
+                return Ok(cohort::refused(admission::NO_WAVE));
+            }
             _ => {}
         }
         let body = match call.body.read().await {
             Ok(body) => body,
             Err(refused) => return Ok(refused),
         };
-        // One that is not JSON says nothing, as in the TypeScript, and so has no title.
-        let body = coerce::parse(&body).unwrap_or_default();
+        let body = match rule.path {
+            // The first wave needs no report, so a request without a body is whole.
+            ADMIT if js::trim(&String::from_utf8_lossy(&body)).is_empty() => json!({}),
+            COHORT | ADMIT => match coerce::parse(&body).filter(Value::is_object) {
+                Some(body) => body,
+                None => return Ok(cohort::refused(standing::NO_ID)),
+            },
+            _ => said(&body),
+        };
+        let maker = Maker::new(call.caller.as_ref(), call.commits);
         match (&rule.method, rule.path) {
+            (_, COHORT) => cohort::tell(db, call.params.get("signupId"), &body, &maker).await,
+            (_, ADMIT) => admission::admit(db, call.params.get("waveNumber"), &body, &maker).await,
             (&Method::POST, MESSAGES) => promo::create(db, &body).await,
             (&Method::PUT, MESSAGE) => promo::update(db, id, &body).await,
             _ => Err(unhandled()),
         }
     }
+}
+
+/// Of a message, a body that is no JSON says nothing, as in the TypeScript. One with half of a surrogate pair is
+/// null, which is refused: nothing of it could be stored, and nobody may be told that it was.
+fn said(body: &[u8]) -> Value {
+    let is_half = || {
+        body.windows(3)
+            .any(|three| three.eq_ignore_ascii_case(b"\\ud"))
+    };
+    coerce::parse(body).unwrap_or_else(|| if is_half() { Value::Null } else { json!({}) })
+}
+
+fn too_many() -> Answer {
+    Answer::error(StatusCode::TOO_MANY_REQUESTS, "rate_limited", TOO_MANY)
 }
 
 fn unhandled() -> Failed {
@@ -222,7 +267,7 @@ fn unhandled() -> Failed {
 mod tests {
     use super::*;
     use crate::message;
-    use chase_sets_api_mounts::{Body, Caller, Commits, Limits, Query};
+    use chase_sets_api_mounts::{Body, Caller, Commits, Limits, Query, Unread};
     use http::{HeaderMap, HeaderValue};
     use std::{collections::HashMap, time::Duration};
 
@@ -274,6 +319,7 @@ mod tests {
         for rule in CONTEXT.mount.rules {
             let path = rule.path.replace("{signupId}", "wls_1");
             let path = path.replace("{messageId}", "pbm_1");
+            let path = path.replace("{waveNumber}", "1");
             let call = saying(rule, &path, "", r#"{ "title": "a" }"#);
             let told = handlers().answer(rule, call).await;
             assert!(told.is_err(), "{path}");
@@ -322,23 +368,85 @@ mod tests {
         }
     }
 
-    /// Asking for an id that cannot be one counts too.
     #[tokio::test]
-    async fn an_address_asks_sixty_times_and_no_more() {
-        let (handlers, rule) = (handlers(), rule(STANDING));
-        let ask = async |address: &'static str| {
-            let mut call = call(rule, &STANDING.replace("{signupId}", "none"), "");
-            let address = HeaderValue::from_static(address);
-            call.headers.insert("x-forwarded-for", address);
-            handlers.clone().answer(rule, call).await.unwrap()
-        };
-        for _ in 0..60 {
-            assert_eq!(ask("192.0.2.1, 10.0.0.1").await.status, 400);
+    async fn a_change_that_cannot_be_is_refused_without_the_database() {
+        for (path, at, body, status, code) in [
+            (COHORT, "wls_A", "{}", 400, "validation_failed"),
+            (COHORT, "1", "", 400, "validation_failed"),
+            (COHORT, "wls_1", "null", 400, "validation_failed"),
+            (COHORT, "wls_1", "", 400, "validation_failed"),
+            (COHORT, "wls_1", "[]", 400, "validation_failed"),
+            (
+                COHORT,
+                "wls_1",
+                r#"{ "storeUrl": "\uD800" }"#,
+                400,
+                "validation_failed",
+            ),
+            (ADMIT, "4", "{}", 400, "validation_failed"),
+            (ADMIT, "one", "null", 400, "validation_failed"),
+            (ADMIT, "1", "null", 400, "validation_failed"),
+            (ADMIT, "1", "[]", 400, "validation_failed"),
+            (ADMIT, "2", "{", 400, "validation_failed"),
+            (
+                ADMIT,
+                "2",
+                r#"{ "checkoutFailureRatePercent": { "toString": 1 } }"#,
+                400,
+                "validation_failed",
+            ),
+        ] {
+            let rule = rule(path);
+            let (start, _) = path.split_once('{').unwrap();
+            let (_, end) = path.split_once('}').unwrap();
+            let call = saying(rule, &format!("{start}{at}{end}"), "", body);
+            let refused = handlers().answer(rule, call).await.unwrap();
+            assert_eq!(refused.status, status, "{path} of {at}");
+            assert_eq!(refused.body["error"]["code"], code, "{path} of {at}");
         }
-        let refused = ask("192.0.2.1").await;
-        assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
-        assert_eq!(refused.body["error"]["code"], "rate_limited");
-        assert!(refused.headers.is_empty());
-        assert_eq!(ask("192.0.2.2").await.status, 400);
+    }
+
+    /// A path that names nothing is refused before a body that cannot be read.
+    #[tokio::test]
+    async fn a_path_that_names_nothing_is_told_before_the_body_is_read() {
+        for (path, status) in [
+            ("/api/public-presence/waitlist/wls_A/cohort-quality", 400),
+            ("/api/public-presence/waitlist/wls_1/cohort-quality", 413),
+            ("/api/public-presence/admin/waitlist/waves/4/admit", 400),
+            ("/api/public-presence/admin/waitlist/waves/1/admit", 413),
+        ] {
+            let of = match path.contains("/waves/") {
+                true => ADMIT,
+                false => COHORT,
+            };
+            let rule = rule(of);
+            let mut call = call(rule, path, "");
+            call.body = Body::new(async { Err(Unread::TooLarge) });
+            let refused = handlers().answer(rule, call).await.unwrap();
+            assert_eq!(refused.status, status, "{path}");
+        }
+    }
+
+    /// An id that cannot be one counts too, and asking does not count as telling.
+    #[tokio::test]
+    async fn an_address_asks_sixty_times_and_tells_as_often() {
+        let handlers = handlers();
+        for path in [STANDING, COHORT] {
+            let rule = rule(path);
+            let ask = async |address: &'static str| {
+                let mut call = call(rule, &path.replace("{signupId}", "none"), "");
+                let address = HeaderValue::from_static(address);
+                call.headers.insert("x-forwarded-for", address);
+                handlers.clone().answer(rule, call).await.unwrap()
+            };
+            for _ in 0..60 {
+                assert_eq!(ask("192.0.2.1, 10.0.0.1").await.status, 400);
+            }
+            let refused = ask("192.0.2.1").await;
+            assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
+            assert_eq!(refused.body["error"]["code"], "rate_limited");
+            assert!(refused.headers.is_empty());
+            assert_eq!(ask("192.0.2.2").await.status, 400);
+        }
     }
 }
