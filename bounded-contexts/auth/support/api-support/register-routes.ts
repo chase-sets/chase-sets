@@ -10,6 +10,7 @@ import {
   upsertActiveAuthIdentityMembershipMirror,
   upsertRegisteredAuthIdentityUserMirror,
 } from "../auth-support/identity-projection";
+import { passwordWeakness } from "../../features/sign-in/domain/password-strength";
 import {
   getPasswordCredentialByUserId,
   readSignInClock,
@@ -25,6 +26,7 @@ import {
   readIdentityMutationConflict,
   readRegistrationConsentRejection,
   readIdentityDisplayNameRejection,
+  weakPassword,
   type AuthApiApp,
 } from "./support";
 import { requireRegistrationAdmission } from "./registration-gates";
@@ -36,12 +38,16 @@ const registrationIpRateLimiter = createConfiguredInMemoryRateLimiter("auth.regi
 
 export function registerRegistrationRoutes(app: AuthApiApp, services: AuthServices) {
   app.post("/register", async (c) => {
+    const body = await c.req.json();
+    // Refused before the limit counts it: three tries an hour are few for someone choosing a password.
+    const weakness = body.password ? passwordWeakness(String(body.password)) : null;
+    if (weakness) return c.json(weakPassword(weakness), 400);
+
     const rateLimitDecision = registrationIpRateLimiter.check(publicClientRequestKey(c.req.raw));
     if (rateLimitDecision.limited) {
       return rateLimitExceededJsonResponse("auth.register.ip", rateLimitDecision);
     }
 
-    const body = await c.req.json();
     const email = services.identity.normalizeEmail(String(body.email ?? ""));
     const admission = await requireRegistrationAdmission(services, email);
     if (!admission.ok) {

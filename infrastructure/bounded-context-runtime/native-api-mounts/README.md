@@ -6,10 +6,19 @@ context's crate depends on this one and on no web framework, and the host depend
 
 A rule with a parameter also matches the fixed paths beside it: `/payouts/{id}` takes
 `/payouts/forecast`. `Mount::relayed` names the ones the context does not answer. The host looks
-there before all rules, so an entry wins over the most specific of them. An entry may have
-parameters, and one for `GET` counts for `HEAD` too. One with `asked` counts only where the query
-asks for that, so a rule can answer the rest of the same path. A request that no rule matches is relayed
-without an entry.
+there before all rules, so an entry wins over the most specific of them. It does not count while
+another context with a rule for exactly that path is enabled, so a context may relay a route of
+another by name until that one answers it. An entry may have parameters, and one for `GET` counts for
+`HEAD` too. A request that no rule matches is relayed without an entry.
+
+An entry with `asked` counts only for some requests, so a rule can answer the rest of the same path:
+
+1. `Asked::Query`: the query gives a name a value.
+2. `Asked::Header`: a header is there.
+3. `Asked::NoHeader`: a header is not there, such as the `Idempotency-Key` a write is only served with.
+
+A header that is there and empty is there, as it is to Hono. The choice is made before the caller is
+known and before the body is read.
 
 When a handler runs, the host has already:
 
@@ -25,8 +34,13 @@ A handler answers an `Answer`, or `Failed` for what its caller should learn noth
 logs the text and answers 500. It records what it commits in `Call::commits`, after the commit, and
 the host turns that into the `Chase-Sets-Commit-*` headers.
 
+A context whose routes tell callers apart by role implements `Answers::answer_acting`, which the host
+calls with the caller's membership, role and own session. For every other context it is `answer`.
+`Acting::is_platform_admin` says whether the caller is a platform administrator.
+
 Also here, because handlers of several contexts need them: `Query` reads a query string as Hono
-does, `coerce` holds JavaScript's conversions, `money` counts in whole cents, and `Limiter` is the policy-backed rate limiter.
+does, and `Query::raw` is the text for a route that reads it otherwise; `coerce` holds JavaScript's
+conversions, `money` counts in whole cents, and `Limiter` is the policy-backed rate limiter.
 
 About the wait:
 
@@ -47,8 +61,9 @@ About the wait:
    A test there writes it and compares it:
    `pnpm exec vitest run __tests__/native-handled-events.test.ts -u` in `deployables/platform-api`.
    A context that is not in it waits for checkpoints as before, so a new one is right before it is
-   added to that test's list. A reaction, `Waits::Through` and a source whose database the
-   `Context` does not name wait for checkpoints too.
+   added to that test's list. A reaction, `Waits::Through` and a source whose database the host
+   does not have wait for checkpoints too. The host has those of Auth, Identity and Platform
+   Operations and of every context it answers, whether or not the `Context` names them.
 7. Some routes give up at a time of their own instead of the host's. `route-waits.json` lists them with
    their limits. A context's rules do not repeat them, so a route has them from its first day. The list
    is the TypeScript API's `CRITICAL_READ_CONSISTENCY_ROUTE_TUNING`, and a test there writes and

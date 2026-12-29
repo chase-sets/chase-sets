@@ -33,9 +33,13 @@ TypeScript's own to the last digit.
   setting and clearing overrides, stay in TypeScript.
 - `postgres::resolve` refuses a request while Commercial Terms has no row for its
   account (`account-terms`), or while the fee schedule or the account's own agreement
-  states a share that is no whole number (`fee-document`). Terms that are only late are
-  not unavailable ones: the caller has to ask again later. Other accounts are answered.
-  Only while Commercial Terms cannot be read at all does the page wait (`Error::Source`).
+  states a share that is no whole number, or too large for one (`fee-document`). Terms
+  that are only late are not unavailable ones: the caller has to ask again later. Other
+  accounts are answered, and so is one that is not active, whose terms no record would
+  change. Only while Commercial Terms cannot be read at all does the page wait
+  (`Error::Source`). `resolveFromRecordedTerms` waits for the same two.
+- `postgres::resolve_now` is for a caller that has to answer now. An account without a
+  row there has no Economics, as in the TypeScript.
 - Purchases and sales outside the policy's window, and excluded sales, are not read.
 - The policy is read again for every page. The TypeScript may take the one its cache
   still holds.

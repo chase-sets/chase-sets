@@ -28,6 +28,7 @@ pub mod money;
 pub mod nav;
 pub mod numeric_value;
 pub mod post_write;
+pub mod printing;
 pub mod realtime;
 pub mod receipt;
 #[cfg(feature = "web-ui")]

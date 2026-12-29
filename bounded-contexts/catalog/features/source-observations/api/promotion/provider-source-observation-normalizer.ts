@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { JsonObject, JsonValue } from "@chase-sets/primitives/json";
+import { isCatalogDate } from "../../../../support/runtime-support/catalog-dates";
 import { magicBasicLandRarity } from "./magic-basic-land-rarity";
 import {
   catalogNaturalKeyNormalizationContract,
@@ -79,8 +80,12 @@ export function normalizeCatalogProviderSourceObservation(input: {
     "sourceObservation.sourceUrl",
     diagnostics,
   );
-  const sourceUpdatedAt = asOptionalString(
-    evaluate("sourceObservation.sourceUpdatedAt", input.contract.sourceObservation.sourceUpdatedAt),
+  const sourceUpdatedAt = asOptionalDate(
+    asOptionalString(
+      evaluate("sourceObservation.sourceUpdatedAt", input.contract.sourceObservation.sourceUpdatedAt),
+      "sourceObservation.sourceUpdatedAt",
+      diagnostics,
+    ),
     "sourceObservation.sourceUpdatedAt",
     diagnostics,
   );
@@ -139,6 +144,9 @@ export function normalizeCatalogProviderSourceObservation(input: {
     // Neither provider hashes rarity, so without this an existing item would never look changed.
     hashMaterial.push({ rarity: publisherRarity });
   }
+  const unreadableName = unreadableScryfallName(input.payload);
+  // The hash holds only the English name, so a card first recorded by such a name would never look changed.
+  if (unreadableName !== null) hashMaterial.push({ unreadableName });
 
   return {
     observation: {
@@ -162,6 +170,12 @@ export function normalizeCatalogProviderSourceObservation(input: {
     },
     diagnostics,
   };
+}
+
+/** The printed name the Scryfall adapter set aside because it is not text a collector can read. */
+function unreadableScryfallName(payload: JsonValue): string | null {
+  const card = (payload as { card?: { unreadable_printed_name?: JsonValue } } | null)?.card;
+  return typeof card?.unreadable_printed_name === "string" ? card.unreadable_printed_name : null;
 }
 
 function validateNormalizedObservationContract(
@@ -410,6 +424,25 @@ function asOptionalString(
     path,
     redaction: "none",
     diagnosticText: "Provider mapping value must resolve to a string or null.",
+  });
+  return null;
+}
+
+/** Leaves out a date that does not exist. The observation is still worth recording without it. */
+function asOptionalDate(
+  value: string | null,
+  path: string,
+  diagnostics: CatalogProviderMappingInterpreterDiagnostic[],
+): string | null {
+  if (value === null || isCatalogDate(value)) {
+    return value;
+  }
+
+  diagnostics.push({
+    code: "transform-type-mismatch",
+    path,
+    redaction: "none",
+    diagnosticText: "Provider mapping value must resolve to a date that exists or null.",
   });
   return null;
 }

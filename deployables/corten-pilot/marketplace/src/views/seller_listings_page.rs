@@ -1052,7 +1052,13 @@ fn ListingFacts<'a>(t: SellerListingsMsg, p: Pilot, row: &'a ListingRow) -> impl
         <div class={Pictured}>
             <ListingPicture p={p} row={row} title={&name} />
             <div class={Main}>
-                <p class={Strong}>{title}</p>
+                <div class={Name}>
+                    <p class={Strong}>{title}</p>
+                    if let Some(subtitle) = &row.item_subtitle {
+                        <p class={Hint}>{subtitle}</p>
+                    }
+                    <PrintingLine printing={row.card_variant.as_deref()} said={row.item_subtitle.as_deref()} lead={false} />
+                </div>
                 <p class={Badges}>
                     <span class={Badge { tone: tone(&row.status), emphasis: BadgeEmphasis::Soft }}>
                         {status(p, &row.status)}
@@ -1068,10 +1074,6 @@ fn ListingFacts<'a>(t: SellerListingsMsg, p: Pilot, row: &'a ListingRow) -> impl
                         </span>
                     }
                 </p>
-                if let Some(subtitle) = &row.item_subtitle {
-                    <p class={Hint}>{subtitle}</p>
-                }
-                <PrintingLine printing={row.card_variant.as_deref()} said={row.item_subtitle.as_deref()} lead={false} />
                 if row.product_summary.is_some() {
                     <p class={Tags}>
                         for option in options(row.product_summary.as_deref()) {

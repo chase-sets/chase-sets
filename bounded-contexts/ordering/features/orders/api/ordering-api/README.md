@@ -22,7 +22,7 @@ These are Ordering's reads but one: `GET /account/purchases/checkout/orders` is 
 is confirmed and moves with that write. The host relays it, the writes and every other request under
 `/api/marketplace`. Fulfillment's `/account/sales/shipments` and
 `/account/sales/channel-shipping-preferences` are relayed by name, because `/account/sales/{id}`
-would take them.
+would take them. Where Fulfillment is enabled and has the route, it answers.
 
 ## Who may read what
 

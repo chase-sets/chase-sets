@@ -119,7 +119,6 @@ pub fn RefRecordEditDialog<'a>(t: Cat, p: Pilot, id: &'a str, draft: &'a RecordD
 }
 
 /// The list, its filters and the create dialog (drawn open when it was opened or came back).
-#[expect(clippy::too_many_arguments, reason = "the list, its filters' choices, and the dialogs it may show open")]
 pub fn ref_record_list<'a>(
     t: Cat,
     p: Pilot,
@@ -127,7 +126,6 @@ pub fn ref_record_list<'a>(
     screen: &'a ListScreen<ReferenceRecord>,
     types: &'a [ReferenceType],
     create: Option<RecordDraft>,
-    notice: Option<String>,
     bulk: Bulk<'a>,
 ) -> impl Render + 'a {
     let title = t.ref_record_list_reference_records();
@@ -138,7 +136,7 @@ pub fn ref_record_list<'a>(
     let types_at = ref_types::RefTypes::default().href();
     let states = statuses(t);
     let f = url::RefRecordQuery::FIELDS;
-    // The list's filters ride along to the create dialog, so a create returns to this list.
+    // The list's filters ride along to the create dialog, so it opens over this list.
     let kept: Vec<(FieldName, &str)> = [
         (f.search, &query.search),
         (f.status, &query.status),
@@ -211,7 +209,7 @@ pub fn ref_record_list<'a>(
             <dialog id={ids::CREATE_DIALOG}></dialog>
         }
         {bulk_dialogs(t, p, bulk.preview, bulk.job)}
-        <Toasts p={p} notice={notice.as_ref()} />
+        <Toasts p={p} notice={None} />
     }
 }
 

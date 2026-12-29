@@ -8,14 +8,22 @@ import type { ContextUrls } from "./native-parity/databases";
 /** The contexts whose reads the native API host can answer. */
 const contexts: readonly PlatformApiContextName[] = [
   "catalog",
+  "channels",
   "checkout",
   "collections",
+  "commercial-terms",
+  "customer-feedback",
   "discovery",
+  "fulfillment",
+  "identity",
   "inventory",
   "marketplace",
   "notifications",
   "ordering",
   "payments",
+  "platform-operations",
+  "pricing",
+  "public-presence",
   "settlement",
 ];
 const file = "../../../infrastructure/bounded-context-runtime/native-api-mounts/handled-events.json";

@@ -1,3 +1,4 @@
+import { defaultPostagePolicy } from "@chase-sets/product-measures";
 import { describe, expect, it } from "vitest";
 import {
   decidePostagePolicy,
@@ -47,6 +48,22 @@ const storedCreatedEventThatNamesKinds: PostagePolicyEvent = {
 };
 
 describe("ordering postage policies", () => {
+  it("refuses an effective window that names a day that does not exist", () => {
+    const create = (effectiveFrom: string, effectiveUntil: string | null) =>
+      decidePostagePolicy(initialPostagePolicyState, {
+        type: "CreatePostagePolicy",
+        policyId: "opp_test",
+        label: "Default postage policy",
+        createdByUserId: "usr_admin",
+        effectiveFrom,
+        effectiveUntil,
+        payload: { ...defaultPostagePolicy, policyVersion: "operator-postage-v1" },
+      });
+    expect(create("2026-02-01T00:00:00Z", "2026-02-28T00:00:00Z")).toHaveLength(1);
+    expect(() => create("2026-02-30T00:00:00Z", null)).toThrow("Effective from must be an ISO timestamp.");
+    expect(() => create("2026-02-01T00:00:00Z", "2027")).toThrow("Effective until must be an ISO timestamp.");
+  });
+
   it("normalizes draft policies and records signature rules", () => {
     const events = decidePostagePolicy(initialPostagePolicyState, {
       type: "CreatePostagePolicy",

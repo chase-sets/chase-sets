@@ -15,6 +15,7 @@ import type { AuthServices } from "../../../support/runtime-support/services";
 import { isEndedSocialLogin } from "./first-proof";
 import { endOtherSignIns } from "./other-sign-ins";
 import { PASSWORD_CHANGE_RECENT_SIGN_IN_MAX_AGE_MINUTES } from "./password-change";
+import { enqueueSignInMethodChanged } from "./sign-in-method-notice";
 
 export type PasskeyRemovalRefusal = "session_required" | "recent_sign_in_required" | "last_sign_in_method";
 
@@ -61,7 +62,14 @@ export async function listOwnPasskeys(
  */
 export async function removePasskey(
   services: Pick<AuthServices, "db" | "identity" | "pool" | "sessions" | "socialLoginProviders">,
-  input: Readonly<{ actor: ResolvedActor; passkeyId: string; context: EventStoreContext; identity: PasskeyIdentity }>,
+  input: Readonly<{
+    actor: ResolvedActor;
+    passkeyId: string;
+    /** Where the Security page is, for the email that tells them. */
+    pageOrigin: string;
+    context: EventStoreContext;
+    identity: PasskeyIdentity;
+  }>,
 ): Promise<PasskeyRemovalResult> {
   // Guests and agents act through synthetic handles, never through a Session of the person's own.
   const sessionId = currentAuthSessionIdOf(input.actor);
@@ -75,7 +83,14 @@ export async function removePasskey(
   const hasSocialLogin = await ownsLinkedLogin(services, input.identity, userId);
   const outcome = await withPgTransaction(
     services.pool,
-    (db) => removePasskeyCredential(db, { userId, credentialId: input.passkeyId, hasSocialLogin }),
+    async (db) => {
+      const removal = await removePasskeyCredential(db, { userId, credentialId: input.passkeyId, hasSocialLogin });
+      if (removal === "removed") {
+        const { pageOrigin, context } = input;
+        await enqueueSignInMethodChanged(db, { userId, change: "passkey-removed", pageOrigin, context });
+      }
+      return removal;
+    },
     // Each statement sees what the removal it waited for committed.
     { isolationLevel: "read committed" },
   );

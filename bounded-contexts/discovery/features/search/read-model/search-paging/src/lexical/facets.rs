@@ -31,59 +31,166 @@ pub fn compile_facet_summary(
     let terms = active_terms(request.paging.search.as_deref(), terms)?;
     let full = build(request, terms, None, Scope::AliasedItems);
     let dimension = build_at(request, terms, None, Scope::DimensionFacets, full.next());
-    let from = full.from;
-    let conditions = full.conditions.join(" AND ");
-    let dimension_from = dimension.from;
-    let dimension_conditions = dimension.conditions.join(" AND ");
-    let mut bindings = full.bindings;
-    bindings.extend(dimension.bindings);
     let sql = format!(
         "SELECT *
          FROM (
-           SELECT
-             'field'::text AS kind,
-             facet.value->>'fieldId' AS id,
-             MAX(facet.value->>'label') AS label,
-             COUNT(DISTINCT item.catalog_item_id)::integer AS coverage,
-             COUNT(DISTINCT facet.value->>'value')::integer AS distinct_count
-           FROM {from}
-           CROSS JOIN LATERAL jsonb_array_elements(item.field_filter_values) AS facet(value)
-           WHERE {conditions}
-             AND COALESCE(facet.value->>'valueType', '') <> 'reference'
-           GROUP BY facet.value->>'fieldId'
+           {}
            UNION ALL
-           SELECT
-             'reference'::text AS kind,
-             facet.value->>'typeKey' AS id,
-             MAX(facet.value->>'label') AS label,
-             COUNT(DISTINCT item.catalog_item_id)::integer AS coverage,
-             COUNT(DISTINCT facet.value->>'referenceId')::integer AS distinct_count
-           FROM {from}
-           CROSS JOIN LATERAL jsonb_array_elements(item.reference_filter_values) AS facet(value)
-           WHERE {conditions}
-           GROUP BY facet.value->>'typeKey'
+           {}
            UNION ALL
-           SELECT
-             'dimension'::text AS kind,
-             facet.value->>'dimensionId' AS id,
-             MAX(facet.value->>'label') AS label,
-             COUNT(DISTINCT item.catalog_item_id)::integer AS coverage,
-             COUNT(DISTINCT facet.value->>'optionId')::integer AS distinct_count
-           FROM {dimension_from}
-           CROSS JOIN LATERAL jsonb_array_elements(item.dimension_filter_values) AS facet(value)
-           WHERE {dimension_conditions}
-           GROUP BY facet.value->>'dimensionId'
+           {}
          ) AS summaries
          WHERE id IS NOT NULL
            AND label IS NOT NULL
            AND distinct_count > 0
-         ORDER BY coverage DESC, distinct_count DESC, label ASC, id ASC"
+         ORDER BY coverage DESC, distinct_count DESC, label ASC, id ASC",
+        summary_arm(FacetKind::Field, &full),
+        summary_arm(FacetKind::Reference, &full),
+        summary_arm(FacetKind::Dimension, &dimension),
     );
+    let mut bindings = full.bindings;
+    bindings.extend(dimension.bindings);
     Ok(Some(Statement {
         kind: Some(super::StatementKind::FacetSummary),
         sql,
         bindings,
     }))
+}
+
+/// Every group of one kind with its first values, in one pass over the items.
+/// Equal reference and dimension lists are unpacked once and count for every
+/// item that has them; an item's fields are nearly always its own.
+fn summary_arm(kind: FacetKind, filter: &BaseFilter) -> String {
+    let FacetShape {
+        name,
+        group,
+        value,
+        label,
+        ..
+    } = shape(kind);
+    let (from, conditions) = (&filter.from, filter.conditions.join(" AND "));
+    let items = if kind == FacetKind::Field {
+        format!(
+            "SELECT item.field_filter_values AS elements, 1 AS items FROM {from} WHERE {conditions}"
+        )
+    } else {
+        format!(
+            "SELECT item.{name}_filter_values AS elements, COUNT(*) AS items FROM {from} WHERE {conditions} GROUP BY item.{name}_filter_values"
+        )
+    };
+    let elements = if kind == FacetKind::Field {
+        " WHERE COALESCE(element->>'valueType', '') <> 'reference'"
+    } else {
+        ""
+    };
+    let sort_columns = sort_columns(kind);
+    let order = value_order(kind, "value");
+    format!(
+        "SELECT
+             '{name}'::text AS kind,
+             id,
+             MAX(group_label) AS label,
+             SUM(group_items)::integer AS coverage,
+             COUNT(value)::integer AS distinct_count,
+             jsonb_agg(jsonb_build_object('id', value, 'label', label, 'count', count) ORDER BY facet_rank) FILTER (WHERE facet_rank <= {FACET_VALUE_LIMIT}) AS top_values
+           FROM (
+             SELECT *, ROW_NUMBER() OVER (PARTITION BY id ORDER BY {order}) AS facet_rank
+             FROM (
+               SELECT
+               facet.value->>'{group}' AS id,
+               facet.value->>'{value}' AS value,
+               MAX(facet.value->>'label') AS group_label,
+               SUM(listed.items) FILTER (WHERE facet.first_of_group) AS group_items,
+               MAX(facet.value->>'{label}') AS label,
+               COALESCE(SUM(listed.items) FILTER (WHERE facet.first_of_value), 0)::integer AS count,{sort_columns}
+               FROM ({items}) AS listed
+               CROSS JOIN LATERAL (
+                 SELECT element AS value,
+                   ROW_NUMBER() OVER (PARTITION BY element->>'{group}') = 1 AS first_of_group,
+                   ROW_NUMBER() OVER (PARTITION BY element->>'{group}', element->>'{value}') = 1 AS first_of_value
+                 FROM jsonb_array_elements(listed.elements) AS unpacked(element){elements}
+               ) AS facet
+               GROUP BY facet.value->>'{group}', facet.value->>'{value}'
+             ) AS facet_values
+           ) AS ranked
+           GROUP BY id"
+    )
+}
+
+/// The stored element keys of one kind, and the id column its value read returns.
+struct FacetShape {
+    name: &'static str,
+    group: &'static str,
+    value: &'static str,
+    label: &'static str,
+    column: &'static str,
+}
+
+fn shape(kind: FacetKind) -> FacetShape {
+    match kind {
+        FacetKind::Field => FacetShape {
+            name: "field",
+            group: "fieldId",
+            value: "value",
+            label: "valueLabel",
+            column: "value",
+        },
+        FacetKind::Reference => FacetShape {
+            name: "reference",
+            group: "typeKey",
+            value: "referenceId",
+            label: "referenceLabel",
+            column: "reference_id",
+        },
+        FacetKind::Dimension => FacetShape {
+            name: "dimension",
+            group: "dimensionId",
+            value: "optionId",
+            label: "optionLabel",
+            column: "option_id",
+        },
+    }
+}
+
+fn sort_columns(kind: FacetKind) -> &'static str {
+    match kind {
+        FacetKind::Field | FacetKind::Reference => {
+            "
+                MAX(facet.value->>'sortKind') AS sort_kind,
+                MAX(facet.value->>'sortValue') AS sort_value,
+                MAX(NULLIF(facet.value->>'sortValue', '')::numeric) FILTER (WHERE facet.value->>'sortKind' = 'number-desc') AS sort_number"
+        }
+        FacetKind::Dimension => {
+            "
+                MAX(facet.value->>'valueKind') AS value_kind,
+                MIN(NULLIF(facet.value->>'displayOrder', '')::integer) AS display_order,
+                MAX(NULLIF(facet.value->>'numericValue', '')::numeric) AS numeric_value"
+        }
+    }
+}
+
+fn value_order(kind: FacetKind, column: &str) -> String {
+    match kind {
+        FacetKind::Field | FacetKind::Reference => format!(
+            "CASE WHEN sort_kind = 'date-desc' THEN sort_value END DESC NULLS LAST, \
+             CASE WHEN sort_kind = 'number-desc' THEN sort_number END DESC NULLS LAST, \
+             count DESC, label ASC, {column} ASC"
+        ),
+        FacetKind::Dimension => format!(
+            "CASE WHEN value_kind = 'numeric' THEN numeric_value END DESC NULLS LAST, \
+             CASE WHEN value_kind IN ('ordered', 'numeric') THEN display_order END ASC NULLS LAST, \
+             count DESC, label ASC, {column} ASC"
+        ),
+    }
+}
+
+/// Market activity, stock and price count a dimension's options by the
+/// listings and offers that qualify instead of by the items.
+pub(super) fn market_constrained(request: &LexicalRequest) -> bool {
+    request.market_activity.is_some()
+        || request.in_stock
+        || request.price_min.is_some()
+        || request.price_max.is_some()
 }
 
 #[derive(Debug, Serialize)]
@@ -94,7 +201,7 @@ pub struct FacetValueRead {
     selected: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct FacetValueRow {
     pub id: String,
     pub label: Option<String>,
@@ -109,14 +216,24 @@ pub struct FacetValue {
     pub selected: bool,
 }
 
+impl FacetValue {
+    pub(super) fn from_row(row: FacetValueRow, selected: bool) -> Self {
+        let FacetValueRow { id, label, count } = row;
+        Self {
+            id,
+            label,
+            count,
+            selected,
+        }
+    }
+}
+
 impl FacetValueRead {
     pub fn values(&self, rows: impl IntoIterator<Item = FacetValueRow>) -> Vec<FacetValue> {
         rows.into_iter()
-            .map(|FacetValueRow { id, label, count }| FacetValue {
-                selected: self.selected.contains(&id),
-                id,
-                label,
-                count,
+            .map(|row| {
+                let selected = self.selected.contains(&row.id);
+                FacetValue::from_row(row, selected)
             })
             .collect()
     }
@@ -136,41 +253,15 @@ pub fn compile_facet_values(
         .into_iter()
         .find_map(|(key, values)| (key == id).then_some(values))
         .unwrap_or_default();
-    let (column, body, key, option, label) = match kind {
-        FacetKind::Field => ("value", "field", "fieldId", "value", "valueLabel"),
-        FacetKind::Reference => (
-            "reference_id",
-            "reference",
-            "typeKey",
-            "referenceId",
-            "referenceLabel",
-        ),
-        FacetKind::Dimension => (
-            "option_id",
-            "dimension",
-            "dimensionId",
-            "optionId",
-            "optionLabel",
-        ),
-    };
-    let constrained = kind == FacetKind::Dimension
-        && (request.market_activity.is_some()
-            || request.in_stock
-            || request.price_min.is_some()
-            || request.price_max.is_some());
-    let order = match kind {
-        FacetKind::Field | FacetKind::Reference => format!(
-            "CASE WHEN sort_kind = 'date-desc' THEN sort_value END DESC NULLS LAST, \
-             CASE WHEN sort_kind = 'number-desc' THEN sort_number END DESC NULLS LAST, \
-             count DESC, label ASC, {column} ASC"
-        ),
-        FacetKind::Dimension => concat!(
-            "CASE WHEN value_kind = 'numeric' THEN numeric_value END DESC NULLS LAST, ",
-            "CASE WHEN value_kind IN ('ordered', 'numeric') THEN display_order END ASC NULLS LAST, ",
-            "count DESC, label ASC, option_id ASC"
-        )
-        .into(),
-    };
+    let FacetShape {
+        name: body,
+        group: key,
+        value: option,
+        label,
+        column,
+    } = shape(kind);
+    let constrained = kind == FacetKind::Dimension && market_constrained(request);
+    let order = value_order(kind, column);
     let scope = if constrained {
         Scope::DimensionMarketValues
     } else {
@@ -182,27 +273,21 @@ pub fn compile_facet_values(
     } else {
         let group_slot = filter.next();
         let selected_slot = group_slot + 1;
-        let sort_fields = match kind {
-            FacetKind::Field | FacetKind::Reference => "
-                MAX(facet.value->>'sortKind') AS sort_kind,
-                MAX(facet.value->>'sortValue') AS sort_value,
-                MAX(NULLIF(facet.value->>'sortValue', '')::numeric) FILTER (WHERE facet.value->>'sortKind' = 'number-desc') AS sort_number",
-            FacetKind::Dimension => "
-                MAX(facet.value->>'valueKind') AS value_kind,
-                MIN(NULLIF(facet.value->>'displayOrder', '')::integer) AS display_order,
-                MAX(NULLIF(facet.value->>'numericValue', '')::numeric) AS numeric_value",
-        };
+        let sort_fields = sort_columns(kind);
         let sql = format!(
             "WITH facet_values AS (
                SELECT
                  facet.value->>'{option}' AS {column},
                  MAX(facet.value->>'{label}') AS label,
-                 COUNT(DISTINCT item.catalog_item_id)::integer AS count,{sort_fields},
+                 COUNT(*) FILTER (WHERE facet.counts_item)::integer AS count,{sort_fields},
                  BOOL_OR(facet.value->>'{option}' = ANY(${selected_slot}::text[])) AS selected
                FROM {}
-               CROSS JOIN LATERAL jsonb_array_elements(item.{body}_filter_values) AS facet(value)
+               CROSS JOIN LATERAL (
+                 SELECT element AS value, ROW_NUMBER() OVER (PARTITION BY element->>'{option}') = 1 AS counts_item
+                 FROM jsonb_array_elements(item.{body}_filter_values) AS elements(element)
+                 WHERE element->>'{key}' = ${group_slot}
+               ) AS facet
                WHERE {}
-                 AND facet.value->>'{key}' = ${group_slot}
                GROUP BY facet.value->>'{option}'
              ),
              ranked AS (

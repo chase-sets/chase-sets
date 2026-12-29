@@ -12,6 +12,7 @@ import {
   type SignInEvidence,
 } from "../../../support/auth-support/store";
 import type { AuthServices } from "../../../support/runtime-support/services";
+import { passwordWeakness, type PasswordWeakness } from "../domain/password-strength";
 import { endOtherSignIns } from "./other-sign-ins";
 
 export type FirstProofIdentity = Pick<
@@ -114,26 +115,30 @@ export async function isFirstProofUnfinished(db: PgQueryable, userId: string) {
 }
 /**
  * An emailed proof that comes with a password answers for one that was set
- * aside: the same password is back in use, another one takes its place.
+ * aside: the same password is back in use, another one takes its place unless
+ * it is too easy to guess. Says why then, and nothing changes.
  */
 export async function answerSetAsidePassword(
   services: Pick<AuthServices, "auth" | "db" | "pool">,
   params: Readonly<{ userId: string; password: string }>,
-) {
+): Promise<PasswordWeakness | null> {
   const stored = await getPasswordCredentialByUserId(services.db, params.userId);
-  if (!stored?.set_aside_at) return;
+  if (!stored?.set_aside_at) return null;
   const { userId } = params;
   const verifiedHash = stored.secret_hash;
   if ((await services.auth.verifyPassword(params.password, verifiedHash)).valid) {
     await confirmPasswordCredential(services.db, { userId, verifiedHash });
-    return;
+    return null;
   }
+  const weakness = passwordWeakness(params.password);
+  if (weakness) return weakness;
   const secretHash = await services.auth.hashPassword(params.password);
   await withPgTransaction(
     services.pool,
     (db) => replacePasswordCredential(db, { userId, verifiedHash, credentialId: stored.credential_id, secretHash }),
     { isolationLevel: "read committed" },
   );
+  return null;
 }
 
 /** Tells the page a sign-in lands on that what was set up before no longer counts, so it can say so. */

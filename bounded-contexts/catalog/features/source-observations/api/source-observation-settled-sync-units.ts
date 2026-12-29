@@ -49,18 +49,26 @@ export function catalogSyncUnitIsSettled(
 }
 
 /**
- * The keys a unit's durable state may be stored under, the scope's own first.
- * A scope that names no product form also covers what was settled while the
- * scope page still named the form of one unit, so a provider that spends
- * credits is not asked again only because the page now offers every unit.
+ * The keys a unit's durable state may be stored under. A set's own page names a
+ * language, and often the product form of one unit; a batch names no form, and
+ * a language only when one was chosen. Both send the provider the same request,
+ * so each finds what the other imported. Whether a row found this way answers
+ * the request is decided by its child execution scope, not by its key.
  */
-export function catalogSyncUnitScopeKeys(scope: CatalogSyncScope, unitKey: string): readonly string[] {
+export function catalogSyncUnitScopeKeys(
+  scope: CatalogSyncScope,
+  unit: Pick<CatalogSyncRunSelectedUnitSnapshot, "unitKey" | "childExecutionScope">,
+): readonly string[] {
   const descriptor = catalogScopeSyncStateDescriptor(scope);
-  const exact = computeCatalogSyncScopeKey(descriptor);
-  const unitForm = unitKey.split(":")[2];
-  return descriptor.productForm || !unitForm
-    ? [exact]
-    : [exact, computeCatalogSyncScopeKey({ ...descriptor, productForm: unitForm })];
+  const productForms = [descriptor.productForm, unit.unitKey.split(":")[2] ?? null, null];
+  const languageCodes = [descriptor.languageCode, unit.childExecutionScope.language ?? null, null];
+  return [
+    ...new Set(
+      productForms.flatMap((productForm) =>
+        languageCodes.map((languageCode) => computeCatalogSyncScopeKey({ ...descriptor, productForm, languageCode })),
+      ),
+    ),
+  ];
 }
 
 /** How many scopes a sync would skip whole, because every selected provider unit is already imported. */
@@ -75,9 +83,7 @@ export async function countCatalogSyncScopesAlreadyImported(
 
   const [rows, conflicted] = await Promise.all([
     listCatalogScopeSyncUnitCompletion(db, [
-      ...new Set(
-        scopes.flatMap(({ scope, units }) => units.flatMap((unit) => catalogSyncUnitScopeKeys(scope, unit.unitKey))),
-      ),
+      ...new Set(scopes.flatMap(({ scope, units }) => units.flatMap((unit) => catalogSyncUnitScopeKeys(scope, unit)))),
     ]),
     listCatalogScopesHoldingConflictedMergeCandidates(
       db,
@@ -86,14 +92,16 @@ export async function countCatalogSyncScopesAlreadyImported(
   ]);
   const rowKey = (scopeKey: string, providerKey: string, unitKey: string) =>
     JSON.stringify([scopeKey, providerKey, unitKey]);
-  const states = new Map(rows.map((row) => [rowKey(row.scope_key, row.provider_key, row.unit_key), row]));
+  const positions = new Map(rows.map((row, index) => [rowKey(row.scope_key, row.provider_key, row.unit_key), index]));
 
   return scopes.filter(({ scope, units }) =>
     units.every((unit) => {
       if (!catalogSyncUnitMayBeSkipped(unit, conflicted.has(scope.reference.scopeRecordId))) return false;
-      const row = catalogSyncUnitScopeKeys(scope, unit.unitKey)
-        .map((scopeKey) => states.get(rowKey(scopeKey, unit.providerKey, unit.unitKey)))
-        .find((state) => state !== undefined);
+      // The rows come latest first, and the sync itself reads the latest one too.
+      const latest = catalogSyncUnitScopeKeys(scope, unit)
+        .flatMap((scopeKey) => positions.get(rowKey(scopeKey, unit.providerKey, unit.unitKey)) ?? [])
+        .sort((left, right) => left - right)[0];
+      const row = latest === undefined ? undefined : rows[latest];
       return row !== undefined && row.job_completed && catalogSyncUnitIsSettled(unit, row);
     }),
   ).length;

@@ -1,18 +1,11 @@
 //! What a round reads and writes in Pricing's own tables.
-use crate::{
-    policy::Policy,
-    round::{Job, Pause, Plan, State, Step, Turn, turn},
-};
-use chase_sets_pricing_market_estimate_runner::postgres::market_dials;
+use crate::round::{Job, Pause, Plan, State, Step, Turn, turn};
 use chase_sets_pricing_repricing_round_inputs::{
     Product,
-    postgres::{self as inputs, Loaded, load},
-    private_curve::{
-        DemandCurvePolicy, MarketEstimatePolicy, Policies, ProviderObservationPolicy,
-        SourceWeights, StatHygienePolicy,
-    },
+    policy::Policy,
+    postgres::{InForce, Loaded, in_force, load},
 };
-use chase_sets_pricing_repricing_round_planner::{self as planner, ConditionSales};
+use chase_sets_pricing_repricing_round_planner::ConditionSales;
 use chase_sets_projection_runner::{
     postgres::{Error, Handler, append::now},
     time::{Parsed, parse},
@@ -157,24 +150,15 @@ pub(super) struct Read {
 
 /// Reads all a round of the job's product is planned from, as it is `at`.
 pub(super) async fn read(handler: &Handler<'_>, job: &Job, at: &str) -> Result<Read, Error> {
-    let policy = handler
-        .active_policy("pricing.repricing-engine", at)
-        .await?;
-    let policy = match policy {
-        Some(value) => Policy::decode(&value).ok_or(Error::Handler)?,
-        None => Policy::LAUNCH,
-    };
+    let InForce {
+        engine: policy,
+        private,
+    } = in_force(handler, at).await?;
     let product = Product {
         catalog_item_id: job.item.clone(),
         product_id: job.product.clone(),
     };
-    let by = inputs::Policy {
-        plan: planned(&policy),
-        last_sold_fresh_for_days: policy.last_sold_days,
-        shipping_basket_history_days: policy.basket_days,
-    };
-    let private = private(handler, at).await?;
-    let loaded = load(handler, &[product], at, &by, &private).await?;
+    let loaded = load(handler, &[product], at, &(&policy).into(), &private).await?;
     let loaded = loaded.into_iter().next().ok_or(Error::State)?;
     let sales = match loaded.round.demand_curve {
         Some(_) => sales(handler, job, at).await?,
@@ -184,44 +168,6 @@ pub(super) async fn read(handler: &Handler<'_>, job: &Job, at: &str) -> Result<R
         policy,
         loaded,
         sales,
-    })
-}
-
-/// What the planner reads of the policy.
-pub(super) fn planned(policy: &Policy) -> planner::Policy {
-    planner::Policy {
-        hard_ask_outlier_price_ratio: policy.outlier_ratio,
-    }
-}
-
-/// How the curves of a seller's own market are built.
-async fn private(handler: &Handler<'_>, at: &str) -> Result<Policies, Error> {
-    let dials = market_dials(handler, at).await?;
-    let curve = dials.curve;
-    Ok(Policies {
-        demand_curve: DemandCurvePolicy {
-            condition_order: curve.conditions,
-            decay_half_life_days: curve.half_life_days,
-            history_days: curve.history_days,
-            sales_limit: curve.sales_limit,
-            hopeless_horizon_days: curve.hopeless_days,
-            fresh_for_hours: curve.fresh_for_hours,
-            percentiles: curve.percentiles,
-            sibling_ratio_reach_limit: curve.sibling_reach,
-        },
-        market_estimate: MarketEstimatePolicy {
-            source_weights: SourceWeights {
-                external_comp: dials.estimate.external_weight,
-            },
-            minimum_effective_sample_size: dials.estimate.minimum_effective,
-        },
-        stat_hygiene: StatHygienePolicy {
-            minimum_trade_sample: dials.minimum_sample,
-            outlier_trim_percentile: dials.trim_percentile,
-        },
-        provider_observation: ProviderObservationPolicy {
-            free_shipping_threshold: dials.free_shipping,
-        },
     })
 }
 

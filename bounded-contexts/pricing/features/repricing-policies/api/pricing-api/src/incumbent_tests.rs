@@ -1,0 +1,958 @@
+//! The TypeScript this crate follows, and what the context says about itself. When one of the
+//! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
+//! take the hash the failure names.
+
+use crate::{CONTEXT, activity, bulk, market, market_pages, policy, recommendations};
+use chase_sets_api_mounts::{Access, Waits};
+use http::Method;
+use serde_json::Value;
+
+const API: &str = include_str!("../../../../../api.ts");
+const POLICY_ROUTES: &str = include_str!("../../route.ts");
+const RUNTIME: &str = include_str!("../../runtime.ts");
+const CONFIGURATION: &str = include_str!("../../configuration.ts");
+const SHIPPING_TERMS: &str = include_str!("../../shipping-terms.ts");
+const RECEIPT: &str = include_str!("../../../domain/configuration-receipt.ts");
+const INSTALLED: &str = include_str!("../../../domain/configuration-state.ts");
+const DOMAIN: &str = include_str!("../../../domain/domain.ts");
+const HALT: &str = include_str!("../../../domain/halt.ts");
+const BOUNDS: &str = include_str!("../../../domain/policy-bounds.ts");
+const EVIDENCE_FLOOR: &str = include_str!("../../../domain/guardrails/market-evidence-floor.ts");
+const FORECAST_HOLD: &str = include_str!("../../../domain/guardrails/hopeless-forecast-hold.ts");
+const THRESHOLD: &str = include_str!("../../../domain/guardrails/shipping-threshold-snap.ts");
+const GOALS: &str = include_str!("../../../domain/goals/registry.ts");
+const NET_SHIPPING: &str = include_str!("../../../../market-trades/domain/net-shipping.ts");
+const EVIDENCE: &str = include_str!("../../../../market-trades/read-model/shipping-evidence.ts");
+const ENGINE: &str = include_str!("../../../../repricing-engine/domain/policy.ts");
+const CONTROLS: &str = include_str!("../../../read-model/controls.ts");
+const ACTIVITY_ROUTES: &str = include_str!("../../../../repricing-engine/api/activity-route.ts");
+const ACTIVITY: &str = include_str!("../../../../repricing-engine/api/activity.ts");
+const NAMED: &str = include_str!("../../../../repricing-engine/api/activity-listings.ts");
+const BENEFIT: &str = include_str!("../../../../repricing-engine/api/shipping-benefit.ts");
+const POLICY_QUERIES: &str = include_str!("../../../read-model/queries.ts");
+const MARKETPLACE_NAMES: &str =
+    include_str!("../../../../../../marketplace/features/listings/read-model/listing-names.ts");
+const MANAGEMENT: &str = include_str!("../../../../repricing-engine/domain/management-policy.ts");
+const LABELS: &str = include_str!("../../../domain/category-labels.ts");
+const INTENT: &str = include_str!("../../../domain/authoring-intent.ts");
+const ADOPTION: &str = include_str!("../../../../forecast-ledger/domain/adoption-gate.ts");
+const CATALOG_CATEGORIES: &str =
+    include_str!("../../../../../../catalog/features/categories/read-model/queries.ts");
+const DRY_RUNS: &str = include_str!("../../../../repricing-engine/api/dry-run.ts");
+const DRY_RUN_ROUTES: &str = include_str!("../../../../repricing-engine/api/dry-run-route.ts");
+const HEALTH_ROUTES: &str = include_str!("../../../../pricing-health/api/route.ts");
+const RECOMMENDATION_ROUTES: &str = include_str!("../../../../recommendations/api/route.ts");
+const RECOMMENDATION_RUNTIME: &str = include_str!("../../../../recommendations/api/runtime.ts");
+const RECOMMENDATION_QUERIES: &str =
+    include_str!("../../../../recommendations/read-model/queries.ts");
+const ECONOMICS_ROUTES: &str = include_str!("../../../../economics/api/route.ts");
+const ROLLUP_ROUTES: &str = include_str!("../../../../market-rollups/api/route.ts");
+const ROLLUP_RUNTIME: &str = include_str!("../../../../market-rollups/api/runtime.ts");
+const ROLLUP_QUERIES: &str = include_str!("../../../../market-rollups/read-model/queries.ts");
+const DISPLAY: &str = include_str!("../../../../market-rollups/domain/display-policy.ts");
+const HYGIENE: &str = include_str!("../../../../market-trades/domain/stat-hygiene-policy.ts");
+const MARKET_PAGE_RUNTIME: &str = include_str!("../../../../public-market-pages/api/runtime.ts");
+const MARKET_PAGE_QUERIES: &str =
+    include_str!("../../../../public-market-pages/read-model/queries.ts");
+const MARKET_PAGE_ROUTES: &str = include_str!("../../../../public-market-pages/api/route.ts");
+const BULK_ROUTES: &str = include_str!("../../../../bulk-reprice-ingestion/api/route.ts");
+const BULK_RUNTIME: &str = include_str!("../../../../bulk-reprice-ingestion/api/runtime.ts");
+const BULK_POLICY: &str = include_str!("../../../../bulk-reprice-ingestion/domain/policy.ts");
+const BULK_QUERIES: &str = include_str!("../../../../bulk-reprice-ingestion/read-model/queries.ts");
+const JOBS: &str =
+    include_str!("../../../../../../../infrastructure/platform-runtime/durable-job-store.ts");
+const RESOLVER: &str =
+    include_str!("../../../../../../../infrastructure/platform-policy/resolver.ts");
+const DOCUMENTS: &str =
+    include_str!("../../../../../../../infrastructure/platform-policy/queries.ts");
+const WORDS: &str =
+    include_str!("../../../../../../../contracts/localization/locales/en/pricing.ts");
+const CONTEXT_JSON: &str = include_str!("../../../../../context.json");
+const WORKERS: &str = include_str!("../../../../../tests/worker-graph.contract.json");
+
+/// From the one place where a source says `from` to where it next says `to`, or to its end.
+fn part(source: &str, from: &str, to: &str) -> String {
+    let source = source.replace('\r', "");
+    assert_eq!(source.matches(from).count(), 1, "{from}");
+    let (_, rest) = source.split_once(from).unwrap();
+    let length = match to {
+        "" => rest.len(),
+        to => rest.find(to).unwrap_or_else(|| panic!("no end of {from}")),
+    };
+    format!("{from}{}", &rest[..length])
+}
+
+/// FNV-1a.
+fn hash(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+#[test]
+fn the_typescript_is_the_one_this_follows() {
+    let pins = [
+        (
+            POLICY_ROUTES,
+            "  app.use(\"*\", async (c, next) => {",
+            "\n  });\n",
+            0x8724_0f9e_6d10_2674,
+        ),
+        (
+            POLICY_ROUTES,
+            "  app.get(\"/budget\", async (c) => {",
+            "\n  });\n",
+            0x1a96_69b0_194d_0ff0,
+        ),
+        (
+            POLICY_ROUTES,
+            "  app.get(\"/\", async (c) => {",
+            "\n  });\n",
+            0xfefb_a43c_7703_a076,
+        ),
+        (
+            POLICY_ROUTES,
+            "  app.get(\"/halt\", async (c) => {",
+            "\n  });\n",
+            0xbe0e_7db6_f8b2_8a7a,
+        ),
+        (
+            POLICY_ROUTES,
+            "  app.get(\"/configuration-requests\", async (c) =>",
+            "\n  );\n",
+            0x14c3_a05d_bd7d_fee4,
+        ),
+        (
+            POLICY_ROUTES,
+            "  app.get(\"/:policyId\", async (c) => {",
+            "\n  });\n",
+            0x32cb_56e5_db09_a806,
+        ),
+        (
+            POLICY_QUERIES,
+            "export async function listAccountRepricingPolicies(",
+            "\n}\n",
+            0x6d0b_d8d8_db94_4885,
+        ),
+        (
+            RUNTIME,
+            "  const loadOwnedRepricingPolicy = async (",
+            "\n  const requireHaltReleased =",
+            0x653f_7352_1653_9610,
+        ),
+        (
+            RUNTIME,
+            "    getPolicyConfigurationStatus: async (",
+            "\n    retryPolicyConfiguration:",
+            0x20d5_a5eb_dd25_e7f4,
+        ),
+        (
+            RUNTIME,
+            "    shippingCoverage: async (",
+            "\n    getAuthoringPrerequisites:",
+            0xa1a1_7762_2011_9332,
+        ),
+        (
+            CONFIGURATION,
+            "export const repricingPolicyConfigurationKey =",
+            "\nexport const repricingStandingKey",
+            0xb891_5edc_929b_1fec,
+        ),
+        (
+            CONFIGURATION,
+            "  async function head(",
+            "\n  async function requestRow(",
+            0xb486_51c8_f911_62aa,
+        ),
+        (
+            CONFIGURATION,
+            "  function receipt<State>(",
+            "\n  async function captureAccount(",
+            0x99e4_7427_93b8_4474,
+        ),
+        (
+            CONFIGURATION,
+            "    async list(accountId) {",
+            "\n    async retry<State>(",
+            0xd24a_8794_deca_daf8,
+        ),
+        (
+            CONFIGURATION,
+            "    async status<State>(",
+            "\n    },\n",
+            0x3c62_2bdc_a1e4_387a,
+        ),
+        (
+            RECEIPT,
+            "export function configurationRevision(",
+            "",
+            0xfea0_32e4_f241_0b16,
+        ),
+        (INSTALLED, "function timestamp(", "", 0x2d11_c18d_2b8a_0e54),
+        (
+            DOMAIN,
+            "function normalizeMoneyAmount(",
+            "\n// -- Scope",
+            0xf09c_18be_bccb_b7e8,
+        ),
+        (
+            DOMAIN,
+            "function normalizeScope(",
+            "\n// -- Rule pipeline vocabulary",
+            0xb7b0_06ad_06e3_e0a6,
+        ),
+        (
+            DOMAIN,
+            "function normalizeAnchorChain(",
+            "\n// -- Aggregate state",
+            0x8df2_dd84_c659_2470,
+        ),
+        (
+            DOMAIN,
+            "export const initialRepricingPolicyState",
+            "\n};\n",
+            0x6e1c_0983_ba5d_e807,
+        ),
+        (
+            DOMAIN,
+            "    case \"CreateRepricingPolicy\": {",
+            "\n    case \"ReviseRepricingPolicy\": {",
+            0x757a_be44_f155_54c1,
+        ),
+        (
+            DOMAIN,
+            "export const evolveRepricingPolicy:",
+            "",
+            0x273a_4073_4677_1961,
+        ),
+        (
+            HALT,
+            "export const initialRepricingHaltState",
+            "\nexport const decideRepricingHalt",
+            0x406a_ed32_f2d7_073c,
+        ),
+        (
+            HALT,
+            "export const evolveRepricingHalt:",
+            "",
+            0xd1af_79f1_f896_4b56,
+        ),
+        (
+            BOUNDS,
+            "export const REPRICING_POLICY_RULE_CAP",
+            "",
+            0x34a8_87fb_6ad6_8a0b,
+        ),
+        (
+            EVIDENCE_FLOOR,
+            "  validateParameters(parameters) {",
+            "\n  },\n",
+            0xe1d9_a0a2_1a57_f39d,
+        ),
+        (
+            FORECAST_HOLD,
+            "  validateParameters: (parameters) =>",
+            "\n  apply(context) {",
+            0xf32a_afd7_6551_aa3f,
+        ),
+        (
+            THRESHOLD,
+            "const settings = z.strictObject({",
+            "\n});\n",
+            0x15d5_5797_a766_4e1c,
+        ),
+        (
+            THRESHOLD,
+            "export function nearbyShippingSamples(",
+            "\n}\n",
+            0xcc7f_a752_913e_239f,
+        ),
+        (
+            THRESHOLD,
+            "  validateParameters(raw) {",
+            "\n  },\n",
+            0xaaf6_8e3e_d9c0_6439,
+        ),
+        (
+            GOALS,
+            "export function validateParameters(",
+            "\n}\n",
+            0x154b_ce25_8bbd_1e44,
+        ),
+        (
+            GOALS,
+            "    lifecycle: specification.lifecycle ??",
+            "\n",
+            0x54bb_3315_dbaa_d08e,
+        ),
+        (
+            SHIPPING_TERMS,
+            "const shipping = (rule: RepricingRule) =>",
+            "\nconst amount = z",
+            0x0733_7c6a_aae8_da3d,
+        ),
+        (
+            NET_SHIPPING,
+            "function meanCents(",
+            "",
+            0xf11e_1082_ae91_9e20,
+        ),
+        (
+            EVIDENCE,
+            "export async function readShippingEvidencePage(",
+            "",
+            0x9252_6282_15e4_d504,
+        ),
+        (
+            ENGINE,
+            "export const REPRICING_ENGINE_LAUNCH_POLICY_VALUE =",
+            "",
+            0x109c_f00a_ad4b_cfda,
+        ),
+        (
+            CONTROLS,
+            "export async function getRepricingBudget(",
+            "\n}\n",
+            0xf3b1_3c5e_4c74_9283,
+        ),
+        (
+            ACTIVITY_ROUTES,
+            "    attention: async (",
+            "\n  };\n",
+            0xc98d_8ec5_f3ed_1404,
+        ),
+        (
+            ACTIVITY_ROUTES,
+            "  const requirePricingView: ",
+            "\n  app.get(\"/:policyId/activity\"",
+            0x8ef8_1b8b_5ba2_7669,
+        ),
+        (
+            ACTIVITY,
+            "export async function getRepricingAttentionSummary(",
+            "\n}\n",
+            0xa612_0e6b_f4a6_bc54,
+        ),
+        (
+            ACTIVITY_ROUTES,
+            "    activity: async (",
+            "\n    attention: async (",
+            0x9d34_fac4_1d8f_4900,
+        ),
+        (
+            ACTIVITY_ROUTES,
+            "  app.get(\"/:policyId/activity\", async (c) => {",
+            "\n  });\n",
+            0xf8e9_2796_eac1_a900,
+        ),
+        (
+            ACTIVITY,
+            "const activityFromSql =",
+            "\nexport async function getRepricingAttentionSummary(",
+            0x27dc_1338_6abe_d41b,
+        ),
+        (
+            NAMED,
+            "export async function withListingNames<",
+            "",
+            0xa916_2ac9_1921_7646,
+        ),
+        (
+            BENEFIT,
+            "export function withShippingBenefit(",
+            "",
+            0x54c2_818e_d751_d2f6,
+        ),
+        (
+            POLICY_QUERIES,
+            "export async function getAccountRepricingPolicy(",
+            "\n}\n",
+            0x1a26_d15d_70f2_6630,
+        ),
+        (
+            MARKETPLACE_NAMES,
+            "export async function readSellerListingNames(",
+            "",
+            0x3475_a8cf_8c4b_5905,
+        ),
+        (
+            MANAGEMENT,
+            "export const REPRICING_MANAGEMENT_LAUNCH_POLICY_VALUE",
+            "",
+            0xc499_cf61_5d66_d300,
+        ),
+        (
+            POLICY_ROUTES,
+            "  app.get(\"/categories\", async (c) =>",
+            ";\n",
+            0xe8e5_061a_82a3_a7d0,
+        ),
+        (
+            POLICY_ROUTES,
+            "  app.get(\"/authoring-prerequisites\", async (c) => {",
+            "\n  });\n",
+            0x84e2_5000_da1a_e9ae,
+        ),
+        (
+            RUNTIME,
+            "const CATEGORY_ANCESTRY_TIMEOUT_MS =",
+            "\n",
+            0x32dc_d9bd_cc35_3b0c,
+        ),
+        (
+            RUNTIME,
+            "  const readCategoryAncestry = async (",
+            "\n  };\n",
+            0x6f8b_28dc_35b7_433f,
+        ),
+        (
+            RUNTIME,
+            "    listCategories: async (accountId) => {",
+            "\n    },\n",
+            0x3bef_a221_0e2c_61e0,
+        ),
+        (
+            RUNTIME,
+            "    getAuthoringPrerequisites: async (accountId) => {",
+            "\n    },\n",
+            0xcf31_efff_3e70_2aff,
+        ),
+        (
+            CONTROLS,
+            "export async function getRepricingAuthoringFacts(",
+            "\n}\n",
+            0x2cd5_c2d7_16e4_cea5,
+        ),
+        (
+            CONTROLS,
+            "export async function listRepricingCategories(",
+            "\n}\n",
+            0x220e_94fc_cb07_c14b,
+        ),
+        (
+            LABELS,
+            "/** A name as its words,",
+            "",
+            0xa185_bd89_a777_f9b6,
+        ),
+        (
+            CATALOG_CATEGORIES,
+            "const CATEGORY_ANCESTOR_LIMIT =",
+            "\n}\n",
+            0x8602_470e_0419_011a,
+        ),
+        (
+            INTENT,
+            "export const repricingPresetKnobs:",
+            "\nexport type AuthoringBody =",
+            0x400f_609c_d131_c031,
+        ),
+        (
+            ADOPTION,
+            "export function goalAdoptions(",
+            "",
+            0xb4de_282c_18c6_631b,
+        ),
+        (
+            DRY_RUN_ROUTES,
+            "  app.use(\"*\", async (c, next) => {",
+            "\n  });\n",
+            0x8724_0f9e_6d10_2674,
+        ),
+        (
+            DRY_RUN_ROUTES,
+            "  app.get(\"/\", async (c) => {",
+            "\n  });\n",
+            0x42ab_cf6f_e48e_2ad4,
+        ),
+        (
+            DRY_RUN_ROUTES,
+            "  app.get(\"/:dryRunId\", async (c) => {",
+            "\n  app.get(\"/:dryRunId/events\"",
+            0xdceb_8b62_499a_8d1c,
+        ),
+        (
+            DRY_RUN_ROUTES,
+            "function parseLimit(",
+            "",
+            0x87d3_73c0_553a_28be,
+        ),
+        (
+            DRY_RUNS,
+            "function publicDryRun(",
+            "\n}\n",
+            0x2eca_cd54_17b7_27e5,
+        ),
+        (DRY_RUNS, "const columns =", "\n\n", 0xe68f_ed76_68a7_5860),
+        (
+            DRY_RUNS,
+            "  const getDryRun = async (",
+            "\n  };\n",
+            0x7936_f059_1d12_9207,
+        ),
+        (
+            DRY_RUNS,
+            "  const listDryRuns = async (",
+            "\n  const listDryRunEvents =",
+            0xdd07_f598_c9e3_75bc,
+        ),
+        (
+            RECOMMENDATION_ROUTES,
+            "function requireRecommendationAccess(",
+            "\n}\n",
+            0xce9b_d815_1f84_d606,
+        ),
+        (
+            RECOMMENDATION_ROUTES,
+            "  app.get(\"/recommendations\", async (c) => {",
+            "\n  });\n",
+            0x1e81_9fd5_6d5c_c5e9,
+        ),
+        (
+            RECOMMENDATION_ROUTES,
+            "  app.get(\"/recommendations/:id\", async (c) => {",
+            "\n  });\n",
+            0xb224_039d_df79_2ee6,
+        ),
+        (
+            RECOMMENDATION_ROUTES,
+            "  app.get(\"/recommendation-jobs/:jobId\", async (c) => {",
+            "\n  });\n",
+            0x4578_a0a1_79d9_18de,
+        ),
+        (
+            RECOMMENDATION_RUNTIME,
+            "export function toPricingRecommendationJobStatus(",
+            "\n}\n",
+            0xbce9_4a58_ab24_c666,
+        ),
+        (
+            RECOMMENDATION_QUERIES,
+            "function mapAccountRecommendation(",
+            "\nexport async function listAccountRecommendationsByIds(",
+            0x4287_6835_01a9_ac38,
+        ),
+        (
+            ROLLUP_ROUTES,
+            "const ROLLUP_GRANULARITIES",
+            "",
+            0xcf26_12e0_5613_1334,
+        ),
+        (
+            ROLLUP_RUNTIME,
+            "    getProductRollupSeries: async (params) =>",
+            "\n    getMarketStateSnapshotSeries:",
+            0x2f12_cdaa_2b52_58f7,
+        ),
+        (
+            ROLLUP_RUNTIME,
+            "    getProductMarketStatsSnapshot: async (params) => {",
+            "\n    },\n",
+            0xf477_64ca_35af_2e88,
+        ),
+        (
+            ROLLUP_QUERIES,
+            "export async function getProductRollupSeries(",
+            "\nexport type MarketStateSnapshotPoint =",
+            0x2e08_0968_1d3d_0bc8,
+        ),
+        (
+            ROLLUP_QUERIES,
+            "export async function getLatestMarketStateSnapshot(",
+            "\nexport type ProductMarketAggregate =",
+            0x429b_2c18_9f02_0d34,
+        ),
+        (
+            ROLLUP_QUERIES,
+            "export async function getProductMarketAggregate(",
+            "\n}\n",
+            0x8d6a_139c_70b3_c98c,
+        ),
+        (
+            HYGIENE,
+            "export const MARKET_STAT_HYGIENE_LAUNCH_POLICY_VALUE",
+            "",
+            0x97d6_7bf8_aab8_96ca,
+        ),
+        (
+            DISPLAY,
+            "export const MARKET_ANALYTICS_DISPLAY_LAUNCH_POLICY_VALUE",
+            "",
+            0x6298_2042_ea5b_89ee,
+        ),
+        (
+            MARKET_PAGE_ROUTES,
+            "  app.get(\"/:slug\", async (c) => {",
+            "\n  return app;",
+            0xe556_5ed5_247f_5c7e,
+        ),
+        (
+            MARKET_PAGE_RUNTIME,
+            "    getPublicMarketPage: async (slugOrId) => {",
+            "\n    },\n",
+            0x031c_2e3c_c21a_99f0,
+        ),
+        (
+            MARKET_PAGE_QUERIES,
+            "export async function getPricingCatalogItemBySlugOrId(",
+            "",
+            0xae99_322d_6c9b_e0e7,
+        ),
+        (
+            BULK_ROUTES,
+            "function requireBulkRepriceAccess(",
+            "\n}\n",
+            0xc32b_da13_a17f_e63d,
+        ),
+        (
+            BULK_ROUTES,
+            "  app.use(\"*\", async (c, next) => {",
+            "\n  app.get(\"/template.csv\"",
+            0x715c_588a_2368_fa9e,
+        ),
+        (
+            BULK_ROUTES,
+            "  app.get(\"/jobs/:jobId\", async (c) => {",
+            "\n  });\n",
+            0x7636_27b4_25a9_2066,
+        ),
+        (
+            BULK_RUNTIME,
+            "/** The counts of an ended job",
+            "\nconst BULK_REPRICE_CANCELLED_ERROR",
+            0x11cf_24cd_789b_815f,
+        ),
+        (
+            BULK_RUNTIME,
+            "function endedJobMessage(",
+            "\n}\n",
+            0xc040_7426_497e_6ccb,
+        ),
+        (
+            BULK_RUNTIME,
+            "  async function withRowCounts(",
+            "\n  async function settleCancelledRows(",
+            0xa11d_e636_8e5a_8625,
+        ),
+        (
+            BULK_POLICY,
+            "export const BULK_REPRICE_INGESTION_LAUNCH_POLICY_VALUE",
+            "",
+            0x4058_cc5f_0544_128b,
+        ),
+        (
+            BULK_QUERIES,
+            "export async function summarizeBulkRepriceRowOutcomes(",
+            "\n}\n",
+            0xcdd3_efde_98c6_36ee,
+        ),
+        (
+            JOBS,
+            "export function toDurableJobPublicSnapshot<",
+            "\n}\n",
+            0x1f55_e585_a726_27bf,
+        ),
+        (
+            RESOLVER,
+            "  async function resolvePolicy<Value>(",
+            "\n  }\n",
+            0xecf8_65a7_db55_cf30,
+        ),
+        (
+            RESOLVER,
+            "export function pickEffectiveCandidate<",
+            "",
+            0x1811_7bf3_7274_a71d,
+        ),
+        (
+            DOCUMENTS,
+            "export async function listActivePolicyDocuments(",
+            "\n}\n",
+            0xb3fb_1f97_1f82_6e34,
+        ),
+    ];
+    let moved: Vec<String> = pins
+        .iter()
+        .filter_map(|&(source, from, to, pin)| {
+            let now = hash(&part(source, from, to));
+            (now != pin).then(|| format!("{pin:#x} {from} {now:#018x}"))
+        })
+        .collect();
+    assert_eq!(moved, [""; 0]);
+}
+
+const BASE: &str = "/api/marketplace";
+
+/// A file, or a stream of events.
+const LEFT: [&str; 5] = [
+    "/api/marketplace/account/bulk-reprice/jobs/{jobId}/events",
+    "/api/marketplace/account/bulk-reprice/jobs/{jobId}/results.csv",
+    "/api/marketplace/account/bulk-reprice/template.csv",
+    "/api/marketplace/account/recommendation-jobs/{jobId}/events",
+    "/api/marketplace/account/repricing-policies/dry-runs/{dryRunId}/events",
+];
+
+/// A read that has not been moved yet.
+const LATER: [&str; 1] = ["/api/marketplace/account/pricing-health"];
+
+/// The function that registers the routes of each part, and the file that has it.
+const PARTS: [(&str, &str); 9] = [
+    ("createPricingHealthRoutes", HEALTH_ROUTES),
+    ("createRepricingDryRunRoutes", DRY_RUN_ROUTES),
+    ("createRepricingActivityRoutes", ACTIVITY_ROUTES),
+    ("createRepricingPolicyRoutes", POLICY_ROUTES),
+    ("createAccountRecommendationRoutes", RECOMMENDATION_ROUTES),
+    ("createEconomicsRoutes", ECONOMICS_ROUTES),
+    ("createMarketRollupsRoutes", ROLLUP_ROUTES),
+    ("createPublicMarketPageRoutes", MARKET_PAGE_ROUTES),
+    ("createBulkRepriceIngestionRoutes", BULK_ROUTES),
+];
+
+/// The paths a function registers a `GET` for, with its parameters as a rule writes them.
+fn reads(under: &str, code: &str) -> Vec<String> {
+    let registered = code.split("app.get(").skip(1);
+    registered
+        .map(|rest| {
+            let path = rest.split('"').nth(1).unwrap();
+            let segments = path
+                .split('/')
+                .map(|segment| match segment.strip_prefix(':') {
+                    Some(name) => format!("{{{name}}}"),
+                    None => segment.to_owned(),
+                });
+            let path = segments.collect::<Vec<_>>().join("/");
+            format!("{BASE}{under}{}", path.trim_end_matches('/'))
+        })
+        .collect()
+}
+
+/// A read the TypeScript gains must be moved here, or be left to it on purpose.
+#[test]
+fn every_read_is_here_or_left_on_purpose() {
+    let mounts = part(API, "export function buildPricingApi(", "\n}\n");
+    let mounts: String = mounts.split_whitespace().collect();
+    let mut offered = Vec::new();
+    let mut mounted = Vec::new();
+    for route in mounts.split("app.route(\"").skip(1) {
+        let (under, rest) = route.split_once("\",").unwrap();
+        let (function, _) = rest.split_once('(').unwrap();
+        let mut parts = PARTS.iter();
+        let (_, source) = parts
+            .find(|(name, _)| *name == function)
+            .unwrap_or_else(|| panic!("{function} is not known here"));
+        let code = part(source, &format!("export function {function}("), "\n}\n");
+        // Another way to register a route would go unseen.
+        for unseen in ["app.on(", "app.all(", ".basePath("] {
+            assert!(!code.contains(unseen), "{function} {unseen}");
+        }
+        offered.extend(reads(under, &code));
+        mounted.push(function);
+    }
+    assert_eq!(mounted, PARTS.map(|(name, _)| name));
+    offered.sort_unstable();
+    let mount = CONTEXT.mount;
+    let relayed = |left: &str| mount.relayed.iter().any(|it| it.path == left);
+    for left in LEFT.into_iter().chain(LATER) {
+        let mut rules = mount.rules.iter();
+        let is_taken = rules.any(|rule| takes(rule.path, left));
+        assert!(!is_taken || relayed(left), "{left}");
+    }
+    let here = mount.rules.iter().map(|rule| {
+        assert_eq!(rule.method, Method::GET);
+        rule.path
+    });
+    let mut here: Vec<&str> = here.chain(LEFT).chain(LATER).collect();
+    here.sort_unstable();
+    assert_eq!(here, offered);
+}
+
+/// Whether a path is one a pattern stands for, whose parameters begin with a brace or a colon.
+fn takes(pattern: &str, path: &str) -> bool {
+    let (wanted, given) = (pattern.split('/'), path.split('/'));
+    wanted.clone().count() == given.clone().count()
+        && wanted
+            .zip(given)
+            .all(|(wanted, given)| wanted.starts_with(['{', ':']) || wanted == given)
+}
+
+/// A filter the TypeScript gains or changes is one here as well.
+#[test]
+fn the_filters_ask_what_the_typescript_asks() {
+    let skips = part(ACTIVITY, "const skipFilterSql = {", "\n}");
+    let others = part(ACTIVITY, "export const activityFilterSql = {", "\n}");
+    let written = skips.lines().chain(others.lines()).filter_map(|line| {
+        let (name, sql) = line.trim().split_once(": \"")?;
+        let sql = sql.strip_suffix("\",")?;
+        Some((name.trim_matches('"').to_owned(), sql.to_owned()))
+    });
+    let mut written: Vec<(String, String)> = written.collect();
+    let here = activity::filters().map(|(name, sql)| (name.to_owned(), sql));
+    let mut here: Vec<(String, String)> = here.collect();
+    written.sort_unstable();
+    here.sort_unstable();
+    assert_eq!(here, written);
+}
+
+fn json(text: &str) -> Value {
+    serde_json::from_str(text).unwrap()
+}
+
+fn list(value: &Value) -> &[Value] {
+    value.as_array().unwrap()
+}
+
+/// What a read can wait for is what the workers run for the context, its reactions included. None of
+/// it is applied inside a request, which this host could not do. Their order is the one
+/// `sortSubscriptionRunners` gives them, in which an answer names those that are behind.
+#[test]
+fn the_projections_are_those_the_workers_run() {
+    let graph = json(WORKERS);
+    let mut runners: Vec<&Value> = list(&graph["runners"]).iter().collect();
+    runners.sort_by_key(|runner| {
+        let name = |key: &str| runner[key].as_str().unwrap();
+        let order = runner["order"].as_i64().unwrap();
+        (order, name("sourceContextName"), name("projectionName"))
+    });
+    let run: Vec<[&str; 4]> = runners
+        .into_iter()
+        .map(|runner| {
+            assert_eq!(runner["inlineApply"], false);
+            let names = [
+                "targetContextName",
+                "projectionName",
+                "sourceContextName",
+                "checkpointKey",
+            ];
+            names.map(|name| runner[name].as_str().unwrap())
+        })
+        .collect();
+    let followed: Vec<[&str; 4]> = CONTEXT
+        .mount
+        .projections
+        .iter()
+        .flat_map(|it| {
+            it.subscriptions
+                .iter()
+                .map(|of| [it.context, it.name, of.source, of.checkpoint])
+        })
+        .collect();
+    assert_eq!(followed, run);
+}
+
+/// A read waits for the projections that `context.json` names for its path by a table, and for all
+/// of them where it names none.
+#[test]
+fn a_read_waits_for_what_the_context_names() {
+    let context = json(CONTEXT_JSON);
+    let [mount] = list(&context["apiMounts"]) else {
+        panic!("one mount");
+    };
+    assert_eq!(mount["mountPath"], BASE);
+    let routes = list(&mount["readFreshnessRoutes"]);
+    let owner = |table: &Value| {
+        let mut groups = list(&context["projectionGroups"]).iter();
+        let group = groups.find(|group| list(&group["ownedTables"]).contains(table));
+        group.unwrap()["projectionName"].as_str().unwrap()
+    };
+    for rule in CONTEXT.mount.rules {
+        let path = rule.path.strip_prefix(BASE).unwrap();
+        let mut routes = routes.iter();
+        let route = routes.find(|route| takes(route["routePath"].as_str().unwrap(), path));
+        let Some(route) = route else {
+            assert_eq!(rule.waits, Waits::All, "{path}");
+            continue;
+        };
+        let Waits::On(on) = rule.waits else {
+            panic!("{path}");
+        };
+        let owners = list(&route["dependencies"]).iter().map(|one| {
+            assert!(one["targetContextName"].is_null(), "{path}");
+            owner(&one["readModelTable"])
+        });
+        assert_eq!(on, owners.collect::<Vec<_>>(), "{path}");
+    }
+}
+
+#[test]
+fn a_caller_reads_the_same_words() {
+    let words = WORDS.split_whitespace().collect::<Vec<_>>().join(" ");
+    for (key, told) in [
+        (
+            "bulkRepriceIngestion.api.route.authentication.required",
+            bulk::SIGNED_OUT,
+        ),
+        ("bulkRepriceIngestion.api.route.forbidden", bulk::FORBIDDEN),
+        (
+            "bulkRepriceIngestion.api.route.job.not.found",
+            bulk::NOT_FOUND,
+        ),
+        (
+            "recommendations.api.route.authentication.required",
+            bulk::SIGNED_OUT,
+        ),
+        ("recommendations.api.route.forbidden", bulk::FORBIDDEN),
+        (
+            "recommendations.api.route.recommendation.not.found",
+            recommendations::NOT_FOUND,
+        ),
+        (
+            "recommendations.api.route.job.not.found",
+            recommendations::JOB_NOT_FOUND,
+        ),
+        (
+            "marketRollups.api.route.currency.required",
+            market::CURRENCY,
+        ),
+        (
+            "marketRollups.api.route.from.and.to.must.be.iso.calendar",
+            market::DAYS,
+        ),
+        (
+            "marketRollups.api.route.invalid.granularity",
+            market::GRANULARITY,
+        ),
+        (
+            "publicMarketPages.api.route.market.page.not.found",
+            market_pages::NOT_FOUND,
+        ),
+    ] {
+        let line = format!("\"pricing.features.{key}\": \"{told}\",");
+        assert_eq!(words.matches(&line).count(), 1, "{key}");
+    }
+    let runtime = BULK_RUNTIME.split_whitespace().collect::<Vec<_>>();
+    let runtime = runtime.join(" ");
+    for (name, told) in [
+        ("BULK_REPRICE_UNCONFIRMED_ERROR", bulk::UNCONFIRMED),
+        ("BULK_REPRICE_STOPPED_ERROR", bulk::STOPPED),
+        ("BULK_REPRICE_SETTLED_ERROR", bulk::SETTLED),
+    ] {
+        let line = format!("const {name} = \"{told}\";");
+        assert_eq!(runtime.matches(&line).count(), 1, "{name}");
+    }
+    for (source, key) in [
+        (BULK_POLICY, policy::BULK),
+        (MANAGEMENT, policy::MANAGEMENT),
+        (ENGINE, policy::ENGINE),
+        (HYGIENE, policy::HYGIENE),
+        (DISPLAY, policy::DISPLAY),
+    ] {
+        let line = format!("policyKey: \"{key}\",");
+        assert_eq!(source.matches(&line).count(), 1, "{key}");
+    }
+}
+
+/// Bulk prices refuse for themselves, and of the rest recommendations alone say why.
+#[test]
+fn a_refusal_has_a_message_where_the_typescript_has_one() {
+    for rule in CONTEXT.mount.rules {
+        let path = rule.path.strip_prefix(BASE).unwrap();
+        let has_words = path.starts_with("/account/recommendation");
+        let told = |message| has_words.then_some(message);
+        assert_eq!(rule.refusals.signed_out, told(bulk::SIGNED_OUT), "{path}");
+        assert_eq!(rule.refusals.forbidden, told(bulk::FORBIDDEN), "{path}");
+        let is_bulk = path.starts_with("/account/bulk-reprice");
+        assert_eq!(rule.access == Access::Optional, is_bulk, "{path}");
+        let is_public = !path.starts_with("/account/");
+        assert_eq!(rule.access == Access::Open, is_public, "{path}");
+    }
+}

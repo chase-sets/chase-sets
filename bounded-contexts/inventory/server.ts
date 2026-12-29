@@ -50,9 +50,15 @@ export {
   createInventoryConnectorShadowImportPort,
   createInventoryExternalChannelSaleRecorderForPool,
   createInventoryHoldCleanupAuthorityForPool,
+  createInventoryListedSlabPort,
   createInventoryCutoverAuthorityForPool,
 } from "./support/runtime-support/services";
 export type { InventoryCutoverAuthority } from "./support/runtime-support/services";
+export type {
+  ListedSlab,
+  ListedSlabResult,
+  ListedSlabServices,
+} from "./features/inventory-items/api/listed-slab-intake";
 export type {
   InventoryHoldCleanupAuthority,
   InventoryHoldCleanupAuthorityServices,
@@ -70,6 +76,7 @@ export { inventorySeedIds } from "./support/seed-support/ids";
 export { createInventoryRepresentativeSeedServices } from "./support/seed-support/representative-services";
 
 export {
+  createInventoryCertificateRecordRunners,
   createInventoryChannelSkuRematchRunners,
   createInventoryCheckoutHoldExpiryRunners,
   createInventoryJobRunners,

@@ -114,6 +114,27 @@ describe("Magic card finishes", () => {
     for (const listed of [undefined, [], ["nonfoil"], ["glossy"]]) expect(keys(listed)).toEqual(["nonfoil"]);
   });
 
+  it.each([
+    ["ph", "|DEACc.", "Fury Sliver"],
+    ["qya", " ", "Fury Sliver"],
+    ["grc", "Σωκράτης", "Fury Sliver"],
+    ["ja", "憤怒スリヴァー", "憤怒スリヴァー"],
+    ["en", "Fury Sliver, the Reprint", "Fury Sliver, the Reprint"],
+  ])("names a %s card printed as %s so that a collector can read it", async (lang, printedName, name) => {
+    const observations = await observe(SCRYFALL_MTG_SINGLE_CARD_REFERENCE_DATA_UNIT_KEY, {
+      lang,
+      printed_name: printedName,
+    });
+    expect(observations.map(({ normalized }) => (normalized as { name: string }).name)).toEqual([name, name]);
+  });
+  it("records a card again when its printed name is set aside, and no other card", async () => {
+    const hash = async (lang: string, printedName?: string) =>
+      (await observe(SCRYFALL_MTG_SINGLE_CARD_REFERENCE_DATA_UNIT_KEY, { lang, printed_name: printedName }))[0]!
+        .sourceRecordHash;
+    expect(await hash("ph", "|DEACc.")).not.toBe(await hash("ph"));
+    expect(await hash("ja", "憤怒スリヴァー")).toBe(await hash("ja"));
+  });
+
   it("records a Scryfall card once per finish, telling a foil that shares the nonfoil's product apart", async () => {
     const observations = await observe(SCRYFALL_MTG_SINGLE_CARD_REFERENCE_DATA_UNIT_KEY, {
       finishes: ["nonfoil", "foil", "etched"],

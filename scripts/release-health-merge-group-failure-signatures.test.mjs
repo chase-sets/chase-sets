@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import {
   DELIVERY_FAILURE_SIGNATURE_VERSION,
@@ -19,6 +19,7 @@ import {
   DEPLOY_STAGE_LIMIT_MINUTES,
   failedDeployJobs,
   unsettledDeployRuns,
+  main,
 } from "./release-health-merge-group-failure-signatures.mjs";
 
 const FIXTURE_ROOT = new URL("./fixtures/release-health-merge-group-failure-signatures/", import.meta.url);
@@ -1342,8 +1343,10 @@ describe("GitHub event evaluation", () => {
       await expect(guard(pages(51))).rejects.toThrow("exceed 50 pages");
     });
 
-    // Every way to open or change a circuit goes through this command, whatever token starts it.
-    it("fails when another identity opens a circuit, before it can hold anything", async () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    // A failed staging deploy without a circuit, so the command creates one; `receipt` answers that request.
+    const deployWithoutCircuit = (receipt) => {
       const requests = [];
       const deployIncident = {
         ...unrelatedIssue,
@@ -1371,21 +1374,48 @@ describe("GitHub event evaluation", () => {
         if (request.method !== "GET") requests.push({ method: request.method, pathname, ...JSON.parse(request.body) });
         if (pathname.endsWith("/labels/ci-circuit-repair")) return Response.json({});
         if (pathname.endsWith("/runs/123")) return Response.json(run);
+        if (pathname.endsWith("/platform-production.yml/runs")) return Response.json({ workflow_runs: [] });
         if (pathname.endsWith("/runs/123/jobs"))
           return Response.json({ jobs: [{ id: 1, name: "Deploy Staging", conclusion: "failure", steps: [step] }] });
         if (pathname.endsWith("/logs")) return new Response("");
         if (pathname.endsWith("/issues") && request.method === "GET")
           return Response.json([deployIncident, unrelatedIssue]);
-        if (pathname.endsWith("/issues"))
-          return Response.json({
-            number: 6001,
-            state: "open",
-            body: requests.at(-1).body,
-            user: { login: "synthetic-app[bot]" },
-            type: { name: "Bug", is_enabled: true },
-          });
+        if (pathname.endsWith("/issues")) return receipt(requests.at(-1));
         throw new Error(`Unexpected request: ${request.method} ${url}`);
       };
+      return { fetchImpl, requests };
+    };
+
+    it.each([
+      ["no type", () => Response.json({ number: 6001, state: "open" })],
+      ["another type", () => Response.json({ number: 6001, type: { name: "Slice", is_enabled: true } })],
+      ["a disabled type", () => Response.json({ number: 6001, type: { name: "Bug", is_enabled: false } })],
+      ["a refusal", () => Response.json({ message: "type is invalid" }, { status: 422 })],
+    ])("fails the advisory command when creating a circuit answers with %s", async (_label, receipt) => {
+      const { fetchImpl, requests } = deployWithoutCircuit(receipt);
+      vi.stubGlobal("fetch", fetchImpl);
+      const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+      const args = ["--repository", "chase-sets/chase-sets", "--source-run-id", "123"];
+      try {
+        expect(await main([...args, "--checked-at", "2026-07-17T12:00:00.000Z"], {})).toBe(2);
+        expect(errors.mock.calls.flat().join()).toMatch(/ISSUE_CREATION_(?:TYPE_MISMATCH|FAILED)/);
+      } finally {
+        errors.mockRestore();
+      }
+      expect(requests).toMatchObject([{ method: "POST", type: "Bug" }]);
+    });
+
+    // Every way to open or change a circuit goes through this command, whatever token starts it.
+    it("fails when another identity opens a circuit, before it can hold anything", async () => {
+      const { fetchImpl, requests } = deployWithoutCircuit(({ body }) =>
+        Response.json({
+          number: 6001,
+          state: "open",
+          body,
+          user: { login: "synthetic-app[bot]" },
+          type: { name: "Bug", is_enabled: true },
+        }),
+      );
       await expect(
         collectMergeGroupFailureSignatures({
           repository: "chase-sets/chase-sets",

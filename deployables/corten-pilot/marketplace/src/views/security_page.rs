@@ -109,7 +109,10 @@ pub fn SecurityPage<'a>(t: SecurityMsg, p: Pilot, clock: Clock, viewer: &'a View
                 <div class={Stack { gap: Gap::Md }}>
                     <p>{p.account_pages_security_password_unconfirmed()}</p>
                     <RecordActions>
-                        <a class={primary()} href={url::CheckDetails { back: Back { return_to: Some(url::Security::default().href()) } }}>
+                        <a
+                            class={primary()}
+                            href={url::CheckDetails { back: Back { return_to: Some(url::Security::default().href()) } }}
+                        >
                             {p.account_pages_security_password_confirm()}
                         </a>
                     </RecordActions>
@@ -217,7 +220,7 @@ fn PasswordForm<'a>(p: Pilot, asks_current: bool, errors: &'a Errors) -> impl Re
                         kind={Kind::Password { refused: errors.has(f.new_password) }}
                         auto="new-password"
                         required={true}
-                        hint={None}
+                        hint={Some(p.sign_in_new_password_hint())}
                         errors={&e}
                     />
                 </FormFields>

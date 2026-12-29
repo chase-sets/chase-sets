@@ -34,13 +34,14 @@ import { validateIaRegistry } from "./ia-registry-guard.mjs";
 import { validateReadAfterWriteRouteInventory } from "./read-after-write-inventory.mjs";
 import { findFeatureRouteReexports } from "./feature-route-reexports.mjs";
 import { validateServerBarrelReactFree } from "./server-barrel-react-free.mjs";
+import { findStreamReadLimitViolations } from "./stream-read-limits.mjs";
 import { createServerExportImporterCheck } from "./server-export-importers.mjs";
 import { findBootSchemaDdlDisciplineViolations } from "./boot-schema-ddl-discipline.mjs";
 import { validateDoksIngressChartVersion } from "./doks-ingress-chart-version.mjs";
 import { validateRetentionSweepCoverage } from "./retention-sweep-coverage.mjs";
 import { validateBrowserE2eDisclosureGuard } from "./browser-e2e-disclosure-guard.mjs";
 import { validateResponsiveEvidenceGuard } from "./responsive-evidence-guard.mjs";
-import { validateBrandFoilSites } from "./brand-foil-sites.mjs";
+import { validateBrandFoilOwners } from "./brand-foil-owners.mjs";
 import { validatePublicPolicyPosture } from "./public-policy-posture.mjs";
 import { validatePolicyValueDiscriminantChokepoint } from "./policy-value-discriminant-chokepoint.mjs";
 import { validatePolicyConsoleRegistration } from "./policy-console-registration.mjs";
@@ -3557,6 +3558,16 @@ export async function runStructureCheck(options = {}) {
         }
       }
 
+      if (!isTestFile(normalizedFile)) {
+        for (const { line, message } of findStreamReadLimitViolations({
+          relativeFile: normalizedFile,
+          content,
+          repoRoot,
+        })) {
+          addPathViolation(`${normalizedFile}:${line}`, message);
+        }
+      }
+
       if (
         (normalizedFile.startsWith("bounded-contexts/") || normalizedFile.startsWith("deployables/")) &&
         /application\/x-ndjson/i.test(content)
@@ -4116,8 +4127,7 @@ export async function runStructureCheck(options = {}) {
   const responsiveEvidenceGuardResult = await validateResponsiveEvidenceGuard({ repoRoot });
   violations.push(...responsiveEvidenceGuardResult.violations);
 
-  const brandFoilSitesResult = validateBrandFoilSites({ repoRoot });
-  violations.push(...brandFoilSitesResult.violations);
+  violations.push(...validateBrandFoilOwners({ repoRoot }).violations);
 
   const publicPolicyPostureResult = await validatePublicPolicyPosture({ repoRoot });
   violations.push(...publicPolicyPostureResult.violations);

@@ -7,10 +7,10 @@ use crate::{
     ownership::Owned,
 };
 use chase_sets_api_mounts::{
-    self as mounts, Access, Answers, Call, Caller, Commits, Context, Failed, Hosted, Limits,
-    Patience, Query, Unfresh, Unread, wait,
+    self as mounts, Access, Acting, Answers, Call, Caller, Commits, Context, Failed, Hosted,
+    Limits, Patience, Query, Unfresh, Unread, wait,
 };
-use chase_sets_auth_request_actor::{Actors, Credentials};
+use chase_sets_auth_request_actor::{Actors, Credentials, Provenance};
 use chase_sets_event_store::{Pool, Trace};
 use corten::{
     Answer, AnyAnswer, Params, Signal,
@@ -87,20 +87,32 @@ impl Native {
         };
         let (parts, body) = request.into_parts();
 
-        let caller = match rule.access {
+        let actor = match rule.access {
             Access::Open => None,
             Access::Optional | Access::SignedIn | Access::Permission(_) | Access::AnyOf(_) => {
                 match actors.resolve(&credentials(&parts.headers)).await {
-                    Ok(actor) => actor.map(|actor| Caller {
-                        tenant_id: actor.tenant_id,
-                        user_id: actor.user_id,
-                        account_id: actor.account_id,
-                        permissions: actor.permissions,
-                    }),
+                    Ok(actor) => actor,
                     Err(why) => return failed("caller", &why),
                 }
             }
         };
+        let (caller, acting) = actor
+            .map(|actor| {
+                let caller = Caller {
+                    tenant_id: actor.tenant_id,
+                    user_id: actor.user_id,
+                    account_id: actor.account_id,
+                    permissions: actor.permissions,
+                };
+                let acting = Acting {
+                    membership_id: actor.membership_id,
+                    role_key: actor.role_key,
+                    session_id: (actor.provenance == Provenance::Session)
+                        .then_some(actor.session_id),
+                };
+                (caller, acting)
+            })
+            .unzip();
         if let Some(refused) = rule.refuse(caller.as_ref()) {
             return errors::response(refused);
         }
@@ -144,7 +156,7 @@ impl Native {
             trace: trace(),
             commits: commits.clone(),
         };
-        let answering = answers.clone().answer(rule, call);
+        let answering = answers.clone().answer_acting(rule, call, acting);
         let answered = if rule.method == Method::GET {
             answering.await
         } else {

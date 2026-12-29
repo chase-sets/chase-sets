@@ -1519,6 +1519,8 @@ async fn operator_pages() {
             "/api/catalog/dimensions/bulk-lifecycle/preview",
             json!({ "action": "deprecate", "selection": { "mode": "ids", "ids": ["dim_seed"] } }),
         ),
+        // The refused publish: this item has no display template, so Catalog changes nothing.
+        ("/api/catalog/items/cat_named_untemplated/publish", json!({})),
     ];
     only_reads(&exercise_browser("../scripts/smoke-operator-pages.mjs", "pages").await, &opened);
 }
@@ -2651,6 +2653,26 @@ fn items_api(method: Method, rest: &str, body: &str) -> Response {
         (Method::GET, "") => {
             Json(json!({ "items": [item("cat_a", "draft"), item("cat_b", "active")], "total": 75, "count": 2 })).into_response()
         }
+        (Method::POST, "/bulk-publish/preview") if body.contains(r#""tag":"live""#) || body.contains(r#""tag":"mixed""#) => {
+            let past = |id: &str, status: &str| {
+                let mut item = publish_candidate(id, "blocked", false);
+                item["status"] = json!(status);
+                item["reason"] = json!("Only draft Catalog Items can be bulk published.");
+                item
+            };
+            let mixed = body.contains(r#""tag":"mixed""#);
+            let candidates = if mixed {
+                let drafts = [publish_candidate("cat_a", "ready", false), publish_candidate("cat_b", "blocked", true)];
+                drafts.into_iter().chain([past("cat_c", "active"), past("cat_d", "retired")]).collect()
+            } else {
+                vec![past("cat_c", "active"), past("cat_e", "active")]
+            };
+            let (total, ready) = (candidates.len(), usize::from(mixed));
+            let ids: Vec<&Value> = candidates.iter().map(|c| &c["catalog_item_id"]).collect();
+            Json(json!({ "mode": "filter", "item_ids": ids, "total": total, "ready_count": ready,
+                         "blocked_count": total - ready, "candidates": candidates }))
+            .into_response()
+        }
         (Method::POST, "/bulk-publish/preview") => {
             let candidates = [publish_candidate("cat_a", "ready", false), publish_candidate("cat_b", "blocked", true)];
             Json(json!({ "mode": "ids", "item_ids": ["cat_a", "cat_b"], "total": 2, "ready_count": 1, "blocked_count": 1, "candidates": candidates }))
@@ -2689,6 +2711,13 @@ fn items_api(method: Method, rest: &str, body: &str) -> Response {
         }
         (Method::DELETE, "/cat_used") => refusal(StatusCode::CONFLICT, "invalid_transition", "Only draft items can be removed."),
         (Method::GET, "/cat_box" | "/cat_race") => Json(item(&rest[1..], "active")).into_response(),
+        // One just created: a draft with its id as its title and no blueprint.
+        (Method::GET, "/cat_new") => {
+            let mut new = item("cat_new", "draft");
+            new["title"] = json!("cat_new");
+            new["blueprint"] = Value::Null;
+            Json(new).into_response()
+        }
         // Drafts whose name is not ready to publish, each for its own reason (the id's last word).
         (Method::GET, path) if path.starts_with("/cat_named_") => {
             let (status, missing) = match &path["/cat_named_".len()..] {
@@ -3327,7 +3356,7 @@ fn catalog_api(method: Method, rest: &str, headers: &HeaderMap, body: &str) -> R
             "projection_freshness_timeout",
             "Projection read model did not catch up to the requested write receipt before the freshness timeout.",
         ),
-        (Method::GET, "/dimensions/dim_seed") => {
+        (Method::GET, "/dimensions/dim_seed" | "/dimensions/dim_01JZ") => {
             let mut detail = dimension("dim_seed", "active");
             detail["options"] = json!([option("chc_a", "nm", "active", 1), option("chc_b", "lp", "deprecated", 2)]);
             Json(detail).into_response()
@@ -3848,14 +3877,20 @@ async fn the_list_asks_the_api_as_admin_web_does_and_pages() {
     assert!(html.contains(r#"href="/catalog/fields""#), "{html}");
 }
 
+/// Where a create sent the browser: the new record's own page, with the write's receipt.
+fn created(headers: &HeaderMap, page: &str) -> String {
+    let to = headers["corten-location"].to_str().unwrap().to_owned();
+    assert!(to.starts_with(&format!("{page}?afterWrite=")) && to.ends_with("&done=created"), "{to}");
+    to
+}
+
 #[tokio::test]
-async fn a_create_sends_its_drawn_id_and_comes_back_with_the_receipt_and_the_toast() {
+async fn a_create_sends_its_drawn_id_and_opens_the_new_record_with_the_receipt_and_the_toast() {
     let pilot = Pilot::new().await;
     let body = "dimension_id=dim_01JZ&key=size&name=+Size+&description=&value_kind=ordered&option_matching=or-better";
     let (status, headers, _) = pilot.send(post("/catalog/dimensions?status=active", body, true)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    let to = headers["corten-location"].to_str().unwrap().to_owned();
-    assert!(to.starts_with("/catalog/dimensions?status=active&afterWrite=") && to.ends_with("&done=created"), "{to}");
+    let to = created(&headers, "/catalog/dimensions/dim_01JZ");
     let sent = pilot.catalog_writes().remove(0);
     assert_eq!((sent.method, sent.path.as_str()), (Method::POST, "/api/catalog/dimensions"));
     assert_eq!(
@@ -3867,7 +3902,9 @@ async fn a_create_sends_its_drawn_id_and_comes_back_with_the_receipt_and_the_toa
     let (status, _, html) = pilot.send(get(&to, Some("staff"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains(r#"<div id="ui-toast">Dimension created</div>"#), "{html}");
-    assert!(pilot.catalog_calls().last().unwrap().headers.contains_key("chase-sets-read-after-write"));
+    let calls = pilot.catalog_calls();
+    let read = calls.iter().rfind(|call| call.path == "/api/catalog/dimensions/dim_01JZ").unwrap();
+    assert!(read.headers.contains_key("chase-sets-read-after-write"), "{calls:?}");
 }
 
 #[tokio::test]
@@ -3958,6 +3995,11 @@ async fn lifecycle_changes_go_to_their_api_routes_and_a_refusal_is_the_forms_mes
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.starts_with(r#"<form class="detail-page__lifecycle" id="catalog-lifecycle""#), "{html}");
     assert!(html.contains("Only a deprecated dimension can be archived."), "{html}");
+    // Without a script the whole page is drawn again, and the browser goes to the refusal in it.
+    let (_, _, html) =
+        pilot.send(post("/catalog/dimensions/dim_seed/lifecycle", "action=archive&status=deprecated", false)).await;
+    let (_, refusal) = html.split_once(r#"<div tabindex="-1" autofocus>"#).unwrap_or_else(|| panic!("{html}"));
+    assert!(refusal.split("</div>").next().unwrap().contains("Only a deprecated dimension can be archived."), "{html}");
 
     let writes = pilot.catalog_writes().len();
     let (status, _, html) = pilot.send(post("/catalog/dimensions/dim_seed/lifecycle", "action=delete&status=active", true)).await;
@@ -4151,7 +4193,7 @@ async fn fields_are_created_configured_and_activated() {
     let body = "field_id=fld_01JZ&key=language&name=Language&description=&value_type=string&filterable=on&sortable=on";
     let (status, headers, _) = pilot.send(post("/catalog/fields", body, true)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    assert!(headers["corten-location"].to_str().unwrap().ends_with("&done=created"));
+    created(&headers, "/catalog/fields/fld_01JZ");
     let (status, _, _) =
         pilot.send(post("/catalog/fields/fld_seed/edit", "key=language&name=Language&value_type=number", false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "without JavaScript a write is a redirect");
@@ -4190,7 +4232,7 @@ async fn categories_are_created_revised_and_published_not_activated() {
     let body = "category_id=ctg_01JZ&key=fire&name=Fire&description=&parent_category_id=&display_order=2";
     let (status, headers, _) = pilot.send(post("/catalog/categories", body, true)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    assert!(headers["corten-location"].to_str().unwrap().ends_with("&done=created"));
+    created(&headers, "/catalog/categories/ctg_01JZ");
     let body = "key=fire&name=Fire&description=&parent_category_id=&display_order=next";
     let (status, _, _) = pilot.send(post("/catalog/categories/ctg_seed/edit", body, false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "without JavaScript a write is a redirect");
@@ -4267,7 +4309,7 @@ async fn components_are_created_and_their_rules_added_and_removed() {
     let (status, headers, _) =
         pilot.send(post("/catalog/components", "component_id=cmp_01JZ&key=back&name=Back&description=", true)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    assert!(headers["corten-location"].to_str().unwrap().ends_with("&done=created"));
+    created(&headers, "/catalog/components/cmp_01JZ");
 
     // The page: each rule, with what it names, its options and when it applies.
     let (_, _, html) = pilot.send(get("/catalog/components/cmp_seed", Some("staff"))).await;
@@ -4401,7 +4443,7 @@ async fn blueprints_are_created_and_their_components_attached_and_rules_set() {
     let (status, headers, _) =
         pilot.send(post("/catalog/blueprints", "blueprint_id=bpr_01JZ&key=lot&name=Lot&description=", true)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    assert!(headers["corten-location"].to_str().unwrap().ends_with("&done=created"));
+    created(&headers, "/catalog/blueprints/bpr_01JZ");
 
     // The page: its components, its rules folded with what they name, and a draft's openers,
     // which carry the page's receipt.
@@ -4619,6 +4661,9 @@ async fn display_templates_are_listed_created_and_revised_and_a_refused_publish_
     for (uri, body) in posts {
         let (status, headers, _) = pilot.send(post(uri, body, true)).await;
         assert_eq!(status, StatusCode::NO_CONTENT, "{uri}");
+        if uri == "/catalog/display-templates" {
+            created(&headers, "/catalog/display-templates/dtp_01JZ");
+        }
         assert!(headers.contains_key("corten-location"), "{uri}");
     }
     let sent = pilot.catalog_writes();
@@ -4663,6 +4708,9 @@ async fn reference_types_are_listed_created_revised_and_bulk_published_and_a_ref
     for (uri, body) in posts {
         let (status, headers, _) = pilot.send(post(uri, body, true)).await;
         assert_eq!(status, StatusCode::NO_CONTENT, "{uri}");
+        if uri == "/catalog/reference-types" {
+            created(&headers, "/catalog/reference-types/rft_01JZ");
+        }
         assert!(headers.contains_key("corten-location"), "{uri}");
     }
     let sent = pilot.catalog_writes();
@@ -4739,7 +4787,7 @@ async fn reference_records_are_created_and_revised_with_attributes_and_relations
     let rows = "relationship_type=publishes&reference_id=ref_tpci&relationship_type=&reference_id=&relationship_type=publishes&reference_id=ref_tpci";
     let (status, headers, _) = pilot.send(post(create, &format!("{base}&attributes={attributes}&{rows}"), true)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    assert!(headers.contains_key("corten-location"));
+    created(&headers, "/catalog/reference-records/ref_01JZ");
     let edit = "type_key=product-line&key=pokemon&name=Pokemon+TCG&description=&attributes=%7B%22sets%22%3A+13%7D&relationship_type=published-by&reference_id=ref_tpci";
     let (status, _, _) = pilot.send(post("/catalog/reference-records/ref_seed/edit", edit, true)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
@@ -4890,11 +4938,16 @@ async fn staff_who_may_change_the_records_get_the_bulk_bar_and_a_box_on_each_row
     );
     assert!(
         html.contains(
-            r#"connect:bulk_rows.drawn({form:@form,count:@count,preview:@preview,clear:@clear},{matching:"Matching Dimensions: 120",entity:"Dimensions",selected:%["Selected ","entityName",": ","count",""]})"#
+            r#"connect:bulk_rows.drawn({form:@form,count:@count,clear:@clear},{matching:"Matching Dimensions: 120",entity:"Dimensions",selected:%["Selected ","entityName",": ","count",""],preview:"Preview selected",previewing:%["Preview ","count"," selected"],drafts:"Remove drafts from selected",removing:%["Remove drafts from ","count"," selected"]})"#
         ),
-        "the count's text is the catalog's message, sent unfilled: {html}"
+        "the words for checked rows are the catalog's messages, sent unfilled: {html}"
     );
-    assert!(html.contains(r#"name="mode" value="ids">Preview</button>"#) && html.contains(r#"type="reset""#), "{html}");
+    assert!(
+        html.contains(r#"name="mode" value="ids" data-checked="preview">Preview selected</button>"#)
+            && html.contains(r#"type="reset""#),
+        "{html}"
+    );
+    assert!(html.contains(r#"name="mode" value="filter">Preview all 120 matching</button>"#), "what the filters match: {html}");
     assert!(html.contains(r#"<dialog id="catalog-bulk-preview"></dialog>"#), "the preview's place: {html}");
 
     // catalog.view only: the rows, without the bar or the boxes (its posts need catalog.manage).
@@ -4906,6 +4959,22 @@ async fn staff_who_may_change_the_records_get_the_bulk_bar_and_a_box_on_each_row
     assert_eq!(status, StatusCode::FORBIDDEN, "a preview needs catalog.manage");
     let (_, rows) = pilot.events("/catalog/fields/live", "catalog-viewer", 1).await.remove(0);
     assert!(rows.starts_with(r#"<div id="catalog-rows">"#) && !rows.contains("catalog-bulk"), "{rows}");
+}
+
+/// The button that takes every match says how many that is, on each list that has it.
+#[test]
+fn the_button_for_every_match_says_how_many_the_filters_match() {
+    use crate::catalog::views::{Bar, BulkRows};
+    use corten::Render;
+    for (total, words) in [(0, "Preview matching"), (1, "Preview 1 matching"), (2, "Preview all 2 matching")] {
+        let action = crate::catalog::url::DimensionsBulk { query: Default::default() };
+        let bar = Bar { entity: "Dimensions", action: &action, total, actions: &[("activate", "Activate")] };
+        let html = corten::prelude::html! {
+            <BulkRows t={Default::default()} p={Default::default()} bar={bar.into()} fields={()} more={()}></BulkRows>
+        }
+        .to_html();
+        assert!(html.contains(&format!(r#"value="filter">{words}</button>"#)), "{total}: {html}");
+    }
 }
 
 #[tokio::test]
@@ -5103,7 +5172,7 @@ async fn the_items_list_asks_the_api_with_admin_webs_filters_and_draws_its_colum
     assert!(html.contains(r#"href="/catalog/catalog-items/cat_a""#), "the item's page is the pilot's: {html}");
     assert!(html.contains(r#"<details class="fold__fold-line" open>"#), "a folded filter that is set opens them: {html}");
     assert!(html.contains(r#"value="missing" selected"#), "{html}");
-    assert!(html.contains(r#"formaction="/catalog/catalog-items/drafts?status=draft&amp;language=ja&amp;blueprintState=missing&amp;hasImages=false&amp;page=2" data-checked"#), "{html}");
+    assert!(html.contains(r#"formaction="/catalog/catalog-items/drafts?status=draft&amp;language=ja&amp;blueprintState=missing&amp;hasImages=false&amp;page=2" data-checked="drafts">Remove drafts from selected</button>"#), "{html}");
     assert!(html.contains(r#"<option value="mergeTags">Merge Tags</option>"#) && html.contains(r#"name="tags""#), "{html}");
     assert!(
         html.contains(r#"<corten-live data-scope="live-status" id="catalog-live" src="/catalog/catalog-items/live?status=draft&amp;language=ja&amp;blueprintState=missing&amp;hasImages=false&amp;page=2" data-on='"#),
@@ -5156,8 +5225,16 @@ async fn publishing_an_item_says_why_its_name_is_not_ready_and_what_to_do() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(html.contains("because the name buyers see isn") && html.contains(templates), "{html}");
     assert!(!html.contains("Display identity is"), "{html}");
+    // The form is far down the page, so without a script the browser goes to the refusal in it.
+    let focused = |html: &str| {
+        assert_eq!(html.matches(" autofocus").count(), 1, "{html}");
+        html.split_once(r#"<div tabindex="-1" autofocus>"#).unwrap().1.split_once("</div>").unwrap().0.to_owned()
+    };
+    assert!(focused(&html).contains("because the name buyers see isn"), "{html}");
     let (_, _, html) = pilot.send(publish("ready")).await;
-    assert!(html.contains("Catalog Item blueprint must be active before publish."), "{html}");
+    assert!(focused(&html).contains("Catalog Item blueprint must be active before publish."), "{html}");
+    let (_, _, html) = pilot.send(get("/catalog/catalog-items/cat_named_ready/publish", Some("staff"))).await;
+    assert!(!html.contains(" autofocus"), "nothing was refused: {html}");
 }
 
 #[tokio::test]
@@ -5393,9 +5470,9 @@ async fn a_content_lines_add_and_remove_send_the_contents_version_the_page_read(
     assert_eq!((&sent[1]["expectedVersion"], &sent[1]["lines"]), (&json!(4), &json!([])));
 }
 
-/// The item and what contains it wait for the write. What it contains is read from the write's own
-/// stream and its names are not written here: a receipt on either would hold the page for all of
-/// Catalog's projections.
+/// Only the item waits for the write. What it contains is read from the write's own stream, and its
+/// names and what contains it are not written here (an item cannot contain itself): a receipt on any of
+/// them would hold the page for projections the write has nothing for.
 #[tokio::test]
 async fn a_saved_items_page_reads_its_contents_without_waiting_for_the_rest_of_the_catalog() {
     let pilot = Pilot::new().await;
@@ -5411,9 +5488,9 @@ async fn a_saved_items_page_reads_its_contents_without_waiting_for_the_rest_of_t
         let read = reads.iter().find(|c| c.path.ends_with(path)).unwrap_or_else(|| panic!("{path}: {reads:?}"));
         read.headers.contains_key("chase-sets-read-after-write")
     };
-    assert!(waits("/items/cat_box") && waits("/contained/cat_box"), "{reads:?}");
+    assert!(waits("/items/cat_box"), "{reads:?}");
     let names = ["/content-types", "/inclusion-policies", "/items?limit=500&status=active"];
-    for path in ["/containers/cat_box/authoring"].into_iter().chain(names) {
+    for path in ["/containers/cat_box/authoring", "/contained/cat_box"].into_iter().chain(names) {
         assert!(!waits(path), "{path}: {reads:?}");
     }
 }
@@ -5445,21 +5522,21 @@ async fn an_item_is_created_with_its_drawn_id_as_its_english_title() {
     let pilot = Pilot::new().await;
     let (_, _, html) = pilot.send(get("/catalog/catalog-items", Some("staff"))).await;
     assert!(html.contains(r#"name="item_id" value="cat_"#) && html.contains(r#"name="language_code" value="en""#), "{html}");
-    let (status, headers, _) = pilot
-        .send(post("/catalog/catalog-items?status=draft", "item_id=cat_new&language_code=ja&description=Booster%20box", true))
-        .await;
+    assert!(html.contains("s name comes from those details."), "what comes next is said before Create: {html}");
+    assert!(!html.contains(r#"name="description""#), "a name was typed there; the item's page has it: {html}");
+    let (status, headers, _) =
+        pilot.send(post("/catalog/catalog-items?status=draft", "item_id=cat_new&language_code=ja", true)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    let to = headers["corten-location"].to_str().unwrap();
-    assert!(to.starts_with("/catalog/catalog-items?status=draft&afterWrite=") && to.ends_with("&done=created"), "{to}");
+    created(&headers, "/catalog/catalog-items/cat_new");
     let sent = pilot.catalog_writes().remove(0);
     assert_eq!(sent.path, "/api/catalog/items");
     assert_eq!(
         sent_json(&sent),
         json!({ "itemId": "cat_new", "languageCode": "ja", "title": { "defaultLocale": "en", "values": { "en": "cat_new" } },
-                "subtitle": null, "description": { "defaultLocale": "en", "values": { "en": "Booster box" } } })
+                "subtitle": null, "description": { "defaultLocale": "en", "values": {} } })
     );
-    let (_, _, html) = pilot.send(get("/catalog/catalog-items?done=created", Some("staff"))).await;
-    assert!(html.contains("Catalog item created"), "{html}");
+    let (_, _, html) = pilot.send(get("/catalog/catalog-items/cat_new?done=created", Some("staff"))).await;
+    assert!(html.contains("Catalog item created") && html.contains(">Untitled item</h1>"), "{html}");
 }
 
 #[tokio::test]
@@ -5469,7 +5546,7 @@ async fn each_bulk_operation_previews_through_its_own_api_route() {
     let (status, _, html) =
         pilot.send(form_get("/catalog/catalog-items/bulk?status=draft&tag=foil", "action=publish&mode=filter", true)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains("Bulk Publish Preview") && html.contains("Matching drafts: 1 ready, 1 need attention."), "{html}");
+    assert!(html.contains("Bulk Publish Preview") && html.contains("Matching items: 1 ready, 1 need attention.<"), "{html}");
     assert!(html.contains("Display identity is not resolved yet."), "{html}");
     assert!(html.contains(r#"action="/catalog/catalog-items/bulk/confirm?status=draft&amp;tag=foil""#), "{html}");
     assert!(
@@ -5483,6 +5560,21 @@ async fn each_bulk_operation_previews_through_its_own_api_route() {
         sent_json(&sent),
         json!({ "action": "publish", "selection": { "mode": "filter", "query": { "status": "draft", "tag": "foil" } } })
     );
+
+    // Items that are past being a draft are not counted as needing attention: each is said to be what it is.
+    for (tag, words) in [
+        ("live", "Matching items: 0 ready, 0 need attention. 2 are already published and stay as they are.<"),
+        (
+            "mixed",
+            "Matching items: 1 ready, 1 need attention. 1 is already published and stays as it is. \
+             1 is retired or archived, so it can&#39;t be published.<",
+        ),
+    ] {
+        let at = format!("/catalog/catalog-items/bulk?tag={tag}");
+        let (_, _, html) = pilot.send(form_get(&at, "action=publish&mode=filter", true)).await;
+        assert!(html.contains(words), "{words}: {html}");
+        assert_eq!(html.contains("disabled"), tag == "live", "nothing to publish: {html}");
+    }
 
     // An edit of the checked rows, its tags as admin-web reads them.
     let pilot = Pilot::new().await;
@@ -6958,6 +7050,28 @@ async fn the_proposed_sets_are_listed_by_filter_and_page_with_fields_for_missing
     assert!(html.contains("Alliances"), "past the last page is the last one: {html}");
     let (status, _, _) = pilot.send(get("/catalog/scopes/proposed?search=down", Some("staff"))).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
+}
+
+/// The bar's script rewrites only the buttons whose markup names the words to put there. Create is marked
+/// as waiting for a checked row and names none, so it says what it does however many rows are checked.
+#[tokio::test]
+async fn the_button_that_creates_sets_gives_the_script_no_other_words_for_itself() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get("/catalog/scopes/proposed", Some("staff"))).await;
+    assert!(html.contains(r#"data-checked>Create chosen sets</button>"#), "{html}");
+    assert!(!html.contains("data-checked=") && !html.contains("preview:@"), "{html}");
+}
+
+/// The same button in a browser, with the script and without it, from the first row checked to the answer.
+#[tokio::test]
+#[ignore = "requires Playwright Chromium; run explicitly for changes to the proposed sets or the bulk bar"]
+async fn proposed_sets() {
+    let calls = exercise_browser("../scripts/smoke-proposed-sets.mjs", "create").await;
+    let calls = calls.lock().unwrap();
+    let sent: Vec<Value> =
+        calls.iter().filter(|c| c.method != Method::GET).map(|c| serde_json::from_str(&c.body).unwrap()).collect();
+    let known = json!({ "proposals": [{ "proposalId": "prp_known" }] });
+    assert_eq!(sent, [known.clone(), known.clone(), known], "one creation per window and mode, of the set checked");
 }
 
 #[tokio::test]
@@ -9703,7 +9817,11 @@ fn return_intake(method: &Method, rest: &str, query: &str, body: &str) -> Respon
         json!({
             "return_shipment_id": id, "order_id": "ord_1", "status": "delivered", "tracking_identifier": "9400TRACK1",
             "delivered_at": "2026-10-29T15:00:00.000Z", "received_at": null,
-            "expected_items": [{ "item_title": "Sleeved Booster", "quantity": 2 }],
+            "expected_items": [
+                { "item_title": "Sleeved Booster", "quantity": 2 },
+                { "item_title": "Abra", "card_variant": "Parallel Set - Reverse Foil", "quantity": 1 },
+                { "item_title": "Abra", "card_variant": null, "quantity": 3 },
+            ],
             "package_requirements": { "weightOunces": 6, "lengthInches": 9, "widthInches": 6, "heightInches": 2 },
             "destination_snapshot": { "displayInstructions": "Hold sealed product at the cage." },
             "facility_intake": intake,
@@ -10240,7 +10358,7 @@ async fn the_return_intake_station_opens_a_facility_and_resolves_a_scan() {
         pilot.send(get("/commerce/return-intake?facilityId=fac_1&identifier=RS-1", Some("intake-viewer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     for text in [
-        "Sleeved Booster \u{d7} 2",
+        "Sleeved Booster \u{d7} 2; Abra, Parallel Set - Reverse Foil \u{d7} 1; Abra \u{d7} 3",
         "6 oz \u{b7} 9 \u{d7} 6 \u{d7} 2 in",
         "Hold sealed product at the cage.",
         "Complete facility intake",
@@ -11042,6 +11160,9 @@ async fn commercial_terms_lists_the_published_schedule_and_the_active_and_schedu
     }
     let order: Vec<usize> = ["Business 2099", "Vault override", "Business 2026"].iter().map(|l| html.find(l).unwrap()).collect();
     assert!(order.windows(2).all(|w| w[0] < w[1]), "in the home read's order: {order:?}");
+    // The status is a word on the page, never the code the API keeps it as.
+    assert_eq!(html.matches(">Active</span>").count(), 3, "{html}");
+    assert!(!html.contains(">active<"), "{html}");
     let reads: Vec<_> = pilot.calls_to(TERMS_API).into_iter().map(|c| c.path).collect();
     assert!(reads.iter().any(|p| p == "/api/commercial-terms/home"), "{reads:?}");
     assert!(!reads.iter().any(|p| p.contains("/schedules?") || p.contains("/agreements?")), "no list reads: {reads:?}");
@@ -11063,13 +11184,15 @@ async fn a_terms_sheet_compares_and_revises_and_the_old_addresses_open_it() {
     );
     assert!(html.contains(r#"value="revise-schedule""#) && html.contains(r#"value="cts_next""#), "{html}");
     assert!(html.contains("No revisions recorded yet."), "{html}");
+    assert!(html.contains("<dd>Active</dd>") && html.contains("<dd>Business</dd>"), "{html}");
 
     let (status, _, html) = pilot.send(get("/commerce/terms?agreement=cag_1", Some("terms-viewer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     for text in [
         "Compare with published seller terms",
         "Account override",
-        "agreement.created \u{b7} active",
+        "<dd>Active</dd>",
+        "Created \u{b7} Active",
         "Changed by usr_ops",
         r#"value="425""#,
     ] {
@@ -12223,6 +12346,21 @@ fn daily_surface(location: &str, scope: Option<&str>) -> Response {
                 { "key": "observation.replay", "state": "available", "blockers": [] }]
         }
     });
+    // `creditUnits=first` is a set whose Scrydex unit was never imported beside a free one, and `creditUnits=only`
+    // one with nothing else to sync: a sync of the set is refused for it, so the read leaves it unselected.
+    if location.contains("creditUnits=") {
+        let sync = &mut surface["readModel"]["catalogSync"];
+        sync["preview"]["estimate"]["creditConsumingProviders"] = json!([]);
+        let scrydex = json!({ "providerKey": "scrydex", "unitKey": "scrydex:pokemon:card", "displayName": "Scrydex cards",
+            "profileVersion": "2", "role": "supplementary", "requirement": "optional", "selected": false,
+            "needsCreditLimit": true, "eligibility": "eligible", "blockers": [] });
+        if location.contains("creditUnits=only") {
+            sync["preview"]["units"] = json!([scrydex]);
+            sync["action"] = json!({ "key": "scope.sync", "state": "blocked", "blockers": ["unit-selection-required"] });
+        } else {
+            sync["preview"]["units"].as_array_mut().unwrap().push(scrydex);
+        }
+    }
     // The candidate's detail sheet's lines (set apart, as one `json!` holding them passes its recursion limit).
     let candidate = &mut surface["readModel"]["mergeCandidateReview"]["rows"][0];
     candidate["conflicts"]["messages"] = json!(["Rarity differs between sources."]);
@@ -12523,6 +12661,8 @@ fn daily_command(method: &Method, path: &str, body: &str) -> Option<Response> {
             let selected = &sent["scope"]["providerParticipation"]["selectedUnitKeys"];
             if selected.as_array().is_none_or(Vec::is_empty) {
                 refusal(StatusCode::BAD_REQUEST, "invalid_scope", "Select at least one provider unit to sync.")
+            } else if selected.to_string().contains("scrydex:") {
+                refusal(StatusCode::CONFLICT, "credit_limit_required", "Preview a scope sync batch to import them.")
             } else {
                 let receipt = percent_encoding::utf8_percent_encode(RECEIPT, percent_encoding::NON_ALPHANUMERIC).to_string();
                 let headers = [("chase-sets-commit-position", "42".to_owned()), ("chase-sets-commit-receipt", receipt)];
@@ -14573,13 +14713,24 @@ async fn the_sync_draws_the_run_the_address_names_and_the_scopes_state_with_retr
     assert!(html.contains("Child enqueue failed") && html.contains("1/2"), "{html}");
     assert!(html.contains("Skipped: already imported") && !html.contains("Reused settled child job"), "{html}");
     assert!(html.contains(r#"type="checkbox" name="importAgain" value="true""#), "{html}");
-    // A provider that spends credits is imported again only in a batch, which has a credit limit: its preview is one press away.
-    let batch = html.split(r#"data-catalog-sync-import-again-batch"#).nth(1).and_then(|rest| rest.split("</form>").next());
-    let batch = batch.unwrap_or_default();
-    for field in
-        [r#"name="scopeRecordIds" value="sr_sv1""#, r#"name="importAgain" value="true""#, r#"name="intent" value="preview""#]
-    {
-        assert!(batch.contains(field), "{field}: {html}");
+    // A provider that spends credits is imported only in a batch, which has a credit limit: its preview is one press
+    // away, also on the page a refused sync lands on. Importing again stays the operator's choice there.
+    let refused = "productDomain=pokemon&referenceKind=expansion&scopeRecordId=sr_sv1&units=scrydex%3Apokemon%3Acard\
+        &selected=scrydex%3Apokemon%3Acard";
+    let (status, _, refused) = pilot.send(post("/catalog/integrations/catalog-sync?providerKey=tcgplayer", refused, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert!(refused.contains("Preview a scope sync batch to import them."), "{refused}");
+    for page in [&html, &refused] {
+        let batch = page.split("data-catalog-sync-credit-batch").nth(1).and_then(|rest| rest.split("</form>").next());
+        let batch = batch.unwrap_or_default();
+        for field in [
+            r#"name="scopeRecordIds" value="sr_sv1""#,
+            r#"type="checkbox" name="importAgain" value="true""#,
+            r#"name="intent" value="preview""#,
+        ] {
+            assert!(batch.contains(field), "{field}: {page}");
+        }
+        assert!(!batch.contains(r#"type="hidden" name="importAgain""#) && !batch.contains("checked"), "{batch}");
     }
     let read_at = html.split(r#"name="previewedAt" value=""#).nth(1).and_then(|rest| rest.split('"').next()).unwrap_or_default();
     assert!(read_at.parse::<jiff::Timestamp>().is_ok(), "when the page was read: {read_at:?}");
@@ -14606,6 +14757,48 @@ async fn the_sync_draws_the_run_the_address_names_and_the_scopes_state_with_retr
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(!html.contains("data-catalog-sync-run-id"), "{html}");
 }
+
+#[tokio::test]
+async fn a_unit_the_sync_would_be_refused_for_starts_unchecked_with_its_reason() {
+    let pilot = Pilot::new().await;
+    let reason = "Spends credits and isn't imported with its current setup. Import it in a batch.";
+    let tag = |html: &str, mark: &str| {
+        let at = html.find(mark).unwrap_or_else(|| panic!("{mark}"));
+        html[html[..at].rfind('<').unwrap()..].split('>').next().unwrap().to_owned()
+    };
+    let load = async |credits: &str| {
+        let (status, _, html) =
+            pilot.send(get(&format!("/catalog/integrations?providerKey=tcgplayer{credits}"), Some("staff"))).await;
+        assert_eq!(status, StatusCode::OK);
+        let start = html.find(r#"data-catalog-primary-workbench-command="scope.sync""#).expect("the sync's form");
+        let form = html[start..].split("</form>").next().unwrap().to_owned();
+        (html, form)
+    };
+    let scrydex = r#"name="selected" value="scrydex:pokemon:card""#;
+    let tcgplayer = r#"name="selected" value="tcgplayer:pokemon:card""#;
+
+    // Start as the page draws it syncs the rest of the set. The unit can still be checked: it may be imported by then.
+    let (html, form) = load("&creditUnits=first").await;
+    assert!(form.contains(&reason.replace('\'', "&#39;")) || form.contains(reason), "{form}");
+    let (left_out, kept) = (tag(&form, scrydex), tag(&form, tcgplayer));
+    assert!(!left_out.contains("checked") && !left_out.contains("disabled"), "{left_out}");
+    assert!(left_out.contains("aria-describedby"), "{left_out}");
+    assert!(kept.contains("checked") && !kept.contains("aria-describedby"), "{kept}");
+    assert!(!tag(&form, r#"type="submit""#).contains("disabled"), "{form}");
+    assert!(html.contains("data-catalog-sync-credit-batch"), "the batch is still offered");
+
+    // With no other unit there is nothing this form can start, and the batch is the way on.
+    let (html, form) = load("&creditUnits=only").await;
+    assert!(tag(&form, scrydex).contains("disabled"), "{form}");
+    assert!(tag(&form, r#"type="submit""#).contains("disabled"), "{form}");
+    assert!(html.contains("data-catalog-sync-credit-batch"), "the batch is still offered");
+    assert!(!html.contains("Unit selection required"), "a step the form does not offer");
+
+    // An imported unit, or a read that does not say, stays as the read selected it, with no reason.
+    let (_, form) = load("").await;
+    assert!(tag(&form, tcgplayer).contains("checked") && !form.contains("Import it in a batch"), "{form}");
+}
+
 #[tokio::test]
 async fn a_merge_candidate_is_ignored_or_deferred_with_admin_webs_reason() {
     let pilot = Pilot::new().await;
@@ -15543,7 +15736,7 @@ async fn offer_economics_writes_the_apis_figures_for_the_window_asked() {
     assert!(html.contains("$1,234.50") && html.contains("30.9%") && html.contains("$82.94"), "{html}");
     assert!(html.contains("Standard seller terms published schedule: 6.50% + $0.30 per sale."), "{html}");
     assert!(html.contains("Oct 26, 2026") && html.contains("75.0%"), "{html}");
-    assert!(html.contains("Pending #4098") && html.contains("unavailable in this runtime profile"), "{html}");
+    assert!(html.contains("Not available yet") && html.contains("unavailable in this runtime profile"), "{html}");
 }
 
 const WALLET_API: &str = "/api/settlement/wallet-adjustments";

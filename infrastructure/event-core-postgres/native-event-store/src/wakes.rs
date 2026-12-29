@@ -3,7 +3,7 @@
 
 use crate::{
     pool::{DbError, Session},
-    store::{Append, Context, Stored, now},
+    store::{Context, Stored, now},
 };
 use chase_sets_projection_runner::event_store::{NOTIFY, WAKE_LIMIT, category, wake};
 use tokio_postgres::types::Type;
@@ -12,19 +12,20 @@ use tokio_postgres::types::Type;
 /// error is one the caller has to weigh: a refused notice has ended an open transaction.
 pub async fn announce(
     session: &mut Session,
-    append: Append<'_>,
+    stream: &str,
+    by: &Context,
     stored: &[Stored],
 ) -> Result<(), DbError> {
     let ends = stored.first().zip(stored.last());
     let Some((context, (first, last))) = session.wakes.zip(ends) else {
         return Ok(());
     };
-    let correlation = correlation(append.context, first);
+    let correlation = correlation(by, first);
     let unsent = |kind: &str, error: Option<&DbError>, reason: Option<&str>| {
         tracing::warn!(
             r#type = kind,
             sourceContextName = context,
-            streamCategory = category(append.stream),
+            streamCategory = category(stream),
             firstGlobalPosition = %first.position,
             lastGlobalPosition = %last.position,
             eventCount = stored.len(),
@@ -38,7 +39,7 @@ pub async fn announce(
         .iter()
         .map(|event| (event.kind.as_str(), event.position))
         .collect();
-    let Some(notice) = wake(context, append.stream, correlation, &now(), &events) else {
+    let Some(notice) = wake(context, stream, correlation, &now(), &events) else {
         let reason = format!("the notice is over {WAKE_LIMIT} bytes");
         unsent("event_store_wake.payload_rejected", None, Some(&reason));
         return Ok(());

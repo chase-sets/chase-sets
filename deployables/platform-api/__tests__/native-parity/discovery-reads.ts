@@ -1,6 +1,8 @@
 import { everyCaller, type Bench } from "./bench";
 import { accounts, id, type CallerName } from "./callers";
 import type { Answers } from "./compare";
+import { alike, pikachu, preview, printings, suggest } from "./discovery-search";
+import { diagnostics, feedRows, maintenance, syncJob } from "./discovery-shopping";
 import {
   items as known,
   listings as listed,
@@ -332,6 +334,12 @@ export async function overlays(bench: Bench) {
     ["stranger", "charizard", 7, 0, false],
     ["stranger", "plain-item", 0, 0, false],
     ["recovery", "charizard", 0, 0, false],
+    // Their own stock is only for those who may sell.
+    ["member by Google", "charizard", 33, 0, false],
+    ["member with a linked login", "charizard", 33, 0, false],
+    ["member Auth's copy does not have", "charizard", 33, 0, false],
+    ["member without an email", "charizard", 33, 3, true],
+    ["agent that sells", "charizard", 0, 3, true],
   ] as const) {
     const name = `${reference} beside ${caller}`;
     const answers = await compare.same(name, 200, at(overlay(reference), caller));
@@ -391,10 +399,25 @@ export async function callers(bench: Bench) {
     ["GET", "/categories", 200],
     ["GET", "/categories/pokemon", 200],
     ["GET", "/items/booster-box", 200],
+    ["GET", suggest("q=pika"), 200],
+    ["GET", preview("search=pikachu"), 200],
+    ["GET", printings(pikachu), 200],
+    ["GET", printings(), 400],
+    ["GET", alike(pikachu), 200],
+    ["GET", alike("nothing"), 404],
+    ["GET", "/sets/scarlet-violet", 200],
   ]);
   await everyCaller(bench, "accounts.view", [
     ["GET", recent, 200],
     ["GET", alerts, 200],
+  ]);
+  await everyCaller(bench, "google-shopping.manage", [
+    // One row, which says nothing of a time that has passed.
+    ["GET", diagnostics("limit=1"), 200],
+    ["GET", syncJob("completed"), 200],
+    ["GET", syncJob("nothing"), 404],
+    ["GET", feedRows("refreshWindowDays=1e9"), 400],
+    ["GET", maintenance("refreshWindowDays=1e9"), 400],
   ]);
   // The most a seller may see needs two permissions, and either second one is enough.
   const { compare, fixture, at } = bench;

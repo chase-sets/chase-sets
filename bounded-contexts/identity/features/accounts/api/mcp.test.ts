@@ -131,6 +131,25 @@ describe("identity account MCP handlers", () => {
     );
   });
 
+  it.each(["sup_9f86d081884c7d659a2feaa0c5", "sup_seed_active_product_not_received"])(
+    "lets an operator's agent cite support request %s",
+    async (supportRequestId) => {
+      const fakeServices = services();
+      const handlers = createAccountMcpHandlers(fakeServices).toolHandlers;
+      const reference = { kind: "support-request", supportRequestId };
+
+      for (const tool of ["identity.suspend-account", "identity.reactivate-account", "identity.close-account"]) {
+        await handlers[tool]!(mcpRequest({ accountId: "acc_1", reason: "operator-other", reference }, operatorActor));
+        expect(fakeServices.commandHandler).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            command: expect.objectContaining({ enforcement: expect.objectContaining({ reference }) }),
+          }),
+        );
+      }
+      expect(fakeServices.commandHandler).toHaveBeenCalledTimes(3);
+    },
+  );
+
   it("rejects malformed and unauthorized enforcement input before effects", async () => {
     const fakeServices = services();
     const handler = createAccountMcpHandlers(fakeServices).toolHandlers["identity.suspend-account"];

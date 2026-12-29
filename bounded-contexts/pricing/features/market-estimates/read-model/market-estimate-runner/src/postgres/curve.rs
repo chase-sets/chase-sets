@@ -53,7 +53,7 @@ impl Policy {
     }
 
     /// `decodeDemandCurvePolicyValue`. None: it throws.
-    pub(crate) fn decode(value: &Value) -> Option<Self> {
+    pub fn decode(value: &Value) -> Option<Self> {
         let value = value.as_object()?;
         // Added after the first published policies, so a stored one may lack it.
         let fresh_for_hours = match value.get("freshForHours") {

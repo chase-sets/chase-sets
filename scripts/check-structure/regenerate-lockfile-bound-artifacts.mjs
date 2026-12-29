@@ -190,8 +190,7 @@ export async function buildLockfileBoundArtifactRegeneration({
       regenerateLockfileBoundArtifactFailureCodes.semanticMovement,
       regenerateLockfileBoundArtifactExitCodes.semanticMovement,
       `refusing to regenerate moved semantic or unclassified leaf(s): ${namedLeaves.join(", ")}. ` +
-        "This command is limited to lockfile-bound provenance; SQL execution-surface and " +
-        "authoritative-stream-read artifacts remain outside its scope.",
+        "This command is limited to lockfile-bound provenance; SQL execution-surface artifacts remain outside its scope.",
       { movedOwnerLeaves, disallowedMovedLeaves: namedLeaves, violations: evaluation.violations },
     );
   }

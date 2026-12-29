@@ -1,0 +1,28 @@
+{
+  "dir": "bounded-contexts/platform-operations/support/runtime-support/platform-operations-api",
+  "holds": "The native Platform Operations routes read what was reported, accounts whose activity stands out, what people say of the site, fees that change soon, how far sales and bookings are apart, the rate limits and support deadlines in force with their history, and support requests as operators, buyers and sellers read them.",
+  "manifest": "66b1f68b6df2ba5561e7f62da1a7ccf8dff5f76bbf68fb15fd901239e04ae653",
+  "through": [
+    "chase-sets-api-mounts",
+    "chase-sets-event-store",
+    "chase-sets-projection-runner",
+    "chase-sets-support-request-page-runner"
+  ],
+  "consumers": {
+    "src/alerts.rs": "2f1e807b3f8e6b002c881b3245fe608cfbfd40e1fd472477db73689183c78487",
+    "src/attention.rs": "86774f91d0b01f3edcac20346f4fae3a267a49ddd8dec99510d9dda25afc5c3c",
+    "src/cases.rs": "0f9c67a5f174337b1bfa616a48e6940c7a7af4e0d1df90727026afe6858337c2",
+    "src/comparisons.rs": "18628ae53a52bb77c4bc5a44a23aec6be8a62f0fa00a60df982c2621b46cf925",
+    "src/endings.rs": "3a1f01917cca6609f4ffb6f0fda6e5ce4b5c770597867a9922e945581e04e997",
+    "src/feedback.rs": "14fab1323a261b2771b4e785f7ec8652d0ba88058f03f81ce7f7ef1d9dd48410",
+    "src/flows.rs": "ccb6d5677fe4f74caf202854f328960b16e0a29a12068b2f5b8a9e6ade75262a",
+    "src/incumbent_tests.rs": "ae24750951d1006528503d17a774b2f4fbb7b7fd590e651442855cb237e2abb4",
+    "src/lib.rs": "d6ae42aade3c97effa309fec67940629f4e7d3cdceb39a7108e0b2aff7d9569d",
+    "src/list.rs": "2eafbdd310ecd3f3807167f5908ac24d5d982e7708e6cbf7ae7bea7fab024597",
+    "src/parties.rs": "0c4d79b73f46c628ffd5eefc50e2fb3e63aac1a4a5a414ef842c4b59d1178dd3",
+    "src/policies.rs": "d11a2de784eedf9114a43ac708ff8c8a29bbfa6fa1c221da7716626dd43a9f8f",
+    "src/queue.rs": "0b6f5269e149a039e457f94352124299c7b89e34f5be6bea41451a904d801abf",
+    "src/reported.rs": "f51022c44403cf1e919be29230f33438fed0d10e1f8224fd42e03dcf82c9dcf4",
+    "src/routes.rs": "34940aaa577981dca06748643e26941fbada1061d7c7f3cbb200b81ea8b23b2b"
+  }
+}

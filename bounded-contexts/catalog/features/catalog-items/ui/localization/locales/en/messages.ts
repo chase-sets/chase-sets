@@ -307,6 +307,14 @@ export const catalogItemsEnglishTranslations = {
     "{succeeded} updated, {skipped} skipped, {failed} failed.",
   "catalog.features.catalogItems.ui.catalogItemListPage.bulk.edit.result.title": "Bulk {action} Result",
   "catalog.features.catalogItems.ui.catalogItemListPage.bulk.edit.set.tags": "Set Tags",
+  "catalog.features.catalogItems.ui.catalogItemListPage.bulk.publish.already.one":
+    "{count} is already published and stays as it is.",
+  "catalog.features.catalogItems.ui.catalogItemListPage.bulk.publish.already.other":
+    "{count} are already published and stay as they are.",
+  "catalog.features.catalogItems.ui.catalogItemListPage.bulk.publish.closed.one":
+    "{count} is retired or archived, so it can't be published.",
+  "catalog.features.catalogItems.ui.catalogItemListPage.bulk.publish.closed.other":
+    "{count} are retired or archived, so they can't be published.",
   "catalog.features.catalogItems.ui.catalogItemListPage.bulk.publish.completed": "Bulk publish completed",
   "catalog.features.catalogItems.ui.catalogItemListPage.bulk.publish.partial": "Bulk publish needs attention",
   "catalog.features.catalogItems.ui.catalogItemListPage.bulk.publish.preview": "Bulk Publish Preview",
@@ -325,7 +333,7 @@ export const catalogItemsEnglishTranslations = {
   "catalog.features.catalogItems.ui.catalogItemListPage.draft": "Draft",
   "catalog.features.catalogItems.ui.catalogItemListPage.draft.catalog.items.removed":
     "{count} draft Catalog Items removed",
-  "catalog.features.catalogItems.ui.catalogItemListPage.matching.drafts": "Matching drafts",
+  "catalog.features.catalogItems.ui.catalogItemListPage.matching.scope": "Matching items",
   "catalog.features.catalogItems.ui.catalogItemListPage.all.languages": "All languages",
   "catalog.features.catalogItems.ui.catalogItemListPage.english": "English",
   "catalog.features.catalogItems.ui.catalogItemListPage.items.selected": "{count} Catalog Items selected",
@@ -359,6 +367,8 @@ export const catalogItemsEnglishTranslations = {
     "Remove {count} draft Catalog Items from the grid. This cannot be undone.",
   "catalog.features.catalogItems.ui.catalogItemListPage.remove.drafts": "Remove Drafts",
   "catalog.features.catalogItems.ui.catalogItemListPage.remove.drafts.from.selected": "Remove drafts from selected",
+  "catalog.features.catalogItems.ui.catalogItemListPage.remove.drafts.from.count":
+    "Remove drafts from {count} selected",
   "catalog.features.catalogItems.ui.catalogItemListPage.result": "Result",
   "catalog.features.catalogItems.ui.catalogItemListPage.retired": "Retired",
   "catalog.features.catalogItems.ui.catalogItemListPage.retire.selected": "Retire selected",

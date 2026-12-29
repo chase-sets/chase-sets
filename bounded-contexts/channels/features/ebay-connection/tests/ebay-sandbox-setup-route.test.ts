@@ -264,3 +264,39 @@ describe("custom label routes", () => {
     expect(listingLabels).toHaveBeenLastCalledWith(target, { value: { intent: "read" }, context: testContext });
   });
 });
+
+describe("routes for stock from eBay listings", () => {
+  const path = "/ebay/connections/synthetic-connection/listing-stock";
+  const target = { accountId: "acc_owner", connectionId: "synthetic-connection" };
+  const post = {
+    method: "POST",
+    body: JSON.stringify({ intent: "read" }),
+    headers: { "content-type": "application/json" },
+  };
+  it.each([
+    [["channels.view"], 403, 403],
+    [["channels.view", "channels.manage"], 200, 403],
+    [["channels.view", "channels.manage", "inventory.manage"], 200, 403],
+    [["channels.view", "channels.manage", "listings.manage"], 200, 403],
+    [["channels.view", "channels.manage", "inventory.manage", "listings.manage"], 200, 200],
+  ])("with %j answers a look with %i and an order with %i", async (permissions, look, order) => {
+    const test = harness(permissions);
+    const listingStock = vi.spyOn(test.services.ebayListingStock, "listingStock").mockResolvedValue({ enabled: false });
+    expect((await test.app.request(path)).status).toBe(look);
+    expect((await test.app.request(path, post)).status).toBe(order);
+    expect(listingStock).toHaveBeenCalledTimes([look, order].filter((status) => status === 200).length);
+  });
+  it("works for the signed-in account, and offers and takes nothing where the setting is off", async () => {
+    const test = harness(["channels.view", "channels.manage", "inventory.manage", "listings.manage"]);
+    const read = await test.app.request(path);
+    expect(read.headers.get("Cache-Control")).toBe("no-store");
+    expect(await read.json()).toEqual({ enabled: false });
+    const off = await test.app.request(path, post);
+    expect([off.status, await off.json()]).toEqual([409, { error: { code: "unavailable" } }]);
+    const listingStock = vi.spyOn(test.services.ebayListingStock, "listingStock");
+    listingStock.mockRejectedValue(new EbaySetupError("generation-conflict"));
+    const refused = await test.app.request(path, post);
+    expect([refused.status, await refused.json()]).toEqual([409, { error: { code: "generation-conflict" } }]);
+    expect(listingStock).toHaveBeenLastCalledWith(target, { value: { intent: "read" }, context: testContext });
+  });
+});

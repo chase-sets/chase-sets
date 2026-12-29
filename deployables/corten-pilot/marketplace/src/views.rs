@@ -89,6 +89,7 @@ mod record_card;
 mod recovery;
 mod repricing_editor;
 mod repricing_page;
+mod return_label_page;
 mod review_card;
 mod reviews_page;
 mod save_dialog;
@@ -133,7 +134,7 @@ pub(crate) use channels_page::provider_word;
 pub use channels_page::{
     AutomaticSalesId, AutomaticSalesPanel, ChannelConnectionPage, ChannelPublicationPage, ChannelPublicationsPage, ChannelsPage,
     ChannelsPending, EbayCheckPanel, EbayLabelsPage, EbayMatchesPage, EbayNewListingsPage, EbayPage, EbaySalesId, EbaySalesPanel,
-    ExtensionPairingId, ExtensionPairingPanel, OrdersToCheckId, OrdersToCheckPanel,
+    EbayStockPage, EbayStockResultsId, ExtensionPairingId, ExtensionPairingPanel, OrdersToCheckId, OrdersToCheckPanel,
 };
 pub use check_details_page::CheckDetailsPage;
 pub use checkout_page::{BuyConfirmationPage, CheckoutPage, CheckoutRecovery};
@@ -162,7 +163,7 @@ pub use market_following::{AutomaticPricesId, MarketFollowing};
 pub use market_nav::{CartBadge, MarketNav, MarketPhoneNav};
 pub use money_page::{MoneyPage, PayoutPage, PayoutPreparing};
 pub use notification_page::{AlertsSection, FeedSection, NotificationPage, PreferenceSwitch, ProductAlertsId};
-pub use offer_matches_page::{OfferMatchPage, OfferMatchesPage, offer_matches_live_parts};
+pub use offer_matches_page::{AtOrderLimit, OfferMatchPage, OfferMatchesPage, offer_matches_live_parts};
 pub use order_page::{OrderList, OrderPage};
 pub use order_review_page::OrderReviewPage;
 pub use packing_page::{PackingLineId, PackingPage, PackingParts};
@@ -184,6 +185,7 @@ pub use repricing_editor::ReviseSection;
 pub use repricing_page::{
     RepricingEditorSection, RepricingPage, RepricingPolicyCatchingUp, RepricingPolicyPage, repricing_dry_run_part,
 };
+pub use return_label_page::ReturnLabelPage;
 pub use review_card::unsettled;
 pub use reviews_page::{ReviewAnchorId, ReviewPage, ReviewPreparing, ReviewsPage};
 pub use save_dialog::SaveDialog;
@@ -564,6 +566,7 @@ pub const SALE_SHIPMENTS: &[Component] = &[
     PickPage,
     PostagePage,
     ShipToPage,
+    ReturnLabelPage,
     crate::postage_settings::PostageSettingsPage,
     BatchDocumentsPage,
     Fold,
@@ -750,6 +753,7 @@ pub fn Frame<'a, H: Render, C: Render>(
                 >
                 <link rel="stylesheet" href={req.asset(crate::app::Static::FONTS_CSS)}>
                 <link rel="stylesheet" href={req.asset(crate::app::Static::STYLE_CSS)}>
+                <link rel="stylesheet" media="print" href={req.asset(crate::app::Static::PRINT_CSS)}>
                 <title>{title}</title>
                 <SiteRobots indexed={crate::app::site_indexing()} />
                 {head}
@@ -1128,7 +1132,7 @@ pub fn cart_page<'a>(t: CartMsg, p: Pilot, screen: &'a CartScreen, notice: Optio
                                 <p>{t.page_fulfillment_needs_review_description_many(blocked)}</p>
                             }
                         </CartNotice>
-                    } else if screen.offer() && matches!(screen.delivery, crate::cart::Delivery::Plain) {
+                    } else if !paused && screen.offer() && matches!(screen.delivery, crate::cart::Delivery::Plain) {
                         <cart_item::SavingsOffer
                             title={&offer_title}
                             description={t.page_optimization_available_description()}
@@ -1143,7 +1147,7 @@ pub fn cart_page<'a>(t: CartMsg, p: Pilot, screen: &'a CartScreen, notice: Optio
                         }
                     </CartList>
                 </cart_item::CartReview>
-                <OrderSummary t={t} screen={screen} document />
+                <OrderSummary t={t} screen={screen} paused={paused} document />
             </CartStack>
         }
     }

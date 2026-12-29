@@ -9,12 +9,14 @@ mod categories;
 mod command;
 mod components;
 mod contents;
+mod dates;
 mod dimensions;
 mod fields;
 #[cfg(test)]
 mod incumbent_tests;
 mod item;
 mod items;
+mod keys;
 mod lines;
 mod order;
 mod publishing;
@@ -29,6 +31,18 @@ mod uses;
 
 pub use routes::CONTEXT;
 
+/// What a job of Catalog that writes items and reference data without a request decides with.
+pub mod decisions {
+    pub use crate::{
+        Refused,
+        command::{Event, Record},
+        item::{About, Command, Fallback, Item, Key},
+        order::{compare, sorted_unique},
+        references::{record_created, type_created},
+        text::{locale, localized},
+    };
+}
+
 use chase_sets_api_mounts::{Answer, Failed};
 use chase_sets_event_store::{DbError, StoreError};
 use http::StatusCode;
@@ -38,7 +52,7 @@ const NAME: &str = "catalog";
 
 /// A request that asks for what cannot be done, and what its caller is told about it.
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct Refused(String);
+pub struct Refused(pub String);
 
 impl Refused {
     fn answer(&self) -> Answer {

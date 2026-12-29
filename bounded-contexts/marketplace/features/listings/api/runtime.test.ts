@@ -4954,9 +4954,15 @@ describe("a created Listing takes its Certificate Number Format from the resolve
       await expect(createFixture(graded(tagOption, "TAG", "TAG-1"), evaluator).create(scope)).resolves.toMatchObject({
         state: { gradedCard: { gradingCompany: "TAG", grade: "Gem Mint 10", certificationNumber: "TAG-1" } },
       });
-      await expect(createFixture(graded(tagOption, "TAG", null), evaluator).create(scope)).rejects.toThrow(
-        "Graded cards require a certification number.",
-      );
+      const unnumbered = createFixture(graded(tagOption, "TAG", null), evaluator);
+      if (scope === "native") {
+        await expect(unnumbered.create(scope)).resolves.toMatchObject({
+          state: { status: "draft", gradedCard: { gradingCompany: "TAG", certificationNumber: null } },
+        });
+      } else {
+        await expect(unnumbered.create(scope)).rejects.toThrow("Graded cards require a certification number.");
+        expect(unnumbered.created()).toHaveLength(0);
+      }
     }
   });
 

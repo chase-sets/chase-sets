@@ -5,7 +5,7 @@
 use crate::{
     Refused, Stop,
     command::{Commands, Event, Record, Status},
-    must, sent,
+    keys, must, sent,
 };
 use chase_sets_api_mounts::{Answer, Body, Params};
 use http::StatusCode;
@@ -72,6 +72,11 @@ pub(crate) trait Kind: Sized + Send + Sync + 'static {
     /// What the event says, once the record is known to take it.
     fn payload(self, now: Option<&Written<Self>>) -> Result<Value, Refused>;
 
+    /// What is wrong with what a caller writes, whatever the record is by now.
+    fn holds(&self) -> Result<(), Refused> {
+        Ok(())
+    }
+
     /// Whether the record `id` can be this, once it is known to take a change.
     fn suits(&self, _id: &str) -> Result<(), Refused> {
         Ok(())
@@ -85,6 +90,11 @@ pub(crate) trait Kind: Sized + Send + Sync + 'static {
         _command: &Command<Self>,
     ) -> impl Future<Output = Result<(), Stop>> + Send {
         async { Ok(()) }
+    }
+
+    /// The key a command gives the record that is `now` so, if no other may have it.
+    fn claims(_command: &Command<Self>, _now: Option<&Written<Self>>) -> Option<String> {
+        None
     }
 }
 
@@ -164,8 +174,11 @@ pub enum Command<K> {
 }
 
 impl<K: Kind> Command<K> {
-    fn decide(self, now: Option<&Written<K>>) -> Result<Event, Refused> {
+    pub fn decide(self, now: Option<&Written<K>>) -> Result<Event, Refused> {
         let (one, many, events) = (K::ONE, K::MANY, K::EVENTS);
+        if let Self::Create(_, about) | Self::Revise(about) = &self {
+            about.holds()?;
+        }
         if let Self::Create(id, about) = self {
             must(now.is_none(), &format!("{one} has already been created."))?;
             about.suits(&id)?;
@@ -247,8 +260,12 @@ pub async fn command<K: Kind>(
     let stream = format!("{}-{id}", K::EVENTS.stream);
     let seen = commands.look::<Written<K>>(&stream).await?;
     K::check(commands, &id, seen.now.as_ref(), &command).await?;
-    let event = command.decide(seen.now.as_ref())?;
-    let told = commands.change(&stream, &id, seen, [event]).await?;
+    let told = if let Some(key) = K::claims(&command, seen.now.as_ref()) {
+        keys::give(commands, (&stream, &id), &key, |now| command.decide(now)).await?
+    } else {
+        let event = command.decide(seen.now.as_ref())?;
+        commands.change(&stream, &id, seen, [event]).await?
+    };
     Ok(Some(Answer::new(status, told)))
 }
 

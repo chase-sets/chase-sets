@@ -250,6 +250,43 @@ describe("platform-compose-ingress", () => {
       await new Promise((resolve, reject) => upstream.close((error) => (error ? reject(error) : resolve())));
     }
   });
+
+  it("passes a stream's headers on at once and ends it when the client leaves, as the real ingress does", async () => {
+    let upstreamClosed;
+    const closed = new Promise((resolve) => {
+      upstreamClosed = resolve;
+    });
+    const upstream = createHttpServer((_request, response) => {
+      response.once("close", () => upstreamClosed(true));
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.flushHeaders();
+    });
+    const upstreamPort = await listen(upstream);
+    const server = createComposeIngressServer({
+      webTarget: `http://127.0.0.1:${upstreamPort}`,
+      apiTarget: "http://127.0.0.1:9",
+    });
+
+    try {
+      const port = await listen(server);
+      const client = httpRequest({ host: "127.0.0.1", port, path: "/live", agent: false }).end();
+      client.on("error", () => {});
+      const [response] = await once(client, "response", { signal: AbortSignal.timeout(2_000) });
+      response.on("error", () => {});
+      client.destroy();
+
+      const left = new Promise((resolve) => setTimeout(() => resolve(false), 2_000));
+      expect(await Promise.race([closed, left])).toBe(true);
+      const next = await fetch(`http://127.0.0.1:${port}/live`);
+      expect(next.status).toBe(200);
+      await next.body.cancel();
+    } finally {
+      for (const each of [server, upstream]) {
+        each.closeAllConnections();
+        await new Promise((resolve) => each.close(resolve));
+      }
+    }
+  });
 });
 
 // The compose ingress in front of the shared web server, as compose boots the

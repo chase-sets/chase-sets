@@ -45,6 +45,19 @@ ALTER TABLE fulfillment_postage_label_operations
 ALTER TABLE fulfillment_postage_label_operations
   VALIDATE CONSTRAINT fulfillment_postage_label_operations_operation_kind_check;`;
 
+/** Widens the kinds a purchase can be. The rows there all pass, so the check is only validated, under a light lock. */
+const fulfillmentPostageLabelOperationsReturnLabelKindSql = `SET LOCAL lock_timeout = '5s';
+
+ALTER TABLE fulfillment_postage_label_operations
+  DROP CONSTRAINT IF EXISTS fulfillment_postage_label_operations_operation_kind_check,
+  ADD CONSTRAINT fulfillment_postage_label_operations_operation_kind_check
+  CHECK (operation_kind IN ('purchase-usps-label', 'purchase-return-label', 'void-label', 'orphan-label-void')) NOT VALID;`;
+
+const fulfillmentPostageLabelOperationsReturnLabelKindValidationSql = `SET LOCAL lock_timeout = '5s';
+
+ALTER TABLE fulfillment_postage_label_operations
+  VALIDATE CONSTRAINT fulfillment_postage_label_operations_operation_kind_check;`;
+
 const fulfillmentPostageLabelOperationsDuplicateActiveBackfillSql = `WITH duplicate_active_operations AS (
   SELECT
     operation_key,
@@ -687,5 +700,13 @@ export const fulfillmentShipmentSchemaMigrations: readonly BcSchemaMigration[] =
     migrationId: "20261224_fulfillment_postage_voided_subject_index",
     description: "Index channel label purchases given up by the seller, so their unrefunded postage can be read.",
     statements: ["SET lock_timeout = '5s'", fulfillmentPostageOperationsVoidedSubjectIndexSql],
+  },
+  {
+    migrationId: "20261228_fulfillment_postage_return_label_kind",
+    description: "Let a postage operation be the purchase of a return label for a sales-channel order.",
+    statements: [
+      fulfillmentPostageLabelOperationsReturnLabelKindSql,
+      fulfillmentPostageLabelOperationsReturnLabelKindValidationSql,
+    ],
   },
 ];

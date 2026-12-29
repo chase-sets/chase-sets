@@ -61,8 +61,14 @@ pub enum PageTransactionError<E> {
 }
 
 pub(crate) enum PageOutcome<E> {
-    Committed { incomplete: Option<u64> },
-    Individual { known: Option<(usize, E)> },
+    /// `done` counts the page's events up to the one its time refused.
+    Committed {
+        incomplete: Option<u64>,
+        done: usize,
+    },
+    Individual {
+        known: Option<(usize, E)>,
+    },
 }
 
 /// The retained permanent failure does not bypass stream ordering: an
@@ -110,6 +116,7 @@ pub(crate) async fn attempt_page<T: SubscriptionEvent, D: SubscriptionBatchTarge
     let bounded = single || settings.batch_bounded_cascades;
     let check = |active: &mut dyn FnMut() -> bool| if active() { Ok(()) } else { Err(LeaseLost) };
     check(active).map_err(ApplySubscriptionPageError::PageTransaction)?;
+    let mut started = 0usize;
     let result = async {
         db.begin().await.map_err(Begin)?;
         check(active)?;
@@ -139,34 +146,31 @@ pub(crate) async fn attempt_page<T: SubscriptionEvent, D: SubscriptionBatchTarge
             } else {
                 HashSet::new()
             };
-        let mut eligible = Vec::new();
+        let mut complete = Vec::new();
+        let mut incomplete = None;
+        let mut done = events.len();
         for (index, row) in rows {
             check(active)?;
+            // Nothing is claimed or deferred for an event the page does not reach.
+            if started > 0 && !db.may_start(true) {
+                done = index;
+                break;
+            }
+            started += 1;
             let event = row.application_identity();
             if blocked.contains(event.stream_id) {
                 db.defer(DEFER, key, event).await.map_err(Defer)?;
-            } else {
-                eligible.push((index, row));
+                continue;
             }
-        }
-        let mut claimed = Vec::new();
-        for (index, row) in eligible {
-            if let ApplicationClaim::Claimed(claim) = claim_subscription_application(
-                key,
-                row.application_identity(),
-                lease,
-                &mut *active,
-                async |op| db.ledger(op).await,
-            )
-            .await
-            .map_err(Ledger)?
-            {
-                claimed.push((index, row, claim));
-            }
-        }
-        let mut complete = Vec::new();
-        let mut incomplete = None;
-        for (index, row, claim) in claimed {
+            let ApplicationClaim::Claimed(claim) =
+                claim_subscription_application(key, event, lease, &mut *active, async |op| {
+                    db.ledger(op).await
+                })
+                .await
+                .map_err(Ledger)?
+            else {
+                continue;
+            };
             check(active)?;
             let (progress, visited) = db
                 .apply_in_page(row, bounded, !single)
@@ -209,7 +213,7 @@ pub(crate) async fn attempt_page<T: SubscriptionEvent, D: SubscriptionBatchTarge
         }
         check(active)?;
         db.commit().await.map_err(CommitUnconfirmed)?;
-        Ok(PageOutcome::Committed { incomplete })
+        Ok(PageOutcome::Committed { incomplete, done })
     }
     .await;
     let cause = match result {
@@ -222,7 +226,23 @@ pub(crate) async fn attempt_page<T: SubscriptionEvent, D: SubscriptionBatchTarge
             error,
         }));
     }
+    let out_of_time = match &cause {
+        Begin(e)
+        | Streams(e)
+        | Defer(e)
+        | Ledger(ApplicationError::Query(e))
+        | Handler { error: e, .. } => classify(e).kind == SubscriptionHandlerFailureKind::OutOfTime,
+        _ => false,
+    };
     let known = match cause {
+        // The page's time ends before the pass's, so its events still have the
+        // rest on their own. The first event had all of it.
+        cause if out_of_time => {
+            if started < 2 {
+                return Err(ApplySubscriptionPageError::PageTransaction(cause));
+            }
+            None
+        }
         Handler { index, error } => (settings.policy != SubscriptionErrorPolicy::GlobalStrict
             && classify(&error).kind == SubscriptionHandlerFailureKind::Permanent)
             .then_some((index, error)),

@@ -94,6 +94,14 @@ export const businessLiteralAllowlist = [
     ref: "#14261",
   },
   {
+    file: "bounded-contexts/channels/features/ebay-listing-stock/read-model/store.ts",
+    pattern: "interval '90 days'",
+    reason:
+      "How long Channels keeps what became of an eBay listing the seller confirmed for inventory, in one retention sweep. No item, listing or money changes when it passes: Inventory keeps the item, its certificate keeps the listing from being added again while the item is in stock, and after that the listing still comes to the same item.",
+    owner: "channels",
+    ref: "#14261",
+  },
+  {
     file: "bounded-contexts/channels/features/ebay-publication/read-model/new-listings.ts",
     pattern: "interval '90 days'",
     reason:
@@ -124,6 +132,22 @@ export const businessLiteralAllowlist = [
       "How long the worker comes back to an unfinished channel label purchase every five minutes before slowing to every six hours. It only paces the worker's own follow-up: the purchase is still followed after it, and no hold, charge, deadline or state changes when it passes.",
     owner: "fulfillment",
     ref: "#13808",
+  },
+  {
+    file: "bounded-contexts/fulfillment/features/channel-fulfillment/read-model/return-labels.ts",
+    pattern: "interval '6 hours'",
+    reason:
+      "How often the worker comes back to a return label purchase still unfinished a day after it began, the same pace as an order's own label. It only paces the worker's own follow-up: no hold, charge, deadline or state changes when it passes.",
+    owner: "fulfillment",
+    ref: "#13726",
+  },
+  {
+    file: "bounded-contexts/fulfillment/features/channel-fulfillment/read-model/return-labels.ts",
+    pattern: "interval '1 day'",
+    reason:
+      "How long the worker comes back to an unfinished return label purchase every five minutes before slowing to every six hours, the same pace as an order's own label. It only paces the worker's own follow-up: the purchase is still followed after it, and no hold, charge, deadline or state changes when it passes.",
+    owner: "fulfillment",
+    ref: "#13726",
   },
   {
     file: "bounded-contexts/pricing/features/repricing-engine/api/activity.ts",

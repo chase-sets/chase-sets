@@ -111,14 +111,10 @@ pub mod url {
     #[route("/catalog", get = home)]
     pub struct Catalog;
 
-    /// What the write before left on a list: its receipt and notice, and the bulk change's job
-    /// the page follows after its confirm.
+    /// The bulk change's job a list follows after its confirm.
     #[derive(Clone, Debug, Default, Deserialize, Route)]
     #[route(query)]
     pub struct ListNotice {
-        #[serde(rename = "afterWrite")]
-        pub after_write: Option<String>,
-        pub done: Option<Done>,
         pub job: Option<String>,
     }
 
@@ -608,21 +604,19 @@ async fn dimension_list(
     create: Option<Draft<DimensionInput>>,
     preview: Option<Previewed<'_>>,
 ) -> HtmlResult {
-    let receipt = Receipt::from_param(notice.after_write.as_deref());
-    let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
+    let caller = config.platform.caller(headers, config.proto, None);
     let page = query.page.unwrap_or(1).max(1);
     let api = list_query(&[("search", &query.search), ("status", &query.status), ("valueKind", &query.value_kind)], page);
     let list = match caller.list::<Dimension>(Kind::Dimensions, &api).await {
         Ok(list) => list,
-        Err(error) => return read_failed(req, error, receipt.is_some()),
+        Err(error) => return read_failed(req, error, false),
     };
     let mut screen = screen(list, page);
     screen.preview = preview.and_then(|shown| shown.preview.cloned());
     screen.job = follow(&caller, notice.job.as_deref()).await;
     let t: Cat = req.t();
     let bulk = bulk(viewer, t, Kind::Dimensions, notice.job.is_some(), preview, screen.job.as_ref());
-    let notice = notice.done.map(|done| done.dimension(t));
-    let view = views::dimension_list(t, req.t(), query, &screen, create, notice, bulk);
+    let view = views::dimension_list(t, req.t(), query, &screen, create, bulk);
     req.screen(
         &screen,
         html! {
@@ -673,8 +667,7 @@ async fn create_dimension(
     let caller = config.platform.caller(&headers, config.proto, None);
     let errors = match command(&caller, Method::POST, Kind::Dimensions, "", Some(&input.body(true))).await {
         Sent::Written(written) => {
-            let notice = url::ListNotice { after_write: receipt(&written), done: Some(Done::Created), job: None };
-            return req.redirect(&url::Dimensions { query, notice });
+            return to_dimension(&req, &input.dimension_id, &written, Done::Created);
         }
         Sent::Refused(errors) => errors,
         Sent::Denied(denied) => return denied.answer(&req),
@@ -1016,20 +1009,18 @@ async fn field_list(
     create: Option<Draft<FieldInput>>,
     preview: Option<Previewed<'_>>,
 ) -> HtmlResult {
-    let receipt = Receipt::from_param(notice.after_write.as_deref());
-    let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
+    let caller = config.platform.caller(headers, config.proto, None);
     let page = query.page.unwrap_or(1).max(1);
     let list = match caller.list::<Field>(Kind::Fields, &field_query(query, page)).await {
         Ok(list) => list,
-        Err(error) => return read_failed(req, error, receipt.is_some()),
+        Err(error) => return read_failed(req, error, false),
     };
     let mut screen = screen(list, page);
     screen.preview = preview.and_then(|shown| shown.preview.cloned());
     screen.job = follow(&caller, notice.job.as_deref()).await;
     let t: Cat = req.t();
     let bulk = bulk(viewer, t, Kind::Fields, notice.job.is_some(), preview, screen.job.as_ref());
-    let notice = notice.done.map(|done| done.field(t));
-    let view = views::field_list(t, req.t(), query, &screen, create, notice, bulk);
+    let view = views::field_list(t, req.t(), query, &screen, create, bulk);
     req.screen(
         &screen,
         html! {
@@ -1092,8 +1083,7 @@ async fn create_field(
     let caller = config.platform.caller(&headers, config.proto, None);
     let errors = match command(&caller, Method::POST, Kind::Fields, "", Some(&input.body(true))).await {
         Sent::Written(written) => {
-            let notice = url::ListNotice { after_write: receipt(&written), done: Some(Done::Created), job: None };
-            return req.redirect(&url::Fields { query, notice });
+            return to_field(&req, &input.field_id, &written, Done::Created);
         }
         Sent::Refused(errors) => errors,
         Sent::Denied(denied) => return denied.answer(&req),
@@ -1448,7 +1438,7 @@ async fn confirm_dimensions(
     let caller = config.platform.caller(&headers, config.proto, None);
     let (errors, preview) = match confirm(&req, &caller, Kind::Dimensions, &input, dimension_filter(&query)).await {
         Confirming::Started(job) => {
-            let notice = url::ListNotice { job: Some(job.job_id), ..Default::default() };
+            let notice = url::ListNotice { job: Some(job.job_id) };
             return req.redirect(&url::Dimensions { query, notice });
         }
         Confirming::Refused(errors, preview) => (errors, preview),
@@ -1474,7 +1464,7 @@ async fn confirm_fields(
     let caller = config.platform.caller(&headers, config.proto, None);
     let (errors, preview) = match confirm(&req, &caller, Kind::Fields, &input, field_filter(&query)).await {
         Confirming::Started(job) => {
-            let notice = url::ListNotice { job: Some(job.job_id), ..Default::default() };
+            let notice = url::ListNotice { job: Some(job.job_id) };
             return req.redirect(&url::Fields { query, notice });
         }
         Confirming::Refused(errors, preview) => (errors, preview),

@@ -503,16 +503,11 @@ describe("staging aggregate direct backend envelope", () => {
     const input = loadStagingConnectionEnvelopeInputs();
     // Read from the rendered worker values. The widest groups both workers list are market and market-trades: six
     // sources, the target and control.
-    // Staging also keeps the payment page, which production handed back.
-    expect(
-      input.nativeProjectionGroups
-        .replace(",payment-page,", ",")
-        .startsWith(`${input.productionNativeProjectionGroups},`),
-    ).toBe(true);
+    expect(input.nativeProjectionGroups.startsWith(`${input.productionNativeProjectionGroups},`)).toBe(true);
     expect(nativeHostPassSessions(input.nativeProjectionGroups, true)).toBe(8);
     expect(nativeHostPassSessions("market-trades", true)).toBe(8);
     expect(input.productionNativeProjectionGroups).toBe(
-      "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row,auth-user,auth-account,auth-membership,auth-invitation,auth-capability,auth-session,terms-account,saved-list,list-picker,shared-page,list-catalog,cart,checkout-session,checkout-supply,checkout-offer,pay-affordance,payment-summary,cart-catalog,policy-feedback,csat-invitation,feedback-case,case-attention,csat-analytics,policy-discovery,market,item-detail,discovery-offer,listing-photo,alert-page,policy-market,listing-catalog,account-page,review-account,metrics-orders,metrics-ships,metrics-support,offer-policy,offer-payment,managed-offer,offer,review-hold,review,listing-page,authenticity,product-contents,admin-item,seller-accounts,sell-list,listing-options,list-valuation,economics,forecast-ledger,market-estimate,repricing-halt,repricing-eval,repricing-policy,recommendation,price-fulfill,price-market,price-orders,price-inventory,price-catalog,ship-evidence,market-trades,policy-identity,founder-claim,inv-catalog,turnaround-pub,scope-registry,postage-policy,policy-ordering,ordering-supply,ordering-account,review-opp,money-timeline,policy-payments,dispute-evidence,payment-orders,refunds,wallet-funding,payments-risk,payout-readiness,coverage,payouts,support-hold,policy-settle,settle-risk,fulfill-account,channel-record,shipment-page,return-shipment,policy-ops,account-appeal,terms-attention,support-orders,return-label,ops-feedback,evidence-locator,support-page,affected-line,doc-review,risk-alert,reported-content,appeal-interest,compliance-sales",
+      "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row,auth-user,auth-account,auth-membership,auth-invitation,auth-capability,auth-session,terms-account,saved-list,list-picker,shared-page,list-catalog,cart,checkout-session,checkout-supply,checkout-offer,pay-affordance,payment-summary,cart-catalog,policy-feedback,csat-invitation,feedback-case,case-attention,csat-analytics,policy-discovery,market,item-detail,discovery-offer,listing-photo,alert-page,policy-market,listing-catalog,account-page,review-account,metrics-orders,metrics-ships,metrics-support,offer-policy,offer-payment,managed-offer,offer,review-hold,review,listing-page,authenticity,product-contents,admin-item,seller-accounts,sell-list,listing-options,list-valuation,economics,forecast-ledger,market-estimate,repricing-halt,repricing-eval,repricing-policy,recommendation,price-fulfill,price-market,price-orders,price-inventory,price-catalog,ship-evidence,market-trades,policy-identity,founder-claim,inv-catalog,turnaround-pub,scope-registry,postage-policy,policy-ordering,ordering-supply,ordering-account,review-opp,money-timeline,payment-page,policy-payments,dispute-evidence,payment-orders,refunds,wallet-funding,payments-risk,payout-readiness,coverage,payouts,support-hold,policy-settle,settle-risk,fulfill-account,channel-record,shipment-page,return-shipment,policy-ops,account-appeal,terms-attention,support-orders,return-label,ops-feedback,evidence-locator,support-page,affected-line,doc-review,risk-alert,reported-content,appeal-interest,compliance-sales,item-facts,channel-connect,sync-run,policy-channels,waitlist,policy-presence,wallets,cart-picture,listing-picture,policy-terms,seller-evidence,channel-catalog,channel-stock,channel-listing,channel-state,support-return",
     );
     expect(nativeHostPassSessions(input.productionNativeProjectionGroups, true)).toBe(8);
     // Category, search, picker and a single-source group: a source, the target and control.
@@ -582,7 +577,7 @@ describe("staging aggregate direct backend envelope", () => {
     const input = inputs();
     // Staging hands the host one long job, and no environment one that waits on another service.
     expect(input.nativeJobs + input.productionNativeJobs).not.toMatch(
-      /notification-dispatcher|return-|postage-|embedding|google-shopping|provider-scope|webhook-dispatcher|evidence-operation|import-batch|recommendation-jobs|evaluation-jobs|payment/u,
+      /notification-dispatcher|return-|postage-|embedding|google-shopping|provider-scope|webhook-dispatcher|evidence-operation|import-batch|recommendation-jobs|evaluation-jobs|bulk-reprice-jobs|dry-run-jobs|unlisted-stock|payment/u,
     );
     expect(nativeDispatchPassSessions(input.nativeJobs, true)).toBe(2);
     expect(nativeDispatchPassSessions(input.productionNativeJobs, true)).toBe(0);
@@ -617,13 +612,21 @@ describe("staging aggregate direct backend envelope", () => {
     expect(nativeDispatchPassSessions("job:pricing.recommendation-jobs.lane-1", true)).toBe(4);
     // And Inventory, for the names of a seller's stock.
     expect(nativeDispatchPassSessions("job:pricing.repricing-evaluation-jobs.lane-1", true)).toBe(5);
+    // Nor does an upload of prices ask more: Inventory has what a seller's SKUs stand for.
+    expect(nativeDispatchPassSessions("job:pricing.bulk-reprice-jobs.lane-1", true)).toBe(5);
+    // Marketplace, control, Pricing, and the three that know the fees, the names and the seller.
+    expect(nativeDispatchPassSessions("marketplace.unlisted-stock-work", true)).toBe(6);
+    // A dry run has no use for Marketplace's.
+    expect(nativeDispatchPassSessions("job:pricing.repricing-dry-run-jobs.lane-1", true)).toBe(4);
     // The deletion consumer opens Marketplace's and Auth's beside Channels' and control's, the refresh no other.
     expect(nativeDispatchPassSessions("channels-ebay-orders", true)).toBe(4);
     expect(nativeDispatchPassSessions("channels.ebay-account-deletion-consumer", true)).toBe(4);
     expect(nativeDispatchPassSessions("channels.ebay-credential-refresh", true)).toBe(2);
+    expect(nativeDispatchPassSessions("channels.ebay-seller-setup-reconciliation", true)).toBe(2);
     // Channels, control and Inventory.
     expect(nativeDispatchPassSessions("job:channels.outbound-operations.lane-1", true)).toBe(3);
     expect(nativeDispatchPassSessions("job:channels.ebay-listing-checks.lane-1", true)).toBe(3);
+    expect(nativeDispatchPassSessions("job:channels.ebay-listing-labels.lane-1", true)).toBe(3);
     // The recovery shares the projections' admission.
     expect(nativeDispatchPassSessions("auth.agent-grant-revocation-recovery", true)).toBe(0);
     // These only queue work for Google, so they pass under the host's own admission.

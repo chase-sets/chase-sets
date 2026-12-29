@@ -214,7 +214,7 @@
         "routeIds": ["catalog-items-detail", "catalog-items"],
         "actions": [
           "Revise Catalog Item metadata, fields, categories, tags, images and references",
-          "Publish, archive or bulk-edit Catalog Items"
+          "Create, publish, archive or bulk-edit Catalog Items"
         ],
         "command": "Catalog Item commands returning catalog.catalog-item-api-command-snapshots"
       },
@@ -271,7 +271,7 @@
         ],
         "transientRecovery": {
           "kinds": "refreshable-catching-up",
-          "behavior": "After Create the admin redirects to the list with the write's receipt in the address, and the list's read sends that receipt. A projection_freshness_timeout answers 503, and reloading the page repeats the same bounded read while the receipt is valid. A bulk change redirects with its job instead, and the list is read without a receipt. Filter branches wait on the detail page and Blueprint tables they read."
+          "behavior": "The admin reads the list without a receipt: Create opens the new item's own page, and a bulk change redirects to the list with its job. A receipted API read answers 503 projection_freshness_timeout until the projections reach the receipt, and the caller can repeat it while the receipt is valid. Filter branches wait on the detail page and Blueprint tables they read."
         }
       },
       "proof": {

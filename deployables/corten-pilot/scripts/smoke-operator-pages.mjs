@@ -336,8 +336,42 @@ async function review(browser, width, theme) {
   console.log("Operator pages:", width, theme, PAGES.length);
 }
 
+/**
+ * Publish refused without a script: the page is drawn again from its top, and the form is far down
+ * it, so the browser has to go to the refusal by itself.
+ */
+async function refusedPublish(browser, width) {
+  const phone = width < 600;
+  const context = await browser.newContext({
+    baseURL: origin,
+    viewport: { width, height: phone ? 844 : 940 },
+    hasTouch: phone,
+    isMobile: phone,
+    colorScheme: "light",
+    reducedMotion: "reduce",
+    javaScriptEnabled: false,
+  });
+  await context.addCookies([
+    { name: "chase_sets_color_mode", value: "light", url: origin },
+    { name: "chase_sets_session", value: "staff", url: origin },
+  ]);
+  const page = await context.newPage();
+  page.setDefaultTimeout(10_000);
+  await page.goto("/catalog/catalog-items/cat_named_untemplated");
+  await page.getByRole("button", { name: "Publish", exact: true }).first().click();
+  const publish = page.getByRole("dialog").getByRole("button", { name: "Publish", exact: true });
+  await Promise.all([page.waitForURL("**/publish"), publish.click()]);
+  const refusal = page.getByRole("alert").filter({ hasText: "the name buyers see" });
+  await expect(refusal, `the refused publish at ${width}`).toBeInViewport({ ratio: 1 });
+  const picture = fileURLToPath(new URL(`operator-page-refused-publish-light-${width}.png`, folder));
+  await page.screenshot({ path: picture });
+  await context.close();
+  console.log("Refused publish in view without a script:", width);
+}
+
 const browser = await chromium.launch();
 try {
+  for (const width of [390, 1280]) await refusedPublish(browser, width);
   for (const width of [390, 1280]) for (const theme of ["light", "dark"]) await review(browser, width, theme);
   // The narrowest phone, once: what stacks, and the bar at the bottom.
   await review(browser, NARROWEST, "dark");

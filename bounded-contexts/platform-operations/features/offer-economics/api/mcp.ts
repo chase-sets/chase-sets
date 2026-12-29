@@ -1,4 +1,5 @@
 import type { McpResourceHandler, McpToolHandler } from "@chase-sets/platform-runtime/mcp";
+import { isCalendarDate } from "@chase-sets/primitives/iso-utc-timestamp";
 import type { OfferEconomicsServices } from "./offer-economics-runtime";
 
 export type OfferEconomicsMcpHandlers = Readonly<{
@@ -24,12 +25,10 @@ function readOptionalText(args: Readonly<Record<string, unknown>>, key: string):
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
-/** A day that exists. JavaScript reads February 30 as a day in March, and the database refuses it. */
 function readOptionalDate(args: Readonly<Record<string, unknown>>, key: string): string | undefined {
   const value = readOptionalText(args, key);
   if (value === undefined) return undefined;
-  const day = /^[12]\d{3}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00Z`) : null;
-  if (!day || Number.isNaN(day.getTime()) || !day.toISOString().startsWith(value)) {
+  if (!isCalendarDate(value)) {
     throw new Error(`${key} must be a real date written as YYYY-MM-DD, for example 2026-12-28.`);
   }
   return value;

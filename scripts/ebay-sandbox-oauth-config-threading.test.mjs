@@ -22,6 +22,8 @@ const mapping = {
 const productionConnection = [
   { name: "EBAY_OAUTH_RUNAME", secret: true, secretKey: "EBAY_PRODUCTION_RUNAME" },
   { name: "EBAY_PRODUCTION_CONNECTION_ENABLED", value: "true" },
+  { name: "EBAY_LISTING_LABELS_ENABLED", value: "true" },
+  { name: "EBAY_LISTING_STOCK_ENABLED", value: "true" },
 ];
 const connectionNames = productionConnection.map((entry) => entry.name);
 describe("ebay-sandbox-oauth-config-threading", () => {
@@ -64,6 +66,19 @@ describe("ebay-sandbox-oauth-config-threading", () => {
       );
       expect(read(`deployables/${deployable}/.env.example`).split(/\r?\n/)).toContain(
         "EBAY_LISTING_LABELS_ENABLED=false",
+      );
+    }
+  });
+  it("hands the setting for stock from eBay listings to the API and the worker alike, off unless a deployment sets it", () => {
+    for (const deployable of ["platform-api", "platform-worker"]) {
+      expect(read(`deployables/${deployable}/src/main.ts`)).toContain(
+        "ebayListingStockEnabled: config.ebayListingStockEnabled",
+      );
+      expect(read(`deployables/${deployable}/src/config.ts`)).toContain(
+        'getBooleanEnv("EBAY_LISTING_STOCK_ENABLED", false)',
+      );
+      expect(read(`deployables/${deployable}/.env.example`).split(/\r?\n/)).toContain(
+        "EBAY_LISTING_STOCK_ENABLED=false",
       );
     }
   });

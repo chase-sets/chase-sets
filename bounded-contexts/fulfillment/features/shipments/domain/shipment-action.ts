@@ -8,6 +8,7 @@
 // command center and the shipment drawer render one action form without duplicating the
 // state machine.
 
+import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 import { assert, FulfillmentDomainError, type PostageLabelStatus, type ShipmentStatus } from "./common";
 
 // The consolidated seller action vocabulary. Packing line confirmations stay inside the
@@ -266,5 +267,5 @@ export async function executeShipmentAction(
 }
 
 function assertNeverAction(action: never): never {
-  throw new FulfillmentDomainError(`Unhandled shipment action: ${JSON.stringify(action)}`);
+  throw new FulfillmentDomainError(unhandledVariantMessage(action));
 }

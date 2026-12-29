@@ -12,6 +12,13 @@ Each first shows the job the seller's own listing as it is, or that there is non
 and the job may answer for itself instead. It is asked in the transaction that would
 write the command, so nothing changes in between.
 
+An uploaded price list sends:
+
+- `postgres::Prices::batch`: gives several of a seller's listings their prices in one
+  transaction, and records what became of each under the id of their batch
+  (`applyBulkListingPriceUpdates` with a `batchId`). `postgres::size` is how many the
+  policy lets one transaction take.
+
 Its repricing rounds send:
 
 - `postgres::Prices::reprice`: gives a listing the price a round planned, unless it
@@ -26,6 +33,17 @@ the answer is `Conflict`. Its photos and its offers may have changed. A price th
 change too little is not held against that, as with the incumbent: it is `Succeeded`, and
 the publish after it finds the change. A publish has to find the version its price left
 the listing at.
+
+Marketplace's own job for unlisted stock sends, in transactions of its own:
+
+- `postgres::stock::create`: lists an item that no listing offers, as a draft that
+  follows the item's stock (`createListingForUnlistedStock`). The listing's id is a hash
+  of its key.
+- `postgres::stock::publish`: puts that draft on sale (`publishListing`), unless its
+  seller did so already.
+
+Their answer is `Done`, `Refused` with the code of Marketplace's reason, or `Failed`,
+which says nothing about the item.
 
 This is a library. It has no lease, schedule or checkpoint. The lane that uses it
 names `postgres::TARGET` as its `Lane::TERMINALS`. Each command is one
@@ -42,7 +60,8 @@ caller learns the version the listing had, and one of four things:
   done. Nothing was written, and a later send may be decided.
 
 `src/attempt.rs` names a command, `src/price.rs`, `src/create.rs` and `src/engine.rs`
-decide, and `src/postgres.rs` with `src/postgres/engine.rs` reads and appends. The
+decide, `src/batch.rs` is what a batch records, and `src/postgres.rs` with
+`src/postgres/engine.rs` and `src/postgres/batch.rs` reads and appends. The
 listing, its item's registry and the evidence
 policy come from
 `chase-sets-marketplace-inventory-supply-runner`, the item's description from
@@ -59,11 +78,17 @@ runtime and domain, whose text the unit tests pin.
   again later. The incumbent leaves such a price as a conflict.
 - A listing that an open request has reserved is settled first. One that stays
   reserved is tried again later with its job.
-- Each price is a transaction of its own. One the database refuses for good is
-  unknown, and the others get their price. A refusal that passes, as over a lock,
-  is tried again instead.
-- Identity is not asked for a seller Commercial Terms does not have yet. Such a
-  command is unknown until Commercial Terms has the account.
+- Each price is a transaction of its own, but in a batch. One the database refuses for
+  good is unknown, and the others get their price. A refusal that passes, as over a
+  lock, is tried again instead.
+- A batch records its outcomes in the transaction that decides them, so there is a fact
+  for each transaction. The incumbent records them once all its prices are sent, up to
+  200 in a fact. What a batch recorded of a listing answers for it whichever runtime
+  asks, but an outcome that is unknown is decided again. A record that a batch of prices
+  does not leave makes all it is asked for unknown.
+- For a seller Commercial Terms does not have yet, only the draft of unlisted stock asks
+  Identity. Any other command is then unknown until Commercial Terms has the account,
+  but in a batch, where it is refused in the sentence for terms that give no fee.
 - A listing or an item of a shape no command writes is unknown.
 - Terms that give the price no fee refuse the command in one sentence, whatever is
   wrong with them: a closed account, none or several in force, or a fee above the
@@ -76,7 +101,7 @@ runtime and domain, whose text the unit tests pin.
   index, and one from before events recorded what was asked is known by its amount and
   its currency.
 - A publish that is refused leaves the listing with what the evidence policy asks of
-  it now, as the incumbent does. A round never plans for a draft, so a publish of one
+  it now, as the incumbent does. A round never plans for a draft, so its publish of one
   is unknown.
 
 ## Evidence
@@ -86,6 +111,7 @@ listing. `pricing-recommendation-apply-native-runner-parity.db.test.ts`,
 among the worker's tests, runs Pricing's recommendations on these commands against the
 incumbent's own services, and `pricing-repricing-evaluation-native-runner-parity.db.test.ts`
 there does so with its repricing rounds, both on PostgreSQL 18 and 16.
+`marketplace-unlisted-stock-native-runner-parity.db.test.ts` does so with unlisted stock.
 
 The login needs, in Marketplace, SELECT on `marketplace_supply_items`,
 `marketplace_supply_locations`, `marketplace_supply_holds` (to put a listing on sale
@@ -96,5 +122,6 @@ SELECT and UPDATE on `event_owner_stream_reservations` and
 `event_request_terminals`, SELECT and INSERT on `event_store_events`, SELECT,
 INSERT and UPDATE on `event_store_streams` and `event_owner_stream_invalidations`,
 and USAGE on the sequence of the events' position. In Commercial Terms it needs
-SELECT on `commercial_terms_account_pages` and `platform_policy_documents`. The
-host names both contexts with `contexts::keep` before its first pass.
+SELECT on `commercial_terms_account_pages` and `platform_policy_documents`, and for the
+draft of unlisted stock in Identity on `event_store_events`. The host names these
+contexts with `contexts::keep` before its first pass.

@@ -17,17 +17,17 @@ describe("platform admin password bootstrap", () => {
     await bootstrapPlatformAdminPassword(services, {
       userId: "usr_platform_admin",
       credentialId: "crd_platform_admin_password",
-      password: "rotate-me",
+      password: "rotate-me-before-go-live",
     });
 
-    expect(hashPassword).toHaveBeenCalledWith("rotate-me");
+    expect(hashPassword).toHaveBeenCalledWith("rotate-me-before-go-live");
     expect(query).toHaveBeenCalledTimes(1);
     expect(query.mock.calls[0]?.[0]).toContain("identity_password_credentials");
     expect(query.mock.calls[0]?.[0]).not.toContain("identity_session_tokens");
     expect(query.mock.calls[0]?.[1]).toEqual([
       "crd_platform_admin_password",
       "usr_platform_admin",
-      "password:rotate-me",
+      "password:rotate-me-before-go-live",
     ]);
     const handlers = buildAuthIdentityMembershipProjectionHandlers(services.db);
     await handlers["identity.membership.granted"]!(
@@ -74,5 +74,32 @@ describe("platform admin password bootstrap", () => {
     expect(actor).not.toBeNull();
     expect(actor?.permissions).not.toContain("pricing.view");
     expect(actor?.permissions).not.toContain("pricing.manage");
+  });
+
+  it.each([
+    ["refuses a weak password where none is stored", null, false],
+    ["refuses a change to a weak password", "password:another", false],
+    ["keeps a weak password that is already stored", "password:rotate-me", true],
+  ])("%s", async (_name, storedHash, accepted) => {
+    const query = vi.fn(async (sql: string) => ({
+      rows: sql.includes("SELECT") && storedHash ? [{ secret_hash: storedHash }] : [],
+    }));
+    const services = {
+      db: { query },
+      auth: {
+        hashPassword: async (value: string) => `password:${value}`,
+        verifyPassword: async (value: string, hash: string | null) => ({ valid: hash === `password:${value}` }),
+      },
+    } as unknown as AuthServices;
+
+    const bootstrap = bootstrapPlatformAdminPassword(services, {
+      userId: "usr_platform_admin",
+      credentialId: "crd_platform_admin_password",
+      password: "rotate-me",
+    });
+
+    if (accepted) await bootstrap;
+    else await expect(bootstrap).rejects.toThrow("PLATFORM_ADMIN_PASSWORD is too short or too easy to guess");
+    expect(query.mock.calls.some(([sql]) => sql.includes("INSERT"))).toBe(accepted);
   });
 });

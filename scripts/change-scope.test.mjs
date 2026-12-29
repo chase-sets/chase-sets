@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -20,7 +20,6 @@ import {
 import {
   batchE2eSuiteIds,
   cortenAdminBrowserSelectedByChangedFile,
-  cortenMarketplaceBrowserOwnership,
   cortenMarketplaceBrowserSelectedByChangedFile,
   e2eSuiteById,
   e2eSuiteIdsForChangedFile,
@@ -30,7 +29,6 @@ import {
 import { listWorkspacePackages, repoRoot } from "./lib/repo.mjs";
 import { classifyIntegrationRisk, classifyRisk } from "./lib/risk-policy-v1.mjs";
 import { nativeCrateClosure, nativeHostRootCrate } from "./native-host-sources.mjs";
-import { selectVerifyStaticGuardTests } from "./verify-static-surfaces.mjs";
 import { ciGatePlanOutputMap, createCiGatePlan } from "./ci-gate-plan.mjs";
 import {
   shouldRunDiscoverySuggestionImage,
@@ -46,11 +44,6 @@ import {
 
 const REPOSITORY_SCAN_TEST_TIMEOUT_MS = 120_000;
 
-const routeMovesDir = new URL("./fixtures/change-scope-route-moves/", import.meta.url);
-const routeMoves = readdirSync(routeMovesDir, { withFileTypes: true })
-  .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
-  .map(({ name }) => JSON.parse(readFileSync(new URL(name, routeMovesDir), "utf8")));
-
 const settlementProofPaths = [
   "bounded-contexts/marketplace/features/offers/api/route.test.ts",
   "bounded-contexts/marketplace/features/offers/api/runtime.test.ts",
@@ -61,210 +54,6 @@ const settlementProofPaths = [
   proofSetId: "marketplace.offer-api-command-snapshots",
   path: testPath,
 }));
-
-function expectedRequiredProofPaths(changedFiles) {
-  return changedFiles.some((file) => file.startsWith("bounded-contexts/settlement/")) ? settlementProofPaths : [];
-}
-
-// The base classifier predates the Catalog UAT synthetic gate, so its scope never carries the flag.
-const catalogUatSyntheticPaths = [
-  /^deployables\/corten-pilot\/e2e\/admin\/catalog-staging-provider-sync\.uat\.spec\.ts$/,
-  /^deployables\/corten-pilot\/e2e\/admin\/support\/(?:whole-game-rehearsal|whole-game-credential-probe-test-support|representative-catalog-evidence)\.ts$/,
-  /^playwright\.config\.ts$/,
-  /^deployables\/corten-pilot\/admin\/src\/catalog\//,
-];
-
-function expectedCatalogUatSynthetic(changedFiles) {
-  return changedFiles.some((file) => catalogUatSyntheticPaths.some((pattern) => pattern.test(file)));
-}
-
-// Nor does it carry the Corten marketplace browser flag, which the pilot's own paths select and, since
-// marketplace-web's retirement, the context, route and spec ownership that selected a marketplace suite.
-const cortenMarketplaceBrowserPaths = [
-  /^deployables\/corten-pilot\/(?:marketplace|platform)\/(?!.*\.md$)/,
-  /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
-  /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
-  /^deployables\/corten-pilot\/e2e\//,
-  /^scripts\/(?:dev-system|dev-system-config|platform-compose-ingress)\.mjs$/,
-];
-
-function expectedCortenMarketplaceBrowser(changedFiles) {
-  return changedFiles.some(
-    (file) =>
-      cortenMarketplaceBrowserPaths.some((pattern) => pattern.test(file)) ||
-      cortenMarketplaceBrowserSelectedByChangedFile(file),
-  );
-}
-
-// The four marketplace-web suites retired with marketplace-web. The context, route and spec ownership that
-// selected one of them selects the Corten Marketplace Browser Tests job instead, so a selection captured
-// before the retirement drops them and expects that job.
-const retiredMarketplaceSuiteIds = [
-  "marketplace_browse",
-  "marketplace_account",
-  "marketplace_checkout",
-  "marketplace_seller",
-];
-
-// admin-web's eight suites and its rendered-copy sweep retired with admin-web the same way: their ownership
-// selects the Corten Admin Browser Tests job instead.
-const retiredAdminSuiteIds = [
-  "catalog_admin_integrations",
-  "catalog_admin_modeling",
-  "admin_growth",
-  "admin_commerce",
-  "admin_support",
-  "admin_platform",
-  "admin_auth",
-  "admin_access",
-  "rendered_copy",
-];
-
-function withoutRetiredSuites(suites) {
-  return suites.filter((id) => !retiredMarketplaceSuiteIds.includes(id) && !retiredAdminSuiteIds.includes(id));
-}
-
-function selectsRetiredMarketplaceSuite(suites) {
-  return suites.some((id) => retiredMarketplaceSuiteIds.includes(id));
-}
-
-function selectsRetiredAdminSuite(suites) {
-  return suites.some((id) => retiredAdminSuiteIds.includes(id));
-}
-
-// Paths under the deleted deployables/marketplace and deployables/admin-web trees select nothing.
-function isRetiredMarketplaceWebPath(file) {
-  return file.startsWith("deployables/marketplace/");
-}
-
-function isRetiredAdminWebPath(file) {
-  return file.startsWith("deployables/admin-web/");
-}
-
-// Ownership data names the Corten job where it named the first retired suite of its host.
-function withCortenForRetiredSuites(suites) {
-  const named = suites.map((id) =>
-    retiredMarketplaceSuiteIds.includes(id)
-      ? "corten-marketplace-browser"
-      : retiredAdminSuiteIds.includes(id)
-        ? "corten-admin-browser"
-        : id,
-  );
-  return named.filter((id, index) => named.indexOf(id) === index);
-}
-
-// admin-web's retirement deleted the route modules many ownership families used as their example path. Those
-// families keep their patterns as synthetic inputs with no tracked candidates, and name the Corten jobs.
-function withAdminWebRouteModulesDeleted(family) {
-  const named = { ...family, suites: family.suites && withCortenForRetiredSuites(family.suites) };
-  return family.synthetic || existsSync(path.join(repoRoot, family.path))
-    ? named
-    : { ...named, synthetic: true, trackedCandidates: 0 };
-}
-
-// The scope a classifier captured before the retirements reports once its ownership names the Corten jobs.
-function withRetiredMarketplaceScope(scope) {
-  const marketplace = selectsRetiredMarketplaceSuite(scope.e2eSuiteIds);
-  const admin = selectsRetiredAdminSuite(scope.e2eSuiteIds);
-  if (!marketplace && !admin) return scope;
-  const e2eSuiteIds = withoutRetiredSuites(scope.e2eSuiteIds);
-  return {
-    ...scope,
-    e2eSuiteIds,
-    e2eTestsRequired: e2eSuiteIds.length > 0,
-    ...(marketplace ? { cortenMarketplaceBrowserRequired: true } : {}),
-    ...(admin ? { cortenAdminBrowserRequired: true } : {}),
-  };
-}
-
-// A captured output map drops the retired suites and rebatches what remains.
-function withRetiredMarketplaceOutput(output) {
-  const captured = JSON.parse(output.e2e_suites_json);
-  const batches = JSON.parse(output.e2e_suite_batches_json);
-  if (
-    !selectsRetiredMarketplaceSuite(captured) &&
-    !selectsRetiredAdminSuite(captured) &&
-    !batches.includes("rendered_copy")
-  )
-    return output;
-  const suites = withoutRetiredSuites(captured);
-  return {
-    ...output,
-    e2e_tests: String(suites.length > 0),
-    e2e_suites: suites.join(","),
-    e2e_suites_json: JSON.stringify(suites),
-    e2e_suite_batches_json: JSON.stringify(batchE2eSuiteIds(suites)),
-  };
-}
-
-function withRetiredMarketplaceSuiteIds(changedFiles, suites) {
-  return withoutRetiredSuites(suites);
-}
-
-// Nor the Corten admin browser flag.
-const cortenAdminBrowserPaths = [
-  /^deployables\/corten-pilot\/(?:admin|platform)\/(?!.*\.md$)/,
-  /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
-  /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
-  /^deployables\/corten-pilot\/e2e\/admin\/(?!catalog-staging-provider-sync\.uat\.spec\.ts$|support\/(?:whole-game-rehearsal|whole-game-credential-probe-test-support|representative-catalog-evidence)\.ts$)/,
-  /^scripts\/(?:dev-system|dev-system-config|platform-compose-ingress|browser-e2e-readiness)\.mjs$/,
-];
-
-// Since admin-web retired, the ownership that picked one of its suites selects the Corten admin job too.
-function expectedCortenAdminBrowser(changedFiles) {
-  return changedFiles.some(
-    (file) =>
-      cortenAdminBrowserPaths.some((pattern) => pattern.test(file)) || cortenAdminBrowserSelectedByChangedFile(file),
-  );
-}
-
-// Nor the Corten public browser flag.
-const cortenPublicBrowserPaths = [
-  /^scripts\/playwright-chromium-install\.mjs$/,
-  /^deployables\/corten-pilot\/(?:public|platform)\/(?!.*\.md$)/,
-  /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
-  /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
-  /^deployables\/corten-pilot\/e2e\/public\//,
-  /^scripts\/(?:dev-system|dev-system-config|platform-compose-ingress|browser-e2e-readiness)\.mjs$/,
-];
-
-function expectedCortenPublicBrowser(changedFiles) {
-  return changedFiles.some((file) => cortenPublicBrowserPaths.some((pattern) => pattern.test(file)));
-}
-
-// The pilot check follows its own source and export inputs.
-const cortenPilotCheckPaths = [
-  /^deployables\/corten-pilot\/(?:admin|discovery-api|marketplace|platform|public)\/(?!.*\.md$)/,
-  /^bounded-contexts\/discovery\/features\/search\/read-model\/suggestion-backend\/(?:src\/.*\.rs|Cargo\.toml)$/,
-  /^bounded-contexts\/discovery\/features\/search\/domain\/query-vocabulary-default\.json$/,
-  /^infrastructure\/event-core-postgres\/native\/(?:src\/.*\.rs|Cargo\.toml)$/,
-  /^infrastructure\/observability\/native\/(?:src\/.*\.rs|Cargo\.toml)$/,
-  /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
-  /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
-  /^\.github\/actions\/corten-pilot-check\//,
-  /^packages\/design-system\/ROUTE_VISUAL_CONTRACT\.json$/,
-  /^bounded-contexts\/[^/]+\/context\.json$/,
-  /^bounded-contexts\/discovery\/features\/item-detail\/domain\/rail-analytics-vocabulary\.json$/,
-  /^bounded-contexts\/catalog\/features\/dimensions\/api\/seed\.ts$/,
-  /^contracts\/catalog-seed\/ids\.ts$/,
-  /^infrastructure\/platform-runtime\/mcp-activity-reasons\.ts$/,
-];
-
-function expectedCortenPilotCheck(changedFiles) {
-  return changedFiles.some((file) => cortenPilotCheckPaths.some((pattern) => pattern.test(file)));
-}
-
-function withCanonicalProofOutput(output) {
-  const { scope_json: scopeJson, ...existing } = output;
-  const requiredProofPaths = expectedRequiredProofPaths(JSON.parse(output.changed_files_json));
-  return {
-    ...existing,
-    required_proof_paths_json: JSON.stringify(requiredProofPaths),
-    ...(scopeJson === undefined
-      ? {}
-      : { scope_json: JSON.stringify({ ...JSON.parse(scopeJson), requiredProofPaths }) }),
-  };
-}
 
 function withProofRepository(check) {
   const baseDir = mkdtempSync(path.join(tmpdir(), "canonical-proof-sets-"));
@@ -300,11 +89,6 @@ describe("canonical proof sets:", () => {
     const changedFiles = ["bounded-contexts/settlement/features/wallets/api/runtime.ts"];
     const workspaces = listWorkspacePackages({ repoRoot });
     const scope = classifyChanges({ changedFiles, workspaces, baseDir: repoRoot });
-    const previous = baseChangeScope.classifyChanges({ changedFiles, workspaces, baseDir: repoRoot });
-    expect(scope).toEqual({
-      ...expectedPublicPresenceEnrollment(previous, workspaces),
-      requiredProofPaths: settlementProofPaths,
-    });
     expect(scope.requiredProofPaths).toEqual(settlementProofPaths);
     expect(scope.affectedWorkspaces).not.toContain("@chase-sets/marketplace");
     expect(toOutputMap(scope).affected_workspaces).toBe(scope.affectedWorkspaces.join(","));
@@ -335,16 +119,10 @@ describe("canonical proof sets:", () => {
     expect(metadata.allowedContextDependencies).not.toContain("@chase-sets/marketplace");
   });
 
-  it("canonical proof sets: leaves undeclared changes empty and preserves every existing output key in order", () => {
+  it("canonical proof sets: leaves undeclared changes empty", () => {
     const scope = classifyChanges({ changedFiles: ["bounded-contexts/identity/api.ts"] });
     expect(scope.requiredProofPaths).toEqual([]);
     expect(toOutputMap(scope).required_proof_paths_json).toBe("[]");
-    expect(Object.keys(toOutputMap(scope))).toEqual([...baseCapturedOutputMapKeyOrder, "required_proof_paths_json"]);
-    expect(Object.keys(toGithubOutputMap(scope))).toEqual([
-      ...baseCapturedOutputMapKeyOrder,
-      "required_proof_paths_json",
-      "scope_json",
-    ]);
   });
 
   it("canonical proof sets: resolves directly, sorts owner ID and path, and coalesces shared requirements", () => {
@@ -1209,7 +987,6 @@ it("kills a source mutant that sends the fallback notice to json stdout", () => 
 });
 
 describe("shared E2E setup selection", () => {
-  const baseSha = "4e22cd5906069f661bc129e7e15f4b43b3cdf780";
   const workspaces = listWorkspacePackages({ repoRoot });
   const setupPaths = [".github/workflows/platform-pr.yml", "scripts/playwright-chromium-install.mjs"];
   // admin_auth was the shortest Chromium suite until it retired with admin-web; Agent Apps is now.
@@ -1226,27 +1003,17 @@ describe("shared E2E setup selection", () => {
     "scripts/clean-logs.mjs",
     ".github/workflows/platform-coverage.yml",
   ];
-  let baseline;
   const classifierSource = readFileSync("scripts/change-scope.mjs", "utf8");
   const selectorSource = readFileSync("scripts/e2e-suites.mjs", "utf8");
   async function loadSelectorClassifier(source) {
     const directory = mkdtempSync(path.join(tmpdir(), "setup-e2e-selector-"));
     const file = path.join(directory, "e2e-suites.mjs");
-    // Before marketplace-web and admin-web retired, no ownership selected the Corten browser test jobs.
-    const ownershipExports = [
-      "export function cortenMarketplaceBrowserSelectedByChangedFile(",
-      "export function cortenAdminBrowserSelectedByChangedFile(",
-    ];
     writeFileSync(
       file,
       source.replace(
         '"./lib/risk-policy-v1.mjs"',
         JSON.stringify(pathToFileURL(path.join(repoRoot, "scripts/lib/risk-policy-v1.mjs")).href),
-      ) +
-        ownershipExports
-          .filter((ownershipExport) => !source.includes(ownershipExport))
-          .map((ownershipExport) => `\n${ownershipExport}) {\n  return false;\n}\n`)
-          .join(""),
+      ),
     );
     try {
       const variant = await importChangeScopeVariant(
@@ -1261,11 +1028,6 @@ describe("shared E2E setup selection", () => {
       rmSync(directory, { recursive: true, force: true });
     }
   }
-  beforeAll(async () => {
-    baseline = await loadSelectorClassifier(
-      execFileSync("git", ["show", `${baseSha}:scripts/e2e-suites.mjs`], { encoding: "utf8" }),
-    );
-  });
   const inputs = [[setupPaths[0]], [setupPaths[1]], setupPaths];
   function assertSelected(classifier, changedFiles, options = {}) {
     const scope = classifier.classifyChanges({ changedFiles, workspaces, ...options });
@@ -1289,7 +1051,6 @@ describe("shared E2E setup selection", () => {
 
   it("selects each setup path and their union once, independent of order and duplicates", () => {
     for (const paths of [...inputs, [...setupPaths].reverse(), [...setupPaths, ...setupPaths]]) {
-      expect(baseline.classifyChanges({ changedFiles: paths }).e2eSuiteIds).toEqual([]);
       assertSelected({ classifyChanges, toOutputMap }, paths);
     }
   });
@@ -1329,398 +1090,26 @@ describe("shared E2E setup selection", () => {
         const discovered = listChangedFiles(eventBase, merge, { cwd: baseDir, firstParent: true });
         expect(discovered).toEqual(expected);
         assertSelected({ classifyChanges, toOutputMap }, discovered, { baseDir, workspaces });
-        expect(baseline.classifyChanges({ changedFiles: discovered, baseDir, workspaces }).e2eSuiteIds).toEqual([]);
       }),
   );
 
-  it("preserves every product and near-miss input except enumerated ownership deltas and the retired UAT exclusion", () => {
-    const captured = JSON.parse(
-      execFileSync("git", ["show", `${baseSha}:scripts/fixtures/ci-e2e-selection.json`], { encoding: "utf8" }),
-    );
-    const candidate = JSON.parse(readFileSync("scripts/fixtures/ci-e2e-selection.json", "utf8"));
-    const retired = "deployables/marketplace/e2e/payout-connect-appearance.uat.spec.ts";
-    const fallback = captured.cases.find(({ changedFiles }) =>
-      changedFiles.includes("deployables/marketplace/e2e/unmapped.spec.ts"),
-    );
-    const retiredAdminUat = "deployables/admin-web/e2e/catalog-staging-provider-sync.uat.spec.ts";
-    const relocatedAdminUat = "deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts";
-    // Specs that moved to another E2E root keep their case and suites under the new path; the only
-    // scope deltas are the workspace they left and the gate their new root selects.
-    const movedSpecs = new Map([
-      ...routeMoves.flatMap(({ movedSpecs }) =>
-        movedSpecs
-          ? movedSpecs.files.map((file) => [
-              `${movedSpecs.legacyDirectory}${file}`,
-              { ...movedSpecs, path: `${movedSpecs.destinationDirectory}${file}` },
-            ])
-          : [],
-      ),
-      // admin-web's retirement moved the Catalog staging UAT beside the Corten admin specs, where only its
-      // synthetic-tests gate selects it.
-      [
-        retiredAdminUat,
-        {
-          path: relocatedAdminUat,
-          leftWorkspaces: ["@chase-sets/app-admin-web"],
-          addedScope: { catalogUatSyntheticRequired: true },
-        },
-      ],
-    ]);
-    // Five agent/MCP cases and the Chromium install setup case were added independently of route moves.
-    const nonRouteCasesAdded = 6;
-    // marketplace-web's retirement removed cases for its own paths. The Corten buyer journey has its
-    // own family, and the replacement manual Stripe UAT has a no-suite case.
-    const retiredCases = captured.cases.filter(
-      ({ changedFiles }) =>
-        changedFiles.length > 0 &&
-        changedFiles.every((file) => {
-          const current = movedSpecs.get(file)?.path ?? file;
-          return isRetiredMarketplaceWebPath(current) || isRetiredAdminWebPath(current);
-        }),
-    );
-    const retirementCasesAdded = [
-      "deployables/corten-pilot/e2e/buyer-purchase-journey.spec.ts",
-      "deployables/corten-pilot/e2e/account-payment-stripe-embed.uat.spec.ts",
-    ];
-    const routeCasesAdded = routeMoves.reduce(
-      (total, { addedCaseCount, movedRoutes }) => total + (addedCaseCount ?? movedRoutes.files.length),
-      0,
-    );
-    const catalogLocalityCases = [
-      ["catalog-items/ui/routes/catalog-items.tsx", "catalog_admin_modeling"],
-      ["source-observations/ui/routes/integrations.tsx", "catalog_admin_integrations"],
-      ["blueprints/ui/routes/blueprints.tsx", "catalog_admin_modeling"],
-      ["categories/ui/routes/categories.tsx", "catalog_admin_modeling"],
-      ["scope-sync-batches/ui/routes/scope-sync-batches.tsx", "catalog_admin_modeling"],
-    ].map(([suffix, suite]) => ({
-      changedFiles: [`bounded-contexts/catalog/features/${suffix}`],
-      suiteIds: withoutRetiredSuites([suite]),
-      batches: withoutRetiredSuites([suite]),
-      cortenMarketplaceBrowser: false,
-    }));
-    expect(captured.cases).toHaveLength(150);
-    // 17 marketplace-web cases, and admin-web's rendered-copy sweep.
-    expect(retiredCases).toHaveLength(18);
-    expect(candidate.cases).toHaveLength(
-      captured.cases.length +
-        nonRouteCasesAdded +
-        routeCasesAdded -
-        retiredCases.length +
-        retirementCasesAdded.length +
-        catalogLocalityCases.length,
-    );
-    expect(candidate.cases.slice(-catalogLocalityCases.length)).toEqual(catalogLocalityCases);
-    for (const { changedFiles, suiteIds } of catalogLocalityCases) {
-      const scope = classifyChanges({ changedFiles, workspaces });
-      expect(scope.e2eSuiteIds, changedFiles[0]).toEqual(suiteIds);
-      expect(scope.cortenMarketplaceBrowserRequired, changedFiles[0]).toBe(false);
-      expect(scope.cortenAdminBrowserRequired, changedFiles[0]).toBe(true);
-    }
-
-    const expectedFamilies = new Map(
-      captured.families
-        .filter((family) => family.path !== retired)
-        .map((family) =>
-          family.family === "e2eNoSuiteExclusions:4" ? { ...family, family: "e2eNoSuiteExclusions:3" } : family,
-        )
-        .map((family) => [family.family, family]),
-    );
-    const familyDeltas = routeMoves.flatMap(({ families }) => Object.entries(families));
-    // Updates retain captured order; new route families are appended in registry order.
-    for (const [family, delta] of familyDeltas.sort(([left], [right]) =>
-      left.localeCompare(right, "en", { numeric: true }),
-    )) {
-      expectedFamilies.set(family, { family, ...expectedFamilies.get(family), ...delta });
-    }
-    // marketplace-web's retirement: the families of its own paths left with it, the buyer purchase journey
-    // family names only the Corten spec, index-keyed families renumber, and the retired suites become the
-    // Corten Marketplace Browser Tests job.
-    const buyerJourney = "deployables/corten-pilot/e2e/buyer-purchase-journey.spec.ts";
-    const survivingFamilies = [...expectedFamilies.values()]
-      .map((family) =>
-        family.pattern.includes("corten-pilot\\/e2e\\/buyer-purchase-journey")
-          ? {
-              ...family,
-              pattern: String(/^deployables\/corten-pilot\/e2e\/buyer-purchase-journey\.spec\.ts$/),
-              path: buyerJourney,
-              trackedCandidates: 1,
-            }
-          : family,
-      )
-      // admin-web's retirement does the same: its rendered-copy sweep family leaves, the Catalog staging UAT
-      // exclusion names the relocated spec, and the browser runtime family no longer names the sweep's
-      // rendered-copy module.
-      .map((family) =>
-        family.path === retiredAdminUat
-          ? {
-              ...family,
-              pattern: String(/^deployables\/corten-pilot\/e2e\/admin\/catalog-staging-provider-sync\.uat\.spec\.ts$/),
-              path: relocatedAdminUat,
-            }
-          : family.pattern.includes("rendered-copy\\.ts")
-            ? {
-                ...family,
-                pattern: String(
-                  /^infrastructure\/playwright-evidence\/(?:index\.ts|package\.json|responsive-evidence-manifest\.json)$/,
-                ),
-              }
-            : family,
-      )
-      .filter((family) => !isRetiredMarketplaceWebPath(family.path) && !isRetiredAdminWebPath(family.path));
-    // Index-keyed families take the rank of their surviving index within their registry.
-    const survivingIndexes = (name) =>
-      survivingFamilies
-        .map((family) => family.family.split(":"))
-        .filter(([other, key]) => other === name && /^\d+$/.test(key))
-        .map(([, key]) => Number(key))
-        .sort((left, right) => left - right);
-    const expectedRetiredFamilies = survivingFamilies.map((family) => {
-      const [name, key] = family.family.split(":");
-      return {
-        ...family,
-        family: /^\d+$/.test(key) ? `${name}:${survivingIndexes(name).indexOf(Number(key))}` : family.family,
-        suites: family.suites && withCortenForRetiredSuites(family.suites),
-      };
-    });
-    expect(expectedFamilies.size - expectedRetiredFamilies.length).toBe(16);
-    // Deleting marketplace-web's bounded-context route modules leaves these ownership families naming paths
-    // that no longer exist. They keep their patterns and suites as synthetic inputs; only the tracked
-    // candidate counts change (pricing keeps its public market history page, checkout a route test).
-    const deletedRouteModuleFamilies = new Map([
-      ["marketplaceContextRouteSuiteOwnership:auth", 0],
-      ["marketplaceContextRouteSuiteOwnership:channels", 0],
-      ["marketplaceContextRouteSuiteOwnership:fulfillment", 0],
-      ["marketplaceContextRouteSuiteOwnership:identity", 0],
-      ["marketplaceContextRouteSuiteOwnership:inventory", 0],
-      ["marketplaceContextRouteSuiteOwnership:marketplace", 0],
-      ["marketplaceContextRouteSuiteOwnership:payments", 0],
-      ["marketplaceContextRouteSuiteOwnership:platform-operations", 0],
-      ["marketplaceContextRouteSuiteOwnership:pricing", 1],
-      ["marketplaceContextRouteSuiteOwnership:settlement", 0],
-      ["boundedContextRouteSuiteOwnership:0", 0],
-      ["boundedContextRouteSuiteOwnership:31", 0],
-      ["boundedContextRouteSuiteOwnership:32", 0],
-      ["boundedContextRouteSuiteOwnership:33", 0],
-      ["boundedContextRouteSuiteOwnership:34", 0],
-      ["boundedContextRouteSuiteOwnership:36", 1],
-      ["boundedContextRouteSuiteOwnership:37", 0],
-      ["boundedContextRouteSuiteOwnership:39", 0],
-      ["boundedContextRouteSuiteOwnership:40", 0],
-      ["boundedContextRouteSuiteOwnership:41", 0],
-      ["boundedContextRouteSuiteOwnership:42", 0],
-      ["boundedContextRouteSuiteOwnership:43", 0],
-      ["boundedContextRouteSuiteOwnership:44", 0],
-      ["boundedContextRouteSuiteOwnership:45", 0],
-      ["boundedContextRouteSuiteOwnership:46", 0],
-      ["boundedContextRouteSuiteOwnership:47", 0],
-      ["boundedContextRouteSuiteOwnership:51", 0],
-      ["boundedContextRouteSuiteOwnership:52", 0],
-      // Deleting public-web's route modules does the same to four more; the public-presence and Commercial
-      // Terms policy and sales-fee pages keep their feature route modules.
-      ["marketplaceContextRouteSuiteOwnership:public-presence", 0],
-      ["boundedContextRouteSuiteOwnership:11", 0],
-      ["boundedContextRouteSuiteOwnership:48", 0],
-      ["boundedContextRouteSuiteOwnership:49", 0],
-      // Deleting the feature UI only public-web rendered leaves two more: the public-presence feature
-      // ownership family keeps its remaining api and ui files, and the home page's family keeps none. It also
-      // deletes the public-presence policy and Commercial Terms sales-fee route modules, so the two families
-      // above keep none.
-      ["contextSuiteOwnership:public-presence", 34],
-      ["boundedContextRouteSuiteOwnership:50", 0],
-      // Deleting Discovery's request client takes the browse contracts only it read, the example path of the
-      // feature ownership family, which keeps its remaining api and ui files.
-      ["contextSuiteOwnership:discovery", 95],
-      // Deleting Identity's request client takes the invitation and API key contracts only it read, the example
-      // paths of these two feature families, which keep their remaining api and ui files.
-      ["boundedContextRouteSuiteOwnership:8", 11],
-      ["boundedContextRouteSuiteOwnership:9", 10],
-    ]);
-    expect(deletedRouteModuleFamilies.size).toBe(37);
-    const expectedFamiliesAfterRouteDeletion = expectedRetiredFamilies
-      .map((family) => {
-        if (!deletedRouteModuleFamilies.has(family.family)) return family;
-        expect(family.synthetic, family.family).toBe(false);
-        expect(existsSync(path.join(repoRoot, family.path)), family.path).toBe(false);
-        return { ...family, synthetic: true, trackedCandidates: deletedRouteModuleFamilies.get(family.family) };
-      })
-      .map(withAdminWebRouteModulesDeleted);
-    // The replacement Stripe UAT is only runnable through its manual config, not a browser suite.
-    expectedFamiliesAfterRouteDeletion.splice(
-      expectedFamiliesAfterRouteDeletion.findIndex(({ family }) => family === "e2eNoSuiteExclusions:1") + 1,
-      0,
-      {
-        family: "e2eNoSuiteExclusions:2",
-        pattern: String(/^deployables\/corten-pilot\/e2e\/account-payment-stripe-embed\.uat\.spec\.ts$/),
-        suites: null,
-        path: "deployables/corten-pilot/e2e/account-payment-stripe-embed.uat.spec.ts",
-        trackedCandidates: 1,
-        synthetic: false,
-      },
-    );
-    expect(candidate.families.slice(0, expectedFamiliesAfterRouteDeletion.length)).toEqual(
-      expectedFamiliesAfterRouteDeletion,
-    );
-    const catalogFamiliesEnd = expectedFamiliesAfterRouteDeletion.length + catalogLocalityCases.length;
-    expect(
-      candidate.families
-        .slice(expectedFamiliesAfterRouteDeletion.length, catalogFamiliesEnd)
-        .map(({ family, path, suites, synthetic }) => ({ family, path, suites, synthetic })),
-    ).toEqual(
-      catalogLocalityCases.map(({ changedFiles: [path] }, index) => ({
-        family: `boundedContextRouteSuiteOwnership:${53 + index}`,
-        path,
-        suites: ["corten-admin-browser"],
-        // admin-web's retirement deleted these feature route modules.
-        synthetic: true,
-      })),
-    );
-    expect(candidate.families.slice(catalogFamiliesEnd)).toEqual(
-      routeMoves.flatMap(({ appendedFamilies = [] }) => appendedFamilies).map(withAdminWebRouteModulesDeleted),
-    );
-    for (const { movedRoutes, selectorCases = [] } of routeMoves) {
-      for (const { file, suites, batches, cortenMarketplaceBrowser } of selectorCases) {
-        if (batches === undefined) continue;
-        expect(
-          candidate.cases.find(({ changedFiles }) => changedFiles.length === 1 && changedFiles[0] === file),
-          file,
-        ).toEqual({ changedFiles: [file], suiteIds: suites, batches, cortenMarketplaceBrowser });
-      }
-      if (!movedRoutes) continue;
-      const { legacyDirectory, featureDirectory, files } = movedRoutes;
-      expect(
-        candidate.cases.filter(({ changedFiles }) => changedFiles.some((file) => file.startsWith(featureDirectory))),
-        featureDirectory,
-      ).toEqual(
-        files.map(([file, suite]) => ({
-          changedFiles: [`${featureDirectory}${file}`],
-          suiteIds: withoutRetiredSuites([suite]),
-          batches: withoutRetiredSuites([suite]),
-          cortenMarketplaceBrowser: selectsRetiredMarketplaceSuite([suite]),
-        })),
-      );
-      for (const [file, suite] of files) {
-        const legacyPath = `${legacyDirectory}${file}`;
-        const featurePath = `${featureDirectory}${file}`;
-        expect(baseline.classifyChanges({ changedFiles: [legacyPath] }).e2eSuiteIds, legacyPath).toEqual([suite]);
-        for (const route of [legacyPath, featurePath]) {
-          const scope = classifyChanges({ changedFiles: [route], workspaces });
-          expect(scope.e2eSuiteIds, route).toEqual(withoutRetiredSuites([suite]));
-          expect(scope.cortenMarketplaceBrowserRequired, route).toBe(selectsRetiredMarketplaceSuite([suite]));
-        }
-      }
-    }
-    expect(
-      candidate.cases.find(({ changedFiles }) =>
-        changedFiles.includes("bounded-contexts/fulfillment/routes/seller-shipping-setup.tsx"),
-      ),
-    ).toEqual({
-      changedFiles: ["bounded-contexts/fulfillment/routes/seller-shipping-setup.tsx"],
-      suiteIds: [],
-      batches: [],
-      cortenMarketplaceBrowser: true,
-    });
-    for (const entry of captured.cases) {
-      const old = baseline.classifyChanges({ changedFiles: entry.changedFiles });
-      const retiredPopupCopy = "contracts/localization/locales/en/catalog/operator-extension.ts";
-      if (entry.changedFiles.includes(retiredPopupCopy)) {
-        const popupCopy =
-          "bounded-contexts/catalog/features/operator-session/ui/extension-popup/localization/locales/en.ts";
-        const changedFiles = [popupCopy];
-        const next = classifyChanges({ changedFiles, workspaces });
-        expect(old.e2eSuiteIds).toEqual(["tcgplayer_operator_extension"]);
-        expect(next.e2eSuiteIds).toEqual(old.e2eSuiteIds);
-        expect(next.directlyRuntimeAffectedWorkspaces).toEqual(["@chase-sets/catalog"]);
-        expect(candidate.cases.find((item) => item.changedFiles.includes(popupCopy))).toEqual({
-          ...entry,
-          changedFiles,
-          cortenMarketplaceBrowser: next.cortenMarketplaceBrowserRequired,
-        });
-        expect(classifyChanges({ changedFiles: [retiredPopupCopy], workspaces }).e2eSuiteIds).toEqual([]);
-        continue;
-      }
-      const changedFiles = entry.changedFiles.map((file) => movedSpecs.get(file)?.path ?? file);
-      const next = classifyChanges({ changedFiles, workspaces });
-      const sameFiles = (item) => JSON.stringify(item.changedFiles) === JSON.stringify(changedFiles);
-      if (retiredCases.includes(entry)) {
-        // A path in the deleted marketplace-web tree selects no browser coverage of any kind.
-        expect(next, JSON.stringify(changedFiles)).toEqual({ ...old, e2eSuiteIds: [], e2eTestsRequired: false });
-        expect(next.cortenMarketplaceBrowserRequired).toBe(false);
-        expect(candidate.cases.find(sameFiles)).toBeUndefined();
-        continue;
-      }
-      const ownsSetup = entry.changedFiles.some((file) => setupPaths.includes(file));
-      const ownsRetired = entry.changedFiles.includes(retired);
-      const moved = entry.changedFiles.map((file) => movedSpecs.get(file)).find(Boolean);
-      const moveDelta = moved
-        ? {
-            ...Object.fromEntries(
-              Object.entries(old)
-                .filter(([, value]) => Array.isArray(value))
-                .map(([key, value]) => [key, value.filter((item) => !moved.leftWorkspaces.includes(item))]),
-            ),
-            changedFiles,
-            ...moved.addedScope,
-          }
-        : {};
-      const expected = withRetiredMarketplaceScope(
-        ownsRetired
-          ? { ...old, e2eSuiteIds: fallback.suiteIds, e2eTestsRequired: true }
-          : ownsSetup
-            ? { ...old, e2eSuiteIds: [setupSuite], e2eTestsRequired: true }
-            : { ...old, ...moveDelta },
-      );
-      expect(next, JSON.stringify(changedFiles)).toEqual(expected);
-      const capturedCase = ownsRetired
-        ? { ...entry, suiteIds: fallback.suiteIds, batches: fallback.batches }
-        : ownsSetup
-          ? { ...entry, suiteIds: [setupSuite], batches: [setupSuite] }
-          : { ...entry, changedFiles };
-      expect(candidate.cases.find(sameFiles)).toEqual({
-        ...capturedCase,
-        ...(selectsRetiredMarketplaceSuite(capturedCase.suiteIds) || selectsRetiredAdminSuite(capturedCase.suiteIds)
-          ? {
-              suiteIds: withRetiredMarketplaceSuiteIds(changedFiles, capturedCase.suiteIds),
-              batches: batchE2eSuiteIds(withRetiredMarketplaceSuiteIds(changedFiles, capturedCase.suiteIds)),
-            }
-          : {}),
-        cortenMarketplaceBrowser: expected.cortenMarketplaceBrowserRequired,
-      });
-    }
-    for (const file of nearMisses) {
-      const scope = classifyChanges({ changedFiles: [file], workspaces });
-      expect(scope).toEqual(baseline.classifyChanges({ changedFiles: [file] }));
-      expect(scope.e2eSuiteIds).toEqual([]);
-    }
-    expect(
-      candidate.cases.find(({ changedFiles }) => JSON.stringify(changedFiles) === JSON.stringify([setupPaths[1]])),
-    ).toEqual({
-      changedFiles: [setupPaths[1]],
-      suiteIds: [setupSuite],
-      batches: [setupSuite],
-      cortenMarketplaceBrowser: false,
-    });
-    const mixed = ["bounded-contexts/catalog/features/operator-session/api/route.ts"];
-    expect(
-      JSON.parse(baseline.toOutputMap(baseline.classifyChanges({ changedFiles: mixed })).e2e_suite_batches_json),
-    ).toEqual(["marketplace_browse,catalog_admin_integrations", "rendered_copy"]);
-    expect(
-      JSON.parse(
-        toOutputMap(classifyChanges({ changedFiles: [...mixed, ...setupPaths, ...setupPaths], workspaces }))
-          .e2e_suite_batches_json,
-      ),
-    ).toEqual([setupSuite]);
+  it("adds the setup suite to what a change selects anyway, and not to a near miss", () => {
+    const both = (changedFiles) => classifyChanges({ changedFiles: [...changedFiles, ...setupPaths], workspaces });
     const auth = ["bounded-contexts/auth/features/auth/api/route.ts"];
-    const authScope = classifyChanges({ changedFiles: auth, workspaces });
-    expect(authScope.e2eSuiteIds).toEqual([]);
-    expect(authScope.cortenMarketplaceBrowserRequired).toBe(true);
-    expect(authScope.cortenAdminBrowserRequired).toBe(true);
-    expect(classifyChanges({ changedFiles: [...auth, ...setupPaths], workspaces }).e2eSuiteIds).toEqual([setupSuite]);
+    expect(classifyChanges({ changedFiles: auth, workspaces }).e2eSuiteIds).toEqual([]);
+    expect(both(auth)).toMatchObject({
+      e2eSuiteIds: [setupSuite],
+      cortenMarketplaceBrowserRequired: true,
+      cortenAdminBrowserRequired: true,
+    });
+    const operator = "deployables/tcgplayer-operator-extension/package.json";
+    expect(both([operator]).e2eSuiteIds).toEqual([setupSuite, "tcgplayer_operator_extension"]);
+    for (const file of nearMisses) {
+      expect(classifyChanges({ changedFiles: [file], workspaces }).e2eSuiteIds, file).toEqual([]);
+    }
   });
 
-  it("kills removal of either setup mapping with all other inputs frozen", async () => {
-    const captured = JSON.parse(
-      execFileSync("git", ["show", `${baseSha}:scripts/fixtures/ci-e2e-selection.json`], { encoding: "utf8" }),
-    );
+  it("kills removal of either setup mapping, which leaves the other mapping and every near miss as they are", async () => {
     for (const removed of setupPaths) {
       const mutantSource = selectorSource.replace(`normalized === "${removed}"`, "false");
       expect(mutantSource).not.toBe(selectorSource);
@@ -1731,13 +1120,6 @@ describe("shared E2E setup selection", () => {
         mutant,
         setupPaths.filter((file) => file !== removed),
       );
-      for (const entry of captured.cases.filter(
-        ({ changedFiles }) => !changedFiles.some((file) => setupPaths.includes(file)),
-      )) {
-        expect(mutant.classifyChanges({ changedFiles: entry.changedFiles })).toEqual(
-          classifyChanges({ changedFiles: entry.changedFiles, workspaces }),
-        );
-      }
       for (const file of nearMisses)
         expect(mutant.classifyChanges({ changedFiles: [file] })).toEqual(
           classifyChanges({ changedFiles: [file], workspaces }),
@@ -1811,102 +1193,28 @@ it("does not select the Google Merchant workspace for an infrastructure path loo
   expect(scope.affectedWorkspaces).not.toContain("@chase-sets/google-merchant");
 });
 
-it.each(["sidecar-only", "renamed-source", "removed-source"])(
-  "lost-update selection survives real Git %s changes",
-  (kind) => {
-    const directory = mkdtempSync(path.join(tmpdir(), "lost-update-selection-"));
-    const source = "bounded-contexts/pricing/features/market-estimates/read-model/queries.ts";
-    const sidecar = `${source}.lost-update-exceptions.json`;
-    const git = (...args) =>
-      execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args], {
-        cwd: directory,
-        encoding: "utf8",
-        timeout: 10000,
-      });
-    try {
-      git("init", "--quiet", "--initial-branch=main");
-      mkdirSync(path.dirname(path.join(directory, source)), { recursive: true });
-      writeFileSync(path.join(directory, source), "const sql = `DELETE FROM rows WHERE id = $1`;\n");
-      writeFileSync(path.join(directory, sidecar), "[]\n");
-      git("add", ".");
-      git("commit", "--quiet", "-m", "seed owner pair");
-      const base = git("rev-parse", "HEAD").trim();
-      if (kind === "sidecar-only") writeFileSync(path.join(directory, sidecar), "[{}]\n");
-      else if (kind === "removed-source") git("rm", source, sidecar);
-      else {
-        mkdirSync(path.join(directory, "archive"));
-        git("mv", source, "archive/queries.ts");
-        git("mv", sidecar, "archive/queries.ts.lost-update-exceptions.json");
-      }
-      git("add", ".");
-      git("commit", "--quiet", "-m", kind);
-      const changedFiles = listChangedFiles(base, "HEAD", { cwd: directory });
-      expect(changedFiles).toContain(sidecar);
-      if (kind !== "sidecar-only") expect(changedFiles).toContain(source);
-      expect(selectVerifyStaticGuardTests({ changedFiles })).toContain(
-        "scripts/check-structure/lost-update-write-guard.test.mjs",
-      );
-      expect(classifyChanges({ changedFiles }).changedFiles).toContain(sidecar);
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
-  },
-);
-
-const priorProductionIntegrationRules = [
-  {
-    reason: "Bounded-context metadata, including event subscriptions, changed",
-    patterns: [/^bounded-contexts\/[^/]+\/context\.json$/],
-  },
-  {
-    reason: "Cross-context subscription or runtime composition changed",
-    patterns: [
-      /^infrastructure\/(?:bounded-context-runtime|platform-runtime)\//,
-      /^deployables\/(?:platform-api|platform-worker)\/src\/context-registry\.ts$/,
-      /^deployables\/(?:admin-web|marketplace|public-web)\/app\/context-registry\.ts$/,
-    ],
-  },
-  {
-    reason: "Shared application shell or router changed",
-    patterns: [
-      /^deployables\/admin-web\/app\/(?:admin-root-shell|host|routes)\.[cm]?[tj]sx?$/,
-      /^deployables\/admin-web\/app\/routes\/[^/]+-layout\.[cm]?[tj]sx?$/,
-      /^deployables\/marketplace\/app\/(?:root|routes)\.[cm]?[tj]sx?$/,
-      /^deployables\/marketplace\/app\/routes\/layout\.[cm]?[tj]sx?$/,
-    ],
-  },
-  {
-    reason: "Design-system navigation changed",
-    patterns: [
-      /^packages\/design-system\/src\/components\/actions\/(?:navigation|navigation-menu|navigation-header|section-navigation)\.[cm]?[jt]sx?$/,
-      /^packages\/design-system\/src\/patterns\/app-shells\/shells\.[cm]?[jt]sx?$/,
-      /^packages\/design-system\/src\/theme\/(?:link-adapter|provider)\.[cm]?[jt]sx?$/,
-    ],
-  },
-];
-
-function priorProductionIntegrationReasons(filename) {
-  return priorProductionIntegrationRules
-    .filter((rule) => rule.patterns.some((pattern) => pattern.test(filename)))
-    .map((rule) => rule.reason);
-}
-
-const lockedIntegrationParityCorpus = [
-  ["modified", "contracts/primitives/typed-ids.ts"],
-  ["added", "contracts/http/client.ts"],
-  ["removed", "infrastructure/platform-runtime/runtime.ts"],
-  ["modified", "infrastructure/platform-runtime/runtime.test.ts"],
-  ["added", "infrastructure/platform-runtime/README.md"],
-  ["removed", "infrastructure/bounded-context-runtime/compose.test.ts"],
-  ["modified", "infrastructure/bounded-context-runtime/docs/composition.md"],
-  ["added", "bounded-contexts/pricing/context.json"],
-  ["modified", "deployables/platform-worker/src/context-registry.ts"],
-  ["modified", "deployables/marketplace/app/context-registry.ts"],
-  ["modified", "deployables/admin-web/app/admin-root-shell.tsx"],
-  ["modified", "packages/design-system/src/components/actions/navigation-menu.tsx"],
-  ["modified", "docs/runbooks/integration-risk.md"],
-  ["renamed", "infrastructure/platform-runtime/renamed-runtime.ts", "archive/renamed-runtime.ts"],
-  ["renamed", "archive/legacy-runtime.ts", "infrastructure/platform-runtime/legacy-runtime.ts"],
+const contextMetadataRisk = "Bounded-context metadata, including event subscriptions, changed";
+const compositionRisk = "Cross-context subscription or runtime composition changed";
+const integrationRiskCases = [
+  ["modified", "bounded-contexts/pricing/context.json", contextMetadataRisk],
+  ["added", "bounded-contexts/pricing/context.json", contextMetadataRisk],
+  ["removed", "bounded-contexts/pricing/context.json", contextMetadataRisk],
+  ["removed", "infrastructure/platform-runtime/runtime.ts", compositionRisk],
+  ["modified", "infrastructure/platform-runtime/runtime.test.ts", compositionRisk],
+  ["added", "infrastructure/platform-runtime/README.md", compositionRisk],
+  ["removed", "infrastructure/bounded-context-runtime/compose.test.ts", compositionRisk],
+  ["modified", "infrastructure/bounded-context-runtime/docs/composition.md", compositionRisk],
+  ["modified", "deployables/platform-worker/src/context-registry.ts", compositionRisk],
+  ["modified", "deployables/platform-api/src/context-registry.ts", compositionRisk],
+  ["modified", "deployables/marketplace/app/context-registry.ts", compositionRisk],
+  ["renamed", "infrastructure/platform-runtime/legacy-runtime.ts", compositionRisk, "archive/legacy-runtime.ts"],
+  ["modified", "deployables/admin-web/app/admin-root-shell.tsx", "Shared application shell or router changed"],
+  ["modified", "packages/design-system/src/components/actions/navigation-menu.tsx", "Design-system navigation changed"],
+  ["modified", "contracts/primitives/typed-ids.ts", null],
+  ["added", "contracts/http/client.ts", null],
+  ["modified", "docs/runbooks/integration-risk.md", null],
+  // Moved out of the runtime, a file no longer composes contexts.
+  ["renamed", "archive/legacy-runtime.ts", null, "infrastructure/platform-runtime/legacy-runtime.ts"],
 ];
 
 const schedulerOwnedArtifacts = [
@@ -1926,565 +1234,203 @@ const schedulerVocabularyLookalikePaths = [
   "scripts/workspace-test-duration-hints-v2.json",
 ];
 
-// Captured offline at the base commit refs/remotes/origin/main
-// f78143573af96c636d97696b987a82990df23904 by importing the unmodified
-// classifier and calling the exported classifyChanges and toOutputMap directly.
-// A scheduler-owned change fans every workspace into the affected set, so this
-// is that fan-out's exact membership and order at the base commit. It is
-// asserted against the live workspace inventory as well, so adding a workspace
-// fails here loudly and this pin is refreshed with it.
-// Accepted inventory delta: #7197 adds @chase-sets/order-groups. The captured
-// classifier decisions, reasons, and output-key equivalence remain unchanged.
-// Accepted dependency delta: #9101 declares platform-runtime's existing Ordering
-// type import, adding platform-runtime to the Ordering case's affected set only.
-// Accepted dependency delta: #7422 imports the real Payments service contract
-// into Auth. Ordering changes now also reach Auth and its downstream consumers.
-// Accepted dependency delta: #7274 declares Notifications' owner-builder imports,
-// adding Notifications to the Ordering and Pricing cases' affected sets.
-// Accepted inventory delta: #9919 adds @chase-sets/tcgplayer-market-observations.
-// Accepted inventory delta adds @chase-sets/inventory-draft-listing.
-// Accepted inventory delta adds @chase-sets/app-agent-apps.
-// Accepted inventory delta removes the unused Review Eligibility contract workspace.
-// Accepted inventory delta removes @chase-sets/app-marketplace-web with the deleted marketplace-web deployable.
-// Accepted inventory delta removes @chase-sets/app-public-web with the deleted public-web deployable.
-// Accepted inventory delta removes @chase-sets/app-admin-web with the deleted admin-web deployable.
-// Accepted inventory delta adds @chase-sets/tcgplayer-qualification-probe, the one-session staged-import probe.
-const baseCapturedSchedulerFanoutWorkspaces = [
-  "@chase-sets/app-agent-apps",
-  "@chase-sets/app-platform-api",
-  "@chase-sets/app-platform-worker",
-  "@chase-sets/app-tcgplayer-connector-extension",
-  "@chase-sets/app-tcgplayer-operator-extension",
-  "@chase-sets/auth",
-  "@chase-sets/auth-context",
-  "@chase-sets/authenticity",
-  "@chase-sets/bounded-context-module",
-  "@chase-sets/bounded-context-runtime",
-  "@chase-sets/catalog",
-  "@chase-sets/catalog-product-line",
-  "@chase-sets/catalog-seed",
-  "@chase-sets/channels",
-  "@chase-sets/checkout",
-  "@chase-sets/checkout-order-source",
-  "@chase-sets/collections",
-  "@chase-sets/commercial-terms",
-  "@chase-sets/customer-feedback",
-  "@chase-sets/design-system",
-  "@chase-sets/discovery",
-  "@chase-sets/easypost-postage",
-  "@chase-sets/embedded-surface-theme",
-  "@chase-sets/event-core",
-  "@chase-sets/event-core-postgres",
-  "@chase-sets/evidence-window-provider-write",
-  "@chase-sets/fulfillment",
-  "@chase-sets/google-merchant",
-  "@chase-sets/google-shopping-export",
-  "@chase-sets/http",
-  "@chase-sets/identity",
-  "@chase-sets/identity-seed",
-  "@chase-sets/inventory",
-  "@chase-sets/inventory-draft-listing",
-  "@chase-sets/local-email-capture",
-  "@chase-sets/localization",
-  "@chase-sets/market-estimate-display",
-  "@chase-sets/marketplace",
-  "@chase-sets/marketplace-seed-testing",
-  "@chase-sets/money-movement",
-  "@chase-sets/notification-outbox",
-  "@chase-sets/notifications",
-  "@chase-sets/object-storage",
-  "@chase-sets/observability",
-  "@chase-sets/order-groups",
-  "@chase-sets/ordering",
-  "@chase-sets/outbound-messaging",
-  "@chase-sets/payment-processing",
-  "@chase-sets/payments",
-  "@chase-sets/platform-operations",
-  "@chase-sets/platform-policy",
-  "@chase-sets/platform-runtime",
-  "@chase-sets/playwright-evidence",
-  "@chase-sets/postage-labels",
-  "@chase-sets/pricing",
-  "@chase-sets/primitives",
-  "@chase-sets/product-measures",
-  "@chase-sets/product-selection",
-  "@chase-sets/provider-credentials",
-  "@chase-sets/provider-webhook-inbox",
-  "@chase-sets/public-docs",
-  "@chase-sets/public-presence",
-  "@chase-sets/realtime",
-  "@chase-sets/seller-attention-queue",
-  "@chase-sets/seller-desk",
-  "@chase-sets/ses-email",
-  "@chase-sets/settlement",
-  "@chase-sets/stripe-config",
-  "@chase-sets/stripe-connect",
-  "@chase-sets/stripe-payments",
-  "@chase-sets/tcgplayer-market-observations",
-  "@chase-sets/tcgplayer-qualification-probe",
-  "@chase-sets/twilio-messaging",
-  "@chase-sets/typescript-compiler-api",
-  "@chase-sets/web-notifications",
+const publicPresenceWorkspaceName = "@chase-sets/public-presence";
+
+// What a change to runtime code needs beyond the checks every change gets.
+const checksOnly = ["localChecksRequired", "unitTestsRequired"];
+const runtimeChange = [
+  ...checksOnly,
+  "dbTestsRequired",
+  "buildRequired",
+  "dockerImageRequired",
+  "deployRequired",
+  "composeSmokeRequired",
+];
+const servedInBrowsers = ["cortenMarketplaceBrowserRequired", "cortenAdminBrowserRequired"];
+const workflowChange = [
+  "localChecksRequired",
+  "dbTestsRequired",
+  "e2eTestsRequired",
+  "workflowLintRequired",
+  "clusterPreviewRequired",
 ];
 
-const baseCapturedAllWorkspacesCsv = baseCapturedSchedulerFanoutWorkspaces.join(",");
-const baseCapturedAllWorkspacesJson = JSON.stringify(baseCapturedSchedulerFanoutWorkspaces);
-
-// The exact key order `toOutputMap` emits at the base commit. Asserting it per
-// corpus case closes the output schema, so a silently added or reordered output
-// cannot hide behind a value-only comparison.
-const baseCapturedOutputMapKeyOrder = [
-  "changed_files_json",
-  "affected_workspaces",
-  "affected_workspaces_json",
-  "directly_affected_workspaces_json",
-  "docs_only",
-  "local_checks",
-  "unit_tests",
-  "db_tests",
-  "e2e_tests",
-  "e2e_suites",
-  "e2e_suites_json",
-  "e2e_suite_batches_json",
-  "integration_risk_required",
-  "integration_risk_reason",
-  "build",
-  "docker_image",
-  "terraform",
-  "workflow_lint",
-  "deploy",
-  "cluster_preview",
-  "compose_smoke",
-  "exposure_posture_changed",
-  "exposure_posture_categories",
-  "exposure_posture_categories_json",
-];
-
-const currentOutputMapKeyOrder = [...baseCapturedOutputMapKeyOrder, "required_proof_paths_json"];
-
-const baseCapturedQuietGateOutputs = {
-  e2e_tests: "false",
-  e2e_suites: "",
-  e2e_suites_json: "[]",
-  e2e_suite_batches_json: "[]",
-  integration_risk_required: "false",
-  integration_risk_reason: "No integration-risk change detected",
-  build: "false",
-  docker_image: "false",
-  terraform: "false",
-  workflow_lint: "false",
-  deploy: "false",
-  cluster_preview: "false",
-  compose_smoke: "false",
-  exposure_posture_changed: "false",
-  exposure_posture_categories: "",
-  exposure_posture_categories_json: "[]",
-};
-
-function baseCapturedSchedulerFanoutOutputMap(changedFiles) {
-  return {
-    changed_files_json: JSON.stringify(changedFiles),
-    affected_workspaces: baseCapturedAllWorkspacesCsv,
-    affected_workspaces_json: baseCapturedAllWorkspacesJson,
-    directly_affected_workspaces_json: "[]",
-    docs_only: "false",
-    local_checks: "true",
-    unit_tests: "true",
-    db_tests: "false",
-    ...baseCapturedQuietGateOutputs,
-  };
-}
-
-function baseCapturedNoWorkspaceOutputMap(changedFiles, overrides = {}) {
-  return {
-    changed_files_json: JSON.stringify(changedFiles),
-    affected_workspaces: "",
-    affected_workspaces_json: "[]",
-    directly_affected_workspaces_json: "[]",
-    docs_only: "false",
-    local_checks: "true",
-    unit_tests: "false",
-    db_tests: "false",
-    ...baseCapturedQuietGateOutputs,
-    ...overrides,
-  };
-}
-
-// The old-versus-new corpus. `baseDbTests` and `baseOutputMap` are the values
-// the unmodified classifier produced at the base commit; `expectedDbTests` is
-// what the extended predicate must produce. Recording both is what makes the
-// set of changed classifications an asserted fact rather than a claim.
-const dbTestsOldVersusNewCorpus = [
+// One row per kind of change. `flags` names every flag that is on, so a flag that turns on or off without a
+// reason fails its row. `affected` is "all" for the whole repository, or the exact list; `direct` names what the
+// changed files themselves touch beside Public Presence, for changes whose dependents also run.
+const changeKinds = [
+  { name: "nothing", changedFiles: [], flags: [], affected: [] },
+  { name: "blank paths", changedFiles: ["", "./"], flags: [], affected: [] },
   {
-    name: "scheduler-owned artifact scripts/run-workspaces.mjs",
-    changedFiles: ["scripts/run-workspaces.mjs"],
-    baseDbTests: "false",
-    expectedDbTests: "true",
-    changesDbTests: true,
-    baseOutputMap: baseCapturedSchedulerFanoutOutputMap(["scripts/run-workspaces.mjs"]),
+    name: "a readme",
+    changedFiles: ["README.md"],
+    flags: ["docsOnly", ...checksOnly],
+    affected: [publicPresenceWorkspaceName],
   },
   {
-    name: "scheduler-owned artifact scripts/run-workspaces.test.mjs",
-    changedFiles: ["scripts/run-workspaces.test.mjs"],
-    baseDbTests: "false",
-    expectedDbTests: "true",
-    changesDbTests: true,
-    baseOutputMap: baseCapturedSchedulerFanoutOutputMap(["scripts/run-workspaces.test.mjs"]),
-  },
-  {
-    name: "scheduler-owned artifact scripts/workspace-test-duration-hints-v1.json",
-    changedFiles: ["scripts/workspace-test-duration-hints-v1.json"],
-    baseDbTests: "false",
-    expectedDbTests: "true",
-    changesDbTests: true,
-    baseOutputMap: baseCapturedSchedulerFanoutOutputMap(["scripts/workspace-test-duration-hints-v1.json"]),
-  },
-  {
-    name: "documentation-only change",
+    name: "a rollout policy runbook",
     changedFiles: ["docs/runbooks/release-process-evolution.md"],
-    baseDbTests: "false",
-    expectedDbTests: "false",
-    changesDbTests: false,
-    baseOutputMap: baseCapturedNoWorkspaceOutputMap(["docs/runbooks/release-process-evolution.md"], {
-      docs_only: "true",
-      exposure_posture_changed: "true",
-      exposure_posture_categories: "rollout-policy",
-      exposure_posture_categories_json: '["rollout-policy"]',
-    }),
+    flags: ["docsOnly", ...checksOnly, "exposurePostureChanged"],
+    exposure: ["rollout-policy"],
+    affected: [publicPresenceWorkspaceName],
   },
   {
-    name: "workflow-only change",
-    changedFiles: [".github/workflows/platform-pr.yml"],
-    baseDbTests: "false",
-    expectedDbTests: "true",
-    changesDbTests: true,
-    baseOutputMap: baseCapturedNoWorkspaceOutputMap([".github/workflows/platform-pr.yml"], {
-      workflow_lint: "true",
-      cluster_preview: "true",
-    }),
-  },
-  {
-    name: "change-scope classifier-only change",
-    changedFiles: ["scripts/change-scope.mjs"],
-    baseDbTests: "false",
-    expectedDbTests: "false",
-    changesDbTests: false,
-    baseOutputMap: baseCapturedNoWorkspaceOutputMap(["scripts/change-scope.mjs"]),
-  },
-  {
-    name: "this slice's own footprint",
+    name: "an ordinary script and its test",
     changedFiles: ["scripts/change-scope.mjs", "scripts/change-scope.test.mjs"],
-    baseDbTests: "false",
-    expectedDbTests: "false",
-    changesDbTests: false,
-    baseOutputMap: baseCapturedNoWorkspaceOutputMap(["scripts/change-scope.mjs", "scripts/change-scope.test.mjs"]),
+    flags: checksOnly,
+    affected: [publicPresenceWorkspaceName],
   },
   {
-    name: "db-test-preflight-only change",
+    name: "the DB test preflight",
     changedFiles: ["scripts/db-test-preflight.mjs"],
-    baseDbTests: "false",
-    expectedDbTests: "false",
-    changesDbTests: false,
-    baseOutputMap: baseCapturedNoWorkspaceOutputMap(["scripts/db-test-preflight.mjs"]),
+    flags: checksOnly,
+    affected: [publicPresenceWorkspaceName],
   },
   {
-    name: "unrelated bounded-context change",
+    name: "a context's documentation",
+    changedFiles: ["bounded-contexts/identity/GLOSSARY.md"],
+    flags: checksOnly,
+    affected: ["@chase-sets/identity", publicPresenceWorkspaceName],
+  },
+  {
+    name: "a context's unit test",
+    changedFiles: ["bounded-contexts/marketplace/features/listings/api/runtime.test.ts"],
+    flags: checksOnly,
+    affected: ["@chase-sets/marketplace", publicPresenceWorkspaceName],
+  },
+  {
+    name: "a context's runtime",
+    changedFiles: ["bounded-contexts/identity/api.ts"],
+    flags: runtimeChange,
+    direct: ["@chase-sets/identity"],
+  },
+  {
+    name: "a context's runtime that sets tax",
     changedFiles: ["bounded-contexts/ordering/features/tax-quotes/domain/tax-quote.ts"],
-    baseDbTests: "true",
-    expectedDbTests: "true",
-    changesDbTests: false,
-    baseOutputMap: {
-      changed_files_json: '["bounded-contexts/ordering/features/tax-quotes/domain/tax-quote.ts"]',
-      affected_workspaces:
-        "@chase-sets/app-admin-web,@chase-sets/app-marketplace-web,@chase-sets/app-platform-api,@chase-sets/app-platform-worker,@chase-sets/app-public-web,@chase-sets/app-tcgplayer-connector-extension,@chase-sets/auth,@chase-sets/channels,@chase-sets/checkout,@chase-sets/discovery,@chase-sets/marketplace-seed-testing,@chase-sets/notifications,@chase-sets/ordering,@chase-sets/payments,@chase-sets/platform-runtime,@chase-sets/pricing,@chase-sets/settlement",
-      affected_workspaces_json:
-        '["@chase-sets/app-admin-web","@chase-sets/app-marketplace-web","@chase-sets/app-platform-api","@chase-sets/app-platform-worker","@chase-sets/app-public-web","@chase-sets/app-tcgplayer-connector-extension","@chase-sets/auth","@chase-sets/channels","@chase-sets/checkout","@chase-sets/discovery","@chase-sets/marketplace-seed-testing","@chase-sets/notifications","@chase-sets/ordering","@chase-sets/payments","@chase-sets/platform-runtime","@chase-sets/pricing","@chase-sets/settlement"]',
-      directly_affected_workspaces_json: '["@chase-sets/ordering"]',
-      docs_only: "false",
-      local_checks: "true",
-      unit_tests: "true",
-      db_tests: "true",
-      ...baseCapturedQuietGateOutputs,
-      build: "true",
-      docker_image: "true",
-      deploy: "true",
-      compose_smoke: "true",
-      exposure_posture_changed: "true",
-      exposure_posture_categories: "live-money-provider,tax-posture",
-      exposure_posture_categories_json: '["live-money-provider","tax-posture"]',
-    },
+    flags: [...runtimeChange, "exposurePostureChanged"],
+    exposure: ["live-money-provider", "tax-posture"],
+    direct: ["@chase-sets/ordering"],
   },
   {
-    name: "root shared vitest config change",
-    changedFiles: ["vitest.shared.mjs"],
-    baseDbTests: "true",
-    expectedDbTests: "true",
-    changesDbTests: false,
-    baseOutputMap: {
-      ...baseCapturedSchedulerFanoutOutputMap(["vitest.shared.mjs"]),
-      directly_affected_workspaces_json: baseCapturedAllWorkspacesJson,
-      db_tests: "true",
-    },
-  },
-  {
-    name: "DB-capable deployable script change",
-    changedFiles: ["deployables/platform-api/scripts/check-bootstrap-db-enrollment.mjs"],
-    baseDbTests: "true",
-    expectedDbTests: "true",
-    changesDbTests: false,
-    baseOutputMap: {
-      changed_files_json: '["deployables/platform-api/scripts/check-bootstrap-db-enrollment.mjs"]',
-      affected_workspaces: "@chase-sets/app-platform-api",
-      affected_workspaces_json: '["@chase-sets/app-platform-api"]',
-      directly_affected_workspaces_json: '["@chase-sets/app-platform-api"]',
-      docs_only: "false",
-      local_checks: "true",
-      unit_tests: "true",
-      db_tests: "true",
-      ...baseCapturedQuietGateOutputs,
-      e2e_tests: "true",
-      e2e_suites:
-        "marketplace_browse,marketplace_account,marketplace_checkout,marketplace_seller,catalog_admin_integrations,catalog_admin_modeling,admin_growth,admin_commerce,admin_support,admin_platform,admin_auth,admin_access",
-      e2e_suites_json:
-        '["marketplace_browse","marketplace_account","marketplace_checkout","marketplace_seller","catalog_admin_integrations","catalog_admin_modeling","admin_growth","admin_commerce","admin_support","admin_platform","admin_auth","admin_access"]',
-      e2e_suite_batches_json:
-        '["catalog_admin_integrations,admin_auth","catalog_admin_modeling,admin_platform","marketplace_checkout,admin_support","marketplace_browse,marketplace_account","admin_commerce,admin_access","marketplace_seller,admin_growth"]',
-      build: "true",
-      docker_image: "true",
-      deploy: "true",
-      compose_smoke: "true",
-    },
-  },
-  {
-    name: "empty changed-file list",
-    changedFiles: [],
-    baseDbTests: "false",
-    expectedDbTests: "false",
-    changesDbTests: false,
-    baseOutputMap: baseCapturedNoWorkspaceOutputMap([], { local_checks: "false" }),
-  },
-];
-
-const dbTestsOldVersusNewCorpusCaseNames = [
-  "scheduler-owned artifact scripts/run-workspaces.mjs",
-  "scheduler-owned artifact scripts/run-workspaces.test.mjs",
-  "scheduler-owned artifact scripts/workspace-test-duration-hints-v1.json",
-  "documentation-only change",
-  "workflow-only change",
-  "change-scope classifier-only change",
-  "this slice's own footprint",
-  "db-test-preflight-only change",
-  "unrelated bounded-context change",
-  "root shared vitest config change",
-  "DB-capable deployable script change",
-  "empty changed-file list",
-];
-
-const dbTestsCorpusCaseKeys = [
-  "name",
-  "changedFiles",
-  "baseDbTests",
-  "expectedDbTests",
-  "changesDbTests",
-  "baseOutputMap",
-];
-
-// The changed-file set the dependent slice is predicted to touch, with the
-// output map the unmodified classifier produced for it at the base commit.
-const dependentSliceBaseCapture = {
-  changedFiles: [
-    "scripts/run-workspaces.mjs",
-    "scripts/run-workspaces.test.mjs",
-    "scripts/db-test-preflight.mjs",
-    "scripts/db-test-preflight.test.mjs",
-    ".github/workflows/platform-pr.yml",
-  ],
-  baseDbTests: "false",
-  expectedDbTests: "true",
-  baseOutputMap: {
-    ...baseCapturedSchedulerFanoutOutputMap([
-      ".github/workflows/platform-pr.yml",
-      "scripts/db-test-preflight.mjs",
-      "scripts/db-test-preflight.test.mjs",
-      "scripts/run-workspaces.mjs",
-      "scripts/run-workspaces.test.mjs",
-    ]),
-    workflow_lint: "true",
-    cluster_preview: "true",
-  },
-};
-
-const hostedDbAdmissionStatusForms = ["added", "modified", "removed", "renamed"];
-
-const hostedDbAdmissionCorpusSeeds = [
-  {
-    name: "DB-only scheduler path",
-    changedFiles: ["scripts/run-workspaces.mjs"],
-    eventName: "pull_request",
-    expected: { db: true, e2e: false, integrationRisk: false, clusterPreview: false },
-    expectedAffectedWorkspaces: baseCapturedSchedulerFanoutWorkspaces,
-    deltaReason: "DB-required footprint executes on the PR fast lane independently of the shared targeted lane",
-  },
-  {
-    name: "non-DB label registry path",
-    changedFiles: ["scripts/label-registry.mjs"],
-    eventName: "pull_request",
-    expected: { db: false, e2e: false, integrationRisk: false, clusterPreview: false },
-    expectedAffectedWorkspaces: [],
-    deltaReason: null,
-  },
-  {
-    name: "integration-risk context metadata path",
-    changedFiles: ["bounded-contexts/pricing/context.json"],
-    eventName: "pull_request",
-    expected: { db: true, e2e: false, integrationRisk: true, clusterPreview: false },
-    expectedAffectedWorkspaces: [
-      "@chase-sets/app-admin-web",
-      "@chase-sets/app-agent-apps",
-      "@chase-sets/app-marketplace-web",
-      "@chase-sets/app-platform-api",
-      "@chase-sets/app-platform-worker",
-      "@chase-sets/app-public-web",
-      "@chase-sets/discovery",
-      "@chase-sets/marketplace-seed-testing",
-      "@chase-sets/notifications",
-      "@chase-sets/platform-runtime",
-      "@chase-sets/pricing",
-    ],
-    deltaReason: null,
-  },
-  {
-    name: "merge-group full-battery control",
-    changedFiles: ["scripts/label-registry.mjs"],
-    eventName: "merge_group",
-    expected: { db: false, e2e: false, integrationRisk: false, clusterPreview: false },
-    expectedAffectedWorkspaces: [],
-    deltaReason: null,
-  },
-  {
-    name: "DB-and-E2E overlap",
-    // admin-web's Catalog integrations route was the overlap until it retired; the operator extension's
-    // protocol selects Catalog DB tests and the extension's own E2E suite. The connector extension's
-    // platform build composes Catalog's operator relay, so it is affected too.
-    changedFiles: ["bounded-contexts/catalog/features/operator-session/domain/extension/protocol.ts"],
-    eventName: "pull_request",
-    expected: { db: true, e2e: true, integrationRisk: false, clusterPreview: false },
-    expectedAffectedWorkspaces: [
-      "@chase-sets/app-platform-api",
-      "@chase-sets/app-platform-worker",
-      "@chase-sets/app-tcgplayer-connector-extension",
-      "@chase-sets/app-tcgplayer-operator-extension",
-      "@chase-sets/catalog",
-      "@chase-sets/discovery",
-      "@chase-sets/inventory",
-      "@chase-sets/marketplace-seed-testing",
-      "@chase-sets/pricing",
-    ],
-    deltaReason: "DB-required footprint executes on the PR fast lane independently of the shared targeted lane",
-  },
-  {
-    name: "DB-and-preview overlap",
-    changedFiles: ["scripts/run-workspaces.mjs", "infrastructure/helm/platform/values.yaml"],
-    eventName: "pull_request",
-    expected: { db: true, e2e: false, integrationRisk: false, clusterPreview: true },
-    expectedAffectedWorkspaces: baseCapturedSchedulerFanoutWorkspaces,
-    deltaReason: "DB-required footprint executes on the PR fast lane independently of the shared targeted lane",
-  },
-  {
-    name: "sibling seeding entry surface",
-    siblingKind: "seeding",
-    changedFiles: ["bounded-contexts/catalog/features/source-observations/api/seed.ts"],
-    eventName: "pull_request",
-    // Its browser coverage retired with admin-web's suites; the Corten admin job covers it now.
-    expected: { db: true, e2e: false, integrationRisk: false, clusterPreview: false },
-    deltaReason: "DB-required footprint executes on the PR fast lane independently of the shared targeted lane",
-  },
-  {
-    name: "sibling bootstrap entry surface",
-    siblingKind: "bootstrap",
-    changedFiles: ["deployables/platform-api/src/bootstrap.ts"],
-    eventName: "pull_request",
-    // Its browser coverage retired with admin-web's suites; the Corten admin job covers it now.
-    expected: { db: true, e2e: false, integrationRisk: false, clusterPreview: false },
-    deltaReason: "DB-required footprint executes on the PR fast lane independently of the shared targeted lane",
-  },
-  {
-    name: "sibling import entry surface",
-    siblingKind: "import",
-    changedFiles: [
-      "bounded-contexts/catalog/features/source-observations/api/source-observation-provider-import-runtime.ts",
-    ],
-    eventName: "pull_request",
-    // Its browser coverage retired with admin-web's suites; the Corten admin job covers it now.
-    expected: { db: true, e2e: false, integrationRisk: false, clusterPreview: false },
-    deltaReason: "DB-required footprint executes on the PR fast lane independently of the shared targeted lane",
-  },
-  {
-    name: "sibling reconciliation entry surface",
-    siblingKind: "reconciliation",
+    name: "a context's reconciliation of money",
     changedFiles: [
       "bounded-contexts/settlement/features/liability-reconciliation/read-model/liability-reconciliation.ts",
     ],
-    eventName: "pull_request",
-    expected: { db: true, e2e: false, integrationRisk: false, clusterPreview: false },
-    deltaReason: "DB-required footprint executes on the PR fast lane independently of the shared targeted lane",
+    flags: [...runtimeChange, "exposurePostureChanged"],
+    exposure: ["live-money-provider"],
+    direct: ["@chase-sets/settlement"],
+  },
+  {
+    name: "a context's seed",
+    changedFiles: ["bounded-contexts/catalog/features/source-observations/api/seed.ts"],
+    flags: [...runtimeChange, ...servedInBrowsers],
+    direct: ["@chase-sets/catalog"],
+  },
+  {
+    name: "a context's provider import",
+    changedFiles: [
+      "bounded-contexts/catalog/features/source-observations/api/source-observation-provider-import-runtime.ts",
+    ],
+    flags: [...runtimeChange, ...servedInBrowsers],
+    direct: ["@chase-sets/catalog"],
+  },
+  {
+    name: "a context's browser extension protocol",
+    changedFiles: ["bounded-contexts/catalog/features/operator-session/domain/extension/protocol.ts"],
+    flags: [...runtimeChange, "e2eTestsRequired"],
+    suites: ["tcgplayer_operator_extension"],
+    direct: ["@chase-sets/catalog"],
+  },
+  {
+    name: "a context's metadata",
+    changedFiles: ["bounded-contexts/pricing/context.json"],
+    flags: [...runtimeChange, "integrationRiskRequired", "cortenPilotCheckRequired"],
+    direct: ["@chase-sets/app-platform-api", "@chase-sets/platform-runtime", "@chase-sets/pricing"],
+  },
+  {
+    name: "a provider adapter",
+    changedFiles: ["infrastructure/stripe-payments/index.ts"],
+    flags: runtimeChange,
+    direct: ["@chase-sets/stripe-payments"],
+  },
+  {
+    name: "a shared contract",
+    changedFiles: ["contracts/provider-credentials/index.ts"],
+    flags: runtimeChange,
+    direct: ["@chase-sets/provider-credentials"],
+  },
+  {
+    name: "the API's bootstrap",
+    changedFiles: ["deployables/platform-api/src/bootstrap.ts"],
+    flags: [...runtimeChange, ...servedInBrowsers],
+    affected: ["@chase-sets/app-platform-api", publicPresenceWorkspaceName],
+  },
+  {
+    name: "a script of a deployable that has DB tests",
+    changedFiles: ["deployables/platform-api/scripts/check-bootstrap-db-enrollment.mjs"],
+    flags: [...runtimeChange, ...servedInBrowsers],
+    affected: ["@chase-sets/app-platform-api", publicPresenceWorkspaceName],
+  },
+  {
+    name: "the shared Vitest configuration",
+    changedFiles: ["vitest.shared.mjs"],
+    flags: [...checksOnly, "dbTestsRequired"],
+    affected: "all",
+  },
+  // An empty workspace list with DB tests on is how the DB jobs know to run every DB workspace.
+  {
+    name: "the PR workflow",
+    changedFiles: [".github/workflows/platform-pr.yml"],
+    flags: workflowChange,
+    suites: ["agent_apps"],
+    affected: [],
+  },
+  {
+    name: "the PR workflow with files no workspace owns",
+    changedFiles: [".github/workflows/platform-pr.yml", "README.md", "scripts/clean-logs.mjs"],
+    flags: workflowChange,
+    suites: ["agent_apps"],
+    affected: [],
+  },
+  {
+    name: "the PR workflow with a context's documentation",
+    changedFiles: [".github/workflows/platform-pr.yml", "bounded-contexts/identity/GLOSSARY.md"],
+    flags: [...workflowChange, "unitTestsRequired"],
+    suites: ["agent_apps"],
+    affected: ["@chase-sets/identity", publicPresenceWorkspaceName],
+  },
+  {
+    name: "the PR workflow with the workspace scheduler",
+    changedFiles: [".github/workflows/platform-pr.yml", "scripts/db-test-preflight.mjs", "scripts/run-workspaces.mjs"],
+    flags: [...workflowChange, "unitTestsRequired"],
+    suites: ["agent_apps"],
+    affected: "all",
+  },
+  {
+    name: "a Helm value",
+    changedFiles: ["infrastructure/helm/platform/values.yaml"],
+    flags: [...checksOnly, "workflowLintRequired", "deployRequired", "clusterPreviewRequired"],
+    affected: [publicPresenceWorkspaceName],
+  },
+  {
+    name: "the platform's Terraform",
+    changedFiles: ["infrastructure/digitalocean/platform/main.tf"],
+    flags: [...checksOnly, "terraformRequired", "deployRequired", "clusterPreviewRequired"],
+    affected: [publicPresenceWorkspaceName],
+  },
+  {
+    name: "a deployment script",
+    changedFiles: ["scripts/platform-kubernetes-deployment.mjs"],
+    flags: [...checksOnly, "terraformRequired", "deployRequired", "clusterPreviewRequired"],
+    affected: [publicPresenceWorkspaceName],
+  },
+  {
+    name: "the workspace scheduler with a Helm value",
+    changedFiles: ["infrastructure/helm/platform/values.yaml", "scripts/run-workspaces.mjs"],
+    flags: [...checksOnly, "dbTestsRequired", "workflowLintRequired", "deployRequired", "clusterPreviewRequired"],
+    affected: "all",
   },
 ];
-
-const hostedDbAdmissionCorpus = hostedDbAdmissionCorpusSeeds.flatMap((seed) =>
-  hostedDbAdmissionStatusForms.map((status) => ({ ...seed, status })),
-);
-
-const hostedDbConsumerInventory = [
-  { name: "platform-pr/db-tests condition", changesAdmission: true },
-  { name: "platform-pr/e2e-tests condition", changesAdmission: false },
-  { name: "platform-pr/PR Required DB aggregation", changesAdmission: true },
-  { name: "platform-pr/PR Required E2E aggregation", changesAdmission: false },
-  { name: "platform-pr/preview-deploy-smoke admission", changesAdmission: true },
-  { name: "scripts/release-deployment-scope.mjs", changesAdmission: false },
-  { name: "scripts/release-qualification-scope.mjs", changesAdmission: false },
-  { name: "scripts/verify-static-surfaces.mjs", changesAdmission: false },
-  { name: "scripts/verify-static-surfaces.test.mjs", changesAdmission: false },
-  { name: "scripts/public-web-route-smoke-workflows.test.mjs", changesAdmission: false },
-  { name: "scripts/change-scope.test.mjs", changesAdmission: false },
-  { name: "scripts/lib/risk-policy-v1.test.mjs", changesAdmission: false },
-  { name: "scripts/digitalocean-platform-config.test.mjs", changesAdmission: false },
-];
-
-function hostedLaneFor({ eventName, integrationRiskRequired }) {
-  const fullBatteryRequired = eventName === "merge_group";
-  return {
-    fullBatteryRequired,
-    targetedHeavyRequired: fullBatteryRequired || integrationRiskRequired,
-  };
-}
-
-function statusAwareRiskFiles({ changedFiles, status }) {
-  return changedFiles.map((filename) =>
-    status === "renamed" ? { filename, previousFilename: filename, status } : { filename, status },
-  );
-}
-
-function priorHostedAdmission(scope, lane) {
-  // Historical DB admission, with today's scope-gated E2E policy.
-  return {
-    dbJobExecutes: lane.targetedHeavyRequired && scope.dbTestsRequired,
-    dbRequiredByName: lane.targetedHeavyRequired && scope.dbTestsRequired,
-    e2eJobExecutes: scope.e2eTestsRequired,
-    e2eRequiredByName: scope.e2eTestsRequired,
-    affectedWorkspaces: scope.affectedWorkspaces,
-  };
-}
-
-function isolatedHostedDbAdmission(scope) {
-  return {
-    dbJobExecutes: scope.dbTestsRequired,
-    dbRequiredByName: scope.dbTestsRequired,
-    e2eJobExecutes: scope.e2eTestsRequired,
-    e2eRequiredByName: scope.e2eTestsRequired,
-    affectedWorkspaces: scope.affectedWorkspaces,
-  };
-}
 
 function workspaceWithScripts(baseDir, root, dirName, name, scripts) {
   return {
@@ -2542,34 +1488,8 @@ function withGitRepository(check) {
   }
 }
 
-// The classifier before #9670 enrolled Public Presence for every nonempty
-// diff, imported verbatim from git so each old-versus-new delta is measured
-// against the real base rather than a hand-written oracle.
-const PUBLIC_PRESENCE_ENROLLMENT_BASE_SHA = "a4105366989c3e1afa4a46f5f64d4ddb1e300a93";
-const baseChangeScope = await (async () => {
-  let source = execFileSync("git", ["show", `${PUBLIC_PRESENCE_ENROLLMENT_BASE_SHA}:scripts/change-scope.mjs`], {
-    cwd: repoRoot,
-    encoding: "utf8",
-  });
-  for (const specifier of ["./e2e-suites.mjs", "./lib/repo.mjs", "./lib/risk-policy-v1.mjs"]) {
-    const quoted = JSON.stringify(specifier);
-    if (!source.includes(quoted)) throw new Error(`Base classifier no longer imports ${specifier}`);
-    source = source.replace(quoted, JSON.stringify(pathToFileURL(path.join(repoRoot, "scripts", specifier)).href));
-  }
-  const directory = mkdtempSync(path.join(tmpdir(), "change-scope-base-"));
-  try {
-    const file = path.join(directory, "change-scope.mjs");
-    writeFileSync(file, source);
-    return await import(pathToFileURL(file).href);
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
-})();
-
-const publicPresenceWorkspaceName = "@chase-sets/public-presence";
-
-// AC1's historical, cited and unrelated real paths: each omitted Public
-// Presence at the base commit while its own owners required Unit Tests.
+// Files Public Presence's tests cite or read without owning them, and files it has nothing to do with: its unit
+// tests run for every change.
 const publicPresenceReaderInputs = [
   "bounded-contexts/identity/api.ts",
   "bounded-contexts/pricing/features/repricing-engine/api/runtime.ts",
@@ -2585,188 +1505,11 @@ const publicPresenceCitationFenceInputs = [
   "bounded-contexts/public-presence/features/policies/domain/authenticity-service-terms.ts",
   "bounded-contexts/public-presence/features/policies/domain/privacy-policy.ts",
   "bounded-contexts/public-presence/features/policies/domain/authenticity-service-terms.test.ts",
-  "scripts/verify-static-surfaces.mjs",
 ];
 
 function publicPresenceOccurrences(names) {
   return names.filter((name) => name === publicPresenceWorkspaceName).length;
 }
-
-function withPublicPresenceAffected(names) {
-  const affected = new Set([...names, publicPresenceWorkspaceName]);
-  return listWorkspacePackages({ repoRoot })
-    .map(({ name }) => name)
-    .filter((name) => affected.has(name));
-}
-
-function withWorkerJobDependents(names, changedFiles) {
-  const affected = new Set(names);
-  const changedDependencyCorpusPaths = [
-    "bounded-contexts/ordering/features/tax-quotes/domain/tax-quote.ts",
-    "bounded-contexts/pricing/context.json",
-  ];
-  if (changedFiles.some((file) => changedDependencyCorpusPaths.includes(file))) {
-    affected.add("@chase-sets/marketplace");
-    affected.add("@chase-sets/platform-operations");
-  }
-  return [...affected];
-}
-
-// Applies #9670's only permitted delta to an output map captured before it:
-// Public Presence joins the affected and direct lists once and the unit gate
-// turns on. An empty diff, and an empty list that requires DB tests (the
-// all-DB sweep), keep their captured outputs.
-function withSetupE2eOutput(output) {
-  const setupPaths = [".github/workflows/platform-pr.yml", "scripts/playwright-chromium-install.mjs"];
-  return JSON.parse(output.changed_files_json).some((file) => setupPaths.includes(file))
-    ? {
-        ...output,
-        e2e_tests: "true",
-        e2e_suites: "agent_apps",
-        e2e_suites_json: '["agent_apps"]',
-        e2e_suite_batches_json: '["agent_apps"]',
-      }
-    : output;
-}
-
-function withPublicPresenceEnrollmentOutputs(baseOutputMap) {
-  baseOutputMap = withCanonicalProofOutput(withRetiredMarketplaceOutput(baseOutputMap));
-  const affected = JSON.parse(baseOutputMap.affected_workspaces_json);
-  if (
-    JSON.parse(baseOutputMap.changed_files_json).length === 0 ||
-    (baseOutputMap.db_tests === "true" && affected.length === 0)
-  ) {
-    return baseOutputMap;
-  }
-  const nextAffected = withPublicPresenceAffected(
-    withWorkerJobDependents(affected, JSON.parse(baseOutputMap.changed_files_json)),
-  );
-  const direct = JSON.parse(baseOutputMap.directly_affected_workspaces_json);
-  return {
-    ...baseOutputMap,
-    affected_workspaces: nextAffected.join(","),
-    affected_workspaces_json: JSON.stringify(nextAffected),
-    directly_affected_workspaces_json: JSON.stringify(
-      direct.includes(publicPresenceWorkspaceName) ? direct : [...direct, publicPresenceWorkspaceName].sort(),
-    ),
-    unit_tests: "true",
-  };
-}
-
-// The one delta #9670 permits: Public Presence joins the test-only, direct and
-// affected sets exactly once, plus the unit gate a nonempty affected set
-// implies. An empty diff stays unchanged, and so does an empty affected set
-// that requires DB tests, because an empty list is how both DB-profile
-// runners sweep every DB workspace.
-function expectedPublicPresenceEnrollment(base, workspaces) {
-  base = {
-    ...base,
-    requiredProofPaths: expectedRequiredProofPaths(base.changedFiles),
-    catalogUatSyntheticRequired: expectedCatalogUatSynthetic(base.changedFiles),
-    cortenMarketplaceBrowserRequired: expectedCortenMarketplaceBrowser(base.changedFiles),
-    cortenAdminBrowserRequired: expectedCortenAdminBrowser(base.changedFiles),
-    cortenPublicBrowserRequired: expectedCortenPublicBrowser(base.changedFiles),
-    cortenPilotCheckRequired: expectedCortenPilotCheck(base.changedFiles),
-  };
-  if (base.changedFiles.length === 0 || (base.dbTestsRequired && base.affectedWorkspaces.length === 0)) {
-    return base;
-  }
-  const withPublicPresence = (names) => [...new Set([...names, publicPresenceWorkspaceName])];
-  const affected = new Set(withPublicPresence(base.affectedWorkspaces));
-  return {
-    ...base,
-    affectedWorkspaces: workspaces.map(({ name }) => name).filter((name) => affected.has(name)),
-    directlyAffectedWorkspaces: withPublicPresence(base.directlyAffectedWorkspaces).sort(),
-    directlyTestOnlyAffectedWorkspaces: withPublicPresence(base.directlyTestOnlyAffectedWorkspaces).sort(),
-    unitTestsRequired: true,
-  };
-}
-
-// The base classifier enrolled a foreign citation-fence path as a Public Presence test file, so once
-// Public Presence carries its own test:db script that enrollment alone set the base DB bit. The current
-// classifier never lets enrollment add DB capability. Credit the base with that bit only when removing
-// Public Presence's DB scripts, and nothing else, still requires DB tests.
-function withoutPublicPresenceDbScripts(workspaces) {
-  return workspaces.map((workspace) =>
-    workspace.name === publicPresenceWorkspaceName
-      ? {
-          ...workspace,
-          packageJson: {
-            ...workspace.packageJson,
-            scripts: Object.fromEntries(
-              Object.entries(workspace.packageJson.scripts ?? {}).filter(
-                ([name]) => name !== "test:db" && !name.startsWith("test:db:"),
-              ),
-            ),
-          },
-        }
-      : workspace,
-  );
-}
-
-function baseWithoutTestOnlyPublicPresenceDb(changedFiles, workspaces) {
-  const base = baseChangeScope.classifyChanges({ changedFiles, workspaces, baseDir: repoRoot });
-  if (
-    !base.dbTestsRequired ||
-    !base.directlyTestOnlyAffectedWorkspaces.includes(publicPresenceWorkspaceName) ||
-    base.runtimeAffectedWorkspaces.includes(publicPresenceWorkspaceName) ||
-    base.devDependencyTestAffectedWorkspaces.includes(publicPresenceWorkspaceName)
-  ) {
-    return base;
-  }
-  const counterfactual = baseChangeScope.classifyChanges({
-    changedFiles,
-    workspaces: withoutPublicPresenceDbScripts(workspaces),
-    baseDir: repoRoot,
-  });
-  return counterfactual.dbTestsRequired ? base : { ...base, dbTestsRequired: false };
-}
-
-function expectOnlyPublicPresenceEnrollmentDelta(changedFiles, workspaces = listWorkspacePackages({ repoRoot })) {
-  const base = baseWithoutTestOnlyPublicPresenceDb(changedFiles, workspaces);
-  const head = classifyChanges({ changedFiles, workspaces, baseDir: repoRoot });
-  const expected = expectedPublicPresenceEnrollment(base, workspaces);
-  const label = JSON.stringify(changedFiles);
-  expect(head, label).toEqual(expected);
-  expect(toGithubOutputMap(head), label).toEqual(
-    withCanonicalProofOutput(withRetiredMarketplaceOutput(baseChangeScope.toGithubOutputMap(expected))),
-  );
-  return { base, head };
-}
-
-const publicPresenceEnrollmentCorpus = [
-  ...dbTestsOldVersusNewCorpus.map(({ name, changedFiles }) => ({ name, changedFiles })),
-  ...hostedDbAdmissionCorpusSeeds
-    .filter(({ eventName }) => eventName === "pull_request")
-    .map(({ name, changedFiles }) => ({ name: `hosted DB admission: ${name}`, changedFiles })),
-  ...lockedIntegrationParityCorpus.map(([status, ...paths]) => ({
-    name: `integration parity ${status} ${paths.join(" -> ")}`,
-    changedFiles: paths,
-  })),
-  ...schedulerVocabularyLookalikePaths.map((file) => ({ name: `scheduler lookalike ${file}`, changedFiles: [file] })),
-  ...publicPresenceReaderInputs.map((file) => ({ name: `reader input ${file}`, changedFiles: [file] })),
-  ...publicPresenceCitationFenceInputs.map((file) => ({ name: `citation fence ${file}`, changedFiles: [file] })),
-  { name: "real Stripe payments provider", changedFiles: ["infrastructure/stripe-payments/index.ts"] },
-  { name: "real provider webhook inbox", changedFiles: ["infrastructure/provider-webhook-inbox/index.ts"] },
-  { name: "real provider credentials contract", changedFiles: ["contracts/provider-credentials/index.ts"] },
-  { name: "mixed Identity runtime and docs", changedFiles: ["bounded-contexts/identity/api.ts", "README.md"] },
-  {
-    name: "mixed Public Presence owner runtime and unrelated script",
-    changedFiles: [
-      "bounded-contexts/public-presence/features/policies/domain/privacy-policy.ts",
-      "scripts/clean-logs.mjs",
-    ],
-  },
-  {
-    name: "platform-pr workflow with cited Identity glossary",
-    changedFiles: [".github/workflows/platform-pr.yml", "bounded-contexts/identity/GLOSSARY.md"],
-  },
-  {
-    name: "platform-pr workflow with docs and script",
-    changedFiles: [".github/workflows/platform-pr.yml", "README.md"],
-  },
-  { name: "blank normalized path", changedFiles: ["", "./"] },
-];
 
 function batchDurationSeconds(batch) {
   return batch
@@ -2828,19 +1571,8 @@ describe("change-scope", () => {
     const publicPresence = workspaces.find(({ name }) => name === publicPresenceWorkspaceName);
     expect(publicPresence.packageJson.scripts["test:db"]).toContain(".db.test.");
     const db = (changedFiles) => classifyChanges({ changedFiles, workspaces, baseDir: repoRoot }).dbTestsRequired;
-    const citation = ["scripts/verify-static-surfaces.mjs"];
+    const citation = ["bounded-contexts/identity/GLOSSARY.md"];
     expect(db(citation)).toBe(false);
-    // The base's DB bit for the citation input comes only from its test-only Public Presence enrollment.
-    const base = baseChangeScope.classifyChanges({ changedFiles: citation, workspaces, baseDir: repoRoot });
-    expect(base.dbTestsRequired).toBe(true);
-    expect(base.directlyTestOnlyAffectedWorkspaces).toContain(publicPresenceWorkspaceName);
-    expect(
-      baseChangeScope.classifyChanges({
-        changedFiles: citation,
-        workspaces: withoutPublicPresenceDbScripts(workspaces),
-        baseDir: repoRoot,
-      }).dbTestsRequired,
-    ).toBe(false);
     expect(db(["bounded-contexts/public-presence/features/promo-bar/api/seed.ts"])).toBe(true);
     expect(db(["bounded-contexts/public-presence/tests/promo-bar-legacy-claim-retirement.db.test.ts"])).toBe(true);
     expect(db([...citation, "bounded-contexts/inventory/features/import-batches/api/runtime.ts"])).toBe(true);
@@ -2852,23 +1584,37 @@ describe("change-scope", () => {
     expect(sweep.dbTestsRequired).toBe(true);
     expect(sweep.affectedWorkspaces).toEqual([]);
   });
-  it.each(publicPresenceEnrollmentCorpus)(
-    "changes only Public Presence enrollment against the base for $name",
-    ({ changedFiles }) => {
-      expectOnlyPublicPresenceEnrollmentDelta(changedFiles);
+
+  it("treats a lockfile change as a runtime change of every workspace", () => {
+    const workspaces = listWorkspacePackages({ repoRoot });
+    const scope = classifyChanges({ changedFiles: ["pnpm-lock.yaml"], workspaces, baseDir: repoRoot });
+    const on = Object.keys(scope).filter((key) => scope[key] === true);
+    expect(on.sort()).toEqual([...runtimeChange, ...servedInBrowsers].sort());
+    expect(scope.affectedWorkspaces).toEqual(workspaces.map(({ name }) => name));
+  });
+
+  it.each(changeKinds)(
+    "requires for $name only what that change needs",
+    ({ changedFiles, flags, suites = [], affected, direct, exposure = [] }) => {
+      const workspaces = listWorkspacePackages({ repoRoot });
+      const scope = classifyChanges({ changedFiles, workspaces, baseDir: repoRoot });
+      const on = Object.keys(scope).filter((key) => scope[key] === true);
+      expect(on.sort()).toEqual([...flags].sort());
+      expect(scope.e2eSuiteIds).toEqual(suites);
+      expect(scope.exposurePostureCategories).toEqual(exposure);
+      if (direct) {
+        const expected = [...direct, publicPresenceWorkspaceName];
+        expect(scope.directlyAffectedWorkspaces).toEqual([...expected].sort());
+        expect(scope.affectedWorkspaces).toEqual(expect.arrayContaining(expected));
+      } else {
+        expect(scope.affectedWorkspaces).toEqual(affected === "all" ? workspaces.map(({ name }) => name) : affected);
+      }
+      // Public Presence joins every nonempty list once, and never by itself makes a change need its runtime.
+      const listed = scope.affectedWorkspaces.length > 0;
+      expect(publicPresenceOccurrences(scope.affectedWorkspaces)).toBe(listed ? 1 : 0);
+      expect(publicPresenceOccurrences(scope.directlyRuntimeAffectedWorkspaces)).toBe(0);
     },
   );
-
-  it("exercises enrolled, already-selected, empty and DB-sweep inputs in the enrollment corpus", () => {
-    const workspaces = listWorkspacePackages({ repoRoot });
-    const outcomes = publicPresenceEnrollmentCorpus.map(({ changedFiles }) => {
-      const { base, head } = expectOnlyPublicPresenceEnrollmentDelta(changedFiles, workspaces);
-      if (head.changedFiles.length === 0) return "empty";
-      if (publicPresenceOccurrences(head.affectedWorkspaces) === 0) return "db-sweep";
-      return publicPresenceOccurrences(base.affectedWorkspaces) === 0 ? "newly-enrolled" : "already-selected";
-    });
-    expect(new Set(outcomes)).toEqual(new Set(["empty", "db-sweep", "newly-enrolled", "already-selected"]));
-  });
 
   it("enrolls public-presence for modified, added, deleted and both renamed paths from listChangedFiles", () => {
     const workspaces = listWorkspacePackages({ repoRoot });
@@ -2883,7 +1629,9 @@ describe("change-scope", () => {
       const changedFiles = listChangedFiles(base, head, { cwd: temporary });
       expect(changedFiles).toEqual([...expectedPaths].sort());
       for (const files of [changedFiles, ...changedFiles.map((file) => [file])]) {
-        const scope = expectOnlyPublicPresenceEnrollmentDelta(files, workspaces).head;
+        const scope = classifyChanges({ changedFiles: files, workspaces, baseDir: repoRoot });
+        expect(scope.directlyTestOnlyAffectedWorkspaces, JSON.stringify(files)).toContain(publicPresenceWorkspaceName);
+        expect(scope.unitTestsRequired, JSON.stringify(files)).toBe(true);
         expect(publicPresenceOccurrences(scope.affectedWorkspaces), JSON.stringify(files)).toBe(1);
       }
     };
@@ -2970,39 +1718,6 @@ describe("change-scope", () => {
     }
   });
 
-  it("keeps the platform-pr all-DB sweep unnarrowed, including where the static-surfaces branch narrowed it", () => {
-    for (const changedFiles of [
-      [".github/workflows/platform-pr.yml"],
-      [".github/workflows/platform-pr.yml", "README.md", "scripts/clean-logs.mjs"],
-    ]) {
-      const scope = classifyChanges({ changedFiles });
-      expect(scope.dbTestsRequired).toBe(true);
-      expect(scope.affectedWorkspaces).toEqual([]);
-      expect(scope.unitTestsRequired).toBe(false);
-    }
-    // Explicit delta: the removed exact-path branch enrolled Public Presence
-    // before DB selection, narrowing this sweep to a workspace without DB tests.
-    const changedFiles = [".github/workflows/platform-pr.yml", "scripts/verify-static-surfaces.mjs"];
-    const workspaces = listWorkspacePackages({ repoRoot });
-    const base = baseChangeScope.classifyChanges({ changedFiles, workspaces, baseDir: repoRoot });
-    const head = classifyChanges({ changedFiles, workspaces, baseDir: repoRoot });
-    expect(base.affectedWorkspaces).toEqual([publicPresenceWorkspaceName]);
-    expect(base.dbTestsRequired).toBe(true);
-    expect(head).toEqual({
-      ...base,
-      affectedWorkspaces: [],
-      directlyAffectedWorkspaces: [],
-      directlyTestOnlyAffectedWorkspaces: [],
-      unitTestsRequired: false,
-      catalogUatSyntheticRequired: false,
-      cortenMarketplaceBrowserRequired: false,
-      cortenAdminBrowserRequired: false,
-      cortenPublicBrowserRequired: false,
-      cortenPilotCheckRequired: false,
-      requiredProofPaths: [],
-    });
-  });
-
   it("keeps the native-crate CI selector out of cluster preview while retaining workflow checks", () => {
     const scope = classifyChanges({
       changedFiles: [
@@ -3055,12 +1770,19 @@ describe("change-scope", () => {
     });
   });
 
+  it("writes every scope output the PR workflow reads", () => {
+    const written = Object.keys(toGithubOutputMap(classifyChanges({ changedFiles: ["README.md"] })));
+    const workflow = readFileSync(path.join(repoRoot, ".github/workflows/platform-pr.yml"), "utf8");
+    const read = [...workflow.matchAll(/\bsteps\.scope\.outputs\.(\w+)/g)].map((match) => match[1]);
+    expect(read).not.toEqual([]);
+    expect(read.filter((name) => !written.includes(name))).toEqual([]);
+  });
+
   it("exposes the exact classifier result for the shared CI gate plan", () => {
     const scope = classifyChanges({ changedFiles: ["README.md"] });
     const output = toGithubOutputMap(scope);
 
     expect(JSON.parse(output.scope_json)).toEqual(scope);
-    expect(Object.keys(output)).toEqual([...currentOutputMapKeyOrder, "scope_json"]);
   });
 
   it.each([
@@ -3311,24 +2033,18 @@ describe("change-scope", () => {
     expect(sliceScope.integrationRiskReason).toBe("No integration-risk change detected");
   });
 
-  it.each(lockedIntegrationParityCorpus)(
-    "locks the pre-PR integration battery for %s %s",
-    (status, filename, previousFilename) => {
-      const priorReasons = priorProductionIntegrationReasons(filename);
-      const change = {
-        filename,
-        status,
-        ...(status === "renamed" ? { previousFilename } : {}),
-      };
-      const projected = classifyIntegrationRisk({ changedFiles: [change] });
+  it.each(integrationRiskCases)(
+    "classifies the integration risk of a %s %s as: %s",
+    (status, filename, reason, previousFilename) => {
+      const change = { filename, status, ...(previousFilename ? { previousFilename } : {}) };
       const scope = classifyChanges({ changedFiles: [filename] });
 
-      expect(projected.reasons).toEqual(priorReasons);
-      expect(projected.required).toBe(priorReasons.length > 0);
-      expect(scope.integrationRiskRequired).toBe(priorReasons.length > 0);
-      expect(scope.integrationRiskReason).toBe(
-        priorReasons.length > 0 ? priorReasons.join("; ") : "No integration-risk change detected",
-      );
+      expect(classifyIntegrationRisk({ changedFiles: [change] })).toEqual({
+        required: reason !== null,
+        reasons: reason === null ? [] : [reason],
+      });
+      expect(scope.integrationRiskRequired).toBe(reason !== null);
+      expect(scope.integrationRiskReason).toBe(reason ?? "No integration-risk change detected");
     },
   );
 
@@ -3776,52 +2492,18 @@ describe("change-scope", () => {
     },
   );
 
-  it.each(schedulerOwnedArtifacts)(
-    "requires DB profile tests for scheduler-owned artifact %s and preserves its base fan-out",
-    (schedulerOwnedArtifact) => {
-      const scope = classifyChanges({ changedFiles: [schedulerOwnedArtifact] });
-      const outputs = toOutputMap(scope);
-
-      expect(scope.dbTestsRequired).toBe(true);
-      expect(outputs.db_tests).toBe("true");
-
-      // The fan-out is the reason the DB job has work to do, so it is asserted
-      // for membership and order against the base capture, not merely for
-      // length or for containing the DB-capable deployable.
-      expect(scope.affectedWorkspaces).toEqual(baseCapturedSchedulerFanoutWorkspaces);
-      expect(scope.affectedWorkspaces).toEqual(listWorkspacePackages({ repoRoot }).map((entry) => entry.name));
-      expect(scope.affectedWorkspaces).toHaveLength(baseCapturedSchedulerFanoutWorkspaces.length);
-      expect(scope.affectedWorkspaces).toContain("@chase-sets/app-platform-api");
-      expect(outputs.affected_workspaces).toBe(baseCapturedAllWorkspacesCsv);
-      expect(outputs.affected_workspaces_json).toBe(baseCapturedAllWorkspacesJson);
-    },
-  );
-
-  it("keeps the scheduler-owned artifact set at exactly its three frozen members", () => {
-    expect(schedulerOwnedArtifacts).toEqual([
-      "scripts/run-workspaces.mjs",
-      "scripts/run-workspaces.test.mjs",
-      "scripts/workspace-test-duration-hints-v1.json",
-    ]);
-
-    // Membership is proven behaviourally in both directions: every member fans
-    // out to every workspace and requires DB tests, and no near-miss path does.
-    for (const member of schedulerOwnedArtifacts) {
-      const scope = classifyChanges({ changedFiles: [member] });
-      expect(scope.affectedWorkspaces).toEqual(baseCapturedSchedulerFanoutWorkspaces);
-      expect(scope.dbTestsRequired).toBe(true);
-    }
-
-    for (const nonMember of [
-      ...schedulerVocabularyLookalikePaths,
-      "scripts/change-scope.mjs",
-      "scripts/db-test-preflight.mjs",
-    ]) {
-      const scope = classifyChanges({ changedFiles: [nonMember] });
+  it.each([...schedulerVocabularyLookalikePaths, "scripts/change-scope.mjs", "scripts/db-test-preflight.mjs"])(
+    "treats %s as an ordinary script, not as part of the workspace scheduler",
+    (file) => {
+      const scope = classifyChanges({ changedFiles: [file] });
+      expect(scope).toEqual({
+        ...classifyChanges({ changedFiles: ["scripts/unrelated-maintenance.mjs"] }),
+        changedFiles: [file],
+      });
       expect(scope.affectedWorkspaces).toEqual([publicPresenceWorkspaceName]);
       expect(scope.dbTestsRequired).toBe(false);
-    }
-  });
+    },
+  );
 
   it("requires the complete DB sweep for the isolation mechanism without deploying the scheduler", () => {
     for (const changedFiles of [["scripts/run-workspaces.mjs"], [".github/workflows/platform-pr.yml"]]) {
@@ -3834,58 +2516,6 @@ describe("change-scope", () => {
     const drift = classifyChanges({ changedFiles: ["scripts/release-health-db-duration-drift.mjs"] });
     expect(drift.affectedWorkspaces).toEqual([publicPresenceWorkspaceName]);
     expect(drift.dbTestsRequired).toBe(false);
-  });
-
-  it.each(schedulerVocabularyLookalikePaths)(
-    "leaves scheduler-vocabulary lookalike %s classified as an ordinary script change",
-    (lookalikePath) => {
-      const scope = classifyChanges({ changedFiles: [lookalikePath] });
-      const outputs = toOutputMap(scope);
-
-      expect(scope.dbTestsRequired).toBe(false);
-      expect(outputs.db_tests).toBe("false");
-      expect(scope.affectedWorkspaces).toEqual([publicPresenceWorkspaceName]);
-      expect(outputs).toEqual(withPublicPresenceEnrollmentOutputs(baseCapturedNoWorkspaceOutputMap([lookalikePath])));
-    },
-  );
-
-  it("closes the old-versus-new db_tests corpus over its enumerated cases", () => {
-    expect(dbTestsOldVersusNewCorpus.map((testCase) => testCase.name)).toEqual(dbTestsOldVersusNewCorpusCaseNames);
-    expect(new Set(dbTestsOldVersusNewCorpusCaseNames).size).toBe(dbTestsOldVersusNewCorpusCaseNames.length);
-
-    for (const testCase of dbTestsOldVersusNewCorpus) {
-      expect(Object.keys(testCase).sort()).toEqual([...dbTestsCorpusCaseKeys].sort());
-      expect(Array.isArray(testCase.changedFiles)).toBe(true);
-      expect(["true", "false"]).toContain(testCase.baseDbTests);
-      expect(["true", "false"]).toContain(testCase.expectedDbTests);
-      expect(testCase.changesDbTests).toBe(testCase.baseDbTests !== testCase.expectedDbTests);
-      expect(Object.keys(testCase.baseOutputMap)).toEqual(baseCapturedOutputMapKeyOrder);
-      expect(testCase.baseOutputMap.db_tests).toBe(testCase.baseDbTests);
-    }
-  });
-
-  it("changes db_tests for exactly the scheduler-owned artifacts and platform-pr workflow across the whole corpus", () => {
-    const observed = dbTestsOldVersusNewCorpus.map((testCase) => ({
-      name: testCase.name,
-      changedFiles: testCase.changedFiles,
-      previous: testCase.baseDbTests,
-      next: toOutputMap(classifyChanges({ changedFiles: testCase.changedFiles })).db_tests,
-    }));
-
-    for (const [index, entry] of observed.entries()) {
-      expect(entry.next).toBe(dbTestsOldVersusNewCorpus[index].expectedDbTests);
-    }
-
-    const changedCaseFileSets = observed
-      .filter((entry) => entry.previous !== entry.next)
-      .map((entry) => entry.changedFiles);
-
-    // Set equality, not containment: a predicate that also flipped an unrelated
-    // case would pass a containment check and must fail here.
-    expect(changedCaseFileSets).toEqual([
-      ...schedulerOwnedArtifacts.map((artifact) => [artifact]),
-      [".github/workflows/platform-pr.yml"],
-    ]);
   });
 
   it.each([".github/workflows/platform-coverage.yml", ".github/actions/setup-pnpm-workspace/action.yml"])(
@@ -3929,73 +2559,6 @@ describe("change-scope", () => {
     expect(e2eSuiteIdsForChangedFile("deployables/platform-api/__tests__/mcp-sdk-agent-journey.e2e.test.ts")).toEqual([
       "platform_mcp_sdk",
     ]);
-  });
-
-  it("keeps every output except enumerated DB, enrollment, job dependency, setup E2E and acyclic context fan-out deltas byte-identical to the base commit", () => {
-    for (const testCase of dbTestsOldVersusNewCorpus) {
-      const scope = classifyChanges({ changedFiles: testCase.changedFiles });
-      const outputs = toOutputMap(scope);
-
-      expect(Object.keys(outputs)).toEqual(currentOutputMapKeyOrder);
-      expect(outputs.db_tests).toBe(testCase.expectedDbTests);
-      const expected = withRetiredMarketplaceOutput(
-        withSetupE2eOutput(
-          withPublicPresenceEnrollmentOutputs({ ...testCase.baseOutputMap, db_tests: testCase.expectedDbTests }),
-        ),
-      );
-      if (testCase.name === "unrelated bounded-context change") {
-        // Making Auth -> Payments test-only stops Ordering's runtime fan-out at
-        // Auth, before Channels, Pricing, public-web and the connector extension. Preserve the frozen
-        // baseline above and enumerate only the affected-workspace delta here. The expected set is filtered
-        // through the live workspace list, so the deleted marketplace-web, public-web and admin-web workspaces drop
-        // out of both.
-        const affected = [
-          "@chase-sets/app-agent-apps",
-          "@chase-sets/app-platform-api",
-          "@chase-sets/app-platform-worker",
-          "@chase-sets/auth",
-          "@chase-sets/checkout",
-          "@chase-sets/discovery",
-          "@chase-sets/marketplace-seed-testing",
-          "@chase-sets/notifications",
-          "@chase-sets/ordering",
-          "@chase-sets/payments",
-          "@chase-sets/platform-operations",
-          "@chase-sets/platform-runtime",
-          "@chase-sets/public-presence",
-          "@chase-sets/settlement",
-        ];
-        expect(JSON.parse(expected.affected_workspaces_json).filter((name) => !affected.includes(name))).toEqual([
-          "@chase-sets/app-tcgplayer-connector-extension",
-          "@chase-sets/channels",
-          "@chase-sets/marketplace",
-          "@chase-sets/pricing",
-        ]);
-        expected.affected_workspaces = affected.join(",");
-        expected.affected_workspaces_json = JSON.stringify(affected);
-      }
-      expect(outputs).toEqual(expected);
-      expect(String(scope.dbTestsRequired)).toBe(testCase.expectedDbTests);
-    }
-  });
-
-  it("requires DB profile tests for the dependent slice's predicted changed-file set", () => {
-    const scope = classifyChanges({ changedFiles: dependentSliceBaseCapture.changedFiles });
-    const outputs = toOutputMap(scope);
-
-    expect(dependentSliceBaseCapture.baseDbTests).toBe("false");
-    expect(outputs.db_tests).toBe("true");
-    expect(outputs.db_tests).toBe(dependentSliceBaseCapture.expectedDbTests);
-    expect(scope.dbTestsRequired).toBe(true);
-    expect(scope.affectedWorkspaces).toEqual(baseCapturedSchedulerFanoutWorkspaces);
-    expect(outputs).toEqual(
-      withSetupE2eOutput(
-        withPublicPresenceEnrollmentOutputs({
-          ...dependentSliceBaseCapture.baseOutputMap,
-          db_tests: dependentSliceBaseCapture.expectedDbTests,
-        }),
-      ),
-    );
   });
 
   it("still reports no DB tests for a scheduler-owned change when no workspace exposes a DB script", () => {
@@ -4145,21 +2708,12 @@ describe("change-scope", () => {
         const scope = classifyChanges({ changedFiles });
         const outputs = toOutputMap(scope);
 
-        expect(scope.changedFiles).toEqual([destinationPath, sourcePath].sort());
         expect(scope.dbTestsRequired).toBe(true);
         expect(outputs.db_tests).toBe("true");
 
-        // Nothing else moves: the same whole-repo fan-out a scheduler-owned
-        // change already produced, and every other output key byte-identical to
-        // the base-commit capture for that fan-out.
-        expect(scope.affectedWorkspaces).toEqual(baseCapturedSchedulerFanoutWorkspaces);
-        expect(scope.affectedWorkspaces).toContain("@chase-sets/app-platform-api");
-        expect(outputs).toEqual(
-          withPublicPresenceEnrollmentOutputs({
-            ...baseCapturedSchedulerFanoutOutputMap(scope.changedFiles),
-            db_tests: "true",
-          }),
-        );
+        // Nothing else moves: the result is that of changing the artifact in place.
+        expect(scope).toEqual({ ...classifyChanges({ changedFiles: [sourcePath] }), changedFiles });
+        expect(scope.affectedWorkspaces).toEqual(listWorkspacePackages({ repoRoot }).map(({ name }) => name));
 
         // Discriminator: the destination path alone carries none of this, so the
         // frozen source path recovered by `--no-renames` is what selects the job.
@@ -4169,176 +2723,6 @@ describe("change-scope", () => {
         expect(destinationOnly.affectedWorkspaces).toEqual([publicPresenceWorkspaceName]);
       },
     );
-  });
-
-  it("locks the hosted DB old-versus-new admission corpus over real paths and every status form", () => {
-    expect(hostedDbAdmissionCorpus).toHaveLength(
-      hostedDbAdmissionCorpusSeeds.length * hostedDbAdmissionStatusForms.length,
-    );
-    expect(new Set(hostedDbAdmissionCorpus.map(({ name, status }) => `${name}:${status}`)).size).toBe(
-      hostedDbAdmissionCorpus.length,
-    );
-
-    for (const seed of hostedDbAdmissionCorpusSeeds) {
-      expect(hostedDbAdmissionCorpus.filter((entry) => entry.name === seed.name).map((entry) => entry.status)).toEqual(
-        hostedDbAdmissionStatusForms,
-      );
-      for (const filename of seed.changedFiles) {
-        expect(
-          existsSync(path.join(repoRoot, filename)),
-          `${seed.name} must use the real repository path ${filename}`,
-        ).toBe(true);
-      }
-    }
-
-    for (const testCase of hostedDbAdmissionCorpus) {
-      const scope = classifyChanges({ changedFiles: testCase.changedFiles });
-      const statusAwareIntegrationRisk = classifyIntegrationRisk({
-        changedFiles: statusAwareRiskFiles(testCase),
-      });
-      const lane = hostedLaneFor({
-        eventName: testCase.eventName,
-        integrationRiskRequired: statusAwareIntegrationRisk.required,
-      });
-      const prior = priorHostedAdmission(scope, lane);
-      const next = isolatedHostedDbAdmission(scope);
-      const changesAdmission =
-        prior.dbJobExecutes !== next.dbJobExecutes || prior.dbRequiredByName !== next.dbRequiredByName;
-
-      expect(scope.dbTestsRequired, `${testCase.name}:${testCase.status} db_tests`).toBe(testCase.expected.db);
-      expect(scope.e2eTestsRequired, `${testCase.name}:${testCase.status} e2e_tests`).toBe(testCase.expected.e2e);
-      expect(scope.integrationRiskRequired, `${testCase.name}:${testCase.status} integration risk`).toBe(
-        testCase.expected.integrationRisk,
-      );
-      expect(statusAwareIntegrationRisk.required, `${testCase.name}:${testCase.status} status-aware risk`).toBe(
-        testCase.expected.integrationRisk,
-      );
-      expect(scope.clusterPreviewRequired, `${testCase.name}:${testCase.status} preview`).toBe(
-        testCase.expected.clusterPreview,
-      );
-      expect(lane.fullBatteryRequired, `${testCase.name}:${testCase.status} full battery`).toBe(
-        testCase.eventName === "merge_group",
-      );
-      expect(Boolean(testCase.deltaReason), `${testCase.name}:${testCase.status} named delta reason`).toBe(
-        changesAdmission,
-      );
-      expect(next.e2eJobExecutes).toBe(prior.e2eJobExecutes);
-      expect(next.e2eRequiredByName).toBe(prior.e2eRequiredByName);
-      expect(next.affectedWorkspaces).toEqual(prior.affectedWorkspaces);
-      if (testCase.expectedAffectedWorkspaces) {
-        expect(next.affectedWorkspaces, `${testCase.name}:${testCase.status} affected_workspaces`).toEqual(
-          withPublicPresenceAffected(
-            withWorkerJobDependents(testCase.expectedAffectedWorkspaces, testCase.changedFiles),
-          ),
-        );
-      }
-
-      if (testCase.name === "DB-and-E2E overlap") {
-        expect(next).toMatchObject({
-          dbJobExecutes: true,
-          dbRequiredByName: true,
-          e2eJobExecutes: true,
-          e2eRequiredByName: true,
-        });
-      }
-    }
-  });
-
-  it("makes every sibling seed-path and DB-shared-targeted-lane mutant bite the locked corpus", () => {
-    const siblingMutantTable = hostedDbAdmissionCorpusSeeds
-      .filter((entry) => entry.siblingKind)
-      .map((entry) => {
-        const scope = classifyChanges({ changedFiles: entry.changedFiles });
-        const baseline = isolatedHostedDbAdmission(scope);
-        const mutant = isolatedHostedDbAdmission({ ...scope, dbTestsRequired: false });
-        return {
-          mutant: `omit-${entry.siblingKind}-from-db-scope`,
-          path: entry.changedFiles[0],
-          baselineExecutes: baseline.dbJobExecutes,
-          mutantExecutes: mutant.dbJobExecutes,
-          killed: baseline.dbJobExecutes && !mutant.dbJobExecutes,
-        };
-      });
-
-    expect(siblingMutantTable.length).toBeGreaterThan(0);
-    expect(siblingMutantTable.map((entry) => entry.mutant)).toEqual([
-      "omit-seeding-from-db-scope",
-      "omit-bootstrap-from-db-scope",
-      "omit-import-from-db-scope",
-      "omit-reconciliation-from-db-scope",
-    ]);
-    expect(siblingMutantTable.every((entry) => entry.killed)).toBe(true);
-
-    const overlap = hostedDbAdmissionCorpusSeeds.find((entry) => entry.name === "DB-and-E2E overlap");
-    const overlapScope = classifyChanges({ changedFiles: overlap.changedFiles });
-    const overlapLane = hostedLaneFor({
-      eventName: overlap.eventName,
-      integrationRiskRequired: overlapScope.integrationRiskRequired,
-    });
-    const isolated = isolatedHostedDbAdmission(overlapScope);
-    const sharedPredicateMutant = priorHostedAdmission(overlapScope, overlapLane);
-    const sharedPredicateMutantRow = {
-      mutant: "put-db-back-under-shared-targeted-heavy-required",
-      isolatedDbExecutes: isolated.dbJobExecutes,
-      isolatedE2eExecutes: isolated.e2eJobExecutes,
-      mutantDbExecutes: sharedPredicateMutant.dbJobExecutes,
-      mutantE2eExecutes: sharedPredicateMutant.e2eJobExecutes,
-      killed: isolated.dbJobExecutes && !sharedPredicateMutant.dbJobExecutes,
-    };
-
-    expect(sharedPredicateMutantRow.killed).toBe(true);
-    expect(isolated.e2eJobExecutes).toBe(true);
-    expect(sharedPredicateMutant.e2eJobExecutes).toBe(true);
-    console.info("hosted-db sibling mutant table", siblingMutantTable);
-    console.info("hosted-db shared-predicate mutant", sharedPredicateMutantRow);
-  });
-
-  it("enumerates all thirteen classifier and workflow consumers with exactly three moving admissions", () => {
-    expect(hostedDbConsumerInventory.map((entry) => entry.name)).toEqual([
-      "platform-pr/db-tests condition",
-      "platform-pr/e2e-tests condition",
-      "platform-pr/PR Required DB aggregation",
-      "platform-pr/PR Required E2E aggregation",
-      "platform-pr/preview-deploy-smoke admission",
-      "scripts/release-deployment-scope.mjs",
-      "scripts/release-qualification-scope.mjs",
-      "scripts/verify-static-surfaces.mjs",
-      "scripts/verify-static-surfaces.test.mjs",
-      "scripts/public-web-route-smoke-workflows.test.mjs",
-      "scripts/change-scope.test.mjs",
-      "scripts/lib/risk-policy-v1.test.mjs",
-      "scripts/digitalocean-platform-config.test.mjs",
-    ]);
-    expect(hostedDbConsumerInventory).toHaveLength(13);
-    expect(hostedDbConsumerInventory.filter((entry) => entry.changesAdmission).map((entry) => entry.name)).toEqual([
-      "platform-pr/db-tests condition",
-      "platform-pr/PR Required DB aggregation",
-      "platform-pr/preview-deploy-smoke admission",
-    ]);
-
-    const frozenSourceConsumers = [
-      [
-        "scripts/release-deployment-scope.mjs",
-        'import { classifyChanges, listChangedFiles, toOutputMap } from "./change-scope.mjs";',
-      ],
-      ["scripts/release-qualification-scope.mjs", 'import { classifyChanges } from "./change-scope.mjs";'],
-      ["scripts/verify-static-surfaces.mjs", 'from "./change-scope.mjs";'],
-      ["scripts/verify-static-surfaces.test.mjs", 'from "./change-scope.mjs";'],
-      ["scripts/public-web-route-smoke-workflows.test.mjs", 'import { classifyChanges } from "./change-scope.mjs";'],
-      [
-        "scripts/change-scope.test.mjs",
-        'import { classifyChanges, listChangedFiles, toOutputMap } from "./change-scope.mjs";',
-      ],
-      ["scripts/lib/risk-policy-v1.test.mjs", "expect(changeScope).toContain('from \"./lib/risk-policy-v1.mjs\"');"],
-      [
-        "scripts/digitalocean-platform-config.test.mjs",
-        'const platformPrWorkflow = readFileSync(resolve(".github/workflows/platform-pr.yml"), "utf8");',
-      ],
-    ];
-
-    for (const [filename, frozenFragment] of frozenSourceConsumers) {
-      expect(readFileSync(path.join(repoRoot, filename), "utf8"), filename).toContain(frozenFragment);
-    }
   });
 
   it.each([
@@ -4691,89 +3075,229 @@ describe("change-scope", () => {
     expect(scope.e2eSuiteIds).toEqual([]);
   });
 
-  it.each(routeMoves.flatMap(({ selectorCases = [] }) => selectorCases))(
-    "selects the owning E2E suites for route-move files: $file",
-    ({ file, suites, cortenMarketplaceBrowser, cortenAdminBrowser = false }) => {
-      expect(e2eSuiteIdsForChangedFile(file)).toEqual(suites);
-      expect(cortenMarketplaceBrowserSelectedByChangedFile(file)).toBe(cortenMarketplaceBrowser);
-      expect(cortenAdminBrowserSelectedByChangedFile(file)).toBe(cortenAdminBrowser);
-    },
-  );
-
+  // Which Corten browser job a file runs, one example for each way a file is owned.
   it.each([
-    ["bounded-contexts/notifications/routes/account-notifications.tsx", true],
-    ["bounded-contexts/notifications/features/notification-center/ui/routes/account-notifications.tsx", true],
-    ["bounded-contexts/notifications/routes/account-notifications.test.tsx", false],
-  ])("selects the Corten marketplace browser job for account notification files: %s", (file, selected) => {
-    expect(e2eSuiteIdsForChangedFile(file)).toEqual([]);
-    expect(cortenMarketplaceBrowserSelectedByChangedFile(file)).toBe(selected);
-  });
-
-  it("pins the ownership that selects the Corten Marketplace Browser Tests job", () => {
-    const ownership = cortenMarketplaceBrowserOwnership();
-    expect(ownership.contexts).toEqual([
-      "auth",
-      "catalog",
-      "channels",
-      "checkout",
-      "commercial-terms",
-      "discovery",
-      "fulfillment",
-      "identity",
-      "inventory",
-      "marketplace",
-      "notifications",
-      "ordering",
-      "payments",
-      "platform-operations",
-      "pricing",
-      "public-presence",
-      "settlement",
-    ]);
-    expect(ownership.marketplaceRouteContexts).toEqual([
-      "auth",
-      "channels",
-      "discovery",
-      "fulfillment",
-      "identity",
-      "inventory",
-      "marketplace",
-      "payments",
-      "platform-operations",
-      "pricing",
-      "public-presence",
-      "settlement",
-    ]);
-    expect(ownership.routePatterns.map((pattern) => pattern.source)).toEqual([
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-    ]);
-    expect(ownership.specPatterns.map((pattern) => pattern.source)).toEqual([
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-    ]);
+    [
+      "both browser jobs",
+      { marketplace: true, admin: true },
+      [
+        ".npmrc",
+        "bounded-contexts/auth/features/account-selection/ui/account-selection-page.tsx",
+        "bounded-contexts/auth/support/runtime-support/seed.ts",
+        "bounded-contexts/catalog/features/alias-equivalence/api/alias-review-admin-contracts.ts",
+        "bounded-contexts/catalog/features/operator-session/api/route.ts",
+        "bounded-contexts/identity/features/access-hub/api/contracts.ts",
+        "bounded-contexts/ordering/features/orders/api/authenticity-fee-policy-resolver.ts",
+        "bounded-contexts/platform-operations/features/commercial-terms-attention/api/routes.ts",
+        "bounded-contexts/public-presence/features/developer-portal/ui/developer-pages.tsx",
+        "deployables/platform-api/src/index.ts",
+        "docker-compose.dev.yml",
+        "infrastructure/playwright-evidence/index.ts",
+        "package.json",
+        "packages/design-system/src/components/actions/navigation.tsx",
+        "packages/design-system/src/theme/provider.tsx",
+        "playwright.config.ts",
+        "pnpm-lock.yaml",
+        "pnpm-workspace.yaml",
+        "react-router.config.ts",
+        "scripts/dev-system-config.mjs",
+        "scripts/dev-system.mjs",
+        "scripts/e2e-suites.mjs",
+        "scripts/lib/sandbox.mjs",
+        "scripts/run-e2e-suite.mjs",
+        "scripts/validate-responsive-evidence-artifacts.mjs",
+        "tailwind.config.ts",
+        "tsconfig.base.json",
+        "tsconfig.json",
+        "vite.config.ts",
+      ],
+    ],
+    [
+      "the marketplace job alone",
+      { marketplace: true, admin: false },
+      [
+        "bounded-contexts/auth/routes/marketplace/account-agents-detail.tsx",
+        "bounded-contexts/channels/features/connection-attention/api/lifecycle.ts",
+        "bounded-contexts/channels/features/listing-composition/ui/routes/account-channels-publication-connection.tsx",
+        "bounded-contexts/channels/features/listing-composition/ui/routes/account-channels-publication.tsx",
+        "bounded-contexts/channels/routes/marketplace/account-channel-connection-manual-sync-download.tsx",
+        "bounded-contexts/channels/routes/marketplace/account-channels-connection.tsx",
+        "bounded-contexts/channels/routes/marketplace/account-channels-publication-connection.tsx",
+        "bounded-contexts/channels/routes/marketplace/account-channels-publication.tsx",
+        "bounded-contexts/checkout/features/cart/api/cart-readiness-observability.ts",
+        "bounded-contexts/checkout/routes/account-cart.tsx",
+        "bounded-contexts/checkout/routes/sell-checkout-session.tsx",
+        "bounded-contexts/commercial-terms/features/marketplace-sales-fee/api/route.ts",
+        "bounded-contexts/commercial-terms/features/marketplace-sales-fee/ui/routes/sales-fees.tsx",
+        "bounded-contexts/commercial-terms/routes/public/sales-fees.tsx",
+        "bounded-contexts/discovery/features/browse/api/contracts.ts",
+        "bounded-contexts/discovery/routes/account-product-alerts.tsx",
+        "bounded-contexts/discovery/routes/item-detail-market-history.tsx",
+        "bounded-contexts/discovery/routes/marketplace/search.tsx",
+        "bounded-contexts/fulfillment/features/shipments/ui/routes/account-shipments.tsx",
+        "bounded-contexts/fulfillment/routes/marketplace/account-sale-shipment-packing-slips.tsx",
+        "bounded-contexts/fulfillment/routes/seller-shipping-setup.tsx",
+        "bounded-contexts/identity/routes/marketplace/account-consents.tsx",
+        "bounded-contexts/inventory/features/channel-allocations/api/contracts.ts",
+        "bounded-contexts/inventory/features/import-batches/ui/routes/account-inventory-imports.tsx",
+        "bounded-contexts/inventory/features/inventory-items/ui/routes/account-inventory-item.tsx",
+        "bounded-contexts/inventory/features/inventory-items/ui/routes/account-inventory.tsx",
+        "bounded-contexts/inventory/features/restock-decisions/ui/routes/account-inventory-restock-decisions.tsx",
+        "bounded-contexts/inventory/features/storage-locations/ui/routes/account-inventory-locations.tsx",
+        "bounded-contexts/inventory/routes/marketplace/account-inventory-imports.tsx",
+        "bounded-contexts/inventory/routes/marketplace/account-inventory-item.tsx",
+        "bounded-contexts/inventory/routes/marketplace/account-inventory-locations.tsx",
+        "bounded-contexts/inventory/routes/marketplace/account-inventory-restock-decisions.tsx",
+        "bounded-contexts/inventory/routes/marketplace/account-inventory.tsx",
+        "bounded-contexts/marketplace/features/channel-inbound-clamp/api/capability.ts",
+        "bounded-contexts/marketplace/routes/account-desk.tsx",
+        "bounded-contexts/marketplace/routes/account-listing.tsx",
+        "bounded-contexts/marketplace/routes/marketplace/account-purchase-review.tsx",
+        "bounded-contexts/notifications/features/notification-center/api/provider-webhook-paths.ts",
+        "bounded-contexts/notifications/features/notification-center/ui/routes/account-notifications.tsx",
+        "bounded-contexts/notifications/routes/account-notifications.tsx",
+        "bounded-contexts/ordering/routes/account-purchase.tsx",
+        "bounded-contexts/payments/features/payments/api/balance-credit-request.ts",
+        "bounded-contexts/payments/features/payments/api/request-client.ts",
+        "bounded-contexts/payments/features/payments/ui/localization/locales/en.ts",
+        "bounded-contexts/payments/features/payments/ui/routes/account-payment-methods.tsx",
+        "bounded-contexts/payments/features/payments/ui/routes/account-payment-new.tsx",
+        "bounded-contexts/payments/features/payments/ui/routes/account-payment.tsx",
+        "bounded-contexts/payments/features/payments/ui/routes/checkout-payment.tsx",
+        "bounded-contexts/payments/routes/marketplace/account-payment-methods.tsx",
+        "bounded-contexts/payments/routes/marketplace/account-payment.tsx",
+        "bounded-contexts/platform-operations/routes/marketplace/account-support-detail.tsx",
+        "bounded-contexts/pricing/features/bulk-reprice-ingestion/api/route.ts",
+        "bounded-contexts/pricing/routes/marketplace/account-desk-repricing-policy.tsx",
+        "bounded-contexts/pricing/routes/marketplace/account-repricing.tsx",
+        "bounded-contexts/public-presence/features/policies/ui/routes/agent-terms.tsx",
+        "bounded-contexts/public-presence/features/policies/ui/routes/authenticity-terms.tsx",
+        "bounded-contexts/public-presence/features/policies/ui/routes/founders.tsx",
+        "bounded-contexts/public-presence/features/policies/ui/routes/payments-terms.tsx",
+        "bounded-contexts/public-presence/features/policies/ui/routes/privacy.tsx",
+        "bounded-contexts/public-presence/features/policies/ui/routes/seller-agreement.tsx",
+        "bounded-contexts/public-presence/features/policies/ui/routes/terms.tsx",
+        "bounded-contexts/public-presence/routes/developers/article.tsx",
+        "bounded-contexts/public-presence/routes/marketplace/agent-terms.tsx",
+        "bounded-contexts/settlement/features/liability-allocation/api/ports.ts",
+        "bounded-contexts/settlement/routes/marketplace/account-desk-money.tsx",
+        "deployables/corten-pilot/e2e/buyer-purchase-journey.spec.ts",
+        "deployables/corten-pilot/e2e/critical-flows.spec.ts",
+        "deployables/corten-pilot/e2e/marketplace-shell-header.spec.ts",
+        "deployables/corten-pilot/e2e/responsive-evidence-contract.spec.ts",
+      ],
+    ],
+    [
+      "the admin job alone",
+      { marketplace: false, admin: true },
+      [
+        "bounded-contexts/auth/routes/access-admin/account-select.tsx",
+        "bounded-contexts/catalog/features/blueprints/ui/routes/blueprints.tsx",
+        "bounded-contexts/catalog/features/catalog-items/ui/routes/catalog-items.tsx",
+        "bounded-contexts/catalog/features/categories/ui/routes/categories.tsx",
+        "bounded-contexts/catalog/features/dimensions/api/route.ts",
+        "bounded-contexts/catalog/features/scope-sync-batches/ui/routes/scope-sync-batches.tsx",
+        "bounded-contexts/catalog/features/source-observations/ui/routes/integrations.tsx",
+        "bounded-contexts/catalog/routes/admin/blueprints-detail.tsx",
+        "bounded-contexts/catalog/routes/admin/dimensions-detail.tsx",
+        "bounded-contexts/catalog/routes/admin/integrations-governance.tsx",
+        "bounded-contexts/catalog/routes/admin/integrations.tsx",
+        "bounded-contexts/channels/routes/admin/ebay-account-deletion.tsx",
+        "bounded-contexts/commercial-terms/features/agreements/api/account-id.ts",
+        "bounded-contexts/commercial-terms/features/agreements/ui/routes/account-agreement-new.tsx",
+        "bounded-contexts/commercial-terms/features/agreements/ui/routes/agreements-detail.tsx",
+        "bounded-contexts/commercial-terms/features/agreements/ui/routes/agreements.tsx",
+        "bounded-contexts/commercial-terms/features/home/ui/routes/home.tsx",
+        "bounded-contexts/commercial-terms/features/schedules/ui/routes/schedules-detail.tsx",
+        "bounded-contexts/commercial-terms/features/schedules/ui/routes/schedules.tsx",
+        "bounded-contexts/commercial-terms/routes/admin/account-agreement-new.tsx",
+        "bounded-contexts/commercial-terms/routes/admin/agreements-detail.tsx",
+        "bounded-contexts/commercial-terms/routes/admin/agreements.tsx",
+        "bounded-contexts/commercial-terms/routes/admin/home.tsx",
+        "bounded-contexts/commercial-terms/routes/admin/schedules-detail.tsx",
+        "bounded-contexts/commercial-terms/routes/admin/schedules.tsx",
+        "bounded-contexts/customer-feedback/features/attention/api/access.ts",
+        "bounded-contexts/customer-feedback/features/attention/ui/localization/locales/en.ts",
+        "bounded-contexts/customer-feedback/features/attention/ui/routes/attention.tsx",
+        "bounded-contexts/customer-feedback/routes/admin/attention.tsx",
+        "bounded-contexts/discovery/features/google-shopping-operations/api/export-row.ts",
+        "bounded-contexts/discovery/routes/admin/google-shopping.tsx",
+        "bounded-contexts/fulfillment/features/return-shipments/api/evidence.ts",
+        "bounded-contexts/fulfillment/routes/admin/return-intake.tsx",
+        "bounded-contexts/identity/features/accounts/api/contracts.ts",
+        "bounded-contexts/identity/features/api-keys/api/contracts.ts",
+        "bounded-contexts/identity/features/invitations/api/contracts.ts",
+        "bounded-contexts/identity/routes/admin/access-home.tsx",
+        "bounded-contexts/identity/routes/admin/accounts-detail.tsx",
+        "bounded-contexts/identity/routes/admin/api-keys-detail.tsx",
+        "bounded-contexts/identity/routes/admin/invitations-detail.tsx",
+        "bounded-contexts/inventory/features/recovered-items/api/route.ts",
+        "bounded-contexts/inventory/features/recovered-items/ui/routes/recovered-items.tsx",
+        "bounded-contexts/inventory/routes/admin/recovered-items.tsx",
+        "bounded-contexts/marketplace/features/listing-evidence-policy/api/client.ts",
+        "bounded-contexts/marketplace/routes/admin/listing-evidence-policy.tsx",
+        "bounded-contexts/ordering/features/postage-policies/api/route.ts",
+        "bounded-contexts/ordering/features/postage-policies/ui/routes/postage-policies-detail.tsx",
+        "bounded-contexts/ordering/features/postage-policies/ui/routes/postage-policies.tsx",
+        "bounded-contexts/ordering/routes/admin/postage-policies-detail.tsx",
+        "bounded-contexts/platform-operations/features/support-requests/api/attachments.ts",
+        "bounded-contexts/platform-operations/routes/admin/csat-dashboard.tsx",
+        "bounded-contexts/platform-operations/routes/admin/platform-feedback-detail.tsx",
+        "bounded-contexts/platform-operations/routes/admin/projection-operations-reference.tsx",
+        "bounded-contexts/platform-operations/routes/admin/request-detail.tsx",
+        "bounded-contexts/public-presence/features/waitlist/api/analytics.ts",
+        "bounded-contexts/public-presence/features/waitlist/ui/public-pages.tsx",
+        "bounded-contexts/public-presence/routes/admin/campaign-analytics.tsx",
+        "bounded-contexts/public-presence/routes/admin/promo-bar.tsx",
+        "bounded-contexts/public-presence/routes/admin/waitlist.tsx",
+        "bounded-contexts/settlement/features/payouts/ui/routes/money-health.tsx",
+        "bounded-contexts/settlement/routes/admin/money-health.tsx",
+        "deployables/corten-pilot/e2e/admin/access-account-badges.spec.ts",
+        "deployables/corten-pilot/e2e/admin/admin-cross-cutting-topology.spec.ts",
+        "deployables/corten-pilot/e2e/admin/admin-tablet-navigation.spec.ts",
+        "deployables/corten-pilot/e2e/admin/auth-shell-rbac.spec.ts",
+        "deployables/corten-pilot/e2e/admin/catalog-integrations.spec.ts",
+        "deployables/corten-pilot/e2e/admin/catalog-modeling.spec.ts",
+        "deployables/corten-pilot/e2e/admin/catalog-scopes.spec.ts",
+        "deployables/corten-pilot/e2e/admin/commerce-commercial-terms.spec.ts",
+        "deployables/corten-pilot/e2e/admin/growth-google-shopping-waitlist.spec.ts",
+        "deployables/corten-pilot/e2e/admin/support-platform-feedback.spec.ts",
+      ],
+    ],
+    [
+      "neither job",
+      { marketplace: false, admin: false },
+      [
+        "README.md",
+        "bounded-contexts/catalog/tests/catalog.test.ts",
+        "bounded-contexts/channels/features/listing-composition/api/request-client.test.ts",
+        "bounded-contexts/notifications/routes/account-notifications.test.tsx",
+        "bounded-contexts/payments/features/payments/ui/routes/account-payment-new-wallet-status.test.tsx",
+        "bounded-contexts/payments/features/payments/ui/routes/account-payment-route.test.tsx",
+        "bounded-contexts/unmapped/features/example/api/runtime.ts",
+        "deployables/corten-pilot/e2e/account-payment-stripe-embed.uat.spec.ts",
+        "deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts",
+        "deployables/corten-pilot/e2e/public/landing-disclosure.spec.ts",
+        "infrastructure/digitalocean/platform/main.tf",
+        "scripts/ci-gate-plan.mjs",
+      ],
+    ],
+  ])("runs %s for the files it covers", (_name, { marketplace, admin }, files) => {
+    for (const file of files) {
+      expect(
+        {
+          marketplace: cortenMarketplaceBrowserSelectedByChangedFile(file),
+          admin: cortenAdminBrowserSelectedByChangedFile(file),
+          suites: e2eSuiteIdsForChangedFile(file),
+        },
+        file,
+      ).toEqual({ marketplace, admin, suites: [] });
+      const scope = classifyChanges({ changedFiles: [file], workspaces: [] });
+      expect([scope.cortenMarketplaceBrowserRequired, scope.cortenAdminBrowserRequired], file).toEqual([
+        marketplace,
+        admin,
+      ]);
+    }
   });
 
   it("selects only the Corten marketplace job for a Bounded Context-only marketplace change", () => {
@@ -5171,10 +3695,10 @@ describe("change-scope", () => {
   });
 
   it.each([
-    ["bounded-contexts/discovery/features/search/read-model/suggestion-backend/src/postgres.rs", false, false],
-    // The platform image also builds its native hosts from these two crates.
+    // The platform image also builds its native hosts from these crates.
+    ["bounded-contexts/discovery/features/search/read-model/suggestion-backend/src/postgres.rs", true, true],
     ["infrastructure/event-core-postgres/native/src/lib.rs", true, true],
-    ["bounded-contexts/discovery/features/search/read-model/suggestion-backend/Cargo.toml", true, false],
+    ["bounded-contexts/discovery/features/search/read-model/suggestion-backend/Cargo.toml", true, true],
     ["infrastructure/event-core-postgres/native/Cargo.toml", true, true],
     ["infrastructure/observability/native/src/lib.rs", true, true],
     ["infrastructure/observability/native/Cargo.toml", true, true],

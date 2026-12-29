@@ -498,7 +498,6 @@ pub fn dimension_list<'a>(
     query: &'a url::DimensionQuery,
     screen: &'a ListScreen<Dimension>,
     create: Option<Draft<DimensionInput>>,
-    notice: Option<String>,
     bulk: Bulk<'a>,
 ) -> impl Render + 'a {
     let open = create.is_some();
@@ -543,7 +542,7 @@ pub fn dimension_list<'a>(
             <DimensionForm t={t} id={ids::CREATE} action={&create_action} create form={&create} />
         </CatalogDialog>
         {bulk_dialogs(t, p, bulk.preview, bulk.job)}
-        <Toasts p={p} notice={notice.as_ref()} />
+        <Toasts p={p} notice={None} />
     }
 }
 
@@ -554,7 +553,6 @@ pub fn field_list<'a>(
     query: &'a url::FieldQuery,
     screen: &'a ListScreen<Field>,
     create: Option<Draft<FieldInput>>,
-    notice: Option<String>,
     bulk: Bulk<'a>,
 ) -> impl Render + 'a {
     let open = create.is_some();
@@ -621,7 +619,7 @@ pub fn field_list<'a>(
             <FieldForm t={t} id={ids::CREATE} action={&create_action} create form={&create} />
         </CatalogDialog>
         {bulk_dialogs(t, p, bulk.preview, bulk.job)}
-        <Toasts p={p} notice={notice.as_ref()} />
+        <Toasts p={p} notice={None} />
     }
 }
 

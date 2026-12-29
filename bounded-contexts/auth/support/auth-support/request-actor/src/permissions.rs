@@ -5,8 +5,9 @@ use chase_sets_projection_runner::js;
 use serde_json::Value;
 
 /// `EMAIL_VERIFICATION_RESTRICTED_PERMISSIONS`
-const NEED_A_VERIFIED_EMAIL: [&str; 4] = [
+const NEED_A_VERIFIED_EMAIL: [&str; 5] = [
     "listings.manage",
+    "memberships.manage",
     "offers.manage",
     "orders.manage",
     "pricing.manage",
@@ -51,8 +52,8 @@ pub fn of_role(role: &str) -> &'static [&'static str] {
         .map_or(&[], |(_, permissions)| permissions)
 }
 
-/// The role's permissions that the grant's scopes cover too.
-pub fn of_agent(scopes: &Value, role: &str) -> Vec<&'static str> {
+/// What the member an agent acts for holds, as far as the grant's scopes cover it.
+pub fn of_agent(scopes: &Value, role: &str, user: Option<&User>) -> Vec<&'static str> {
     let granted: Vec<&str> = scopes
         .as_array()
         .into_iter()
@@ -64,23 +65,20 @@ pub fn of_agent(scopes: &Value, role: &str) -> Vec<&'static str> {
             .iter()
             .any(|(scope, allowed)| granted.contains(scope) && allowed.contains(&permission))
     };
-    of_role(role)
-        .iter()
-        .copied()
-        .filter(|permission| covers(permission))
-        .collect()
+    let mut held = of_member(role, user);
+    held.retain(|permission| covers(permission));
+    held
 }
 
 /// A User as Auth's projection has it.
 pub struct User {
     pub primary_email: Option<String>,
     pub contact_methods: Value,
-    pub social_login_links: Value,
 }
 
 /// The role's permissions, less the ones Auth withholds until the primary email is verified.
-pub fn of_member(role: &str, user: Option<&User>, method: &str) -> Vec<&'static str> {
-    let verified = has_verified_email(user, method);
+pub fn of_member(role: &str, user: Option<&User>) -> Vec<&'static str> {
+    let verified = user.is_some_and(has_verified_email);
     of_role(role)
         .iter()
         .copied()
@@ -88,25 +86,22 @@ pub fn of_member(role: &str, user: Option<&User>, method: &str) -> Vec<&'static 
         .collect()
 }
 
-/// `hasVerifiedEmailForCommerce`. A User without a primary email has nothing to verify.
-fn has_verified_email(user: Option<&User>, method: &str) -> bool {
-    let Some((user, primary)) = user.and_then(|user| {
-        let email = user.primary_email.as_deref()?;
-        (!email.is_empty()).then(|| (user, normalized(email)))
-    }) else {
+/// `hasVerifiedEmailForCommerce` of a User the projection has. Only their own contact method for the
+/// primary email says it is verified, and without a primary email there is nothing to verify.
+fn has_verified_email(user: &User) -> bool {
+    let Some(email) = user.primary_email.as_deref().filter(|it| !it.is_empty()) else {
         return true;
     };
-    let is_primary = |value: &Value| {
-        value
-            .as_str()
-            .is_some_and(|text| normalized(text) == primary)
-    };
+    let primary = normalized(email);
     let mut methods = user.contact_methods.as_array().into_iter().flatten();
-    let own = methods.find(|method| method["type"] == "email" && is_primary(&method["value"]));
-    let mut links = user.social_login_links.as_array().into_iter().flatten();
-    own.is_some_and(|method| truthy(&method["verifiedAt"]))
-        || links.any(|link| is_primary(&link["email"]))
-        || matches!(method, "google" | "facebook")
+    methods
+        .find(|method| {
+            method["type"] == "email"
+                && method["value"]
+                    .as_str()
+                    .is_some_and(|text| normalized(text) == primary)
+        })
+        .is_some_and(|method| truthy(&method["verifiedAt"]))
 }
 
 fn normalized(email: &str) -> String {
@@ -209,8 +204,27 @@ mod tests {
         assert_eq!(ours, listed);
     }
 
+    fn user(email: Option<&str>, methods: Value) -> User {
+        User {
+            primary_email: email.map(str::to_owned),
+            contact_methods: methods,
+        }
+    }
+
+    /// A User whose own contact method for the primary email says this of its verification.
+    fn whose_email_is(verified: Value) -> User {
+        let methods = json!([
+            null,
+            { "type": "phone", "value": "a@b.c", "verifiedAt": "x" },
+            { "type": "email", "value": " A@B.C", "verifiedAt": verified },
+        ]);
+        user(Some("a@b.c "), methods)
+    }
+
     #[test]
     fn an_agent_holds_what_both_its_scopes_and_the_role_allow() {
+        let verified = whose_email_is(json!("2030"));
+        let of_agent = |scopes: &Value, role: &str| of_agent(scopes, role, Some(&verified));
         let scopes = json!([
             "account:read",
             "operations:write",
@@ -236,45 +250,54 @@ mod tests {
     }
 
     #[test]
-    fn an_unverified_primary_email_withholds_the_commerce_permissions() {
-        let user = |email: Option<&str>, methods: Value, links: Value| User {
-            primary_email: email.map(str::to_owned),
-            contact_methods: methods,
-            social_login_links: links,
+    fn an_agent_holds_nothing_its_member_does_not() {
+        let scopes: Vec<&str> = SCOPES.iter().map(|(scope, _)| *scope).collect();
+        let restricted = |user: Option<&User>| {
+            let mut held = of_agent(&json!(scopes), "owner", user);
+            held.retain(|permission| NEED_A_VERIFIED_EMAIL.contains(permission));
+            held.sort_unstable();
+            held
         };
-        let held = |user: Option<&User>, method: &str| {
-            of_member("owner", user, method).contains(&"orders.manage")
-        };
-        let mine = |verified: Value| json!([null, { "type": "phone", "value": "a@b.c", "verifiedAt": "x" }, { "type": "email", "value": " A@B.C", "verifiedAt": verified }]);
-        let unverified = user(Some("a@b.c "), mine(Value::Null), json!([]));
-        assert!(!held(Some(&unverified), "password"));
-        assert!(of_member("owner", Some(&unverified), "password").contains(&"orders.view"));
-        assert!(held(Some(&unverified), "google"));
-        assert!(held(None, "password"));
-        assert!(held(Some(&user(None, json!([]), json!([]))), "password"));
-        assert!(held(
-            Some(&user(Some(""), json!([]), json!([]))),
-            "password"
-        ));
-        assert!(held(
-            Some(&user(Some("a@b.c"), mine(json!("2030")), json!([]))),
-            "password"
-        ));
-        assert!(held(
-            Some(&user(
-                Some("a@b.c"),
-                json!([]),
-                json!([{ "email": "A@b.c" }])
-            )),
-            "password"
-        ));
-        // Only the first contact method of that address counts.
-        let mut twice = mine(json!(""));
+        // No scope covers prices.
+        assert_eq!(
+            restricted(Some(&whose_email_is(json!("2030")))),
+            [
+                "listings.manage",
+                "memberships.manage",
+                "offers.manage",
+                "orders.manage"
+            ]
+        );
+        assert!(restricted(Some(&whose_email_is(Value::Null))).is_empty());
+        assert!(restricted(None).is_empty());
+    }
+
+    #[test]
+    fn some_permissions_need_a_verified_primary_email() {
+        let mut twice = whose_email_is(json!(""));
         let second = json!({ "type": "email", "value": "a@b.c", "verifiedAt": "2030" });
-        twice.as_array_mut().unwrap().push(second);
-        assert!(!held(
-            Some(&user(Some("a@b.c"), twice, json!([{ "email": 7 }]))),
-            "password"
-        ));
+        twice.contact_methods.as_array_mut().unwrap().push(second);
+        for (says, user, verified) in [
+            ("verified", Some(whose_email_is(json!("2030"))), true),
+            ("not verified", Some(whose_email_is(Value::Null)), false),
+            ("the first of that address counts", Some(twice), false),
+            (
+                "no contact method",
+                Some(user(Some("a@b.c"), json!([]))),
+                false,
+            ),
+            ("no list", Some(user(Some("a@b.c"), json!({}))), false),
+            ("no primary email", Some(user(None, json!([]))), true),
+            ("an empty one", Some(user(Some(""), json!([]))), true),
+            ("no such User", None, false),
+        ] {
+            for role in ["owner", "manager"] {
+                let held = of_member(role, user.as_ref());
+                for permission in of_role(role) {
+                    let open = verified || !NEED_A_VERIFIED_EMAIL.contains(permission);
+                    assert_eq!(held.contains(permission), open, "{says}: {permission}");
+                }
+            }
+        }
     }
 }

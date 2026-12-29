@@ -519,6 +519,7 @@ async fn read(
             429 | 500.. => return Err(INCOMPLETE),
             _ => return Err(Stop::Unreadable),
         }
+        keep.page(&body);
         match page(&body, so_far)? {
             Page::Lost => {
                 // It starts again from the first page, and never skips ahead.

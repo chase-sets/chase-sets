@@ -36,6 +36,26 @@ describe("pricing recommendation domain", () => {
     });
   });
 
+  it.each(["2026-02-30T00:00:00Z", "2026", "soon"])("refuses to publish at %s", (publishedAt) => {
+    const [recorded] = decidePricingRecommendation(initialPricingRecommendationState, {
+      type: "RecordMarketPriceSnapshot",
+      recommendationId: "rec_1",
+      catalogItemId: "cat_1",
+      sellerAccountId: "acc_1",
+      marketPriceAmount: 21.5,
+      marketCurrency: "USD",
+      observedAt: "2026-04-30T00:00:00.000Z",
+    });
+    expect(() =>
+      decidePricingRecommendation(evolve([recorded!]), {
+        type: "PublishRecommendation",
+        recommendedListAmount: 24,
+        reason: "Above market.",
+        publishedAt,
+      }),
+    ).toThrow("Recommendation publish time must be an ISO timestamp.");
+  });
+
   it("is idempotent for duplicate observations and rejects publish before snapshot", () => {
     const recordedState = evolve([
       {

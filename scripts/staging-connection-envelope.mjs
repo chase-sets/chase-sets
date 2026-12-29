@@ -200,6 +200,14 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
       databasePoolMax: Number(effectiveComponentEnv(values, environmentValues, "platform-api", "DATABASE_POOL_MAX")),
     });
   const workerStartupSource = readFileSync(resolve(repoRoot, "deployables/platform-worker/src/main.ts"), "utf8");
+  const nativeAdmissionSource = readFileSync(
+    resolve(repoRoot, "infrastructure/platform-runtime/native-projection-schedule/src/admission.rs"),
+    "utf8",
+  );
+  const nativeHostSource = readFileSync(
+    resolve(repoRoot, "deployables/platform-worker/native/src/bin/discovery-projections.rs"),
+    "utf8",
+  ).replace(/\s+/gu, " ");
   const categoryHostSource = readFileSync(
     resolve(repoRoot, "deployables/platform-worker/src/discovery-category-host.ts"),
     "utf8",
@@ -359,7 +367,18 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
       // The host's own start and restarts hold it too.
       categoryHostSource.includes("logger: input.logger, admission: { ...admission,") &&
       // The pass of a job that runs apart holds the second admission, every other job's the first.
-      categoryHostSource.includes("admission: nativeJobRunsApart(name) ? dispatchAdmission : admission,") &&
+      categoryHostSource.includes(
+        'admission: nativeJobRunsApart(name) ? dispatchAdmission : passing("category").admission,',
+      ) &&
+      // A host that schedules its own groups takes the first admission itself, by the same lease
+      // name, for every group, step and job but those. Otherwise this worker takes it.
+      categoryHostSource.includes(
+        "scheduling ? { admission: HOST_ADMITS, hold: scheduling.hold(name) } : { admission, logger: input.logger };",
+      ) &&
+      nativeAdmissionSource.includes('format!("projection-host-admission:{runner}")') &&
+      nativeHostSource.includes("let runner = hosted[0].runner_name();") &&
+      nativeHostSource.includes("apart: false,") &&
+      nativeHostSource.includes("apart: host.apart,") &&
       categoryHostSource.includes(
         "const dispatchAdmission = createHostAdmission(leases, input.ownerId, { leaseName: NOTIFICATION_DISPATCH_ADMISSION_LEASE,",
       ) &&

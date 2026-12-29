@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { IdentityAuthMutationClient } from "@chase-sets/identity/server";
 import type { AuthServices, RegistrationAdmissionHostConfig } from "../../../support/runtime-support/services";
-import { createAuthSessionEpochsFake } from "../../../support/auth-support/test-support";
+import { createAuthSessionEpochsFake, queuedEmails } from "../../../support/auth-support/test-support";
 import {
   createInternalSystemTestActor,
   createTestEventStoreContext,
@@ -92,6 +92,7 @@ function fixture(
       credentials.set(String(values[0]), { credential_id: values[0], user_id: values[1] });
       counts.store++;
     }
+    if (sql.includes("FROM auth_identity_user_emails")) return { rows: [{ email: "recipient@example.com" }] };
     if (sql.includes("FROM identity_password_credentials"))
       return { rows: credentials.has(String(values[0])) ? [credentials.get(String(values[0]))!] : [] };
     if (sql.includes("FROM identity_passkey_credentials"))
@@ -283,6 +284,49 @@ describe("invitation-acceptance-stage-recovery", () => {
     });
     expect(f.identity.acceptInvitationForUser).not.toHaveBeenCalled();
   });
+  it.each([false, true])(
+    "refuses a first password that is easy to guess before the attempt starts, and goes on with another: %s",
+    async (existing) => {
+      const f = fixture("password", existing);
+      await expect(
+        acceptInvitationAttempt(f.services, f.identity, { ...f.input, password: "short" }, request, context),
+      ).rejects.toMatchObject({ code: "password_too_short" });
+      expect(await readAttempt(f.store, attemptId, context)).toBeNull();
+      expect(Object.values(f.counts).every((count) => count === 0)).toBe(true);
+
+      await expect(acceptInvitationAttempt(f.services, f.identity, f.input, request, context)).resolves.toMatchObject({
+        type: "session-started",
+      });
+    },
+  );
+  it("refuses it when an attempt that has stored no password yet resumes", async () => {
+    const f = fixture("password", true);
+    const append = f.store.appendToStream;
+    const services = {
+      ...f.services,
+      eventStore: {
+        ...f.store,
+        appendToStream: async (input: Parameters<typeof append>[0]) => {
+          if (input.events[0]?.payload.stage === "ceremony-started") throw new Error("synthetic checkpoint fault");
+          return append(input);
+        },
+      },
+    };
+    await expect(acceptInvitationAttempt(services, f.identity, f.input, request, context)).rejects.toThrow();
+    await expect(
+      acceptInvitationAttempt(f.services, f.identity, { ...f.input, password: "short" }, request, context),
+    ).rejects.toMatchObject({ code: "password_too_short" });
+    expect(f.counts.store).toBe(0);
+    await acceptInvitationAttempt(f.services, f.identity, f.input, request, context);
+    expect(f.counts).toMatchObject({ store: 1, session: 1 });
+  });
+  it("takes a stored password that is shorter than a new one may be", async () => {
+    const f = fixture("password", true, true);
+    vi.mocked(f.services.auth.verifyPassword).mockResolvedValue({ valid: true });
+    await expect(
+      acceptInvitationAttempt(f.services, f.identity, { ...f.input, password: "short" }, request, context),
+    ).resolves.toMatchObject({ type: "session-started" });
+  });
   it.each(ATTEMPT_STAGES)(
     "F4 stored-password User resumes after %s without replacing the credential",
     async (stage) => {
@@ -353,6 +397,7 @@ describe("invitation-acceptance-stage-recovery", () => {
   });
   it("reads stored passkey ceremony material after a pre-checkpoint fault without consuming or verifying again", async () => {
     const f = fixture("passkey", true);
+    await f.identity.verifyEmailContactMethod({ userId: "usr_existing", email: "recipient@example.com" });
     const append = f.store.appendToStream;
     let faulted = false;
     const services = {
@@ -375,6 +420,19 @@ describe("invitation-acceptance-stage-recovery", () => {
     expect(consumeChallenge).toHaveBeenCalledOnce();
     expect(verifyPasskeyRegistration).toHaveBeenCalledOnce();
     expect(f.counts.store).toBe(1);
+    expect(queuedEmails(f.query.mock.calls)).toEqual([
+      "recipient@example.com: A passkey was added to your Chase Sets account",
+    ]);
+  });
+  it.each([
+    ["an account without a password", true, false, ["A password was added to your Chase Sets account"]],
+    ["an account that already has the password", true, true, []],
+    ["no account yet", false, false, []],
+  ])("emails about a password only when it was added to an account: %s", async (_label, existing, stored, titles) => {
+    const f = fixture("password", existing, stored);
+    if (existing) await f.identity.verifyEmailContactMethod({ userId: "usr_existing", email: "recipient@example.com" });
+    await acceptInvitationAttempt(f.services, f.identity, f.input, request, context);
+    expect(queuedEmails(f.query.mock.calls)).toEqual(titles.map((title) => `recipient@example.com: ${title}`));
   });
   it("a Session committed before its completed checkpoint is recovered without a second Session or token", async () => {
     const f = fixture("password", true);

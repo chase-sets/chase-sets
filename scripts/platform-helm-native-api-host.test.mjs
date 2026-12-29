@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -61,15 +61,22 @@ const withApi = (values, change) => ({
 });
 
 const crates = {
+  channels: "bounded-contexts/channels/features/connections/api/channels-api",
   checkout: "bounded-contexts/checkout/features/sessions/api/checkout-api",
   collections: "bounded-contexts/collections/features/saved-lists/api/collections-api",
   "commercial-terms": "bounded-contexts/commercial-terms/features/home/api/commercial-terms-api",
+  "customer-feedback": "bounded-contexts/customer-feedback/features/csat/api/customer-feedback-api",
   discovery: "bounded-contexts/discovery/features/item-detail/api/discovery-api",
+  fulfillment: "bounded-contexts/fulfillment/features/shipments/api/fulfillment-api",
+  identity: "bounded-contexts/identity/features/accounts/api/identity-api",
   inventory: "bounded-contexts/inventory/features/inventory-items/api/inventory-api",
   marketplace: "bounded-contexts/marketplace/features/listings/api/marketplace-api",
   notifications: "bounded-contexts/notifications/features/notification-center/api/notifications-api",
   ordering: "bounded-contexts/ordering/features/orders/api/ordering-api",
   payments: "bounded-contexts/payments/features/payments/api/payments-api",
+  "platform-operations": "bounded-contexts/platform-operations/support/runtime-support/platform-operations-api",
+  pricing: "bounded-contexts/pricing/features/repricing-policies/api/pricing-api",
+  "public-presence": "bounded-contexts/public-presence/support/runtime-support/public-presence-api",
   settlement: "bounded-contexts/settlement/features/payouts/api/settlement-api",
 };
 const settings = (container) => Object.fromEntries(container.env.map(({ name, ...from }) => [name, from]));
@@ -194,7 +201,10 @@ describe("the platform API's native host in its pod", () => {
       "deployables/platform-api/native/src/wakes.rs",
       "infrastructure/observability/native/src/lib.rs",
       "bounded-contexts/marketplace/features/listings/domain/native-public-gallery/src/lib.rs",
-      ...Object.keys(nativeApiContexts).map((context) => `${crates[context]}/src/routes.rs`),
+      // Wherever its crate names one.
+      ...Object.keys(nativeApiContexts).flatMap((context) =>
+        globSync(`${crates[context]}/src/**/*.rs`).filter((file) => !file.endsWith("tests.rs")),
+      ),
     ].map((file) => readFileSync(file, "utf8").split("#[cfg(test)]\nmod tests")[0]);
     const read = new Set(
       sources.flatMap((source) => [...source.matchAll(/"([A-Z][A-Z0-9_]+)"/gu)].map(([, name]) => name)),
@@ -210,6 +220,7 @@ describe("the platform API's native host in its pod", () => {
           "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS",
           "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED",
           "CATALOG_ASSET_PUBLIC_BASE_URL",
+          "DISCOVERY_SEARCH_EMBEDDINGS",
           "STRIPE_PUBLISHABLE_KEY",
         ]),
       );

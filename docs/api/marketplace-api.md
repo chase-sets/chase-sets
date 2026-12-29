@@ -142,7 +142,7 @@ Listing publication:
 8. `GET /api/marketplace/account/listings/fee-lock-report`
 9. `GET /api/marketplace/account/listings/{id}/fee-history`
 
-For an imported graded draft, `POST /api/marketplace/account/listings/{id}/certification-number` accepts `certificationNumber` and an `idempotencyKey` (and an optional `requestHash`). It requires `listings.manage` and validates against the active Listing Evidence Policy. It returns `certification-number-set` with the Listing id and version. Invalid values return `400 listing_certification_number_invalid`; ungraded or previously published Listings refuse the command. Publishing a graded draft without a number returns `409 listing_certification_number_required`. Seller-initiated Listing creation still requires a number for graded items. Certification entry is HTTP-only; it has no MCP tool.
+For a graded draft, `POST /api/marketplace/account/listings/{id}/certification-number` accepts `certificationNumber` and an `idempotencyKey` (and an optional `requestHash`). It requires `listings.manage` and validates against the active Listing Evidence Policy. It returns `certification-number-set` with the Listing id and version. Invalid values return `400 listing_certification_number_invalid`; ungraded or previously published Listings refuse the command. Publishing a graded draft without a number returns `409 listing_certification_number_required`. Creating a Listing from graded stock without a number saves the draft without one, except a channel-only Listing, which is refused. A number on the stock that breaks a format refuses the create with `400 listing_certification_number_invalid`. Certification entry is HTTP-only; it has no MCP tool.
 
 Advanced inventory workflows may still call `GET /api/inventory/items` and `GET /api/marketplace/account/listing-inventory` before binding a Listing to a specific existing Inventory Item. `GET /api/inventory/items?search={words}` returns the items where every word appears in the title, subtitle, number, printing or the seller's own SKU. Letter case and accents don't matter; the first 100 characters and 8 different words count.
 
@@ -203,7 +203,7 @@ Sale shipment printing:
 
 Seller fulfillment command center:
 
-1. `GET /api/marketplace/account/sales/shipments/command-center`: the shipments that need the seller now (not cancelled, in a working status or holding a conflict), bucketed as exceptions, ready to dispatch, needs label and needs packing, ordered by the Seller Desk attention policy, each with the title of its first line (`firstItemTitle`, null when it has no line yet) and its next action and disclosed actions. Each action's own command decides its legality against the shipment's stored state.
+1. `GET /api/marketplace/account/sales/shipments/command-center`: the shipments that need the seller now (not cancelled, in a working status or holding a conflict), bucketed as exceptions, ready to dispatch, needs label and needs packing, ordered by the Seller Desk attention policy, each with the title of its first line (`firstItemTitle`, null when it has no line yet), the printing its order keeps for that line (`firstItemCardVariant`, null when it keeps none) and its next action and disclosed actions. Each action's own command decides its legality against the shipment's stored state.
 
 Notification center:
 
