@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { validationFailedResponse } from "@chase-sets/http/responses";
 import { createDurableJobEventStream } from "@chase-sets/platform-runtime/durable-job-events";
 import { t } from "@chase-sets/localization";
 import type { DiscoveryApiEnv } from "../../../api";
@@ -26,20 +27,8 @@ export function createGoogleShoppingSyncRoutes(services: GoogleShoppingSyncServi
     const mode = parseSyncMode((body as { mode?: unknown }).mode);
     const batchSize = parseBatchSize((body as { batchSize?: unknown }).batchSize);
 
-    try {
-      const job = await services.enqueueFullSyncJob({ mode, batchSize }, access.context);
-      return c.json(toGoogleShoppingFullSyncJobStatus(job), 202);
-    } catch (error) {
-      return c.json(
-        {
-          error: {
-            code: "validation_failed",
-            message: error instanceof Error ? error.message : "Google Shopping full sync request failed.",
-          },
-        },
-        400,
-      );
-    }
+    const job = await services.enqueueFullSyncJob({ mode, batchSize }, access.context);
+    return c.json(toGoogleShoppingFullSyncJobStatus(job), 202);
   });
 
   app.get("/maintenance/preview", async (c) => {
@@ -52,20 +41,11 @@ export function createGoogleShoppingSyncRoutes(services: GoogleShoppingSyncServi
     const limit = parseBatchSize(c.req.query("limit"));
     const refreshWindowDays = parsePositiveInteger(c.req.query("refreshWindowDays"));
 
-    try {
-      const summary = await services.previewMaintenanceSync({ mode, limit, refreshWindowDays });
-      return c.json(summary);
-    } catch (error) {
-      return c.json(
-        {
-          error: {
-            code: "validation_failed",
-            message: error instanceof Error ? error.message : "Google Shopping maintenance preview failed.",
-          },
-        },
-        400,
-      );
-    }
+    const refusal = refuseUnanswerable({ refreshWindowDays });
+    if (refusal) return c.json(validationFailedResponse(refusal), 400);
+
+    const summary = await services.previewMaintenanceSync({ mode, limit, refreshWindowDays });
+    return c.json(summary);
   });
 
   app.get("/feed-rows", async (c) => {
@@ -79,19 +59,10 @@ export function createGoogleShoppingSyncRoutes(services: GoogleShoppingSyncServi
     const limit = parseBatchSize(c.req.query("limit"));
     const refreshWindowDays = parsePositiveInteger(c.req.query("refreshWindowDays"));
 
-    try {
-      return c.json(await services.listFeedRows({ filter, search, limit, refreshWindowDays }));
-    } catch (error) {
-      return c.json(
-        {
-          error: {
-            code: "validation_failed",
-            message: error instanceof Error ? error.message : "Google Shopping feed row list failed.",
-          },
-        },
-        400,
-      );
-    }
+    const refusal = refuseUnanswerable({ refreshWindowDays, search });
+    if (refusal) return c.json(validationFailedResponse(refusal), 400);
+
+    return c.json(await services.listFeedRows({ filter, search, limit, refreshWindowDays }));
   });
 
   app.post("/maintenance/sync-jobs", async (c) => {
@@ -105,26 +76,17 @@ export function createGoogleShoppingSyncRoutes(services: GoogleShoppingSyncServi
     const limit = parseBatchSize((body as { limit?: unknown }).limit);
     const refreshWindowDays = parsePositiveInteger((body as { refreshWindowDays?: unknown }).refreshWindowDays);
 
-    try {
-      const result = await services.enqueueMaintenanceSyncJob({ mode, limit, refreshWindowDays }, access.context);
-      return c.json(
-        {
-          summary: result.summary,
-          job: result.job ? toGoogleShoppingFullSyncJobStatus(result.job) : null,
-        },
-        result.job ? 202 : 200,
-      );
-    } catch (error) {
-      return c.json(
-        {
-          error: {
-            code: "validation_failed",
-            message: error instanceof Error ? error.message : "Google Shopping maintenance sync request failed.",
-          },
-        },
-        400,
-      );
-    }
+    const refusal = refuseUnanswerable({ refreshWindowDays });
+    if (refusal) return c.json(validationFailedResponse(refusal), 400);
+
+    const result = await services.enqueueMaintenanceSyncJob({ mode, limit, refreshWindowDays }, access.context);
+    return c.json(
+      {
+        summary: result.summary,
+        job: result.job ? toGoogleShoppingFullSyncJobStatus(result.job) : null,
+      },
+      result.job ? 202 : 200,
+    );
   });
 
   app.get("/diagnostics/snapshot", async (c) => {
@@ -135,19 +97,7 @@ export function createGoogleShoppingSyncRoutes(services: GoogleShoppingSyncServi
 
     const limit = parseBatchSize(c.req.query("limit"));
 
-    try {
-      return c.json(await services.getDiagnosticsSnapshot({ limit }));
-    } catch (error) {
-      return c.json(
-        {
-          error: {
-            code: "validation_failed",
-            message: error instanceof Error ? error.message : "Google Shopping diagnostics snapshot failed.",
-          },
-        },
-        400,
-      );
-    }
+    return c.json(await services.getDiagnosticsSnapshot({ limit }));
   });
 
   app.post("/diagnostics/refresh-jobs", async (c) => {
@@ -160,20 +110,8 @@ export function createGoogleShoppingSyncRoutes(services: GoogleShoppingSyncServi
     const mode = parseSyncMode((body as { mode?: unknown }).mode);
     const batchSize = parseBatchSize((body as { batchSize?: unknown }).batchSize);
 
-    try {
-      const job = await services.enqueueDiagnosticsRefreshJob({ mode, batchSize }, access.context);
-      return c.json(toGoogleShoppingFullSyncJobStatus(job), 202);
-    } catch (error) {
-      return c.json(
-        {
-          error: {
-            code: "validation_failed",
-            message: error instanceof Error ? error.message : "Google Shopping diagnostics refresh request failed.",
-          },
-        },
-        400,
-      );
-    }
+    const job = await services.enqueueDiagnosticsRefreshJob({ mode, batchSize }, access.context);
+    return c.json(toGoogleShoppingFullSyncJobStatus(job), 202);
   });
 
   app.get("/sync-jobs/:jobId", async (c) => {
@@ -229,6 +167,15 @@ export function createGoogleShoppingSyncRoutes(services: GoogleShoppingSyncServi
   });
 
   return app;
+}
+
+const FIRST_CUTOFF = Date.parse("0001-01-01T00:00:00Z");
+
+/** What no row can answer: a window that starts before the first year, and text PostgreSQL cannot hold. */
+function refuseUnanswerable(input: Readonly<{ refreshWindowDays?: number; search?: string }>): string | null {
+  const cutoff = Date.now() - (input.refreshWindowDays ?? 0) * 24 * 60 * 60 * 1000;
+  if (cutoff < FIRST_CUTOFF) return "Invalid time value";
+  return input.search?.includes("\0") ? "The search holds a character no row can have." : null;
 }
 
 function requireGoogleShoppingSyncAccess(c: {

@@ -106,6 +106,7 @@ fn the_rules_are_the_incumbent_text() {
     let lf = |text: &str| text.replace("\r\n", "\n");
     let domain = lf(include_str!("../../../../domain/domain.ts"));
     let common = lf(include_str!("../../../../domain/common.ts"));
+    let ending = lf(include_str!("../../../../domain/return-ending.ts"));
     let policy = lf(include_str!("../../../../domain/return-flow-policy.ts"));
     let runtime = lf(include_str!("../../../../api/runtime.ts"));
     let money = lf(include_str!(
@@ -132,12 +133,16 @@ fn the_rules_are_the_incumbent_text() {
         )
     })
     .collect();
+    let deliver = "    case \"RecordCarrierReturnDelivery\": {\n";
     let release = "    case \"ReleaseReturnRefund\": {\n";
     let sweep = "    sweepSupportRequestDeadlines: async (params, context) => {\n";
     assert_eq!(
         [
             pin(&commands),
+            pin(part(&domain, deliver, "\n    case \"")),
             pin(part(&domain, release, "\n    default:")),
+            used(&domain, &["assertRefundWaitsForNoRemedy", "addHours"]),
+            used(&ending, &["remedyProposalPending"]),
             used(
                 &domain,
                 &[
@@ -170,12 +175,15 @@ fn the_rules_are_the_incumbent_text() {
         ],
         [
             (7386, 1693640906823208695),
-            (1317, 1617055537826188750),
+            (1148, 15548554362090589551),
+            (1362, 14156327567705551253),
+            (476, 16107900242907260671),
+            (270, 13632787796118450182),
             (4045, 15921897601189782084),
             (9866, 12372315574525565356),
-            (10722, 7654846215800225662),
+            (12031, 8812903292834195313),
             (199, 17167462370656586046),
-            (657, 14877377523642627186),
+            (911, 16728848717273285203),
             (254, 16596866607208164394),
             (1632, 7567576628754836121),
         ],
@@ -444,6 +452,174 @@ fn a_delivered_return_releases_its_refund_after_the_window() {
     let released = fact(RETURN_RELEASED, json!({}));
     let history = [opened(json!({})), delivered(DUE), released];
     assert_eq!(decide(&history, &Step::Release, NOW), Ok(None));
+}
+
+fn proposal(changes: Value) -> Fact {
+    let workflow = json!({
+        "terms": { "remedyId": "rem_1", "reasonCode": "goodwill", "idempotencyKey": "propose-1" },
+        "requiredApprovalCount": 1,
+        "requiresElevatedApproval": false,
+        "approvals": [],
+        "status": "approval-pending",
+        "auditTrail": [],
+    });
+    fact(
+        REMEDY_PROPOSED,
+        json!({ "workflow": with(&workflow, changes) }),
+    )
+}
+
+/// The outcome of the coverage a proposal asked for.
+fn coverage(remedy: &str, key: &str, outcome: &str) -> Fact {
+    let effect = json!({
+        "effect": "coverage-reservation",
+        "outcome": outcome,
+        "idempotencyKey": key,
+        "reasonCode": null,
+        "occurredAt": OPEN,
+    });
+    fact(
+        EFFECT_RECORDED,
+        json!({ "remedyId": remedy, "fact": effect }),
+    )
+}
+
+fn of_remedy(kind: &str, changes: Value) -> Fact {
+    fact(kind, with(&json!({ "remedyId": "rem_1" }), changes))
+}
+
+#[test]
+fn a_return_the_carrier_delivered_starts_its_window() {
+    let returned = || vec![opened(json!({})), decision(RETURN_FOR_REFUND)];
+    let step = |at: &str| Step::Delivered { at: at.into() };
+    let event = |at: &str, due: &str| {
+        let data = json!({
+            "supportRequestId": ID,
+            "orderId": "ord_1",
+            "deliveredAt": at,
+            "returnRefundReleaseDueAt": due,
+            "recordedByAccountId": null,
+            "recordedByRole": null,
+        });
+        (RETURN_DELIVERED, data)
+    };
+    // The window runs from the delivery, or from now when that is known more
+    // than a day late.
+    for (at, due) in [
+        ("2026-12-10T08:00:00.123Z", "2026-12-15T08:00:00.123Z"),
+        ("2026-12-09T08:30:00.000Z", "2026-12-14T08:30:00.000Z"),
+        ("2026-12-09T08:29:59.999Z", "2026-12-15T08:30:00.000Z"),
+        (OPEN, "2026-12-15T08:30:00.000Z"),
+    ] {
+        assert_eq!(one(&returned(), &step(at)), event(at, due));
+    }
+    // A case that closed while the item was on its way still waits for it.
+    let mut closed = returned();
+    closed.push(fact(CLOSED, json!({})));
+    assert_eq!(one(&closed, &step(NOW)).0, RETURN_DELIVERED);
+
+    let left = |history: &[Fact]| assert_eq!(decide(history, &step(NOW), NOW), Ok(None));
+    left(&[]);
+    left(&[opened(json!({}))]);
+    left(&[opened(json!({})), decision("full-refund")]);
+    let mut recorded = returned();
+    let due = json!({ "returnRefundReleaseDueAt": WEEK_ON });
+    recorded.push(fact(RETURN_DELIVERED, due));
+    left(&recorded);
+    let mut remedied = returned();
+    remedied.push(of_remedy(REMEDY_AUTHORIZED, json!({})));
+    left(&remedied);
+}
+
+#[test]
+fn a_return_s_refund_waits_while_a_remedy_is_proposed() {
+    let waits = |facts: Vec<Fact>| {
+        let mut history = vec![opened(json!({})), decision(RETURN_FOR_REFUND)];
+        history.extend(facts);
+        let delivery = decide(&history, &Step::Delivered { at: NOW.into() }, NOW).unwrap();
+        history.push(fact(
+            RETURN_DELIVERED,
+            json!({ "returnRefundReleaseDueAt": DUE }),
+        ));
+        let release = decide(&history, &Step::Release, NOW).unwrap();
+        // Both ask the same of a proposal.
+        assert_eq!(delivery.is_none(), release.is_none());
+        release.is_none()
+    };
+    let approved = |remedy: &str| {
+        let approval = json!({ "idempotencyKey": "approve-1", "approvedAt": OPEN });
+        fact(
+            REMEDY_APPROVED,
+            json!({ "remedyId": remedy, "approval": approval }),
+        )
+    };
+    let asked = |kind: &str, key: &str| of_remedy(kind, json!({ "idempotencyKey": key }));
+    let pending = || proposal(json!({ "status": "reservation-pending" }));
+    assert!(!waits(vec![]));
+    for status in ["reservation-pending", "approval-pending", "approved"] {
+        assert!(waits(vec![proposal(json!({ "status": status }))]));
+    }
+    for status in ["reservation-rejected", "expired", "correction-requested"] {
+        assert!(!waits(vec![proposal(json!({ "status": status }))]));
+    }
+    // Coverage and support's own decisions move the proposal they name.
+    assert!(!waits(vec![
+        pending(),
+        coverage("rem_1", "c-1", "failed-terminal")
+    ]));
+    assert!(waits(vec![
+        pending(),
+        coverage("rem_2", "c-1", "failed-terminal")
+    ]));
+    assert!(waits(vec![
+        pending(),
+        coverage("rem_1", "c-1", "satisfied")
+    ]));
+    assert!(!waits(vec![pending(), asked(CORRECTION_REQUESTED, "k-1")]));
+    assert!(waits(vec![pending(), asked(RETRY_REQUESTED, "k-1")]));
+    assert!(waits(vec![pending(), approved("rem_1")]));
+    // An approval of another proposal is not one of this.
+    let corrected = |last: Fact| vec![pending(), asked(CORRECTION_REQUESTED, "k-1"), last];
+    assert!(!waits(corrected(approved("rem_2"))));
+    assert!(waits(corrected(approved("rem_1"))));
+    assert!(waits(corrected(proposal(json!({})))));
+    // Each fact counts once, by its key: also one that came before the proposal.
+    let failed = || coverage("rem_1", "c-1", "failed-terminal");
+    assert!(waits(vec![failed(), pending(), failed()]));
+    assert!(waits(vec![
+        coverage("rem_2", "c-1", "satisfied"),
+        pending(),
+        failed()
+    ]));
+    assert!(!waits(vec![
+        pending(),
+        failed(),
+        coverage("rem_1", "c-1", "satisfied")
+    ]));
+    assert!(waits(vec![
+        pending(),
+        asked(RETRY_REQUESTED, "c-1"),
+        failed()
+    ]));
+    // A waiver changes nothing without the remedy, and a remedy is one either way.
+    let waived = of_remedy(
+        EFFECT_WAIVED,
+        json!({ "waiver": { "idempotencyKey": "c-1" } }),
+    );
+    assert!(!waits(vec![pending(), waived.clone(), failed()]));
+    let authorized = of_remedy(REMEDY_AUTHORIZED, json!({ "occurredAt": OPEN }));
+    assert!(waits(vec![pending(), authorized, waived, failed()]));
+}
+
+#[test]
+fn a_proposal_the_domain_cannot_read_ends_the_pass() {
+    let bare = fact(
+        REMEDY_PROPOSED,
+        json!({ "workflow": { "status": "approved" } }),
+    );
+    let approved = of_remedy(REMEDY_APPROVED, json!({ "approval": {} }));
+    let history = [opened(json!({})), bare, approved];
+    assert_eq!(decide(&history, &Step::Overdue, NOW), Err(Stop::Poison));
 }
 
 #[test]
