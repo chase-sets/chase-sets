@@ -29,6 +29,7 @@ import { spendListingCensusCall } from "../read-model/listing-census-budget";
 import { endEbayListingSales, startEbayListingSales } from "../../ebay-orders/read-model/store";
 import { discoverEbayOffers } from "./listing-discovery";
 import { discoverLegacyListings, migrateEbayListings, postEbayJson, type EbayPost } from "./legacy-discovery";
+import { failed } from "./provider-answers";
 import { readEbaySetupJson, type SetupRead } from "./setup-listing";
 
 /** The seller's current setup and last listing check, read under the seller binding's lock. */
@@ -161,6 +162,8 @@ export function createEbayListingMatches(deps: {
         events: [{ eventType: "channels.ebay-listing-check.finished", payload: { connectionId: target.connectionId } }],
       });
     try {
+      // A worker went on to ask eBay for this move and stopped before it could say what eBay answered.
+      if (job.request.moving) throw new EbaySetupError("adoption-uncertain");
       if (job.restarts >= 3) throw new EbaySetupError("inventory-changing");
       if (job.remainingMs <= 0) throw new EbaySetupError("check-timeout");
       if (job.attempts > 3) throw new EbaySetupError("incomplete");
@@ -265,14 +268,19 @@ export function createEbayListingMatches(deps: {
           );
         }
         const committed = (payload?: Scan) => JSON.stringify([payload?.proof, payload?.legacy, payload?.adopted ?? []]);
-        const changed = committed(head?.payload) !== committed(scan);
+        // A move is recorded before it is sent: its answer may never come, and without this a listing
+        // eBay did move could not be linked.
+        const asked = adopt.length
+          ? { ...scan, adopted: [...new Set([...(scan.adopted ?? []), ...adopt])].sort() }
+          : scan;
+        const changed = committed(head?.payload) !== committed(asked);
         if (changed)
           await deps.eventStore.appendToStreamInTransaction(db, {
             streamId,
             expectedVersion: head ? Number(head.stream_version) : "no_stream",
             context,
             wakeSourceContextName: "channels",
-            events: [{ eventType: "channels.ebay-listing-scan.completed", payload: scan }],
+            events: [{ eventType: "channels.ebay-listing-scan.completed", payload: asked }],
           });
         const savedSkus = Object.fromEntries(
           scan.assigned.map((link) => [link.variation, skus[link.variation] ?? job.skus[link.variation]]),
@@ -280,7 +288,7 @@ export function createEbayListingMatches(deps: {
         const version = changed ? Number(head?.stream_version ?? 0) + 1 : Number(head?.stream_version);
         if (adopt.length) {
           // The move happens after this commit, so keep the lease for it.
-          await extendCheck(db, job);
+          await extendCheck(db, job, versionFence(String(version)));
           return { adopt, screen, scan, version, savedSkus };
         }
         await finishCheck(db, job, changed ? versionFence(String(version)) : fence, screen, savedSkus);
@@ -305,9 +313,8 @@ export function createEbayListingMatches(deps: {
           envelope.tokenGeneration,
         );
         let finalFence = fence;
-        if (outcome.moved.length) {
-          // The scan records which listings Chase Sets moved, so their offers
-          // can link despite the location eBay created for the move.
+        if (outcome.refused.length) {
+          // eBay did not move these, so the scan stops saying they were asked for.
           await deps.eventStore.appendToStreamInTransaction(db, {
             streamId,
             expectedVersion: pending.version,
@@ -344,11 +351,12 @@ export function createEbayListingMatches(deps: {
           },
           pending.savedSkus,
         );
-        if (!outcome.moved.length) await reconcile(db);
+        if (!outcome.refused.length) await reconcile(db);
       });
       // eBay may have moved listings that could not be recorded: say so
       // rather than reporting the confirmation as not applied.
-      await recorded.catch(() => {
+      await recorded.catch((error: unknown) => {
+        console.warn("[channels] a move eBay answered could not be recorded", failed(error));
         throw new EbaySetupError("adoption-uncertain");
       });
     } catch (error) {

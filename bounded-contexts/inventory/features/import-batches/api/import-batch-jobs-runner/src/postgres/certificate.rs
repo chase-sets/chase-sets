@@ -6,7 +6,10 @@
 //! Nothing gives a certificate back: a holder whose own events add up to no stock no
 //! longer has it.
 use super::{Error, Handler, column, commit::Undone, execute, query};
-use crate::{commit::certificate, plan::on_hand};
+use crate::{
+    commit::certificate,
+    plan::{NOTHING_ADDED, current},
+};
 use chase_sets_projection_runner::postgres::predicate::named;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -99,14 +102,15 @@ pub(super) async fn claim(
             Err(Error::Handler) => None,
             history => match history?.as_slice() {
                 [] => Some(0),
-                history => on_hand(history, &other, account),
+                history => current(history, &other, account).map(|now| now.total),
             },
         };
-        match total {
-            None => return Err(Undone::Refused(UNREADABLE.into())),
-            Some(1..) => return Err(Undone::Refused(in_use(company, number))),
-            Some(_) => {}
-        }
+        let words = match total {
+            None => UNREADABLE.to_owned(),
+            Some(1..) => in_use(company, number),
+            Some(_) => continue,
+        };
+        return Err(Undone::Refused(format!("{words} {NOTHING_ADDED}")));
     }
     Ok(())
 }

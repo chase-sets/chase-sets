@@ -11,6 +11,7 @@ pub mod plan;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 pub mod selection;
+pub mod slab;
 pub mod snapshot;
 #[cfg(test)]
 mod tests;
