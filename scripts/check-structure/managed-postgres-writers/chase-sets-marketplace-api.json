@@ -1,7 +1,7 @@
 {
   "dir": "bounded-contexts/marketplace/features/listings/api/marketplace-api",
-  "holds": "The native Marketplace routes read a seller's listings, their terms, evidence and batches, the stock behind them, what a product is offered for, the offers of buyers with what each lets be done and pays with, the reviews of accounts, how reliably a seller ships, the stock not listed yet and the policies of evidence and of the listing gate. They store reviews with their updates, replies and reveals, and reports of reviews, each under the name its caller gave it.",
-  "manifest": "fc705394f3531adddd8f2770642b11132563bd3f3c24379615c9be8001235b89",
+  "holds": "The native Marketplace routes read a seller's listings, their terms, evidence and batches, the stock behind them, what a product is offered for, the offers of buyers with what each lets be done and pays with, the reviews of accounts, how reliably a seller ships, the stock not listed yet and the policies of evidence and of the listing gate. They store reviews with their updates, replies and reveals, and reports of reviews, each under the name its caller gave it, a seller's order capacity and time away, and documents of both policies. They write the rows of a review of stock not listed yet and of what a guest would sell.",
+  "manifest": "03d45761dcd8c55f46ecde72d7f5bef2fe0f53a2ab21aa587c58ef4261a92ba6",
   "through": [
     "chase-sets-api-mounts",
     "chase-sets-event-store",
@@ -15,7 +15,9 @@
     "chase-sets-marketplace-review-moderation-runner",
     "chase-sets-marketplace-review-support-runner",
     "chase-sets-marketplace-review-sweeps-runner",
+    "chase-sets-marketplace-seller-availability-sweeps-runner",
     "chase-sets-marketplace-seller-metrics-runner",
+    "chase-sets-policy-documents",
     "chase-sets-projection-runner"
   ],
   "consumers": {
@@ -27,12 +29,14 @@
     "src/changes.rs": "9ddded80e74f8d772da141629dc569e8173d42ab3c4005ccfc55b05cdb821e28",
     "src/consent.rs": "b215b34eaa6d223f9acb73e8f8df55bfa0244cfedcf5f59d913792b85a13479a",
     "src/documents.rs": "09cb5987fa90e793ffc5dd6995ff4b12d6ae95ae90579bc07d9b6f4e08671479",
+    "src/drafts.rs": "da014843e66e3c2f728e0cd183daa11ac9cc227496ce7ace2f296aca8ac6a29f",
     "src/evidence.rs": "8f3daa6299a489ceec75c5c5c5f121fd78fe58482dd1fcb368bc326eeb08d29a",
     "src/evidence_policy.rs": "fd51b6bf9e86e848da6cf0916153a996ca25636cf9463a0f11bdfaa8c071f400",
+    "src/evidence_rules.rs": "1b54d3c3cb81beb98f9e7cc984240866b0ac1cbf2b721c799ae85d3b7925fa70",
     "src/fees.rs": "a39e3b9a4a7323f622bf74aa6da6e9025326b64a14d455c81b2d86981d93f54f",
-    "src/gate.rs": "c94dfa7b7f04d4f9455196d89cd7a0f7f40b14e31aa2ee1ac53cd717b50f577a",
-    "src/incumbent_tests.rs": "b1bf4d7cf78dab67d2b617646d210929b0fc766b6166d058ebb9cc57e4847a82",
-    "src/lib.rs": "5691f66c9e1ad54a34c24c13fe555193fec5ebb5bc6e05495ad7fd05df0db91d",
+    "src/gate.rs": "d6093f4e6d0e5f5787f22acd62d9ddf7f481cb8d5f473740c23c1216af4daa9e",
+    "src/incumbent_tests.rs": "09b26ae1b68b67c7030a0b5a00f056a020f2dc014db23973cd2d494e3ba7869e",
+    "src/lib.rs": "962ed8af73495f67e3311b351b6cabd5a52fc561d4510424837f52b63726a531",
     "src/listing.rs": "4d02f9c2895856495670e81b19b47f68a6d1b39cfabd4d707ab8447bbd7f1bd4",
     "src/listings.rs": "a9ef4f8f035227138f2552a41cb2555011f41fa8ac8db37099e381eb1d09aaf5",
     "src/metrics.rs": "716586bbc6b46a0bbc36adac817ce7fe06e5f45e8083c4d8bc2ea5e365371e2d",
@@ -44,10 +48,13 @@
     "src/public.rs": "93646d522c785b7944f7cbc940a50f8701ee772a43032bb63dcbe66979d18793",
     "src/reports.rs": "496166788511f1efe0ee5bdc5d0fa91379917d455e997b715359d771b9403b4c",
     "src/reviews.rs": "5459969c3102dc514ccf0d8b04d89e82c2ab4f03cdb302739ab0d9041f05b1af",
-    "src/routes.rs": "373d74e9b0bff8e9a27f1d110602c5e8588f2b5a1a169fafd446affce28f4d37",
+    "src/routes.rs": "f396c045f6648ca69f1210447dcf4a1e5488054f32de3d8d41291dbe7ab7a87c",
+    "src/seller_settings.rs": "1e76e360410fc2d38591858db68c7b664d3495d25fcdc18466b7c80bfa971d10",
     "src/streams.rs": "36aff93b85b9f76efedc41881cf869344e3d78f35d77051acf6fb66e6fc22ac1",
     "src/supply.rs": "477c3012fc5df53204cf6da5699752931b2561bff9cb9fcd02435c0149a93e78",
     "src/targets.rs": "b2bc423e9b0195a9df3156388bb68d012dd3629a962b550efd9b0fa9041d7049",
-    "src/unlisted.rs": "e6a800f9fcbe2f07b0fce5ee1517141eedf61d3b22df036b77fb105d8415cfb6"
+    "src/time_away.rs": "52c6e1ce41621a3ff280b8a8bf574ea50ae8d062c919608e050900f2584583ee",
+    "src/unlisted.rs": "56970ecfdcd7e3bdce04ca506978c79d35c2aaa2b3409bcf7ac5c4eafdce0c55",
+    "src/unlisted_changes.rs": "f1ddfdc5f488f955445d6a745449b847dc9a1b18b1f9de02af6a8d709bf59ce7"
   }
 }
