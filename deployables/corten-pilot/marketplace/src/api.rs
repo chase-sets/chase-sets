@@ -10800,19 +10800,8 @@ pub struct SupportCaseRow {
     pub seller_condition_attestation_due_at: Option<String>,
     pub checklist: Vec<SupportChecklistItem>,
     pub return_shipping: Option<ReturnShipping>,
-    pub return_refund_gate_status: Option<String>,
-    pub return_refund_release_due_at: Option<String>,
     #[serde(rename = "returnEnding")]
     pub return_ending: Option<ReturnEnding>,
-}
-
-impl SupportCaseRow {
-    /// When the seller's time to check a returned item ends, while it runs.
-    pub fn check_by(&self) -> Option<&str> {
-        self.return_refund_release_due_at.as_deref().filter(|_| {
-            self.return_refund_gate_status.as_deref().and_then(ReturnCheck::of) == Some(ReturnCheck::Open)
-        })
-    }
 }
 
 /// Where a case's remedy stands for the list's side (`CustomerRemedyState`).
@@ -10915,13 +10904,13 @@ impl ReturnShipping {
     }
 }
 
-/// The seller's look at a returned item, which the refund waits for.
+/// What the refund of a returned item waits for once the item is back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ReturnCheck {
-    /// The seller may still say that something is wrong with it.
+    /// The time its seller has to check it.
     Open,
-    /// The seller did, and support has to act.
+    /// Support: the seller said that something is wrong with it.
     Disputed,
 }
 

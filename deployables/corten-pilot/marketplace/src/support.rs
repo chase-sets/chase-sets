@@ -39,8 +39,8 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    api::{ParticipantWrite, ReturnCheck, SupportCalls as _, SupportChecklistItem, SupportRequest, segment},
-    app::{SUPPORT_MANAGE, Shared, read_failed, sign_in, url},
+    api::{ParticipantWrite, SupportCalls as _, SupportChecklistItem, SupportRequest, segment},
+    app::{Shared, read_failed, sign_in, url},
     auth::{SupportMember, Viewer},
     cart_attempt::attempt_id,
     clock::Clock,
@@ -111,8 +111,6 @@ pub fn terminal(status: &str) -> bool {
     matches!(status, "resolved" | "closed" | "cancelled")
 }
 
-/// The seller's word that something is wrong with a returned item.
-pub const OBJECTION: &str = "return-condition-dispute";
 const REVIEW: &str = "request-support-review";
 const SUPPORT_NOTE: &str = "support-note";
 
@@ -217,7 +215,7 @@ pub fn timeline(request: &SupportRequest) -> Vec<Moment> {
 /// A form filled again after a refusal: which form, and what was typed.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Draft {
-    /// `evidence:<item>`, `response`, `cancel` or `return-condition-dispute`.
+    /// `evidence:<item>`, `response` or `cancel`.
     pub form: String,
     pub evidence_type: String,
     pub response_type: String,
@@ -262,10 +260,6 @@ pub struct SupportScreen {
     /// Whether Request support review is offered.
     pub review: bool,
     pub cancel: bool,
-    /// Whether the seller is asked to say if something is wrong with the item the buyer returned.
-    pub objection: bool,
-    /// Whether the time to check it is over. The API takes an objection until the refund is let go.
-    pub check_late: bool,
     pub timeline: Vec<Moment>,
     /// What the last write did, from the address (`evidence`, ...).
     pub action: Option<String>,
@@ -320,7 +314,6 @@ pub fn screen(
         Vec::new()
     };
     let due = policy.deadline_at.clone();
-    let check_by = request.return_refund_release_due_at.as_deref().and_then(parse_timestamp);
     SupportScreen {
         viewer_role: role,
         account: account.to_owned(),
@@ -331,9 +324,6 @@ pub fn screen(
         responses,
         review: allows("escalate"),
         cancel: allows("cancel"),
-        // The policy names nothing for a case that is over, which a return's usually is by now.
-        objection: role == Role::Seller && request.return_check() == Some(ReturnCheck::Open),
-        check_late: check_by.is_some_and(|at| at <= now),
         prompts,
         timeline: timeline(&request),
         action,
@@ -358,7 +348,7 @@ fn result_of(action_kind: &str) -> Option<&'static str> {
         "escalate" => "escalated",
         "cancel" => "cancelled",
         "close" => "closed",
-        OBJECTION => "return-condition-disputed",
+        "return-condition-dispute" => "return-condition-disputed",
         "open-support-request" => "opened",
         _ => return None,
     })
@@ -488,12 +478,6 @@ fn participant_write(
             };
             Ok(write("cancel", format!("/{id}/cancel"), json!({ "reason": reason }), &[("reason", json!(reason))]))
         }
-        OBJECTION if role == Role::Seller.as_str() => {
-            let Some(reason) = text(&input.reason, 4000) else {
-                return Err(NotSent(p.support_reason_required(), true));
-            };
-            Ok(write(OBJECTION, format!("/{id}/{OBJECTION}"), json!({ "reason": reason }), &[("reason", json!(reason))]))
-        }
         _ => Err(NotSent(t.route_action_unsupported(), false)),
     }
 }
@@ -546,9 +530,7 @@ fn draw(
     let Some(role) = viewer_role(&request, account) else {
         return Err(corten::Error::new("not a participant").with_status(StatusCode::NOT_FOUND));
     };
-    let mut screen = screen(request, role, account, SystemTime::now(), action, said);
-    // A team member who may only read the case is not asked for what the API would refuse.
-    screen.objection &= viewer.actor.can(SUPPORT_MANAGE);
+    let screen = screen(request, role, account, SystemTime::now(), action, said);
     let t: SupportMsg = req.t();
     let reference = &screen.request.display_reference;
     let title =
@@ -672,7 +654,7 @@ pub(crate) async fn write(
 fn redraft(input: &SupportInput) -> Option<Draft> {
     let form = match input.intent.as_str() {
         "evidence" => format!("evidence:{}", input.item),
-        "response" | "cancel" | OBJECTION => input.intent.clone(),
+        "response" | "cancel" => input.intent.clone(),
         _ => return None,
     };
     Some(Draft {
