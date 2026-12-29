@@ -322,7 +322,7 @@ async fn made(
         return Ok(Refused::Incomplete.told());
     };
     match receipt(attempt, &history) {
-        Ok(Some(last)) => return Ok(adopted(maker, asked, last)),
+        Ok(Some(version)) => return Ok(asked.told(account, version)),
         Ok(None) => {}
         Err(refused) => return Ok(refused.told()),
     }
@@ -348,7 +348,7 @@ async fn made(
                 .ok()
                 .and_then(|history| receipt(attempt, &history).ok()?);
             match first {
-                Some(last) => Ok(adopted(maker, asked, last)),
+                Some(version) => Ok(asked.told(account, version)),
                 None => Err(error.into()),
             }
         }
@@ -386,8 +386,9 @@ async fn stored(
     Ok(stored.into_iter().flatten().collect())
 }
 
-/// The last event an earlier send of it stored.
-fn receipt(attempt: &Attempt, history: &History) -> Result<Option<Stored>, Refused> {
+/// The version an earlier send of it left the stream at. The first answer alone names the events, as in the
+/// TypeScript.
+fn receipt(attempt: &Attempt, history: &History) -> Result<Option<i64>, Refused> {
     let prefix = format!("{}:", attempt.prefix());
     let events = history.facts.iter().zip(&history.origins);
     let own: Vec<_> = events
@@ -403,27 +404,12 @@ fn receipt(attempt: &Attempt, history: &History) -> Result<Option<Stored>, Refus
         .collect();
     match (attempt.receipt(&history.facts, &stamped), own.last()) {
         (None, _) => Ok(None),
-        (Some(Decision::Succeeded { .. }), Some((fact, origin))) => Ok(Some(Stored {
-            id: fact.id.clone(),
-            version: fact.version,
-            position: fact.position,
-            kind: fact.kind.clone(),
-            payload: fact.payload.clone(),
-            metadata: origin.metadata.clone(),
-            performed_by_user_id: origin.user.clone(),
-            for_account_id: origin.account.clone(),
-        })),
+        (Some(Decision::Succeeded { .. }), Some((fact, _))) => Ok(Some(fact.version)),
         (Some(Decision::Conflict(_)), _) => Err(Refused::Conflict),
         _ => Err(Refused::Incomplete),
     }
 }
 
-/// The answer the first send had, which names the last of its events alone.
-fn adopted(maker: &Maker, asked: &Asked, last: Stored) -> Answer {
-    let version = last.version;
-    maker.commits.record(NAME, &[last]);
-    asked.told(maker.account(), version)
-}
 /// What each refusal is called in `listingErrorContract`, and how it is told.
 #[cfg(test)]
 pub fn told() -> [(&'static str, u16, String, String); 8] {
@@ -635,8 +621,7 @@ mod tests {
         let (_, other) = asked(Step::Limit, json!({ "maxOpenOrders": 8 })).unwrap();
         let set = (SET, json!({ "accountId": ACCOUNT, "maxOpenOrders": 7 }));
         let kept = history(Some(&first), std::slice::from_ref(&set));
-        let last = receipt(&first, &kept).unwrap().unwrap();
-        assert_eq!((last.version, last.position), (1, 70));
+        assert_eq!(receipt(&first, &kept), Ok(Some(1)));
         assert_eq!(receipt(&other, &kept), Err(Refused::Conflict));
         assert_eq!(receipt(&first, &history(None, &[set])), Ok(None));
         let odd = history(Some(&first), &[("other", json!({}))]);

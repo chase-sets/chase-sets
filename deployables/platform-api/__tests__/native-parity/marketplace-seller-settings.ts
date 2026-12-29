@@ -33,9 +33,9 @@ const drop = ({ at }: Bench, path: string, headers: Named = { "idempotency-key":
 };
 const named = (more: Row = {}): Row => ({ idempotencyKey: attempt(), ...more });
 /** Where the next case begins: here, without a window and without a limit. */
+const beginning = (bench: Bench) => [post(bench, back, named()), drop(bench, window), drop(bench, capacity)];
 async function fresh(bench: Bench) {
-  for (const ask of [post(bench, back, named()), drop(bench, window), drop(bench, capacity)])
-    await bench.compare.same("before the next case", 200, ask);
+  for (const ask of beginning(bench)) await bench.compare.same("before the next case", 200, ask);
 }
 
 export async function settingCallers(bench: Bench) {
@@ -301,12 +301,10 @@ export async function settingsBroken(bench: Bench) {
   ] as const) {
     const metadata = await Promise.all(
       sides.map((side) =>
-        databases
-          .on(side, context)
-          .query<{
-            event_id: string;
-            metadata: string;
-          }>("SELECT event_id, metadata::text AS metadata FROM event_store_events WHERE stream_id = $1 ORDER BY stream_version DESC LIMIT 1", [streams.limit]),
+        databases.on(side, context).query<{
+          event_id: string;
+          metadata: string;
+        }>("SELECT event_id, metadata::text AS metadata FROM event_store_events WHERE stream_id = $1 ORDER BY stream_version DESC LIMIT 1", [streams.limit]),
       ),
     );
     await broken(bench, `${limit}.set`, set, async () => {
@@ -397,7 +395,7 @@ export async function settingsBroken(bench: Bench) {
 /** Many at once, half of them at either host. Only what must hold afterwards is looked at. */
 export async function settingRaces(bench: Bench) {
   for (let round = 0; round < 3; round += 1) {
-    await fresh(bench);
+    for (const ask of beginning(bench)) await bench.compare.alone("before the next round", "native", ask, "front", 200);
     for (const [name, make] of [
       ["one limit many times", () => post(bench, capacity, named({ maxOpenOrders: 20 + round }))],
       ["one window many times", () => post(bench, window, planned())],

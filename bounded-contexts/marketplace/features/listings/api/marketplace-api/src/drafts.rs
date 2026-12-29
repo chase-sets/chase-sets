@@ -20,6 +20,12 @@ pub const SURFACE: &str = "marketplace.anonymous-listing-draft.capture";
 /// The header that names a guest.
 const GUEST: &str = "x-marketplace-anonymous-listing-draft-id";
 
+/// A draft as `SELECT *` gives it to the TypeScript, whose driver reads `numeric` as text.
+const COLUMNS: &str = "intent_id, anonymous_owner_id, source_path, catalog_item_id, product_id, \
+    selected_options, product_summary, price_amount::text AS price_amount, price_currency_code, quantity_cap, \
+    max_units_per_order, max_units_per_day, max_units_per_customer_account, status, claimed_account_id, \
+    claimed_at, expires_at, created_at, updated_at";
+
 const EXPIRE: &str = "UPDATE marketplace_anonymous_listing_draft_intents \
     SET status = 'expired', updated_at = now() \
     WHERE anonymous_owner_id = $1 AND status = 'active' AND expires_at <= now()";
@@ -37,7 +43,7 @@ const RENEW: &str = "UPDATE marketplace_anonymous_listing_draft_intents \
     AND max_units_per_day IS NOT DISTINCT FROM $9::integer \
     AND max_units_per_customer_account IS NOT DISTINCT FROM $10::integer \
     ORDER BY updated_at DESC LIMIT 1) \
-    RETURNING *";
+    RETURNING {columns}";
 
 /// None where the guest has as many as the policy allows.
 const KEEP: &str = "INSERT INTO marketplace_anonymous_listing_draft_intents ( \
@@ -49,14 +55,14 @@ const KEEP: &str = "INSERT INTO marketplace_anonymous_listing_draft_intents ( \
     WHERE ( \
     SELECT count(*) FROM marketplace_anonymous_listing_draft_intents \
     WHERE anonymous_owner_id = $1 AND status = 'active' AND expires_at > now()) < $15 \
-    RETURNING *";
+    RETURNING {columns}";
 
 const CLAIM: &str = "UPDATE marketplace_anonymous_listing_draft_intents \
     SET status = 'claimed', claimed_account_id = $3, claimed_at = now(), updated_at = now() \
     WHERE intent_id = $1 AND anonymous_owner_id = $2 AND status = 'active' AND expires_at > now() \
-    RETURNING *";
+    RETURNING {columns}";
 
-const CLAIMED: &str = "SELECT * FROM marketplace_anonymous_listing_draft_intents \
+const CLAIMED: &str = "SELECT {columns} FROM marketplace_anonymous_listing_draft_intents \
     WHERE intent_id = $1 AND anonymous_owner_id = $2 AND status = 'claimed' AND claimed_account_id = $3";
 
 /// `listingErrorContract`, and the guest who is not named.
@@ -140,10 +146,10 @@ pub async fn keep(db: &Pool, guest: &str, body: Body) -> Result<Answer, Failed> 
         Bind::Maybe(draft.summary.as_deref()),
         Bind::Whole(days),
     ];
-    let mut kept = rows::all(db, RENEW, &binds).await?;
+    let mut kept = drafts(db, RENEW, &binds).await?;
     if kept.is_empty() {
         binds.extend([Bind::Text(&id), Bind::Whole(most)]);
-        kept = rows::all(db, KEEP, &binds).await?;
+        kept = drafts(db, KEEP, &binds).await?;
     }
     Ok(match kept.pop() {
         Some(row) => Answer::new(StatusCode::CREATED, told(row)),
@@ -155,14 +161,18 @@ pub async fn keep(db: &Pool, guest: &str, body: Body) -> Result<Answer, Failed> 
 pub async fn claim(db: &Pool, guest: &str, id: &str, account: &str) -> Result<Answer, Failed> {
     rows::all(db, EXPIRE, &[Bind::Text(guest)]).await?;
     let binds = [Bind::Text(id), Bind::Text(guest), Bind::Text(account)];
-    let mut claimed = rows::all(db, CLAIM, &binds).await?;
+    let mut claimed = drafts(db, CLAIM, &binds).await?;
     if claimed.is_empty() {
-        claimed = rows::all(db, CLAIMED, &binds).await?;
+        claimed = drafts(db, CLAIMED, &binds).await?;
     }
     Ok(match claimed.pop() {
         Some(row) => Answer::ok(told(row)),
         None => Refused::Rejected.told(),
     })
+}
+
+async fn drafts(db: &Pool, sql: &str, binds: &[Bind<'_>]) -> Result<Vec<Row>, Failed> {
+    rows::all(db, &sql.replace("{columns}", COLUMNS), binds).await
 }
 
 /// `normalizeAnonymousListingDraftRow`

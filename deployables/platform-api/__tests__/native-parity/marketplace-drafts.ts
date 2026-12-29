@@ -115,7 +115,7 @@ export async function draftRefusals(bench: Bench) {
   // The page asks for JSON, and a form is no draft either.
   const form = { ...keep(bench, guest, "priceCurrencyCode=USD") };
   await compare.same("a draft that is a form", 400, form);
-  await compare.same("a draft nobody can read", 404, at(`${drafts}/ldi_1`, "nobody"));
+  await compare.same("a draft nobody can read", 404, at(`${drafts}/ldi_1`, "nobody"), { relayed: true });
   compare.note("drafts that are none", (await kept(bench, "nothing")) === 0 ? null : "are kept");
 }
 

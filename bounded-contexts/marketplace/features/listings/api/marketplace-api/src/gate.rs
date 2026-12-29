@@ -162,7 +162,8 @@ fn failed(stop: Stop) -> Failed {
     }
 }
 
-/// `policyValueFromBody` as a policy: none where a number is out of its limits.
+/// `policyValueFromBody` as a policy: none where a number is out of its limits. What is no number at all fails,
+/// as in `encodePolicyValue`, before any limit is looked at.
 fn asked(body: body::Fields<'_>) -> Result<Option<Value>, Stop> {
     let mut numbers = Vec::new();
     for limit in &LIMITS {
@@ -173,6 +174,9 @@ fn asked(body: body::Fields<'_>) -> Result<Option<Value>, Stop> {
         } else {
             usual as f64
         });
+    }
+    if !numbers.iter().all(|number| number.is_finite()) {
+        return Err(Stop::refused("a limit is no number"));
     }
     let whole = LIMITS.iter().zip(numbers).map(|(limit, number)| {
         let number = limit.whole(number)?;
@@ -246,13 +250,18 @@ mod tests {
         assert_eq!(asked(&body).unwrap().unwrap()["maxListingEvidenceCount"], 7);
         for (name, value) in [
             ("maxActiveAnonymousListingDrafts", Value::Null),
-            ("maxListingEvidenceCount", json!("ten")),
             ("maxListingEvidenceCount", json!("")),
             ("maxListingEvidenceTotalBytes", json!(1.5)),
         ] {
             let mut body = stored();
             body[name] = value;
             assert_eq!(asked(&body).unwrap(), None, "{body}");
+        }
+        for value in [json!("ten"), json!({}), json!([1, 2]), json!("Infinity")] {
+            let mut body = stored();
+            body["anonymousListingDraftTtlDays"] = json!(0);
+            body["maxListingEvidenceCount"] = value;
+            assert!(asked(&body).is_err(), "{body}");
         }
         assert_eq!(asked(&json!([])).unwrap(), None);
         body["evidenceGarbageCollectionSafeDelayHours"] = json!({ "valueOf": 1, "toString": 1 });
