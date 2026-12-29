@@ -437,15 +437,28 @@ function buildSearchFilter(params: DiscoverySearchParams, options: SearchFilterB
     }
 
     // Whole games share their dimension values, so each distinct list is compared once and the
-    // items are found by their list's key.
+    // items are found by their list's key. The walk goes from one key to the next larger one in
+    // the index, so it reads one row per list and not every item.
     conditions.push(
       `${itemColumn("dimension_list_key")} = ANY(ARRAY(
+         WITH RECURSIVE list AS (
+           (SELECT dimension_list_key, dimension_filter_values
+            FROM discovery_search_items
+            ORDER BY dimension_list_key
+            LIMIT 1)
+           UNION ALL
+           SELECT following.dimension_list_key, following.dimension_filter_values
+           FROM list
+           CROSS JOIN LATERAL (
+             SELECT dimension_list_key, dimension_filter_values
+             FROM discovery_search_items
+             WHERE dimension_list_key > list.dimension_list_key
+             ORDER BY dimension_list_key
+             LIMIT 1
+           ) AS following
+         )
          SELECT list.dimension_list_key
-         FROM (
-           SELECT DISTINCT ON (dimension_list_key) dimension_list_key, dimension_filter_values
-           FROM discovery_search_items
-           ORDER BY dimension_list_key
-         ) AS list
+         FROM list
          WHERE ${facetElementMatchSql("list.dimension_filter_values", "dimensionId", "optionId", paramIndex)}
        ))`,
     );

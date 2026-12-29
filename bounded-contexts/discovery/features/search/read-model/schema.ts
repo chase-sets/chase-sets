@@ -511,8 +511,26 @@ $$`,
     statements: [
       `SET lock_timeout = '5s'`,
       discoverySearchDimensionListKeySql,
-      `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_items_dimension_list_key_idx
+      // Only a second attempt finds this index: on the table a rebuild retired.
+      `DROP INDEX CONCURRENTLY IF EXISTS discovery_search_items_dimension_list_key_idx`,
+      `CREATE INDEX CONCURRENTLY discovery_search_items_dimension_list_key_idx
   ON discovery_search_items (dimension_list_key)`,
+      // Without the index Search reads every item once per list. A rebuild that copied the table
+      // before the index existed swaps in one without it, so wait for a running rebuild, then look.
+      // The bootstrap retries this error like a lock timeout.
+      `DO $$
+BEGIN
+  LOCK TABLE discovery_search_items IN ACCESS EXCLUSIVE MODE;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_index
+    WHERE indrelid = 'discovery_search_items'::regclass
+      AND indisvalid
+      AND pg_get_indexdef(indexrelid) LIKE '% USING btree (dimension_list_key)'
+  ) THEN
+    RAISE lock_not_available USING MESSAGE = 'A rebuild replaced discovery_search_items while its dimension list index was built.';
+  END IF;
+END
+$$`,
     ],
   },
 ];

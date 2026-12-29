@@ -167,7 +167,7 @@ fn the_typescript_is_the_one_this_follows() {
             SEARCH_QUERIES,
             "function listingSummarySql(",
             "\nexport async function lookupDiscoveryCorrectionTerms(",
-            0xb0c2_6a5b_6994_f985,
+            0x7039_c97b_72e1_f409,
         ),
         (
             SEARCH_QUERIES,
