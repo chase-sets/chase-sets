@@ -2,6 +2,7 @@ use super::*;
 
 const CLAMP: &str = include_str!("../../runtime.ts");
 const LISTINGS: &str = include_str!("../../../../listings/api/runtime.ts");
+const DOMAIN: &str = include_str!("../../../../listings/domain/domain.ts");
 const ATTEMPT: &str = include_str!("../../../../listings/api/listing-attempt.ts");
 const RECOVERY: &str = include_str!("../../../../mutation-recovery/domain/contracts.ts");
 
@@ -131,21 +132,77 @@ fn only_an_attempts_own_events_are_its_receipt() {
 }
 
 #[test]
-fn an_attempt_is_last_when_the_last_event_has_its_id() {
+fn an_attempt_made_a_version_when_that_event_has_its_id() {
     let attempt = RUN.attempt(Act::Pause, "lst_1", 2);
     let mut history = paused(DARK);
-    assert!(!attempt.is_last(&history));
+    assert!(!attempt.made(&history, 3));
     history[2].id = format!("{}:0", attempt.prefix);
-    assert!(attempt.is_last(&history));
+    assert!(attempt.made(&history, 3));
+    assert!(!attempt.made(&history, 2) && !attempt.made(&history, 4));
     history[2].id = format!("{}0:0", attempt.prefix);
-    assert!(!attempt.is_last(&history));
-    history[1].id = format!("{}:0", attempt.prefix);
-    assert!(!attempt.is_last(&history));
-    assert!(!attempt.is_last(&[]));
+    assert!(!attempt.made(&history, 3));
+    assert!(!attempt.made(&[], 1));
+}
+
+/// The versions a dark pause stands from and to, after these events that follow it.
+#[test]
+fn orders_move_a_dark_pause_and_do_not_end_it() {
+    let after = |events: &[(&str, Value)]| {
+        let mut all = vec![
+            ("created", created()),
+            ("published", json!({})),
+            ("paused", json!({ "reason": DARK })),
+        ];
+        all.extend(events.iter().cloned());
+        RUN.pause(&history(&all), "lst_1").unwrap().unwrap()
+    };
+    let stands = |since, version, sold_out| Pause {
+        since,
+        version,
+        sold_out,
+    };
+    let used = |cap: i64| {
+        let order = json!({ "orderId": "ord_1", "units": -1 });
+        (
+            "quantity-cap-updated",
+            json!({ "quantityCap": cap, "quantityUse": order }),
+        )
+    };
+    let typed = |cap: i64| ("quantity-cap-updated", json!({ "quantityCap": cap }));
+    let sold = |before: &str| {
+        let order = json!({ "orderId": "ord_1", "units": -1 });
+        let reasons =
+            json!({ "reason": "quantity-sold", "reasonBeforeSold": before, "quantityUse": order });
+        ("paused", reasons)
+    };
+    let dark = || ("paused", json!({ "reason": DARK }));
+
+    assert_eq!(after(&[]), stands(Some(3), 3, false));
+    assert_eq!(after(&[used(1)]), stands(Some(3), 4, false));
+    assert_eq!(after(&[sold(DARK)]), stands(Some(3), 4, true));
+    // Anything that happens to a sold-out listing carries it on.
+    assert_eq!(
+        after(&[sold(DARK), typed(2), dark()]),
+        stands(Some(3), 6, false)
+    );
+    // A change by the seller, or the seller's own pause, does not.
+    assert_eq!(after(&[typed(1)]), stands(Some(4), 4, false));
+    let seller = || ("paused", json!({ "reason": "seller" }));
+    assert_eq!(after(&[seller()]), stands(None, 4, false));
+    assert_eq!(after(&[seller(), sold("seller")]), stands(None, 5, true));
+    assert_eq!(after(&[seller(), dark()]), stands(Some(5), 5, false));
+    // It was let go while sold out.
+    let ended = ("paused", json!({ "reason": "quantity-sold" }));
+    assert_eq!(after(&[sold(DARK), ended]), stands(None, 5, true));
+
+    let moved = stands(Some(3), 5, false);
+    let held = [2, 3, 5, 6].map(|version| moved.stands_from(version));
+    assert_eq!(held, [false, true, true, false]);
+    assert!(!stands(None, 5, true).stands_from(5));
 }
 
 #[test]
-fn a_run_holds_only_its_accounts_listing_at_the_version_it_paused() {
+fn a_run_holds_only_its_accounts_listing_whose_pause_stands() {
     assert!(holds(&paused(DARK), 3));
     assert!(!holds(&paused(DARK), 2));
     assert!(!holds(&paused(DARK), 4));
@@ -214,7 +271,9 @@ fn the_statements_are_the_incumbents() {
     use crate::postgres::*;
     let plain = |sql: &str| sql.split_whitespace().collect::<Vec<_>>().join(" ");
     let incumbent = plain(CLAMP);
-    for sql in [CLAMPS, ENGAGED, DROPPED, OWNER, RECOVERY, RELEASED] {
+    for sql in [
+        CLAMPS, ENGAGED, DROPPED, OWNER, RECOVERY, RELEASED, OTHERS, LET_GO, FOLLOWED,
+    ] {
         assert!(incumbent.contains(&plain(sql)), "{sql}");
     }
 }
@@ -245,7 +304,7 @@ fn the_decisions_are_the_incumbents() {
                 "async function markPendingEngaged(",
                 "async function readCandidates(",
             ),
-            "a031c1b753ab97868cc093466a2ffd5725c35e1b5a42c6c6429d7b73a037c723",
+            "8bc8ee17f5b0ad99f81b8f84455e107ec9136295c8b8fa8409379b73cacadcde",
         ),
         (
             "assertRequestedListings",
@@ -282,6 +341,42 @@ fn the_decisions_are_the_incumbents() {
                 "const services: MarketplaceListingServices = {",
             ),
             "5cee999c4049b721abbe449ba2c7c132642aba0295c5b7ffe6e08ec4342900a0",
+        ),
+        (
+            "readInboundDarkPause",
+            between(
+                LISTINGS,
+                "async function readInboundDarkPause(",
+                "function unusableListingHistory(",
+            ),
+            "2a229ea193f53b363d329c51382d3e429b1a3979256fee87a983040fe04b663f",
+        ),
+        (
+            "endInboundDarkPause",
+            between(
+                LISTINGS,
+                "endInboundDarkPause: async (",
+                "updateListingQuantityCap: async (",
+            ),
+            "2c000e4a37dfefce32fa142b8b8a7c16cede6ac1f31a7983283a6cb90b20887d",
+        ),
+        (
+            "isListingInboundDark",
+            between(
+                DOMAIN,
+                "export function isListingInboundDark(",
+                "/** Orders use up",
+            ),
+            "ac802628a54f88d92c14205d58f97b4b73a6a6f2b3c9fc25ac5596d9ca3e9aa0",
+        ),
+        (
+            "EndChannelInboundDark",
+            between(
+                DOMAIN,
+                "case \"EndChannelInboundDark\":",
+                "case \"UpdateListingPurchaseLimits\":",
+            ),
+            "f40bf2c49bc7e4644351009b4199fb56771c351e23eb5df328fdc1db3c83dc7f",
         ),
         (
             "publishListing",

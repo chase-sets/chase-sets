@@ -144,6 +144,16 @@ impl Listing {
     /// moderation runner folds first with every check it throws on. `None` for a
     /// listing that was never created, which the incumbent passes over.
     pub fn fold(history: &[Fact], id: &str, item: &str) -> Result<Option<Self>, Stop> {
+        Self::fold_each(history, id, item, |_, _| ())
+    }
+
+    /// The same, which tells `each` what every event since the creation left.
+    pub fn fold_each(
+        history: &[Fact],
+        id: &str,
+        item: &str,
+        mut each: impl FnMut(&Fact, &Self),
+    ) -> Result<Option<Self>, Stop> {
         let checked = moderation::fold(history).map_err(|stop| match stop {
             moderation::Stop::Poison => Stop::Poison,
             moderation::Stop::Data | moderation::Stop::Time => Stop::Stall,
@@ -157,7 +167,7 @@ impl Listing {
             let kind = event.kind.strip_prefix("marketplace.listing.");
             let kind = stalled(kind)?;
             if kind == "created" {
-                listing = Some(Self::created(data)?);
+                each(event, listing.insert(Self::created(data)?));
                 continue;
             }
             // An event before the creation is folded into the state the
@@ -191,6 +201,7 @@ impl Listing {
                 }
                 _ => {}
             }
+            each(event, listing);
         }
         let listing = stalled(listing)?;
         // Otherwise the incumbent writes to a stream other than the one it read.

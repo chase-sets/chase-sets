@@ -12,17 +12,25 @@ A run names its account, connection and id with the listings it was over. Each l
 it still holds is settled in one Marketplace transaction, which holds the listing's
 stream while it decides:
 
-1. A pause whose end was never recorded counts only when the listing's last event is
-   the run's own pause, by its id and its receipt. Otherwise the run holds nothing.
-2. A listing that another run holds too stays paused. This run gives up its share.
-3. A publication this run already made is recognized by its receipt, and is not made
+1. A sold-out listing has nothing to put back on sale, so the run lets it go. The last
+   run that holds it also ends the pause, so the listing can go on sale when it has units
+   again unless something else keeps it off.
+2. A pause whose end was never recorded counts only when it still stands and the event
+   that made it is the run's own, by its id and its receipt. Otherwise the run holds
+   nothing.
+3. A listing that another run holds too stays paused. This run gives up its share.
+4. A publication this run already made is recognized by its receipt, and is not made
    again.
-4. A listing goes back on sale at the version it was paused at, when it has a price, a
+5. A listing goes back on sale at the version its pause stands at, when it has a price, a
    certified Item and a shipping measure, its photos and seller satisfy the Listing
    Evidence Policy, and its item's stock has room for it beside the others on sale. Its
    requirements are recorded first, then the item's capacity and the publication.
-5. A listing that moved since is left as it is. The clamp's state becomes `recovery`. One
-   that is sold out is not published.
+6. A listing whose pause no longer stands is left as it is. The clamp's state becomes
+   `recovery`.
+
+A pause stands from the version that made it for as long as only orders, returned units
+and changes to a sold-out listing follow it. They move the listing's version, and every
+run that holds the pause then holds it at the new one.
 
 The ids and the metadata of a publication come from the run, the listing and the version,
 so a repeated release finds its own events. `Recovered` says how many listings the run
@@ -56,7 +64,7 @@ The parity spec of the job that calls it grants exactly these, on Marketplace:
 - A history that cannot be read and a failed statement are reported.
 - A run begins no listing but its first once its caller's time is over. The rest stays
   held, and is due again.
-- A listing at the version it was paused at that is not paused for a sync is refused.
+- A listing at the version its pause was recorded at that is not paused for a sync is refused.
 - A listing without a currency is refused before its requirements are recorded.
 - The incumbent stores an aggregate snapshot of a listing when the last one is a hundred
   events old. This port always reads the whole stream and stores none. A snapshot is a

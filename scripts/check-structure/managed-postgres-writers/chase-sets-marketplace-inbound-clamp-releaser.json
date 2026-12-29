@@ -3,8 +3,8 @@
   "holds": "Puts back on sale the listings an ended channel sync run still holds paused, with their capacity commitments, on a calling job's sessions of the shared runner.",
   "manifest": "8de75f744bc9f76bea40e50d3cfdee760943b87d0c105c6bb682381593274171",
   "consumers": {
-    "src/lib.rs": "d39c4f0602aa71b66012fb36f2c45e348dc40d76b444413e69197a5bbfe43d8e",
-    "src/postgres.rs": "cdc3e9a1a517f526e0e9d3536b05952146c4f333682cbb8be808d0ce4b2dff5f",
-    "src/tests.rs": "44aaf09b31f644a183e6ffc8eb818034cff14f7373678e224dabd83cb76ebdf9"
+    "src/lib.rs": "203a710e213b2aeb0860430dc1e0b176cd9fac57409713feba03937c406555e0",
+    "src/postgres.rs": "fc8a32ba6fc3f0ffbd7114815281fe881a9e991be02d5c42c82bfba8f196640d",
+    "src/tests.rs": "6df79ad4d3f1a9c92c201928d8f85bdf6ed00b8dc42d39df07a42e4f552cc73f"
   }
 }
