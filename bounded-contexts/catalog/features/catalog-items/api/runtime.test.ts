@@ -193,6 +193,39 @@ describe("Catalog Item publication runtime", () => {
     expect(harness.appends[0]?.events.map((event) => event.eventType)).toEqual(["catalog.catalog-item.published"]);
   });
 
+  it("tells an item's reader what it still needs before it can be published", async () => {
+    const told = async (publication: HarnessPublication, status = "draft") => {
+      const harness = await createHarness("current", false, rawItem, { ...publication, detailStatus: status });
+      const detail = await harness.services.getCatalogItemDetail("cat_1");
+      return detail?.display_identity_publication;
+    };
+
+    expect(await told({ aggregateBlueprintIds: [] })).toMatchObject({
+      precondition: { code: "blueprint-missing", missing_fields: [] },
+    });
+    expect(await told({ blueprintStatus: "draft" })).toMatchObject({
+      precondition: { code: "blueprint-inactive", missing_fields: [] },
+    });
+    const fields = { blueprintFieldRules: ["fld_name", "fld_gone"].map((fieldId) => ({ fieldId, required: true })) };
+    expect(await told(fields)).toMatchObject({
+      precondition: {
+        code: "fields-missing",
+        missing_fields: [
+          { field_id: "fld_name", name: "Card name" },
+          { field_id: "fld_gone", name: "unnamed field (fld_gone)" },
+        ],
+      },
+    });
+    expect(await told({})).toEqual({
+      status: "current-resolved",
+      reason_code: null,
+      missing_tokens: [],
+      retryable: false,
+      precondition: null,
+    });
+    expect(await told(fields, "active")).toMatchObject({ precondition: null });
+  });
+
   it("refuses a non-active blueprint from Catalog records despite conflicting legacy command values", async () => {
     const harness = await createHarness("current", false, rawItem, { blueprintStatus: "deprecated" });
 
@@ -541,6 +574,7 @@ type HarnessPublication = Readonly<{
   projectedBlueprintIds?: readonly (string | null)[];
   projectedFieldValues?: unknown;
   aggregateFieldValues?: readonly ItemFieldValue[];
+  detailStatus?: string;
 }>;
 
 const unusedBulkJobs = {} as CatalogAuthoringBulkJobServices;
@@ -608,6 +642,9 @@ async function createHarness(
   const db: PgQueryable = {
     query: async <T>(statement: string, params?: readonly unknown[]) => {
       sql.push(statement);
+      if (statement.includes("FROM catalog_admin_catalog_item_detail_pages")) {
+        return { rows: [{ catalog_item_id: "cat_1", status: publication.detailStatus }] as T[] };
+      }
       if (statement.includes("FROM catalog_display_templates")) {
         return {
           rows: [
