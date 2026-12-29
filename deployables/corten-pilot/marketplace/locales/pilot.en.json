@@ -2382,6 +2382,7 @@
   },
   "support": {
     "not_sent": "This support action was not sent.",
+    "delivery_unknown": "We’re still loading this order’s delivery details, so your request wasn’t sent. Try again in a few minutes.",
     "summary_required": "Enter a summary.",
     "reason_required": "Enter a reason.",
     "refund_required": "Enter the partial refund amount.",
