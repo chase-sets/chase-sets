@@ -871,6 +871,7 @@ dependencies = [
  "chase-sets-pricing-api",
  "chase-sets-projection-runner",
  "chase-sets-public-presence-api",
+ "chase-sets-realtime-lease",
  "chase-sets-settlement-api",
  "corten-run",
  "futures-util",
@@ -1028,6 +1029,13 @@ dependencies = [
  "http",
  "serde_json",
  "sha2 0.11.3",
+]
+
+[[package]]
+name = "chase-sets-realtime-lease"
+version = "0.1.0"
+dependencies = [
+ "tokio",
 ]
 
 [[package]]
