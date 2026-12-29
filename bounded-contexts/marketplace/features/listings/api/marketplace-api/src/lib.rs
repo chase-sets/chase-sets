@@ -1,21 +1,27 @@
-//! The reads of a seller's listings, of what a product is offered for, of the offers buyers make, of
-//! how a seller does, of the stock not listed yet and of the policy of evidence, for the platform API's
-//! native host. README.md lists them, those left to the TypeScript, and the database access they need.
+//! The reads of a seller's listings, of what a product is offered for, of the offers buyers make, of the
+//! reviews both write, of how a seller does and of the policies of listings, for the platform API's native
+//! host. README.md lists them, those left to the TypeScript, and the database access they need.
 
 mod account;
 mod batches;
+mod consent;
 mod documents;
 mod evidence;
 mod evidence_policy;
 mod fees;
+mod gate;
 #[cfg(test)]
 mod incumbent_tests;
 mod listing;
 mod listings;
 mod metrics;
+mod offer;
+mod offer_payment;
+mod offer_policies;
 mod offers;
 mod photos;
 mod public;
+mod reviews;
 mod routes;
 mod streams;
 mod supply;
@@ -32,6 +38,9 @@ use serde_json::{Map, Value, json};
 const NAME: &str = "marketplace";
 
 type Row = Map<String, Value>;
+
+/// The largest number JavaScript counts to one by one.
+const SAFE: f64 = 9_007_199_254_740_991.0;
 
 /// `activeSupplyHoldQuantityJoinSql`: what is held of `item`, a row of the seller's stock.
 const HELD: &str = "LEFT JOIN LATERAL ( \

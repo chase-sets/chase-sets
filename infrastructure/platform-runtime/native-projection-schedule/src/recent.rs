@@ -21,16 +21,12 @@ pub enum Ahead {
     /// The events were not all read.
     #[default]
     Unknown,
+    /// Nor will they be: they are too many.
+    Far,
     /// No event of a type it handles: where each member's checkpoint may move.
     Ignored(Vec<i64>),
     /// Where each member's last event of a type it handles is.
     Handled(Vec<Option<i64>>),
-}
-
-impl Ahead {
-    pub fn is_handled(&self) -> bool {
-        matches!(self, Ahead::Handled(_))
-    }
 }
 
 impl Recent {
@@ -80,7 +76,10 @@ pub fn ahead<'a>(members: impl IntoIterator<Item = Reading<'a>>) -> Ahead {
         }
         let read = member.recent.filter(|recent| recent.through == member.head);
         let Some(found) = read.and_then(|r| r.last_of(member.types, member.position)) else {
-            return Ahead::Unknown;
+            return match member.head - member.position > FURTHEST {
+                true => Ahead::Far,
+                false => Ahead::Unknown,
+            };
         };
         to.push(member.head);
         last.push(found);
@@ -133,6 +132,16 @@ mod tests {
             recent: None,
         };
         assert_eq!(ahead([unread]), Ahead::Unknown);
+        let far = |head| {
+            ahead([Reading {
+                types: &["other"],
+                position: 4,
+                head,
+                recent: None,
+            }])
+        };
+        assert_eq!(far(4 + FURTHEST), Ahead::Unknown);
+        assert_eq!(far(5 + FURTHEST), Ahead::Far);
     }
 
     #[test]
