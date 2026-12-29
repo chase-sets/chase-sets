@@ -2,8 +2,8 @@
 //! mounts.
 
 use crate::{
-    NAME, adjustments, attempts, cards, channel_skus, files, imports, items, location_changes, locations,
-    offline_sales, recovered, restock, switching, turnaround,
+    NAME, adjustments, attempts, cards, channel_skus, files, imports, items, location_changes,
+    locations, offline_sales, recovered, restock, switching, turnaround,
 };
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Mount,
@@ -375,7 +375,9 @@ mod tests {
             let told = answered(rule, "catalogItemIds=cat_1&group=needs-you").await;
             assert_ne!(told, Err(unhandled()), "{}", rule.path);
             match rule.path {
-                IMPORT_SOURCES | LEDGER_TEMPLATE => assert_eq!(told.unwrap().status, StatusCode::OK),
+                IMPORT_SOURCES | LEDGER_TEMPLATE => {
+                    assert_eq!(told.unwrap().status, StatusCode::OK)
+                }
                 // Whatever keeps a result from being told is answered alike.
                 ATTEMPT => assert_eq!(told.unwrap().status, StatusCode::NOT_FOUND),
                 path => assert!(told.is_err(), "{path}"),

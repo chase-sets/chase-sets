@@ -335,9 +335,7 @@ async fn a_handler_gets_the_request_and_its_answer_names_what_it_stored() {
 async fn a_file_is_sent_whole_or_in_chunks_and_a_part_is_never_taken_for_all_of_it() {
     let host = host().await;
     let named = ["content-", "transfer-encoding", "cache-control"];
-    let file = |method: &str, id: &str| {
-        request(&format!("{method} /api/lists/{id}/file"), &[], "")
-    };
+    let file = |method: &str, id: &str| request(&format!("{method} /api/lists/{id}/file"), &[], "");
     let kept = "cache-control: private, no-cache";
     let policy = "content-security-policy: default-src 'none'; frame-ancestors 'none'";
     let (status, headers, body) = ask(host, file("GET", "whole"), &named).await;

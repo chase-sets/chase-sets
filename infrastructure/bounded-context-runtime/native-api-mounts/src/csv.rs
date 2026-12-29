@@ -105,7 +105,10 @@ mod tests {
         );
         assert_eq!(
             line(Quotes::Always, &[]),
-            format!(r#""","a b","a,b","""","a""""b","{needed}","-1","{}""#, "\r\n")
+            format!(
+                r#""","a b","a,b","""","a""""b","{needed}","-1","{}""#,
+                "\r\n"
+            )
         );
     }
 

@@ -438,7 +438,12 @@ fn the_typescript_is_the_one_this_follows() {
             "\n  );\n",
             0xfd3d_7eba_6660_3e85,
         ),
-        (LEDGER, "export const ledgerHeader =", "\nconst columns", 0xc467_e135_12d0_f31a),
+        (
+            LEDGER,
+            "export const ledgerHeader =",
+            "\nconst columns",
+            0xc467_e135_12d0_f31a,
+        ),
         (LEDGER_ROUTES, "const uuid =", ";\n", 0x4e66_8b44_f98f_d500),
         (
             LEDGER_ROUTES,
@@ -976,9 +981,7 @@ fn a_kind_is_named_in_the_same_words() {
 const BASE: &str = "/api/inventory";
 
 /// A stream of events. `relayed` names the one list of a rule's own that is left as well.
-const LEFT: [&str; 1] = [
-    "/api/inventory/import-batches/jobs/{jobId}/events",
-];
+const LEFT: [&str; 1] = ["/api/inventory/import-batches/jobs/{jobId}/events"];
 
 /// The function that registers the routes of each part, and the file that has it.
 const PARTS: [(&str, &str); 14] = [

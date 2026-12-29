@@ -130,8 +130,7 @@ impl Reading {
             None => rows::all(&self.db, STORED, &binds).await?,
             Some(input) => {
                 binds.push(Bind::Text(input));
-                let sql =
-                    format!("({STORED}) UNION ALL ({UNTOLD}) ORDER BY row_number LIMIT $3");
+                let sql = format!("({STORED}) UNION ALL ({UNTOLD}) ORDER BY row_number LIMIT $3");
                 rows::all(&self.db, &sql, &binds).await?
             }
         };

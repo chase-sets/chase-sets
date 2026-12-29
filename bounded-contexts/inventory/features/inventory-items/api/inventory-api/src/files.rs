@@ -244,7 +244,9 @@ fn tell(lines: &mut Lines, columns: &[String], row: &Row) -> Result<usize, Faile
     let (options, unread) = exported(&row["selected_options"]);
     let has_column = |(choice, _): &Chosen| columns.iter().any(|it| it == js::trim(choice));
     if !options.iter().all(has_column) {
-        return Err(Failed("the options of an item changed during its export".into()));
+        return Err(Failed(
+            "the options of an item changed during its export".into(),
+        ));
     }
     let money = |column: &str| row[column].as_str().unwrap_or_default();
     let chosen = columns.iter().map(|column| {
@@ -277,10 +279,15 @@ mod tests {
 
     #[test]
     fn an_option_that_cannot_be_read_is_marked() {
-        let option = |choice: &str, option: &str| json!({ "dimensionId": choice, "optionId": option });
+        let option =
+            |choice: &str, option: &str| json!({ "dimensionId": choice, "optionId": option });
         for (stored, options, unread) in [
             (json!([]), vec![], 0),
-            (json!([option(" form ", "raw")]), vec![told(" form ", "raw")], 0),
+            (
+                json!([option(" form ", "raw")]),
+                vec![told(" form ", "raw")],
+                0,
+            ),
             (json!(null), vec![told(UNREADABLE, UNREADABLE)], 1),
             (json!("raw"), vec![told(UNREADABLE, UNREADABLE)], 1),
             (option("form", "raw"), vec![told("form", "raw")], 0),
