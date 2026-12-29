@@ -685,12 +685,12 @@ function sanitizeYgoprodeckCard(card: YgoprodeckCard): YgoprodeckCard {
 
 /**
  * YGOPRODeck lists a card's pictures without saying which print shows which art, so a card with
- * alternate art gets no picture instead of possibly another print's.
+ * alternate art gets no picture instead of possibly another print's. It also lists one picture
+ * several times, which is not alternate art.
  */
 function ygoprodeckPrintPicture(card: YgoprodeckCard): Readonly<{ imageUrls?: readonly string[] }> {
-  const pictures = card.card_images ?? [];
-  const url = pictures.length === 1 ? stringValue(pictures[0]?.image_url) : null;
-  return url ? { imageUrls: [url] } : {};
+  const [url, ...otherArt] = new Set((card.card_images ?? []).map(({ image_url }) => stringValue(image_url)));
+  return url && otherArt.length === 0 ? { imageUrls: [url] } : {};
 }
 
 function ygoprodeckEnvelope(input: {

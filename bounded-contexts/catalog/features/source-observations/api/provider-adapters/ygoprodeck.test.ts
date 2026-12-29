@@ -103,6 +103,7 @@ describe("YGOPRODeck provider adapter", () => {
 
   it.each([
     ["one picture", [picture("46986414")], [picture("46986414").image_url]],
+    ["the same picture twice", [picture("46986414"), picture("46986414")], [picture("46986414").image_url]],
     ["alternate art, which could be another print's", [picture("46986414"), picture("46986415")], undefined],
     ["no picture", [], undefined],
   ])("gives each print of a set its card's picture for a card with %s", async (_, card_images, expected) => {
