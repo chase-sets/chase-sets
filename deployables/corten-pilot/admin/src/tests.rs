@@ -689,7 +689,7 @@ fn unshipped_orders(account: &str, down: bool) -> Response {
     Json(orders).into_response()
 }
 
-/// Whether an account can ship what it sells: `acc_1` saved its setup and waits for an admin,
+/// Whether an account can ship what it sells: `acc_1` saved its setup and shipping was never turned on,
 /// `acc_big` has only prepaid labels on and chose to decide later, `acc_closed_trusted` had shipping on before
 /// saving a setup, and any other account has nothing.
 fn seller_shipping(account: &str, down: bool) -> Response {
@@ -1751,6 +1751,24 @@ fn visitor_post(uri: &str, cookie: Option<&str>, body: &str) -> Request<Body> {
     let peer: std::net::SocketAddr = "203.0.113.7:50000".parse().unwrap();
     req.extensions_mut().insert(corten::PeerAddr(peer));
     req
+}
+
+/// A refused sign-in is drawn in the layout of the page it was sent from. In another
+/// (`corten-shell`), Corten's runtime reloads the page and the refusal is never seen.
+#[tokio::test]
+async fn a_refused_sign_in_keeps_the_layout_it_was_sent_from() {
+    let pilot = Pilot::new().await;
+    let mut page = get("/access/sign-in", None);
+    page.headers_mut().insert(header::ACCEPT, BROWSER_ACCEPT.parse().unwrap());
+    let peer: std::net::SocketAddr = "203.0.113.7:50000".parse().unwrap();
+    page.extensions_mut().insert(corten::PeerAddr(peer));
+    let (_, shown, _) = pilot.send(page).await;
+    let mut write = visitor_post("/access/sign-in", None, "intent=password&email=staff%40example.test&password=wrong");
+    write.headers_mut().insert("corten", "action".parse().unwrap());
+    write.headers_mut().insert("prefer", "corten-draws=whole".parse().unwrap());
+    let (status, wrote, html) = pilot.send(write).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert_eq!(wrote["corten-shell"], shown["corten-shell"]);
 }
 
 /// The cookies an answer sets.
@@ -8227,7 +8245,7 @@ async fn a_platform_admin_turns_an_accounts_shipping_on_with_a_reason() {
     };
     let (_, _, html) = pilot.send(get("/access/accounts/acc_1", Some("access-admin"))).await;
     let waiting = card(&html);
-    for words in ["can't confirm a sale until shipping is on", "Use prepaid labels", "Turn shipping on", r#"value="initialize""#]
+    for words in ["shipping turns on by itself the next time", "Use prepaid labels", "Turn shipping on", r#"value="initialize""#]
     {
         assert!(waiting.replace("&#39;", "'").contains(words), "{words}: {waiting}");
     }
@@ -8246,11 +8264,14 @@ async fn a_platform_admin_turns_an_accounts_shipping_on_with_a_reason() {
     let (_, _, html) = pilot.send(get("/access/accounts/acc_closed", Some("access-admin"))).await;
     let closed = card(&html);
     assert!(closed.contains("Not saved yet") && !closed.contains("<form"), "a closed account is not turned on: {closed}");
-    assert!(!closed.contains("You can turn shipping on"), "{closed}");
+    assert!(!closed.contains("Shipping turns on by itself"), "{closed}");
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_held", Some("access-admin"))).await;
+    let unsaved = card(&html);
+    assert!(unsaved.contains("Shipping turns on by itself when they do"), "{unsaved}");
     let (_, _, html) = pilot.send(get("/access/accounts/acc_closed_trusted", Some("access-admin"))).await;
     let already = card(&html);
     assert_eq!(already.matches("<dd>On</dd>").count(), 2, "{already}");
-    assert!(!already.contains("You can turn shipping on"), "it is on already: {already}");
+    assert!(!already.contains("Shipping turns on by itself"), "it is on already: {already}");
     let (status, _, html) = pilot.send(get("/access/accounts/acc_1", Some("lagging-admin"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let unread = card(&html);

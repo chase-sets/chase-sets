@@ -8,6 +8,7 @@ use super::{
     member::Member,
     predicate,
     source::Source,
+    statements::{self, Statements},
     steps::Steps,
 };
 use crate::{Cascades, Fact, recovery};
@@ -16,7 +17,7 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::future::Future;
 use std::time::{Duration, Instant};
-use tokio_postgres::{Row, types::ToSql};
+use tokio_postgres::{Client, Row, Statement, types::ToSql};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -53,6 +54,8 @@ pub(crate) struct Target<'a> {
     /// Whether a read outside any transaction never answered. The session may
     /// still be at it, so nothing else is asked of it.
     abandoned: Cell<bool>,
+    /// What the open transaction has prepared.
+    statements: Statements,
 }
 impl<'a> Target<'a> {
     pub(super) async fn new(
@@ -120,7 +123,7 @@ impl<'a> Target<'a> {
             session,
             member,
             generation_sql,
-            begin_sql: member.replay.begin_sql(),
+            begin_sql: format!("{}; {}", member.replay.begin_sql(), statements::PLANS),
             deadline: None,
             state: State::Idle,
             generation,
@@ -135,6 +138,7 @@ impl<'a> Target<'a> {
             pass_started: Instant::now(),
             clock,
             abandoned: Cell::new(false),
+            statements: Statements::default(),
         })
     }
     /// Lets this target's handlers ask whether a source projection has applied
@@ -247,14 +251,17 @@ impl<'a> Target<'a> {
         self.abandoned.set(answer.is_err());
         answer?.map_err(|_| failed)
     }
-    async fn exec(&self, s: &str, p: &[&(dyn ToSql + Sync)]) -> Result<u64, Error> {
+    /// What a statement of the open transaction is run with.
+    async fn prepared(&self, s: &'static str) -> Result<(&Client, Statement), Error> {
         self.ready().await?;
-        self.session
-            .db
-            .client()
-            .execute(s, p)
-            .await
-            .map_err(|_| Error::Database)
+        let client = self.session.db.client();
+        let statement = self.statements.prepare(client, s).await;
+        Ok((client, statement.map_err(|_| Error::Database)?))
+    }
+    async fn exec(&self, s: &'static str, p: &[&(dyn ToSql + Sync)]) -> Result<u64, Error> {
+        let (client, statement) = self.prepared(s).await?;
+        let done = client.execute(&statement, p).await;
+        done.map_err(|_| Error::Database)
     }
     pub async fn recovery(&self, s: &str, k: &str) -> Result<Option<CheckpointRecoveryRow>, Error> {
         let key: [&(dyn ToSql + Sync); 1] = [&k];
@@ -320,6 +327,7 @@ impl<'a> Target<'a> {
         // aborted refuses the timeout, and `commit` finds that out.
         self.clock.closed();
         let _ = self.shorten().await;
+        self.statements.close();
         self.state = State::Uncertain;
         let committed = commit(self.session.db.client()).await;
         // Any end that is confirmed leaves nothing to roll back.
@@ -334,6 +342,7 @@ impl<'a> Target<'a> {
             State::Uncertain => Err(Error::Drain),
             State::Open => {
                 self.state = State::Uncertain;
+                self.statements.close();
                 self.session
                     .db
                     .client()
@@ -478,13 +487,13 @@ impl<'a> Target<'a> {
         }
         r
     }
-    async fn write(&mut self, s: &str, p: &[&(dyn ToSql + Sync)]) -> Result<(), Error> {
+    async fn write(&mut self, s: &'static str, p: &[&(dyn ToSql + Sync)]) -> Result<(), Error> {
         self.write_all(&[(s, p)]).await
     }
     /// The statements in the open transaction, or in one of their own.
     async fn write_all(
         &mut self,
-        statements: &[(&str, &[&(dyn ToSql + Sync)])],
+        statements: &[(&'static str, &[&(dyn ToSql + Sync)])],
     ) -> Result<(), Error> {
         if self.state == State::Open {
             for (s, p) in statements {
@@ -534,6 +543,7 @@ impl<'a> Target<'a> {
             bounded,
         )
         .timed(self.clock)
+        .reusing(&self.statements)
         .with_allowance(allowance)
         .with_source(self.source.map(|s| (s, row)))
         .reacting(self.member.reaction)
@@ -584,7 +594,6 @@ impl SubscriptionApplicationTransaction<Fact> for Target<'_> {
 }
 impl Target<'_> {
     async fn record(&self, op: ApplicationOperation<'_>) -> Result<ApplicationReply, Error> {
-        self.ready().await?;
         let sql = op.statement();
         use ApplicationOperation::*;
         let status = |row: Option<Row>| {
@@ -599,12 +608,11 @@ impl Target<'_> {
                 event: e,
                 lease: l,
             } => {
+                let (client, statement) = self.prepared(sql).await?;
                 return status(
-                    self.session
-                        .db
-                        .client()
+                    client
                         .query_opt(
-                            sql,
+                            &statement,
                             &[
                                 &key,
                                 &e.id,
@@ -621,11 +629,10 @@ impl Target<'_> {
                 );
             }
             Lock { key, event_id } => {
+                let (client, statement) = self.prepared(sql).await?;
                 return status(
-                    self.session
-                        .db
-                        .client()
-                        .query_opt(sql, &[&key, &event_id])
+                    client
+                        .query_opt(&statement, &[&key, &event_id])
                         .await
                         .map_err(|_| Error::Database)?,
                 );

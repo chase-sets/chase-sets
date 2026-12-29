@@ -6,6 +6,7 @@ use crate::{
     input::{Asked, Input, Terms},
     plan::Setting,
     selection::{Choice, Grade, Malformed, Schema, product},
+    slab::Slab,
     snapshot::{Invalid, Mode},
 };
 use chase_sets_inventory_order_reservation_runner::receipt::fingerprint;
@@ -33,6 +34,7 @@ const GRADED: &str =
 const INTENTS: &str = include_str!("../../../../../../support/runtime-support/mutation-intent.ts");
 const RECOVERY: &str =
     include_str!("../../../../../../support/runtime-support/recovery-services.ts");
+const COMMON: &str = include_str!("../../../../../../support/runtime-support/common.ts");
 const LIVE: &str =
     include_str!("../../../../../../../../contracts/tcgplayer-market-observations/live-export.ts");
 const MONEY: &str = include_str!("../../../../../../../../contracts/primitives/money.ts");
@@ -45,16 +47,16 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME,
             "function itemIdForRow",
             "function rowIdForBatchRow",
-            0x737a_4968_d754_8e66,
+            0xff82_1ba5_7292_0fe7,
         ),
         (
             RUNTIME,
             "async function refuseAcceptedRows(",
             "export function createInventoryImportRowValidator(",
-            0xbe01_4bad_ea2c_8b18,
+            0xb2da_edbe_a881_d1bf,
         ),
-        (PLANS, "", "", 0x7db1_279d_4572_a5c9),
-        (REFUSALS, "", "", 0xfd1f_bb2e_a9d8_2702),
+        (PLANS, "", "", 0x30d6_d945_3239_6007),
+        (REFUSALS, "", "", 0x7d52_078a_543f_2032),
         (DATES, "", "", 0x149b_3747_36ee_e97b),
         (
             QUERIES,
@@ -76,15 +78,15 @@ fn the_rules_are_the_incumbent_text() {
         ),
         (
             ITEMS,
-            "    readCurrentTotal: async (",
+            "    readCurrentStock: async (",
             "\n    },\n",
-            0x5ae0_0392_70fb_e3a4,
+            0x504a_6e2b_d555_c0f9,
         ),
         (
             RUNTIME,
             "  function commitRowReferences",
             "  async function commitBatchRows",
-            0x9feb_aaec_02a0_84aa,
+            0x7f61_d244_2a0f_c218,
         ),
         (
             RUNTIME,
@@ -168,7 +170,7 @@ fn the_rules_are_the_incumbent_text() {
             ITEMS,
             "    createItem: async (params, context) => {",
             "    listItems: (params) =>",
-            0x9494_7449_0e0b_443d,
+            0xd178_fc5a_2e7d_6a11,
         ),
         (
             ITEMS,
@@ -186,7 +188,7 @@ fn the_rules_are_the_incumbent_text() {
             ITEM,
             "    case \"CreateInventoryItem\":",
             "    case \"RecordExternalChannelSaleAdjustment\":",
-            0x6a69_572d_6dd8_678e,
+            0xcaed_78e0_6c9b_0ebe,
         ),
         (
             ITEM,
@@ -201,6 +203,18 @@ fn the_rules_are_the_incumbent_text() {
             0x36f3_904c_e2de_c678,
         ),
         (GRADED, "", "", 0xe612_fa8c_ed49_f14b),
+        (
+            COMMON,
+            "export const MAX_STOCK_QUANTITY",
+            "/** A change that asks",
+            0x2bf0_05bf_6754_3eac,
+        ),
+        (
+            COMMON,
+            "export function ensureRecordableStock(",
+            "\n}\n",
+            0x4ca3_05e2_6c47_c729,
+        ),
         (
             INTENTS,
             "function object(",
@@ -567,12 +581,20 @@ fn the_rows_that_set_one_stock_are_read_together() {
         let sets = json!({ "quantity_mode": "replace", "set_quantity": 2 });
         row(id, number, with(sets, given))
     };
-    let certified = json!({ "sellerSku": "A-1", "namesOneCard": "true" });
+    let card = json!({
+        "sellerSku": "A-1",
+        "namesOneCard": "true",
+        "ebayGrader": "PSA",
+        "ebayCertificate": "101",
+    });
+    let uncertified = json!({ "namesOneCard": "true", "ebayGrader": "PSA" });
+    // Its columns alone don't say that a row names one card.
+    let unnamed = json!({ "ebayGrader": "PSA", "ebayCertificate": "102" });
     let rows = [
         set(
             "imr_1_1",
             1,
-            json!({ "status": "committed", "raw_row": certified }),
+            json!({ "status": "committed", "raw_row": card }),
         ),
         // It is only refused once it is its turn, and still counts beside the others.
         set("imr_1_2", 2, json!({ "raw_row": { "sellerSku": 1 } })),
@@ -581,6 +603,8 @@ fn the_rows_that_set_one_stock_are_read_together() {
         set("imr_1_5", 5, json!({ "product_id": null })),
         set("imr_1_6", 6, json!({ "storage_location_id": "" })),
         row("imr_1_7", 7, json!({})),
+        set("imr_1_8", 8, json!({ "raw_row": uncertified })),
+        set("imr_1_9", 9, json!({ "raw_row": unnamed })),
     ];
     let input = read("native-csv", &rows).unwrap();
     let setting = |id: &str, number, quantity| Setting {
@@ -589,14 +613,26 @@ fn the_rows_that_set_one_stock_are_read_together() {
         imported: false,
         quantity,
         card: false,
+        certified: false,
     };
     let stock = |location: &str| ["cat_1", "cat_1::", location].map(str::to_owned);
     let first = Setting {
         imported: true,
         card: true,
+        certified: true,
         ..setting("imr_1_1", 1, 2)
     };
-    let shared = [first, setting("imr_1_2", 2, 2), setting("imr_1_3", 3, 0)];
+    let uncertified = Setting {
+        card: true,
+        ..setting("imr_1_8", 8, 2)
+    };
+    let shared = [
+        first,
+        setting("imr_1_2", 2, 2),
+        setting("imr_1_3", 3, 0),
+        uncertified,
+        setting("imr_1_9", 9, 2),
+    ];
     assert_eq!(input.settings.len(), 2);
     assert_eq!(input.settings[&stock("loc_1")], shared);
     let other = [setting("imr_1_4", 4, 2)];
@@ -604,6 +640,13 @@ fn the_rows_that_set_one_stock_are_read_together() {
     assert!(input.rows["imr_1_1"].terms.as_ref().unwrap().card);
     assert_eq!(input.rows["imr_1_2"].terms, None);
     assert!(!input.rows["imr_1_3"].terms.as_ref().unwrap().card);
+    let slab = |row: &str| input.rows[row].terms.as_ref().unwrap().slab.clone();
+    let named = Slab {
+        company: "PSA".into(),
+        number: "101".into(),
+    };
+    assert_eq!(slab("imr_1_1"), Some(named));
+    assert_eq!([slab("imr_1_8"), slab("imr_1_9")], [None, None]);
 }
 
 #[test]
@@ -657,6 +700,7 @@ fn what_a_row_stocks_is_told_as_the_incumbent_tells_it() {
         catalog_item: " cat_1 ",
         location: " loc_1",
         received: &received,
+        number: None,
     };
     let intent = json!({
         "accountId": "acc_1",
@@ -674,6 +718,12 @@ fn what_a_row_stocks_is_told_as_the_incumbent_tells_it() {
         "itemIdOverride": "inv_1_1",
     });
     assert_eq!(item.intent(&options), Ok(intent.clone()));
+    let named = NewItem {
+        number: Some("1001"),
+        ..item
+    };
+    let numbered = with(intent.clone(), json!({ "certificationNumber": "1001" }));
+    assert_eq!(named.intent(&options), Ok(numbered));
     let twice = json!([
         { "dimensionId": "dim_a", "optionId": "opt_1" },
         { "dimensionId": " dim_a", "optionId": "opt_2" },
@@ -713,8 +763,13 @@ fn what_a_row_stocks_is_told_as_the_incumbent_tells_it() {
     );
     created.as_object_mut().unwrap().remove("itemIdOverride");
     assert_eq!(item.created(&chosen, Some(&grade)), created);
+    let stated = &named.created(&chosen, Some(&grade))["gradedCard"];
+    let graded = created["gradedCard"].clone();
+    let numbered = with(graded, json!({ "certificationNumber": "1001" }));
+    assert_eq!(*stated, numbered);
     let raw = with(created, json!({ "gradedCard": null }));
     assert_eq!(item.created(&chosen, None), raw);
+    assert_eq!(named.created(&chosen, None), raw);
 
     let bare = Received::of(&costing(json!(null), json!(null), json!(null)), 3, NOW).unwrap();
     let bare = NewItem {

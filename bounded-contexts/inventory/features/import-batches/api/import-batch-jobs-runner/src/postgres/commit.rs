@@ -14,7 +14,7 @@ use crate::{
     gate::{Gate, skus},
     input::{Asked, Input, Terms},
     matching::Records,
-    plan::{self, Entry, Plan, Setting, Short, Target, insufficient, short},
+    plan::{self, ABOVE, Entry, MOST, Plan, Setting, Short, Target, insufficient, short},
     selection::{product, read_choices},
     snapshot::Mode,
 };
@@ -494,6 +494,13 @@ impl<'a> Row<'a> {
         }
     }
 
+    const fn records<'b, 'h>(&'b self, handler: &'b Handler<'h>) -> Stored<'b, 'h> {
+        Stored {
+            handler,
+            account: self.account,
+        }
+    }
+
     /// Makes an item of this many, or nothing of none.
     async fn receive(
         &self,
@@ -505,6 +512,16 @@ impl<'a> Row<'a> {
         if quantity <= 0 {
             return Ok((None, 0));
         }
+        if quantity > MOST {
+            return Err(Undone::Refused(ABOVE.into()));
+        }
+        let choices = read_choices(&terms.options);
+        let schema = match terms.slab {
+            Some(_) => self.records(handler).item(catalog_item).await?,
+            None => None,
+        };
+        let schema = schema.as_ref().and_then(|item| item.schema.as_ref());
+        let slab = terms.slab.as_ref();
         let id = made(self.id, "inv");
         let item = NewItem {
             id: &id,
@@ -512,6 +529,7 @@ impl<'a> Row<'a> {
             catalog_item,
             location,
             received: &Received::of(terms, quantity, now_ms()?)?,
+            number: slab.and_then(|slab| slab.stated(schema, &choices)),
         };
         self.create(handler, &item, &terms.options).await?;
         Ok((Some(id), quantity))
@@ -560,10 +578,7 @@ impl<'a> Row<'a> {
         if self.scope.begin(handler, &step).await?.is_some() {
             return Ok(());
         }
-        let records = Stored {
-            handler,
-            account: self.account,
-        };
+        let records = self.records(handler);
         if records.archived(item.location).await? != Some(false) {
             return Err(Refused.into());
         }
@@ -618,11 +633,7 @@ impl<'a> Row<'a> {
             stock => stock?.ok_or(Refused)?,
         };
         let left = stock.item.total + change.delta;
-        let short = if left < 0 {
-            Some(Short::BelowZero)
-        } else {
-            (left < stock.held).then_some(Short::Held(stock.held.into()))
-        };
+        let short = Short::of(left.into(), stock.held.into(), change.delta.into());
         if let Some(short) = short {
             return Err(Undone::Refused(insufficient(change.mode, &short)));
         }

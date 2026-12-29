@@ -33,6 +33,11 @@ struct Shared {
     patience: Patience,
 }
 
+/// On a response whose request the TypeScript API is to answer. The relay sends that request on in
+/// place of the response, which says nothing and is no failure to those that see it before.
+#[derive(Clone, Copy, Debug)]
+pub struct HandedOver;
+
 /// The enabled contexts' handlers, and what decides who reaches them.
 #[derive(Clone)]
 pub struct Native(Arc<Shared>);
@@ -163,6 +168,14 @@ impl Native {
             signal.finish(|_| answering).await
         };
         let mut response = match answered {
+            Ok(answer) if answer.is_relayed() => {
+                if rule.method == Method::GET && commits.headers().is_empty() {
+                    let mut response = Response::new(Body::empty());
+                    response.extensions_mut().insert(HandedOver);
+                    return response;
+                }
+                failed("handler", &"only a read that stored nothing is relayed")
+            }
             Ok(answer) => errors::response(answer),
             Err(Failed(why)) => failed("handler", &why),
         };

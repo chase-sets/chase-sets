@@ -40,6 +40,17 @@ export const stock = {
   letGo: 60,
   besideGap: 61,
   receipted: 62,
+  sold: 63,
+  soldPromised: 64,
+  soldKept: 65,
+  soldDecided: 66,
+  soldHeld: 67,
+  soldCut: 68,
+  soldCutPromised: 69,
+  soldCrowded: 70,
+  soldCrowdedPromised: 71,
+  soldBefore: 72,
+  unsaid: 99,
 } as const;
 
 export const contextOf = (account: string) =>
@@ -61,12 +72,18 @@ type Hold = Readonly<{
   isOdd?: true;
   /** What reserved it was let go, and it was not. */
   isLetGo?: true;
+  /** Why, unless it says so itself. */
+  reason?: string;
 }>;
 type Item = Readonly<{
   quantity: number;
   changes?: readonly unknown[];
+  /** Why it changed. */
+  reason?: string;
   certificate?: string;
   account?: string;
+  /** What each cost, in dollars. */
+  cost?: string;
   holds?: readonly Hold[];
 }>;
 
@@ -99,6 +116,20 @@ const itemsOf: Readonly<Record<keyof typeof stock, Item>> = {
   oddChange: { quantity: 9, changes: ["1"] },
   tooMuchHeld: { quantity: 1, holds: [ofOrder(32, 2)] },
   letGo: { quantity: 2, holds: [ofOrder(33, 2, { isLetGo: true })] },
+  sold: { quantity: 30, cost: "4.25" },
+  soldPromised: {
+    quantity: 10,
+    holds: [{ n: 51, quantity: 2 }, ofOrder(52, 2, { isConverted: true }), ofOrder(53, 4)],
+  },
+  soldKept: { quantity: 3, holds: [ofOrder(55, 3)] },
+  soldDecided: { quantity: 9 },
+  soldHeld: { quantity: 19 },
+  soldCut: { quantity: 9 },
+  soldCutPromised: { quantity: 5, holds: ofThree(41) },
+  soldCrowded: { quantity: 8 },
+  soldCrowdedPromised: { quantity: 5, holds: ofThree(61) },
+  soldBefore: { quantity: 9 },
+  unsaid: { quantity: 2, changes: [1, -1], reason: " ", holds: [{ n: 90, quantity: 1, reason: "" }] },
 };
 
 export const orderId = (n: number) => id("ord", 40 + n);
@@ -108,7 +139,7 @@ const then = "2026-12-20T10:00:00.000Z";
 
 type Stream = readonly [streamId: string, events: readonly EventRecordToStore[]];
 
-function created(n: number, { quantity, certificate, account = accounts.owner }: Item) {
+function created(n: number, { quantity, certificate, account = accounts.owner, cost }: Item) {
   return event("inventory.item.created", {
     itemId: item(n),
     accountId: account,
@@ -118,13 +149,16 @@ function created(n: number, { quantity, certificate, account = accounts.owner }:
     gradedCard: certificate ? { gradingCompany: "PSA", gradeLabel: "10", certificationNumber: certificate } : null,
     storageLocationId: id("loc", account === accounts.owner ? locations.main : locations.ofStranger),
     totalQuantity: quantity,
-    acquisitionCostAmount: null,
-    acquisitionCostCurrencyCode: null,
+    acquisitionCostAmount: cost ?? null,
+    acquisitionCostCurrencyCode: cost ? "USD" : null,
   });
 }
 
 /** What a hold is made of, and what comes after every other of its item. */
-function held(n: number, { n: of, quantity, order, isConverted, isOdd, isLetGo }: Hold): readonly [Stream[], Stream[]] {
+function held(
+  n: number,
+  { n: of, quantity, order, isConverted, isOdd, isLetGo, reason = "Kept" }: Hold,
+): readonly [Stream[], Stream[]] {
   const [hold, reservationRequestId] = [holdId(of), requestId(of)];
   const stream = `inventory.hold-${hold}`;
   const placed = {
@@ -132,7 +166,7 @@ function held(n: number, { n: of, quantity, order, isConverted, isOdd, isLetGo }
     accountId: accounts.owner,
     itemId: item(n),
     quantity,
-    reason: "Kept",
+    reason,
     notes: null,
     ...(isOdd ? { more: 1 } : {}),
   };
@@ -169,9 +203,9 @@ function held(n: number, { n: of, quantity, order, isConverted, isOdd, isLetGo }
   return [[[stream, [checkout, extended]]], [[stream, [converted]], reservation]];
 }
 
-function streamsOf(n: number, one: Item): readonly Stream[] {
+function streamsOf(n: number, { reason = "Counted", ...one }: Item): readonly Stream[] {
   const changed = (one.changes ?? []).map((quantityDelta) =>
-    event("inventory.item.adjusted", { itemId: item(n), quantityDelta, reason: "Counted" }),
+    event("inventory.item.adjusted", { itemId: item(n), quantityDelta, reason }),
   );
   const holds = (one.holds ?? []).map((hold) => held(n, hold));
   return [

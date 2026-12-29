@@ -24,7 +24,7 @@ const LONGEST_SAVED_LIST: i64 = 10_000;
 /// The sources in Chase Sets' own words (`nativePassthrough`). Any other is a
 /// marketplace's file.
 const NATIVE: [&str; 2] = ["native-csv", "saved-list"];
-const VALUES: [&str; 28] = [
+const VALUES: [&str; 30] = [
     "catalogItemId",
     "productId",
     "storageLocationId",
@@ -53,8 +53,10 @@ const VALUES: [&str; 28] = [
     "lowPriceAmount",
     "marketPriceAmount",
     "askingPriceAmount",
-    // Whether the file named one card by its grader and certificate number.
+    // Whether the file named one card by its grader and certificate number, and both.
     "namesOneCard",
+    "ebayGrader",
+    "ebayCertificate",
 ];
 const ROW: [&str; 7] = [
     "rowNumber",

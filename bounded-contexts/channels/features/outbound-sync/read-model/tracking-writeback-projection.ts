@@ -54,7 +54,7 @@ export function buildTrackingWriteBackProjectionHandlers(db: PgQueryable) {
             sellerAccountId: data.sellerAccountId,
             payload: {
               kind: "ship-without-tracking",
-              version: 1,
+              version: 2,
               connectionId: member.connectionId,
               packageId: data.packageId,
               recordId: member.recordId,
@@ -62,7 +62,13 @@ export function buildTrackingWriteBackProjectionHandlers(db: PgQueryable) {
               providerKey: "tcgplayer",
               labelReference: data.labelReference,
               attemptKey: member.attemptKey,
-              shippedMessage: null,
+              publicUrl: data.publicTrackingUrl ?? null,
+              shippedMessage: await renderTrackingWriteBackShippedMessage(
+                db,
+                member.connectionId,
+                member.externalOrderReference,
+                data.publicTrackingUrl ?? null,
+              ),
             },
             at: data.occurredAt,
           });
@@ -110,7 +116,7 @@ export function buildTrackingWriteBackProjectionHandlers(db: PgQueryable) {
           sellerAccountId: data.sellerAccountId,
           payload: {
             kind: "ship-without-tracking",
-            version: 1,
+            version: 2,
             connectionId: data.connectionId,
             packageId: data.packageId,
             recordId: data.recordId,
@@ -118,7 +124,13 @@ export function buildTrackingWriteBackProjectionHandlers(db: PgQueryable) {
             providerKey: "tcgplayer",
             labelReference: data.labelReference,
             attemptKey: data.attemptKey,
-            shippedMessage: null,
+            publicUrl: data.publicTrackingUrl ?? null,
+            shippedMessage: await renderTrackingWriteBackShippedMessage(
+              db,
+              data.connectionId,
+              data.externalOrderReference,
+              data.publicTrackingUrl ?? null,
+            ),
           },
           at: data.occurredAt,
         });

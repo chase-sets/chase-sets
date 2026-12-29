@@ -1452,6 +1452,60 @@ it.skipIf(!config)(
         await onBoth("DELETE FROM pricing_external_weekly_sale_buckets");
         await draws("v-last");
         await draws("v-empty");
+
+        // An answer that contradicts itself. Its listings give way to the newest good ones that are still fresh, with
+        // their currency and own-seller mark, and its sales do not count. Each part is judged apart.
+        const contradicted = async (
+          name: string,
+          newest: Record<string, unknown>,
+          older: Record<string, unknown> = {},
+          olderDaysAgo = 0.501,
+        ) => {
+          const [item, now, before] = [`u_${name}`, `cap_u_${name}`, `cap_u_${name}_older`];
+          await captured(before, item, olderDaysAgo, older);
+          await captured(now, item, 0.5, { own_seller_exclusion_applied: true, ...newest });
+          await bound(item, now, `up_${name}`);
+          return { item, now, before };
+        };
+        const asked = (capture: string, amount: number) =>
+          insert("pricing_external_listing_ask_depth", {
+            capture_id: capture,
+            anonymous_capture_seller_ordinal: 1,
+            provider_condition: "Near Mint",
+            delivered_amount: amount,
+            coverage: "complete",
+          });
+        for (const [name, newest, older, olderDaysAgo] of [
+          ["same_day", { listings_coverage: "inconsistent", currency: "eur" }, {}, undefined],
+          ["unread", { listings_status: "unavailable", listings_coverage: "unknown" }, {}, undefined],
+          ["fresh", { listings_coverage: "unknown" }, {}, 1.9],
+          ["stale", { listings_coverage: "unknown" }, {}, 2.1],
+          ["no_better", { listings_coverage: "unknown" }, { listings_coverage: "inconsistent" }, undefined],
+          ["unlisted", { listings_coverage: "unknown" }, { listings_status: "unavailable" }, undefined],
+          ["off", { listings_status: "disabled", listings_coverage: null }, {}, undefined],
+        ] as const satisfies readonly (readonly [
+          string,
+          Record<string, unknown>,
+          Record<string, unknown>,
+          number | undefined,
+        ])[]) {
+          const { item, now, before } = await contradicted(name, newest, older, olderDaysAgo);
+          await listed(item, before, olderDaysAgo ?? 0.501, [[1, "Near Mint", 9]]);
+          await asked(now, 3);
+          await traded(`up_${name}`, three, item);
+        }
+        for (const [name, coverage] of [
+          ["sales_inconsistent", "inconsistent"],
+          ["sales_unknown", "unknown"],
+          ["sales_unsaid", null],
+        ] as const) {
+          const { item, now, before } = await contradicted(name, { sales_coverage: coverage });
+          for (const [i, price] of [10, 11, 12].entries()) await observed(before, `sale_${name}${i}`, price, 1 + i);
+          for (const [i, price] of [30, 31, 32].entries()) await observed(now, `sale_${name}_not${i}`, price, 1 + i);
+        }
+        await draws("u-contradicted");
+        note("u-curves", await drawn("up_"));
+        await draws("u-unchanged");
         console.info("v: the demand curve closer");
       });
       console.info("receipts", JSON.stringify(receipts));
@@ -1554,6 +1608,9 @@ it.skipIf(!config)(
         "v-settled=ran 17 17 0 | 0 | served 12 of 66 facts 66",
         "v-last=ran 12 12 12 | 12 | served 0 of 66 facts 66",
         "v-empty=ran 0 0 0 | 0 | served 0 of 66 facts 66",
+        "u-contradicted=ran 10 10 10 | 10 | served 10 of 76 facts 76",
+        'u-curves=["up_fresh: v1 neutral history-window complete observed 10.00/3/1 10.42/2/1 11.84/1/1","up_no_better: v1 neutral history-window complete unavailable without own 10.00/3/- 10.42/2/- 11.84/1/-","up_off: v1 neutral history-window complete disabled without own 10.00/3/- 10.42/2/- 11.84/1/-","up_sales_inconsistent: v1 neutral history-window complete observed without own 10.00/3/0 10.40/2/0 11.83/1/0","up_sales_unknown: v1 neutral history-window complete observed without own 10.00/3/0 10.40/2/0 11.83/1/0","up_sales_unsaid: v1 neutral history-window complete observed without own 10.00/3/0 10.40/2/0 11.83/1/0","up_same_day: v1 neutral history-window complete observed 10.00/3/1 10.42/2/1 11.84/1/1","up_stale: v1 neutral history-window complete unavailable without own 10.00/3/- 10.42/2/- 11.84/1/-","up_unlisted: v1 neutral history-window complete unavailable without own 10.00/3/- 10.42/2/- 11.84/1/-","up_unread: v1 neutral history-window complete observed 10.00/3/1 10.42/2/1 11.84/1/1"]',
+        "u-unchanged=ran 10 10 0 | 0 | served 10 of 76 facts 76",
       ]);
     } finally {
       await closeMultiContextTestPools(pools);
