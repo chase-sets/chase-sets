@@ -3296,6 +3296,9 @@ describe("DigitalOcean platform configuration", () => {
     const cluster = platformMain.split('resource "digitalocean_database_cluster" "postgres" {')[1].split("\n}")[0];
     expect(cluster).toMatch(/version\s*=\s*local\.is_staging \? var\.staging_postgres_version : var\.postgres_version/);
     expect(cluster).toMatch(/prevent_destroy\s*=\s*true/);
+    expect(cluster).toMatch(
+      /dynamic "maintenance_window" \{\s*for_each = local\.is_production \? \[1\] : \[\]\s*content \{\s*day\s*=\s*"tuesday"\s*hour\s*=\s*"09:00:00"/,
+    );
     expect(platformVariables).toMatch(
       /variable "staging_postgres_version" \{\s*type\s*=\s*string\s*default\s*=\s*"18"/,
     );
