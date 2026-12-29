@@ -265,6 +265,8 @@ pub enum Unread {
     TooLarge,
     /// The caller went away or sent something that is not a body.
     Broken,
+    /// The host holds as much as it can, or could never hold this body. None of it was read.
+    NoRoom,
 }
 
 type Reading = Pin<Box<dyn Future<Output = Result<Bytes, Unread>> + Send>>;
@@ -311,6 +313,11 @@ impl Body {
                 StatusCode::BAD_REQUEST,
                 "invalid_request",
                 "The request body could not be read.",
+            ),
+            Unread::NoRoom => Answer::error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "unavailable",
+                "The service is busy. Please try again.",
             ),
         })
     }

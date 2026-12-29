@@ -2,7 +2,8 @@
 
 use crate::{
     create_id,
-    pool::{DbError, Session},
+    pool::{DbError, Param, Session},
+    room::Weight,
     wakes::announce,
 };
 use chase_sets_projection_runner::{
@@ -234,16 +235,12 @@ async fn pages<T>(
     let mut history: Vec<T> = Vec::new();
     loop {
         let next = history.last().map_or(1, |event| version(event) + 1);
-        let rows = session
-            .query(
-                sql,
-                &[
-                    (&stream, Type::TEXT),
-                    (&next, Type::INT8),
-                    (&PAGE, Type::INT8),
-                ],
-            )
-            .await?;
+        let params: [Param<'_>; 3] = [
+            (&stream, Type::TEXT),
+            (&next, Type::INT8),
+            (&PAGE, Type::INT8),
+        ];
+        let rows = session.query_weighing(sql, &params, Weight::EVENT).await?;
         for (row, expected) in rows.iter().zip(next..) {
             let event = read(row)
                 .filter(|event| version(event) == expected)

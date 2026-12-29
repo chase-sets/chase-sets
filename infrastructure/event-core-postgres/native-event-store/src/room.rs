@@ -1,0 +1,435 @@
+//! How much memory the answers a host is making may hold at once.
+//!
+//! A request counts from its first row to the last byte its caller takes. It pays for what will be
+//! made of a row, not for the row alone: the rows, the values made of them and the answer's text are
+//! there at the same time. A small answer has room of its own, so it never waits behind a large one.
+//!
+//! No read waits while it holds rows. One that finds no room gives up what it has, waits with empty
+//! hands for room of the size it now knows it needs, and is run again. A write cannot be run again, so
+//! it waits with what it has, for all it may ever need in one piece.
+
+use std::{
+    convert::Infallible,
+    future::{Future, pending, poll_fn},
+    pin::pin,
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicUsize, Ordering},
+    },
+    task::Poll,
+    time::Duration,
+};
+use tokio::{
+    sync::{Notify, OwnedSemaphorePermit, Semaphore},
+    time::{Instant, timeout, timeout_at},
+};
+use tokio_postgres::{
+    Row,
+    types::{FromSql, Kind, Type},
+};
+
+const MIB: usize = 1024 * 1024;
+/// Memory is taken in pieces of this size.
+const PIECE: usize = 64 * 1024;
+
+/// The sizes of the parts, in bytes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Sizes {
+    /// For requests that hold little.
+    pub small: usize,
+    /// How much one of those may hold.
+    pub small_each: usize,
+    /// For all others.
+    pub large: usize,
+    /// How much a read may hold.
+    pub most: usize,
+}
+
+/// Half of what the container has. The rest is for the process, the relay and what is not counted.
+pub const SIZES: Sizes = Sizes {
+    small: 16 * MIB,
+    small_each: 2 * MIB,
+    large: 48 * MIB,
+    most: 24 * MIB,
+};
+
+/// What a row costs, by its columns and their bytes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Weight {
+    column: usize,
+    /// For each byte of a text or a number.
+    plain: usize,
+    /// For each byte of JSON or an array, whose members become values of their own.
+    nested: usize,
+}
+
+impl Weight {
+    /// A row, its values, a read model made of them, the answer made of that and its text.
+    pub(crate) const ANSWER: Self = Self {
+        column: 200,
+        plain: 4,
+        nested: 20,
+    };
+    /// A stored event: its row is dropped once it is read, and its payload is there once.
+    pub(crate) const EVENT: Self = Self {
+        column: 48,
+        plain: 2,
+        nested: 8,
+    };
+
+    fn of(self, row: &Row) -> usize {
+        let columns = row.columns().iter().enumerate();
+        columns.fold(0, |sum, (at, column)| {
+            let bytes = match row.try_get::<_, Option<Length>>(at) {
+                Ok(Some(Length(bytes))) => bytes,
+                _ => 0,
+            };
+            let ty = column.type_();
+            let is_nested =
+                matches!(*ty, Type::JSON | Type::JSONB) || matches!(ty.kind(), Kind::Array(_));
+            let each = if is_nested { self.nested } else { self.plain };
+            sum + self.column + each * bytes
+        })
+    }
+}
+
+/// The bytes a column has on the wire, whatever its type.
+struct Length(usize);
+
+impl<'a> FromSql<'a> for Length {
+    fn from_sql(_: &Type, raw: &'a [u8]) -> Result<Self, Box<dyn std::error::Error + Sync + Send>> {
+        Ok(Self(raw.len()))
+    }
+
+    fn accepts(_: &Type) -> bool {
+        true
+    }
+}
+
+/// What one JSON body costs for each of its bytes, as [`Weight::nested`] of an answer.
+const BODY: usize = 20;
+/// How often a body of any size is there: as it came, and as what was read from it.
+const COPIES: usize = 3;
+
+fn pieces(bytes: usize) -> usize {
+    bytes.div_ceil(PIECE)
+}
+
+/// A number of pieces as a semaphore takes it. No part is so large that this cuts it short.
+fn count(pieces: usize) -> u32 {
+    u32::try_from(pieces).unwrap_or(u32::MAX)
+}
+
+/// The room all requests of a host share.
+#[derive(Clone, Debug)]
+pub struct Room(Arc<Parts>);
+
+#[derive(Debug)]
+struct Parts {
+    sizes: Sizes,
+    /// How long a request waits for room.
+    wait: Duration,
+    small: Arc<Semaphore>,
+    large: Arc<Semaphore>,
+}
+
+impl Room {
+    pub fn new(sizes: Sizes, wait: Duration) -> Self {
+        Self(Arc::new(Parts {
+            sizes,
+            wait,
+            small: Arc::new(Semaphore::new(pieces(sizes.small))),
+            large: Arc::new(Semaphore::new(pieces(sizes.large))),
+        }))
+    }
+
+    /// Runs a read, again from its beginning when it needs more room than it had. None is a read that
+    /// holds more than one may, that found no room in time, or that `may_repeat` says not to run
+    /// again.
+    pub async fn read<F: Future>(
+        &self,
+        mut begin: impl FnMut() -> F,
+        may_repeat: impl Fn() -> bool,
+    ) -> Option<(F::Output, Held)> {
+        let Parts { sizes, wait, .. } = *self.0;
+        let until = Instant::now() + wait;
+        let mut share = self.share(true, None);
+        let mut expected = 0;
+        loop {
+            if let Some(answer) = share.run(begin()).await {
+                return Some((answer, Held(share)));
+            }
+            let used = share.used.load(Ordering::Relaxed);
+            drop(share);
+            if used > sizes.most || !may_repeat() {
+                return None;
+            }
+            // More rows may follow those that were counted.
+            expected = (used + used / 4).max(expected * 2).min(sizes.most);
+            let room = self.0.large.clone();
+            let taken = room.acquire_many_owned(count(pieces(expected)));
+            let taken = timeout_at(until, taken).await.ok()?.ok()?;
+            share = self.share(true, Some(taken));
+        }
+    }
+
+    /// Runs a write, once and to its end. A statement for whose rows there is no room fails.
+    pub async fn write<F: Future>(&self, work: F) -> (F::Output, Held) {
+        let share = self.share(false, None);
+        let answer = SHARE.scope(share.clone(), work).await;
+        (answer, Held(share))
+    }
+
+    fn share(&self, is_read: bool, large: Option<OwnedSemaphorePermit>) -> Arc<Share> {
+        Arc::new(Share {
+            parts: self.0.clone(),
+            is_read,
+            used: AtomicUsize::new(0),
+            taken: Mutex::new(Taken { small: None, large }),
+            short: Notify::new(),
+        })
+    }
+}
+
+#[derive(Debug, Default)]
+struct Taken {
+    small: Option<OwnedSemaphorePermit>,
+    large: Option<OwnedSemaphorePermit>,
+}
+
+impl Taken {
+    fn pieces(&self) -> usize {
+        let of = |permit: &Option<OwnedSemaphorePermit>| {
+            permit.as_ref().map_or(0, OwnedSemaphorePermit::num_permits)
+        };
+        of(&self.small) + of(&self.large)
+    }
+}
+
+fn add(to: &mut Option<OwnedSemaphorePermit>, more: OwnedSemaphorePermit) {
+    match to {
+        Some(permit) => permit.merge(more),
+        None => *to = Some(more),
+    }
+}
+
+/// One request's part of the room.
+#[derive(Debug)]
+struct Share {
+    parts: Arc<Parts>,
+    is_read: bool,
+    /// What the request holds by its count, also where there was no room for it.
+    used: AtomicUsize,
+    taken: Mutex<Taken>,
+    /// Told when a read has to give up.
+    short: Notify,
+}
+
+tokio::task_local! {
+    static SHARE: Arc<Share>;
+}
+
+impl Share {
+    /// What `work` answers, or None when it has to give up. It holds nothing any more then.
+    async fn run<F: Future>(self: &Arc<Self>, work: F) -> Option<F::Output> {
+        let mut work = pin!(SHARE.scope(self.clone(), work));
+        let mut short = pin!(self.short.notified());
+        poll_fn(|cx| {
+            if let Poll::Ready(answer) = work.as_mut().poll(cx) {
+                return Poll::Ready(Some(answer));
+            }
+            short.as_mut().poll(cx).map(|()| None)
+        })
+        .await
+    }
+
+    fn taken(&self) -> MutexGuard<'_, Taken> {
+        self.taken.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Counts `bytes` more, and says whether there was room for them now.
+    fn takes(&self, bytes: usize) -> bool {
+        let used = self.used.fetch_add(bytes, Ordering::Relaxed) + bytes;
+        self.has(used)
+    }
+
+    fn has(&self, used: usize) -> bool {
+        let Parts { sizes, .. } = *self.parts;
+        let mut taken = self.taken();
+        let Some(more) = pieces(used).checked_sub(taken.pieces()) else {
+            return true;
+        };
+        if more == 0 {
+            return true;
+        }
+        let is_small = taken.large.is_none();
+        let (part, most) = match (is_small, self.is_read) {
+            (true, _) => (&self.parts.small, sizes.small_each),
+            (false, true) => (&self.parts.large, sizes.most),
+            (false, false) => (&self.parts.large, sizes.large),
+        };
+        if used > most {
+            return false;
+        }
+        let Ok(more) = part.clone().try_acquire_many_owned(count(more)) else {
+            return false;
+        };
+        let to = if is_small {
+            &mut taken.small
+        } else {
+            &mut taken.large
+        };
+        add(to, more);
+        true
+    }
+
+    /// The same for a write, which waits once, for as much as a read may hold.
+    async fn waits(&self, bytes: usize) -> bool {
+        if self.takes(bytes) {
+            return true;
+        }
+        if self.taken().large.is_some() {
+            return false;
+        }
+        let Parts { sizes, wait, .. } = *self.parts;
+        let used = self.used.load(Ordering::Relaxed);
+        if used > sizes.large {
+            return false;
+        }
+        let room = self.parts.large.clone();
+        let taking = room.acquire_many_owned(count(pieces(sizes.most.max(used))));
+        let Ok(Ok(taken)) = timeout(wait, taking).await else {
+            return false;
+        };
+        add(&mut self.taken().large, taken);
+        true
+    }
+
+    /// Ends a read here. What runs it drops it, and all it holds.
+    async fn give_up(&self) -> Infallible {
+        self.short.notify_one();
+        pending().await
+    }
+}
+
+/// The rows of one statement, or why they were not kept.
+pub(crate) enum Rows {
+    All(Vec<Row>),
+    /// A read found no room. The statement was read to its end and nothing of it is left.
+    Short,
+    /// A write found no room. The rest of the statement was not read.
+    Refused,
+}
+
+/// Counts rows as they come. Outside a [`Room`] nothing is counted.
+pub(crate) struct Counted {
+    share: Option<Arc<Share>>,
+    weight: Weight,
+    rows: Vec<Row>,
+    /// Counted and not yet taken.
+    owed: usize,
+    is_short: bool,
+}
+
+impl Counted {
+    pub(crate) fn new(weight: Weight) -> Self {
+        Self {
+            share: SHARE.try_with(Arc::clone).ok(),
+            weight,
+            rows: Vec::new(),
+            owed: 0,
+            is_short: false,
+        }
+    }
+
+    /// Whether to go on reading. A read that can have no room at all does not come back.
+    pub(crate) async fn push(&mut self, row: Row) -> bool {
+        let Some(share) = &self.share else {
+            self.rows.push(row);
+            return true;
+        };
+        self.owed += self.weight.of(&row);
+        if !self.is_short {
+            self.rows.push(row);
+        }
+        self.owed < PIECE || self.settle(share.clone()).await
+    }
+
+    async fn settle(&mut self, share: Arc<Share>) -> bool {
+        let owed = std::mem::take(&mut self.owed);
+        if !share.is_read {
+            return share.waits(owed).await;
+        }
+        if self.is_short {
+            share.used.fetch_add(owed, Ordering::Relaxed);
+        } else if !share.takes(owed) {
+            // The rest is read to know how much there is, and to leave the connection clean.
+            self.is_short = true;
+            self.rows = Vec::new();
+        }
+        if share.used.load(Ordering::Relaxed) > share.parts.sizes.most {
+            share.give_up().await;
+        }
+        true
+    }
+
+    pub(crate) async fn end(mut self) -> Rows {
+        if let Some(share) = self.share.clone().filter(|_| self.owed > 0)
+            && !self.settle(share).await
+        {
+            return Rows::Refused;
+        }
+        if self.is_short {
+            Rows::Short
+        } else {
+            Rows::All(self.rows)
+        }
+    }
+
+    /// Ends the read whose rows were [`Rows::Short`].
+    pub(crate) async fn give_up() -> Infallible {
+        match SHARE.try_with(Arc::clone) {
+            Ok(share) => share.give_up().await,
+            Err(_) => unreachable!("only a read in a room is short"),
+        }
+    }
+}
+
+/// Takes room for a request's body of `bytes`, before it is read. False is a body for which there was
+/// no room in time, or never is. Outside a [`Room`] there always is.
+pub async fn takes_in(bytes: usize) -> bool {
+    let Ok(share) = SHARE.try_with(Arc::clone) else {
+        return true;
+    };
+    let Parts { sizes, .. } = *share.parts;
+    let least = bytes.saturating_mul(COPIES);
+    if least > sizes.large {
+        return false;
+    }
+    let cost = bytes.saturating_mul(BODY).min(sizes.most).max(least);
+    share.waits(cost).await
+}
+
+/// What a request that was answered still holds.
+#[derive(Debug)]
+pub struct Held(Arc<Share>);
+
+impl Held {
+    /// Keeps the room an answer of `bytes` needs until it is dropped, and gives the rest back.
+    pub fn keep(self, bytes: usize) -> Kept {
+        // An answer without rows was not counted. It is there now, so it goes out either way.
+        self.0.has(bytes);
+        let mut taken = std::mem::take(&mut *self.0.taken());
+        let mut spare = taken.pieces().saturating_sub(pieces(bytes));
+        for permit in [&mut taken.small, &mut taken.large].into_iter().flatten() {
+            let less = spare.min(permit.num_permits());
+            drop(permit.split(less));
+            spare -= less;
+        }
+        Kept(taken)
+    }
+}
+
+/// Room that comes free when this is dropped.
+#[derive(Debug)]
+pub struct Kept(#[expect(dead_code, reason = "held for its drop")] Taken);

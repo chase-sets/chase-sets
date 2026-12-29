@@ -6,6 +6,7 @@ mod id;
 #[cfg(test)]
 mod incumbent_tests;
 mod pool;
+pub mod room;
 mod store;
 mod wakes;
 

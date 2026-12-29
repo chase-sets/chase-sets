@@ -11,7 +11,10 @@ use chase_sets_api_mounts::{
     Limits, Patience, Query, Unfresh, Unread, wait,
 };
 use chase_sets_auth_request_actor::{Actors, Credentials, Provenance};
-use chase_sets_event_store::{Pool, Trace};
+use chase_sets_event_store::{
+    Pool, Trace,
+    room::{Held, Kept, Room, SIZES, takes_in},
+};
 use corten::{
     Answer, AnyAnswer, Params, Signal,
     answer::{AnyInputs, Format, NotAFeed},
@@ -31,6 +34,7 @@ struct Shared {
     hosted: Option<Hosted>,
     actors: Option<Actors>,
     patience: Patience,
+    room: Room,
 }
 
 /// On a response whose request the TypeScript API is to answer. The relay sends that request on in
@@ -63,6 +67,7 @@ impl Native {
             hosted,
             actors,
             patience: config.patience,
+            room: Room::new(SIZES, config.databases.limits.wait),
         }))
     }
 
@@ -149,34 +154,57 @@ impl Native {
         }
 
         let commits = Commits::default();
-        let call = Call {
-            caller,
-            params: rule.params(parts.uri.path()),
-            query: Query::parse(parts.uri.query()),
-            headers: parts.headers,
-            body: mounts::Body::up_to(|most| read(body, most)),
-            trace: trace(),
-            commits: commits.clone(),
+        let params = rule.params(parts.uri.path());
+        let query = Query::parse(parts.uri.query());
+        let begin = |body, headers| {
+            let call = Call {
+                caller: caller.clone(),
+                params: params.clone(),
+                query: query.clone(),
+                headers,
+                body,
+                trace: trace(),
+                commits: commits.clone(),
+            };
+            answers.clone().answer_acting(rule, call, acting.clone())
         };
-        let answering = answers.clone().answer_acting(rule, call, acting);
-        let answered = if rule.method == Method::GET {
-            answering.await
+        let has_stored = || !commits.headers().is_empty();
+        let (answered, held) = if rule.method == Method::GET {
+            // No read has a body to look at.
+            let begin = || begin(mounts::Body::empty(), parts.headers.clone());
+            match shared.room.read(begin, || !has_stored()).await {
+                Some(read) => read,
+                None if has_stored() => {
+                    return failed("room", &"a read that stored something needs more");
+                }
+                None => {
+                    tracing::warn!(
+                        r#type = "platform-api.native.no-room",
+                        route = rule.path,
+                        "Native API read was left to the TypeScript API for its size."
+                    );
+                    return handed_over();
+                }
+            }
         } else {
+            let size = size(&parts.headers);
+            let body = mounts::Body::up_to(move |most| read(body, size, most));
             // What a write has begun it also ends, so its caller's leaving never leaves it between
             // two commits.
-            let answering = answering.instrument(tracing::Span::current());
-            signal.finish(|_| answering).await
+            let answering = begin(body, parts.headers).instrument(tracing::Span::current());
+            let room = shared.room.clone();
+            signal
+                .finish(|_| async move { room.write(answering).await })
+                .await
         };
         let mut response = match answered {
             Ok(answer) if answer.is_relayed() => {
-                if rule.method == Method::GET && commits.headers().is_empty() {
-                    let mut response = Response::new(Body::empty());
-                    response.extensions_mut().insert(HandedOver);
-                    return response;
+                if rule.method == Method::GET && !has_stored() {
+                    return handed_over();
                 }
                 failed("handler", &"only a read that stored nothing is relayed")
             }
-            Ok(answer) => errors::response(answer),
+            Ok(answer) => errors::response_of(answer, |text| kept(text, held)),
             Err(Failed(why)) => failed("handler", &why),
         };
         for (name, value) in commits.headers() {
@@ -213,7 +241,42 @@ fn pools(config: &Config) -> HashMap<&'static str, Pool> {
         .collect()
 }
 
-async fn read(body: Body, most: usize) -> Result<Bytes, Unread> {
+/// Says nothing but [`HandedOver`].
+fn handed_over() -> Response {
+    let mut response = Response::new(Body::empty());
+    response.extensions_mut().insert(HandedOver);
+    response
+}
+
+/// The text of an answer, which holds its room until the last byte of it has been taken.
+fn kept(text: String, held: Held) -> Body {
+    struct Text(
+        String,
+        #[expect(dead_code, reason = "held for its drop")] Kept,
+    );
+    impl AsRef<[u8]> for Text {
+        fn as_ref(&self) -> &[u8] {
+            self.0.as_bytes()
+        }
+    }
+    let kept = held.keep(text.len());
+    Bytes::from_owner(Text(text, kept)).into()
+}
+
+/// How long a request's body says it is.
+fn size(headers: &HeaderMap) -> Option<usize> {
+    let size = headers.get(header::CONTENT_LENGTH)?;
+    size.to_str().ok()?.parse().ok()
+}
+
+async fn read(body: Body, size: Option<usize>, most: usize) -> Result<Bytes, Unread> {
+    let size = size.unwrap_or(most);
+    if size > most {
+        return Err(Unread::TooLarge);
+    }
+    if !takes_in(size).await {
+        return Err(Unread::NoRoom);
+    }
     match bytes_up_to(body, most).await {
         Ok(Some(bytes)) => Ok(bytes),
         Ok(None) => Err(Unread::TooLarge),

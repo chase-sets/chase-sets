@@ -6,9 +6,13 @@
 //! closed, which rolls the transaction back. The server first works on a statement it was sent to its
 //! end, so such a connection counts among the pool's until it has ended.
 
+use crate::room::{Counted, Rows, Weight};
 use chase_sets_managed_postgres::{ManagedClient, PeerLoss, connect_noticing};
+use futures_core::Stream;
 use std::{
     fmt,
+    future::poll_fn,
+    pin::pin,
     sync::{Arc, Mutex, OnceLock, PoisonError},
     time::{Duration, Instant},
 };
@@ -254,10 +258,38 @@ impl Session {
         answer
     }
 
+    /// The rows count towards what the host's requests may hold, where it says how much that is. A
+    /// write for whose rows there is no room is told that the statement is [`DbError::Lost`].
     pub async fn query(&mut self, sql: &str, params: &[Param<'_>]) -> Result<Vec<Row>, DbError> {
+        self.query_weighing(sql, params, Weight::ANSWER).await
+    }
+
+    pub(crate) async fn query_weighing(
+        &mut self,
+        sql: &str,
+        params: &[Param<'_>],
+        weight: Weight,
+    ) -> Result<Vec<Row>, DbError> {
         let then = self.state;
-        self.exchange(async |client| client.query_typed(sql, params).await, then)
-            .await
+        let ask = async |client: &tokio_postgres::Client| {
+            let given = params.iter().map(|(value, ty)| (*value, ty.clone()));
+            let mut rows = pin!(client.query_typed_raw(sql, given).await?);
+            let mut counted = Counted::new(weight);
+            while let Some(row) = poll_fn(|cx| rows.as_mut().poll_next(cx)).await {
+                if !counted.push(row?).await {
+                    return Ok(Rows::Refused);
+                }
+            }
+            Ok(counted.end().await)
+        };
+        match self.exchange(ask, then).await? {
+            Rows::All(rows) => Ok(rows),
+            Rows::Short => match Counted::give_up().await {},
+            Rows::Refused => {
+                self.state = State::Busy;
+                Err(DbError::Lost)
+            }
+        }
     }
 
     /// The number of rows the statement wrote.
