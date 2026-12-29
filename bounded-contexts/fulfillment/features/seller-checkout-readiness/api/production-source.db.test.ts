@@ -252,6 +252,92 @@ describeDb("seller shipping composed production source", () => {
     expect((await source.readReadiness(key)).label.status).toBe("ready");
   });
 
+  async function account(status: string) {
+    await pool.query(
+      `INSERT INTO fulfillment_account_pages (account_id, display_name, status, updated_at)
+       VALUES ($1, 'Seller', $2, now()) ON CONFLICT (account_id) DO UPDATE SET status = EXCLUDED.status`,
+      [accountOwner.accountId, status],
+    );
+  }
+  async function recorded() {
+    const events = await pool.query<{ event_type: string; performed_by_user_id: string }>(
+      "SELECT event_type, performed_by_user_id FROM event_store_events WHERE stream_id=$1 ORDER BY stream_version",
+      ["fulfillment.seller-shipping-account:acc_seller"],
+    );
+    return events.rows.map((row) => [row.event_type.split(".")[2], row.performed_by_user_id]);
+  }
+  const turnedOn = [
+    ["setup-recorded", actor.userId],
+    ["support-recorded", "usr_fulfillment_system"],
+  ];
+
+  it("turns shipping on once with an active account's setup, however many saves race", async () => {
+    await account("active");
+    const saves = await Promise.all([1, 2, 3].map(() => services().saveSetup(accountOwner, setup, context)));
+    for (const saved of saves) expect(saved).toEqual(saves[0]);
+    expect(saves[0]).toMatchObject({ supportStatus: "enabled", revision: 2 });
+    expect(await recorded()).toEqual(turnedOn);
+    const resolved = await services().resolveOrigin(accountOwner, setup);
+    if (resolved.status !== "accepted") throw new Error("Expected the saved setup");
+    expect((await createSellerCheckoutReadinessReader(pool)(resolved.key)).label.status).toBe("ready");
+  });
+
+  it("saves neither the setup nor the support when turning shipping on fails, then both on retry", async () => {
+    await account("active");
+    const store = createPostgresEventStore({ pool });
+    const crashing = createSellerShippingSetupServices({
+      pool,
+      eventStore: {
+        ...store,
+        appendToStreamInTransaction: async (client, input) => {
+          const events = await store.appendToStreamInTransaction(client, input);
+          if (events[0]!.streamVersion === 2) throw new Error("Synthetic crash after both appends, before commit");
+          return events;
+        },
+      },
+    });
+    await expect(crashing.saveSetup(accountOwner, setup, context)).rejects.toThrow("Synthetic crash");
+    expect(await recorded()).toEqual([]);
+    expect((await services().saveSetup(accountOwner, setup, context)).supportStatus).toBe("enabled");
+    expect(await recorded()).toEqual(turnedOn);
+  });
+
+  it("turns shipping on once for a setup saved earlier when readers race", async () => {
+    await services().saveSetup(accountOwner, setup, context);
+    await account("active");
+    const reads = await Promise.all([1, 2, 3].map(() => services().readSetup(accountOwner)));
+    for (const read of reads) expect(read).toMatchObject({ supportStatus: "enabled", revision: 2 });
+    const resolved = await services().resolveOrigin(accountOwner, setup);
+    expect(resolved).toMatchObject({ status: "accepted", sourceRevision: 2 });
+    expect(await recorded()).toEqual(turnedOn);
+  });
+
+  it("keeps an admin's revocation through racing saves and reads of an active account", async () => {
+    await account("active");
+    await services().saveSetup(accountOwner, setup, context);
+    const later = { ...setup, origin: { ...setup.origin, line1: "2 Main St" } };
+    await Promise.all([
+      services().saveSetup(accountOwner, later, context),
+      services().changeSupport(
+        actor,
+        { ...initialize, action: "revoke", labelPreference: setup.labelPreference, operationId: "revoke_active" },
+        context,
+      ),
+      services().readSetup(accountOwner),
+    ]);
+    expect((await services().saveSetup(accountOwner, setup, context)).supportStatus).toBe("revoked");
+    expect((await services().readSetup(accountOwner)).supportStatus).toBe("revoked");
+  });
+
+  it("stays off while the account is suspended or closed", async () => {
+    for (const status of ["suspended", "closed"]) {
+      await account(status);
+      expect((await services().saveSetup(accountOwner, setup, context)).supportStatus).toBe("missing");
+      expect((await services().readSetup(accountOwner)).supportStatus).toBe("missing");
+    }
+    expect(await recorded()).toEqual([turnedOn[0]]);
+  });
+
   it("rolls back the support event and audit together after an append failure, then retries exactly once", async () => {
     const saved = await services().saveSetup(accountOwner, setup, context);
     const store = createPostgresEventStore({ pool });
