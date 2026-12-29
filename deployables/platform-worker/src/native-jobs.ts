@@ -29,7 +29,8 @@ import { createPrivateKey } from "node:crypto";
  * the worker would queue, one that asks Google only beside the merchant account the
  * worker syncs with, and one that sends notifications only once the host knows how the
  * worker sends email. The one that asks Catalog's providers comes with every stop an
- * operator can set on asking them. The one that settles wallet fundings comes with whether
+ * operator can set on asking them. The one that promotes their records comes with every stop on
+ * that, and is served only beside the bucket the worker keeps the cards' pictures in. The one that settles wallet fundings comes with whether
  * this worker holds added funds as Prepaid Balance. One that deletes evidence files is served only beside
  * what allows the worker to delete them and the bucket they are in. One that works with
  * sellers' eBay accounts comes with the worker's application at eBay and its keyring, or
@@ -76,6 +77,8 @@ function notificationDispatcher<
  * job of `kinds`, or a unit of a job of `units.kinds`. That is one that waits, one whose
  * worker stopped renewing it, or one the lane itself parked at the end of its last pass, which
  * only a lane of this name goes on with. A job out of attempts counts, since a pass fails it.
+ * With `units.backoff`, a job under way does not count while one of its units waits to be tried
+ * again, as the claim takes none of its units until then.
  * `also` are the lane's further questions, each a SELECT, for work it finds outside its tables.
  */
 export function durableLaneWork(
@@ -83,13 +86,14 @@ export function durableLaneWork(
   tables: Readonly<{
     jobs: string;
     kinds?: readonly string[];
-    units?: Readonly<{ table: string; kinds: readonly string[] }>;
+    units?: Readonly<{ table: string; kinds: readonly string[]; backoff?: true }>;
     also?: readonly string[];
   }>,
 ) {
   const { jobs, kinds = [], units, also = [] } = tables;
   const listed = (names: readonly string[]) => names.map((name) => `'${name}'`).join(", ");
   const parked = `parked:${lane}`;
+  const open = "(unit.state = 'queued' OR (unit.state = 'running' AND unit.claimed_until <= now()))";
   const questions = [
     ...(kinds.length > 0
       ? [
@@ -104,7 +108,11 @@ export function durableLaneWork(
           `SELECT 1 FROM ${units.table} AS unit JOIN ${jobs} AS job ON job.job_id = unit.job_id` +
             ` WHERE job.status IN ('queued', 'running') AND job.job_kind IN (${listed(units.kinds)})` +
             ` AND ((unit.state = 'running' AND unit.claim_owner_id = '${parked}')` +
-            ` OR (unit.state = 'queued' OR (unit.state = 'running' AND unit.claimed_until <= now())))`,
+            (units.backoff
+              ? ` OR (${open} AND (job.status = 'queued' OR unit.job_id NOT IN (SELECT job_id FROM ${units.table}` +
+                " WHERE state = 'queued' AND attempt_count > 0 AND updated_at > now()" +
+                " - LEAST(60000, 1000 * power(2, LEAST(attempt_count - 1, 10))) * interval '1 millisecond'))))"
+              : ` OR ${open})`),
         ]
       : []),
     ...also,
@@ -114,6 +122,17 @@ export function durableLaneWork(
 
 /** Every kind of job that makes an import's batch, and the one that puts its rows into stock. */
 const IMPORT_JOB_KINDS = ["create", "create-snapshot-v1", "create-connector-shadow-v1", "commit"] as const;
+
+/** Every kind of job over the providers' records: what is reviewed, promoted or brought up to date. */
+const REVIEW_JOB_KINDS = [
+  "reject",
+  "defer",
+  "promote",
+  "reapply",
+  "merge-candidate-promote",
+  "merge-candidate-defer",
+  "merge-candidate-promote-application-v1",
+] as const;
 
 /** The lane that works through one kind of Discovery's Google Shopping jobs. */
 function googleShoppingLane(kind: string, workflow: string, also: readonly string[] = []) {
@@ -630,6 +649,27 @@ export const NATIVE_JOBS = Object.freeze({
     }),
     long: true,
   }),
+  // Catalog: works through the jobs operators queue to reject, defer or promote many of the providers' records.
+  "job:catalog.source-observation-bulk-jobs.lane-1": Object.freeze({
+    targetContextName: "catalog",
+    // An item that joins or leaves a category closes the repricing requests that counted on where it was.
+    furtherContextNames: Object.freeze(["marketplace"] as const),
+    intervalMs: 1_000,
+    pendingSql: durableLaneWork("job:catalog.source-observation-bulk-jobs.lane-1", {
+      jobs: "catalog_source_observation_bulk_review_jobs",
+      units: { table: "catalog_source_observation_bulk_review_work_units", kinds: REVIEW_JOB_KINDS, backoff: true },
+      also: [
+        // A job no unit is left to end, once it is old enough for a pass to end it.
+        "SELECT 1 FROM catalog_source_observation_bulk_review_jobs AS job WHERE job.status IN ('queued', 'running')" +
+          ` AND job.job_kind IN (${REVIEW_JOB_KINDS.map((kind) => `'${kind}'`).join(", ")})` +
+          " AND (job.claimed_until IS NULL OR job.claimed_until <= now()) AND job.created_at <= now() - interval '5 minutes'" +
+          " AND NOT EXISTS (SELECT 1 FROM catalog_source_observation_bulk_review_work_units AS unit WHERE unit.job_id = job.job_id" +
+          " AND unit.state NOT IN ('completed', 'failed', 'skipped'))",
+      ],
+    }),
+    long: true,
+    promotesCatalog: true,
+  }),
   // Every context and the control plane: deletes the rows each no longer keeps.
   // It runs hourly, as DEFAULT_RETENTION_SWEEP_RUNNER_INTERVAL_MS has it.
   "retention-sweeps": Object.freeze({
@@ -848,6 +888,10 @@ export function nativeJobAsksGoogle(name: NativeJobName) {
 
 export function nativeJobAsksCatalogProviders(name: NativeJobName) {
   return "asksCatalogProviders" in NATIVE_JOBS[name];
+}
+
+export function nativeJobPromotesCatalog(name: NativeJobName) {
+  return "promotesCatalog" in NATIVE_JOBS[name];
 }
 
 export function nativeJobSends(name: NativeJobName) {
@@ -1198,13 +1242,23 @@ export function nativeEmailEnvironment(email: NativeEmail): Readonly<Record<stri
   };
 }
 
+/** Whether the host takes this bucket. It takes every binding that allows this worker's own cleanup. */
+export function validNativeEvidence(evidence: NativeEvidence) {
+  return validNativeBucket(evidence);
+}
+
 /**
  * Whether the host takes this bucket (chase_sets_object_storage's `Bucket::new`): a bucket and a
  * region that can be part of a host name, credentials a header can carry, and an HTTPS origin, or
  * an HTTP one on this machine for a stand-in. It refuses its whole configuration over any other.
- * It takes every binding that allows this worker's own cleanup.
  */
-export function validNativeEvidence({ bucket, region, endpoint, accessKeyId, secretAccessKey }: NativeEvidence) {
+export function validNativeBucket({
+  bucket,
+  region,
+  endpoint,
+  accessKeyId,
+  secretAccessKey,
+}: Pick<NativeEvidence, "bucket" | "region" | "endpoint" | "accessKeyId" | "secretAccessKey">) {
   return (
     bucket.length >= 3 &&
     bucket.length <= 63 &&

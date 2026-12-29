@@ -54,6 +54,9 @@ const LOOK: Duration = Duration::from_millis(250);
 const WAIT: Duration = Duration::from_secs(30);
 /// How soon it asks again at first, and at most.
 const PAUSES: [Duration; 2] = [Duration::from_millis(100), Duration::from_secs(1)];
+/// What a pass has for a unit from where it begins to a last long call: the units before it may take
+/// five seconds of the pass, and ten are for the steps after that call.
+const ROOM: Duration = Duration::from_secs(55);
 
 /// What a provider sent stays in the database until it is asked for.
 const STREAM: &str = "SELECT stream_version, event_type,
@@ -872,6 +875,7 @@ pub async fn promote(lane: &BulkReviews, claim: &mut Claim<'_, '_>) -> Result<En
     // Why the unit ends now without another look.
     let mut spent: Option<&str> = None;
     let mut waiting: Option<(Instant, Duration)> = None;
+    let mut has_waited = false;
     loop {
         let turn = claim.on(async |held: &mut Held<'_, '_>| match spent {
             Some(words) => {
@@ -889,9 +893,17 @@ pub async fn promote(lane: &BulkReviews, claim: &mut Claim<'_, '_>) -> Result<En
             }
             Ok(Turn::Picture(order, next)) => {
                 claim.check_since(began, limit_after(true))?;
+                if has_waited && !has_room_for(pictures::LIMIT, began.elapsed()) {
+                    return Err(Halt::Pause);
+                }
                 (rest, made) = (Some(next), Some(picture(lane, claim, &order).await?));
             }
             Ok(Turn::Busy) => {
+                let is_another = has_waited && waiting.is_none();
+                if is_another && !has_room_for(WAIT, began.elapsed()) {
+                    return Err(Halt::Pause);
+                }
+                has_waited = true;
                 let (since, pause) = waiting.unwrap_or_else(|| (Instant::now(), PAUSES[0]));
                 if since.elapsed() < WAIT {
                     claim.check_since(since, WAIT * 2)?;
@@ -930,14 +942,21 @@ pub async fn promote(lane: &BulkReviews, claim: &mut Claim<'_, '_>) -> Result<En
 }
 
 /// How long a pass may have taken for its unit to go on. What is left of a step is lost with the
-/// pass, so only a stop or the end of the pass keeps the next step from coming. A pass that ends in
-/// the middle of a step, as in a picture after a slow first one, leaves the claim to run out. That
-/// counts, so such a unit fails after ten of them.
+/// pass, so only a stop, the end of the pass or a wait before it (`has_room_for`) keeps the next step
+/// from coming. A pass that ends in the middle of a step, as in a picture after a slow first one,
+/// leaves the claim to run out. That counts, so such a unit fails after ten of them.
 fn limit_after(has_rest: bool) -> Duration {
     match has_rest {
         true => Duration::MAX,
         false => LIMIT,
     }
+}
+
+/// Whether `next`, which may take that long, still ends with the pass of a unit that has `spent` so
+/// much. A unit that waited for someone else's sets is given back where it does not. It finds these
+/// sets the next time, so it need not wait for them once more.
+fn has_room_for(next: Duration, spent: Duration) -> bool {
+    spent + next <= ROOM
 }
 
 /// The picture a promotion asked for, made while nothing is locked. The claim is held for its full
