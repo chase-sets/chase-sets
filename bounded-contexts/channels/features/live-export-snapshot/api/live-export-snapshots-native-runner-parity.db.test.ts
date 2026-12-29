@@ -1728,6 +1728,17 @@ it.skipIf(!config)(
         for (const side of sides)
           for (const id of ["q-both", "q-kept"]) await commanded(side, "q-sold", id, { ...sale, orderId: id });
         await releasing("q-parted", "q-sold");
+        // Pauses nobody confirmed, of a listing that sold one of its two units since and of one that sold out.
+        await onSale("q-sold", 3, "q-some", "q-none");
+        for (const side of sides) await commanded(side, "q-sold", "q-some", { ...anew, quantityCap: 2 });
+        await clamping("q-sold", "r15", ["q-some"]);
+        await clamping("q-sold", "r16", ["q-none"]);
+        for (const side of sides)
+          for (const id of ["q-some", "q-none"]) await commanded(side, "q-sold", id, { ...sale, orderId: id });
+        await inMarket(
+          "UPDATE marketplace_channel_inbound_clamps SET state='pending',paused_stream_version=NULL WHERE run_id IN ('r15','r16')",
+        );
+        await releasing("q-unsaid", "q-sold");
         await retired("q-sold");
         console.info("q: listings a sync held");
 
@@ -2237,6 +2248,8 @@ const RECEIPTS: readonly string[] = [
   "q-soon-runs=r10 released 4 2/2, r11 released 4 1/1 | r10 q-gone released, r10 q-left released, r11 q-soon released",
   "q-parted=ran 2 2 2 | processed 2 | paused q-both",
   "q-parted-runs=r10 released 4 2/2, r11 released 4 1/1, r12 released 4 2/2, r13 released 4 1/1, r14 engaged 0 1/1 | r10 q-gone released, r10 q-left released, r11 q-soon released, r12 q-both released, r12 q-kept released, r13 q-both released, r14 q-kept engaged 3",
+  "q-unsaid=ran 2 2 2 | processed 2 | registered listing-capacity-item-q-some, committed q-some, evidence-requirements-refreshed q-some, published q-some, paused q-none",
+  "q-unsaid-runs=r10 released 4 2/2, r11 released 4 1/1, r12 released 4 2/2, r13 released 4 1/1, r14 engaged 0 1/1, r15 released 4 1/1, r16 released 4 1/1 | r10 q-gone released, r10 q-left released, r11 q-soon released, r12 q-both released, r12 q-kept released, r13 q-both released, r14 q-kept engaged 3, r15 q-some released, r16 q-none released",
   "s-told=ran 1 0 0 ended-runs.s1:record-refused | processed 0 | paused and published",
   "s-told-mended=ran 1 1 1 | processed 1 | registered listing-capacity-item-s-told, committed s-told, evidence-requirements-refreshed s-told, published s-told",
   "s-told-mended-runs=s1 released 4 1/1 | s1 s-told released",

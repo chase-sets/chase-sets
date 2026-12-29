@@ -9,8 +9,8 @@ has no lease, checkpoint, schedule or entry point. Pausing listings stays with t
 incumbent, whose seller commands do it.
 
 A run names its account, connection and id with the listings it was over. Each listing
-it still holds is settled in one Marketplace transaction, which holds the listing's
-stream while it decides:
+it still holds is settled in one Marketplace transaction, whose append is refused when the
+listing moved meanwhile:
 
 1. A sold-out listing has nothing to put back on sale, so the run lets it go. The last
    run that holds it also ends the pause, so the listing can go on sale when it has units
