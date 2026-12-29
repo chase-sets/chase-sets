@@ -467,6 +467,7 @@ export const englishTranslations = {
   "auth.support.apiSupport.support.forbidden": "Forbidden.",
   "auth.support.apiSupport.support.missing.auth.actor": "Missing auth actor.",
   "auth.support.apiSupport.support.missing.auth.request.context": "Missing auth request context.",
+  "auth.support.apiSupport.support.signInEnded": "This sign-in is no longer valid. Sign in again.",
   "auth.support.routeSupport.authHost.magic.link.token.entry.is.not": "Magic link token entry is not available here.",
   "auth.support.routeSupport.authHost.rate.limited": "Too many attempts. Try again later.",
   "auth.support.routeSupport.authHost.request.failed": "This request could not be completed. Try again.",

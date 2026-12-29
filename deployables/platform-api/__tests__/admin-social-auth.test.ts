@@ -73,11 +73,14 @@ function fixture(initial: Membership[], hostedDomain = WORKSPACE) {
       if (sql.includes("SELECT store_id, incarnation FROM event_configuration_store_identity")) {
         return { rows: [{ store_id: "auth", incarnation: "synthetic-auth-store" }] };
       }
+      if (sql === "SELECT clock_timestamp()::text AS now") return { rows: [{ now: new Date().toISOString() }] };
       // The fixture holds no configuration consumers. Event rows live in the in-memory port.
       if (
         ["BEGIN ISOLATION LEVEL READ COMMITTED", "COMMIT", "ROLLBACK", "SAVEPOINT auth_session_work"].includes(sql) ||
         sql.startsWith("INSERT INTO event_configuration_store_identity") ||
         sql.startsWith("SELECT pg_advisory_xact_lock(hashtextextended('configuration_epoch:'") ||
+        // One request at a time here, so the User's credential lock is free.
+        sql.startsWith("SELECT pg_advisory_xact_lock(hashtextextended($1") ||
         sql.startsWith("SELECT stream_id FROM event_store_streams WHERE stream_id")
       ) {
         return { rows: [] };

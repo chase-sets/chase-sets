@@ -138,11 +138,7 @@ describe("POST /password", () => {
       ["auth.session-ses_phone", "RevokeSession"],
       ["auth.session-ses_laptop", "RevokeSession"],
     ]);
-    expect(store.consumeAccountSelectionTokensForUser).toHaveBeenCalledWith(
-      services.db,
-      signedIn().userId,
-      undefined,
-    );
+    expect(store.consumeAccountSelectionTokensForUser).toHaveBeenCalledWith(services.db, signedIn().userId, undefined);
     expect(enablePasswordCredential).toHaveBeenCalledWith({
       userId: signedIn().userId,
       credentialId: "crd_password",
