@@ -37,10 +37,10 @@
     "src/native.rs": "2e12740cf344633b0eb110d4ddb8d470fe7c7efedb570b2fbf5e0e6006ff7373",
     "src/observe.rs": "72a5b65b748d94b2316dddd190dbb91645d0f2323d929e2c98b1c77426153f20",
     "src/ownership.rs": "bd784e76e5e0de8d0b46da4c0a69b271975ae2b3f76c5b14c44becd90cec3949",
-    "src/relay.rs": "090d7ccb097eb550d9dd073b003b2f43ff3bcd006ae8830e69021077a51067b3",
+    "src/relay.rs": "be54885c6aac02f23e532215d726db800724d168fa2c888cd9508906104b6ce7",
     "src/wakes.rs": "7442d55ba325dfe4cb612227ad04e9dd861cb4d7d0d54e9b40fd2616edf82013",
     "tests/environments.rs": "52218d77c1c6484e697675ebfaaf3b31920ebbb4bfd1db02ba45194df160f25f",
-    "tests/native.rs": "ac02e0d4b10c967e5d88898507d109d89c9262af84a18772b49e129045f3bbda",
+    "tests/native.rs": "161ced8c1726a49a2bc8eea5d2cb7e7006f0b242967c2046ccd0588115634892",
     "tests/relay.rs": "91e9d3be227aecad4b0af2f7739746cea5005db9a0d55328a918378528bc5a19",
     "tests/wire/mod.rs": "dbe4dee33481fffe979d31881df5f7c198e70fb2a9aface125c9965ace1490b5"
   }

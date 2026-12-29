@@ -613,6 +613,8 @@ async fn so_many_too_large_requests_are_sent_on_at_once_and_the_next_waits_its_t
                 .0,
         );
     }
+    // It is made whether or not its caller is still there.
+    asked.pop().unwrap().abort();
     let (status, headers, body) = timeout(PATIENCE, get()).await.unwrap().unwrap();
     assert_eq!((status, headers), (503, vec!["retry-after: 5".to_owned()]));
     assert!(body.starts_with(r#"{"error":{"code":"unavailable","#));

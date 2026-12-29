@@ -32,8 +32,11 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Node closes a connection that has been idle for five seconds. Letting go of it first keeps a
 /// request from being written to one that is about to close.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(4);
-/// How long an answer keeps its turn from others when its caller does not take it.
+/// How long a request keeps its turn from others, whether the TypeScript API is slow to answer it or its
+/// caller to take the answer.
 const TURN_LIMIT: Duration = Duration::from_secs(30);
+/// For the head of an answer in turn. Its caller may be gone, so something else has to end it.
+const IN_TURN_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// What Kubernetes asks of this process itself, and where Corten answers it. Corten's own paths are
 /// the TypeScript API's too, and callers mean that one, so they are relayed.
@@ -160,8 +163,9 @@ fn again(request: &Request) -> Request {
     again
 }
 
-/// The response with a body that keeps the turn until it has ended or was dropped.
-fn during(turn: Arc<OwnedSemaphorePermit>, response: Response) -> Response {
+/// Sends a request on in its turn, which lasts until its answer has been taken. The TypeScript API makes
+/// an answer whose caller has left as well, so that one keeps its turn until it is there.
+async fn in_turn(turn: Arc<OwnedSemaphorePermit>, relay: Relay, request: Request) -> Response {
     struct InTurn {
         body: Body,
         #[expect(dead_code, reason = "held for its drop")]
@@ -191,7 +195,12 @@ fn during(turn: Arc<OwnedSemaphorePermit>, response: Response) -> Response {
         let _ = tokio::time::timeout(TURN_LIMIT, ended).await;
         drop(turn);
     });
-    response.map(|body| Body::new(InTurn { body, until_ended }))
+    let answering = tokio::spawn(async move {
+        let answer = tokio::time::timeout(IN_TURN_TIMEOUT, relay.forward(request)).await;
+        let answer = answer.unwrap_or_else(|_| unavailable());
+        answer.map(|body| Body::new(InTurn { body, until_ended }))
+    });
+    answering.await.unwrap_or_else(|_| unavailable())
 }
 
 /// The TypeScript API did not answer. A request that was already written may still have taken
@@ -278,10 +287,9 @@ where
                 if let Some(body) = body {
                     *again.body_mut() = body.into();
                 }
-                let response = relay.forward(again).await;
                 Ok(match turn {
-                    Some(turn) => during(turn, response),
-                    None => response,
+                    Some(turn) => in_turn(turn, relay, again).await,
+                    None => relay.forward(again).await,
                 })
             });
         }
