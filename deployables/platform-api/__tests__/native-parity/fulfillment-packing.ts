@@ -141,7 +141,7 @@ const labelled = did("label-attached", {
 });
 const dispatched = did("dispatched", { dispatchedAt: ago(5 * day) });
 const conflict = (origin: string, orderId: string = ownOrder) =>
-  did("cancellation-conflict-recorded", { orderId, origin, reason: "asked-for" });
+  did("cancellation-conflict-recorded", { orderId, origin, reason: "asked-for", shipmentStatus: "packing" });
 const calledOff = conflict("order-cancelled");
 const voided = (refundStatus: string) => did("label-voided", { refundStatus, voidedAt: ago(day) });
 
@@ -196,7 +196,7 @@ const states: readonly (readonly [name: string, events: readonly Stored[] | numb
   ["that is being packed", [started], packing],
   ["that is packed but for the box", [started, confirmed], [...packing, "pack"]],
   ["that is called off while it is packed", [started, calledOff], [...packing, "cancel"]],
-  ["that has another conflict", [started, conflict("fraud")], packing],
+  ["that has another conflict", [started, conflict("payment-fraud-warning")], packing],
   ["that is called off by another order", [started, conflict("order-cancelled", id("ord", 1))], packing],
   ["that needs a label", [started, confirmed, prepared], ["pack", "except"]],
   ["that needs a label and is called off", [prepared, calledOff], ["pack", "except", "cancel"]],
