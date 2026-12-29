@@ -1,7 +1,6 @@
-import { createHash } from "node:crypto";
 import type { Bench } from "./bench";
 import { accounts, id, refusal, type CallerName } from "./callers";
-import { readable, type Answer, type Ask } from "./compare";
+import { discreet } from "./identity-discreet";
 import { account, herd, invented, invitation, key, listed, member, platformAgent, user } from "./identity-fixtures";
 import { lists, own } from "./identity-members";
 
@@ -16,32 +15,6 @@ type Access = Readonly<Record<string, readonly unknown[] | number | null>>;
 
 const proofs = [invented.verifier, invented.proof, "secret"];
 const told = (text: string) => proofs.find((proof) => text.includes(proof));
-
-/** What says who somebody is or how they are reached. */
-const personal = /(?:^|_)(?:name|email|contact_methods)$/u;
-
-/** An answer to compare, with a digest in place of what is personal, so that no failure prints it. */
-function faceless(text: string): string {
-  const hide = (key: string, value: unknown) =>
-    personal.test(key) && value !== null && !(Array.isArray(value) && value.length === 0)
-      ? `hidden ${createHash("sha256").update(JSON.stringify(value)).digest("base64url").slice(0, 12)}`
-      : value;
-  try {
-    return JSON.stringify(JSON.parse(readable(text), hide));
-  } catch {
-    return text;
-  }
-}
-
-/** What both sides tell of people, compared without printing it. Null when either answers another status. */
-async function discreet({ compare }: Bench, title: string, status: number, ask: Ask): Promise<Answer | null> {
-  const { typescript, native } = await compare.ask(ask);
-  if (typescript.status !== status || native.status !== status) {
-    compare.note(title, `answered ${typescript.status} and ${native.status}, not ${status}`);
-    return null;
-  }
-  return (await compare.same(title, status, ask, { told: (answer) => faceless(answer.text) })).native;
-}
 
 export async function keyReads(bench: Bench) {
   const { compare, at } = bench;
@@ -188,6 +161,8 @@ export async function hubAccount(bench: Bench) {
     "api_key_total",
     "active_api_key_total",
   ] as const;
+  // Their addresses are told to whoever reads an account they are of, here.
+  const crowd = new Set<string>(Array.from({ length: herd.size }, (_, n) => herd.user(n)));
   const list = (read: Access, name: string) => read[name] as readonly Row[];
   /** `reached` holds the users whose address or contact methods the page tells. */
   const look = async (
@@ -215,7 +190,7 @@ export async function hubAccount(bench: Bench) {
           .filter(isTold)
           .map((row) => String(row.user_id)),
       );
-      const strangers = [...ids].filter((one) => !reached.includes(one));
+      const strangers = [...ids].filter((one) => !reached.includes(one) && !crowd.has(one));
       compare.note(`${title}, its ${name}`, strangers.length === 0 ? null : `tell where ${strangers} are reached`);
       const missing = reached.filter((one) => name === "users" && !ids.has(one));
       compare.note(`${title}, its ${name}`, missing.length === 0 ? null : `do not tell where ${missing} are reached`);
@@ -252,12 +227,20 @@ export async function hubAccount(bench: Bench) {
     }
   }
   const administrator = id("usr", 9);
-  for (const [caller, seen] of [
-    ["platform admin", ["2,2,0,2,5", "2,2,0,0,2,2", [administrator, user.former]]],
-    [platformAgent, ["2,1,0,1,3", "2,1,0,0,1,1", [administrator]]],
-  ] as const)
-    for (const query of ["", `?${former(member["the platform's former"])}`])
-      await look(accounts.platform, query, caller, seen);
+  // One of its users has a current membership and one that was revoked, and all of them are beyond the page. Asked
+  // for by the second, they are not among the users for who may not see former members.
+  const before = member["the platform's, revoked before another"];
+  for (const [query, admins, agents] of [
+    ["", "50,51,0,50,2", "50,51,0,50,1"],
+    [`?${former(member["the platform's former"])}`, "51,52,0,50,5", "51,51,0,50,3"],
+    [`?membershipId=${before}`, "51,52,0,50,2", "51,51,0,50,1"],
+    [`?userId=${herd.user(54)}`, "52,52,0,50,2", "52,52,0,50,1"],
+  ] as const) {
+    const isNamed = query.includes(user.former);
+    const all = [administrator, ...(isNamed ? [user.former] : [])];
+    await look(accounts.platform, query, "platform admin", [admins, "58,57,0,0,57,38", all]);
+    await look(accounts.platform, query, platformAgent, [agents, "58,56,0,0,56,37", [administrator]]);
+  }
 
   const all = "55,55,55,28,55,36";
   for (const [query, rows] of [

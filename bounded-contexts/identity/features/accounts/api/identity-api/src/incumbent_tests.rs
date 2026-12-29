@@ -38,6 +38,7 @@ const INVITATION_DOMAIN: &str = include_str!("../../../../invitations/domain/dom
 const INVITATION_QUERIES: &str = include_str!("../../../../invitations/read-model/queries.ts");
 const INVITATION_SCHEMA: &str = include_str!("../../../../invitations/read-model/schema.ts");
 const MEMBERSHIP_ROUTES: &str = include_str!("../../../../memberships/api/route.ts");
+const MEMBERSHIP_READER: &str = include_str!("../../../../memberships/api/reader.ts");
 const MEMBERSHIP_RUNTIME: &str = include_str!("../../../../memberships/api/runtime.ts");
 const MEMBERSHIP_DOMAIN: &str = include_str!("../../../../memberships/domain/domain.ts");
 const MEMBERSHIP_QUERIES: &str = include_str!("../../../../memberships/read-model/queries.ts");
@@ -253,19 +254,43 @@ fn the_typescript_is_the_one_this_follows() {
             MEMBERSHIP_ROUTES,
             "  app.get(\"/\", async (c) => {",
             "\n  });\n",
-            0x96f6_4c91_3aa9_39cc,
+            0xa001_8e6f_fc1e_a57c,
         ),
         (
             MEMBERSHIP_ROUTES,
             "  app.get(\"/:id\", async (c) => {",
             "\n  });\n",
-            0x7ffc_d543_ea42_6630,
+            0xbab6_1b24_4a87_4789,
+        ),
+        (
+            MEMBERSHIP_READER,
+            "export function membershipReader(",
+            "\n}\n",
+            0x8580_2830_0912_e8b6,
+        ),
+        (
+            MEMBERSHIP_READER,
+            "export function membershipForReader(",
+            "\n}\n",
+            0xec3c_e8a1_780a_7902,
+        ),
+        (
+            MEMBERSHIP_QUERIES,
+            "export function withholdMemberContacts<",
+            "\n}\n",
+            0x7940_f386_3d0c_26be,
+        ),
+        (
+            MEMBERSHIP_QUERIES,
+            "export function seesFormerMembers(",
+            "\n}\n",
+            0x47e7_957c_d50f_9c77,
         ),
         (
             MEMBERSHIP_QUERIES,
             "export async function listMemberships(",
             "\n}\n",
-            0xc460_4270_f4e4_478f,
+            0x2ca0_0f8f_ae91_f42c,
         ),
         (
             MEMBERSHIP_QUERIES,
@@ -349,7 +374,7 @@ fn the_typescript_is_the_one_this_follows() {
             HUB_ROUTES,
             "  app.get(\"/\", async (c) => {",
             "\n  });\n",
-            0x42fa_fca1_4162_d99e,
+            0x8d1e_3912_b410_f8da,
         ),
         (
             HUB_ROUTES,
@@ -367,13 +392,13 @@ fn the_typescript_is_the_one_this_follows() {
             HUB_RUNTIME,
             "const MAX_FOCUS_ID_LENGTH =",
             "",
-            0x67da_c17b_2ad4_a1f2,
+            0xdb6a_43e1_0df7_244e,
         ),
         (
             HUB_QUERIES,
             "const attentionLimit =",
             "",
-            0xac5a_c3b1_f32a_87ca,
+            0x58ad_173e_bcde_4927,
         ),
         (
             KEY_ROUTES,

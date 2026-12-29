@@ -2,7 +2,11 @@
 //! `access-hub/read-model/queries.ts`.
 
 use crate::{
-    Row, accounts, api_keys::KEYS, counted, invitations::INVITATIONS, memberships::MEMBERSHIPS,
+    Row, accounts,
+    api_keys::KEYS,
+    counted,
+    invitations::INVITATIONS,
+    memberships::{self, MEMBERSHIPS, current},
 };
 use chase_sets_api_mounts::{
     Answer, Caller, Failed, Query,
@@ -92,6 +96,9 @@ pub async fn home(
         let sql = MEMBERSHIPS.with("memberships.status = 'pending-review'");
         let of = ("memberships.account_id", only);
         memberships = attention(db, &sql, None, of, "memberships.updated_at ASC").await?;
+        let reader = memberships::Reader::of(caller, is_admin);
+        let told = memberships.into_iter().map(|row| reader.membership(row));
+        memberships = told.collect();
     }
     if caller.may("security.manage") {
         let of = ("memberships.account_id", only);
@@ -156,74 +163,47 @@ pub async fn account_of(
     Ok(Answer::ok(json!({ "account_id": account })))
 }
 
-/// `AccountAccessHubReader`: what a caller may see of the people of an account.
+/// `AccountAccessHubReader`: what a caller may see of the people of an account, of whom `people` also says
+/// whether it is told who is asked to join, and `former_members` whether those are among the users.
 struct Reader<'a> {
-    user_id: &'a str,
-    /// Where members are reached, and who is asked to join.
-    people: bool,
+    members: memberships::Reader<'a>,
     api_keys: bool,
-    /// Those whose membership was revoked, and their keys.
-    former_members: bool,
 }
 
 impl<'a> Reader<'a> {
     fn of(caller: &'a Caller, is_admin: bool) -> Self {
         Self {
-            user_id: &caller.user_id,
-            people: caller.may("memberships.manage"),
+            members: memberships::Reader::of(caller, is_admin),
             api_keys: caller.may("security.manage"),
-            former_members: is_admin,
         }
     }
 
     /// What is left out of the page, as it says itself.
     fn withheld(&self) -> Vec<&'static str> {
         [
-            (self.people, "member_contacts"),
-            (self.people, "invitations"),
+            (self.members.people, "member_contacts"),
+            (self.members.people, "invitations"),
             (self.api_keys, "api_keys"),
-            (self.former_members, "former_members"),
+            (self.members.former_members, "former_members"),
         ]
         .into_iter()
         .filter_map(|(may, part)| (!may).then_some(part))
         .collect()
     }
 
-    /// Whether the caller is told where the user a row is of is reached. They always are of themselves.
-    fn reaches(&self, row: &Row) -> bool {
-        self.people || row.get("user_id").and_then(Value::as_str) == Some(self.user_id)
-    }
-
     fn user(&self, mut row: Row) -> Row {
-        if !self.reaches(&row) {
+        if !self.members.reaches(&row) {
             row.insert("primary_email".into(), Value::Null);
             row.insert("contact_methods".into(), json!([]));
         }
         row
     }
 
-    fn membership(&self, mut row: Row) -> Row {
-        let is_former = row.get("status").and_then(Value::as_str) == Some("revoked");
-        if !self.reaches(&row) || (is_former && !self.former_members) {
-            row.insert("user_primary_email".into(), Value::Null);
-        }
-        row
-    }
-
     fn key(&self, mut row: Row) -> Row {
-        if !self.reaches(&row) {
+        if !self.members.reaches(&row) {
             row.insert("user_primary_email".into(), Value::Null);
         }
         row
-    }
-}
-
-/// `currentOnly`: what a membership has to be besides, unless those that were revoked count.
-fn current(or_former: bool) -> &'static str {
-    if or_former {
-        ""
-    } else {
-        " AND memberships.status <> 'revoked'"
     }
 }
 
@@ -259,7 +239,7 @@ pub async fn account(
         // Whoever manages members also finds those that were revoked, to reinstate one.
         of: &format!(
             "memberships.account_id = $1{}",
-            current(reader.people || reader.former_members)
+            current(reader.members.finds_former())
         ),
         order: "memberships.status ASC, memberships.updated_at DESC, memberships.membership_id ASC",
         named: "(memberships.membership_id = ANY($3) OR memberships.user_id = ANY($4))",
@@ -268,7 +248,7 @@ pub async fn account(
     }
     .read(db, account, &[&members, &people])
     .await?;
-    let only = current(reader.former_members);
+    let only = current(reader.members.former_members);
     let named = "(memberships.membership_id = ANY($3) OR memberships.user_id = ANY($4))";
     let (users, user_total, _) = Part {
         columns: PERSON,
@@ -282,7 +262,7 @@ pub async fn account(
     .read(db, account, &[&members, &people])
     .await?;
     let (mut invitations, mut invitation_total, mut pending) = (vec![], None, None);
-    if reader.people {
+    if reader.members.people {
         let part = Part {
             columns: INVITATIONS.columns,
             from: INVITATIONS.from,
@@ -332,7 +312,9 @@ pub async fn account(
     );
     let events = rows::all(db, &sql, &[Bind::Texts(&streams), Bind::Whole(AUDIT)]).await?;
     let users: Vec<Row> = users.into_iter().map(|row| reader.user(row)).collect();
-    let memberships = memberships.into_iter().map(|row| reader.membership(row));
+    let memberships = memberships
+        .into_iter()
+        .map(|row| reader.members.membership(row));
     let memberships: Vec<Row> = memberships.collect();
     let keys: Vec<Row> = keys.into_iter().map(|row| reader.key(row)).collect();
     Ok(Answer::ok(json!({
@@ -443,54 +425,48 @@ mod tests {
             (false, true, false, &[ALL[0], ALL[1], ALL[3]]),
             (false, false, false, &ALL),
         ] {
-            let reader = Reader {
+            let members = memberships::Reader {
                 user_id: "usr_1",
                 people,
-                api_keys,
                 former_members,
             };
+            let reader = Reader { members, api_keys };
             assert_eq!(reader.withheld(), withheld);
         }
     }
 
     #[test]
-    fn where_somebody_is_reached_is_told_to_whom_it_concerns() {
-        // Whether it is told of a user or their key, and then of their membership.
-        for (people, former_members, user, status, is_told) in [
-            (false, false, "usr_1", "active", [true, true]),
-            (false, false, "usr_1", "revoked", [true, false]),
-            (false, false, "usr_2", "active", [false, false]),
-            (true, false, "usr_2", "pending-review", [true, true]),
-            (true, false, "usr_2", "revoked", [true, false]),
-            (true, true, "usr_2", "revoked", [true, true]),
-            (false, true, "usr_2", "active", [false, false]),
+    fn where_a_user_is_reached_is_told_to_them_and_to_who_manages_members() {
+        for (people, user, is_told) in [
+            (false, "usr_1", true),
+            (false, "usr_2", false),
+            (true, "usr_2", true),
         ] {
-            let reader = Reader {
+            let members = memberships::Reader {
                 user_id: "usr_1",
                 people,
-                api_keys: true,
-                former_members,
+                former_members: false,
             };
-            let given = json!({ "user_id": user, "status": status, "primary_email": "a",
-                "user_primary_email": "a", "contact_methods": ["a"] });
+            let reader = Reader {
+                members,
+                api_keys: true,
+            };
+            let given = json!({ "user_id": user, "primary_email": "a", "user_primary_email": "a",
+                "contact_methods": ["a"] });
             let row = || given.as_object().unwrap().clone();
-            let case = format!("{user} {status} {people} {former_members}");
-            let person = reader.user(row());
-            assert_eq!(person["primary_email"] == "a", is_told[0], "{case}");
+            let (email, methods) = if is_told {
+                (json!("a"), json!(["a"]))
+            } else {
+                (Value::Null, json!([]))
+            };
+            let told = reader.user(row());
+            assert_eq!(told["primary_email"], email, "{user} {people}");
+            assert_eq!(told["contact_methods"], methods, "{user} {people}");
             assert_eq!(
-                person["contact_methods"] == json!(["a"]),
-                is_told[0],
-                "{case}"
+                reader.key(row())["user_primary_email"],
+                email,
+                "{user} {people}"
             );
-            assert!(person["contact_methods"].is_array(), "{case}");
-            assert_eq!(
-                reader.key(row())["user_primary_email"] == "a",
-                is_told[0],
-                "{case}"
-            );
-            let member = reader.membership(row());
-            assert_eq!(member["user_primary_email"] == "a", is_told[1], "{case}");
-            assert_eq!(member["status"], status, "{case}");
         }
     }
 

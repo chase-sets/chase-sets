@@ -70,12 +70,16 @@ export const member = {
   gone: id("mbr", 61),
   former: id("mbr", 64),
   "the platform's former": id("mbr", 65),
+  "the platform's, revoked before another": id("mbr", 66),
   stranger: id("mbr", 53),
   platform: id("mbr", 9),
   nobody: id("mbr", 99),
 } as const;
 
-/** An account with more of everything than a page of it shows: users, memberships, invitations and keys. */
+/**
+ * An account with more of everything than a page of it shows: users, memberships, invitations and keys. Its users
+ * are of the platform's account too, where the last of them has a membership that was revoked beside theirs.
+ */
 export const herd = {
   account: id("acc", 107),
   size: 55,
@@ -419,6 +423,14 @@ async function seedKeys(db: PgTransactionalPool) {
 }
 
 async function seedHerd(db: PgTransactionalPool) {
+  await insert(db, "identity_memberships", {
+    membership_id: member["the platform's, revoked before another"],
+    user_id: herd.user(herd.size - 1),
+    account_id: accounts.platform,
+    role_key: "viewer",
+    status: "revoked",
+    updated_at: ago(30 * day),
+  });
   for (let n = 0; n < herd.size; n += 1) {
     const name = `Herd ${String(n).padStart(2, "0")}`;
     const updated_at = ago(10 * day + n * hour);
@@ -438,6 +450,14 @@ async function seedHerd(db: PgTransactionalPool) {
       role_key: "viewer",
       status: "active",
       updated_at,
+    });
+    await insert(db, "identity_memberships", {
+      membership_id: id("mbr", 300 + n),
+      user_id: herd.user(n),
+      account_id: accounts.platform,
+      role_key: "viewer",
+      status: "active",
+      updated_at: ago(20 * day + n * hour),
     });
     await insert(db, "identity_invitations", {
       invitation_id: herd.invitation(n),

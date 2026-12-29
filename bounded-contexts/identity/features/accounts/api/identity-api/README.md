@@ -52,21 +52,26 @@ Another fails when a table gains a column, until somebody says whether it is tol
    that role's; anybody else is told of themselves.
 6. Memberships need `memberships.view` and invitations `memberships.manage`. Both are told for the
    caller's own account. `platform-admin` is told every account's, or that of the `accountId` they name,
-   and is the only one whose `search` counts.
+   and is the only one whose `search` counts. What a reader may not see of memberships is left out, and
+   named in `withheld`:
+   - Without `memberships.manage`, the e-mail address of everybody but the reader is `null`
+     (`member_contacts`). A membership that was revoked is in no list and no number, and 403 when it is asked
+     for by its id, also if it is the reader's own.
+   - For everybody but `platform-admin`, the e-mail address in a revoked membership is `null`
+     (`former_members`; one membership says `member_contacts` for either).
 7. A key needs `security.manage`, and is told to the user whose it is and to `platform-admin`. The list is
    the caller's own keys; `platform-admin` is told all of them, or those of the members of the `accountId`
    they name, and is the only one whose `search` counts.
 8. The access hub needs `accounts.view`. Its home and an account's page are of the caller's own account,
    and for `platform-admin` of every account. Its home leaves out invitations without
-   `memberships.manage`, members without `memberships.view`, and keys without `security.manage`. A user's
-   account is told to themselves and to `platform-admin`.
+   `memberships.manage`, members without `memberships.view`, and keys without `security.manage`. Where
+   those members are reached follows rule 6. A user's account is told to themselves and to `platform-admin`.
    An account's page holds what its reader may see, and names the rest in `withheld`:
    - `member_contacts` and `invitations`, without `memberships.manage`: the e-mail address and contact
      methods of everybody but the reader are empty, and invitations are not read.
    - `api_keys`, without `security.manage`: keys are not read.
    - `former_members`, for everybody but `platform-admin`: those whose membership was revoked are not among
-     the users, and neither are their keys. With `memberships.manage` their membership is told, without an
-     e-mail address, so that it can be reinstated; without it, it is not.
+     the users, and neither are their keys. Their membership is told by rule 6, so that it can be reinstated.
 9. What was done to an account to enforce a policy is not told here, and neither is what proves an
    invitation. A user's ways to sign in are told by their ids, which open nothing.
 10. The founders' count holds no account. It is told to every caller with a session or a grant, and to
