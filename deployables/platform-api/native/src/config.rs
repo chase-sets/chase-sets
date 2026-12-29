@@ -8,6 +8,7 @@ use crate::{
 };
 use chase_sets_api_mounts::{Context, Patience};
 use chase_sets_event_store::Limits;
+use corten::http::Method;
 use std::{
     collections::{BTreeMap, HashMap},
     fmt,
@@ -22,6 +23,11 @@ pub const EXCEPT: &str = "PLATFORM_API_NATIVE_EXCEPT";
 pub const UPSTREAM: &str = "PLATFORM_API_UPSTREAM";
 /// Corten's own setting: the names it answers to. An owned route refuses any other.
 const HOSTS: &str = "HOSTS";
+
+/// Where staging may have a service of its own look suggestions up. Only the TypeScript API asks it, so
+/// with it set the route below is not native.
+const SUGGESTION_READER: &str = "DISCOVERY_SUGGESTION_READER_ORIGIN";
+const SUGGESTIONS: &str = "/api/marketplace/items/suggest";
 
 /// The TypeScript API reaches a preview's Postgres in plaintext. The connector here is always verified,
 /// against the certificate authority the chart mounts for that release.
@@ -137,12 +143,15 @@ impl Config {
             .ok_or(ConfigRefused::MissingUpstream)?
             .parse()
             .map_err(ConfigRefused::Upstream)?;
-        let ownership = Ownership::new(
+        let mut ownership = Ownership::new(
             known,
             &set(CONTEXTS).unwrap_or_default(),
             &set(EXCEPT).unwrap_or_default(),
         )
         .map_err(ConfigRefused::Ownership)?;
+        if set(SUGGESTION_READER).is_some() {
+            ownership.hand_back(&Method::GET, SUGGESTIONS);
+        }
 
         let mut urls = BTreeMap::new();
         if !ownership.contexts().is_empty() {
@@ -210,7 +219,6 @@ impl Config {
 mod tests {
     use super::*;
     use chase_sets_api_mounts::{Access, Mount, Refusals, Rule, Setting, Waits};
-    use corten::http::Method;
 
     static LISTS: Context = Context {
         mount: &Mount {
@@ -349,6 +357,32 @@ mod tests {
             assert_eq!(told(value), Ok(true), "{value}");
         }
         assert_eq!(told("maybe"), Err(ConfigRefused::NotBoolean(NAME)));
+    }
+
+    #[test]
+    fn suggestions_another_service_looks_up_are_not_native() {
+        let native = |path: &str, contexts: &str, more: &[(&str, &str)]| {
+            let vars = [&NATIVE[..], &[(CONTEXTS, contexts)], more].concat();
+            let var = |name: &str| {
+                let mut set = vars.iter().rev();
+                let found = set.find(|(key, _)| *key == name);
+                found.map(|(_, value)| (*value).to_owned())
+            };
+            let config = Config::from(var, crate::CONTEXTS).unwrap();
+            config.ownership.route(&Method::GET, path, None).is_some()
+        };
+        let another = [(SUGGESTION_READER, "http://suggestions:8080")];
+        assert!(native(SUGGESTIONS, "discovery", &[]));
+        assert!(native(
+            SUGGESTIONS,
+            "discovery",
+            &[(SUGGESTION_READER, " ")]
+        ));
+        assert!(!native(SUGGESTIONS, "discovery", &another));
+        assert!(native("/api/marketplace/items/a", "discovery", &another));
+        assert!(!native(SUGGESTIONS, "", &another));
+        let except = [another[0], (EXCEPT, "GET /api/marketplace/items/suggest")];
+        assert!(!native(SUGGESTIONS, "discovery", &except));
     }
 
     #[test]

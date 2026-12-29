@@ -2,7 +2,7 @@
 //! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
 //! take the hash the failure names.
 
-use crate::{CONTEXT, items};
+use crate::{CONTEXT, items, printings, search};
 use chase_sets_api_mounts::{Access, Refusals, Waits};
 use chase_sets_discovery_category_list::detail::category_detail_response;
 use http::Method;
@@ -16,8 +16,23 @@ const ITEM_QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const ITEM_VIEWS: &str = include_str!("../../../read-model/item-page-reader-views.ts");
 const ITEM_RELATIONS: &str = include_str!("item_page_relations.sql");
 const ITEM_MARKET: &str = include_str!("../../../domain/item-detail-market.ts");
+const ITEM_RUNTIME: &str = include_str!("../../runtime.ts");
 const SEARCH_ROUTES: &str = include_str!("../../../../search/api/route.ts");
+const SEARCH_RUNTIME: &str = include_str!("../../../../search/api/runtime.ts");
+const SEARCH_QUERIES: &str = include_str!("../../../../search/read-model/queries.ts");
+const SEARCH_TEXT: &str = include_str!("../../../../search/domain/normalization.ts");
+const SEARCH_TOKENS: &str = include_str!("../../../../search/domain/protected-search-tokens.ts");
+const SEARCH_WORDS: &str = include_str!("../../../../search/domain/search-synonyms.ts");
+const SEARCH_POLICY: &str = include_str!("../../../../search/domain/query-vocabulary-policy.ts");
+const EMBEDDINGS: &str = include_str!("../../../../search/domain/embedding-rollout.ts");
+const PRINTING: &str = include_str!("../../../../search/read-model/card-variant.ts");
+const SUGGESTIONS: &str = include_str!("../../../../search/read-model/suggestions.ts");
+const SIMILAR: &str = include_str!("../../../../search/read-model/similar-items.ts");
 const SET_ROUTES: &str = include_str!("../../../../browse/api/route.ts");
+const SET_QUERIES: &str = include_str!("../../../../browse/read-model/queries.ts");
+const SET_WORDS: &str = include_str!("../../../../browse/api/localization/locales/en.ts");
+const REFERENCES: &str = include_str!("../../../../../support/item-support/reference-records.ts");
+const SERVICES: &str = include_str!("../../../../../support/runtime-support/services.ts");
 const SHOPPING_ROUTES: &str = include_str!("../../../../google-shopping-operations/api/route.ts");
 const CATEGORY_ROUTES: &str = include_str!("../../../../categories/api/route.ts");
 const CATEGORY_QUERIES: &str = include_str!("../../../../categories/read-model/queries.ts");
@@ -82,6 +97,175 @@ fn the_typescript_is_the_one_this_follows() {
             "function toPriceNumber(",
             "\nexport function buildProductOptionSummaries(",
             0x23f9_787d_db99_22aa,
+        ),
+        (
+            ITEM_ROUTES,
+            "app.get(\"/:id/similar\"",
+            "\n  app.get(",
+            0x9e26_ad98_6b90_c2a6,
+        ),
+        (
+            ITEM_ROUTES,
+            "function readSimilarItemsLimit(",
+            "",
+            0x1030_2969_51f5_d30e,
+        ),
+        (
+            ITEM_RUNTIME,
+            "findSimilarItems: (itemId, queryOptions",
+            "\n    projectors: [",
+            0x5545_c2fa_47ce_1127,
+        ),
+        (
+            SEARCH_ROUTES,
+            "app.get(\"/suggest\"",
+            "\n  app.get(\"/\", ",
+            0xcaa6_979f_1f1f_bc44,
+        ),
+        (
+            SEARCH_ROUTES,
+            "function preferredQueryValue(",
+            "",
+            0x4c1e_404d_1526_03a7,
+        ),
+        (
+            SEARCH_RUNTIME,
+            "    suggestItems:\n",
+            "\n    searchItems: ",
+            0x93aa_55ee_649b_a613,
+        ),
+        (
+            SEARCH_RUNTIME,
+            "previewBulkAdd: async ",
+            "\n    rebuildSearchIndex",
+            0x25c0_2129_9e20_ac93,
+        ),
+        (
+            SEARCH_ROUTES,
+            "const MAX_CARD_VARIANT_ITEMS",
+            "\n",
+            0xf0cb_888b_4cbd_3399,
+        ),
+        (
+            SEARCH_QUERIES,
+            "function searchItemColumns(",
+            "\n}\n",
+            0x0870_5bab_54b9_eca5,
+        ),
+        (
+            SEARCH_QUERIES,
+            "const LATIN_BASE_LETTERS",
+            "\nexport type ",
+            0x1c92_bf50_d70f_6237,
+        ),
+        (
+            SEARCH_QUERIES,
+            "function listingSummarySql(",
+            "\nexport async function lookupDiscoveryCorrectionTerms(",
+            0xe980_beea_034c_8dcc,
+        ),
+        (
+            SEARCH_QUERIES,
+            "function usesRelevanceOrdering(",
+            "\nexport async function searchDiscoveryItemsByNaturalKey(",
+            0x5a9b_2abd_1301_a7a4,
+        ),
+        (
+            SEARCH_QUERIES,
+            "function jsonArray<T>(",
+            "\ntype FacetSummaryRow",
+            0x8660_f748_482b_6b13,
+        ),
+        (
+            SEARCH_QUERIES,
+            "function clampLimit(",
+            "\nfunction encodeSearchCursor(",
+            0xc21c_d382_fd66_2fef,
+        ),
+        (SEARCH_TEXT, "const CJK_CLASS", "", 0xd661_7de1_bce1_45db),
+        (
+            SEARCH_TOKENS,
+            "export function tokenizeSearchText(",
+            "",
+            0x9d64_23be_10cc_062d,
+        ),
+        (
+            SEARCH_WORDS,
+            "export async function buildSearchSynonymQueries(",
+            "",
+            0xbdee_3603_b752_b51a,
+        ),
+        (
+            SEARCH_POLICY,
+            "export const EMPTY_QUERY_VOCABULARY",
+            "",
+            0x104b_0bf4_67b2_e491,
+        ),
+        (
+            EMBEDDINGS,
+            "const DISABLED_VALUES",
+            "\n/** Rescue",
+            0x5c60_ea4a_197c_5d16,
+        ),
+        (
+            SERVICES,
+            "const embeddingRolloutEnabled = ",
+            "\n  const embeddingProvider =",
+            0xd9db_ffa4_47fe_dc5f,
+        ),
+        (
+            PRINTING,
+            "const { blueprints, fields }",
+            "",
+            0xb4a6_f6c0_fff9_04e3,
+        ),
+        (
+            SUGGESTIONS,
+            "export async function suggestDiscoveryItems(",
+            "",
+            0x8e49_4ceb_968e_e18a,
+        ),
+        (
+            SIMILAR,
+            "export const DISCOVERY_SIMILAR_ITEMS_DEFAULT_LIMIT",
+            "",
+            0x2b98_e0f8_d324_9988,
+        ),
+        (
+            SET_ROUTES,
+            "app.get(\"/:slug\"",
+            "\n  return app;",
+            0x4e07_6ead_b764_a01f,
+        ),
+        (
+            SET_QUERIES,
+            "export const BROWSE_SET_ITEM_GRID_LIMIT",
+            "",
+            0x9133_f41d_528a_d8f0,
+        ),
+        (
+            REFERENCES,
+            "export const MAX_REFERENCE_EXPANSION_DEPTH",
+            "\n\n",
+            0xdbfd_f61f_620d_f0e0,
+        ),
+        (
+            REFERENCES,
+            "export function setCodeFromReferenceAttributes(",
+            "\nexport type ReferenceRelationship",
+            0x91bd_4e99_1358_0e7e,
+        ),
+        (
+            REFERENCES,
+            "export async function loadReferenceRecordMap(",
+            "\nexport function flattenReferenceRecordText(",
+            0x1b15_ceea_5424_4093,
+        ),
+        (
+            REFERENCES,
+            "async function loadReferenceRecordRowsByGraph(",
+            "\nfunction recordValueText(",
+            0xa0d4_67d8_4bc9_a066,
         ),
         (
             CATEGORY_ROUTES,
@@ -209,18 +393,13 @@ const FEATURES: [(&str, &str); 9] = [
 ];
 
 /// The reads that stay with the TypeScript API. README.md says why.
-const LEFT: [&str; 11] = [
+const LEFT: [&str; 6] = [
     "/google-shopping/diagnostics/snapshot",
     "/google-shopping/feed-rows",
     "/google-shopping/maintenance/preview",
     "/google-shopping/sync-jobs/{jobId}",
     "/google-shopping/sync-jobs/{jobId}/events",
     "/items",
-    "/items/bulk-cart-preview",
-    "/items/card-variants",
-    "/items/suggest",
-    "/items/{id}/similar",
-    "/sets/{slug}",
 ];
 
 /// The paths a function registers a `GET` for, with its parameters as a rule writes them.
@@ -360,7 +539,6 @@ fn a_read_waits_for_the_tables_the_context_names() {
     };
     assert_eq!(mount["mountPath"], BASE);
     let named = list(&mount["readFreshnessRoutes"]);
-    // `/items/suggest` is the fourth.
     assert_eq!(named.len(), 4);
     for rule in CONTEXT.mount.rules {
         let path = rule.path.strip_prefix(BASE).unwrap();
@@ -421,6 +599,10 @@ fn a_caller_reads_the_same_words() {
     for (key, told) in items::WORDS {
         said(WORDS, key, told);
     }
+    let missing = "discovery.features.browse.api.route.set.not.found";
+    said(SET_WORDS, missing, search::NO_SUCH_SET);
+    let count = "discovery.features.search.api.route.card.variants.count";
+    said(WORDS, count, printings::HOW_MANY);
     let (_, missing) = category_detail_response(None).into_parts();
     said(
         WORDS,

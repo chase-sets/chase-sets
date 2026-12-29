@@ -72,8 +72,8 @@ impl<'de> Deserialize<'de> for LexicalRequest {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
         struct Wire {
-            // Read floats before flattening buffers them. With arbitrary_precision
-            // (needed by the cursor), that buffer otherwise represents decimals as maps.
+            // Read floats before flattening buffers them. In a build where another crate
+            // turns on arbitrary_precision, that buffer represents decimals as maps.
             limit: Option<f64>,
             offset: Option<f64>,
             #[serde(flatten, with = "LexicalRequest")]

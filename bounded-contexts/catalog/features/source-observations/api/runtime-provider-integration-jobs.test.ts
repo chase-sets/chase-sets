@@ -367,7 +367,7 @@ function createClaimExhaustionHarness() {
             return { rowCount: 1, rows: [] as T[] };
           }
           if (sql.includes("FROM catalog_scope_sync_state")) {
-            return result(coverage.scope_key === values[0] ? [coverage] : []);
+            return result([values[0]].flat().includes(coverage.scope_key) ? [coverage] : []);
           }
           return harness.deps.db.query<T>(sql, values);
         },
@@ -820,6 +820,41 @@ describe("source observation runtime: provider integration jobs", () => {
         }),
       ],
     });
+  });
+
+  it("refuses a first Catalog sync run of a set that would spend provider credits, and leaves no run or job", async () => {
+    const unitKey = "scrydex:one-piece:single-card:source-observation-import";
+    const harness = createIntegrationJobDedupeHarness({
+      acceptedScopeMappings: [
+        acceptedScopeMappingRow({ providerKey: "scrydex", unitKey, setId: "OP01", setName: "Romance Dawn" }),
+      ],
+    });
+    const services = createSourceObservationRuntime(
+      harness.deps,
+      {} as CatalogItemServices,
+      {} as ReferenceDataServices,
+      sharedScrydexProfileVersions(),
+    );
+    const start = (choice: { creditLimitApplied?: true } = {}) =>
+      services.enqueueCatalogSyncRun({
+        scope: {
+          scopeVersion: "catalog-sync-scope-v2",
+          productDomain: "one-piece",
+          productForm: "single-card",
+          languageCode: "en",
+          reference: { kind: "set", scopeRecordId: BASE_SET_SCOPE_RECORD_ID },
+          providerParticipation: { selectedUnitKeys: [unitKey] },
+        },
+        context,
+        ...choice,
+      });
+
+    await expect(start()).rejects.toThrow("needs a Scope Sync Batch");
+    expect(harness.insertedJobs).toEqual([]);
+
+    const run = await start({ creditLimitApplied: true });
+    expect(run.childJobs).toMatchObject([{ unitKey, syncRunLinkState: "attached-to-child-payload" }]);
+    expect(harness.insertedJobs.map((job) => job.job_kind)).toEqual(["catalog-sync-scope", "import"]);
   });
 
   it("keeps parent Catalog sync run partial-failure visibility when a child provider job cannot enqueue", async () => {

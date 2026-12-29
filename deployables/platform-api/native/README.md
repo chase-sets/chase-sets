@@ -102,7 +102,9 @@ misspelled hand-back cannot pass for one.
    the TypeScript API's settings of the same names. They turn commit wakes off, or leave them on for
    the named contexts. A context has them if its entry in the wake registry says so
    (`infrastructure/platform-runtime/source-context-wake-registry/`).
-7. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+7. `DISCOVERY_SUGGESTION_READER_ORIGIN`: the TypeScript API's setting of the same name. Where it is set,
+   `GET /api/marketplace/items/suggest` stays with the TypeScript API, which asks that service.
+8. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 
 At its start the host raises its limit on open files to what the container allows, since each relayed
@@ -141,7 +143,8 @@ One test needs a database and is ignored without being asked for:
 
 For the routes this host owns:
 
-1. Answers carry `Cache-Control: private, no-cache` and Corten's security headers.
+1. Answers carry `Cache-Control: private, no-cache`, unless the route says otherwise of its own, and Corten's
+   security headers.
 2. A request over 30 seconds is ended with 408 or 503. A write that was already running goes on, so
    it may still take effect. A read ends there, as it does when its caller leaves, but a statement the
    database is working on keeps its connection until it is done. A host that is told to stop does not

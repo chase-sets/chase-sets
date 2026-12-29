@@ -484,6 +484,7 @@ describe("multi-source group dispatch", () => {
       // A code that is not one is left out, as its text is.
       [(f) => f.query.mockRejectedValueOnce(database("a@b.example")), { stage: "before", cause: "error" }],
       [(f) => f.port.run.mockResolvedValueOnce({ kind: "failed" }), { stage: "run", cause: "refused" }],
+      [(f) => f.port.run.mockResolvedValueOnce({ kind: "failed", overran: true }), { stage: "run", cause: "overrun" }],
       [(f) => f.port.run.mockRejectedValueOnce(new ProjectionRequestNotRunError()), { stage: "run", cause: "not-run" }],
       [
         (f) =>
