@@ -9,8 +9,9 @@ use super::{
 };
 use crate::{
     Data, REMEDY_RELEASED, RESOLVED, RETURN_DELIVERED, RETURN_DISPUTED, RETURN_RELEASED, Statement,
-    Stop, amounts, cents, data, money, optional, release::Release, remedy_refund, support_effect,
-    support_refund, text,
+    Stop, amounts, cents, data, money, optional,
+    release::{Held, Release},
+    remedy_refund, remedy_run, support_effect, support_refund, text,
 };
 use chase_sets_projection_runner::{
     Fact,
@@ -102,6 +103,18 @@ const REVIEW: &str = "UPDATE payments_support_refund_effects
          updated_at = $3
      WHERE support_request_id = $1
        AND status NOT IN ('refund-requested', 'processing')";
+/// `recordPaymentReconciliationRun`, which `recordRemedyRefundNotMade` tells an operator with.
+const NOT_MADE: &str = "INSERT INTO payments_reconciliation_runs (
+       reconciliation_run_id,
+       kind,
+       checked_count,
+       attention_count,
+       status,
+       summary,
+       started_at,
+       completed_at
+     ) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)
+     ON CONFLICT (reconciliation_run_id) DO NOTHING";
 const FAILED: &str = "UPDATE payments_support_refund_effects
      SET status = 'failed',
          failure_message = $2,
@@ -143,7 +156,7 @@ const REQUESTED: &str = "UPDATE payments_support_refund_effects
          failure_message = NULL,
          updated_at = $5
      WHERE support_request_id = $1";
-const EFFECT: &str = "SELECT order_id, payment_id, status
+const EFFECT: &str = "SELECT order_id, payment_id, status, refund_id
      FROM payments_support_refund_effects
      WHERE support_request_id = $1";
 const RETURNING: &str = "SELECT requested_amount::text AS requested_amount,
@@ -319,6 +332,31 @@ fn asked(of: &str, named: Option<i64>, left: i64) -> Option<i64> {
     }
 }
 
+/// `recordRemedyRefundNotMade`: a support request gets one refund, and a remedy has its own
+/// amount and its own split, so it is never taken for another refund. An operator is told
+/// once, whatever reason a later delivery would give.
+async fn not_made(
+    handler: &Handler<'_>,
+    release: &Release,
+    held: Held<'_>,
+    why: &str,
+) -> Result<(), Halt> {
+    let reason = format!("The remedy's refund was not made, because {why}");
+    let summary = release.not_made(held, &reason)?.to_string();
+    let values = [
+        &*remedy_run(&release.remedy),
+        "support-remedy-refund-not-made",
+        "1",
+        "1",
+        "attention-required",
+        &summary,
+        &release.at,
+        &release.at,
+    ];
+    run(handler, &with(NOT_MADE, values)).await?;
+    Ok(())
+}
+
 /// A remedy's release. Its refund's id comes from the remedy, so a release delivered again
 /// finds the same refund.
 async fn remedy(
@@ -326,38 +364,56 @@ async fn remedy(
     release: &Release,
     context: &Context,
 ) -> Result<(), Halt> {
+    const UNPAID: &str = "no captured payment is recorded for it.";
     let request = &*release.request;
-    let Some(effect) = first(handler, &with(EFFECT, [request])).await? else {
-        return Ok(());
+    let refund = remedy_refund(&release.remedy)?;
+    let effect = first(handler, &with(EFFECT, [request])).await?;
+    let effect = effect.unwrap_or_default();
+    let held = Held {
+        order: optional(&effect, "order_id")?,
+        refund: optional(&effect, "refund_id")?,
+        status: optional(&effect, "status")?,
     };
-    // With no payment behind it, it is left for Support to see that nothing was refunded.
-    if optional(&effect, "payment_id")?.is_none_or(str::is_empty)
-        || matches!(text(&effect, "status")?, "refund-requested" | "processing")
-    {
-        return Ok(());
+    // Its own refund is a repeat, or in front of an operator already. Any other took the only
+    // one that the request gets.
+    let own = held.refund == Some(&*refund);
+    let paid = optional(&effect, "payment_id")?.is_some_and(|payment| !payment.is_empty());
+    let Some(id) = held.order.filter(|_| paid) else {
+        return not_made(handler, release, held, UNPAID).await;
+    };
+    if matches!(held.status, Some("refund-requested" | "processing")) {
+        if own {
+            return Ok(());
+        }
+        let why = "its support request already has another refund.";
+        return not_made(handler, release, held, why).await;
     }
-    let id = text(&effect, "order_id")?;
     let ended = |sql, words: &str| with(sql, [request, words, &release.at]);
     let Some((_, left)) = order(handler, id).await? else {
         let words = "Captured payment was not found when the remedy refund released.";
         run(handler, &ended(FAILED, words)).await?;
-        return Ok(());
+        return not_made(handler, release, held, UNPAID).await;
     };
     if left <= 0 {
         let words = "Order had no remaining refundable amount when the remedy refund released.";
         run(handler, &ended(SKIPPED, words)).await?;
-        return Ok(());
+        let why = "its order has nothing left to refund.";
+        return not_made(handler, release, held, why).await;
     }
     if release.cents > left {
         // Payments cannot split a smaller refund between the seller and the platform.
         let words = "Authorized remedy amount exceeds the order's remaining refundable balance.";
         run(handler, &ended(REVIEW, words)).await?;
-        return Ok(());
+        let why = "it is more than its order has left to refund.";
+        return not_made(handler, release, held, why).await;
     }
-    let refund = remedy_refund(&release.remedy)?;
     let claimed = with(CLAIM_REMEDY, [request, &refund, &release.at]);
     let Some(claimed) = first(handler, &claimed).await? else {
-        return Ok(());
+        if own {
+            return Ok(());
+        }
+        let why = "its support request's refund had already ended.";
+        return not_made(handler, release, held, why).await;
     };
     let reason = format!("Support {request}: platform-coverage remedy refund released.");
     let ask = Ask {
@@ -474,6 +530,9 @@ mod tests {
         ] {
             assert!(source.contains(&crate::tests::flat(sql)), "{sql}");
         }
+        let source = include_str!("../../../../../payments/read-model/queries.ts");
+        let source = crate::tests::flat(source);
+        assert!(source.contains(&crate::tests::flat(NOT_MADE)));
     }
 
     #[test]

@@ -3,7 +3,7 @@ use crate::{
     amounts::{fee_share, of_capture, of_page, remaining},
     payment::{Completed, Payment, Status},
     refund::{Refund, Standing, Terms},
-    release::Release,
+    release::{Held, Release},
 };
 use serde_json::json;
 
@@ -355,6 +355,21 @@ fn a_released_refund_says_who_pays_for_it() {
     ] {
         assert_eq!(read(with(release(), more)), Err(Stop::Poison), "{why}");
     }
+    let held = Held {
+        order: Some("ord_1"),
+        refund: Some("rfd_support_1"),
+        status: Some("processing"),
+    };
+    let told = json!({
+        "support_request_id": "sup_1", "order_id": "ord_1", "remedy_id": "rmd_1",
+        "coverage_id": "cov_1", "refund_amount": "12.00", "seller_funded_amount": "4.00",
+        "platform_funded_amount": "8.00", "currency_code": "usd",
+        "refund_id": "rfd_support_1", "effect_status": "processing", "reason": "Why.",
+    });
+    assert_eq!(released.not_made(held, "Why."), Ok(told.clone()));
+    let nothing = json!({ "order_id": null, "refund_id": null, "effect_status": null });
+    let unknown = released.not_made(Held::default(), "Why.");
+    assert_eq!(unknown, Ok(with(told, nothing)));
     // A time the incumbent may read and this does not stalls.
     let soon = with(release(), json!({ "occurredAt": "soon" }));
     assert_eq!(read(soon), Err(Stop::Time));
@@ -397,6 +412,7 @@ fn a_refund_is_named_after_what_asks_for_it() {
     assert_eq!(cancelled_refund("ord_1").as_deref(), Ok("rfd_cancelled_1"));
     assert_eq!(support_refund(" sup_1").as_deref(), Ok("rfd_support_1"));
     assert_eq!(remedy_refund("rmd_1").as_deref(), Ok("rfd_1"));
+    assert_eq!(remedy_run("rmd_1"), "rec_remedy_1");
     assert_eq!(cancelled_refund(" "), Err(Stop::Poison));
     assert_eq!(support_effect("sup_1"), "sre_1");
 }
@@ -452,7 +468,7 @@ fn what_this_was_written_from_has_not_changed() {
         (
             "support-refund-effect-projection.ts",
             include_str!("../../support/support-refund-effect-projection.ts"),
-            &[(from_start, to_end, 0xe54a_0bac_99d8_480d)],
+            &[(from_start, to_end, 0xa490_9f96_9493_84f2)],
         ),
         (
             "refunds runtime.ts",
