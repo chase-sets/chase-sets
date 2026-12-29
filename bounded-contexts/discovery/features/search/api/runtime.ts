@@ -19,10 +19,12 @@ import {
   discoverySearchCursorState,
   previewBulkAddSearchResults,
   normalizeCategorySet,
+  searchDiscoveryItems,
   type DiscoveryBulkCartPreview,
   type DiscoverySearchCursorState,
   type DiscoverySearchParams,
 } from "../read-model/queries";
+import type { SearchFacetCache } from "../read-model/search-facet-cache";
 import { listCardVariants, type DiscoveryCardVariant } from "../read-model/card-variant";
 import { rebuildDiscoverySearchIndex } from "../read-model/projection";
 import { appendSearchSessionStarted } from "../../../support/request-support/lifecycle-events";
@@ -83,6 +85,7 @@ export type DiscoverySearchRetrievalOptions = Readonly<{
   provider?: DiscoveryEmbeddingProvider;
   cache?: QueryEmbeddingCache;
   rescueEnabled?: boolean;
+  facetCache?: SearchFacetCache;
   recordSearchQuery?: (signal: DiscoverySearchQuerySignal) => void;
   recordQueryEmbeddingLoad?: (observation: QueryEmbeddingLoadObservation) => void;
   recordSearchRetrievalFailure?: (event: Readonly<{ correlationId?: string; error: unknown }>) => void;
@@ -113,6 +116,8 @@ export function createDiscoveryItemSearchRuntime(
         provider: retrieval.provider,
         cache: retrieval.cache,
         rescueEnabled: retrieval.rescueEnabled ?? false,
+        searchLexical: (db, request, searchOptions) =>
+          searchDiscoveryItems(db, request, { ...searchOptions, facetCache: retrieval.facetCache }),
         signal: options.signal,
         onLexicalObservation: (observation) => {
           lexicalZero = observation;

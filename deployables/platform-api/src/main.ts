@@ -334,6 +334,7 @@ await runPlatformApiStartup(runtimePools, logger, async () => {
       ebayAccountDeletionConfiguration: config.ebayAccountDeletionConfiguration,
       ebayOAuthConfiguration: config.ebayOAuthConfiguration,
       ebayListingLabelsEnabled: config.ebayListingLabelsEnabled,
+      ebayListingStockEnabled: config.ebayListingStockEnabled,
       offerLifecycleAdmission: createOfferLifecycleAdmission({ open: config.offerLifecycleOpen, db: pools.control }),
       processorGateway: paymentProcessorGateway,
       paymentProcessorPublicConfiguration: paymentProcessorGateway.getPublicConfiguration(),
@@ -920,6 +921,12 @@ async function createPlatformRealtimeStreamLimiter(): Promise<
             error,
           });
         },
+        onReleaseError: (error) => {
+          logger.warn("Realtime Postgres stream lease release failed; a lease that is left expires by itself.", {
+            type: "realtime.stream_limiter.postgres.release_failed",
+            error,
+          });
+        },
       }),
     };
   }
@@ -956,6 +963,12 @@ async function createPlatformRealtimeStreamLimiter(): Promise<
       },
       namespace: config.realtime.streamLimiter.namespace,
       leaseTtlSeconds: config.realtime.streamLimiter.leaseTtlSeconds,
+      onReleaseError: (error) => {
+        logger.warn("Realtime Redis stream lease release failed; the lease expires by itself.", {
+          type: "realtime.stream_limiter.redis.release_failed",
+          error,
+        });
+      },
     }),
     stop: async () => {
       await client.quit();

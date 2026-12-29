@@ -39,4 +39,29 @@ describe("ops dashboard routes", () => {
       for (const read of Object.values(services)) expect(read).not.toHaveBeenCalled();
     },
   );
+
+  it.each(["/summary?to=2026-02-30", "/summary?from=nonsense", "/series?to=2026", "/series?from=2026-02-30"])(
+    "answers 400 to %s",
+    async (path) => {
+      const app = new Hono<PlatformOperationsApiEnv>();
+      app.use("*", async (c, next) => {
+        c.set("actor", {
+          sessionId: "ses_test",
+          tenantId: "tnt_test",
+          userId: "usr_admin",
+          accountId: "acc_admin",
+          membershipId: "mem_test",
+          roleKey: "platform-admin",
+          permissions: ["insights-dashboards.view"],
+        });
+        await next();
+      });
+      app.route("/", createOpsDashboardRoutes({} as OpsDashboardServices));
+
+      const response = await app.request(path);
+
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ error: { code: "validation_failed" } });
+    },
+  );
 });

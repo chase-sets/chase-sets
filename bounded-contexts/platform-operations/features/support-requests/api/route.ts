@@ -2,6 +2,7 @@ import { t } from "@chase-sets/localization";
 import { Hono, type Context } from "hono";
 import { parseTypedIdBoundary } from "@chase-sets/http/typed-id";
 import { readCommandKey } from "@chase-sets/primitives/command-key";
+import { isIsoInstant } from "@chase-sets/primitives/iso-utc-timestamp";
 import type { SupportApiEnv } from "./http";
 import { accountRoleForSupportRequest, type SupportRequestServices } from "./runtime";
 import { normalizeFlowType } from "../domain/common";
@@ -898,6 +899,9 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
           "Owning-context effects must arrive as correlated facts; operators may only record an operator release.",
         );
       }
+      const occurredAt = typeof body.occurredAt === "string" ? body.occurredAt : new Date().toISOString();
+      // Owning contexts' recorded facts share the domain command, so an operator's own time is checked here.
+      if (!isIsoInstant(occurredAt)) throw new SupportDomainError("Remedy effect must record a timestamp.");
       const idempotencyKey = remedyCommandKey(body.idempotencyKey);
       const result = await services.recordRemedyEffect(
         {
@@ -909,7 +913,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
           sourceFactType: "support.support-request.operator-release-recorded",
           sourceFactId: idempotencyKey,
           idempotencyKey,
-          occurredAt: typeof body.occurredAt === "string" ? body.occurredAt : new Date().toISOString(),
+          occurredAt,
           reasonCode: String(body.reasonCode ?? ""),
           refundId: null,
           amount: null,

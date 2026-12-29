@@ -1,0 +1,35 @@
+//! Makes the sizes of one Catalog picture in a process of its own, so that whatever a picture
+//! does to the library that decodes it ends with this process. It asks nobody for anything:
+//! the picture comes on its input and what it was made into goes to its output.
+//!
+//! The first line of the input is JSON: whether the picture is `encoded` as Catalog keeps it
+//! already, the `corner` radius of its card as a part of its width or null, and the hashes of
+//! the pictures its Item has `held`. The picture follows. The first line of the output is JSON
+//! too, and is `{"error"}` in the words of the incumbent, `{"held"}` with the hash of a source
+//! that is not made again, or what the bytes after it are.
+#[cfg(unix)]
+mod limits;
+#[cfg(unix)]
+mod picture;
+#[cfg(unix)]
+mod vips;
+
+#[cfg(unix)]
+fn main() -> std::process::ExitCode {
+    use std::process::ExitCode;
+    let Some(library) = std::env::args().nth(1) else {
+        return ExitCode::from(2);
+    };
+    if !limits::set() {
+        return ExitCode::from(2);
+    }
+    match picture::serve(&library, std::io::stdin().lock(), std::io::stdout().lock()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(_) => ExitCode::FAILURE,
+    }
+}
+
+#[cfg(not(unix))]
+fn main() {
+    std::process::exit(2);
+}

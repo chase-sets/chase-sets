@@ -1,4 +1,5 @@
 import type { AggregateDecider, AggregateEvolver, DomainEvent } from "@chase-sets/event-core";
+import { isIsoInstant } from "@chase-sets/primitives/iso-utc-timestamp";
 
 export type PricingRecommendationState = Readonly<{
   recommendationId: string | null;
@@ -266,6 +267,9 @@ export const decidePricingRecommendation: AggregateDecider<
     case "PublishRecommendation":
       if (!state.recommendationId) {
         throw new Error("Cannot publish recommendation before recording a market price snapshot.");
+      }
+      if (!isIsoInstant(command.publishedAt)) {
+        throw new Error("Recommendation publish time must be an ISO timestamp.");
       }
       return [
         {
