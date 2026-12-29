@@ -14,10 +14,7 @@ import {
   orderingSupplySourceSchemaMigrations,
   orderingSupplySourceSchemaSql,
 } from "../../features/orders/integrations/supply/supply-source-schema";
-import {
-  orderingListingQuantitySchemaMigrations,
-  orderingListingQuantitySchemaSql,
-} from "../../features/orders/integrations/supply/listing-quantity-schema";
+import { orderingListingQuantitySchemaSql } from "../../features/orders/integrations/supply/listing-quantity-schema";
 import { postagePolicySchemaSql } from "../../features/postage-policies/read-model/schema";
 
 export const orderingSchemaSql = [
@@ -41,5 +38,4 @@ export const orderingSchemaMigrations = [
   ...orderingOpportunitySchemaMigrations,
   ...orderingSupplySourceSchemaMigrations,
   ...orderingOrderSchemaMigrations,
-  ...orderingListingQuantitySchemaMigrations,
 ] as const;

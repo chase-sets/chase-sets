@@ -1,5 +1,3 @@
-import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
-
 /**
  * How many units each Listing offers, and the units its Orders took that Marketplace has not counted yet. A Listing's
  * row is the lock every claim on it takes. None of these is a page: a rebuild keeps all three, so an old quantity is
@@ -46,11 +44,3 @@ CREATE TABLE IF NOT EXISTS ordering_listing_quantity_start (
 
 INSERT INTO ordering_listing_quantity_start DEFAULT VALUES ON CONFLICT DO NOTHING;
 `;
-
-export const orderingListingQuantitySchemaMigrations: readonly BcSchemaMigration[] = [
-  {
-    migrationId: "20261229_ordering_listing_quantity_claims",
-    description: "Claim a Listing's units before an Order is created, so two buyers cannot pass its typed quantity.",
-    statements: ["SET LOCAL lock_timeout = '5s';", orderingListingQuantitySchemaSql],
-  },
-];
