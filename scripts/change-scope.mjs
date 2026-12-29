@@ -594,6 +594,7 @@ export const apiHostImageCrates = Object.freeze([
   "bounded-contexts/settlement/features/payouts/api/settlement-api",
   "bounded-contexts/settlement/features/payouts/read-model/native-payout-policy-windows",
   "deployables/platform-api/native",
+  "infrastructure/event-core-postgres/native-owner-writes",
   "infrastructure/observability/native",
 ]);
 // The picture-maker stage builds the program the worker's host runs for each picture. No host links it, so it

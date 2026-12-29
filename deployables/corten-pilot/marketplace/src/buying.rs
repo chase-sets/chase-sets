@@ -20,6 +20,7 @@
 //! an account. A guest's Buy this listing is checkout start's Continue for the listing
 //! (`checkout_start`), as marketplace re-sends it there.
 use corten::{
+    ClientIp,
     extract::State,
     http::{HeaderMap, StatusCode, Uri, header},
     prelude::*,
@@ -432,6 +433,7 @@ pub(crate) async fn add(
     session: Option<corten::Caller<Session>>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<ClientIp>,
     Params(route): Params<crate::app::url::items::ItemCart<'_>>,
     Form(raw): Form<Raw>,
 ) -> HtmlResult {
@@ -451,7 +453,7 @@ pub(crate) async fn add(
         Err(message) => return refused(&caller, &req, session, item, input, message).await,
     };
     let write = CartWrite::add_line(&line, guest.clone());
-    let outcome = match cart_attempt::submit(&caller, &input.attempt, &write).await {
+    let outcome = match cart_attempt::submit(&caller, &input.attempt, &write, client).await {
         Ok(outcome) => outcome,
         Err(StatusCode::UNAUTHORIZED) => return sign_in(&req, &slug),
         Err(status) => return Err(corten::Error::status(status)),

@@ -59,7 +59,7 @@ const STATES: &str = concat!(
 );
 
 /// `String.prototype.localeCompare` of the API's Node release.
-fn compared(left: &str, right: &str) -> Ordering {
+pub fn compared(left: &str, right: &str) -> Ordering {
     static COLLATOR: LazyLock<CollatorBorrowed<'static>> = LazyLock::new(|| {
         Collator::try_new(locale!("en-US").into(), CollatorOptions::default())
             .expect("the collation is compiled in")

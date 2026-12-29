@@ -1,12 +1,16 @@
 //! What was paid for each lot of an item, from its own events: `readReceiptHistory` of
 //! `receipt-history.ts`.
 
-use crate::{Row, is_object, text};
+use crate::{
+    Row, is_object,
+    mutations::{Stop, Work},
+    text,
+};
 use chase_sets_api_mounts::{
     Failed,
     rows::{self, Bind},
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{Pool, read_to_head};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -14,7 +18,7 @@ pub const UNAVAILABLE: &str = "Inventory receipt history is unavailable.";
 
 const CREATED: &str = "inventory.item.created";
 const ADJUSTED: &str = "inventory.item.adjusted";
-const CORRECTED: &str = "inventory.receipt.cost-corrected";
+pub const CORRECTED: &str = "inventory.receipt.cost-corrected";
 
 /// `EVENT_STORE_READ_PAGE_SIZE_MAX`
 const PAGE: i64 = 500;
@@ -34,9 +38,63 @@ struct Event {
 /// Every entry in the order it was made, or none where the events do not agree with each other.
 pub async fn history(db: &Pool, account: &str, item: &str) -> Result<Option<Vec<Value>>, Failed> {
     // The corrections first: each stock event they name is then there to be read.
-    let corrections = stream(db, &format!("inventory.receipt-cost-{item}")).await?;
+    let corrections = stream(db, &correction_stream(item)).await?;
     let stock = stream(db, &format!("inventory.item-{item}")).await?;
     entries(&stock, &corrections, account, item)
+}
+
+/// The cost of a lot that a correction is to replace.
+pub struct Prior {
+    pub receipt_id: String,
+    pub quantity: Option<Value>,
+    /// How many events the item has, and how many corrections there are.
+    pub stock: i64,
+    pub corrections: i64,
+}
+
+/// `correctReceiptCost`, up to what it stores. None where the entry is not the one its lot has now, or
+/// the item is another tenant's.
+pub async fn prior(
+    work: &mut Work<'_>,
+    account: &str,
+    item: &str,
+    entry: &str,
+) -> Result<Option<Prior>, Stop> {
+    let corrections = kept(work, &correction_stream(item)).await?;
+    let stock = kept(work, &format!("inventory.item-{item}")).await?;
+    let folded = folded(&stock, &corrections, account, item)?;
+    let folded = folded.ok_or(Stop::refused(UNAVAILABLE))?;
+    let is_theirs = folded.tenant == work.context().tenant_id;
+    let current = folded.current.get(entry).filter(|_| is_theirs);
+    Ok(current.map(|current| Prior {
+        receipt_id: current.receipt_id.to_owned(),
+        quantity: current.quantity.cloned(),
+        stock: stock.len() as i64,
+        corrections: corrections.len() as i64,
+    }))
+}
+
+pub fn correction_stream(item: &str) -> String {
+    format!("inventory.receipt-cost-{item}")
+}
+
+/// [`stream`], in the transaction of a change.
+async fn kept(work: &mut Work<'_>, id: &str) -> Result<Vec<Event>, Stop> {
+    let history = read_to_head(work.session(), id, usize::MAX).await?;
+    let events = history.into_iter().map(|recorded| {
+        let Value::Object(payload) = recorded.event.payload else {
+            return Err(rows::unread().into());
+        };
+        Ok(Event {
+            id: recorded.event.id,
+            kind: recorded.event.kind,
+            tenant: recorded.tenant_id,
+            account: recorded.event.for_account_id,
+            recorded_at: recorded.recorded_at,
+            payload,
+        })
+    });
+    events.collect()
 }
 
 /// `readCompleteStream`: a history with a gap is not read in part.
@@ -76,12 +134,29 @@ struct Current<'a> {
     quantity: Option<&'a Value>,
 }
 
+/// What an item's events and the corrections say, once they agree.
+struct Folded<'a> {
+    entries: Vec<Value>,
+    /// What each lot cost, by the entry that says so now.
+    current: HashMap<&'a str, Current<'a>>,
+    tenant: &'a str,
+}
+
 fn entries(
     stock: &[Event],
     corrections: &[Event],
     account: &str,
     item: &str,
 ) -> Result<Option<Vec<Value>>, Failed> {
+    Ok(folded(stock, corrections, account, item)?.map(|folded| folded.entries))
+}
+
+fn folded<'a>(
+    stock: &'a [Event],
+    corrections: &'a [Event],
+    account: &str,
+    item: &str,
+) -> Result<Option<Folded<'a>>, Failed> {
     let is_of_item = |event: &Event| event.payload.get("itemId").is_some_and(|id| id == item);
     let created = stock.first().filter(|event| {
         let owner = event.payload.get("accountId");
@@ -91,7 +166,7 @@ fn entries(
         return Ok(None);
     };
     let mut told = Vec::new();
-    let mut current = HashMap::new();
+    let mut current: HashMap<&str, Current<'_>> = HashMap::new();
     for event in stock {
         let given = match event.kind.as_str() {
             CREATED => "totalQuantity",
@@ -137,7 +212,11 @@ fn entries(
         told.push(entry(event, prior.receipt_id, replaced, receipt));
         current.insert(&event.id, prior);
     }
-    Ok(Some(told))
+    Ok(Some(Folded {
+        entries: told,
+        current,
+        tenant: &created.tenant,
+    }))
 }
 
 fn quantity(receipt: &Value) -> Result<Option<&Value>, Failed> {
