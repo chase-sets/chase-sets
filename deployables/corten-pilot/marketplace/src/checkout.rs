@@ -7,11 +7,11 @@
 //!
 //! A purchase intent (an offer's checkout, `source_type` `offer-intent`, marketplace's
 //! `isOfferIntent`) makes no order and takes no payment, and an accepted offer always ships standard,
-//! so its steps are contact, delivery and review: each is a form (it is neither a signed-in buy checkout
-//! nor a guest's, so nothing collapses into a row), the email is optional, the summary prices each line at its offer and says No payment today, and Submit offer
-//! confirms it. The Checkout API submits the offer; the page then shows it, read after the write.
-//! The wallet, saved addresses, saved methods and Payments' quote are not read for it, as
-//! marketplace's page shows none of them.
+//! so its steps are contact, delivery and review. Contact and delivery start from the buyer's saved
+//! address and email, as rows, like any signed-in checkout; the email is optional, the summary prices
+//! each line at its offer and says No payment today, and Submit offer confirms it. The Checkout API
+//! submits the offer; the page then shows it, read after the write. The wallet, saved methods and
+//! Payments' quote are not read for it, since nothing is paid.
 //!
 //! A guest's contact is what Auth holds for the checkout (`GET /api/auth/guest-checkout/contact`,
 //! with the internal capability): a guest enters a name and an email, and Update totals or Pay now
@@ -791,7 +791,7 @@ impl Screen {
         // Once the orders exist the live preview is gone, and the quote they kept says what they cost.
         let preview = live.or_else(|| committed_quote(&session).filter(|_| settled)).cloned();
         let preview_missing = !expired && !cancelled && creates_orders && preview.is_none();
-        let (addresses, instruments) = if offer { (Vec::new(), Vec::new()) } else { (addresses, instruments) };
+        let instruments = if offer { Vec::new() } else { instruments };
         let wallet_unavailable = matches!(wallet, WalletRead::Unavailable);
         let wallet = match wallet {
             WalletRead::Read(wallet) => Some(wallet),
@@ -835,17 +835,17 @@ impl Screen {
         let saved = starting_saved(&session, &addresses);
         let mut address = starting_address(&session, saved);
         // A buyer who signed in is not asked for an email Chase Sets already has.
-        if !guest && !offer && lacks_email(&address) {
+        if !guest && lacks_email(&address) {
             address.email = account_email;
         }
 
         let edit = place.edit();
         let first_group = preview.as_ref().and_then(|p| p.seller_groups.first()).is_some();
         // A guest's steps other than its contact are never rows (`signedInBuyCheckout`), and its
-        // contact cannot be opened again (`canEditCollapsedContact`). A purchase intent's steps are
-        // all forms, and it has no shipping or payment step. Once the orders exist everyone's address
-        // and shipping are rows, with nothing to open.
-        let rows = settled || (!guest && !offer);
+        // contact cannot be opened again (`canEditCollapsedContact`). A purchase intent has no
+        // shipping or payment step. Once the orders exist everyone's address and shipping are rows,
+        // with nothing to open.
+        let rows = settled || !guest;
         // Only Auth's answer, never a shipping value, makes a guest's contact ready.
         let contact = match &guest_contact {
             Some(held) => matches!(held, GuestContact::Bound { .. }),
@@ -1241,7 +1241,7 @@ async fn render(
         }
     };
     let addresses = async {
-        if offer || guest || !actor.can(ACCOUNTS_VIEW) {
+        if guest || !actor.can(ACCOUNTS_VIEW) {
             return Vec::new();
         }
         caller.checkout_addresses().await.unwrap_or_else(|error| {
@@ -1295,7 +1295,7 @@ async fn render(
         }
     };
     let can_save_payment = !offer && !guest && actor.can(ORDERS_MANAGE);
-    let asks_email = !offer && !guest && lacks_email(&starting_address(&session, starting_saved(&session, &addresses)));
+    let asks_email = !guest && lacks_email(&starting_address(&session, starting_saved(&session, &addresses)));
     let account_email = if asks_email { crate::account_home::own_email(&caller).await } else { None };
     let reads = Reads {
         session,
@@ -2080,6 +2080,26 @@ mod tests {
         assert!(screen.can_confirm && !screen.needs_quote);
         assert_eq!(screen.authenticity(), (true, false));
         assert_eq!(screen.notice, None, "the saved rows say it, so no notice");
+    }
+
+    #[test]
+    fn an_offer_starts_from_the_saved_address_and_a_buyer_without_one_types_it() {
+        let offer = |addresses: Vec<SavedAddress>, email: Option<&str>| {
+            let mut reads = reads(addresses, false);
+            reads.session.source_type = "offer-intent".into();
+            reads.session.fulfillment_preview_snapshot = None;
+            reads.account_email = email.map(str::to_owned);
+            Screen::new(reads, Place::default(), None)
+        };
+        let saved = offer(vec![home()], None);
+        assert_eq!(saved.address.shipping_address_id.as_deref(), Some("adr_home"));
+        assert!(saved.steps.contact && saved.steps.delivery && !saved.steps.show_contact && !saved.steps.show_delivery);
+        assert!(!saved.steps.shipping && !saved.steps.show_shipping && !saved.steps.payment && !saved.steps.show_payment);
+        assert!(saved.can_confirm && saved.notice.is_none());
+
+        let new = offer(Vec::new(), Some("collector@chasesets.test"));
+        assert!(new.steps.show_delivery && !new.steps.delivery);
+        assert_eq!(new.contact_email(), "collector@chasesets.test", "nobody types an email Chase Sets already has");
     }
 
     #[test]

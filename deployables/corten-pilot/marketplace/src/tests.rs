@@ -39649,7 +39649,11 @@ async fn a_purchase_intent_is_the_pilots_page_and_submit_offer_shows_the_offer()
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
     assert!(page.contains("Confirm shipping details and submit an offer for sellers to review."), "{page}");
-    assert!(page.contains("Add the address this would ship to if a seller accepts."), "{page}");
+    // The buyer's saved address and email are already filled in, as on an order's checkout.
+    assert!(page.contains("42 Binder Lane") && page.contains("collector@chasesets.test"), "{page}");
+    assert!(html.contains(r#"name="shippingAddressId" value="adr_home""#), "{html}");
+    assert!(html.contains("?edit=contact") && html.contains("?edit=delivery"), "{html}");
+    assert!(!html.contains(r#"data-step="delivery""#), "the delivery form is folded into its row: {html}");
     // The line at its offer, and No payment today: no shipping, tax, fee or wallet.
     assert!(page.contains("$24.50"), "{page}");
     assert!(page.contains("Total No payment today") && !page.contains("Not applicable"), "{page}");
@@ -39669,17 +39673,24 @@ async fn a_purchase_intent_is_the_pilots_page_and_submit_offer_shows_the_offer()
     for absent in ["Marketplace Checkout Fee", "Payable total", "Pay now", "Totals need refresh", "Available balance"] {
         assert!(!page.contains(absent), "{absent}: {page}");
     }
-    // It has no speed to choose and no payment step: contact and delivery are its forms, and the email is optional.
-    assert!(html.contains(r#"data-step="delivery""#) && !html.contains(r#"data-step="shipping""#), "{html}");
+    // It has no speed to choose and no payment step.
+    assert!(!html.contains(r#"data-step="shipping""#) && !html.contains("?edit=shipping"), "{html}");
     assert!(!html.contains(r#"name="shippingOption""#) && !page.contains("Priority") && !page.contains("Expedited"), "{page}");
-    assert!(!html.contains(r#"data-step="payment""#) && !html.contains("?edit="), "{html}");
-    let email = &html[html.find(r#"type="email""#).unwrap()..];
+    assert!(!html.contains(r#"data-step="payment""#) && !html.contains("?edit=payment"), "{html}");
+    // Another address is one step away.
+    let (_, _, delivery) = pilot.send(get("/checkout/buy/session/chk_offer?edit=delivery", Some("payer"))).await;
+    assert!(delivery.contains(r#"data-step="delivery""#), "{delivery}");
+    assert!(delivery.contains(r#"<option value="__manual""#) && delivery.contains(r#"<option value="adr_home" selected"#), "{delivery}");
+    assert!(text(&delivery).contains("Add the address this would ship to if a seller accepts."), "{delivery}");
+    // The email stays optional.
+    let (_, _, contact) = pilot.send(get("/checkout/buy/session/chk_offer?edit=contact", Some("payer"))).await;
+    let email = &contact[contact.find(r#"type="email""#).unwrap()..];
     assert!(!email[..email.find('>').unwrap()].contains("required"), "{email}");
     assert!(html.contains(r#"data-commit="offer""#) && !html.contains(r#"data-commit="pay""#), "{html}");
     assert!(page.contains("Submit offer"), "{page}");
     // Nothing the page does not show is read.
     let calls = pilot.stand.calls.lock().unwrap().clone();
-    for read in ["/api/settlement/wallet", "ship-from-addresses", "checkout-payment-affordances", "preview-status"] {
+    for read in ["/api/settlement/wallet", "checkout-payment-affordances", "preview-status"] {
         assert!(!calls.iter().any(|c| c.path.contains(read)), "{read} was read");
     }
     // An order's page still offers every speed.
@@ -39716,6 +39727,14 @@ async fn a_purchase_intent_is_the_pilots_page_and_submit_offer_shows_the_offer()
     let (_, confirm) = checkout_writes(&pilot).pop().unwrap();
     assert_eq!(confirm["shippingAddress"]["line1"], "42 Binder Lane", "{confirm}");
     assert!(confirm.get("shippingOption").is_none(), "{confirm}");
+
+    // The saved address goes with the offer as saved.
+    let saved = "intent=confirm-checkout&shippingAddressId=adr_home&shippingEmail=collector%40chasesets.test";
+    let (status, _, html) = pilot.send(post("/checkout/buy/session/chk_offer", "payer", saved, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    let (_, confirm) = checkout_writes(&pilot).pop().unwrap();
+    assert_eq!(confirm["shippingAddress"]["shippingAddressId"], "adr_home", "{confirm}");
+    assert_eq!(confirm["shippingAddress"]["line1"], "42 Binder Lane", "{confirm}");
 
     // A session whose offer was submitted is the offer's page.
     let (status, headers, _) = pilot.send(get("/checkout/buy/session/chk_offered", Some("payer"))).await;
