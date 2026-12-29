@@ -258,7 +258,12 @@ export async function across(bench: Bench) {
     // Now the table has it as well.
     for (const door of ["front", "back"] as const) {
       await compare.same(`${path}: made again when it is known, ${door}`, 400, post(bench, path, body), { door });
-      await version(`${path}: changed again, ${door}`, change(body), door === "front" ? 5 + index(path) : 6 + index(path), door);
+      await version(
+        `${path}: changed again, ${door}`,
+        change(body),
+        door === "front" ? 5 + index(path) : 6 + index(path),
+        door,
+      );
     }
     // Two that only touch do not meet.
     await make(bench, `${path}: the year after`, path, { ...body, ...during(2_051) });
@@ -268,7 +273,14 @@ export async function across(bench: Bench) {
   const [[, scheduled], [, agreed]] = kinds(2_052);
   const { shippingAllowancePercentageBps: _, ...without } = agreed;
   await make(bench, "an agreement without an allowance", allAgreements, without);
-  const odd = { ...scheduled, ...during(2_053), status: "inactive", more: 1, label: " \u{1f409} \"\\ \u2028é ", effectiveUntil: " \t" };
+  const odd = {
+    ...scheduled,
+    ...during(2_053),
+    status: "inactive",
+    more: 1,
+    label: ' \u{1f409} "\\ \u2028é ',
+    effectiveUntil: " \t",
+  };
   await make(bench, "a schedule of odd words", allSchedules, { ...odd, effectiveFrom: "2053-06-01 12:00:00.25+0530" });
   for (const [amount, name] of [
     ["100", "an example"],
@@ -306,12 +318,24 @@ export async function histories(bench: Bench) {
   const window = { ...during(2_060) };
   const given = { ...terms, marketplaceSalesFeeFixedAmount: "0.20", ...window };
   const [scheduleId, agreementId] = [id("cts", 60), id("cag", 60)];
-  const old = (of: string, fields: Readonly<Record<string, string>>, more: Readonly<Record<string, string>>): Told[] => [
+  const old = (
+    of: string,
+    fields: Readonly<Record<string, string>>,
+    more: Readonly<Record<string, string>>,
+  ): Told[] => [
     { eventType: `commercial-terms.${of}.created`, payload: { ...given, ...fields, ...more } },
     { eventType: `commercial-terms.${of}.revised`, payload: { ...given, ...fields, label: "Fees, changed" } },
   ];
-  await tell(bench, `commercial-terms.schedule-${scheduleId}`, old("schedule", { scheduleId }, { accountType: "business" }));
-  await tell(bench, `commercial-terms.agreement-${agreementId}`, old("agreement", { agreementId }, { accountId: accounts.owner }));
+  await tell(
+    bench,
+    `commercial-terms.schedule-${scheduleId}`,
+    old("schedule", { scheduleId }, { accountType: "business" }),
+  );
+  await tell(
+    bench,
+    `commercial-terms.agreement-${agreementId}`,
+    old("agreement", { agreementId }, { accountId: accounts.owner }),
+  );
   await bench.sync();
   const [[, scheduled], [, agreed]] = kinds(2_060);
   for (const [name, path, body] of [
@@ -337,7 +361,12 @@ export async function histories(bench: Bench) {
     await compare.alone(name, "typescript", ask, "front", 400);
     await compare.alone(name, "native", ask, "front", 500);
   };
-  await tell(bench, `commercial-terms.agreement-${agreementId}`, [{ eventType: "commercial-terms.parity.odd", payload: {} }], 5);
+  await tell(
+    bench,
+    `commercial-terms.agreement-${agreementId}`,
+    [{ eventType: "commercial-terms.parity.odd", payload: {} }],
+    5,
+  );
   await odd("an event nobody writes", put(bench, `${allAgreements}/${agreementId}`, agreed));
   await tell(bench, "commercial-terms.policy-window-commercial-terms.schedule.personal", [
     {
@@ -345,7 +374,10 @@ export async function histories(bench: Bench) {
       payload: { documentId: "cts_odd", status: "active", effectiveFrom: "soon", effectiveUntil: null },
     },
   ]);
-  await odd("a time nobody writes", post(bench, allSchedules, { ...scheduled, ...during(2_061), accountType: "personal" }));
+  await odd(
+    "a time nobody writes",
+    post(bench, allSchedules, { ...scheduled, ...during(2_061), accountType: "personal" }),
+  );
 }
 
 /** What is too large to store, and what PostgreSQL does not take. */
@@ -365,7 +397,8 @@ export async function limits(bench: Bench) {
   compare.note("what cannot be stored", (await stored(bench)) === before ? null : "was stored");
   // A byte below the limit is stored, and the one above is not.
   const [[, body]] = kinds(2_070);
-  const sized = (length: number) => post(bench, allSchedules, { ...body, status: "inactive", label: "x".repeat(length) });
+  const sized = (length: number) =>
+    post(bench, allSchedules, { ...body, status: "inactive", label: "x".repeat(length) });
   let [fits, not] = [60_000, 65_536];
   const { native } = await compare.same("the size of an event", 400, sized(not));
   const told = /is (\d+) bytes/u.exec(native.text)?.[1];
@@ -383,15 +416,29 @@ export async function limits(bench: Bench) {
     "2071-05-01T24:00:00Z",
     "2071-07-01T00:00:00-0330",
   ].entries()) {
-    const ask = post(bench, allSchedules, { ...body, effectiveFrom: from, effectiveUntil: `2071-${String(n + 1).padStart(2, "0")}-20` });
+    const ask = post(bench, allSchedules, {
+      ...body,
+      effectiveFrom: from,
+      effectiveUntil: `2071-${String(n + 1).padStart(2, "0")}-20`,
+    });
     const { typescript, native } = await compare.ask(ask);
     const is = [typescript, native].map(({ status }) => status).join();
-    compare.note(`from ${from}`, ["201,201", "400,400"].includes(is) ? null : `${is}: ${typescript.text} | ${native.text}`);
+    compare.note(
+      `from ${from}`,
+      ["201,201", "400,400"].includes(is) ? null : `${is}: ${typescript.text} | ${native.text}`,
+    );
     compare.note(`from ${from}`, compare.twins.difference(typescript.text, native.text));
   }
   // Each has its own words for a time that only JavaScript reads.
   for (const from of ["+002071-06-01T00:00:00Z", "2071", "June 1, 2071"])
-    for (const side of sides) await compare.alone(`from ${from}`, side, post(bench, allSchedules, { ...body, effectiveFrom: from }), "front", 400);
+    for (const side of sides)
+      await compare.alone(
+        `from ${from}`,
+        side,
+        post(bench, allSchedules, { ...body, effectiveFrom: from }),
+        "front",
+        400,
+      );
 }
 
 /** What a sale would cost. */
@@ -456,9 +503,11 @@ export async function quotes(bench: Bench) {
     );
   const [from, until] = ["2026-07-01T14:00:00Z", "2026-08-01T14:00:00.5Z"];
   await window(from, until);
-  await everywhere(bench, "UPDATE platform_policy_documents SET effective_from = '2026-01-01' WHERE document_id = ANY($1)", [
-    [policies.published, id("cag", agreements.ofOwner)],
-  ]);
+  await everywhere(
+    bench,
+    "UPDATE platform_policy_documents SET effective_from = '2026-01-01' WHERE document_id = ANY($1)",
+    [[policies.published, id("cag", agreements.ofOwner)]],
+  );
   const at = async (status: number, effectiveAt: string) =>
     compare.same(`a founder at ${effectiveAt}`, status, ask({ ...good, effectiveAt }));
   await at(200, "2026-07-01T13:59:59.999Z");
@@ -486,7 +535,7 @@ export async function quotes(bench: Bench) {
   // A stored fee that cannot be read is nothing the caller can mend.
   await everywhere(
     bench,
-    "UPDATE platform_policy_documents SET value = value || '{\"marketplaceSalesFeePercentageBps\": \"many\"}' WHERE document_id = $1",
+    'UPDATE platform_policy_documents SET value = value || \'{"marketplaceSalesFeePercentageBps": "many"}\' WHERE document_id = $1',
     [policies.published],
   );
   await compare.alone("a fee nobody can read", "typescript", ask(good), "front", 400);
@@ -709,7 +758,9 @@ export async function races(bench: Bench) {
     compare.note(`${path}: versions`, inOrder ? null : versions.join());
   }
   for (const [path, body] of kinds(2_121).slice(2)) {
-    const { id: made } = (await compare.alone(`${path}: one`, "native", post(bench, path, body), "front", 201)).json<Made>();
+    const { id: made } = (
+      await compare.alone(`${path}: one`, "native", post(bench, path, body), "front", 201)
+    ).json<Made>();
     const changes = Array.from({ length: crowded }, () => put(bench, `${path}/${made}`, body));
     const versions = (await crowd(`${path}: one changed many times`, 200, changes, 1)).map(({ version }) => version);
     const inOrder = versions.sort((left, right) => left - right).every((version, n) => version === n + 2);
