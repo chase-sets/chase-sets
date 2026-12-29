@@ -121,13 +121,9 @@ type Reads = Readonly<{
   sources: Record<Source, PgTransactionalPool>;
   orders: PgTransactionalPool;
   grants: PgTransactionalPool;
-  /** Where the platforms of a target are looked up. */
-  clients: ReadonlyMap<PgTransactionalPool, PgTransactionalPool>;
 }>;
 
-// The incumbent looks an order and its buyer's platforms up while the target's transaction is open, so `lookups` is
-// another pool of the same database.
-async function setup(raw: PgTransactionalPool, lookups: PgTransactionalPool, marker: string, major: number) {
+async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   const passwords = roles.map(() => randomBytes(32).toString("hex"));
   await withPgTransaction(raw, async (db) => {
     expect(
@@ -166,11 +162,11 @@ async function setup(raw: PgTransactionalPool, lookups: PgTransactionalPool, mar
     );
   }
   // Ordering's two read models, as far as a fact's order and buyer are read from them.
-  const orders = schemaPool(lookups, "webhook_orders");
+  const orders = pool("webhook_orders");
   await orders.query(`CREATE TABLE ordering_order_pages (order_id text PRIMARY KEY, buyer_account_id text NOT NULL);
         CREATE TABLE ordering_fulfillment_cancellation_inputs (order_id text PRIMARY KEY, shipment_id text NOT NULL);
         GRANT SELECT ON ordering_order_pages,ordering_fulfillment_cancellation_inputs TO webhook_orders_reader`);
-  const grants = schemaPool(lookups, "webhook_grants");
+  const grants = pool("webhook_grants");
   await grants.query(composeModuleSchemaSql(identityModule));
   await grants.query("GRANT SELECT ON identity_linked_platform_authorizations TO webhook_grants_reader");
   const native = pool("webhook_native"),
@@ -190,16 +186,12 @@ async function setup(raw: PgTransactionalPool, lookups: PgTransactionalPool, mar
   await control.query(
     "GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO webhook_lease_writer",
   );
-  const clients = new Map([
-    [native, schemaPool(lookups, "webhook_native")],
-    [inc, schemaPool(lookups, "webhook_incumbent")],
-  ]);
-  return { reads: { sources, orders, grants, clients }, native, control, inc, otherControl, passwords };
+  return { reads: { sources, orders, grants }, native, control, inc, otherControl, passwords };
 }
 
 // The worker builds the subscriptions and the group from Auth's manifest, and
 // gives Auth the lookups of an order's buyer and of that buyer's platforms.
-function incumbent(target: PgTransactionalPool, { sources, orders, grants, clients }: Reads) {
+function incumbent(target: PgTransactionalPool, { sources, orders, grants }: Reads) {
   const services = authModule.createServices(createProjectionAwarePool(target), {
     agentWebhookOrderResolvers: createAgentWebhookOrderResolvers({
       ordering: {
@@ -220,7 +212,7 @@ function incumbent(target: PgTransactionalPool, { sources, orders, grants, clien
         },
       },
       linkedAuthorizations: grants,
-      oauthClients: clients.get(target)!,
+      oauthClients: target,
     }),
   });
   const runners = authModule.buildSubscriptions!(services)
@@ -536,11 +528,10 @@ it.skipIf(!config)(
   "queues agent platforms' order updates natively with the incumbent's deliveries, checkpoints, ledger, quarantine, replay and handback",
   async () => {
     if (!config) throw new Error("missing agent order webhook fixture");
-    const pools = createMultiContextTestPools({ admin: config.url.href, lookups: config.url.href });
+    const pools = createMultiContextTestPools({ admin: config.url.href });
     try {
       const { reads, native, control, inc, otherControl, passwords } = await setup(
         pools.admin,
-        pools.lookups,
         config.marker,
         config.major,
       );
