@@ -3,11 +3,13 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, command_center, preferences, recovery, returns,
-    routes::{RECOVERS, TAKE_IN},
+    CONTEXT, changes, command_center,
+    packing::{self, Command},
+    preferences, recovery, returns,
+    routes::{MANAGES, RECOVERS, TAKE_IN},
     shipments,
 };
-use chase_sets_api_mounts::{Access, Waits};
+use chase_sets_api_mounts::{Access, Rule, Waits};
 use http::Method;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -19,6 +21,8 @@ const QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const COMMAND_CENTER: &str = include_str!("../../../read-model/command-center.ts");
 const ACTIONS: &str = include_str!("../../../domain/shipment-action.ts");
 const ATTEMPT: &str = include_str!("../../../domain/mutation-attempt.ts");
+const SHIPMENT: &str = include_str!("../../../domain/domain.ts");
+const RULES: &str = include_str!("../../../domain/common.ts");
 const LABEL_WORK: &str = include_str!("../../../read-model/postage-operation-authority.ts");
 const PICKS: &str = include_str!("../../../../channel-fulfillment/api/pick-route.ts");
 const POSTAGE: &str = include_str!("../../../../channel-fulfillment/api/postage-route.ts");
@@ -449,6 +453,149 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0xf3a1_c4a2_da6f_522a,
         ),
+        (
+            ROUTES,
+            "app.post(\"/sales/shipments/:id/packing/start\"",
+            "\n  });\n",
+            0,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/sales/shipments/:id/packing/lines/:lineId\"",
+            "\n  });\n",
+            0,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/sales/shipments/:id/pack\"",
+            "\n  });\n",
+            0,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/sales/shipments/:id/label\"",
+            "\n  });\n",
+            0,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/sales/shipments/:id/cancel\"",
+            "\n  });\n",
+            0,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/sales/shipments/:id/dispatch\"",
+            "\n  });\n",
+            0,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/sales/shipments/:id/deliver\"",
+            "\n  });\n",
+            0,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/sales/shipments/:id/return\"",
+            "\n  });\n",
+            0,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/sales/shipments/:id/exception\"",
+            "\n  });\n",
+            0,
+        ),
+        (
+            RUNTIME,
+            "async function hasActivePaymentFraudReviewHold(",
+            "\n}\n",
+            0,
+        ),
+        (
+            RUNTIME,
+            "  async function requireSellerShipment(",
+            "\n  function buildPurchaseUspsLabelOperationKey(",
+            0,
+        ),
+        (
+            RUNTIME,
+            "    cancelShipment: async (params, context) =>",
+            "\n    purchaseUspsLabel:",
+            0,
+        ),
+        (
+            RUNTIME,
+            "    dispatchShipment: async (params, context) =>",
+            "\n    recoverShipmentMutation:",
+            0,
+        ),
+        (
+            ACTIONS,
+            "export function assertShipmentActionAllowed(",
+            "\n}\n",
+            0,
+        ),
+        (
+            ATTEMPT,
+            "function compareCodePointStrings(",
+            "\nexport function fulfillmentMutationKeyDigest(",
+            0,
+        ),
+        (
+            ATTEMPT,
+            "export function fulfillmentMutationRequestHash(",
+            "\n}\n",
+            0,
+        ),
+        (ATTEMPT, "function stableFailureReason(", "\n}\n", 0),
+        (ATTEMPT, "function parseAttemptReceipt(", "\n}\n", 0),
+        (
+            ATTEMPT,
+            "export async function loadSellerShipment(",
+            "\n}\n",
+            0,
+        ),
+        (
+            ATTEMPT,
+            "export async function executeFulfillmentMutationAttempt(",
+            "\n}\n",
+            0,
+        ),
+        (SHIPMENT, "function normalizeShipmentLines(", "\n}\n", 0),
+        (
+            SHIPMENT,
+            "export const decideFulfillmentShipment:",
+            "\n    case \"CreateShipment\":",
+            0,
+        ),
+        (
+            SHIPMENT,
+            "    case \"PrepareShipmentPackage\":",
+            "\n    case \"RecordShipmentLabelPurchaseFailed\":",
+            0,
+        ),
+        (
+            SHIPMENT,
+            "    case \"CancelShipment\":",
+            "\nexport const evolveFulfillmentShipment:",
+            0,
+        ),
+        (SHIPMENT, "export const evolveFulfillmentShipment:", "", 0),
+        (RULES, "export class ShipmentAdmissionBusyError", "\n}\n", 0),
+        (
+            RULES,
+            "export function normalizeRequiredText(",
+            "\nexport function normalizeShippingMethod(",
+            0,
+        ),
+        (
+            RULES,
+            "export function normalizeShipmentExceptionType(",
+            "",
+            0,
+        ),
     ];
     let changed: Vec<String> = pins
         .iter()
@@ -533,14 +680,47 @@ fn what_can_happen_to_a_return_is_named() {
 
 const BASE: &str = "/api/marketplace";
 
-/// The reads the TypeScript still answers.
-const LEFT: [&str; 4] = [
-    "/api/marketplace/account/sales/channel-picks/ready",
-    "/api/marketplace/operations/accounts/{accountId}/seller-shipping-support",
-    "/api/marketplace/operations/accounts/{accountId}/unshipped-orders",
-    "/api/marketplace/operations/return-intake/evidence/{attachmentId}",
+/// What the TypeScript still answers. It buys, prices and gives back postage, keeps files, and does all
+/// that also reads or locks another context's data.
+const LEFT: [&str; 37] = [
+    "GET /api/marketplace/account/sales/channel-picks/ready",
+    "GET /api/marketplace/operations/accounts/{accountId}/seller-shipping-support",
+    "GET /api/marketplace/operations/accounts/{accountId}/unshipped-orders",
+    "GET /api/marketplace/operations/return-intake/evidence/{attachmentId}",
+    "POST /api/marketplace/account/sales/channel-packages/ship",
+    "POST /api/marketplace/account/sales/channel-packages/{packageId}/pack",
+    "POST /api/marketplace/account/sales/channel-packages/{packageId}/write-back/{recordId}/retry",
+    "POST /api/marketplace/account/sales/channel-picks/preview",
+    "POST /api/marketplace/account/sales/channel-picks/session",
+    "POST /api/marketplace/account/sales/channel-postage/batch",
+    "POST /api/marketplace/account/sales/channel-postage/buy",
+    "POST /api/marketplace/account/sales/channel-postage/check",
+    "POST /api/marketplace/account/sales/channel-postage/documents",
+    "POST /api/marketplace/account/sales/channel-postage/drop",
+    "POST /api/marketplace/account/sales/channel-postage/labels",
+    "POST /api/marketplace/account/sales/channel-postage/preview",
+    "POST /api/marketplace/account/sales/channel-postage/ready",
+    "POST /api/marketplace/account/sales/channel-postage/return-label",
+    "POST /api/marketplace/account/sales/channel-postage/return-label/buy",
+    "POST /api/marketplace/account/sales/channel-postage/return-label/check",
+    "POST /api/marketplace/account/sales/channel-postage/return-label/find",
+    "POST /api/marketplace/account/sales/channel-postage/return-label/review",
+    "POST /api/marketplace/account/sales/channel-postage/return-label/void",
+    "POST /api/marketplace/account/sales/channel-postage/ship-to",
+    "POST /api/marketplace/account/sales/channel-postage/ship-to/correct",
+    "POST /api/marketplace/account/sales/channel-postage/void",
+    "POST /api/marketplace/account/sales/shipments/{id}/label/purchase",
+    "POST /api/marketplace/account/sales/shipments/{id}/label/void",
+    "POST /api/marketplace/operations/return-intake/evidence",
+    "POST /api/marketplace/operations/return-intake/unidentified",
+    "POST /api/marketplace/operations/return-intake/unidentified/{unidentifiedPackageId}/reconcile",
+    "POST /api/marketplace/operations/return-intake/{returnShipmentId}/complete",
+    "POST /api/marketplace/operations/return-intake/{returnShipmentId}/corrections",
+    "POST /api/marketplace/operations/seller-shipping-support",
+    "PUT /api/marketplace/account/sales/channel-shipping-preferences",
+    "PUT /api/marketplace/account/seller-shipping-setup",
+    "PUT /api/marketplace/guest/seller-shipping-setup",
 ];
-
 /// The function that registers the routes of each part, and the file that has it.
 const PARTS: [(&str, &str); 9] = [
     ("createAccountShipmentRoutes", ROUTES),
@@ -554,11 +734,15 @@ const PARTS: [(&str, &str); 9] = [
     ("createSellerShippingSetupRoutes", SETUP),
 ];
 
-/// The paths a function registers a `GET` for, with its parameters as a rule writes them.
-fn reads(under: &str, code: &str) -> Vec<String> {
-    let registered = code.split("app.get(").skip(1);
+/// What a function registers, each with its method, and with its parameters as a rule writes them.
+fn routes(under: &str, code: &str) -> Vec<String> {
+    let registered = code.split("\n  app.").skip(1);
     registered
-        .map(|rest| {
+        .filter_map(|rest| {
+            let (method, rest) = rest.split_once('(').unwrap();
+            if ["use", "onError"].contains(&method) {
+                return None;
+            }
             let path = rest.split('"').nth(1).unwrap();
             let segments = path
                 .split('/')
@@ -568,14 +752,13 @@ fn reads(under: &str, code: &str) -> Vec<String> {
                 });
             let path = segments.collect::<Vec<_>>().join("/");
             let (under, path) = (under.trim_end_matches('/'), path.trim_end_matches('/'));
-            format!("{BASE}{under}{path}")
+            Some(format!("{} {BASE}{under}{path}", method.to_uppercase()))
         })
         .collect()
 }
-
-/// A read the TypeScript gains must be moved here, or be left to it on purpose.
+/// A route the TypeScript gains must be moved here, or be left to it on purpose.
 #[test]
-fn every_read_is_here_or_left_on_purpose() {
+fn every_route_is_here_or_left_on_purpose() {
     let mounts = part(API, "export function buildFulfillmentApi(", "\n}\n");
     let mounts: String = mounts.split_whitespace().collect();
     let (mut offered, mut mounted) = (Vec::new(), Vec::new());
@@ -587,24 +770,24 @@ fn every_read_is_here_or_left_on_purpose() {
             .find(|(name, _)| *name == function)
             .unwrap_or_else(|| panic!("{function} is not known here"));
         let code = part(source, &format!("export function {function}("), "\n}\n");
-        offered.extend(reads(under, &code));
+        offered.extend(routes(under, &code));
         mounted.push(function);
     }
     assert_eq!(mounted, PARTS.map(|(name, _)| name));
     offered.sort_unstable();
     let rules = CONTEXT.mount.rules;
     for left in LEFT {
-        assert!(!rules.iter().any(|rule| takes(rule.path, left)), "{left}");
+        let (method, path) = left.split_once(' ').unwrap();
+        let taken = |rule: &Rule| rule.method == method && takes(rule.path, path);
+        assert!(!rules.iter().any(taken), "{left}");
     }
-    let here = rules.iter().map(|rule| {
-        assert_eq!(rule.method, Method::GET);
-        rule.path
-    });
-    let mut here: Vec<&str> = here.chain(LEFT).collect();
+    let here = rules
+        .iter()
+        .map(|rule| format!("{} {}", rule.method, rule.path));
+    let mut here: Vec<String> = here.chain(LEFT.map(str::to_owned)).collect();
     here.sort_unstable();
     assert_eq!(here, offered);
 }
-
 /// Whether a path is one a pattern stands for, whose parameters begin with a brace or a colon.
 fn takes(pattern: &str, path: &str) -> bool {
     let (wanted, given) = (pattern.split('/'), path.split('/'));
@@ -661,7 +844,7 @@ fn the_projections_are_those_the_workers_run() {
 }
 
 /// A read waits for the projections that own the tables `context.json` names for its path, and for
-/// all of them where it names none.
+/// all of them where it names none. A change waits for nothing.
 #[test]
 fn a_read_waits_for_what_the_context_names() {
     let context = json(CONTEXT_JSON);
@@ -675,6 +858,10 @@ fn a_read_waits_for_what_the_context_names() {
     };
     let mut named = Vec::new();
     for rule in CONTEXT.mount.rules {
+        if rule.method != Method::GET {
+            assert_eq!(rule.waits, Waits::None, "{}", rule.path);
+            continue;
+        }
         let path = rule.path.strip_prefix(BASE).unwrap();
         let mut routes = routes.iter();
         let route = routes.find(|route| takes(route["routePath"].as_str().unwrap(), path));
@@ -708,7 +895,7 @@ fn a_caller_reads_the_same_words() {
     };
     let rules = CONTEXT.mount.rules.iter();
     let refused = rules.filter(|rule| matches!(rule.access, Access::Permission(_)));
-    for rule in refused.chain([&RECOVERS]) {
+    for rule in refused.chain([&RECOVERS, &MANAGES]) {
         let refusals = &rule.refusals;
         if rule.access == TAKE_IN {
             for told in [refusals.signed_out, refusals.forbidden] {
@@ -726,6 +913,10 @@ fn a_caller_reads_the_same_words() {
     said("idempotency.key.required", recovery::NO_KEY);
     said("request.failed", recovery::FAILED);
     for (source, told) in [
+        (RUNTIME, changes::UNDER_REVIEW),
+        (ACTIONS, changes::NOT_CALLED_OFF),
+        (ATTEMPT, shipments::NOT_FOUND),
+        (RULES, packing::BUSY),
         (RUNTIME, recovery::UNAVAILABLE),
         (ATTEMPT, recovery::POISONED),
         (ATTEMPT, recovery::CONFLICTING),
@@ -751,4 +942,43 @@ fn a_caller_reads_the_same_words() {
         "packing.slips.too.many.shipments",
         shipments::TOO_MANY_SLIPS,
     );
+}
+
+/// The receipt of a change is found by these names, whichever host made it.
+#[test]
+fn a_change_is_called_the_same() {
+    let runtime = RUNTIME.replace('\r', "");
+    for command in [
+        Command::Start,
+        Command::Confirm(String::new()),
+        Command::Unconfirm(String::new()),
+        Command::SetQuantity(String::new(), 1.0),
+        Command::Pack(1.0),
+        Command::Label {
+            method: String::new(),
+            carrier: String::new(),
+            reference: String::new(),
+            tracking: String::new(),
+        },
+        Command::Dispatch,
+        Command::Deliver,
+        Command::Return(None),
+        Command::Except {
+            kind: String::new(),
+            notes: None,
+        },
+        Command::Cancel,
+    ] {
+        let (kind, status) = command.names();
+        let from = format!("commandKind: \"{kind}\",");
+        let made = part(&runtime, &from, "context,");
+        let status = format!("successStatus: \"{status}\",");
+        assert!(made.contains(&status), "{kind}");
+        let of_a_line = command.target().is_some();
+        assert_eq!(made.contains("target: params.lineId,"), of_a_line, "{kind}");
+        for (field, _) in command.request().as_object().unwrap() {
+            let of = format!("{field}: params.{field}");
+            assert!(made.contains(&of), "{kind} {field}");
+        }
+    }
 }
