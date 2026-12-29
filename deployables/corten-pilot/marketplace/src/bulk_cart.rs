@@ -26,6 +26,7 @@
 //! open, which gives the count it read after the write. With JavaScript the runtime draws a write's
 //! own page whole, so the shell's count is the one read after the add in both.
 use corten::{
+    ClientIp,
     http::{HeaderMap, StatusCode},
     prelude::*,
 };
@@ -179,6 +180,7 @@ pub(crate) async fn commit(
     session: Option<corten::Caller<Session>>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<ClientIp>,
     Form(raw): Form<Raw>,
 ) -> HtmlResult {
     let session = session.as_deref();
@@ -200,7 +202,7 @@ pub(crate) async fn commit(
     let guest = guest_cart(session, &headers)?;
     let lines: Vec<Value> = preview.lines.iter().map(line).collect();
     let write = CartWrite::add_lines(&lines, guest.clone());
-    let outcome = match cart_attempt::submit(&caller, &attempt, &write).await {
+    let outcome = match cart_attempt::submit(&caller, &attempt, &write, client).await {
         Ok(outcome) => outcome,
         Err(StatusCode::UNAUTHORIZED) => {
             return match sign_in_at(&asked.href()) {

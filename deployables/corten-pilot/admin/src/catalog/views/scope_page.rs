@@ -72,7 +72,7 @@ pub fn scope_page<'a>(
         <DetailPage p={p} list={&scopes} list_label={t.scopes_title()} name={&s.name}>
             <ScopePage>
                 <ScopeHeader t={t} p={p} screen={screen} refused={refused.as_deref()} />
-                <JourneyPart t={t} p={p} journey={&screen.journey} />
+                <JourneyPart t={t} p={p} id={id} journey={&screen.journey} />
                 <CoveragePart
                     t={t}
                     p={p}
@@ -321,9 +321,18 @@ fn HealthPart<'a>(t: Cat, p: Pilot, id: &'a str, model: Option<&'a Daily>, conte
     }
 }
 
-/// The journey (`CatalogScopeJourneyOverviewPanel`): where it is, the counts, and each stage.
+/// The scope's page with its candidate review open on the blocked candidates.
+fn blocked_candidates(id: &str) -> String {
+    let query = with_query("", &[("section", Some("source-observation-review")), ("filter.status", Some("has-conflicts"))]);
+    format!("{}#wb-candidates", at(&workspace(id), &query))
+}
+
+/// The journey (`CatalogScopeJourneyOverviewPanel`): where it is, what its candidates wait for,
+/// the counts, and each stage. A Catalog API of the release before does not count the candidates;
+/// the journey then says what it said there.
 #[component(css = ScopePage)]
-fn JourneyPart<'a>(t: Cat, p: Pilot, journey: &'a Journey) -> impl Render {
+fn JourneyPart<'a>(t: Cat, p: Pilot, id: &'a str, journey: &'a Journey) -> impl Render {
+    let cards = journey.cards.unwrap_or_default();
     let (status, tone, banner, title, description) = match journey.condition {
         Condition::Empty => (
             t.scope_detail_journey_status_empty(),
@@ -351,7 +360,11 @@ fn JourneyPart<'a>(t: Cat, p: Pilot, journey: &'a Journey) -> impl Render {
             Tone::Warning,
             Callout::WARNING,
             t.scope_detail_journey_banner_conflict_title(),
-            t.scope_detail_journey_banner_conflict_description(),
+            if journey.pending > 0 || journey.cards.is_none() {
+                t.scope_detail_journey_banner_conflict_description()
+            } else {
+                ""
+            },
         ),
         Condition::ProjectionLag => (
             t.scope_detail_journey_status_projection_lag(),
@@ -359,6 +372,20 @@ fn JourneyPart<'a>(t: Cat, p: Pilot, journey: &'a Journey) -> impl Render {
             Callout::WARNING,
             t.scope_detail_journey_banner_projection_lag_title(),
             t.scope_detail_journey_banner_projection_lag_description(),
+        ),
+        Condition::Ready if journey.complete => (
+            t.scope_detail_journey_status_complete(),
+            Tone::Success,
+            Callout::SUCCESS,
+            t.scope_detail_journey_banner_complete_title(),
+            "",
+        ),
+        Condition::Ready if journey.cards.is_some_and(|c| c.ready == 0) => (
+            t.scope_detail_journey_status_no_candidates(),
+            Tone::Neutral,
+            Callout::INFO,
+            t.scope_detail_journey_banner_no_candidates_title(),
+            t.scope_detail_journey_banner_no_candidates_description(),
         ),
         Condition::Ready => (
             t.scope_detail_journey_status_ready(),
@@ -368,6 +395,20 @@ fn JourneyPart<'a>(t: Cat, p: Pilot, journey: &'a Journey) -> impl Render {
             t.scope_detail_journey_banner_ready_description(),
         ),
     };
+    let mut waiting = Vec::new();
+    if journey.complete {
+        waiting.push(t.scope_detail_journey_banner_complete_description(cards.promoted).to_string());
+    }
+    if cards.blocked > 0 {
+        waiting.push(t.scope_detail_journey_banner_blocked_candidates(cards.blocked).to_string());
+    }
+    if cards.stale > 0 {
+        waiting.push(t.scope_detail_journey_banner_stale_candidates(cards.stale).to_string());
+    }
+    if cards.ready > 0 {
+        waiting.push(t.scope_detail_journey_banner_ready_candidates(cards.ready).to_string());
+    }
+    let blocked = (cards.blocked > 0).then(|| blocked_candidates(id));
     let stats = [
         (t.scope_detail_journey_stat_editions(), journey.editions),
         (t.scope_detail_journey_stat_linked(), journey.linked),
@@ -382,7 +423,15 @@ fn JourneyPart<'a>(t: Cat, p: Pilot, journey: &'a Journey) -> impl Render {
             <p class={Muted}>{t.scope_detail_journey_description()}</p>
             <div class={banner} role="status">
                 <p class={BannerTitle}>{title}</p>
-                <p>{description}</p>
+                if !description.is_empty() {
+                    <p>{description}</p>
+                }
+                for line in &waiting {
+                    <p>{line}</p>
+                }
+                if let Some(href) = &blocked {
+                    <a class={Link} href={href}>{t.scope_detail_journey_banner_blocked_candidates_link()}</a>
+                }
             </div>
             <Counts items={&stats} />
             <ol class={Stages} aria-label={p.scope_stages()}>
@@ -406,6 +455,33 @@ fn Counts<'a>(items: &'a [(&'a str, usize)]) -> impl Render {
     }
 }
 
+/// What the candidate review step says: each kind of candidate that still waits, with its count.
+fn candidate_step(t: Cat, journey: &Journey) -> String {
+    let cards = journey.cards.unwrap_or_default();
+    let mut waits = Vec::new();
+    if cards.blocked > 0 {
+        waits.push(t.scope_detail_journey_stage_candidates_description_blocked(cards.blocked).to_string());
+    }
+    if cards.ready > 0 {
+        waits.push(t.scope_detail_journey_stage_candidates_description_ready(cards.ready).to_string());
+    }
+    if cards.stale > 0 {
+        waits.push(t.scope_detail_journey_stage_candidates_description_stale(cards.stale).to_string());
+    }
+    if journey.pending > 0 {
+        waits.push(t.scope_detail_journey_stage_candidates_description_pending(journey.pending).to_string());
+    }
+    if !waits.is_empty() {
+        return waits.join(". ");
+    }
+    match journey.cards {
+        None => t.scope_detail_journey_stage_candidates_description_clear(),
+        Some(cards) if cards.total == 0 => t.scope_detail_journey_stage_candidates_description_none(),
+        Some(_) => t.scope_detail_journey_stage_candidates_description_done(),
+    }
+    .to_owned()
+}
+
 /// A stage of the journey (`PageStepper`'s item): its label, what it says, and its status.
 #[component(css = ScopePage)]
 fn StageItem<'a>(t: Cat, p: Pilot, stage: &'a Stage, journey: &'a Journey) -> impl Render {
@@ -423,23 +499,25 @@ fn StageItem<'a>(t: Cat, p: Pilot, stage: &'a Stage, journey: &'a Journey) -> im
             .to_owned(),
         ),
         StageKey::Jobs => (t.scope_detail_journey_stage_jobs_label(), t.scope_detail_journey_stage_jobs_description().to_owned()),
-        StageKey::Candidates => (
-            t.scope_detail_journey_stage_candidates_label(),
-            if journey.pending > 0 {
-                t.scope_detail_journey_stage_candidates_description_pending(journey.pending).to_string()
-            } else {
-                t.scope_detail_journey_stage_candidates_description_clear().to_owned()
-            },
-        ),
+        StageKey::Candidates => (t.scope_detail_journey_stage_candidates_label(), candidate_step(t, journey)),
         StageKey::Promotion => (
             t.scope_detail_journey_stage_promotion_label(),
-            match journey.promotion {
-                Promotion::Live => t.scope_detail_journey_stage_promotion_description_live(),
-                Promotion::Unpublished => t.scope_detail_journey_stage_promotion_description_unpublished(),
-                Promotion::Deprecated => t.scope_detail_journey_stage_promotion_description_deprecated(),
-                Promotion::Archived => t.scope_detail_journey_stage_promotion_description_archived(),
-            }
-            .to_owned(),
+            match (journey.promotion, journey.cards) {
+                (Promotion::Live | Promotion::Unpublished, Some(cards)) if cards.total > 0 => t
+                    .scope_detail_journey_stage_promotion_description_progress(
+                        crate::text::cat::ScopeDetailJourneyStagePromotionDescriptionProgress {
+                            promoted: cards.promoted,
+                            total: cards.total,
+                        },
+                    )
+                    .to_string(),
+                (Promotion::Live, None) => t.scope_detail_journey_stage_promotion_description_live().to_owned(),
+                (Promotion::Live | Promotion::Unpublished, _) => {
+                    t.scope_detail_journey_stage_promotion_description_unpublished().to_owned()
+                }
+                (Promotion::Deprecated, _) => t.scope_detail_journey_stage_promotion_description_deprecated().to_owned(),
+                (Promotion::Archived, _) => t.scope_detail_journey_stage_promotion_description_archived().to_owned(),
+            },
         ),
     };
     let (status, mark) = match stage.status {
