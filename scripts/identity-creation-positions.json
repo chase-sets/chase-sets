@@ -2,6 +2,13 @@
   "schemaVersion": 1,
   "positions": [
     {
+      "path": "bounded-contexts/auth/features/sign-in/api/first-proof.db.test.ts",
+      "command": "CreateAccount",
+      "occurrences": 1,
+      "disposition": "test-fixture",
+      "reason": "The first proven contact method fixture creates the synthetic inviting Account through the real Identity command handler."
+    },
+    {
       "path": "deployables/platform-api/__tests__/listing-channel-activation-composition.db.test.ts",
       "command": "CreateAccount",
       "occurrences": 1,

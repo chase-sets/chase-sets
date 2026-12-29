@@ -33,7 +33,7 @@ use crate::{
     auth::Viewer,
     clock::Clock,
     security::{ADD_PASSKEY, Done, Draft, Place, REMOVE_PASSKEY, RemovalFailed, SET_PASSWORD, SecurityInput, SecurityScreen},
-    sign_in::Ask,
+    sign_in::{Ask, Back},
     text::{Pilot, SecurityMsg, pilot::AccountPagesSecurityWayLast},
 };
 
@@ -105,7 +105,21 @@ pub fn SecurityPage<'a>(t: SecurityMsg, p: Pilot, clock: Clock, viewer: &'a View
             </div>
         </Section>
         <Section title={p.account_pages_security_password()}>
-            <PasswordForm p={p} asks_current={screen.asks_current()} errors={&screen.password} />
+            if screen.unconfirmed {
+                <div class={Stack { gap: Gap::Md }}>
+                    <p>{p.account_pages_security_password_unconfirmed()}</p>
+                    <RecordActions>
+                        <a
+                            class={primary()}
+                            href={url::CheckDetails { back: Back { return_to: Some(url::Security::default().href()) } }}
+                        >
+                            {p.account_pages_security_password_confirm()}
+                        </a>
+                    </RecordActions>
+                </div>
+            } else {
+                <PasswordForm p={p} asks_current={screen.asks_current()} errors={&screen.password} />
+            }
         </Section>
         <Section title={p.account_pages_security_passkeys()}>
             <div class={Stack { gap: Gap::Lg }}>

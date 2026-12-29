@@ -792,6 +792,18 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // An account that may change its shipping addresses (`watcher` may only read them).
             // `addresser_new` has saved none yet.
             "addresser" | "addresser_new" => actor(&["accounts.view", "accounts.manage"]),
+            // Somebody whose sign-in was the first proof of an account set up earlier: as its owner, and in
+            // an account where they may only look around.
+            "prover" => Json(json!({ "actor": {
+                "userId": "usr_seller", "accountId": "acc_seller", "roleKey": "owner", "sessionId": "ses_here",
+                "permissions": ["accounts.view", "accounts.manage", "security.manage", "memberships.view", "memberships.manage"],
+            } }))
+            .into_response(),
+            "prover_viewer" => Json(json!({ "actor": {
+                "userId": "usr_seller", "accountId": "acc_seller", "roleKey": "viewer", "sessionId": "ses_here",
+                "permissions": ["listings.view"],
+            } }))
+            .into_response(),
             // A user on its security page: its password, passkeys, names and API keys. `guard_email` has no password
             // and one passkey, `guard_none` has no passkey, and Auth cannot list the passkeys of `guard_down`.
             // `guard_keys` signs in with passkeys only, and `guard_old`'s Auth does not say how else it may.
@@ -1006,6 +1018,10 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     if let Some(answer) = guest_claims(&method, uri.path(), &headers, &body) {
         return answer;
     }
+    if method == Method::GET && uri.path() == "/api/auth/password" {
+        let status = if session.starts_with("prover") { "needs-confirmation" } else { "active" };
+        return Json(json!({ "status": status })).into_response();
+    }
     if let Some(answer) = auth(&method, uri.path(), &body) {
         return answer;
     }
@@ -1170,7 +1186,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         let sent: Value = serde_json::from_str(&body).unwrap();
         assert!(sent.get("detail").is_none(), "the API draws every allocation: {sent}");
         // The second order names the case: `stale`, `down`, `legacy`, `plain` (an item with no SKU,
-        // condition or printing), `unlinked` (a card known only by its channel listing), `shared` (in another saved list),
+        // condition or printing), `ebay` (an item with no SKU), `unlinked` (a card known only by its channel listing), `shared` (in another saved list),
         // `by-name` (this person last sorted by name) or `max` (the largest list, 50,000 rows).
         let case = sent["recordIds"][1].as_str().unwrap_or_default().to_owned();
         assert!(sent.get("sort").is_none_or(|sort| sort == "set" || sort == "name"), "{sent}");
@@ -1215,7 +1231,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             }))
             .into_response();
         }
-        if !matches!(case.as_str(), "legacy" | "plain" | "shared" | "unlinked" | "by-name") {
+        if !matches!(case.as_str(), "legacy" | "plain" | "ebay" | "shared" | "unlinked" | "by-name") {
             assert_eq!(sent["recordIds"], json!(["first", "second"]));
         }
         let picked = sent["counts"][0]["pickedQuantity"].as_u64().unwrap_or_default();
@@ -1250,6 +1266,10 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             for blank in ["printing", "language"] {
                 row[blank] = json!("");
             }
+        }
+        if case == "ebay" {
+            row["sku"] = json!("");
+            row["printing"] = json!("Parallel Set - Reverse Foil");
         }
         if case == "plain" {
             for blank in ["sku", "condition", "printing"] {
@@ -3942,8 +3962,14 @@ fn auth(method: &Method, path: &str, body: &str) -> Option<Response> {
             }))
             .into_response(),
             ("limited@example.test", _) => refusal(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "Slow down."),
+            ("unconfirmed@example.test", _) => refusal(StatusCode::FORBIDDEN, "password_needs_confirmation", "Confirm it."),
             ("broken@example.test", _) => refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Boom."),
             _ => unknown(),
+        },
+        "/api/auth/password/confirm" => match text("password").as_str() {
+            "right" => Json(json!({ "status": "active" })).into_response(),
+            "often" => refusal(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "Slow down."),
+            _ => refusal(StatusCode::FORBIDDEN, "current_password_incorrect", "No."),
         },
         "/api/auth/password" => match (text("currentPassword").as_str(), text("newPassword").as_str()) {
             ("wrong", _) => refusal(StatusCode::FORBIDDEN, "current_password_incorrect", "No."),
@@ -4051,6 +4077,15 @@ fn auth(method: &Method, path: &str, body: &str) -> Option<Response> {
         "/api/auth/magic-link/request" => Json(json!({ "tokenId": "ml_1", "expiresAt": later })).into_response(),
         "/api/auth/magic-link/consume" => match text("token").as_str() {
             "good" => started("tok_magic"),
+            // The first proof of an account set up earlier, and one by somebody with two accounts.
+            "first" => Json(json!({
+                "type": "session-started", "sessionToken": "tok_first", "session": { "expires_at": later }, "firstProof": true,
+            }))
+            .into_response(),
+            "first_of_two" => Json(json!({
+                "type": "account-selection-required", "selectionToken": "sel_1", "selectionExpiresAt": later, "firstProof": true,
+            }))
+            .into_response(),
             // A link that made the account or verified its email: Auth's read of the session waits
             // for that write (Identity's position 92).
             "fresh" => {
@@ -13649,6 +13684,8 @@ const LONG_ITEM: &str = "Monkey D. Luffy (Alternate Art) (Manga) - Awakening of 
 fn command_center(session: &str, method: &Method, path: &str, headers: &HeaderMap, body: &str) -> Option<Response> {
     let rest = path.strip_prefix(SELLER_SHIPMENTS)?;
     let item = |id: &str, status: &str| {
+        // Only one was sold since orders keep their cards' printings.
+        let printing = (id == "shp_ex").then_some("Holofoil");
         let (title, lines, created) = match id {
             "shp_ex" => ("Charizard ex", 2, "2026-11-02"),
             "shp_rtd" => ("Monkey D. Luffy (Alternate Art)", 1, "2026-11-01"),
@@ -13660,7 +13697,7 @@ fn command_center(session: &str, method: &Method, path: &str, headers: &HeaderMa
             "shipmentId": id, "orderId": "ord_1", "displayReference": format!("SHP-{}", id.to_uppercase()),
             "status": status, "labelStatus": "none", "trackingIdentifier": null, "carrierName": null,
             "buyerDisplayName": "Collector Zero", "currentExceptionType": null, "currentExceptionNotes": null,
-            "firstItemTitle": title, "lineCount": lines, "totalQuantity": 3, "bucket": "", "severity": "normal",
+            "firstItemTitle": title, "firstItemCardVariant": printing, "lineCount": lines, "totalQuantity": 3, "bucket": "", "severity": "normal",
             "observedAt": format!("{created}T10:00:00.000Z"),
             "conflicts": [], "plan": sale_plan(id), "attention": {},
         })
@@ -14169,6 +14206,10 @@ async fn pick_list_keeps_counts_through_search_pictures_and_shows_where_each_cop
     assert_eq!(status, StatusCode::OK);
     assert!(plain.contains("<span>English</span>") && plain.contains(r#"aria-label="Picked for Monkey D. Luffy""#), "{plain}");
     assert!(!plain.contains(">SKU "), "{plain}");
+    // Without a SKU its printing tells its fields from another printing's.
+    let (status, _, ebay) = pilot.send(post(uri, "shipper", "order=first&order=ebay", false)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(ebay.contains(r#"aria-label="Picked for Monkey D. Luffy, Parallel Set - Reverse Foil""#), "{ebay}");
     assert!(by_order.contains("Monkey D. Luffy") && !by_order.contains("No items match"));
     // A save keeps the rows of the search and view last asked for: what is still being typed or
     // chosen changes them only when the picker asks for it (Update list).
@@ -14302,7 +14343,7 @@ async fn the_command_center_draws_the_apis_buckets_in_order_each_shipments_next_
     // Each is named by what is in it; the day it was paid and its reference are under that.
     assert!(
         shown.contains(
-            "Charizard ex +1 more Problem Collector Zero · 3 items Paid Nov 2, 2026 · Shipment SHP-SHP_EX Carrier delay"
+            "Charizard ex, Holofoil +1 more Problem Collector Zero · 3 items Paid Nov 2, 2026 · Shipment SHP-SHP_EX Carrier delay"
         ),
         "{shown}"
     );
@@ -15502,7 +15543,11 @@ fn identity_security(method: &Method, uri: &Uri, headers: &HeaderMap, attempt: &
                     if without_password { json!(["magic-link"]) } else { json!(["password", "passkey", "hardware-token"]) };
                 Json(json!({
                     "user_id": "usr_seller", "display_name": "Synthetic Seller", "given_name": "Syn", "family_name": "Seller",
-                    "primary_email": "seller@chasesets.test", "status": "active", "contact_methods": [],
+                    "primary_email": "seller@chasesets.test", "status": "active",
+                    "contact_methods": [
+                        { "contactMethodId": "ctm_1", "type": "email", "value": "seller@chasesets.test", "verifiedAt": "2026-10-24T03:53:46.180Z" },
+                        { "contactMethodId": "ctm_2", "type": "phone", "value": "+15550100", "verifiedAt": null },
+                    ],
                     "auth_methods": methods, "updated_at": "2026-10-24T03:53:46.180Z",
                 }))
                 .into_response()
@@ -26949,7 +26994,9 @@ fn cookies_set(headers: &HeaderMap) -> HashMap<String, String> {
 }
 
 fn auth_calls(pilot: &Pilot, path: &str) -> Vec<Call> {
-    pilot.stand.calls.lock().unwrap().iter().filter(|c| c.path == path).cloned().collect()
+    // The security page also reads whether the password works, at the address that sets it.
+    let sent = |c: &&Call| c.path == path && (c.method != Method::GET || path != "/api/auth/password");
+    pilot.stand.calls.lock().unwrap().iter().filter(sent).cloned().collect()
 }
 
 #[tokio::test]
@@ -27175,6 +27222,90 @@ async fn a_magic_link_signs_in_or_says_why_it_could_not() {
     assert!(html.contains("We sent a sign-in link to collector@example.test.") && html.contains("Send another link"), "{html}");
     let sent: Value = serde_json::from_str(&auth_calls(&pilot, "/api/auth/magic-link/request")[0].body).unwrap();
     assert_eq!(sent, json!({ "email": "collector@example.test", "landingPath": "/sign-in/magic", "returnTo": "/search" }));
+}
+
+#[tokio::test]
+async fn a_first_proof_of_an_email_goes_by_the_page_that_checks_the_details() {
+    let pilot = Pilot::new().await;
+    let (status, headers, _) = pilot.send(get("/sign-in/magic?token=first&returnTo=%2Fsearch", None)).await;
+    assert_eq!(
+        (status, headers[header::LOCATION].to_str().unwrap()),
+        (StatusCode::SEE_OTHER, "/account/check-details?returnTo=%2Fsearch")
+    );
+    assert!(cookies_set(&headers)["chase_sets_session"].starts_with("chase_sets_session=tok_first;"));
+    let (_, headers, _) = pilot.send(get("/sign-in/magic?token=first_of_two&returnTo=%2Fsearch", None)).await;
+    assert_eq!(headers[header::LOCATION], "/account/select?returnTo=%2Faccount%2Fcheck-details%3FreturnTo%3D%252Fsearch");
+
+    let (status, headers, _) = pilot.send(get("/account/check-details?returnTo=%2Fsearch", None)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], "/sign-in?returnTo=%2Faccount%2Fcheck-details%3FreturnTo%3D%252Fsearch");
+}
+
+#[tokio::test]
+async fn the_details_page_asks_for_the_password_and_shows_what_was_entered_before() {
+    const DETAILS: &str = "/account/check-details?returnTo=%2Fsearch";
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(DETAILS, Some("prover"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let shown = text(&html);
+    for detail in ["Synthetic Seller", "seller@chasesets.test, +15550100", "Synthetic Manager", "Confirm your password"] {
+        assert!(shown.contains(detail), "{detail}: {shown}");
+    }
+    assert!(!shown.contains("packer@chasesets.test"), "somebody who left the account: {shown}");
+    for to in ["/account/security", "/account/shipping-addresses", "/account/team", "/search"] {
+        assert!(main_of(&html).contains(&format!(r#"href="{to}""#)), "{to}: {html}");
+    }
+
+    // Typed wrong, the page says so and never draws it; typed right, or replaced, the page is read again.
+    let (status, _, html) = pilot.send(post(DETAILS, "prover", "intent=confirm-password&password=typed-wrong", false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("the password from before. Try again") && !html.contains("typed-wrong"), "{html}");
+    let (status, _, html) = pilot.send(post(DETAILS, "prover", "intent=confirm-password&password=often", false)).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(html.contains("Too many wrong passwords"), "{html}");
+
+    // The rule for a new password is said beforehand, and so is why one was refused.
+    let (_, _, html) = pilot.send(get(DETAILS, Some("prover"))).await;
+    assert!(text(&html).contains("At least 12 characters."), "{}", text(&html));
+    for (password, why) in [
+        ("typed-short", "Use at least 12 characters for your password."),
+        ("typed-common", "That password is too easy to guess."),
+    ] {
+        let body = format!("intent=replace-password&new_password={password}");
+        let (status, _, html) = pilot.send(post(DETAILS, "prover", &body, false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(text(&html).contains(why) && !html.contains(password), "{password}: {}", text(&html));
+    }
+    let refused = auth_calls(&pilot, "/api/auth/password").len();
+    for body in ["intent=confirm-password&password=right", "intent=replace-password&new_password=typed-new"] {
+        let (status, headers, _) = pilot.send(post(DETAILS, "prover", body, false)).await;
+        assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, DETAILS), "{body}");
+    }
+    let sent: Value = serde_json::from_str(&auth_calls(&pilot, "/api/auth/password")[refused].body).unwrap();
+    assert_eq!(sent, json!({ "currentPassword": "", "newPassword": "typed-new" }));
+
+    // Whatever the role, the person may answer for their password; the account's pages are for who may open them.
+    let (status, _, html) = pilot.send(get(DETAILS, Some("prover_viewer"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"value="confirm-password""#), "{html}");
+    assert!(!main_of(&html).contains("/account/team") && !main_of(&html).contains("/account/shipping-addresses"), "{html}");
+
+    // Once it is answered the page only shows the details, and Security offers it until then.
+    let (_, _, html) = pilot.send(get(DETAILS, Some("account_owner"))).await;
+    assert!(html.contains("Your password is ready to use.") && !html.contains(r#"value="confirm-password""#), "{html}");
+    let (_, _, html) = pilot.send(get("/account/security", Some("prover"))).await;
+    assert!(html.contains(r#"href="/account/check-details?returnTo=%2Faccount%2Fsecurity""#), "{html}");
+    assert!(!html.contains(r#"value="set-password""#), "{html}");
+}
+
+#[tokio::test]
+async fn a_password_from_before_the_first_proof_says_how_to_confirm_it() {
+    let pilot = Pilot::new().await;
+    let body = "intent=password&email=unconfirmed%40example.test&password=right";
+    let (status, headers, html) = pilot.send(sign_in_post("/sign-in", None, body)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(headers.get(header::SET_COOKIE).is_none());
+    assert!(html.contains("Confirm this password before you use it."), "{html}");
 }
 
 /// What the sign-in read of the session `token` it started, before it answered: the commit

@@ -61,7 +61,12 @@ type PairingRow = {
   grant_id: string | null;
 };
 type ConnectionQuery = Readonly<{ accountId: string; connectionId: string }>;
-type Seller = Readonly<{ userId: string; accountId: string; permissions: readonly string[] }>;
+type Seller = Readonly<{
+  userId: string;
+  accountId: string;
+  permissions: readonly string[];
+  authenticatedAt?: string | null;
+}>;
 type Identify = (identity: ConnectorIdentity) => void;
 const ignoreIdentity: Identify = () => {};
 
@@ -370,6 +375,7 @@ export function createConnectorFeedRuntime(
           code_challenge_method: body.code_challenge_method,
         },
         { ...target, pairingId: pairing.pairing_id, userId: seller.userId },
+        seller.authenticatedAt ?? null,
       );
       const updated = await db.query(
         `UPDATE channel_connector_pairings SET state = 'paired', code_hash = NULL,

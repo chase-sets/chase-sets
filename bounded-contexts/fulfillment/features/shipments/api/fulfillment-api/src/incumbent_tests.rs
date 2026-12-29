@@ -135,7 +135,7 @@ fn the_typescript_is_the_one_this_follows() {
             QUERIES,
             "const baseShipmentSelect",
             "\nexport async function getShipmentForPostageRecovery(",
-            0xa7a2_b142_eb32_029a,
+            0x599f_ffdd_d864_55d0,
         ),
         (
             QUERIES,
@@ -153,7 +153,7 @@ fn the_typescript_is_the_one_this_follows() {
             COMMAND_CENTER,
             "function bucketForStatus(",
             "",
-            0xaf06_8269_5da9_9459,
+            0x74da_7936_5b30_6e00,
         ),
         (
             ACTIONS,
@@ -411,7 +411,7 @@ fn the_typescript_is_the_one_this_follows() {
             RETURN_QUERIES,
             "export async function resolveOperatorReturnShipmentForIntake(",
             "\nexport type ",
-            0xd2ae_cee3_d9e2_f8a2,
+            0x7fb4_7c92_4815_dd0f,
         ),
         (
             RETURN_QUERIES,

@@ -114,9 +114,19 @@ pub fn safe_return_to(value: Option<&str>, fallback: &str) -> String {
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum Authenticated {
     #[serde(rename_all = "camelCase")]
-    SessionStarted { session_token: String, session: SessionRow },
+    SessionStarted {
+        session_token: String,
+        session: SessionRow,
+        #[serde(default)]
+        first_proof: bool,
+    },
     #[serde(rename_all = "camelCase")]
-    AccountSelectionRequired { selection_token: String, selection_expires_at: String },
+    AccountSelectionRequired {
+        selection_token: String,
+        selection_expires_at: String,
+        #[serde(default)]
+        first_proof: bool,
+    },
 }
 
 #[derive(Debug, Deserialize)]
@@ -125,13 +135,23 @@ pub struct SessionRow {
 }
 
 impl Authenticated {
+    /// The sign-in proved the first email or phone of somebody set up earlier: Auth ended what was set
+    /// up before it, and the page it lands on asks for the password again and shows those details.
+    pub fn first_proof(&self) -> bool {
+        match self {
+            Authenticated::SessionStarted { first_proof, .. } | Authenticated::AccountSelectionRequired { first_proof, .. } => {
+                *first_proof
+            }
+        }
+    }
+
     /// The cookie the browser keeps: the session's, or the selection's until the account is
     /// chosen, each for as long as the API says it lasts. `None` for a token a cookie cannot carry,
     /// which is the API's mistake.
     pub fn cookie(&self) -> Option<SetCookie> {
         let (name, token, expires_at) = match self {
-            Authenticated::SessionStarted { session_token, session } => (SESSION_COOKIE, session_token, &session.expires_at),
-            Authenticated::AccountSelectionRequired { selection_token, selection_expires_at } => {
+            Authenticated::SessionStarted { session_token, session, .. } => (SESSION_COOKIE, session_token, &session.expires_at),
+            Authenticated::AccountSelectionRequired { selection_token, selection_expires_at, .. } => {
                 (SELECTION_COOKIE, selection_token, selection_expires_at)
             }
         };
@@ -403,6 +423,9 @@ pub enum Refusal {
     /// No answer from the API: sign-in is unavailable for now (503).
     Unavailable,
     InvalidEmailOrPassword,
+    /// The password is right, but was set before the person proved an email or phone: they confirm it
+    /// once, signed in another way.
+    PasswordUnconfirmed,
     InvalidPhoneCode,
     InvalidSelection,
     InvitationRequired,
@@ -439,6 +462,7 @@ impl Refusal {
                 "passkey-sign-in" | "passkey-register" => Refusal::PasskeyUnconfirmed,
                 _ => Refusal::Failed,
             },
+            403 if code == Some("password_needs_confirmation") => Refusal::PasswordUnconfirmed,
             401 if code == Some(PASSKEY_UNKNOWN) => Refusal::PasskeyUnknown,
             401 if code == Some("passkey_refused") => Refusal::PasskeyRefused,
             401 if code == Some("passkey_challenge_expired") => Refusal::PasskeyUnconfirmed,
@@ -614,6 +638,7 @@ mod tests {
         let garbled = Authenticated::SessionStarted {
             session_token: "tok;Path=/evil".into(),
             session: SessionRow { expires_at: "2099-01-01T00:00:00.000Z".into() },
+            first_proof: false,
         };
         assert!(garbled.cookie().is_none(), "a token a cookie cannot carry");
     }
