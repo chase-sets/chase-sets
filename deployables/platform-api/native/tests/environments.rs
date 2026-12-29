@@ -8,9 +8,9 @@ use corten::http::{HeaderMap, HeaderName, HeaderValue, Method};
 const STAGING: &str = include_str!("../../../../infrastructure/helm/platform/values.staging.yaml");
 const PREVIEW: &str = include_str!("../../../../infrastructure/helm/platform/values.preview.yaml");
 
-/// The changes both make natively. Another one goes here, unless `nativeApiStagingExcept` of
-/// `scripts/render-platform-helm-values.mjs` leaves it to the TypeScript API, by its own name or by its
-/// context's.
+/// The changes both make natively. Another one goes here, or to the previews' own while
+/// `nativeApiStagingExcept` of `scripts/render-platform-helm-values.mjs` leaves it to the TypeScript API in
+/// staging, by its own name or by its context's.
 const CHANGES: &[&str] = &[
     "POST /api/collections/account/list-additions",
     "POST /api/collections/account/list-operations",
@@ -23,6 +23,19 @@ const CHANGES: &[&str] = &[
     "POST /api/notifications/center/read-all",
     "POST /api/notifications/center/{deliveryId}/read",
     "POST /api/notifications/preferences/{key}",
+];
+
+/// The changes only previews make natively.
+const IN_PREVIEWS: &[&str] = &[
+    "POST /api/marketplace/account/product-alert-intents/{id}/claim",
+    "POST /api/marketplace/account/product-alerts",
+    "POST /api/marketplace/account/product-alerts/{id}/delete",
+    "POST /api/marketplace/account/product-alerts/{id}/pause",
+    "POST /api/marketplace/account/product-alerts/{id}/resume",
+    "POST /api/marketplace/google-shopping/diagnostics/refresh-jobs",
+    "POST /api/marketplace/google-shopping/maintenance/sync-jobs",
+    "POST /api/marketplace/google-shopping/sync-jobs",
+    "POST /api/marketplace/guest/product-alert-intents",
 ];
 
 /// A setting as the chart writes it, or nothing.
@@ -79,7 +92,8 @@ fn changes(values: &str) -> Vec<String> {
 
 #[test]
 fn a_change_is_native_only_where_that_was_decided() {
-    for (environment, values) in [("staging", STAGING), ("preview", PREVIEW)] {
-        assert_eq!(changes(values), CHANGES, "{environment}");
-    }
+    assert_eq!(changes(STAGING), CHANGES, "staging");
+    let mut in_previews = [CHANGES, IN_PREVIEWS].concat();
+    in_previews.sort_unstable();
+    assert_eq!(changes(PREVIEW), in_previews, "preview");
 }
