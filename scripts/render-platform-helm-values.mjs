@@ -571,7 +571,7 @@ export const nativeApiContexts = {
   collections: ["catalog"],
   discovery: [],
   notifications: [],
-  ordering: ["marketplace"],
+  ordering: ["marketplace", "checkout", "commercial-terms"],
   payments: ["commercial-terms", "settlement"],
   settlement: [],
 };
@@ -607,7 +607,14 @@ export const nativeApiStagingExcept = [
 const listingPhotoSettings = ["CATALOG_ASSET_PUBLIC_BASE_URL", "CHASE_SETS_RUNTIME_PROFILE"];
 const nativeApiContextSettings = {
   checkout: ["STRIPE_PUBLISHABLE_KEY"],
-  discovery: ["DISCOVERY_SEARCH_EMBEDDINGS"],
+  // A search asks Voyage what its words mean, with the same key and limits.
+  discovery: [
+    "DISCOVERY_QUERY_EMBEDDING_CACHE_MAX_ENTRIES",
+    "DISCOVERY_QUERY_EMBEDDING_CACHE_TTL_MS",
+    "DISCOVERY_SEARCH_EMBEDDINGS",
+    "DISCOVERY_SEARCH_RESCUE",
+    "VOYAGE_API_KEY",
+  ],
   ordering: listingPhotoSettings,
   payments: ["STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
 };
