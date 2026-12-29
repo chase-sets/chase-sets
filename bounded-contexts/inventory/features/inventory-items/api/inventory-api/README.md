@@ -192,6 +192,10 @@ For its changes it also needs:
     changes meanwhile is told as it is when its page is read. The TypeScript reads all of them at once. When a page
     cannot be read, or an item has an option by then that has no column, the connection ends before the end of the
     file, which no caller takes for all of it. The first page is read before the answer begins, and then it is 500.
+17. The ids of the items an export has are held until its end, beside one page of it. Measured, one export of
+    250,000 items took 28 MiB and one of 1,000,000 took 68 MiB; five at once took 110 and 334 MiB. The host
+    may hold 128 MiB, so what exports hold has to be counted and bounded before a context list names
+    `inventory` where stocks are that large.
 
 ## Proof
 
