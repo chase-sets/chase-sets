@@ -341,6 +341,128 @@
       "streamPrefixes": ["catalog."]
     }
   },
+  "channels": {
+    "channel-account-closure:identity:v1": null,
+    "channel-catalog-publication-facts:catalog:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "catalog.catalog-item.category-assigned",
+        "catalog.catalog-item.category-removed",
+        "catalog.catalog-item.external-catalog-item-reference-linked",
+        "catalog.catalog-item.external-catalog-item-reference-unlinked",
+        "catalog.catalog-item.external-product-reference-linked",
+        "catalog.catalog-item.external-product-reference-unlinked"
+      ],
+      "streamPrefixes": null
+    },
+    "channel-connection-projection:channels:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "channels.connection.activated",
+        "channels.connection.connected",
+        "channels.connection.disconnected",
+        "channels.connection.paused",
+        "channels.connection.resumed"
+      ],
+      "streamPrefixes": ["channels."]
+    },
+    "channel-fulfillment-item-facts:inventory:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["inventory.item.created"],
+      "streamPrefixes": null
+    },
+    "channel-fulfillment-observation-retry:channels:v1": null,
+    "channel-fulfillment-observation-retry:inventory:v1": null,
+    "channel-inventory-publication-facts:inventory:v2": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "inventory.channel-stock-allocation.set",
+        "inventory.hold.consumed",
+        "inventory.hold.converted",
+        "inventory.hold.expired",
+        "inventory.hold.extended",
+        "inventory.hold.placed",
+        "inventory.hold.released",
+        "inventory.item.adjusted",
+        "inventory.item.created"
+      ],
+      "streamPrefixes": null
+    },
+    "channel-listing-desired-state-reaction:catalog:v1": null,
+    "channel-listing-desired-state-reaction:channels:v1": null,
+    "channel-listing-desired-state-reaction:inventory:v2": null,
+    "channel-listing-desired-state-reaction:marketplace:v1": null,
+    "channel-marketplace-publication-facts:marketplace:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "marketplace.listing.auto-unlisted",
+        "marketplace.listing.certification-number-set",
+        "marketplace.listing.created",
+        "marketplace.listing.operator-unlisted",
+        "marketplace.listing.paused",
+        "marketplace.listing.price-updated",
+        "marketplace.listing.published",
+        "marketplace.listing.quantity-cap-updated",
+        "marketplace.listing.withdrawn",
+        "marketplace.seller-listing-availability.disabled",
+        "marketplace.seller-listing-availability.enabled"
+      ],
+      "streamPrefixes": null
+    },
+    "channel-owned-publication-state:channels:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "channels.channel-listing-reconciliation.chunk-drained",
+        "channels.channel-listing-reconciliation.run-enqueued",
+        "channels.channel-listing-reconciliation.run-settled",
+        "channels.channel-listing.desired-state-changed",
+        "channels.channel-listing.existing-ended",
+        "channels.channel-listing.existing-managed",
+        "channels.channel-listing.publication-blocked",
+        "channels.channel-listing.publication-recorded",
+        "channels.channel-publication-configuration.mapping-candidate-recorded",
+        "channels.channel-publication-configuration.mapping-review-decided",
+        "channels.channel-publication-configuration.settings-replaced",
+        "channels.channel-publication-configuration.shipped-message-replaced",
+        "channels.connection.activated",
+        "channels.connection.connected",
+        "channels.connection.disconnected",
+        "channels.connection.paused",
+        "channels.connection.resumed"
+      ],
+      "streamPrefixes": null
+    },
+    "channel-seller-market-evidence-erasure:identity:v1": null,
+    "channel-tracking-writeback:fulfillment:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["fulfillment.channel-package.dispatched", "fulfillment.channel-package.write-back-retry-queued"],
+      "streamPrefixes": null
+    },
+    "ebay-seller-setup-reconciliation:channels:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "channels.connection.activated",
+        "channels.connection.disconnected",
+        "channels.ebay-seller-setup.selected"
+      ],
+      "streamPrefixes": ["channels."]
+    },
+    "platform-policy-document-projection:channels:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["platform-policy.document.created", "platform-policy.document.revised"],
+      "streamPrefixes": ["platform-policy.document-"]
+    },
+    "tcgplayer-csv-projection:channels:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "channels.tcgplayer-sync-run.composed",
+        "channels.tcgplayer-sync-run.connector-bound",
+        "channels.tcgplayer-sync-run.move-admitted",
+        "channels.tcgplayer-sync-run.transitioned"
+      ],
+      "streamPrefixes": ["channels.tcgplayer-sync-run-"]
+    }
+  },
   "checkout": {
     "checkout-catalog-item-projection:catalog:v1": {
       "projectionRevision": 1,
@@ -1071,6 +1193,237 @@
       "streamPrefixes": null
     },
     "platform-policy-document-projection:discovery:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["platform-policy.document.created", "platform-policy.document.revised"],
+      "streamPrefixes": ["platform-policy.document-"]
+    }
+  },
+  "fulfillment": {
+    "fulfillment-account-projection:identity:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "identity.account.closed",
+        "identity.account.created",
+        "identity.account.profile-updated",
+        "identity.account.reactivated",
+        "identity.account.suspended"
+      ],
+      "streamPrefixes": null
+    },
+    "fulfillment-channel-observation-subscription:channels:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "channels.order-fulfillment-observation.accepted",
+        "channels.order-fulfillment-observation.accepted-part",
+        "channels.order-fulfillment-observation.status-changed"
+      ],
+      "streamPrefixes": null
+    },
+    "fulfillment-channel-record-projection:fulfillment:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "fulfillment.channel-fulfillment-record.created",
+        "fulfillment.channel-fulfillment-record.quarantined",
+        "fulfillment.channel-package.dispatched",
+        "fulfillment.channel-package.packed",
+        "fulfillment.channel-package.write-back-recorded",
+        "fulfillment.channel-package.write-back-retry-queued"
+      ],
+      "streamPrefixes": ["fulfillment."]
+    },
+    "fulfillment-channel-tracking-writeback-subscription:channels:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["channels.tracking-writeback.reported"],
+      "streamPrefixes": null
+    },
+    "fulfillment-order-group-admission-subscription:ordering:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "ordering.order-group.admission-aborted",
+        "ordering.order-group.admission-requested",
+        "ordering.order-group.dissolved",
+        "ordering.order-group.formed",
+        "ordering.order-group.member-removed"
+      ],
+      "streamPrefixes": null
+    },
+    "fulfillment-order-source-projection:ordering:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "ordering.order.cancelled",
+        "ordering.order.created",
+        "ordering.order.pending-payment-recorded",
+        "ordering.order.ready-for-fulfillment-recorded"
+      ],
+      "streamPrefixes": null
+    },
+    "fulfillment-payment-fraud-source-projection:payments:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "payments.payment-fraud-review-closed",
+        "payments.payment-fraud-review-opened",
+        "payments.payment-fraud-warning-received"
+      ],
+      "streamPrefixes": null
+    },
+    "fulfillment-return-shipment-projection:fulfillment:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "fulfillment.return-shipment.cancelled.v1",
+        "fulfillment.return-shipment.carrier-accepted.v1",
+        "fulfillment.return-shipment.delivered.v1",
+        "fulfillment.return-shipment.duplicate-intake-scan-observed.v1",
+        "fulfillment.return-shipment.exception-raised.v1",
+        "fulfillment.return-shipment.expired.v1",
+        "fulfillment.return-shipment.facility-intake-completed.v1",
+        "fulfillment.return-shipment.facility-intake-corrected.v1",
+        "fulfillment.return-shipment.in-transit-recorded.v1",
+        "fulfillment.return-shipment.label-purchase-failed.v1",
+        "fulfillment.return-shipment.label-ready.v1",
+        "fulfillment.return-shipment.label-voided.v1",
+        "fulfillment.return-shipment.requested.v1",
+        "fulfillment.return-shipment.requested.v2",
+        "fulfillment.unidentified-return-package.reconciled.v1",
+        "fulfillment.unidentified-return-package.recorded.v1"
+      ],
+      "streamPrefixes": ["fulfillment."]
+    },
+    "fulfillment-shipment-projection:fulfillment:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "fulfillment.shipment.cancellation-conflict-recorded",
+        "fulfillment.shipment.cancelled",
+        "fulfillment.shipment.created",
+        "fulfillment.shipment.delivered",
+        "fulfillment.shipment.dispatched",
+        "fulfillment.shipment.exception-raised",
+        "fulfillment.shipment.label-attached",
+        "fulfillment.shipment.label-purchase-failed",
+        "fulfillment.shipment.label-refund-status-recorded",
+        "fulfillment.shipment.label-voided",
+        "fulfillment.shipment.package-prepared",
+        "fulfillment.shipment.packing-line-confirmed",
+        "fulfillment.shipment.packing-line-quantity-set",
+        "fulfillment.shipment.packing-line-unconfirmed",
+        "fulfillment.shipment.packing-started",
+        "fulfillment.shipment.returned"
+      ],
+      "streamPrefixes": ["fulfillment."]
+    },
+    "fulfillment-shipment-transactional-email-projection:fulfillment:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["fulfillment.shipment.delivered"],
+      "streamPrefixes": ["fulfillment."]
+    },
+    "fulfillment-support-return-source-projection:platform-operations:v2": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "support.support-request.affected-line-items-recorded",
+        "support.support-request.cancelled",
+        "support.support-request.opened",
+        "support.support-request.remedy-authorized.v1",
+        "support.support-request.resolved"
+      ],
+      "streamPrefixes": null
+    }
+  },
+  "identity": {
+    "identity-account-projection:identity:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "identity.account.badge-assigned",
+        "identity.account.badge-removed",
+        "identity.account.closed",
+        "identity.account.created",
+        "identity.account.founders-window-opened",
+        "identity.account.profile-updated",
+        "identity.account.reactivated",
+        "identity.account.suspended"
+      ],
+      "streamPrefixes": ["identity."]
+    },
+    "identity-api-key-projection:identity:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "identity.api-key.created",
+        "identity.api-key.revoked",
+        "identity.api-key.rotated",
+        "identity.api-key.used"
+      ],
+      "streamPrefixes": ["identity."]
+    },
+    "identity-consent-current-state-projection:identity:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["identity.consent.recorded", "identity.consent.withdrawn"],
+      "streamPrefixes": ["identity."]
+    },
+    "identity-consent-projection:identity:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["identity.consent.recorded", "identity.consent.withdrawn"],
+      "streamPrefixes": ["identity."]
+    },
+    "identity-founder-claim-reaction:marketplace:v1": null,
+    "identity-founders-cohort-projection:identity:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["identity.founders-cohort.founder-number-claimed"],
+      "streamPrefixes": ["identity."]
+    },
+    "identity-invitation-projection:identity:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "identity.invitation.accepted",
+        "identity.invitation.cancelled",
+        "identity.invitation.created",
+        "identity.invitation.declined",
+        "identity.invitation.expired",
+        "identity.invitation.resent"
+      ],
+      "streamPrefixes": ["identity."]
+    },
+    "identity-membership-projection:identity:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "identity.membership.granted",
+        "identity.membership.reinstated",
+        "identity.membership.revoked",
+        "identity.membership.role-changed"
+      ],
+      "streamPrefixes": ["identity."]
+    },
+    "identity-profile-redaction-reaction:platform-operations:v1": null,
+    "identity-shipping-address-projection:identity:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "identity.shipping-address.added",
+        "identity.shipping-address.archived",
+        "identity.shipping-address.default-set",
+        "identity.shipping-address.updated"
+      ],
+      "streamPrefixes": ["identity."]
+    },
+    "identity-user-preferences-projection:identity:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["identity.user-preferences.updated"],
+      "streamPrefixes": ["identity."]
+    },
+    "identity-user-projection:identity:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "identity.user.auth-method-disabled",
+        "identity.user.auth-method-enabled",
+        "identity.user.contact-method-added",
+        "identity.user.contact-method-verified",
+        "identity.user.created",
+        "identity.user.passkey-registered",
+        "identity.user.password-credential-attached",
+        "identity.user.profile-updated",
+        "identity.user.reactivated",
+        "identity.user.social-login-linked",
+        "identity.user.suspended"
+      ],
+      "streamPrefixes": ["identity."]
+    },
+    "platform-policy-document-projection:identity:v1": {
       "projectionRevision": 1,
       "eventTypes": ["platform-policy.document.created", "platform-policy.document.revised"],
       "streamPrefixes": ["platform-policy.document-"]
@@ -1897,6 +2250,448 @@
       "projectionRevision": 1,
       "eventTypes": ["platform-policy.document.created", "platform-policy.document.revised"],
       "streamPrefixes": ["platform-policy.document-"]
+    }
+  },
+  "platform-operations": {
+    "account-appeal-interest-projection:identity:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["identity.account.closed", "identity.account.reactivated", "identity.account.suspended"],
+      "streamPrefixes": null
+    },
+    "account-appeal-interest-projection:marketplace:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["marketplace.listing.auto-unlisted", "marketplace.listing.operator-unlisted"],
+      "streamPrefixes": null
+    },
+    "account-appeal-projection:platform-operations:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "platform-operations.account-appeal.filed",
+        "platform-operations.account-appeal.outcome-recorded",
+        "platform-operations.account-appeal.review-started",
+        "platform-operations.account-appeal.withdrawn"
+      ],
+      "streamPrefixes": null
+    },
+    "commercial-terms-effective-date-attention-projection:commercial-terms:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["platform-policy.document.created", "platform-policy.document.revised"],
+      "streamPrefixes": null
+    },
+    "experience-platform-feedback-projection:platform-operations:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "experience.platform-feedback.archived",
+        "experience.platform-feedback.operator-note-recorded",
+        "experience.platform-feedback.prompt-dismissed",
+        "experience.platform-feedback.reviewed",
+        "experience.platform-feedback.submitted"
+      ],
+      "streamPrefixes": ["platform-operations."]
+    },
+    "platform-policy-document-projection:platform-operations:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["platform-policy.document.created", "platform-policy.document.revised"],
+      "streamPrefixes": ["platform-policy.document-"]
+    },
+    "public-doc-review-queue-projection:commercial-terms:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["platform-policy.document.revised"],
+      "streamPrefixes": null
+    },
+    "public-doc-review-queue-projection:platform-operations:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["platform-operations.public-doc-article-review.confirmed"],
+      "streamPrefixes": null
+    },
+    "reported-content-queue-projection:identity:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["identity.account-profile.report-submitted"],
+      "streamPrefixes": null
+    },
+    "reported-content-queue-projection:marketplace:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "marketplace.listing.auto-unlisted",
+        "marketplace.listing.operator-unlisted",
+        "marketplace.report.submitted"
+      ],
+      "streamPrefixes": null
+    },
+    "reported-content-queue-projection:platform-operations:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "platform-operations.reported-content.acknowledged",
+        "platform-operations.reported-content.action-recorded"
+      ],
+      "streamPrefixes": null
+    },
+    "risk-alert-queue-projection:identity:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["identity.account.created"],
+      "streamPrefixes": null
+    },
+    "risk-alert-queue-projection:marketplace:v2": {
+      "projectionRevision": 1,
+      "eventTypes": ["marketplace.listing.created", "marketplace.review.submitted"],
+      "streamPrefixes": null
+    },
+    "risk-alert-queue-projection:payments:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["payments.payment-created", "payments.payment-disputed"],
+      "streamPrefixes": null
+    },
+    "risk-alert-queue-projection:platform-operations:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["platform-operations.risk-alert.action-recorded"],
+      "streamPrefixes": null
+    },
+    "seller-compliance-sales-projection:ordering:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["ordering.order.cancelled", "ordering.order.created"],
+      "streamPrefixes": null
+    },
+    "seller-compliance-sales-projection:payments:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["payments.payment-captured", "payments.payment-refunded"],
+      "streamPrefixes": null
+    },
+    "support-affected-line-amount-projection:ordering:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["ordering.order.line-item-amounts-published"],
+      "streamPrefixes": null
+    },
+    "support-affected-line-amount-projection:payments:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["payments.payment-created"],
+      "streamPrefixes": null
+    },
+    "support-evidence-cleanup-locator-projection:platform-operations:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "support.attachment-operation.cleanup-claimed",
+        "support.attachment-operation.cleanup-failed",
+        "support.attachment-operation.cleanup-required",
+        "support.attachment-operation.deleted-unreferenced",
+        "support.attachment-operation.put-admitted",
+        "support.attachment-operation.put-settled",
+        "support.attachment-operation.reference-claim-released",
+        "support.attachment-operation.reference-claimed",
+        "support.attachment-operation.referenced",
+        "support.attachment-operation.staged",
+        "support.attachment-operation.stored"
+      ],
+      "streamPrefixes": ["support.attachment-operation-"]
+    },
+    "support-inventory-hold-collision:inventory:v1": null,
+    "support-order-source-projection:ordering:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "ordering.order.cancelled",
+        "ordering.order.created",
+        "ordering.order.ready-for-fulfillment-recorded"
+      ],
+      "streamPrefixes": null
+    },
+    "support-request-projection:platform-operations:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "support.support-request.affected-line-items-recorded",
+        "support.support-request.cancelled",
+        "support.support-request.closed",
+        "support.support-request.escalated",
+        "support.support-request.evidence-submitted",
+        "support.support-request.offer-accepted",
+        "support.support-request.offer-declined",
+        "support.support-request.opened",
+        "support.support-request.platform-coverage-requested.v1",
+        "support.support-request.refund-released.v1",
+        "support.support-request.remedy-approved",
+        "support.support-request.remedy-authorized.v1",
+        "support.support-request.remedy-completed.v1",
+        "support.support-request.remedy-correction-requested",
+        "support.support-request.remedy-effect-recorded",
+        "support.support-request.remedy-effect-retry-requested",
+        "support.support-request.remedy-effect-waived",
+        "support.support-request.remedy-proposed",
+        "support.support-request.resolved",
+        "support.support-request.response-recorded",
+        "support.support-request.response-reminder-emitted",
+        "support.support-request.return-condition-disputed",
+        "support.support-request.return-delivered",
+        "support.support-request.return-refund-released",
+        "support.support-request.review-reminder-emitted"
+      ],
+      "streamPrefixes": ["support."]
+    },
+    "support-request-transactional-email-projection:platform-operations:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["support.support-request.opened", "support.support-request.resolved"],
+      "streamPrefixes": ["support."]
+    },
+    "support-return-label-source-projection:fulfillment:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "fulfillment.return-shipment.cancelled.v1",
+        "fulfillment.return-shipment.carrier-accepted.v1",
+        "fulfillment.return-shipment.delivered.v1",
+        "fulfillment.return-shipment.expired.v1",
+        "fulfillment.return-shipment.in-transit-recorded.v1",
+        "fulfillment.return-shipment.label-purchase-failed.v1",
+        "fulfillment.return-shipment.label-ready.v1",
+        "fulfillment.return-shipment.label-voided.v1",
+        "fulfillment.return-shipment.requested.v1",
+        "fulfillment.return-shipment.requested.v2"
+      ],
+      "streamPrefixes": null
+    },
+    "support-shipment-source-projection:fulfillment:v2": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "fulfillment.return-shipment.carrier-accepted.v1",
+        "fulfillment.return-shipment.delivered.v1",
+        "fulfillment.return-shipment.facility-intake-completed.v1",
+        "fulfillment.shipment.created",
+        "fulfillment.shipment.delivered",
+        "fulfillment.shipment.dispatched",
+        "fulfillment.shipment.exception-raised",
+        "fulfillment.shipment.returned"
+      ],
+      "streamPrefixes": null
+    }
+  },
+  "pricing": {
+    "platform-policy-document-projection:pricing:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["platform-policy.document.created", "platform-policy.document.revised"],
+      "streamPrefixes": ["platform-policy.document-"]
+    },
+    "pricing-catalog-input-projection:catalog:v8": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "catalog.catalog-item.archived",
+        "catalog.catalog-item.category-assigned",
+        "catalog.catalog-item.category-removed",
+        "catalog.catalog-item.created",
+        "catalog.catalog-item.display-identity-resolved",
+        "catalog.catalog-item.external-catalog-item-reference-linked",
+        "catalog.catalog-item.external-catalog-item-reference-unlinked",
+        "catalog.catalog-item.external-product-reference-linked",
+        "catalog.catalog-item.external-product-reference-unlinked",
+        "catalog.catalog-item.field-value-cleared",
+        "catalog.catalog-item.field-value-set",
+        "catalog.catalog-item.published",
+        "catalog.catalog-item.retired",
+        "catalog.category.archived",
+        "catalog.category.created",
+        "catalog.category.deprecated",
+        "catalog.category.published",
+        "catalog.category.revised",
+        "catalog.reference-record.archived",
+        "catalog.reference-record.created",
+        "catalog.reference-record.deprecated",
+        "catalog.reference-record.published",
+        "catalog.reference-record.revised"
+      ],
+      "streamPrefixes": null
+    },
+    "pricing-economics-overrides-projection:pricing:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["pricing.economics-fact-override-cleared", "pricing.economics-fact-override-set"],
+      "streamPrefixes": ["pricing."]
+    },
+    "pricing-forecast-ledger-projection:pricing:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["pricing.repricing-policy.evaluated"],
+      "streamPrefixes": ["pricing."]
+    },
+    "pricing-fulfillment-input-projection:fulfillment:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["fulfillment.shipment.created", "fulfillment.shipment.delivered", "fulfillment.shipment.returned"],
+      "streamPrefixes": null
+    },
+    "pricing-inventory-input-projection:inventory:v3": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "inventory.external-channel-sale.recorded",
+        "inventory.hold.consumed",
+        "inventory.hold.converted",
+        "inventory.hold.expired",
+        "inventory.hold.extended",
+        "inventory.hold.placed",
+        "inventory.hold.released",
+        "inventory.item.adjusted",
+        "inventory.item.created",
+        "inventory.item.offline-sale-recorded"
+      ],
+      "streamPrefixes": null
+    },
+    "pricing-market-input-projection:marketplace:v2": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "marketplace.listing.auto-unlisted",
+        "marketplace.listing.created",
+        "marketplace.listing.operator-unlisted",
+        "marketplace.listing.paused",
+        "marketplace.listing.price-updated",
+        "marketplace.listing.published",
+        "marketplace.listing.quantity-cap-updated",
+        "marketplace.listing.withdrawn",
+        "marketplace.offer.accepted",
+        "marketplace.offer.paused",
+        "marketplace.offer.price-updated",
+        "marketplace.offer.resumed",
+        "marketplace.offer.submitted",
+        "marketplace.offer.withdrawn"
+      ],
+      "streamPrefixes": null
+    },
+    "pricing-market-price-estimate-projection:pricing:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["pricing.market-price.estimated"],
+      "streamPrefixes": ["pricing."]
+    },
+    "pricing-market-trades-projection:authenticity:v1": {
+      "projectionRevision": 2,
+      "eventTypes": ["authenticity.case.opened", "authenticity.case.verdict-recorded"],
+      "streamPrefixes": null
+    },
+    "pricing-market-trades-projection:fulfillment:v1": {
+      "projectionRevision": 2,
+      "eventTypes": ["fulfillment.shipment.created", "fulfillment.shipment.delivered", "fulfillment.shipment.returned"],
+      "streamPrefixes": null
+    },
+    "pricing-market-trades-projection:identity:v1": {
+      "projectionRevision": 2,
+      "eventTypes": ["identity.account.badge-assigned"],
+      "streamPrefixes": null
+    },
+    "pricing-market-trades-projection:ordering:v3": {
+      "projectionRevision": 2,
+      "eventTypes": [
+        "ordering.order.cancelled",
+        "ordering.order.created",
+        "ordering.order.ready-for-fulfillment-recorded"
+      ],
+      "streamPrefixes": null
+    },
+    "pricing-market-trades-projection:payments:v1": {
+      "projectionRevision": 2,
+      "eventTypes": ["payments.payment-captured", "payments.payment-fraud-warning-received"],
+      "streamPrefixes": null
+    },
+    "pricing-market-trades-projection:settlement:v2": {
+      "projectionRevision": 2,
+      "eventTypes": [
+        "settlement.account-linkage.cleared",
+        "settlement.account-linkage.flagged",
+        "settlement.payout-review-hold.placed"
+      ],
+      "streamPrefixes": null
+    },
+    "pricing-order-input-projection:ordering:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "ordering.order.cancelled",
+        "ordering.order.created",
+        "ordering.order.ready-for-fulfillment-recorded"
+      ],
+      "streamPrefixes": null
+    },
+    "pricing-recommendation-projection:pricing:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "pricing.market-price-snapshot.recorded",
+        "pricing.recommendation.applied",
+        "pricing.recommendation.dismissed",
+        "pricing.recommendation.failed",
+        "pricing.recommendation.proposed",
+        "pricing.recommendation.published"
+      ],
+      "streamPrefixes": ["pricing."]
+    },
+    "pricing-repricing-evaluation-projection:pricing:v1": {
+      "projectionRevision": 2,
+      "eventTypes": ["pricing.repricing-policy.evaluated"],
+      "streamPrefixes": ["pricing."]
+    },
+    "pricing-repricing-evaluation-reaction:marketplace:v1": null,
+    "pricing-repricing-evaluation-reaction:pricing:v1": null,
+    "pricing-repricing-halt-projection:pricing:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["pricing.repricing-halt.engaged", "pricing.repricing-halt.released"],
+      "streamPrefixes": ["pricing."]
+    },
+    "pricing-repricing-policy-projection:pricing:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "pricing.repricing-policy.created",
+        "pricing.repricing-policy.deleted",
+        "pricing.repricing-policy.paused",
+        "pricing.repricing-policy.resumed",
+        "pricing.repricing-policy.revised"
+      ],
+      "streamPrefixes": ["pricing."]
+    },
+    "pricing-seller-market-evidence-projection:channels:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["channels.seller-market-evidence.admitted", "channels.seller-market-evidence.withdrawn"],
+      "streamPrefixes": null
+    },
+    "pricing-seller-market-evidence-projection:identity:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["identity.account.closed"],
+      "streamPrefixes": null
+    },
+    "pricing-shipping-evidence-projection:fulfillment:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "fulfillment.shipment.cancelled",
+        "fulfillment.shipment.created",
+        "fulfillment.shipment.label-attached",
+        "fulfillment.shipment.label-refund-status-recorded",
+        "fulfillment.shipment.label-voided",
+        "fulfillment.shipment.package-prepared"
+      ],
+      "streamPrefixes": null
+    },
+    "pricing-shipping-evidence-projection:ordering:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["ordering.order.cancelled", "ordering.order.created"],
+      "streamPrefixes": null
+    },
+    "pricing-shipping-evidence-projection:payments:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["payments.payment-captured", "payments.payment-disputed", "payments.payment-refunded"],
+      "streamPrefixes": null
+    }
+  },
+  "public-presence": {
+    "platform-policy-document-projection:public-presence:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["platform-policy.document.created", "platform-policy.document.revised"],
+      "streamPrefixes": ["platform-policy.document-"]
+    },
+    "public-presence-waitlist-projection:public-presence:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "public-presence.waitlist-referral-code.issued",
+        "public-presence.waitlist-signup.admitted",
+        "public-presence.waitlist-signup.cohort-quality-provided",
+        "public-presence.waitlist-signup.recorded",
+        "public-presence.waitlist-signup.updated"
+      ],
+      "streamPrefixes": ["public-presence.waitlist-signup-"]
+    },
+    "public-presence-waitlist-transactional-email-projection:identity:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["identity.account.founders-window-opened"],
+      "streamPrefixes": ["identity.account-"]
+    },
+    "public-presence-waitlist-transactional-email-projection:public-presence:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["public-presence.waitlist-signup.admitted", "public-presence.waitlist-signup.recorded"],
+      "streamPrefixes": ["public-presence.waitlist-signup-"]
     }
   },
   "settlement": {

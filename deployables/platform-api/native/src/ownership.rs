@@ -1,7 +1,7 @@
 //! Which requests this process answers itself. The relay sends every other request to the
 //! TypeScript API, so an unlisted method or path always reaches the server that knows it.
 
-use chase_sets_api_mounts::{Context, Mount, Rule, coerce};
+use chase_sets_api_mounts::{Context, Mount, Relayed, Rule, coerce};
 use corten::http::{HeaderMap, Method};
 use std::fmt;
 
@@ -35,6 +35,7 @@ impl fmt::Display for OwnershipRefused {
 pub struct Ownership {
     contexts: Vec<&'static Context>,
     routes: Vec<Route>,
+    relayed: Vec<&'static Relayed>,
 }
 
 /// A route handed back stays known, so that a broader one of its context does not answer for it.
@@ -74,6 +75,20 @@ impl Ownership {
                 owned: Owned { mount, rule },
                 handed_back: false,
             }));
+        }
+        // One context relays the routes of another, but only until that one answers them itself.
+        for mount in owned.contexts.iter().map(|context| context.mount) {
+            let answered = |one: &&Relayed| {
+                let mut others = owned.routes.iter().map(|route| route.owned);
+                one.asked.is_none()
+                    && others.any(|other| {
+                        other.mount.name != mount.name
+                            && other.rule.method == one.method
+                            && other.rule.path == one.path
+                    })
+            };
+            let relayed = mount.relayed.iter().filter(|one| !answered(one));
+            owned.relayed.extend(relayed);
         }
         for route in listed(except) {
             let unknown = || OwnershipRefused::UnknownRoute(route.to_owned());
@@ -122,11 +137,7 @@ impl Ownership {
         } else {
             method
         };
-        let mut relayed = self
-            .contexts
-            .iter()
-            .flat_map(|context| context.mount.relayed);
-        if relayed.any(|one| {
+        if self.relayed.iter().any(|one| {
             one.method == *method
                 && matches(one.path, path)
                 && one.asked.is_none_or(|asked| asked.by(query, headers))
@@ -257,7 +268,10 @@ mod tests {
     static OTHER: Context = Context {
         mount: &Mount {
             name: "other",
-            rules: &[rule(Method::POST, "/api/other")],
+            rules: &[
+                rule(Method::POST, "/api/other"),
+                rule(Method::GET, "/api/lists/forecast"),
+            ],
             relayed: &[],
             projections: &[],
         },
@@ -372,6 +386,41 @@ mod tests {
         assert_eq!(
             Ownership::new(&[&LISTS], "lists", "GET /api/lists/forecast").unwrap_err(),
             OwnershipRefused::UnknownRoute("GET /api/lists/forecast".into())
+        );
+    }
+
+    #[test]
+    fn a_path_one_context_relays_is_answered_by_the_context_that_has_it() {
+        let known: &[&'static Context] = &[&LISTS, &OTHER];
+        let forecast = "/api/lists/forecast";
+        for (enabled, except, owned) in [
+            ("lists", "", None),
+            ("other", "", Some(forecast)),
+            ("lists,other", "", Some(forecast)),
+            ("other,lists", "", Some(forecast)),
+            // Handed back, it is not one of the lists either.
+            ("lists,other", "GET /api/lists/forecast", None),
+        ] {
+            let ownership = Ownership::new(known, enabled, except).unwrap();
+            for method in [Method::GET, Method::HEAD] {
+                let taken = ownership.route(&method, forecast, None, &HeaderMap::new());
+                let names = taken.map(|taken| (taken.mount.name, taken.rule.path));
+                assert_eq!(
+                    names,
+                    owned.map(|path| ("other", path)),
+                    "{enabled} {except}"
+                );
+            }
+        }
+        // What a context relays of its own routes stays relayed.
+        let ownership = Ownership::new(known, "lists,other", "").unwrap();
+        assert_eq!(
+            path(&ownership, Method::GET, "/api/lists/svl_1?live=1"),
+            None
+        );
+        assert_eq!(
+            path(&ownership, Method::POST, "/api/lists/recent/lines"),
+            None
         );
     }
 

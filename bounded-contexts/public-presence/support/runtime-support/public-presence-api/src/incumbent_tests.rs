@@ -1,0 +1,552 @@
+//! The TypeScript this crate follows, and what the context says about itself. When one of the
+//! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
+//! take the hash the failure names.
+
+use crate::{CONTEXT, campaign, routes, standing, waitlist, waves};
+use chase_sets_api_mounts::{Access, Waits};
+use http::Method;
+use serde_json::Value;
+
+const API: &str = include_str!("../../../../api.ts");
+const CONTEXT_JSON: &str = include_str!("../../../../context.json");
+const WORKERS: &str = include_str!("../../../../tests/worker-graph.contract.json");
+const WORDS: &str =
+    include_str!("../../../../../../contracts/localization/locales/en/public-presence.ts");
+const ADDRESSES: &str = include_str!("../../../../../../contracts/http/rate-limit.ts");
+const RESOLVER: &str = include_str!("../../../../../../infrastructure/platform-policy/resolver.ts");
+const DOCUMENTS: &str = include_str!("../../../../../../infrastructure/platform-policy/queries.ts");
+const ERRORS: &str =
+    include_str!("../../../../../../infrastructure/platform-runtime/error-handler.ts");
+const LISTS: &str =
+    include_str!("../../../../../../infrastructure/event-core-postgres/list-query.ts");
+
+macro_rules! feature {
+    ($path:literal) => {
+        include_str!(concat!("../../../../features/", $path))
+    };
+}
+const ARTICLES: &str = feature!("help/api/public-policy-values.ts");
+const ANALYTICS: &str = feature!("waitlist/api/analytics.ts");
+const RUNTIME: &str = feature!("waitlist/api/runtime.ts");
+const COMMON: &str = feature!("waitlist/domain/common.ts");
+const SIGNUP: &str = feature!("waitlist/domain/domain.ts");
+const SYNTHETIC: &str = feature!("waitlist/domain/synthetic-signup.ts");
+const WAVES: &str = feature!("waitlist/domain/wave-policy.ts");
+const ROWS: &str = feature!("waitlist/read-model/queries.ts");
+const LINE: &str = feature!("waitlist/read-model/referral-queue-policy.ts");
+const BAR: &str = feature!("waitlist/read-model/campaign-admission-bar-policy.ts");
+const PROMO: &str = feature!("promo-bar/read-model/queries.ts");
+
+/// From the one place where a source says `from` to where it next says `to`, or to its end.
+fn part(source: &str, from: &str, to: &str) -> String {
+    let source = source.replace('\r', "");
+    assert_eq!(source.matches(from).count(), 1, "{from}");
+    let (_, rest) = source.split_once(from).unwrap();
+    let length = match to {
+        "" => rest.len(),
+        to => rest.find(to).unwrap_or_else(|| panic!("no end of {from}")),
+    };
+    format!("{from}{}", &rest[..length])
+}
+
+/// FNV-1a.
+fn hash(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+const ROUTE: &str = "\n  });\n";
+const FUNCTION: &str = "\n}\n";
+
+#[test]
+fn the_typescript_is_the_one_this_follows() {
+    let pins = [
+        (
+            API,
+            "const RATE_LIMIT_WINDOW_MS =",
+            "\n",
+            0xf9b1_aa54_70c4_cfd0,
+        ),
+        (
+            API,
+            "const REFERRAL_SUMMARY_RATE_LIMIT_MAX =",
+            "\n",
+            0xd0ef_2929_bbc2_7cb8,
+        ),
+        (
+            API,
+            "const waitlistReferralSummaryRateLimiter =",
+            "});\n",
+            0x2f20_ccd4_7c0b_7e66,
+        ),
+        (
+            API,
+            "const waitlistSignupIdPattern =",
+            "\n",
+            0xfa63_650c_69c6_c828,
+        ),
+        (
+            API,
+            "function isReferralSummaryRateLimited(",
+            FUNCTION,
+            0xb855_56bc_1746_99fd,
+        ),
+        (
+            API,
+            "function requireActor(",
+            FUNCTION,
+            0xf8e4_ee90_22c8_99a1,
+        ),
+        (
+            API,
+            "app.get(\"/waitlist/count\", async (c) => {",
+            ROUTE,
+            0xc78c_cbad_62c9_e79f,
+        ),
+        (
+            API,
+            "app.get(\"/waitlist/:signupId/referral-summary\", async (c) => {",
+            ROUTE,
+            0x8731_8fd4_bdf2_72cf,
+        ),
+        (
+            API,
+            "export function createPublicPromoBarRoutes(",
+            FUNCTION,
+            0x3d64_ea6e_b0a1_f761,
+        ),
+        (
+            API,
+            "app.get(\"/waitlist\", async (c) => {",
+            ROUTE,
+            0xf58e_2a47_cb98_7da5,
+        ),
+        (
+            API,
+            "app.get(\"/waitlist/metrics\", async (c) => {",
+            ROUTE,
+            0xa972_1fc7_c294_c458,
+        ),
+        (
+            API,
+            "app.get(\"/waitlist/campaign-analytics\", async (c) => {",
+            ROUTE,
+            0xc6f2_1d88_ea08_c019,
+        ),
+        (
+            API,
+            "export function createAdminPromoBarRoutes(",
+            ROUTE,
+            0x3faf_b989_de70_b03e,
+        ),
+        (
+            ADDRESSES,
+            "export function publicClientRequestKey(",
+            FUNCTION,
+            0x717d_c838_f922_b84c,
+        ),
+        (
+            ADDRESSES,
+            "function normalizedBucketKey(",
+            FUNCTION,
+            0x81f0_850d_9f2a_06d5,
+        ),
+        (
+            ADDRESSES,
+            "function evictIfFull(",
+            FUNCTION,
+            0x70d0_1892_ccde_2b66,
+        ),
+        (
+            ADDRESSES,
+            "function decideBucket(",
+            FUNCTION,
+            0xa916_9b4e_d941_149f,
+        ),
+        (
+            ADDRESSES,
+            "export function createInMemoryRateLimiter(",
+            FUNCTION,
+            0x1ac9_e763_a8b5_c7b1,
+        ),
+        (
+            RUNTIME,
+            "    async getWaitlistMetrics() {",
+            "\n    },\n",
+            0x35de_4908_1944_43d5,
+        ),
+        (
+            RUNTIME,
+            "    async getWaitlistReferralSummary(signupId) {",
+            "\n    },\n",
+            0x4ccf_6114_c194_313e,
+        ),
+        (
+            RUNTIME,
+            "    async getWaveOneAdmissionBarStatus() {",
+            "\n    },\n",
+            0xd8a7_5a0b_1964_8f16,
+        ),
+        (
+            RUNTIME,
+            "    async getWaitlistCounter() {",
+            "\n    },\n",
+            0x66dc_6453_43d4_1a32,
+        ),
+        (
+            SIGNUP,
+            "export const evolveWaitlistSignup:",
+            "\n};\n",
+            0x2f19_975d_1886_30ae,
+        ),
+        (
+            COMMON,
+            "export function roundDownWaitlistCounterForDisplay(",
+            FUNCTION,
+            0x73f8_c84f_a155_78d2,
+        ),
+        (
+            SYNTHETIC,
+            "export const SYNTHETIC_WAITLIST_EMAIL_PREFIX =",
+            "",
+            0x8b14_4316_5421_621e,
+        ),
+        (
+            WAVES,
+            "function integer(",
+            "\nexport const betaWavePolicy:",
+            0x958c_ce45_571d_247d,
+        ),
+        (
+            ROWS,
+            "const everySignupSql =",
+            "\nexport async function getWaitlistReferralSummary(",
+            0xc382_0f84_c45d_2fef,
+        ),
+        (
+            ROWS,
+            "export async function getWaitlistReferralSummary(",
+            FUNCTION,
+            0x2043_d8d1_8df1_c738,
+        ),
+        (
+            ROWS,
+            "export async function getWaitlistSignupCount(",
+            "",
+            0x367f_a011_6790_73dc,
+        ),
+        (
+            LINE,
+            "export const WAITLIST_REFERRAL_QUEUE_POLICY =",
+            "",
+            0xb3c4_e627_c8fc_f4f3,
+        ),
+        (
+            BAR,
+            "export function evaluateWaveOneAdmissionBar(",
+            "",
+            0x27ac_4e2a_4775_71fa,
+        ),
+        (
+            PROMO,
+            "function isoInstant(",
+            "\nexport async function createPromoBarMessage(",
+            0x4d72_4a95_e7fe_5ccc,
+        ),
+        (
+            RESOLVER,
+            "  async function resolvePolicy<Value>(",
+            "\n  }\n",
+            0xecf8_65a7_db55_cf30,
+        ),
+        (
+            RESOLVER,
+            "export function pickEffectiveCandidate<",
+            FUNCTION,
+            0xd1a5_7d83_b724_5c94,
+        ),
+        (
+            DOCUMENTS,
+            "const policyDocumentColumns =",
+            ";\n",
+            0xfbf9_2a5c_b53d_ed71,
+        ),
+        (
+            DOCUMENTS,
+            "export async function listActivePolicyDocuments(",
+            FUNCTION,
+            0xb3fb_1f97_1f82_6e34,
+        ),
+        (ERRORS, "function isDomainError(", "", 0xfa5d_d11b_1c18_ba7f),
+        (
+            LISTS,
+            "export function escapeLikePattern(",
+            FUNCTION,
+            0x98c7_f3e3_e71a_a15c,
+        ),
+    ];
+    let moved: Vec<String> = pins
+        .iter()
+        .filter_map(|&(source, from, to, pin)| {
+            let now = hash(&part(source, from, to));
+            (now != pin).then(|| format!("{from} {now:#018x}"))
+        })
+        .collect();
+    assert_eq!(moved, [""; 0]);
+}
+
+/// The texts between quotes in a piece of code.
+fn quoted(code: &str) -> impl Iterator<Item = &str> {
+    code.split('"').skip(1).step_by(2)
+}
+
+/// The number a constant or a field is given.
+fn given(source: &str, name: &str) -> i64 {
+    let (_, rest) = source.split_once(name).unwrap();
+    let number = rest.split([';', ',']).next().unwrap();
+    number.trim().replace('_', "").parse().unwrap()
+}
+
+/// The functions that build the routes of each mount, in the order they are mounted.
+const PARTS: [(&str, &str, &str); 6] = [
+    (
+        "buildPublicPresencePublicApi",
+        "createWaitlistAnalyticsRoutes",
+        ANALYTICS,
+    ),
+    (
+        "buildPublicPresencePublicApi",
+        "createPublicWaitlistRoutes",
+        API,
+    ),
+    (
+        "buildPublicPresencePublicApi",
+        "createPublicPromoBarRoutes",
+        API,
+    ),
+    (
+        "buildPublicPresencePublicApi",
+        "createPublicPolicyValuesRoutes",
+        ARTICLES,
+    ),
+    (
+        "buildPublicPresenceAdminApi",
+        "createAdminWaitlistRoutes",
+        API,
+    ),
+    (
+        "buildPublicPresenceAdminApi",
+        "createAdminPromoBarRoutes",
+        API,
+    ),
+];
+
+/// The reads that are left to the TypeScript. The README says why.
+const LEFT: [&str; 2] = [
+    "/api/public-presence/admin/waitlist/export",
+    "/api/public-presence/policy-values",
+];
+
+/// A read the TypeScript gains must be moved here, or be left to it on purpose.
+#[test]
+fn every_read_is_here_or_left_on_purpose() {
+    let (mut offered, mut mounted) = (Vec::new(), Vec::new());
+    for (base, build) in [
+        ("/api/public-presence", "buildPublicPresencePublicApi"),
+        ("/api/public-presence/admin", "buildPublicPresenceAdminApi"),
+    ] {
+        let mounts = part(API, &format!("export function {build}("), FUNCTION);
+        assert!(!mounts.contains("app.get("), "{build}");
+        for route in mounts.split("app.route(").skip(1) {
+            let (name, _) = route
+                .strip_prefix("\"/\", ")
+                .unwrap()
+                .split_once('(')
+                .unwrap();
+            let mut parts = PARTS.iter();
+            let (.., source) = parts
+                .find(|part| part.0 == build && part.1 == name)
+                .unwrap_or_else(|| panic!("{name} is not known here"));
+            let code = part(source, &format!("export function {name}("), FUNCTION);
+            // `app.all` answers a `GET` too, and here says that there is none.
+            for all in code.split("app.all(").skip(1) {
+                assert!(all.split("});").next().unwrap().contains("405"), "{name}");
+            }
+            for read in code.split("app.get(").skip(1) {
+                let path = quoted(read).next().unwrap();
+                offered.push(format!("{base}{}", path.replace(":signupId", "{signupId}")));
+            }
+            mounted.push(name.to_owned());
+        }
+    }
+    assert_eq!(mounted, PARTS.map(|(_, name, _)| name));
+    offered.sort_unstable();
+    let here = CONTEXT.mount.rules.iter().map(|rule| {
+        assert_eq!(rule.method, Method::GET);
+        rule.path
+    });
+    let mut known: Vec<&str> = here.chain(LEFT).collect();
+    known.sort_unstable();
+    assert_eq!(known, offered);
+}
+
+fn json(text: &str) -> Value {
+    serde_json::from_str(text).unwrap()
+}
+
+fn list(value: &Value) -> &[Value] {
+    value.as_array().unwrap()
+}
+
+/// What a read can wait for is what the workers run for the context, and none of
+/// it is applied inside a request, which this host could not do. Their order is the one
+/// `sortProjectionGroups` gives them, by the first of the runners of each, and an answer names those
+/// that are behind in it.
+#[test]
+fn the_projections_are_those_the_workers_run() {
+    let graph = json(WORKERS);
+    let mut runners: Vec<&Value> = list(&graph["runners"]).iter().collect();
+    let order = |runner: &Value| runner["order"].as_i64().unwrap();
+    let first = |name: &Value| {
+        let runners = list(&graph["runners"]).iter();
+        let own = runners.filter(|runner| runner["projectionName"] == *name);
+        own.map(order).min()
+    };
+    runners.sort_by_key(|runner| {
+        let name = |key: &str| runner[key].as_str().unwrap();
+        (
+            first(&runner["projectionName"]),
+            name("projectionName"),
+            order(runner),
+            name("sourceContextName"),
+        )
+    });
+    let run: Vec<[&str; 4]> = runners
+        .into_iter()
+        .map(|runner| {
+            assert_eq!(runner["inlineApply"], false);
+            let names = [
+                "targetContextName",
+                "projectionName",
+                "sourceContextName",
+                "checkpointKey",
+            ];
+            names.map(|name| runner[name].as_str().unwrap())
+        })
+        .collect();
+    let followed: Vec<[&str; 4]> = CONTEXT
+        .mount
+        .projections
+        .iter()
+        .flat_map(|it| {
+            it.subscriptions
+                .iter()
+                .map(|of| [it.context, it.name, of.source, of.checkpoint])
+        })
+        .collect();
+    assert_eq!(followed, run);
+}
+
+/// `context.json` lets anyone read below the first path and no one unknown below the second, and names
+/// what one path waits for. Every other read waits for everything.
+#[test]
+fn a_read_waits_for_what_the_context_names() {
+    let context = json(CONTEXT_JSON);
+    let mounts = list(&context["apiMounts"]).iter().map(|mount| {
+        let path = mount["mountPath"].as_str().unwrap();
+        let needs = mount["requiresAuth"].as_bool().unwrap();
+        (path, needs, mount["readFreshnessRoutes"].to_string())
+    });
+    let named = r#"[{"routePath":"/waitlist","methods":["GET","HEAD"],"dependencies":[{"readModelTable":"public_presence_waitlist_signups"}]}]"#;
+    let wanted = [
+        ("/api/public-presence", false, "null".to_owned()),
+        ("/api/public-presence/admin", true, named.to_owned()),
+    ];
+    assert!(mounts.eq(wanted));
+    for rule in CONTEXT.mount.rules {
+        let is_for_staff = rule.path.starts_with("/api/public-presence/admin/");
+        let access = match is_for_staff {
+            true => Access::Permission("public-presence.view"),
+            false => Access::Open,
+        };
+        assert_eq!(rule.access, access, "{}", rule.path);
+        let waits = match rule.path {
+            "/api/public-presence/admin/waitlist" => {
+                Waits::On(&["public-presence-waitlist-projection"])
+            }
+            _ => Waits::All,
+        };
+        assert_eq!(rule.waits, waits, "{}", rule.path);
+    }
+}
+
+#[test]
+fn a_caller_reads_the_same_words() {
+    let word = |key: &str| {
+        let (_, text) = WORDS
+            .split_once(&format!("\"publicPresence.api.{key}\":"))
+            .unwrap();
+        quoted(text).next().unwrap()
+    };
+    for rule in CONTEXT.mount.rules {
+        let told = [rule.refusals.signed_out, rule.refusals.forbidden];
+        let wanted = match rule.access {
+            Access::Open => [None, None],
+            _ => ["authentication.required", "forbidden"].map(|key| Some(word(key))),
+        };
+        assert_eq!(told, wanted, "{}", rule.path);
+    }
+    assert_eq!(routes::TOO_MANY, word("rate.limited"));
+    assert_eq!(standing::NO_ID, word("request.failed"));
+    assert_eq!(standing::NOT_FOUND, word("waitlist.signup.not.found"));
+}
+
+#[test]
+fn the_numbers_are_those_of_the_typescript() {
+    let names = |list: &str| {
+        let list = part(COMMON, &format!("export const {list}:"), "];");
+        quoted(&list).map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(names("WAITLIST_GAMES"), campaign::GAMES);
+    assert_eq!(names("WAITLIST_INVENTORY_SIZES"), campaign::SIZES);
+    assert_eq!(given(COMMON, "WAITLIST_REFERRAL_GOAL ="), standing::GOAL);
+    let bucket = given(COMMON, "export const WAITLIST_COUNTER_DISPLAY_BUCKET =");
+    assert_eq!(bucket, waitlist::BUCKET);
+    assert_eq!(given(RUNTIME, "WAITLIST_COUNTER_CACHE_TTL_MS ="), 60_000);
+    let bar = part(BAR, "export const WAVE_ONE_ADMISSION_BAR:", "});");
+    for (name, wanted) in [
+        ("minQualifiedSellers:", campaign::QUALIFIED_SELLERS),
+        (
+            "minQualifiedSellersPerGame:",
+            campaign::QUALIFIED_SELLERS_PER_GAME,
+        ),
+        ("minTotalSignups:", campaign::SIGNUPS),
+    ] {
+        assert_eq!(given(&bar, name), wanted, "{name}");
+    }
+}
+
+/// The value at launch is the text of the TypeScript.
+#[test]
+fn the_waves_at_launch_are_those_of_the_typescript() {
+    let value = part(WAVES, "export const BETA_WAVE_LAUNCH_POLICY_VALUE:", ";\n");
+    let (_, value) = value.split_once(" = ").unwrap();
+    let mut keyed = String::new();
+    for (place, piece) in value.split_inclusive(['{', ',', '\n']).enumerate() {
+        let trimmed = piece.trim_start();
+        let key = trimmed.split_once(':').map(|(key, _)| key);
+        match key.filter(|key| place > 0 && key.bytes().all(|it| it.is_ascii_alphabetic())) {
+            Some(key) => keyed += &format!("\"{key}\"{}", &trimmed[key.len()..]),
+            None => keyed += trimmed,
+        }
+    }
+    let keyed: String = keyed.split_whitespace().collect();
+    let stored = json(&keyed.replace(",}", "}").replace(",]", "]"));
+    assert_eq!(stored, waves::tests::launch());
+    let told = list(&stored["waves"]).iter().map(|wave| waves::Wave {
+        number: wave["waveNumber"].as_i64().unwrap(),
+        invites: wave["inviteCount"].as_i64().unwrap(),
+    });
+    assert!(told.eq(waves::LAUNCH));
+}
