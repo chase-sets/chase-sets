@@ -5,6 +5,7 @@ import type { Answer } from "./compare";
 import { sides } from "./databases";
 import { expected } from "./payments-reads";
 import { during, policyChanges, type Kind } from "./policy-changes";
+import { besidePolicies } from "./settlement-changes";
 import { ago, day, hour } from "./times";
 
 type Line = Readonly<Record<string, unknown>>;
@@ -107,7 +108,7 @@ const bounds: Kind = {
 };
 
 const kinds = [clearance, bounds];
-const policies = policyChanges("settlement", operator, kinds);
+const policies = policyChanges("settlement", operator, kinds, besidePolicies);
 export const { writers, histories, heldUp, failures, races } = policies;
 
 const everywhere = async ({ databases }: Bench, sql: string, values: readonly unknown[] = []) => {
