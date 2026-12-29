@@ -9,6 +9,7 @@ import {
   extractCatalogProviderExternalReferences,
 } from "../../promotion/provider-external-reference-extractor";
 import type { CatalogProviderIntegrationProfile, CatalogProviderVariantRule } from "../profile-types";
+import { specialCopyFinishes } from "./card-corrections";
 
 type JsonRecord = Readonly<Record<string, unknown>>;
 
@@ -25,6 +26,7 @@ type TcgdexCardVariants = Readonly<{
   variants?: Readonly<Record<string, boolean>>;
   /** Every version of the card, stamped and jumbo ones too, each with its own marketplace products. */
   variants_detailed?: readonly JsonRecord[];
+  pricing?: JsonRecord;
 }>;
 
 /**
@@ -78,6 +80,10 @@ function detailedOnly(sourceKey: string | null): boolean {
 /**
  * The variants a card was printed in, each its own Catalog Item, in the profile's order. The primary
  * one keeps the card's own source key; a variant only the detailed list names never takes it.
+ *
+ * A finish printed only as a special copy is no variant. If it would have been the primary one, no
+ * other variant takes its place: the card's own key may already name an Item of that finish, and
+ * giving the key to another variant would move that Item to it.
  */
 export function tcgdexCardVariants(
   profile: CatalogProviderIntegrationProfile,
@@ -119,7 +125,9 @@ export function tcgdexCardVariants(
       ...detailed.map((key) => variant(key, false)),
     ];
   }
-  return [...marked, ...detailed]
+  const variantKeyOf = (sourceKey: string) => normalizeVariantKey(profile, sourceKey);
+  const specialCopies = specialCopyFinishes(card, variantKeyOf);
+  return [...marked.filter((key) => !specialCopies.has(variantKeyOf(key))), ...detailed]
     .sort(compareVariantSourceKeys(profile))
     .map((key) => variant(key, key === primaryKey));
 }
