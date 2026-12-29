@@ -1,4 +1,14 @@
-//! Which orders a checkout has made, for a confirm whose answer was lost: `findCheckoutOrderIds`.
+//! Which orders a checkout has made, for a confirm whose answer was lost: `findCheckoutOrderIds`. The
+//! modules are the parts of a preview and a confirm.
+
+mod asked;
+mod fee;
+mod holds;
+mod plan;
+mod preview;
+mod promise;
+mod supply;
+mod triage;
 
 use crate::{
     cancel::folded,

@@ -123,8 +123,8 @@ const REFUSED_SQL: &str = "UPDATE event_projection_poison_events
      SET error_message = $3
      WHERE projection_key = $1 AND event_id = $2";
 
-/// `loadPurchaseLimitUsage`
-pub(crate) const USAGE_SQL: &str = "WITH order_usage AS (
+/// `loadPurchaseLimitUsage`, as the statements below that a checkout runs too.
+pub const USAGE_SQL: &str = "WITH order_usage AS (
        SELECT
          COALESCE(SUM(line.quantity) FILTER (WHERE page.created_at >= $3::timestamptz), 0)::integer AS day_quantity,
          COALESCE(SUM(line.quantity), 0)::integer AS customer_account_quantity
@@ -167,11 +167,12 @@ const POLICY_SQL: &str = "SELECT payload
      LIMIT 1";
 
 /// `loadSellerOrderCapacityCap`
-const CAP_SQL: &str = "SELECT max_open_orders
+pub const CAP_SQL: &str = "SELECT max_open_orders
      FROM ordering_seller_order_capacity_inputs
      WHERE seller_account_id = $1";
 
-const CARD_VARIANTS_SQL: &str = "SELECT catalog_item_id, card_variant
+/// `getCardVariants`
+pub const CARD_VARIANTS_SQL: &str = "SELECT catalog_item_id, card_variant
      FROM ordering_catalog_card_variants
      WHERE catalog_item_id = ANY($1::text[])
        AND blueprint_id IN (
@@ -183,7 +184,7 @@ const CARD_VARIANTS_SQL: &str = "SELECT catalog_item_id, card_variant
        )
        AND card_variant IS NOT NULL";
 
-pub(crate) const CLAIM_SQL: &str = "INSERT INTO ordering_seller_open_order_claims (order_id, seller_account_id, status, claimed_at)
+pub const CLAIM_SQL: &str = "INSERT INTO ordering_seller_open_order_claims (order_id, seller_account_id, status, claimed_at)
      VALUES ($1, $2, 'claimed', now())
      ON CONFLICT (order_id) DO NOTHING";
 
