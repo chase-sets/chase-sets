@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { PostageOperationSubjectKind } from "@chase-sets/postage-labels";
+import { FulfillmentMutationConflictError } from "../domain/mutation-attempt";
 
 export type PostageOperationStatus =
   | "reserved"
@@ -303,7 +304,9 @@ export async function reservePostageOperation(
       existing.target_key !== input.targetKey ||
       existing.request_hash !== input.requestHash
     ) {
-      throw new Error("Idempotency key was already used for a different Fulfillment subject command.");
+      throw new FulfillmentMutationConflictError(
+        "Idempotency key was already used for a different Fulfillment subject command.",
+      );
     }
     return { operation: existing, created: false, targetConflict: existing.closed_reason === "active-target-conflict" };
   }

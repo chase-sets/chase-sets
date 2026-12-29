@@ -1,7 +1,7 @@
 //! A catalog item's page (admin-web's \`CatalogItemDetailPage\`): its values, where it came from,
 //! its field values and the reference records they name, its categories, its product contents,
 //! tags, images and external references, and a dialog for each change. Every dialog is a form
-//! that works without JavaScript. Those that pick from lists (Assign Blueprint, Assign Category, Set
+//! that works without JavaScript. Those that pick from lists (Choose a blueprint, Assign Category, Set
 //! Field Value and Add content line) are drawn by the server when opened, so the page does not carry a thousand options it rarely uses.
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -22,16 +22,18 @@ use serde_json::Value;
 use super::{
     Draft,
     detail_page::{ActionBar, DetailPage, KeyValues, LifecycleForm, Transition},
-    dialog::{CatalogDialog, Input, Opens, RecordPick, Records, Toasts, Trigger},
+    dialog::{CatalogDialog, Input, Opens, RecordPick, Records, Refusal, Toasts, Trigger},
     ids::item as ids,
-    item_list::language,
+    item_list::{language, titled},
     list_page::{Empty, Table},
 };
 use crate::{
     catalog::{
         api::{
-            ContentChoice, ContentLine, Field, ItemDetail, ItemRow, Naming, Readiness, Reference, ReferenceRow, SelectedOption,
+            ContentChoice, ContentLine, Field, FieldRule, ItemDetail, ItemRow, Naming, Need, Readiness, Reference, ReferenceRow,
+            SelectedOption,
         },
+        blueprints::url as blueprints,
         display_templates::url as templates,
         form::{
             ContentLineInput, FallbackInput, FieldValueInput, IdInput, ListInput, MetadataInput, PublishInput, ReferenceInput,
@@ -47,7 +49,7 @@ const DASH: &str = "\u{2014}";
 
 /// The item page's view model: the item, what it contains and the version of its contents' stream
 /// they were read at, what contains it (none when the API could not say), and the names the content
-/// lines are shown with.
+/// lines are shown with. `blueprint_fields` is what a draft's blueprint asks to be filled in.
 #[derive(serde::Serialize, ToJson)]
 pub struct ItemScreen {
     pub item: ItemDetail,
@@ -55,6 +57,7 @@ pub struct ItemScreen {
     pub contents_version: Option<u64>,
     pub containers: Option<Vec<ContentLine>>,
     pub labels: Labels,
+    pub blueprint_fields: Vec<FieldRule>,
 }
 
 /// Names by id: catalog items, content types and inclusion policies.
@@ -343,8 +346,9 @@ pub fn item_page<'a>(
         ["line-", "catalog-ref-", "product-ref-"].map(|kind| row_errors.as_ref().is_some_and(|(form, _)| form.starts_with(kind)));
     let lifecycle = at::Lifecycle { id }.href();
     let steps = item_transitions(t, &item.status);
-    let items = [
-        (t.item_title(), item.title.clone()),
+    let title = titled(t, &item.title, id);
+    let mut items = vec![
+        (t.item_title(), title.to_owned()),
         (t.item_subtitle(), item.subtitle.clone().unwrap_or_else(|| DASH.into())),
         (t.item_language(), language(t, &item.language_code).to_owned()),
         (t.item_description(), item.description.clone().filter(|d| !d.is_empty()).unwrap_or_else(|| DASH.into())),
@@ -352,10 +356,18 @@ pub fn item_page<'a>(
         (t.item_status(), item.status.clone()),
         (t.item_updated(), super::when(t, &item.updated_at)),
     ];
+    if title != item.title {
+        items.insert(1, (t.item_id(), id.to_owned()));
+    }
     let origin = origins(item);
     let rows = detail_rows(&item.field_values);
+    let unassigned = item.status == "draft" && item.blueprint.is_none();
+    let refused = item.display_identity_publication.as_ref().is_some_and(Readiness::refuses);
+    let mut unfilled: Vec<&FieldRule> =
+        screen.blueprint_fields.iter().filter(|rule| item.field_values.iter().all(|v| v.field_id != rule.field_id)).collect();
+    unfilled.sort_by_key(|rule| !rule.required);
     html! {
-        <DetailPage p={p} list={&list} list_label={t.item_catalog_items()} name={&item.title}>
+        <DetailPage p={p} list={&list} list_label={t.item_catalog_items()} name={title}>
             <ActionBar>
                 <LifecycleForm
                     t={t}
@@ -366,7 +378,7 @@ pub fn item_page<'a>(
                     errors={&lifecycle_errors}
                 />
                 if item.status == "draft" {
-                    <Trigger dialog={ids::PUBLISH_DIALOG} label={t.item_publish()} secondary={false} />
+                    <Trigger dialog={ids::PUBLISH_DIALOG} label={t.item_publish()} secondary={unassigned || refused} />
                 }
                 if editable {
                     <Trigger dialog={ids::METADATA_DIALOG} label={t.item_edit_description()} secondary />
@@ -377,19 +389,18 @@ pub fn item_page<'a>(
                 if !origin.is_empty() {
                     <Origin t={t} req={req} providers={&origin} />
                 }
-                if item.status == "draft" && item.blueprint.is_none() {
-                    <ItemPage title={t.item_blueprint()}>
-                        <div>
-                            <Opens
-                                action={&Assign::Blueprint.action(id)}
-                                fields={&[]}
-                                label={t.item_assign_blueprint()}
-                                secondary
-                            />
-                        </div>
-                    </ItemPage>
+                if unassigned {
+                    <BlueprintFirst t={t} id={id} />
                 }
-                <FieldValues t={t} id={id} rows={&rows} editable={editable} refused={row_errors.as_ref()} />
+                <FieldValues
+                    t={t}
+                    id={id}
+                    rows={&rows}
+                    unfilled={&unfilled}
+                    unassigned={unassigned}
+                    editable={editable}
+                    refused={row_errors.as_ref()}
+                />
                 <Categories t={t} id={id} item={item} editable={editable} refused={row_errors.as_ref()} />
                 <ContentsPart
                     t={t}
@@ -469,6 +480,7 @@ fn dialogs<'a>(t: Cat, p: Pilot, item: &'a ItemDetail, version: Option<u64>, bac
         ItemBack::Nothing | ItemBack::Lifecycle(_) | ItemBack::Row(..) | ItemBack::ContentsChanged(None) => {}
     }
     let readiness = item.display_identity_publication.clone().unwrap_or_else(Readiness::unavailable);
+    let blueprint_id = item.blueprint.as_ref().map(|blueprint| blueprint.blueprint_id.as_str());
     html! {
         if item.status == "draft" {
             <CatalogDialog
@@ -479,7 +491,7 @@ fn dialogs<'a>(t: Cat, p: Pilot, item: &'a ItemDetail, version: Option<u64>, bac
                 open={publish.1}
                 close={close}
             >
-                <PublishForm t={t} id={id} form={&publish.0} readiness={&readiness} />
+                <PublishForm t={t} id={id} blueprint={blueprint_id} form={&publish.0} readiness={&readiness} />
             </CatalogDialog>
         }
         if item.status == "draft" && item.blueprint.is_none() {
@@ -638,12 +650,16 @@ fn Origin<'a>(t: Cat, req: &'a Req, providers: &'a BTreeSet<&'a str>) -> impl Re
     }
 }
 
-/// The field values and the records they relate to.
+/// The field values and the records they relate to, after what the blueprint asks for that has no
+/// value yet (`unfilled`, the required ones first), each opening Set Field Value on that field. A
+/// draft without a blueprint (`unassigned`) is told to choose one first.
 #[component(css = ItemPage)]
 fn FieldValues<'a>(
     t: Cat,
     id: &'a str,
     rows: &'a [DetailRow<'a>],
+    unfilled: &'a [&'a FieldRule],
+    unassigned: bool,
     editable: bool,
     refused: Option<&'a (String, Errors)>,
 ) -> impl Render {
@@ -651,13 +667,34 @@ fn FieldValues<'a>(
     let open = at::Fields::of(id).href();
     html! {
         <ItemPage title={t.item_field_values()}>
-            if editable {
+            if unassigned {
+                <p class={Muted}>{t.item_fields_after_blueprint()}</p>
+            }
+            if !unfilled.is_empty() {
+                <h3 class={SubTitle {}}>{t.item_fields_to_fill()}</h3>
+                <ul class={Unfilled}>
+                    for (i, rule) in unfilled.iter().enumerate() {
+                        let name = if rule.field_name.is_empty() { &rule.field_id } else { &rule.field_name };
+                        let label = t.item_field_add(&field_label(name)).to_string();
+                        let field = [(FieldValueInput::FIELDS.field_id.untyped(), rule.field_id.as_str())];
+                        <li>
+                            <Opens action={&open} fields={&field} label={&label} secondary={i > 0 || !rule.required} />
+                            <span class={Muted}>
+                                {if rule.required { t.item_field_required() } else { t.item_field_optional() }}
+                            </span>
+                        </li>
+                    }
+                </ul>
+            }
+            if editable && !unassigned {
                 <form class={Opener} method="get" action={&open} data-patch>
                     <button type="submit" class={small::outline()}>{t.item_set_field_value()}</button>
                 </form>
             }
             if rows.is_empty() {
-                <Empty title={t.item_no_field_values()} description="" />
+                if unfilled.is_empty() && !unassigned {
+                    <Empty title={t.item_no_field_values()} description="" />
+                }
             } else {
                 <Table label={t.item_field_values()} head={&head} all={None} layout={TableLayout::Stack}>
                     for row in rows {
@@ -945,6 +982,24 @@ fn LineTable<'a>(
     }
 }
 
+/// The first step of a draft without a blueprint, which decides the fields it has.
+#[component(css = ItemPage)]
+fn BlueprintFirst<'a>(t: Cat, id: &'a str) -> impl Render + 'a {
+    html! {
+        <ItemPage title={t.item_blueprint()}>
+            <p class={Text}>{t.item_blueprint_first()}</p>
+            <div>
+                <Opens
+                    action={&Assign::Blueprint.action(id)}
+                    fields={&[]}
+                    label={t.item_assign_blueprint()}
+                    secondary={false}
+                />
+            </div>
+        </ItemPage>
+    }
+}
+
 #[component(css = ItemPage)]
 fn Tags<'a>(t: Cat, item: &'a ItemDetail, editable: bool) -> impl Render {
     html! {
@@ -1151,10 +1206,17 @@ fn Select<'a, I: Id>(
     }
 }
 
-/// The publish form: whether the item has the name buyers see, what to do when it does not, and
-/// Check again (a `GET` of the same address, which draws the form again with the readiness now).
+/// The publish form: what the item needs first, or else whether it has the name buyers see and what
+/// to do when it does not, and Check again (a `GET` of the same address, which draws the form again
+/// with the readiness now). Publish is offered unless the API already says it would refuse.
 #[component(css = ItemPage)]
-pub fn PublishForm<'a>(t: Cat, id: &'a str, form: &'a Draft<PublishInput>, readiness: &'a Readiness) -> impl Patch {
+pub fn PublishForm<'a>(
+    t: Cat,
+    id: &'a str,
+    blueprint: Option<&'a str>,
+    form: &'a Draft<PublishInput>,
+    readiness: &'a Readiness,
+) -> impl Patch {
     let action = at::Publish::of(id).href();
     let naming = readiness.naming();
     let status = match naming {
@@ -1164,16 +1226,42 @@ pub fn PublishForm<'a>(t: Cat, id: &'a str, form: &'a Draft<PublishInput>, readi
         Naming::Unknown => t.item_display_identity_unknown(),
     };
     let status = [(t.item_display_identity_readiness(), status.to_owned())];
+    let (need, refuses) = (readiness.need(), readiness.refuses());
     html! {
         <form class={Form} id={ids::PUBLISH} method="post" action={&action} data-patch>
-            <button type="submit" class={Default} tabindex="-1" aria-hidden="true">{t.item_publish_2()}</button>
-            {form.errors.form_message()}
-            if let Some(field) = &form.input.missing_field {
+            if !refuses {
+                <button type="submit" class={Default} tabindex="-1" aria-hidden="true">{t.item_publish_2()}</button>
+            }
+            <Refusal errors={&form.errors} />
+            if let (Some(field), None) = (&form.input.missing_field, need) {
                 let fields = at::Fields { id, field_id: Some(field.clone()) };
                 <p><a href={fields.at(ids::FIELD_DIALOG)}>{t.item_set_field_value()}</a></p>
             }
-            <KeyValues items={&status} />
+            match need {
+                Some(Need::Blueprint) => {
+                    <p class={Text}>{t.item_blueprint_first()}</p>
+                    <p><a href={at::Blueprint { id }.at(ids::BLUEPRINT_DIALOG)}>{t.item_assign_blueprint()}</a></p>
+                }
+                Some(Need::ActiveBlueprint) => {
+                    <p class={Text}>{t.item_publish_blueprint_inactive()}</p>
+                    if let Some(id) = blueprint {
+                        let page = blueprints::Blueprint { id, after_write: None, done: None };
+                        <p><a href={page}>{t.item_publish_open_blueprint()}</a></p>
+                    }
+                }
+                Some(Need::Fields(fields)) => {
+                    <p class={Text}>{t.item_publish_fields_first()}</p>
+                    <ul class={Urls}>
+                        for field in fields {
+                            let to = at::Fields { id, field_id: Some(field.field_id.clone()) };
+                            <li><a href={to.at(ids::FIELD_DIALOG)}>{field_label(&field.name)}</a></li>
+                        }
+                    </ul>
+                }
+                None => <KeyValues items={&status} />,
+            }
             match naming {
+                _ if need.is_some() => {}
                 Naming::Ready => {}
                 Naming::NoTemplate => {
                     <div class={Callout::WARNING}>
@@ -1188,12 +1276,14 @@ pub fn PublishForm<'a>(t: Cat, id: &'a str, form: &'a Draft<PublishInput>, readi
                 Naming::Unknown => { <p class={Callout::WARNING}>{t.item_display_identity_unknown_about()}</p> }
             }
             <div class={Footer}>
-                if readiness.retryable || !form.errors.is_empty() {
+                if refuses || readiness.retryable || !form.errors.is_empty() {
                     <button type="submit" class={outline()} formmethod="get" formnovalidate>
                         {t.item_recheck_display_identity()}
                     </button>
                 }
-                <button type="submit" class={primary()}>{t.item_publish_2()}</button>
+                if !refuses {
+                    <button type="submit" class={primary()}>{t.item_publish_2()}</button>
+                }
             </div>
         </form>
     }
@@ -1494,7 +1584,7 @@ pub fn ContentForm<'a>(t: Cat, id: &'a str, form: &'a Draft<ContentLineInput>, c
             (
                 item.catalog_item_id.clone(),
                 t.item_catalog_item_option(crate::text::cat::ItemCatalogItemOption {
-                    title: &item.title,
+                    title: titled(t, &item.title, &item.catalog_item_id),
                     id: &item.catalog_item_id,
                 })
                 .to_string(),
