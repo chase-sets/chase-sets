@@ -1723,6 +1723,24 @@ fn visitor_post(uri: &str, cookie: Option<&str>, body: &str) -> Request<Body> {
     req
 }
 
+/// A refused sign-in is drawn in the layout of the page it was sent from. In another
+/// (`corten-shell`), Corten's runtime reloads the page and the refusal is never seen.
+#[tokio::test]
+async fn a_refused_sign_in_keeps_the_layout_it_was_sent_from() {
+    let pilot = Pilot::new().await;
+    let mut page = get("/access/sign-in", None);
+    page.headers_mut().insert(header::ACCEPT, BROWSER_ACCEPT.parse().unwrap());
+    let peer: std::net::SocketAddr = "203.0.113.7:50000".parse().unwrap();
+    page.extensions_mut().insert(corten::PeerAddr(peer));
+    let (_, shown, _) = pilot.send(page).await;
+    let mut write = visitor_post("/access/sign-in", None, "intent=password&email=staff%40example.test&password=wrong");
+    write.headers_mut().insert("corten", "action".parse().unwrap());
+    write.headers_mut().insert("prefer", "corten-draws=whole".parse().unwrap());
+    let (status, wrote, html) = pilot.send(write).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert_eq!(wrote["corten-shell"], shown["corten-shell"]);
+}
+
 /// The cookies an answer sets.
 fn set_cookies(headers: &HeaderMap) -> Vec<String> {
     headers.get_all(header::SET_COOKIE).iter().map(|v| v.to_str().unwrap().to_owned()).collect()

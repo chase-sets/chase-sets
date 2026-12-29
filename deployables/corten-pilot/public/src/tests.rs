@@ -962,6 +962,30 @@ async fn a_refused_signup_draws_the_page_again_with_the_apis_message() {
     assert!(page.contains("We could not request early access. Please check the form and try again."), "{page}");
 }
 
+/// A refused signup is drawn in the layout of the page it was sent from. In another
+/// (`corten-shell`), Corten's runtime reloads the page and the refusal is never seen. A file is the
+/// same for every visitor, so shared caches still keep it.
+#[tokio::test]
+async fn a_refused_signup_keeps_the_layout_it_was_sent_from() {
+    let site = Site::new(true, "https://chasesets.com").await;
+    let ask = |path: &str, accept: &str| {
+        let mut req = Request::get(path)
+            .header(header::HOST, "localhost:7797")
+            .header(header::ACCEPT, accept)
+            .body(Body::empty())
+            .unwrap();
+        req.extensions_mut().insert(corten::PeerAddr("203.0.113.9:50000".parse::<std::net::SocketAddr>().unwrap()));
+        site.router.clone().oneshot(req)
+    };
+    let shown = ask("/", "text/html,*/*;q=0.8").await.unwrap().headers()["corten-shell"].clone();
+    let form = "panel=hero&email=limited%40example.com&role=both&page_path=%2F";
+    let (status, wrote, page) = site.post("/", form, Some(("203.0.113.9", "203.0.113.9"))).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{page}");
+    assert_eq!(wrote["corten-shell"], shown);
+    let robots = ask("/robots.txt", "*/*").await.unwrap();
+    assert!(cache(robots.headers()).starts_with("public"), "{:?}", robots.headers());
+}
+
 #[tokio::test]
 async fn a_policy_page_draws_its_document_and_says_counsel_review_is_pending() {
     let site = Site::new(true, "https://chasesets.com").await;
