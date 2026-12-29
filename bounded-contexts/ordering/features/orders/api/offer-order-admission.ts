@@ -69,7 +69,8 @@ type FutureOrder = Readonly<{ sourceId: string; sourceType: "offer" | "batch"; o
  *
  * A batch is accepted one Offer per call, and Ordering creates its Orders only when all of them are accepted. Once
  * one member has asked for its place, the others are not refused, also when that place has expired. The seller can
- * then pass the limit, and a Listing its quantity, by at most the batch's other members; a refusal part-way would leave sold Offers without Orders.
+ * then pass the limit, and a Listing its quantity, by at most the batch's other members; a refusal part-way would
+ * leave sold Offers without Orders.
  * This lasts until the retention sweep removes the batch's rows, 30 days after they expire: a member accepted later
  * counts as a new batch and can be refused.
  */

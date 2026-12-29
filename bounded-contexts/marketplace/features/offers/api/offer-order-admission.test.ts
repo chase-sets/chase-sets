@@ -58,7 +58,7 @@ describe("a place among the seller's open orders before an Offer is accepted", (
           offerId: f.params.offerId,
           buyerAccountId: "acc_buyer",
           listingId: f.params.listingId,
-          quantity: 1,
+          quantity: 2,
           shippingDestinationSnapshot: expect.objectContaining({ country: "US" }),
         },
       ],
