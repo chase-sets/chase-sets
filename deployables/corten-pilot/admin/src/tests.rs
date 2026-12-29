@@ -2790,6 +2790,10 @@ fn items_api(method: Method, rest: &str, body: &str) -> Response {
             let mut origin = item("cat_origin", "active");
             origin["external_product_references"] = json!([{ "providerKey": "tcgplayer", "externalKey": "p/1" }]);
             origin["external_catalog_item_references"] = json!([{ "providerKey": "admin-web", "externalKey": "k/1" }]);
+            origin["field_values"] = json!([
+                { "fieldId": "fld_artist", "fieldName": "Artist", "value": "Misa Tsutsui" },
+                { "fieldId": "fld_set", "fieldName": "Set", "value": "Jungle" },
+            ]);
             Json(origin).into_response()
         }
         // Every part filled in, more than one where a part counts them.
@@ -2810,6 +2814,19 @@ fn items_api(method: Method, rest: &str, body: &str) -> Response {
             refusal(StatusCode::BAD_REQUEST, "validation_failed", "Imports count this reference as the other item.")
         }
         (Method::POST, "/cat_origin/detach-promotion-target-references") => written(StatusCode::OK, "cat_origin"),
+        // The API adds what the blueprint requires to the list a caller sends, and refuses one without it.
+        (Method::DELETE, path) if path.starts_with("/cat_origin/fields/") => {
+            let listed = serde_json::from_str(body).is_ok_and(|sent: Value| sent["requiredFieldIds"].is_array());
+            if !listed {
+                let told = "Active items require required field context to clear a field value.";
+                refusal(StatusCode::BAD_REQUEST, "validation_failed", told)
+            } else if path.ends_with("/fld_set") {
+                let told = "Required field values cannot be cleared from active items.";
+                refusal(StatusCode::BAD_REQUEST, "validation_failed", told)
+            } else {
+                written(StatusCode::OK, "cat_origin")
+            }
+        }
         _ => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -5427,6 +5444,28 @@ async fn a_refused_rows_reason_is_not_left_in_a_closed_fold_without_a_script() {
         assert!(before[opened..].starts_with(r#"<details class="fold__fold" open>"#), "{at}: {html}");
         assert!(before[opened..].contains(&format!(r#"<span class="fold__name">{fold}</span>"#)), "{at}: {html}");
     }
+}
+
+#[tokio::test]
+async fn an_active_items_field_value_is_cleared_unless_its_blueprint_requires_it() {
+    let pilot = Pilot::new().await;
+    let base = "/catalog/catalog-items/cat_origin/fields";
+    let (status, headers, _) = pilot.send(post(&format!("{base}/fld_artist/clear"), "", true)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let to = headers["corten-location"].to_str().unwrap().to_owned();
+    let (_, _, after) = pilot.send(get(&to, Some("staff"))).await;
+    assert!(after.contains("Field value cleared"), "{after}");
+    let writes = pilot.catalog_writes();
+    assert_eq!(writes.len(), 1, "one write");
+    assert_eq!(
+        (&writes[0].method, writes[0].path.as_str()),
+        (&Method::DELETE, "/api/catalog/items/cat_origin/fields/fld_artist")
+    );
+    assert_eq!(sent_json(&writes[0]), json!({ "requiredFieldIds": [] }));
+
+    let (status, _, html) = pilot.send(post(&format!("{base}/fld_set/clear"), "", false)).await;
+    assert!(status.is_client_error(), "{status}");
+    assert!(html.contains("Required field values cannot be cleared from active items."), "{html}");
 }
 
 #[tokio::test]
