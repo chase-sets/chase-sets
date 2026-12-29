@@ -732,7 +732,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             }
             // A seller who may read its listings but not change them (the last two's payouts are
             // pending and restricted).
-            "lookout" | "lookout_pending" | "lookout_restricted" | "lookout_moved" | "lookout_changed" | "lookout_dark" => {
+            "lookout" | "lookout_pending" | "lookout_restricted" | "lookout_waiting" | "lookout_moved" | "lookout_changed"
+            | "lookout_dark" => {
                 actor(&["listings.view"])
             }
             // One that also has an address book.
@@ -33028,8 +33029,8 @@ async fn checkouts_reasons_for_a_seller_not_ready_fall_on_their_fields() {
     let cases = [
         ("chk_hold", "Support has to review this sale before you can confirm it.", None),
         ("chk_block", "You can’t confirm this sale. Contact support if you think that’s wrong.", Some("labelPreference")),
-        ("chk_label", "Shipping isn’t turned on for this label choice yet.", Some("labelPreference")),
-        ("chk_provider", "Shipping isn’t turned on for this label choice yet.", Some("labelPreference")),
+        ("chk_label", "Shipping isn’t on for this label choice.", Some("labelPreference")),
+        ("chk_provider", "Shipping isn’t on for this label choice.", Some("labelPreference")),
         ("chk_ship", "This doesn’t match your shipping setup Nothing was sold.", None),
         ("chk_stale", "We couldn’t confirm everything this sale needs. Go back to your Sell List", None),
         (
@@ -33077,7 +33078,8 @@ async fn seller_checkout_starts_from_the_shipping_setup_and_says_what_it_still_n
 
     for (session, words, next, to) in [
         ("lookout_pending", "Save your shipping setup first", "Shipping setup", "/sell/shipping-setup"),
-        ("lookout_restricted", "Shipping isn’t turned on for you yet", "Contact support", "/contact"),
+        ("lookout_restricted", "but shipping is turned off for it, so you can’t confirm a sale.", "Contact support", "/contact"),
+        ("lookout_waiting", "Shipping isn’t on yet", "Try again", "readinessSourceRevision=rev_7"),
         ("lookout_dark", "We couldn’t check your shipping setup", "Try again", "readinessSourceRevision=rev_7"),
     ] {
         let (status, _, html) = pilot.send(get(&at, Some(session))).await;
@@ -40820,9 +40822,10 @@ fn script_types_match_the_server() {
 /// Fulfillment's seller shipping setup (`/api/marketplace/{account|guest}/seller-shipping-setup`).
 /// `shipper` has one saved whose prepaid label the platform supports, and so do `trader` and
 /// `lookout`, from the address their sales are confirmed with, and `lister`, from an address that is
-/// not a saved one, in small letters, with labels decided later. `lookout_restricted`'s awaits
-/// support, `lookout_dark`'s cannot be read, and any other account has none.
-/// The guest sell list `anon_ship` has one awaiting support, `anon_down`'s cannot be read, and any
+/// not a saved one, in small letters, with labels decided later. `lookout_restricted`'s was
+/// turned off by support, `lookout_waiting`'s is not on yet, `lookout_dark`'s cannot be read, and any
+/// other account has none.
+/// The guest sell list `anon_ship` has one that is never turned on, `anon_down`'s cannot be read, and any
 /// other has none. A save answers with what it sent, unless its city is `Unknown` (refused, 400),
 /// `Conflict` (409) or `Down` (503). Like the API, it refuses any query.
 fn shipping_setup_api(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Option<Response> {
@@ -40849,11 +40852,15 @@ fn shipping_setup_api(session: &str, method: &Method, uri: &Uri, headers: &Heade
                 json!({ "origin": origin, "labelPreference": "seller-label-later", "shipFromLocationId": "sfl_guest" }),
                 "missing",
             ),
-            (None, "trader" | "lookout" | "lookout_restricted" | "lookout_book") => read(
+            (None, "trader" | "lookout" | "lookout_restricted" | "lookout_waiting" | "lookout_book") => read(
                 json!({ "origin": { "name": "Demo Collector", "line1": "42 Binder Lane", "line2": null, "city": "Evanston",
                     "state": "IL", "postalCode": "60201", "country": "US" },
                     "labelPreference": "prepaid-label", "shipFromLocationId": "sfl_2" }),
-                if session == "lookout_restricted" { "missing" } else { "enabled" },
+                match session {
+                    "lookout_restricted" => "revoked",
+                    "lookout_waiting" => "missing",
+                    _ => "enabled",
+                },
             ),
             (None, "lister") => read(
                 json!({ "origin": { "name": "Lister Cards", "line1": "9 Dock Street", "line2": null, "city": "Evanston",
@@ -40927,6 +40934,19 @@ async fn shipping_setup_shows_an_accounts_saved_setup_and_whether_the_platform_s
     assert_eq!(calls[0].path, "/api/marketplace/account/seller-shipping-setup");
     assert!(!calls[0].headers.contains_key("x-checkout-anonymous-sell-list-id"));
 
+    // One that support turned shipping off for.
+    let (_, _, html) = pilot.send(get(SHIPPING_SETUP, Some("lookout_restricted"))).await;
+    let shown = text(&html);
+    assert!(
+        shown.contains("but shipping is turned off for it. You can&#39;t finish a sale until it&#39;s on. Contact support"),
+        "{shown}"
+    );
+    // One that is not on yet, which is not told that support turned it off.
+    let (_, _, html) = pilot.send(get(SHIPPING_SETUP, Some("lookout_waiting"))).await;
+    let shown = text(&html);
+    assert!(shown.contains("but shipping isn&#39;t on for your account yet. Reload this page in a minute."), "{shown}");
+    assert!(!shown.contains("turned off"), "{shown}");
+
     // An account with none: the empty form, the country US and a prepaid label.
     let (status, _, html) = pilot.send(get(SHIPPING_SETUP, Some("seller"))).await;
     assert_eq!(status, StatusCode::OK);
@@ -40944,7 +40964,8 @@ async fn a_guests_shipping_setup_is_the_guest_sell_lists_and_without_one_the_pag
     let (status, _, html) = pilot.send(req).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("shipping isn&#39;t turned on for it yet. You can&#39;t finish a sale until it is."), "{shown}");
+    assert!(shown.contains("To finish a sale, sign in and save your shipping setup in your account."), "{shown}");
+    assert!(!shown.contains("Contact support"), "support has nothing to turn on for a guest: {shown}");
     assert!(html.contains(r#"<option value="seller-label-later" selected>"#), "{html}");
     let calls = shipping_setup_calls(&pilot);
     assert_eq!(calls.last().unwrap().path, "/api/marketplace/guest/seller-shipping-setup");
