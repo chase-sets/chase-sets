@@ -25,6 +25,7 @@ use corten::{
     http::{Body, HeaderMap, HeaderName, HeaderValue, StatusCode},
     prelude::*,
 };
+use jiff::tz::TimeZone;
 use platform::receipt::Receipt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -1083,17 +1084,20 @@ pub struct ActionForm {
 }
 
 impl ActionForm {
-    /// When a returned item came back, as the API takes it: none for today, which is now, and noon UTC on an
-    /// earlier day. A day to come, or no day, is not one.
-    fn arrival(&self, now: SystemTime) -> Result<Option<String>, ()> {
+    /// When a returned item came back, as the API takes it: none for today, which is now, and noon on an
+    /// earlier day, both in the operator's zone. A day to come, or no day, is not one.
+    fn arrival(&self, now: SystemTime, zone: &TimeZone) -> Result<Option<String>, ()> {
         let typed = self.arrived_on.trim();
         if typed.is_empty() {
             return Ok(None);
         }
         let day: jiff::civil::Date = typed.parse().map_err(|_| ())?;
-        let today = jiff::Timestamp::try_from(now).map_err(|_| ())?.to_zoned(jiff::tz::TimeZone::UTC).date();
+        let today = jiff::Timestamp::try_from(now).map_err(|_| ())?.to_zoned(zone.clone()).date();
         match day.cmp(&today) {
-            std::cmp::Ordering::Less => Ok(Some(format!("{day}T12:00:00.000Z"))),
+            std::cmp::Ordering::Less => {
+                let noon = day.at(12, 0, 0, 0).to_zoned(zone.clone()).map_err(|_| ())?.timestamp();
+                Ok(Some(noon.strftime("%Y-%m-%dT%H:%M:%S.000Z").to_string()))
+            }
             std::cmp::Ordering::Equal => Ok(None),
             std::cmp::Ordering::Greater => Err(()),
         }
@@ -1107,7 +1111,7 @@ impl ActionForm {
 
     /// The API call an intent makes, and the action the sheet then reports; none for an intent
     /// admin-web does not know.
-    fn call(&self, id: &str) -> Option<(String, Value, &'static str)> {
+    fn call(&self, id: &str, zone: &TimeZone) -> Option<(String, Value, &'static str)> {
         let at = format!("{BASE}/ops/{}", segment(id));
         Some(match self.intent.as_str() {
             "note" => (format!("{at}/evidence"), json!({ "evidenceType": "support-note", "summary": self.summary }), "note"),
@@ -1139,7 +1143,7 @@ impl ActionForm {
                 )
             }
             "record-return" => {
-                let body = self.arrival(SystemTime::now()).ok()?.map_or_else(|| json!({}), |at| json!({ "deliveredAt": at }));
+                let body = self.arrival(SystemTime::now(), zone).ok()?.map_or_else(|| json!({}), |at| json!({ "deliveredAt": at }));
                 (format!("{at}/return-delivery"), body, "return-recorded")
             }
             "release-return-refund" => (format!("{at}/return-refund/release"), json!({}), "return-refund-released"),
@@ -1257,9 +1261,10 @@ async fn act(
         return draw(&req, &staff.viewer, &config, &headers, filters, shown, status).await;
     }
     let p: Pilot = req.t();
+    let zone = TimeZone::get(DrawZone::from(req.zone()).name()).unwrap_or(TimeZone::UTC);
     let mistake = if form.mistakes_amount() {
         Some(p.support_decision_amount_only_partial())
-    } else if form.intent == "record-return" && form.arrival(SystemTime::now()).is_err() {
+    } else if form.intent == "record-return" && form.arrival(SystemTime::now(), &zone).is_err() {
         Some(p.support_return_arrived_invalid())
     } else {
         None
@@ -1270,7 +1275,7 @@ async fn act(
         return draw(&req, &staff.viewer, &config, &headers, filters, shown, StatusCode::UNPROCESSABLE_ENTITY).await;
     }
     // admin-web does nothing for an intent it does not know.
-    let Some((path, body, done)) = form.call(id) else { return req.redirect(&back(None, None)) };
+    let Some((path, body, done)) = form.call(id, &zone) else { return req.redirect(&back(None, None)) };
     match caller.write::<Value>(caller.request(Method::POST, &path, CONTEXT).json(&body)).await {
         Ok((_, receipt)) => req.redirect(&back(Some(done), receipt.map(|r| r.param()))),
         Err(error) => match refused(&req, error) {

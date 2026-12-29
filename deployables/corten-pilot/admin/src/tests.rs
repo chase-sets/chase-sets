@@ -9635,7 +9635,7 @@ async fn support_releases_a_returns_refund_or_records_that_the_item_came_back() 
         let (status, _, html) =
             pilot.send(post_as("support-agent", at, &format!("intent=record-return&arrivedOn={day}"), false)).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{day}: {html}");
-        assert!(html.contains("Enter a day that isn’t in the future.") && html.contains(&format!(r#"value="{day}""#)), "{html}");
+        assert!(html.contains("Enter a date, today or earlier.") && html.contains(&format!(r#"value="{day}""#)), "{html}");
     }
     assert_eq!(posts().len(), sent, "nothing was recorded");
     for (day, body) in [("", json!({})), ("2026-05-14", json!({ "deliveredAt": "2026-05-14T12:00:00.000Z" }))] {
@@ -9645,6 +9645,24 @@ async fn support_releases_a_returns_refund_or_records_that_the_item_came_back() 
         let write = posts().pop().unwrap();
         assert_eq!(write.path, format!("{SUPPORT_REQUESTS}/ops/req_return_waits/return-delivery"));
         assert_eq!(serde_json::from_str::<Value>(&write.body).unwrap(), body);
+    }
+
+    // A day is the operator's: noon where they are, and today is now even where UTC's day is another one.
+    let chicago = "support-agent; corten-zone=America/Chicago";
+    pilot.send(post_as(chicago, at, "intent=record-return&arrivedOn=2026-05-14", false)).await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&posts().pop().unwrap().body).unwrap(),
+        json!({ "deliveredAt": "2026-05-14T17:00:00.000Z" })
+    );
+    for zone in ["Pacific/Kiritimati", "Pacific/Pago_Pago"] {
+        let today = jiff::Timestamp::now().in_tz(zone).unwrap().date();
+        let staff = format!("support-agent; corten-zone={zone}");
+        let before = posts().len();
+        let (status, _, html) =
+            pilot.send(post_as(&staff, at, &format!("intent=record-return&arrivedOn={today}"), false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{zone}: {html}");
+        assert_eq!(posts().len(), before + 1);
+        assert_eq!(serde_json::from_str::<Value>(&posts().pop().unwrap().body).unwrap(), json!({}), "{zone}");
     }
 }
 

@@ -428,6 +428,8 @@ fn OpenReturn<'a>(
         (ReturnStage::OnItsWay, _) => t.shipping_on_its_way(),
         (ReturnStage::Back, _) => t.shipping_back(),
     };
+    let disputed = request.return_check() == Some(ReturnCheck::Disputed);
+    let title = if disputed { p.support_check_reported_title() } else { title };
     let ship_by = shipping.ship_by_deadline_at.as_deref().filter(|_| stage == ReturnStage::ToSend).map(|at| clock.moment(at));
     let label = shipping.label_document_url.as_deref().filter(|_| buyer && stage == ReturnStage::ToSend);
     let check_by = request.return_refund_release_due_at.as_deref().map(|at| clock.moment(at));
@@ -436,7 +438,7 @@ fn OpenReturn<'a>(
         (Some(ReturnCheck::Disputed), true, _) => Some(p.support_check_buyer_reported().to_owned()),
         (Some(ReturnCheck::Disputed), false, _) => Some(p.support_check_seller_reported().to_owned()),
         (Some(ReturnCheck::Open), true, Some(by)) if !screen.check_late => Some(p.support_check_buyer_by(by).to_string()),
-        (Some(ReturnCheck::Open), false, Some(_)) if !screen.check_late => Some(p.support_check_about().to_owned()),
+        (Some(ReturnCheck::Open), false, Some(_)) if screen.objection && !screen.check_late => Some(p.support_check_about().to_owned()),
         _ => None,
     };
     html! {

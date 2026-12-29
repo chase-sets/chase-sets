@@ -40,7 +40,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     api::{ParticipantWrite, ReturnCheck, SupportCalls as _, SupportChecklistItem, SupportRequest, segment},
-    app::{Shared, read_failed, sign_in, url},
+    app::{SUPPORT_MANAGE, Shared, read_failed, sign_in, url},
     auth::{SupportMember, Viewer},
     cart_attempt::attempt_id,
     clock::Clock,
@@ -546,7 +546,9 @@ fn draw(
     let Some(role) = viewer_role(&request, account) else {
         return Err(corten::Error::new("not a participant").with_status(StatusCode::NOT_FOUND));
     };
-    let screen = screen(request, role, account, SystemTime::now(), action, said);
+    let mut screen = screen(request, role, account, SystemTime::now(), action, said);
+    // A team member who may only read the case is not asked for what the API would refuse.
+    screen.objection &= viewer.actor.can(SUPPORT_MANAGE);
     let t: SupportMsg = req.t();
     let reference = &screen.request.display_reference;
     let title =

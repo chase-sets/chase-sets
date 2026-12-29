@@ -31,6 +31,7 @@
     "disputed": "The seller reported a problem with the item on {date}. The refund waits until you act.",
     "disputed_reason": "What the seller wrote isn’t shown here yet. Ask them about it before you decide.",
     "release_about": "This sends the buyer’s refund now and ends the seller’s time to report a problem. You can’t undo it.",
+    "release_title": "Send the refund now",
     "release": "Release the refund",
     "released": "The refund is released. It goes to the buyer next.",
     "arrived_title": "Record that the item came back",
@@ -39,7 +40,7 @@
     "arrived_hint": "Leave it empty for today. The seller’s five days to check the item start on this day, so a day more than five days ago releases the refund soon after you save.",
     "arrived_submit": "Record the return",
     "arrived": "The return is recorded. The seller’s time to check the item has started.",
-    "arrived_invalid": "Enter a day that isn’t in the future. Nothing was recorded."
+    "arrived_invalid": "Enter a date, today or earlier. Nothing was recorded."
   },
   "pages": {
     "label": "Pagination",

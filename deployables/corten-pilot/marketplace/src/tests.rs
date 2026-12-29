@@ -31987,7 +31987,11 @@ async fn a_seller_says_what_is_wrong_with_a_returned_item_until_its_refund_goes_
     let seller = text(&case("sup_objected", "case_ended_seller").await);
     assert!(seller.contains("You told us something is wrong with it."), "{seller}");
     let buyer = text(&case("sup_objected", "case_ended").await);
-    assert!(buyer.contains("your refund waits until then") && !buyer.contains("We send your refund"), "{buyer}");
+    assert!(buyer.contains("Your refund waits until support has decided.") && !buyer.contains("We send your refund"), "{buyer}");
+
+    for shown in [&seller, &buyer] {
+        assert!(shown.contains("support has to decide") && !shown.contains("Waiting for the item to be checked"), "{shown}");
+    }
 
     let at = format!("{SUPPORT_LIST}/sup_back");
     let form = |reason: &str| format!("intent=return-condition-dispute&account=acc_case_seller&attempt={ATTEMPT}&reason={reason}");

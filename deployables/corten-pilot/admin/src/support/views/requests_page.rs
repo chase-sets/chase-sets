@@ -1359,14 +1359,17 @@ fn ReturnedItem<'a>(t: Sup, p: Pilot, detail: &'a Detail, href: &'a str, now: Sy
                         _ if late => { <p>{p.support_return_overdue(&when(t, due))}</p> }
                         _ => { <p>{p.support_return_waiting(&when(t, due))}</p> }
                     }
-                    <form class={Form} method="post" action={href}>
+                </div>
+                // It sends money and is not undone, so it takes a press to open it and one to do it.
+                <Fold title={p.support_return_release_title()} note={None} open={false}>
+                    <form class={(Card, Form)} method="post" action={href}>
                         <input type="hidden" name={ActionForm::FIELDS.intent} value="release-return-refund">
-                        <p id={ReleaseAboutId} class={Muted}>{p.support_return_release_about()}</p>
+                        <p id={ReleaseAboutId}>{p.support_return_release_about()}</p>
                         <button type="submit" class={outline()} aria-describedby={ReleaseAboutId}>
                             {p.support_return_release()}
                         </button>
                     </form>
-                </div>
+                </Fold>
             </section>
         }
     }
