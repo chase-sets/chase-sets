@@ -10,6 +10,9 @@
 //!
 //! What a request made of its rows cannot be seen here, so they count until it is answered. Only a
 //! statement that is sent again counts once: a command that lost a race reads its stream anew.
+//!
+//! What is made after an answer has begun to go out, such as the next chunk of a file, has a part of
+//! its own. Nobody else can answer that, so it must not wait behind requests that somebody else can.
 
 use crate::pool::{DbError, Param};
 use std::{
@@ -49,14 +52,17 @@ pub struct Sizes {
     pub large: usize,
     /// How much a read may hold.
     pub most: usize,
+    /// For what is made after an answer has begun to go out.
+    pub later: usize,
 }
 
 /// Half of what the container has. The rest is for the process, the relay and what is not counted.
 pub const SIZES: Sizes = Sizes {
     small: 16 * MIB,
     small_each: 2 * MIB,
-    large: 48 * MIB,
+    large: 32 * MIB,
     most: 24 * MIB,
+    later: 16 * MIB,
 };
 
 /// What a row costs, by its columns and their bytes.
@@ -137,6 +143,7 @@ struct Parts {
     wait: Duration,
     small: Arc<Semaphore>,
     large: Arc<Semaphore>,
+    later: Arc<Semaphore>,
 }
 
 impl Room {
@@ -146,6 +153,7 @@ impl Room {
             wait,
             small: Arc::new(Semaphore::new(pieces(sizes.small))),
             large: Arc::new(Semaphore::new(pieces(sizes.large))),
+            later: Arc::new(Semaphore::new(pieces(sizes.later))),
         }))
     }
 
@@ -184,6 +192,22 @@ impl Room {
         let share = self.share(false, None);
         let answer = SHARE.scope(share.clone(), work).await;
         (answer, Held(share))
+    }
+
+    /// Runs `work` once, with `bytes` of room for all it holds, and waits for them before it begins.
+    /// None is work for which there was no room in time, or never is. Nothing in it is counted.
+    pub async fn part<F: Future>(
+        &self,
+        bytes: usize,
+        work: impl FnOnce() -> F,
+    ) -> Option<(F::Output, Part)> {
+        if bytes > self.0.sizes.later {
+            return None;
+        }
+        let room = self.0.later.clone();
+        let taking = room.acquire_many_owned(count(pieces(bytes)));
+        let taken = timeout(self.0.wait, taking).await.ok()?.ok()?;
+        Some((work().await, Part(taken)))
     }
 
     fn share(&self, is_read: bool, large: Option<OwnedSemaphorePermit>) -> Arc<Share> {
@@ -535,20 +559,38 @@ impl Held {
     pub fn keep(self, bytes: usize) -> Kept {
         // An answer without rows was not counted. It is there now, so it goes out either way.
         self.0.has(bytes);
-        let mut taken = std::mem::take(&mut *self.0.taken());
-        let mut spare = taken.pieces().saturating_sub(pieces(bytes));
-        for permit in [&mut taken.small, &mut taken.large].into_iter().flatten() {
-            let less = spare.min(permit.num_permits());
-            drop(permit.split(less));
-            spare -= less;
-        }
-        Kept(taken)
+        let Taken { small, large } = std::mem::take(&mut *self.0.taken());
+        Kept::of([small, large].into_iter().flatten().collect(), bytes)
+    }
+}
+
+/// The room of one [`Room::part`].
+#[derive(Debug)]
+pub struct Part(OwnedSemaphorePermit);
+
+impl Part {
+    /// As [`Held::keep`], but never more than the part had.
+    pub fn keep(self, bytes: usize) -> Kept {
+        Kept::of(vec![self.0], bytes)
     }
 }
 
 /// Room that comes free when this is dropped.
 #[derive(Debug)]
-pub struct Kept(#[expect(dead_code, reason = "held for its drop")] Taken);
+pub struct Kept(#[expect(dead_code, reason = "held for its drop")] Vec<OwnedSemaphorePermit>);
+
+impl Kept {
+    fn of(mut permits: Vec<OwnedSemaphorePermit>, bytes: usize) -> Self {
+        let all: usize = permits.iter().map(OwnedSemaphorePermit::num_permits).sum();
+        let mut spare = all.saturating_sub(pieces(bytes));
+        for permit in &mut permits {
+            let less = spare.min(permit.num_permits());
+            drop(permit.split(less));
+            spare -= less;
+        }
+        Self(permits)
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -559,6 +601,7 @@ mod tests {
         small_each: 2 * PIECE,
         large: 16 * PIECE,
         most: 8 * PIECE,
+        later: 4 * PIECE,
     };
     const WAIT: Duration = Duration::from_millis(200);
 
@@ -824,6 +867,30 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_later_part_waits_for_its_own_room_only_and_keeps_what_it_made() {
+        let room = room();
+        let later = || room.0.later.available_permits();
+        let (_, large) = room.write(rows(&[9])).await;
+        assert!(room.part(5 * PIECE, || async {}).await.is_none());
+        let (made, part) = room.part(3 * PIECE, || async { 7 }).await.unwrap();
+        assert_eq!((made, later()), (7, 1));
+
+        let from = Instant::now();
+        let has_begun = AtomicBool::new(false);
+        let begin = || async { has_begun.store(true, Ordering::Relaxed) };
+        assert!(room.part(2 * PIECE, begin).await.is_none());
+        assert!(from.elapsed() >= WAIT && !has_begun.load(Ordering::Relaxed));
+
+        let kept = part.keep(PIECE + 1);
+        assert_eq!(later(), 2);
+        let (_, other) = room.part(2 * PIECE, begin).await.unwrap();
+        let more = other.keep(9 * PIECE);
+        assert_eq!(later(), 0);
+        drop((kept, more, large));
+        assert_eq!((later(), free(&room)), (4, (8, 16)));
+    }
+
     #[test]
     fn the_parts_leave_half_of_the_container_to_the_rest() {
         let Sizes {
@@ -831,8 +898,9 @@ mod tests {
             small_each,
             large,
             most,
+            later,
         } = SIZES;
-        assert_eq!(small + large, 64 * MIB);
-        assert!(small_each < most && 2 * most <= large && 8 * small_each <= small);
+        assert_eq!(small + large + later, 64 * MIB);
+        assert!(small_each < most && most <= large && 8 * small_each <= small);
     }
 }

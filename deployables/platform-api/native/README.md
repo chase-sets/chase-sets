@@ -57,14 +57,15 @@ All answers share the container's memory with the relay, so what they hold is bo
 (`room.rs` of the [event store](../../../infrastructure/event-core-postgres/native-event-store/README.md)).
 The rows of a request count as they arrive, by what is made of them, until the caller has taken the
 last byte. Half of the container's 128 MiB is for that: 16 MiB for requests that hold up to 2 MiB each,
-and 48 MiB for the others. A small answer therefore never waits for a large one.
+32 MiB for the others, and 16 MiB for what is made after an answer has begun to go out. A small answer
+therefore never waits for a large one.
 
 1. A `GET` that needs more than it has gives up its rows, waits for as much as it turned out to need,
    and is run again from its beginning. So its handler may run more than once.
 2. A `GET` whose rows count more than 24 MiB, or that found no room within
    `DATABASE_POOL_CONNECTION_TIMEOUT_MS`, is left to the TypeScript API, and
    `platform-api.native.no-room` is logged. A saved list of 1,000 lines is about 16 MiB.
-3. A write may hold up to 48 MiB and waits for 24 of them while it keeps its connection. Without room it
+3. A write may hold up to 32 MiB and waits for 24 of them while it keeps its connection. Without room it
    ends, and what it had not committed is rolled back. It is left to the TypeScript API, with the body
    that was read, only if its handler says that it changes nothing but its databases
    (`room::changes_only_databases`) and it has sent nothing there that could be stored: no `COMMIT`, and
@@ -81,11 +82,15 @@ and 48 MiB for the others. A small answer therefore never waits for a large one.
    `DATABASE_POOL_CONNECTION_TIMEOUT_MS`, if it was a read or a write as in 3 that had sent nothing. The
    TypeScript API answers 500 there. `platform-api.native.no-connection` is logged.
 6. A body counts before it is read, by its `Content-Length`. Without room for it in time, the answer is
-   503 `unavailable` and nothing was read. One over 16 MiB never has room, so its route stays with the
+   503 `unavailable` and nothing was read. One over 10 MiB never has room, so its route stays with the
    TypeScript API: Pricing's `POST /api/marketplace/account/bulk-reprice` takes up to 34 MiB.
 7. A task that a handler starts by itself is not counted, and neither are the answers of `Session::batch`.
    A handler that makes much more of its rows than they are says so before (`room::makes`), as Channels'
    sale earnings do for the labels they ask for.
+
+8. What is made after the head was sent, such as the next chunk of a file, can neither be run again nor
+   left to the TypeScript API. It takes room of a fixed size before it begins (`Room::part`), counts
+   nothing, and keeps what its chunk needs. Nothing uses that yet.
 
 The sizes are constants for the memory the chart gives the host. Change both together.
 
