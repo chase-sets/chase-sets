@@ -161,7 +161,7 @@ jobs:
         if: github.event_name == 'pull_request' && steps.gate-plan.outputs.static_required == 'true'
         run: |
           set -euo pipefail
-          if ! git merge-base --is-ancestor HEAD^1 origin/main; then
+          if ! git merge-base --is-ancestor HEAD^1 refs/remotes/origin/main; then
             echo "::error::This pull request's base is not in main. Merge current main and target main."
             exit 1
           fi

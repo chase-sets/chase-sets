@@ -5088,7 +5088,9 @@ console.log("db-prod-1");
       git("update-ref", "refs/remotes/origin/main", main);
       expect(statusFor(main)).toMatchObject({ status: 0, stdout: "", stderr: "" });
       expect(statusFor(landed).status).toBe(0);
-      expect(statusFor(commit(main))).toMatchObject({ status: 1, stdout: expect.stringContaining("not in main") });
+      const unlanded = commit(main);
+      git("update-ref", "refs/tags/origin/main", unlanded);
+      expect(statusFor(unlanded)).toMatchObject({ status: 1, stdout: expect.stringContaining("not in main") });
 
       git("update-ref", "-d", "refs/remotes/origin/main");
       expect(statusFor(landed).status).not.toBe(0);
