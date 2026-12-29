@@ -4,7 +4,9 @@ import type { Ask } from "./compare";
 import { sides, type Side } from "./databases";
 import * as fresh from "./freshness";
 import type { Subscribed } from "./freshness";
+import { attempts, names, whole } from "./identity-attempts";
 import { access, hub, keys, link } from "./identity-access";
+import { shops } from "./identity-accounts";
 import { account, invitation, key, member, noted, sources } from "./identity-fixtures";
 import { invitations, members, users } from "./identity-members";
 import { agreed, all, cohort, one, places, shown, wanted } from "./identity-reads";
@@ -95,6 +97,7 @@ const waits: readonly (readonly [path: string, on?: readonly string[]])[] = [
   ],
   [link(id("usr", 1))],
   [cohort],
+  [`${attempts}?${whole}`],
 ];
 
 /** A read that names what was just stored waits for the projections it is made of. */
@@ -247,7 +250,9 @@ export async function relayed(bench: Bench) {
     ["a key that is made", 401, at(keys, "nobody", post)],
     ["a key that is made anew", 404, at(`${keys}/${key.nobody}/rotate`, "owner", post)],
     ["a key that is revoked", 403, at(`${keys}/${key["made anew since"]}/revoke`, "stranger", post)],
-    ["an attempt", 200, at("/account-management/attempts", "owner")],
+    ["what came of another change", 200, at(`${attempts}?action=create`, "owner")],
+    ["what came of a key", 200, at(`${attempts}?target=x&action=revoke-api-key`, "owner")],
+    ["what came of a change, to nobody", 401, at(`${attempts}?action=create`, "nobody")],
     ["an account that is made", 401, at(all, "nobody", post)],
     ["an account that is suspended", 403, at(`${one(accounts.owner)}/suspend`, "stranger", post)],
     ["a user who is suspended", 403, at(`${users}/${id("usr", 3)}/suspend`, "owner", post)],
@@ -272,10 +277,11 @@ export async function relayed(bench: Bench) {
   await bench.restart();
 }
 
-/** The reads have written nothing, and nothing personal is in what the native host tells others. */
+/** Both sides have stored the same, and nothing personal is in what the native host tells others. */
 export async function stored({ compare, databases, fixture, hosts }: Bench) {
   for (const [table, key] of [
     ["event_store_events", "global_position"],
+    ["event_store_streams", "stream_id"],
     ["identity_accounts", "account_id"],
     ["identity_api_key_secrets", "api_key_id"],
     ["identity_api_keys", "api_key_id"],
@@ -297,7 +303,7 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["what was exported", hosts.exported(), "/api/identity/accounts/{id}"],
   ] as const) {
     compare.note(name, text.includes(word) ? null : `do not hold ${word}`);
-    for (const secret of [...fixture.secrets, accounts.owner, "example.test"])
+    for (const secret of [...fixture.secrets, ...names, ...shops, accounts.owner, "example.test"])
       compare.note(name, text.includes(secret) ? `hold ${secret.slice(0, 12)}` : null);
   }
 }
