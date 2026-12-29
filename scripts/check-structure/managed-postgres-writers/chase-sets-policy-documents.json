@@ -1,11 +1,12 @@
 {
   "dir": "infrastructure/platform-policy/native-policy-documents",
   "holds": "What the native API contexts with policy documents share holds the append of a document that is made or changed, and reads its history and the documents in force at the same time.",
-  "manifest": "0",
-  "through": [
-    "chase-sets-api-mounts",
-    "chase-sets-event-store",
-    "chase-sets-projection-runner"
-  ],
-  "consumers": {}
+  "manifest": "6fdd8f50da16886a7851d86922772361b87850cb6e288a885cacdfdeaf6e4780",
+  "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
+  "consumers": {
+    "src/body.rs": "327f8ad319dd2cf75bdc7e434e8bee22b2970db3949f9034c965c516637db80a",
+    "src/incumbent_tests.rs": "ca1545187c0d253af363b22dd39b51ca68406d7ddd1090202ea113be75e21a55",
+    "src/instant.rs": "fa4c3e0b38740c4944d256c10ec7e1e50cbd70c526cf686ab8e13ef3b72b4a36",
+    "src/lib.rs": "bbdc3ff9c336722f0317f6be2e2765ae4253365b40fab2e0ddeb5b24f4145938"
+  }
 }

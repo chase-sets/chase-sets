@@ -444,13 +444,7 @@ mod tests {
             js::stringify(&event.payload),
             r#"{"documentId":"pol_1","policyKey":"a.b","contextName":"a","schemaSummary":"{ }","status":"inactive","value":{"b":1,"a":2},"effectiveFrom":"2026-01-01","effectiveUntil":null,"actorUserId":"usr_1"}"#
         );
-        let changed = maker.document(
-            &Document {
-                made: None,
-                ..made
-            },
-            &change,
-        );
+        let changed = maker.document(&Document { made: None, ..made }, &change);
         assert_eq!(changed.kind, REVISED);
         assert_eq!(
             js::stringify(&changed.payload),

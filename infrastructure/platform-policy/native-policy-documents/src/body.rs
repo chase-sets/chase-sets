@@ -85,8 +85,7 @@ impl Window {
         let from = text("effectiveFrom").unwrap_or(otherwise);
         let until = text("effectiveUntil").filter(|until| !js::trim(until).is_empty());
         let begins = instant(from).ok_or_else(|| Stop::refused(words.from))?;
-        let ends =
-            until.map(|until| instant(until).ok_or_else(|| Stop::refused(words.until)));
+        let ends = until.map(|until| instant(until).ok_or_else(|| Stop::refused(words.until)));
         let ends = ends.transpose()?;
         if ends.is_some_and(|ends| ends <= begins) {
             return Err(Stop::refused(words.order));
@@ -153,7 +152,11 @@ mod tests {
         };
         let read = |from: Value, until: Value, otherwise| {
             let body = json!({ "effectiveFrom": from, "effectiveUntil": until });
-            Window::read(Fields::of(&body, "effectiveFrom").unwrap(), otherwise, &words)
+            Window::read(
+                Fields::of(&body, "effectiveFrom").unwrap(),
+                otherwise,
+                &words,
+            )
         };
         let window = |from, until| read(from, until, "");
         for wrong in [json!(null), json!(2026), json!(""), json!("2026")] {

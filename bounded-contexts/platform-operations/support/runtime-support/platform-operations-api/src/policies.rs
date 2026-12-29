@@ -11,12 +11,12 @@ use chase_sets_api_mounts::{
     rows::{self, Bind},
 };
 use chase_sets_event_store::{Pool, now};
+use chase_sets_platform_public_rate_limit_window as limits;
+use chase_sets_platform_support_deadline_window as deadlines;
 use chase_sets_policy_documents::{
     self as documents, Change, Definition, Maker, Stop,
     body::{Fields, NO_TEXT, Window, Words},
 };
-use chase_sets_platform_public_rate_limit_window as limits;
-use chase_sets_platform_support_deadline_window as deadlines;
 use http::StatusCode;
 use serde_json::{Map, Number, Value, json};
 
@@ -319,8 +319,14 @@ mod tests {
         assert_eq!(told, wanted);
         for (none, multiplier) in [
             (json!({}), json!(1)),
-            (json!({ "surfaces": [1], "incidentMultiplier": null }), json!(1)),
-            (json!({ "surfaces": "a", "incidentMultiplier": "x" }), json!(null)),
+            (
+                json!({ "surfaces": [1], "incidentMultiplier": null }),
+                json!(1),
+            ),
+            (
+                json!({ "surfaces": "a", "incidentMultiplier": "x" }),
+                json!(null),
+            ),
             (json!([]), json!(1)),
             (json!("text"), json!(1)),
         ] {
@@ -333,11 +339,15 @@ mod tests {
     #[test]
     fn what_is_no_such_policy_is_refused_before_it_is_stored() {
         let range = "Rate-limit incident multiplier must be between 0.1 and 10.";
-        let max = "Rate-limit policy 'max' for surface 'a' must be a whole number between 1 and 1000000.";
+        let max =
+            "Rate-limit policy 'max' for surface 'a' must be a whole number between 1 and 1000000.";
         let empty = "Rate-limit policy surface keys must be non-empty.";
         let odd = json!({ "toString": 1 });
         for (body, message) in [
-            (json!(null), "Cannot read properties of null (reading 'surfaces')"),
+            (
+                json!(null),
+                "Cannot read properties of null (reading 'surfaces')",
+            ),
             (json!({ "incidentMultiplier": 0 }), range),
             (json!({ "incidentMultiplier": [2, 3] }), ""),
             (json!({ "incidentMultiplier": odd }), NO_TEXT),
@@ -351,7 +361,10 @@ mod tests {
         }
         let object = "Support deadline policy value must be an object.";
         for (body, message) in [
-            (json!(null), "Cannot read properties of null (reading 'flows')"),
+            (
+                json!(null),
+                "Cannot read properties of null (reading 'flows')",
+            ),
             (json!({}), object),
             (json!([]), object),
             (json!({ "flows": [] }), object),
@@ -360,7 +373,11 @@ mod tests {
                 "Support deadline policy value is missing an entry for 'product-not-received'.",
             ),
         ] {
-            assert_eq!(stored(Policy::Deadlines, &body), Err(message.into()), "{body}");
+            assert_eq!(
+                stored(Policy::Deadlines, &body),
+                Err(message.into()),
+                "{body}"
+            );
         }
     }
 

@@ -93,12 +93,7 @@ fn the_typescript_is_the_one_this_follows() {
             "\nexport type CreatePolicyDocumentCommand",
             0xb06d_2347_baac_24ea,
         ),
-        (
-            STREAMS,
-            "export const",
-            "",
-            0x8223_a18e_543b_f669,
-        ),
+        (STREAMS, "export const", "", 0x8223_a18e_543b_f669),
     ];
     let moved: Vec<String> = pins
         .iter()

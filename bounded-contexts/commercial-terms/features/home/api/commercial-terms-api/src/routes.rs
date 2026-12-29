@@ -1,10 +1,7 @@
 //! The routes themselves: who may call each, and the read or the change behind it. `api.ts` and the route files it
 //! mounts.
 
-use crate::{
-    NAME, agreements, fee_changes, fees, home, preview, schedules, terms,
-    terms::Kind,
-};
+use crate::{NAME, agreements, fee_changes, fees, home, preview, schedules, terms, terms::Kind};
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection,
     Refusals, Rule, Subscription, Waits,
