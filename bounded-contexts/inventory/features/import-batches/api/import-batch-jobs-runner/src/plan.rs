@@ -208,23 +208,40 @@ pub fn add(entries: &[Entry], delta: i64, card: bool) -> Result<Option<&Entry>, 
     }
 }
 
-/// Why entries can't give up stock.
+/// Why entries can't change by as many as a row says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Short {
     BelowZero,
     /// How many are held.
     Held(i128),
+    /// More than `MOST`.
+    Above,
+}
+
+/// `MAX_STOCK_QUANTITY`: `inventory_items.total_quantity` holds no more.
+pub const MOST: i64 = i32::MAX as i64;
+
+impl Short {
+    /// Why so many can't be left where so many are held. An item that already has more
+    /// than the most can still be brought down.
+    pub fn of(left: i128, held: i128, delta: i128) -> Option<Self> {
+        match left {
+            ..0 => Some(Self::BelowZero),
+            _ if left < held => Some(Self::Held(held)),
+            _ if delta > 0 && left > MOST.into() => Some(Self::Above),
+            _ => None,
+        }
+    }
 }
 
 /// `requireStockForRow`: why these entries can't change by so many together, if they
 /// can't.
 pub fn short(entries: &[Entry], delta: i128) -> Option<Short> {
     let held: i128 = entries.iter().map(|entry| i128::from(entry.held)).sum();
-    match total(entries) + delta {
-        _ if delta == 0 => None,
-        ..0 => Some(Short::BelowZero),
-        left => (left < held).then_some(Short::Held(held)),
+    if delta == 0 {
+        return None;
     }
+    Short::of(total(entries) + delta, held, delta)
 }
 
 /// An item as its own events have it.
@@ -266,15 +283,19 @@ const STOCK_CHANGED: &str =
     "Stock changed while this row was importing. It was not imported. Upload this row again.";
 const TOO_MANY: &str = "This row takes away more than you have at this location. It was not imported. Check the quantity, then upload this row again.";
 
-/// `insufficientStockMessage`: what a row says when its item can't give up the stock
-/// the row takes away.
+pub const ABOVE: &str = "This row would bring this item above 2,147,483,647, the most we can record. It was not imported. Check the quantity, then upload this row again.";
+
+/// `insufficientStockMessage` and `stockLimitMessage`: what a row says when its item
+/// can't change as the row says.
 pub fn insufficient(mode: Mode, short: &Short) -> String {
     let (changed, change) = match mode {
         Mode::Replace => (STOCK_CHANGED, "Use a higher quantity"),
         Mode::Add => (TOO_MANY, "Take away fewer"),
     };
-    let Short::Held(held) = short else {
-        return changed.into();
+    let held = match short {
+        Short::Held(held) => held,
+        Short::BelowZero => return changed.into(),
+        Short::Above => return ABOVE.into(),
     };
     let are = if *held == 1 { "is" } else { "are" };
     format!(

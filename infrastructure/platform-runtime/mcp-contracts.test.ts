@@ -335,7 +335,7 @@ describe("MCP service catalog", () => {
     expect(schema?.additionalProperties).toBe(false);
     expect(schema?.properties.reasonCode).toMatchObject({
       type: "string",
-      enum: ["sold-offline", "damaged", "lost", "found", "correction", "intake", "return-restocked"],
+      enum: ["sold-offline", "damaged", "lost", "found", "correction", "intake"],
     });
     expect(schema?.properties.note).toMatchObject({ type: "string" });
     expect(schema?.properties.acquisitionOccurredAt).toMatchObject({ type: "string" });
@@ -352,7 +352,7 @@ describe("MCP service catalog", () => {
     expect(validateObject({ ...required, acquisitionOccurredAt: "2026-09-07T05:00:00Z" }, schema!)).toEqual([]);
     expect(validateObject({ ...required, reasonCode: "correction", note: "Counted twice" }, schema!)).toEqual([]);
     expect(validateObject({ ...required, reasonCode: "other" }, schema!)).toContain(
-      "reasonCode expected one of sold-offline, damaged, lost, found, correction, intake, return-restocked but received other.",
+      "reasonCode expected one of sold-offline, damaged, lost, found, correction, intake but received other.",
     );
     expect(validateObject({ ...required, unexpected: true }, schema!)).toContain("unexpected is not allowed.");
   });
