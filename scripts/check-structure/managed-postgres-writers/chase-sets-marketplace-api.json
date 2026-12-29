@@ -1,29 +1,36 @@
 {
   "dir": "bounded-contexts/marketplace/features/listings/api/marketplace-api",
-  "holds": "The native Marketplace routes read a seller's listings, their terms, evidence and batches, the stock behind them, and what a product is offered for.",
-  "manifest": "be14a2b5e40873626573c840b3c0a8fdef4897d47519e89c3c41928e961cca29",
+  "holds": "The native Marketplace routes read a seller's listings, their terms, evidence and batches, the stock behind them, what a product is offered for, the offers of buyers, how reliably a seller ships, the stock not listed yet and the policy of evidence.",
+  "manifest": "876b228d13a877c04a1a4db52f7d9241ea06e7fe8775b8f2e94fa63a32f9f929",
   "through": [
     "chase-sets-api-mounts",
     "chase-sets-event-store",
     "chase-sets-marketplace-inventory-supply-runner",
     "chase-sets-marketplace-listing-command-runner",
     "chase-sets-marketplace-listing-runner",
+    "chase-sets-marketplace-offer-runner",
+    "chase-sets-marketplace-seller-metrics-runner",
     "chase-sets-projection-runner"
   ],
   "consumers": {
     "src/account.rs": "04433d2f430bed1c8e058a8ba162cfd6a02842e6d197531d79582982189bd870",
     "src/batches.rs": "316776e717803939f5604ef11ab0163e8aaf93093252deb89e19745655ed8804",
-    "src/evidence.rs": "5eec63c858b22918ccec0dfee8e343f2c1ebd24343b085a80105ec93cb7b7b55",
+    "src/documents.rs": "3ae74a6989aa24c818a03b3b3c0d95c4cc91863325c23b770866dd5ec28d385f",
+    "src/evidence.rs": "8f3daa6299a489ceec75c5c5c5f121fd78fe58482dd1fcb368bc326eeb08d29a",
+    "src/evidence_policy.rs": "8c053e189f649cdd4ea27fe97b4f5532c24c914de431850c624b1629df3ac395",
     "src/fees.rs": "a39e3b9a4a7323f622bf74aa6da6e9025326b64a14d455c81b2d86981d93f54f",
-    "src/incumbent_tests.rs": "f90cc2f591a06fcb088c17d98be57fd5b3c7b91774a5a4fe23e101a1914e7481",
-    "src/lib.rs": "b84a21f7c0c6b21c452ffc5057d8e68dd7bf35738499bd441e8329ea4e696c4e",
+    "src/incumbent_tests.rs": "e4477a180ab14389353bbc4c628b6b8c454772db28ea73ff1a8396c43e5fa26d",
+    "src/lib.rs": "00cf54f6fc003a476bf404e1511b9b0091fe35a848adb0aa777fbea263ab31ad",
     "src/listing.rs": "4d02f9c2895856495670e81b19b47f68a6d1b39cfabd4d707ab8447bbd7f1bd4",
     "src/listings.rs": "a9ef4f8f035227138f2552a41cb2555011f41fa8ac8db37099e381eb1d09aaf5",
+    "src/metrics.rs": "716586bbc6b46a0bbc36adac817ce7fe06e5f45e8083c4d8bc2ea5e365371e2d",
+    "src/offers.rs": "b6f3bd7e1b188d0421f18deba50a118305f98d69af2943f85d096fd3cdf40b81",
     "src/photos.rs": "0a4a5c14dc419c0aa638e81e0c5d2d20a0be2043b2f3685cae8070787f3026d3",
     "src/public.rs": "93646d522c785b7944f7cbc940a50f8701ee772a43032bb63dcbe66979d18793",
-    "src/routes.rs": "c7b84668853237b7935b7f33a6390826f7bf26280f92facea564b369ff21484f",
+    "src/routes.rs": "85273724d501a17bae65432dc933d67694412ec4db36b43fba22dfc7c3693050",
     "src/streams.rs": "796ee9f4bc5395cf3785eaef3b871411de25a52df5f93035597fc299912b1eb7",
     "src/supply.rs": "477c3012fc5df53204cf6da5699752931b2561bff9cb9fcd02435c0149a93e78",
-    "src/targets.rs": "b2bc423e9b0195a9df3156388bb68d012dd3629a962b550efd9b0fa9041d7049"
+    "src/targets.rs": "b2bc423e9b0195a9df3156388bb68d012dd3629a962b550efd9b0fa9041d7049",
+    "src/unlisted.rs": "b1bd0be369447bbbd42a0efadafc552a8d5cd75d4fcde794b7e44f52cade4fd9"
   }
 }
