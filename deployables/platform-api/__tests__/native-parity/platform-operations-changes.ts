@@ -199,11 +199,10 @@ export async function written(bench: Bench) {
   const later = ({ text }: Answer) => readable(text.replace(/(?<="snoozedUntil":")[^"]+/u, "next week"));
   const never = post(`${paths.feedback}/dismiss`, "owner", about("listing-update"));
   await compare.same("not now", 200, never, { told: later });
-  for (const [name, path, body] of [
-    ["an action", `${paths.reported}/listing/lst_undisposed/actions`, { action: "dismiss", note: theirWords }],
-    ["another action", `${paths.alerts}/rsk_none/actions`, { action: "acknowledge", note: theirWords }],
-  ] as const)
-    await compare.same(name, 200, post(path, operator, body), relay);
+  const dismissal = { action: "dismiss", note: theirWords };
+  await compare.same("an action", 200, post(`${paths.reported}/listing/lst_undisposed/actions`, operator, dismissal));
+  const taken = { action: "acknowledge", note: theirWords };
+  await compare.same("another action", 200, post(`${paths.alerts}/rsk_none/actions`, operator, taken), relay);
   await bench.sync();
   for (const [query, reason] of [
     ["workflow=inventory-adjust", "recent-submission"],
@@ -268,11 +267,8 @@ export async function relayed(bench: Bench) {
     ["the policies, by a seller", 403, at("platform/policy-console", "owner")],
     ["what was said in public, by nobody", 401, at("platform/public-doc-reviews", "nobody")],
     ["an action nobody knows", 400, at(`${paths.alerts}/rsk_b/actions`, operator, { method: "POST", body: {} })],
-    [
-      "an action, by a seller",
-      403,
-      at(`${paths.reported}/listing/lst_b/actions`, "owner", { method: "POST", body: {} }),
-    ],
+    ["an action, by a seller", 403, at(`${paths.alerts}/rsk_b/actions`, "owner", { method: "POST", body: {} })],
+    ["a report that is taken back", 404, at(`${paths.reported}/listing/lst_b/acknowledge`, operator, { method: "DELETE" })],
   ] as const satisfies readonly (readonly [string, number, Ask])[])
     await compare.same(`relayed: ${name}`, status, ask, relay);
 

@@ -5,6 +5,7 @@ const changes = () => import("./native-parity/platform-operations-changes");
 const policies = () => import("./native-parity/platform-operations-policies");
 const cases = () => import("./native-parity/platform-operations-cases");
 const feedback = () => import("./native-parity/platform-operations-feedback");
+const reports = () => import("./native-parity/platform-operations-reports");
 
 describeParity(
   "the native host answers for Platform Operations",
@@ -34,9 +35,16 @@ describeParity(
     "histories nobody writes": async () => (await feedback()).histories,
     "changes that somebody holds up": async () => (await feedback()).heldUp,
     "hosts that die and callers who leave": async () => (await feedback()).failures,
+    "actions that cannot be done": async () => (await reports()).refusals,
+    "every caller on what is done about a report": async () => (await reports()).writers,
+    "what the other host did about a report": async () => (await reports()).across,
+    "who looks at a report": async () => (await reports()).taken,
+    "actions that somebody holds up": async () => (await reports()).heldUp,
+    "actions of hosts that die and callers who leave": async () => (await reports()).failures,
     "relayed requests": async () => (await changes()).relayed,
     "everything stored": async () => (await changes()).stored,
     "many at once": async () => (await feedback()).races,
+    "many who act at once": async () => (await reports()).races,
     "nothing at all": async () => (await changes()).empty,
   },
 );

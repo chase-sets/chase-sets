@@ -258,7 +258,10 @@ fn asked(body: Option<&Value>) -> Result<(String, Option<String>), Refusal> {
         Some(Value::String(note)) => Some(js::trim(note)),
         Some(_) => return Err(Refusal::InvalidRequest),
     };
-    if !TARGETS.iter().any(|kind| action_status(kind, action).is_some()) {
+    if !TARGETS
+        .iter()
+        .any(|kind| action_status(kind, action).is_some())
+    {
         return Err(Refusal::UnknownAction);
     }
     let note = note.filter(|note| !note.is_empty()).map(str::to_owned);
@@ -369,7 +372,12 @@ impl Wish {
     }
 
     /// When this action was recorded already. Its id may not name another one.
-    fn recorded(&self, history: &[Stored], id: &str, maker: &Maker) -> Result<Option<String>, Stop> {
+    fn recorded(
+        &self,
+        history: &[Stored],
+        id: &str,
+        maker: &Maker,
+    ) -> Result<Option<String>, Stop> {
         let named = |event: &&Stored| event.payload["actionId"].as_str() == Some(id);
         let recorded: Vec<Stored> = history.iter().filter(named).cloned().collect();
         let Some(first) = recorded.first() else {
@@ -432,7 +440,9 @@ async fn done(db: &Pool, target: Target<'_>, wish: &Wish, maker: &Maker) -> Resu
     }
     let mut prepared = None;
     for _ in 0..TRIES {
-        let history = read_stream(&mut session, &stream, MOST).await.map_err(Failed::from)?;
+        let history = read_stream(&mut session, &stream, MOST)
+            .await
+            .map_err(Failed::from)?;
         if let Some(at) = wish.recorded(&history, &id, maker)? {
             return Ok(told(&at));
         }
@@ -475,17 +485,16 @@ async fn ready(
 }
 
 fn at_of(events: &[NewEvent]) -> Result<String, Failed> {
-    let at = events.first().and_then(|event| event.payload["recordedAt"].as_str());
-    at.map(str::to_owned).ok_or_else(|| Failed("an action has no time".into()))
+    let at = events
+        .first()
+        .and_then(|event| event.payload["recordedAt"].as_str());
+    at.map(str::to_owned)
+        .ok_or_else(|| Failed("an action has no time".into()))
 }
 
 /// `POST /reported-content/{targetType}/{targetId}/acknowledge`: somebody looks at it. That is said once for
 /// each time it was reported anew.
-pub async fn acknowledge(
-    db: &Pool,
-    target: Target<'_>,
-    maker: &Maker,
-) -> Result<Answer, Failed> {
+pub async fn acknowledge(db: &Pool, target: Target<'_>, maker: &Maker) -> Result<Answer, Failed> {
     answered(acknowledged(db, target, maker).await)
 }
 
@@ -495,7 +504,9 @@ async fn acknowledged(db: &Pool, target: Target<'_>, maker: &Maker) -> Result<Va
     for _ in 0..TRIES {
         let queued = target.queued(&mut session).await?;
         let (is_open, since) = queued.ok_or(Refusal::TargetNotQueued)?;
-        let history = read_stream(&mut session, &stream, MOST).await.map_err(Failed::from)?;
+        let history = read_stream(&mut session, &stream, MOST)
+            .await
+            .map_err(Failed::from)?;
         let started = moment(&since)?;
         let mut backwards = history.iter().rev();
         let last = match backwards.find(|event| event.kind == ACTED) {
@@ -528,7 +539,15 @@ async fn acknowledged(db: &Pool, target: Target<'_>, maker: &Maker) -> Result<Va
             "acknowledgedAt": at,
         });
         let expected = Expected::Version(history.len() as i64);
-        match store(&mut session, &stream, expected, maker, &[event(TAKEN, taken)]).await {
+        match store(
+            &mut session,
+            &stream,
+            expected,
+            maker,
+            &[event(TAKEN, taken)],
+        )
+        .await
+        {
             Err(StoreError::Conflict) => {}
             stored => {
                 stored?;
@@ -559,9 +578,18 @@ mod tests {
         let some = |action: &str, note: Option<&str>| Ok((action.into(), note.map(str::to_owned)));
         for (body, wanted) in [
             (json!({ "action": "dismiss" }), some("dismiss", None)),
-            (json!({ "action": "dismiss", "note": null }), some("dismiss", None)),
-            (json!({ "action": "unlist", "note": " \u{feff}" }), some("unlist", None)),
-            (json!({ "note": " a ", "action": "unlist" }), some("unlist", Some("a"))),
+            (
+                json!({ "action": "dismiss", "note": null }),
+                some("dismiss", None),
+            ),
+            (
+                json!({ "action": "unlist", "note": " \u{feff}" }),
+                some("unlist", None),
+            ),
+            (
+                json!({ "note": " a ", "action": "unlist" }),
+                some("unlist", Some("a")),
+            ),
             (json!({ "action": "toString" }), Err(Refusal::UnknownAction)),
             (json!({ "action": " dismiss" }), Err(Refusal::UnknownAction)),
         ] {
@@ -622,15 +650,54 @@ mod tests {
         };
         let act = |action: &str| json!({ "action": action });
         for (target, body, refusal) in [
-            (Target { kind: "offer", id: "" }, act("other"), Refusal::UnknownAction),
-            (Target { kind: "offer", id: "" }, act("unlist"), Refusal::UnknownTargetType),
-            (Target { kind: "toString", id: "1" }, act("unlist"), Refusal::UnknownTargetType),
-            (Target { kind: "listing", id: "" }, act("withdraw-review"), Refusal::InvalidTargetId),
-            (Target { kind: "listing", id: "lst_1 " }, act("dismiss"), Refusal::InvalidTargetId),
+            (
+                Target {
+                    kind: "offer",
+                    id: "",
+                },
+                act("other"),
+                Refusal::UnknownAction,
+            ),
+            (
+                Target {
+                    kind: "offer",
+                    id: "",
+                },
+                act("unlist"),
+                Refusal::UnknownTargetType,
+            ),
+            (
+                Target {
+                    kind: "toString",
+                    id: "1",
+                },
+                act("unlist"),
+                Refusal::UnknownTargetType,
+            ),
+            (
+                Target {
+                    kind: "listing",
+                    id: "",
+                },
+                act("withdraw-review"),
+                Refusal::InvalidTargetId,
+            ),
+            (
+                Target {
+                    kind: "listing",
+                    id: "lst_1 ",
+                },
+                act("dismiss"),
+                Refusal::InvalidTargetId,
+            ),
             (account("usr_1"), act("dismiss"), Refusal::InvalidTargetId),
             (account("acc_1"), act("unlist"), Refusal::ActionNotAllowed),
             (LISTING, act("withdraw-review"), Refusal::ActionNotAllowed),
-            (account("acc_1"), act("redact-profile-display-name"), Refusal::NoteRequired),
+            (
+                account("acc_1"),
+                act("redact-profile-display-name"),
+                Refusal::NoteRequired,
+            ),
         ] {
             assert_eq!(wish(target, body.clone()), Err(refusal), "{body}");
         }
@@ -664,7 +731,10 @@ mod tests {
         let refused = Err(Stop::Refused(Refusal::InvalidDirective));
         assert_eq!(kinds(odd, "unlist", "usr_1"), refused);
         assert_eq!(kinds(LISTING, "unlist", "acc_1"), refused);
-        assert!(matches!(kinds(LISTING, "dismiss", ""), Err(Stop::Failed(_))));
+        assert!(matches!(
+            kinds(LISTING, "dismiss", ""),
+            Err(Stop::Failed(_))
+        ));
     }
 
     #[test]
@@ -697,7 +767,8 @@ mod tests {
         assert_eq!(told.status, StatusCode::BAD_REQUEST);
         assert_eq!(told.body["error"]["code"], "validation_failed");
         assert_eq!(told.body["error"]["reason"], "note-required");
-        let sentence = "This action needs a note. Write why you are doing it, then choose the action again.";
+        let sentence =
+            "This action needs a note. Write why you are doing it, then choose the action again.";
         assert_eq!(told.body["error"]["message"], sentence);
     }
 }

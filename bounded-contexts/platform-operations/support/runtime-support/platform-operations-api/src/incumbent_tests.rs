@@ -922,8 +922,15 @@ fn an_action_is_refused_with_the_same_words() {
     assert_eq!(names(CONTRACT, noted), moderation::NOTED);
     let table = "const platformOperationsReportedContentActionsByTargetType = {";
     let table = part(CONTRACT, table, "\n} as const").replace('"', "");
-    let targets = table.lines().skip(1).filter_map(|line| line.split_once(": ["));
-    assert!(targets.map(|(target, _)| target.trim()).eq(moderation::TARGETS));
+    let targets = table
+        .lines()
+        .skip(1)
+        .filter_map(|line| line.split_once(": ["));
+    assert!(
+        targets
+            .map(|(target, _)| target.trim())
+            .eq(moderation::TARGETS)
+    );
 }
 
 fn json(text: &str) -> Value {
