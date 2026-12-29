@@ -116,7 +116,7 @@ Of a change, and of what a sale would cost:
    window must also be ones this host reads, from the year 1000 on. The TypeScript also takes what only
    JavaScript does, and earlier years.
 3. A connection or a commit that was lost is 500, and so is an event in the history that nobody writes. The
-   TypeScript answers 400 with the words of the error.
+   TypeScript answers 400.
 4. A stored percentage that is no number is 500 where a sale is priced. It does not stop a change that replaces it.
 5. A history of more than 10,000 events is 500.
 6. The routes of a fee change documents of that fee only. Any other id is refused like one that does not exist.
