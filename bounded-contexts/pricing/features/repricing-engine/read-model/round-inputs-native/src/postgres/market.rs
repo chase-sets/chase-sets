@@ -87,6 +87,7 @@ const EVIDENCE: &str = "SELECT scopes.place, jsonb_build_object(
                AND sale.catalog_item_id = scopes.item
                AND capture.seller_account_id = scopes.seller
                AND capture.currency_code = scopes.currency
+               AND capture.sales_coverage NOT IN ('inconsistent','unknown')
                AND capture.captured_at <= $5::text::timestamptz
                AND sale.sold_at BETWEEN $4::text::timestamptz AND $5::text::timestamptz
              GROUP BY request_id, provider_condition, provider_variant, provider_language,
@@ -134,6 +135,7 @@ const EVIDENCE: &str = "SELECT scopes.place, jsonb_build_object(
            AND catalog_item_id = scopes.item
            AND currency_code = scopes.currency
            AND listings_status = 'observed'
+           AND listings_coverage NOT IN ('inconsistent','unknown')
            AND captured_at <= $5::text::timestamptz
          ORDER BY captured_at DESC, request_id DESC, provider_product_id DESC
          LIMIT 1

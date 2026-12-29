@@ -146,8 +146,13 @@ describe("extractTcgdexAliasCandidates - Japanese set/card with missing English 
     );
 
     expect(byType(candidates, "official-equivalent")).toHaveLength(0);
-    expect(byType(candidates, "set-equivalent").every((c) => c.aliasLanguageCode === "ja")).toBe(true);
-    expect(byType(candidates, "series-equivalent").every((c) => c.aliasLanguageCode === "ja")).toBe(true);
+    // The native set and series names are kept, and no English one is guessed.
+    expect(byType(candidates, "set-equivalent")).toEqual([
+      expect.objectContaining({ aliasText: "トリプレットビート", aliasLanguageCode: "ja" }),
+    ]);
+    expect(byType(candidates, "series-equivalent")).toEqual([
+      expect.objectContaining({ aliasText: "スカーレット&バイオレット", aliasLanguageCode: "ja" }),
+    ]);
     // No reliable English species name without an English mirror.
     expect(byType(candidates, "species-name")).toHaveLength(0);
     // Native names are still preserved.
