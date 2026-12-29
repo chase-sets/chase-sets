@@ -13,8 +13,8 @@
     "src/postgres/publish.rs": "ebf4b1ce5ffa54e7510d06867df84dc8904ad8c0bec363a9247a2c2985074741",
     "src/postgres/whole.rs": "eacc9bdf007a19211fe58a6863bca878d79b25c205f5e5d71fef00e47caa59d1",
     "src/publication.rs": "40eb6e3d53f1b8a6214a2a90f58116afe5ee7e69fada2d2cbd0624ec4e20b77b",
-    "src/selection.rs": "a9000d55d718e9966b07615e2aedb2c0266531044ad5d13e49586a54e0f4f09c",
-    "src/tests.rs": "9f51dc3201f0dd9d10f14e444ca2716d73bfe99984b8c6a9831c4b83c0c797b5",
+    "src/selection.rs": "61d0cfd477bcbbde1ace1485ea1414846bd1248537f478110b71586aa8f2bc8d",
+    "src/tests.rs": "1472cea31e9eb53d0769f143e3244e9e9ffa8c68961160784356bbb1ee5d9206",
     "src/tests/publishing.rs": "4fdd0740ee5415b3e89aecc5fb8ca4f0b294da752b72250f4f58f106a2096c2e"
   }
 }

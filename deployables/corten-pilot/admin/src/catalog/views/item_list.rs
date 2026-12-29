@@ -96,12 +96,10 @@ pub(super) fn ItemTitle<'a>(t: Cat, title: &'a str, id: &'a str, status: &'a str
     }
 }
 
-/// What the items page draws besides its rows: a create form that came back (drawn open), the
-/// toast, whether the viewer may change the items, a dialog that answers (drawn open), and the
-/// job the page follows.
+/// What the items page draws besides its rows: a create form that came back (drawn open), whether
+/// the viewer may change the items, a dialog that answers (drawn open), and the job the page follows.
 pub struct ItemParts<'a> {
     pub create: Option<Draft<ItemInput>>,
-    pub notice: Option<String>,
     pub manage: bool,
     pub dialog: Option<ItemDialog<'a>>,
     pub job: Option<Followed<'a>>,
@@ -115,7 +113,7 @@ pub fn item_list<'a>(
     screen: &'a ListScreen<ItemRow, ItemPreview>,
     parts: ItemParts<'a>,
 ) -> impl Render + 'a {
-    let ItemParts { create, notice, manage, dialog, job } = parts;
+    let ItemParts { create, manage, dialog, job } = parts;
     let open = create.is_some();
     let create = create.unwrap_or_else(|| Draft::new(ItemInput::blank()));
     let title = t.item_list_catalog_items();
@@ -219,7 +217,7 @@ pub fn item_list<'a>(
                 p={p}
                 id={ids::CREATE_DIALOG}
                 title={t.item_list_create_catalog_item()}
-                description={None}
+                description={Some(p.catalog_item_new_about())}
                 open={open}
                 close={p.catalog_close()}
             >
@@ -238,7 +236,7 @@ pub fn item_list<'a>(
         if let Some(followed) = job {
             <JobDialog t={t} p={p} job={followed.job} label={followed.label} live={followed.live.as_deref()} />
         }
-        <Toasts p={p} notice={notice.as_ref()} />
+        <Toasts p={p} notice={None} />
     }
 }
 
@@ -444,7 +442,6 @@ pub fn ItemForm<'a, I: Id + AttrValue + Copy>(t: Cat, id: I, action: &'a str, fo
             {form.errors.form_message()}
             <input type="hidden" name={f.item_id} value={&form.input.item_id}>
             <Input label={t.item_list_language_code()} name={f.language_code} value={&form.input.language_code} errors={&e} />
-            <Input label={t.item_list_description()} name={f.description} value={&form.input.description} errors={&e} />
             <div class={Footer}>
                 <button type="submit" class={small::primary()}>{t.item_list_create()}</button>
             </div>

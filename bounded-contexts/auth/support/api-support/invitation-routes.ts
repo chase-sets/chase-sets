@@ -31,6 +31,7 @@ import {
 import { verifyPasskeyRegistration } from "../auth-support/webauthn";
 import { getSafeSameSitePath } from "../auth-support/same-site-path";
 import { startInteractiveAuth, type AuthServices } from "../runtime-support/services";
+import { isUserUnavailable, UserUnavailableError } from "../runtime-support/user-availability";
 import {
   createIdentityMutations,
   createOwnedUserDisplayName,
@@ -40,6 +41,7 @@ import {
   readRegistrationConsentRejection,
   readIdentityDisplayNameRejection,
   resolveUnaffirmedRegistrationConsent,
+  userUnavailable,
   type AuthApiApp,
 } from "./support";
 import { qualifiesForFoundersWindow, screenRegistrationEmailDomain } from "./registration-gates";
@@ -308,6 +310,7 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
         }
         return c.json(result);
       } catch (error) {
+        if (error instanceof UserUnavailableError) return c.json(userUnavailable(), 403);
         if (error instanceof InvitationAttemptError)
           return c.json(
             { error: { code: error.code, message: t("auth.invitationAttempt.safeRecovery") } },
@@ -373,6 +376,7 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
 
     // Read before the passkey ceremony so a failed wave lookup cannot spend the challenge.
     const existingUser = await services.identity.getUserByEmail(invitation.email);
+    if (isUserUnavailable(existingUser)) return c.json(userUnavailable(), 403);
     const foundersBetaAccessStartedAt =
       !existingUser && (await qualifiesForFoundersWindow(services, invitation.email))
         ? new Date().toISOString()

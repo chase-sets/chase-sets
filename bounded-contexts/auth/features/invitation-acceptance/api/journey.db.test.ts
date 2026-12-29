@@ -18,6 +18,7 @@ import {
   seedAcceptance,
 } from "../../../../identity/features/invitations/api/acceptance-test-support";
 import { createAuthServices } from "../../../support/runtime-support/services";
+import { UserUnavailableError } from "../../../support/runtime-support/user-availability";
 import { insertChallenge, upsertPasswordCredential } from "../../../support/auth-support/store";
 import { acceptInvitationAttempt, lookupInvitationAttempt } from "./journey";
 import { readAttempt } from "./attempt-store";
@@ -152,6 +153,21 @@ const request = new Request("http://localhost/invite/ivt_invited");
       (await pools.auth.query("SELECT event_id FROM event_store_events WHERE event_type = 'auth.session.started'"))
         .rows,
     ).toEqual([]);
+  });
+  it("refuses a suspended recipient before the attempt starts", async () => {
+    const f = await fixture("password", true);
+    await pools.auth.query(
+      "INSERT INTO auth_identity_users (user_id, display_name, given_name, family_name, primary_email, status) VALUES ('usr_recipient','Recipient','','','recipient@example.com','suspended')",
+    );
+    const identityEvents = () =>
+      pools.identity.query("SELECT event_id FROM event_store_events ORDER BY global_position");
+    const before = (await identityEvents()).rows;
+    await expect(
+      acceptInvitationAttempt(f.services, f.client, f.input, request, acceptanceContext),
+    ).rejects.toBeInstanceOf(UserUnavailableError);
+    expect((await identityEvents()).rows).toEqual(before);
+    expect(await readAttempt(f.services.eventStore, attemptId, acceptanceContext)).toBeNull();
+    expect((await pools.auth.query("SELECT credential_id FROM identity_password_credentials")).rows).toEqual([]);
   });
   it("F4 second-Consent activation between preflight and registration refuses without partials on deterministic retry", async () => {
     const f = await fixture("password", false);

@@ -1126,7 +1126,7 @@ pub fn cart_page<'a>(t: CartMsg, p: Pilot, screen: &'a CartScreen, notice: Optio
                                 <p>{t.page_fulfillment_needs_review_description_many(blocked)}</p>
                             }
                         </CartNotice>
-                    } else if screen.offer() && matches!(screen.delivery, crate::cart::Delivery::Plain) {
+                    } else if !paused && screen.offer() && matches!(screen.delivery, crate::cart::Delivery::Plain) {
                         <cart_item::SavingsOffer
                             title={&offer_title}
                             description={t.page_optimization_available_description()}
@@ -1141,7 +1141,7 @@ pub fn cart_page<'a>(t: CartMsg, p: Pilot, screen: &'a CartScreen, notice: Optio
                         }
                     </CartList>
                 </cart_item::CartReview>
-                <OrderSummary t={t} screen={screen} document />
+                <OrderSummary t={t} screen={screen} paused={paused} document />
             </CartStack>
         }
     }

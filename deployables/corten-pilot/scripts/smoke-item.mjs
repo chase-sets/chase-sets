@@ -1,5 +1,5 @@
 // Uses a catalog item's page in a browser as a signed-in platform admin, with JavaScript and
-// without it, against the real platform API. A draft made for the run is opened from the list and
+// without it, against the real platform API. A draft made for the run opens on its own page and is
 // changed through every dialog: the publish refused without a blueprint (and Recheck), a
 // blueprint, the description, tags, image URLs (two lines), an image fallback (refused JSON, then
 // saved and cleared), both kinds of external reference, a field value (the dialog the server
@@ -31,11 +31,8 @@ async function landed(page, what, shown) {
 }
 
 async function settled(page) {
-  const start = Date.now();
-  while ((await page.getByText("Your change is saved").count()) && Date.now() - start < 90_000) {
-    await page.waitForTimeout(2_000);
-    await page.reload();
-  }
+  const saved = page.getByRole("heading", { name: "Your change is saved" });
+  await saved.waitFor({ state: "hidden", timeout: 90_000 });
 }
 
 async function navigated(page) {
@@ -164,23 +161,14 @@ let id = "";
   await page.getByRole("button", { name: "New Catalog Item" }).click();
   const create = page.locator("#catalog-create-dialog");
   id = await create.locator('input[name="item_id"]').inputValue();
-  await create.getByLabel("Description").fill(`Smoke ${stamp}`);
+  check(
+    await create.getByText("The item's name comes from those details.").isVisible(),
+    "the dialog says where the name comes from",
+  );
   await create.getByRole("button", { name: "Create" }).click();
-  await page.waitForURL((u) => u.searchParams.get("done") === "created");
-  // The create's own navigation can still be settling, and a goto then is aborted.
-  await navigated(page);
-  for (let i = 0; i < 30; i += 1) {
-    await page.goto(`${base}/catalog/catalog-items?search=${id}`);
-    await navigated(page);
-    if ((await page.locator("#catalog-rows tbody tr").count()) === 1) break;
-    await page.waitForTimeout(2_000);
-  }
-  await page
-    .getByRole("row", { name: new RegExp(id) })
-    .getByRole("link", { name: "View" })
-    .click();
-  await navigated(page);
-  check(new URL(page.url()).pathname === `/catalog/catalog-items/${id}`, "the list's View opens the pilot's page");
+  await done(page, "created");
+  check(new URL(page.url()).pathname === `/catalog/catalog-items/${id}`, "Create opens the new item's page");
+  check(await page.getByText("Catalog item created").isVisible(), "with its toast");
   check((await page.locator("h1").textContent()) === "Untitled item", "the draft has no title yet");
   check(await page.getByText(id, { exact: true }).first().isVisible(), "and its id is beside that");
 
@@ -219,6 +207,14 @@ let id = "";
   await dialog(page, "item-metadata-dialog", "Edit Description", [["Description", `Smoke ${stamp} described`]], "Save");
   await done(page, "metadata_revised");
   await landed(page, "the new description", () => page.getByText(`Smoke ${stamp} described`).isVisible());
+  const search = await ctx.newPage();
+  for (const text of [`${stamp} DESCRIBED`, id]) {
+    await search.goto(`${base}/catalog/catalog-items?search=${encodeURIComponent(text)}`);
+    await navigated(search);
+    const found = search.getByRole("row", { name: new RegExp(id) });
+    check(await eventually(search, async () => (await found.count()) === 1), `the list finds it by "${text}"`);
+  }
+  await search.close();
 
   // Tags, and image URLs on two lines.
   await dialog(page, "item-tags-dialog", "Set Tags", [["Tags", ` smoke , ${stamp} `]], "Save");

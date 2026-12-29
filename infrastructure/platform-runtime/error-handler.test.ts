@@ -1,5 +1,6 @@
 import type { Context } from "hono";
 import { describe, expect, it, vi } from "vitest";
+import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 import { errorHandler } from "./error-handler";
 
 class TestDomainError extends Error {
@@ -25,6 +26,25 @@ describe("error handler", () => {
         message: "Invalid field.",
       },
     });
+  });
+
+  it("answers a stored value this release does not know as an internal error", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const error = new TestDomainError(
+      unhandledVariantMessage({ type: "test.record.repainted", data: { name: "Ada" } }),
+    );
+
+    try {
+      const response = errorHandler(error, testContext);
+      const body = await response.json();
+
+      expect(response.status).toBe(500);
+      expect(body).toMatchObject({ error: { code: "internal_error" } });
+      expect(JSON.stringify(body)).not.toContain("test.record.repainted");
+      expect(consoleError).toHaveBeenCalledWith("Unhandled error:", error);
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 
   it("maps event-store concurrency conflicts to conflict responses", async () => {

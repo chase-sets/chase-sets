@@ -19,15 +19,12 @@ function check(ok, what) {
 }
 
 // After a write the page waits for the write's projection; when the API's freshness wait runs
-// out it answers "preparing" (503) and asks for a refresh. Do what it asks, for up to 90 s.
+// out it answers that the change is saved (503) and opens the page itself. Wait for that, up to 90 s.
 let pending = 0;
 async function settled(page) {
-  const start = Date.now();
-  while ((await page.getByText("Your change is saved").count()) && Date.now() - start < 90_000) {
-    pending += 1;
-    await page.waitForTimeout(2_000);
-    await page.reload();
-  }
+  const saved = page.getByRole("heading", { name: "Your change is saved" });
+  if (await saved.count()) pending += 1;
+  await saved.waitFor({ state: "hidden", timeout: 90_000 });
 }
 
 async function navigated(page) {

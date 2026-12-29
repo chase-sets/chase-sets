@@ -340,6 +340,7 @@ fn snapshot(id: &str, status: &str, lines: &[Presented], decision: &str, offer: 
 fn cart(session: &str) -> Value {
     let charizard = [("lst_chase_charizard", "Chase Sets", "399.99"), ("lst_vault_charizard", "Card Vault", "389.00")];
     match session {
+        _ if session.starts_with("counting_quoted") => cart("delivered"),
         "delivered" | "quote_down" | "mismatched" | "wrong_revision" | "missing_switch" => {
             let mut ordinary = cart("buyer");
             let r = &mut ordinary["readiness"];
@@ -482,6 +483,45 @@ fn cart(session: &str) -> Value {
 
 fn refusal(status: StatusCode, code: &str, message: &str) -> Response {
     (status, Json(json!({ "error": { "code": code, "message": message } }))).into_response()
+}
+
+/// How many of `line` the cart of a session named `counting...` holds: one until a write says so.
+fn in_cart(stand: &Stand, session: &str, line: &str) -> u64 {
+    stand.kept.lock().unwrap().get(&format!("quantity:{session}:{line}")).and_then(Value::as_u64).unwrap_or(1)
+}
+
+/// What a `counting...` cart holds, as its snapshots and the checkouts started from them name it.
+fn cart_version(stand: &Stand, session: &str) -> String {
+    format!("{}x{}", in_cart(stand, session, "cli_pikachu"), in_cart(stand, session, "cli_charizard"))
+}
+
+/// The cart of a `counting...` session with what its writes made of it; any other as it is.
+fn counted(stand: &Stand, session: &str, mut cart: Value) -> Value {
+    if !session.starts_with("counting") {
+        return cart;
+    }
+    let mut count = 0;
+    let items = cart["items"].as_array_mut().unwrap();
+    for line in items.iter_mut() {
+        let quantity = in_cart(stand, session, line["line_id"].as_str().unwrap());
+        line["quantity"] = json!(quantity);
+        count += quantity;
+    }
+    items.retain(|line| line["quantity"] != 0);
+    cart["count"] = json!(count);
+    let version = cart_version(stand, session);
+    for at in [
+        "/readiness/loaded/snapshotId",
+        "/readiness/declined/snapshotId",
+        "/readiness/accepted/snapshotId",
+        "/deliveredQuote/current/snapshotId",
+        "/deliveredQuote/alternative/snapshotId",
+    ] {
+        if let Some(id) = cart.pointer_mut(at).filter(|id| id.is_string()) {
+            *id = json!(format!("{}_{version}", id.as_str().unwrap()));
+        }
+    }
+    cart
 }
 
 fn written(status: StatusCode, id: &str) -> Response {
@@ -654,6 +694,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // A buyer: any account has a cart, and none of these may see inventory.
             // `stale`'s session ends before its cart write is sent.
             "other" | "buyer" | "collector" | "blocked" | "empty" | "stale" | "unpresented" | "supply_waiting" => actor(&[]),
+            // Buyers whose cart writes change what the cart holds (`counted`).
+            _ if session.starts_with("counting") => actor(&[]),
             // A buyer whose cart cannot be read.
             "cart_down" => actor(&[]),
             "delivered" | "quote_down" | "mismatched" | "wrong_revision" | "missing_switch" => actor(&[]),
@@ -1292,7 +1334,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         if session == "quote_down" {
             return StatusCode::SERVICE_UNAVAILABLE.into_response();
         }
-        return Json(quoted_cart(session)).into_response();
+        return Json(counted(&stand, session, quoted_cart(session))).into_response();
     }
     if uri.path() == CART {
         return match waits_for(&headers).as_deref() {
@@ -1303,7 +1345,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
                 "Projection read model did not catch up to the requested write receipt before the freshness timeout.",
             ),
             Some("44") => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-            _ => Json(cart(session)).into_response(),
+            _ => Json(counted(&stand, session, cart(session))).into_response(),
         };
     }
     if let Some(answer) = cart_commands(&stand, session, &method, uri.path(), &headers, &body) {
@@ -1312,7 +1354,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     if let Some(answer) = wallet_of(session, uri.path()) {
         return answer;
     }
-    if let Some(answer) = checkout_sessions(&stand, &method, &uri, &headers, &body) {
+    if let Some(answer) = checkout_sessions(&stand, session, &method, &uri, &headers, &body) {
         return answer;
     }
     if let Some(answer) = account_payments(session, &method, &uri, &headers, &body) {
@@ -1508,11 +1550,13 @@ fn checkout(stand: &Stand, session: &str, method: &Method, path: &str, body: &st
             let decisions: Value = serde_json::from_str(body).unwrap_or_default();
             let decision = decisions["optimization"]["decision"].as_str().unwrap_or("none");
             let id = match (session, decision) {
-                ("delivered", "accepted") => "cr_accepted",
-                ("delivered", "declined") => "cr_declined",
-                _ => "cr_fresh",
+                (_, "none") if session.starts_with("counting") => format!("cr_loaded_{}", cart_version(stand, session)),
+                _ if session.starts_with("counting") => format!("cr_{decision}_{}", cart_version(stand, session)),
+                ("delivered", "accepted") => "cr_accepted".to_owned(),
+                ("delivered", "declined") => "cr_declined".to_owned(),
+                _ => "cr_fresh".to_owned(),
             };
-            let mut readiness = snapshot(id, "ready", &[], decision, true);
+            let mut readiness = snapshot(&id, "ready", &[], decision, true);
             // `empty`'s cart has no line of its own.
             readiness["lineCount"] = json!(if session == "empty" { 0 } else { 2 });
             Json(json!({ "readiness": readiness })).into_response()
@@ -1531,7 +1575,15 @@ fn checkout(stand: &Stand, session: &str, method: &Method, path: &str, body: &st
             let receipt = r#"[{"sourceContextName":"checkout","maxGlobalPosition":"9","eventIds":["evt_1"]}]"#;
             let receipt = percent_encoding::utf8_percent_encode(receipt, percent_encoding::NON_ALPHANUMERIC).to_string();
             let headers = [("chase-sets-commit-position", "9".to_owned()), ("chase-sets-commit-receipt", receipt)];
-            (StatusCode::CREATED, headers, Json(json!({ "session_id": "chk_1", "status": "started" }))).into_response()
+            // A `counting...` cart's checkout is named after the cart it was started from.
+            let sent: Value = serde_json::from_str(body).unwrap_or_default();
+            let from =
+                sent["source"]["readinessSnapshotId"].as_str().and_then(|id| id.rsplit_once('_')).map(|(_, version)| version);
+            let id = match from {
+                Some(version) if session.starts_with("counting") => format!("chk_cart_{version}"),
+                _ => "chk_1".to_owned(),
+            };
+            (StatusCode::CREATED, headers, Json(json!({ "session_id": id, "status": "started" }))).into_response()
         }
         _ => return None,
     })
@@ -1543,6 +1595,11 @@ fn checkout_session(id: &str) -> Value {
     let mut session: Value = serde_json::from_str(CHECKOUT_SESSION).unwrap();
     session["session_id"] = json!(id);
     match id {
+        // Started from a cart (`cart_version`).
+        id if id.starts_with("chk_cart_") => {
+            session["source_type"] = json!("cart");
+            session["lines"][0]["cartLineId"] = json!("cli_pikachu");
+        }
         // A purchase intent: an offer of $24.50, and no preview (it makes no order).
         "chk_offer" => {
             session["source_type"] = json!("offer-intent");
@@ -1640,7 +1697,20 @@ const CHECKOUT_SESSIONS: &str = "/api/marketplace/account/checkout-sessions/";
 /// it started (`payment_start_ambiguous`), though it recorded `pay_1`. Payments' record of a
 /// session's payment (`payment-start`) names `pay_1` for `chk_startlost`, `chk_lostpay` once its
 /// Pay now went and `chk_ordered_paid`; `chk_ordered_unsure` cannot tell; any other has none.
-fn checkout_sessions(stand: &Stand, method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Option<Response> {
+///
+/// `chk_cart_2x1` was started from a cart of two and one (`cart_version`): once the cart holds
+/// anything else, every read and write of it is refused as stale. `chk_split_stale`'s packages
+/// changed, and `chk_unready`'s cart can no longer be sent. `chk_paying_<code>` reads until Pay now,
+/// which is refused with that code, as every read after it is. `chk_paying_lost_<code>`'s Pay now has
+/// no answer, and every read after it is refused with the code.
+fn checkout_sessions(
+    stand: &Stand,
+    session: &str,
+    method: &Method,
+    uri: &Uri,
+    headers: &HeaderMap,
+    body: &str,
+) -> Option<Response> {
     let path = uri.path();
     if path == "/api/settlement/wallet" {
         return Some(Json(json!({ "available_balance_amount": "25.00", "currency_code": "USD" })).into_response());
@@ -1737,6 +1807,27 @@ fn checkout_sessions(stand: &Stand, method: &Method, uri: &Uri, headers: &Header
     }
     let rest = path.strip_prefix(CHECKOUT_SESSIONS)?;
     let (id, write) = rest.split_once('/').unwrap_or((rest, ""));
+    let changed =
+        |code: &str| refusal(StatusCode::BAD_REQUEST, code, "Cart readiness changed. Review your cart before checkout.");
+    match id {
+        _ if id.strip_prefix("chk_cart_").is_some_and(|version| version != cart_version(stand, session)) => {
+            return Some(changed("readiness_snapshot_stale"));
+        }
+        "chk_split_stale" => return Some(changed("split_group_handoff_stale")),
+        "chk_unready" => return Some(changed("unresolved_fulfillment")),
+        _ => {}
+    }
+    if let Some(code) = id.strip_prefix("chk_paying_") {
+        let (lost, code) = code.strip_prefix("lost_").map_or((false, code), |code| (true, code));
+        let paid = format!("paying:{id}");
+        if write == "confirm" {
+            stand.kept.lock().unwrap().insert(paid, json!({}));
+            return Some(if lost { StatusCode::BAD_GATEWAY.into_response() } else { changed(code) });
+        }
+        if stand.kept.lock().unwrap().contains_key(&paid) {
+            return Some(changed(code));
+        }
+    }
     if *method == Method::GET && write.is_empty() {
         return Some(match id {
             "chk_gone" => refusal(StatusCode::NOT_FOUND, "not_found", "Checkout session not found."),
@@ -2303,6 +2394,25 @@ fn cart_commands(stand: &Stand, session: &str, method: &Method, path: &str, head
     }
     if has("cli_unknown") {
         return Some(StatusCode::SERVICE_UNAVAILABLE.into_response());
+    }
+    if session.starts_with("counting") {
+        for command in sent["commands"].as_array().into_iter().flatten() {
+            let quantity = match command["type"].as_str() {
+                Some("quantity") => command["quantity"].clone(),
+                Some("remove") => json!(0),
+                _ => continue,
+            };
+            // Seven is more than there are, and nine's answer is lost with nothing kept.
+            match quantity.as_u64() {
+                Some(7) => {
+                    return Some(refusal(StatusCode::UNPROCESSABLE_ENTITY, "validation_failed", "Only 2 are available."));
+                }
+                Some(9) => return Some(StatusCode::SERVICE_UNAVAILABLE.into_response()),
+                _ => {}
+            }
+            let line = command["lineId"].as_str().unwrap_or_default();
+            stand.kept.lock().unwrap().insert(format!("quantity:{session}:{line}"), quantity);
+        }
     }
     let vector: Vec<Value> = lines
         .iter()
@@ -4237,6 +4347,24 @@ async fn add_funds() {
     .unwrap();
     server.abort();
     assert!(status.success(), "add funds: {status}");
+}
+
+/// Check out pressed while a cart change is on its way, and what becomes of both.
+#[tokio::test]
+#[ignore = "requires Playwright Chromium; run explicitly for cart and checkout changes"]
+async fn cart_checkout() {
+    let (_stand, config) = Pilot::fixture(Stand::default()).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(corten::serve_on(vec![listener], app(config)));
+    let status = tokio::task::spawn_blocking(move || {
+        std::process::Command::new("node").args(["../scripts/smoke-cart-checkout.mjs", &origin]).status()
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    server.abort();
+    assert!(status.success(), "cart checkout: {status}");
 }
 
 /// Exercise the real shell, handlers and styles against the same loopback API as the router tests.
@@ -6916,6 +7044,31 @@ async fn a_lost_answer_is_looked_up_once_and_one_not_found_pauses_the_cart_until
     let fieldsets = fieldsets(&html);
     assert_eq!(fieldsets.len(), 5, "two steppers, two removes, one lock: {html}");
     assert!(fieldsets.iter().all(|f| f.contains("disabled")), "every line write is paused: {html}");
+}
+
+/// The change may still land after a checkout started from the cart as it is drawn here, so the
+/// one way on is the cart read again, which offers both ways to check out.
+#[tokio::test]
+async fn a_ready_cart_checks_out_only_once_a_change_that_got_no_answer_is_settled() {
+    let pilot = Pilot::new().await;
+    let ways = |html: &str| {
+        let ways = forms_to(html, "/account/cart/checkout");
+        (ways.iter().filter(|f| f.contains("Check out")).count(), ways.iter().filter(|f| f.contains("Use lower price")).count())
+    };
+    let body = format!("attempt={}&line_id=cli_pikachu&quantity=9", new_attempt());
+    for scripted in [false, true] {
+        let (status, _, html) = pilot.send(post(QUANTITY, "counting_paused", &body, scripted)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{html}");
+        assert!(html.contains(r#"data-attempt="ambiguous""#), "{html}");
+        assert!(!text(&html).contains("Some items need attention"), "the cart is ready: {html}");
+        assert_eq!(ways(&html), (0, 0), "no checkout from a cart that may still change: {html}");
+        assert!(!html.contains("lower price") && !html.contains(r#"href="/checkout"#), "{html}");
+        let bar = html.split_once(r#"aria-label="Check out""#).expect("the bar").1;
+        assert!(bar.contains(r#"href="/account/cart">Refresh cart<"#), "the bar leads to the cart: {bar}");
+    }
+    let (status, _, html) = pilot.send(get(CART_SCREEN, Some("counting_paused"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert_eq!(ways(&html), (1, 1), "the cart read again checks out: {html}");
 }
 
 #[tokio::test]
@@ -25346,6 +25499,73 @@ async fn a_session_that_is_not_the_buyers_checkout_says_what_it_is() {
     assert!(!html.contains("Marketplace error"), "{html}");
     let calls: Vec<String> = pilot.stand.calls.lock().unwrap()[before..].iter().map(|c| c.path.clone()).collect();
     assert!(!calls.iter().any(|p| p.contains("checkout-sessions")), "{calls:?}");
+}
+
+/// An old tab, Back, or a cart changed while its checkout was starting: Checkout refuses every read
+/// and write of a checkout whose cart is no longer the one it was started from, and there is nothing
+/// to mend here. The page says so and leads to the cart.
+#[tokio::test]
+async fn a_checkout_whose_cart_changed_since_it_started_says_so_and_leads_to_the_cart() {
+    let pilot = Pilot::new().await;
+    let says_so = |what: &str, status: StatusCode, html: &str| {
+        assert_eq!(status, StatusCode::CONFLICT, "{what}: {html}");
+        let page = text(html);
+        assert!(page.contains("Your cart changed after this checkout was started"), "{what}: {page}");
+        assert!(page.contains("Your payment has not started."), "{what}: {page}");
+        assert!(!page.contains("unavailable") && !page.contains("readiness"), "{what}: {page}");
+        let main = main_content_of(html);
+        let cart = main.find(r#"href="/account/cart""#).expect("a way to the cart");
+        assert!(main.find(r#"href="/search""#).is_none_or(|browse| cart < browse), "the cart first: {what}: {main}");
+    };
+    for id in ["chk_cart_3x1", "chk_split_stale", "chk_unready"] {
+        let at = format!("/checkout/buy/session/{id}");
+        for session in ["payer", "guest"] {
+            for path in [at.clone(), format!("{at}?afterWrite={}", receipt_at("9")), format!("{at}/confirmation")] {
+                let (status, _, html) = pilot.send(get(&path, Some(session))).await;
+                says_so(&format!("{session} reads {path}"), status, &html);
+            }
+        }
+        let before = checkout_writes(&pilot).len();
+        for intent in ["refresh-checkout-preview", "confirm-checkout"] {
+            let body = checkout_body(&format!("intent={intent}"));
+            let (status, _, html) = pilot.send(post(&at, "payer", &body, false)).await;
+            says_so(&format!("{intent} of {id}"), status, &html);
+        }
+        assert_eq!(checkout_writes(&pilot).len(), before, "nothing is written to it");
+    }
+    // The same address is the checkout while the cart is as it was.
+    let (status, _, html) = pilot.send(get("/checkout/buy/session/chk_cart_1x1", Some("payer"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+}
+
+/// The cart can change between the page and Pay now. A Pay now that was refused for it started no
+/// payment, and the page says so. One that got no answer may have, so its page says neither.
+#[tokio::test]
+async fn pay_now_refused_for_a_changed_cart_says_nothing_was_paid_and_one_with_no_answer_does_not() {
+    const CHANGED: &str = "Your cart changed after this checkout was started";
+    const NOT_STARTED: &str = "Your payment has not started.";
+    let with_card = Pilot::new().await;
+    let without_card = Pilot::configured(|config| config.stripe_publishable_key = None).await;
+    for (pilot, card) in [(&with_card, format!("&{CARD_TOKEN}")), (&without_card, String::new())] {
+        let body = checkout_body(&format!("intent=confirm-checkout{card}"));
+        for code in ["readiness_snapshot_stale", "split_group_handoff_stale", "unresolved_fulfillment"] {
+            for lost in ["", "lost_"] {
+                let at = format!("/checkout/buy/session/chk_paying_{lost}{code}");
+                let confirms = || checkout_writes(pilot).iter().filter(|(write, _)| write == "confirm").count();
+                let before = confirms();
+                let (status, _, html) = pilot.send(post(&at, "payer", &body, false)).await;
+                assert_eq!(confirms(), before + 1, "{at}: Pay now is sent, and once");
+                let page = text(&html);
+                if lost.is_empty() {
+                    assert_eq!(status, StatusCode::CONFLICT, "{at}: {html}");
+                    assert!(page.contains(CHANGED) && page.contains(NOT_STARTED), "{at}: {page}");
+                } else {
+                    assert_eq!(status, StatusCode::BAD_GATEWAY, "{at}: {html}");
+                    assert!(!page.contains(CHANGED) && !page.contains(NOT_STARTED), "{at}: {page}");
+                }
+            }
+        }
+    }
 }
 
 #[tokio::test]
