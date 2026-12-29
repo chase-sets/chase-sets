@@ -1,6 +1,6 @@
 //! How an account packs and sends its channel orders: `shipping-preferences.ts`.
 
-use crate::{NAME, setup::acting_for};
+use crate::setup::acting_for;
 use chase_sets_api_mounts::{
     Answer, Call, Failed, coerce,
     rows::{Bind, all, unread},
@@ -335,8 +335,8 @@ pub async fn save(db: &Pool, ordering: &Pool, call: Call) -> Result<Answer, Fail
     };
     let stored = append_all(&mut db.session().await?, &[append]).await;
     match stored {
-        Ok(stored) => {
-            call.commits.record(NAME, &stored.concat());
+        // The answer names no commit: only a command handler's does.
+        Ok(_) => {
             let now = Some((preferences, version + 1));
             Ok(Answer::ok(told(&rules, now)))
         }

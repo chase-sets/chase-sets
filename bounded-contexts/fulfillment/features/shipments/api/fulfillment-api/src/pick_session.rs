@@ -2,7 +2,6 @@
 //! and `pick-session.ts`.
 
 use crate::{
-    NAME,
     pick_list::{Count, Counts, List, Sort, Stop, record_stream, select},
     pick_queue::{self, Asks, Queue, is_cursor, is_hex},
     pick_sources::Sources,
@@ -11,7 +10,7 @@ use crate::{
     text,
 };
 use chase_sets_api_mounts::{
-    Answer, Call, Caller, Commits, Failed, coerce,
+    Answer, Call, Caller, Failed, coerce,
     rows::{Bind, all, unread},
 };
 use chase_sets_event_store::{
@@ -323,7 +322,6 @@ pub async fn session(
         db,
         sources,
         context: &context,
-        commits: &call.commits,
     };
     match work.session(asked).await {
         Ok(told) => Ok(Answer::ok(told)),
@@ -463,7 +461,6 @@ struct Work<'a> {
     db: &'a Pool,
     sources: &'a Sources,
     context: &'a Context,
-    commits: &'a Commits,
 }
 
 impl Work<'_> {
@@ -727,9 +724,8 @@ impl Work<'_> {
 
     async fn append(&self, appends: &[Append<'_>]) -> Result<(), StoreError> {
         let mut session = self.db.session().await?;
-        let stored = append_all(&mut session, appends).await?;
-        self.commits.record(NAME, &stored.concat());
-        Ok(())
+        // The answer names no commit: only a command handler's does.
+        append_all(&mut session, appends).await.map(drop)
     }
 }
 

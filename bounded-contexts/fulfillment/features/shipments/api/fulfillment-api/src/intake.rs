@@ -23,6 +23,10 @@ use chase_sets_projection_runner::{
 use http::StatusCode;
 use serde_json::{Map, Value, json};
 
+fn has_digit(text: &str) -> bool {
+    text.bytes().any(|byte| byte.is_ascii_digit())
+}
+
 /// `getUnidentifiedReturnPackage`, of what is needed here.
 const PACKAGE: &str = "\
 SELECT facility_id
@@ -176,8 +180,11 @@ impl Correction {
         asked(!user.is_empty(), NO_CORRECTOR)?;
         let received = match received.as_str().map(time::parse) {
             Some(Parsed::Ms(received)) => Some(received),
-            Some(Parsed::Unknown) => return Err(unread().into()),
-            Some(Parsed::NaN) | None => None,
+            // Words alone are no time in any JavaScript engine.
+            Some(Parsed::Unknown) if received.as_str().is_some_and(has_digit) => {
+                return Err(unread().into());
+            }
+            Some(Parsed::Unknown | Parsed::NaN) | None => None,
         };
         let is_later = match (time::parse(at), received) {
             (Parsed::Ms(at), Some(received)) => at >= received,

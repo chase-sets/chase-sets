@@ -268,8 +268,15 @@ async function begins(bench: Bench) {
   const { compare } = bench;
   // As if the owner had never saved one.
   const [stream, aside] = [`fulfillment.seller-shipping-account:${accounts.owner}`, "parity-aside"];
-  for (const table of ["event_store_events", "event_store_streams"])
-    await everywhere(bench, `UPDATE ${table} SET stream_id = $2 WHERE stream_id = $1`, [stream, aside]);
+  await everywhere(
+    bench,
+    `INSERT INTO event_store_streams
+     SELECT (jsonb_populate_record(streams, jsonb_build_object('stream_id', $2::text))).*
+     FROM event_store_streams AS streams WHERE stream_id = $1`,
+    [stream, aside],
+  );
+  await everywhere(bench, "UPDATE event_store_events SET stream_id = $2 WHERE stream_id = $1", [stream, aside]);
+  await everywhere(bench, "DELETE FROM event_store_streams WHERE stream_id = $1", [stream]);
   await everywhere(
     bench,
     "UPDATE event_store_events SET event_id = 'aside_' || event_id WHERE stream_id = $1 AND event_type = $2",
