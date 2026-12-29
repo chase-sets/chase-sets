@@ -121,9 +121,20 @@ fn told(counts: &Map<String, Value>, channels: Vec<Map<String, Value>>) -> Resul
 
 /// `GET /admin/waitlist/campaign-analytics`
 pub async fn read(db: &Pool) -> Result<Answer, Failed> {
-    let counts = rows::all(db, &counts(), &[]).await?;
+    let counts = counted_now(db).await?;
     let channels = rows::all(db, &channels(), &[]).await?;
-    told(counts.first().ok_or_else(rows::unread)?, channels)
+    told(&counts, channels)
+}
+
+/// `evaluateWaveOneAdmissionBar`: whether the campaign brought enough for the first wave.
+pub async fn is_enough(db: &Pool) -> Result<bool, Failed> {
+    let told = told(&counted_now(db).await?, Vec::new())?;
+    Ok(told.body["admissionBar"]["admitted"] == true)
+}
+
+async fn counted_now(db: &Pool) -> Result<Map<String, Value>, Failed> {
+    let rows = rows::all(db, &counts(), &[]).await?;
+    rows.into_iter().next().ok_or_else(rows::unread)
 }
 
 #[cfg(test)]

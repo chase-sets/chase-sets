@@ -2,7 +2,9 @@
 //! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
 //! take the hash the failure names.
 
-use crate::{CONTEXT, campaign, message, promo, routes, standing, waitlist, waves};
+use crate::{
+    CONTEXT, admission, campaign, cohort, message, promo, routes, signup, standing, waitlist, waves,
+};
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
 use serde_json::Value;
@@ -34,6 +36,7 @@ const SYNTHETIC: &str = feature!("waitlist/domain/synthetic-signup.ts");
 const WAVES: &str = feature!("waitlist/domain/wave-policy.ts");
 const ROWS: &str = feature!("waitlist/read-model/queries.ts");
 const LINE: &str = feature!("waitlist/read-model/referral-queue-policy.ts");
+const COHORT: &str = feature!("waitlist/read-model/wave-cohort-policy.ts");
 const BAR: &str = feature!("waitlist/read-model/campaign-admission-bar-policy.ts");
 const PROMO: &str = feature!("promo-bar/read-model/queries.ts");
 
@@ -112,6 +115,36 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             API,
+            "const waitlistCohortQualityRateLimiter =",
+            "});\n",
+            0xa39a_df64_0383_3f4c,
+        ),
+        (
+            API,
+            "function publicEventStoreContext(",
+            FUNCTION,
+            0xc7a8_e341_adfc_c93d,
+        ),
+        (
+            API,
+            "function actorEventStoreContext(",
+            FUNCTION,
+            0x6337_60be_1fb1_faa6,
+        ),
+        (
+            API,
+            "app.post(\"/waitlist/:signupId/cohort-quality\", async (c) => {",
+            ROUTE,
+            0x2ed8_cbdf_8e8b_208b,
+        ),
+        (
+            API,
+            "app.post(\"/waitlist/waves/:waveNumber/admit\", async (c) => {",
+            ROUTE,
+            0x57db_eeab_e4ac_7a47,
+        ),
+        (
+            API,
             "export function createPublicPromoBarRoutes(",
             FUNCTION,
             0x3d64_ea6e_b0a1_f761,
@@ -184,6 +217,18 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             RUNTIME,
+            "    async provideWaitlistCohortQuality(params, context) {",
+            "\n    },\n",
+            0x8fcf_89c8_e184_cedf,
+        ),
+        (
+            RUNTIME,
+            "    async admitWave(params, context) {",
+            "\n    },\n",
+            0x1250_e01e_6f38_22a2,
+        ),
+        (
+            RUNTIME,
             "    async getWaitlistMetrics() {",
             "\n    },\n",
             0x35de_4908_1944_43d5,
@@ -208,9 +253,27 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             SIGNUP,
+            "const emptyCohortQuality:",
+            "\nfunction normalizeCohortQuality(",
+            0xa133_9763_9c0a_daa9,
+        ),
+        (
+            SIGNUP,
+            "    case \"ProvideWaitlistCohortQuality\": {",
+            "\n    default:",
+            0x88a2_5311_4bc8_bbd5,
+        ),
+        (
+            SIGNUP,
             "export const evolveWaitlistSignup:",
             "\n};\n",
             0x2f19_975d_1886_30ae,
+        ),
+        (
+            COMMON,
+            "const waitlistGameSet =",
+            "\nexport function normalizeSource(",
+            0x92dc_6585_f2b0_0a55,
         ),
         (
             COMMON,
@@ -253,6 +316,12 @@ fn the_typescript_is_the_one_this_follows() {
             "export const WAITLIST_REFERRAL_QUEUE_POLICY =",
             "",
             0xb3c4_e627_c8fc_f4f3,
+        ),
+        (
+            COHORT,
+            "function qualifiedSeller(",
+            "",
+            0x5de5_e6d1_a6a9_08ef,
         ),
         (
             BAR,
@@ -367,14 +436,12 @@ const PARTS: [(&str, &str, &str); 6] = [
 ];
 
 /// What is left to the TypeScript. The README says why.
-const LEFT: [&str; 7] = [
+const LEFT: [&str; 5] = [
     "GET /api/public-presence/admin/waitlist/export",
     "GET /api/public-presence/policy-values",
     "POST /api/public-presence/admin/waitlist/referral-link/provision",
     "POST /api/public-presence/analytics/waitlist",
-    "POST /api/public-presence/admin/waitlist/waves/{waveNumber}/admit",
     "POST /api/public-presence/waitlist",
-    "POST /api/public-presence/waitlist/{signupId}/cohort-quality",
 ];
 
 /// What a function registers below `base`, each with its method, and with its parameters as a rule writes
@@ -507,9 +574,12 @@ fn a_read_waits_for_what_the_context_names() {
     assert!(mounts.eq(wanted));
     for rule in CONTEXT.mount.rules {
         let is_for_staff = rule.path.starts_with("/api/public-presence/admin/");
-        let access = match is_for_staff {
-            true => Access::Permission("public-presence.view"),
-            false => Access::Open,
+        let access = match rule.path {
+            "/api/public-presence/admin/waitlist/waves/{waveNumber}/admit" => {
+                Access::Permission("public-presence.manage")
+            }
+            _ if is_for_staff => Access::Permission("public-presence.view"),
+            _ => Access::Open,
         };
         assert_eq!(rule.access, access, "{}", rule.path);
         let waits = match rule.path {
@@ -563,6 +633,33 @@ fn a_message_is_refused_with_the_same_words() {
     assert!(quoted(&tones).eq(message::TONES));
 }
 
+/// The words a signup is refused with, and what its events are called.
+#[test]
+fn a_signup_is_refused_with_the_same_words() {
+    let decided = part(SIGNUP, "export const decideWaitlistSignup:", "\n};\n");
+    let admits = part(
+        RUNTIME,
+        "    async admitWave(params, context) {",
+        "\n    },\n",
+    );
+    let route = part(API, "app.post(\"/waitlist/waves/", ROUTE);
+    let store = include_str!("../../../../../../infrastructure/event-core-postgres/event-store.ts");
+    for (source, words) in [
+        (&*decided, cohort::NOBODY),
+        (&*decided, admission::NOBODY),
+        (&*decided, admission::CHECK),
+        (&*decided, admission::ELSEWHERE),
+        (&*decided, signup::PROVIDED),
+        (&*decided, signup::ADMITTED),
+        (&*admits, admission::TOO_FEW),
+        (&*admits, admission::NOT_READY),
+        (&*route, admission::NO_WAVE),
+        (store, signup::BEHIND),
+    ] {
+        assert!(source.contains(&format!("\"{words}\"")), "{words}");
+    }
+}
+
 #[test]
 fn the_numbers_are_those_of_the_typescript() {
     let names = |list: &str| {
@@ -605,9 +702,4 @@ fn the_waves_at_launch_are_those_of_the_typescript() {
     let keyed: String = keyed.split_whitespace().collect();
     let stored = json(&keyed.replace(",}", "}").replace(",]", "]"));
     assert_eq!(stored, waves::tests::launch());
-    let told = list(&stored["waves"]).iter().map(|wave| waves::Wave {
-        number: wave["waveNumber"].as_i64().unwrap(),
-        invites: wave["inviteCount"].as_i64().unwrap(),
-    });
-    assert!(told.eq(waves::LAUNCH));
 }

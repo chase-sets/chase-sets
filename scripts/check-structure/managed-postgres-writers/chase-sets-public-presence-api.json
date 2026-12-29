@@ -1,18 +1,21 @@
 {
   "dir": "bounded-contexts/public-presence/support/runtime-support/public-presence-api",
-  "holds": "The native Public Presence routes hold the insert, the update and the delete of a message above the shop, and read who signed up for the waitlist, where a signup stands and what the campaign brings.",
+  "holds": "The native Public Presence routes hold the insert, the update and the delete of a message above the shop and the append of what a waitlist signup sells and of its admission to a wave, and read who signed up for the waitlist, where a signup stands and what the campaign brings.",
   "manifest": "a0f786c247c431f808bf25fd26336981d8bae0f7278490ec5068bb796de958fe",
   "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
   "consumers": {
-    "src/addresses.rs": "b2d617f511b54f82f9a5a5333b4a8bf7913f172ec7e8d79c1caf992aa895183b",
-    "src/campaign.rs": "97039518ea91ae71498d767b40ed9eee5dacf7fa5832a80de64d957add9fe2e8",
-    "src/incumbent_tests.rs": "3dddd0a9eb67c79e028b22c60b3cb5bb901e87b418c0e93bfb3c25feb7105c9b",
-    "src/lib.rs": "968ebf1c0fce51a19e296142beac187e3d7a6a970a482cc5e8ba90a4247a53cd",
+    "src/addresses.rs": "9d15687e50f82355c03a7336289ea05d5199e039856a71ea0cd1d08cab4346d1",
+    "src/admission.rs": "4b762af7c8522df21de5e7868721a03fb35b5220b0cd5a1ace0d79a272e45a82",
+    "src/campaign.rs": "4e0be4d2737b3b1269dfae3211a281dd33087612ec482c7f160c6825b3770d08",
+    "src/cohort.rs": "7dea45de8c9a8a711398b4f9c370ddcf85c1b3dcca17333c5bdcc3d30d35f1ed",
+    "src/incumbent_tests.rs": "549f617f5fdbe0da537c11f98fe592113180aa56a736ba5368dba457723f6f02",
+    "src/lib.rs": "e131923d9ab1b5c180304cddb34163da81c699bc7fb1e345376150e0610be4ad",
     "src/message.rs": "2486412458961f901fb235953beaea9e31a204af1e2e9046adbb59dffbc6b63b",
     "src/promo.rs": "ed6ad803dcade840aa684f84ba94c32c8f35e802fbd20392c37861f0d9681b76",
-    "src/routes.rs": "4f8a302a81dd02a5947305464d40907dbf022742a9fcab9471b3db83127d5e31",
-    "src/standing.rs": "2f5c00303e021216087122247db8bf60cc98585d306e7666434cd59f0cf47a62",
-    "src/waitlist.rs": "6753e6b6ee29dab239bc8048131f234a1f01ef36e240cbad17774955ab365728",
-    "src/waves.rs": "0a66595fc9c4096edd8346e5496b30e33edf8c9d6bee9586ea509c2534fda25d"
+    "src/routes.rs": "ba2da2f8d0e279fb22f4d1c095b1b85912344b7e9b9165696886eaa03acbc193",
+    "src/signup.rs": "958b829ddc8647d17ec7dc30f8521f1a9796b82c52df9d0e3fe8fc3e9f271ed8",
+    "src/standing.rs": "738a520b41e48a5bd3f352930689ee6a38b6a8fbca2e75c2578bc95c3adc7ec4",
+    "src/waitlist.rs": "33a6370242c3dfa9e75d401a7c6070e66082818791e9e7b1f05e3790462e887a",
+    "src/waves.rs": "7aa61c9f4695bb0387847f4086a4e8b646bcf9315e0da0487aaf9569096082cd"
   }
 }

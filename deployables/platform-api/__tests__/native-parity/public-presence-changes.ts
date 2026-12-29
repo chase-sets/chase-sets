@@ -124,7 +124,7 @@ async function joins(bench: Bench) {
   const { native: brought } = await compare.same("who brought them", 200, elsewhere(at(standing(host), "nobody")));
   expected(bench, "who brought them", brought, () => brought.json<Row>().referralCount, 5);
   const quality = post(`/waitlist/${one}/cohort-quality`, { games: ["yu-gi-oh"], hasStoreLink: true });
-  await compare.same("what they sell", 200, quality, relay);
+  await compare.same("what they sell", 200, quality);
   await bench.sync();
   for (const path of [`${paths.list}?search=${newcomer}`, paths.list, paths.metrics, paths.campaign])
     await compare.same(`${path} afterwards`, 200, at(path, operator));
@@ -180,9 +180,7 @@ export async function relayed(bench: Bench) {
     ["a file, by nobody", 401, at("/admin/waitlist/export", "nobody")],
     ["a signup that is none", 400, post("/waitlist", "nobody")],
     ["a signup of a machine", 400, post("/waitlist", "nobody", { website: "a" })],
-    ["what someone sells who is not there", 400, post("/waitlist/wls_nobody/cohort-quality", "nobody")],
-    ["a wave, by a seller", 403, post("/admin/waitlist/waves/1/admit", "owner")],
-    ["a wave that is none", 400, post("/admin/waitlist/waves/4/admit", operator)],
+    ["a link for a creator, by a seller", 403, post("/admin/waitlist/referral-link/provision", "owner")],
     ["a change nobody can make", 404, post(`${paths.messages}/pbm_first/show`, operator)],
     ["one message", 404, at(`${paths.messages}/pbm_first`, operator)],
     ["a list with a slash at its end", 404, at(`${paths.list}/`, operator)],
@@ -281,7 +279,7 @@ export async function empty(bench: Bench) {
   const { native } = await compare.same("nobody at all", 200, at(paths.count, "nobody"));
   expected(bench, "nobody at all", native, () => native.json(), { displayCount: null });
   await compare.same("no messages", 200, at(paths.bar, "nobody"));
-  await compare.same("no place in no line", 404, elsewhere(at(standing(person(1)), "nobody")));
+  await compare.same("no place in no line", 404, elsewhere(at(standing("wls_nobody"), "nobody")));
   for (const path of [paths.list, `${paths.list}?sort=referrals`, paths.metrics, paths.campaign, paths.messages])
     await compare.same(`${path} of nothing`, 200, at(path, operator));
 }
