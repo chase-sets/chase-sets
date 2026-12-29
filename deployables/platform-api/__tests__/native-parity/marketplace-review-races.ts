@@ -27,7 +27,7 @@ import {
 } from "./marketplace-review-told";
 import type { Row } from "./marketplace-words";
 import * as strikes from "./platform-operations-feedback";
-import { accounts } from "./callers";
+import { accounts, id } from "./callers";
 
 const of = { of: context, status: 201 } as const;
 
@@ -125,7 +125,10 @@ export async function heldUp(bench: Bench) {
   await bench.sync();
 }
 
-/** Shows the review of the other side here too, as the worker does after a host died between the two. */
+/**
+ * Shows the review of the other side here too, as the worker does after a host died between the two. The buyer's
+ * request did it there, so the event names the buyer's user.
+ */
 async function showOther(bench: Bench, ask: Ask) {
   const { rows } = await bench.databases.on("native", context).query<{ review: string }>(
     `SELECT payload->>'reviewId' AS review FROM event_store_events
@@ -134,7 +137,14 @@ async function showOther(bench: Bench, ask: Ask) {
   );
   const reviewId = rows[0]!.review;
   const shown = { reviewId, revealedAt: new Date().toISOString(), reason: "counterpart-submitted" };
-  await tell(bench, `marketplace.review-${reviewId}`, [["marketplace.review.revealed", shown]], 1, ["native"]);
+  await tell(
+    bench,
+    `marketplace.review-${reviewId}`,
+    [["marketplace.review.revealed", shown]],
+    1,
+    ["native"],
+    id("usr", 3),
+  );
 }
 
 /**

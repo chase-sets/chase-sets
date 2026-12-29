@@ -66,13 +66,14 @@ export async function tell(
   told: readonly (readonly [eventType: string, payload: Row])[],
   version = 0,
   on: readonly Side[] = sides,
+  user?: string,
 ) {
   for (const side of on) {
     const store = createPostgresEventStore({ pool: databases.on(side, context) });
     await store.appendToStream({
       streamId,
       expectedVersion: version === 0 ? "no_stream" : version,
-      context: contextOf(stranger),
+      context: contextOf(stranger, user),
       events: told.map(([eventType, payload]) => ({ eventType, payload })),
     } as unknown as Parameters<typeof store.appendToStream>[0]);
   }
