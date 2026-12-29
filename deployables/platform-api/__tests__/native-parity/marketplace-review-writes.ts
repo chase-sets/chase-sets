@@ -288,10 +288,15 @@ async function reviewsOfAnOrder(bench: Bench, [here, there]: readonly [Door, Doo
 
 /** Reviews of both sides, each first written at another host. */
 export async function written(bench: Bench) {
+  const { compare } = bench;
   for (const pair of doors) await reviewsOfAnOrder(bench, pair);
+  // The request is what was sent, and the review has the order without what is around its name.
+  const spaced = submit(bench, praise(` ${await ordered(bench)}\n`));
+  await compare.same("a review of an order with spaces around it", 201, spaced);
+  await refused(bench, "the same with spaces around it", "history_incomplete", spaced);
   for (const account of [owner, stranger]) {
     const rated = bench.at(`/accounts/${account}/review-summary`, "nobody");
-    await bench.compare.same(`what ${account} is rated after all that`, 200, rated);
+    await compare.same(`what ${account} is rated after all that`, 200, rated);
   }
 }
 
