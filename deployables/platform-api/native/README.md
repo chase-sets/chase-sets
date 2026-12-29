@@ -74,8 +74,9 @@ and 48 MiB for the others. A small answer therefore never waits for a large one.
    which read the list while they hold a lock on their own row.
 4. The TypeScript API holds such an answer whole, so this process leaves it 4 at a time. The next waits up
    to 5 seconds for its turn, and is then answered 503 `unavailable` with `Retry-After: 5`. A turn lasts
-   until the caller has taken the answer, or if the caller has left until it is made, but at most 30 seconds. A request that a handler leaves for
-   another reason than its size (`Answer::relayed`) needs no turn.
+   until the caller has taken the answer, or until it is made if the caller has left, and at most 30
+   seconds. A request that a handler leaves for another reason than its size (`Answer::relayed`) needs no
+   turn.
 5. The same 503 answers a request that failed because every connection of a pool stayed in use for
    `DATABASE_POOL_CONNECTION_TIMEOUT_MS`, if it was a read or a write as in 3 that had sent nothing. The
    TypeScript API answers 500 there. `platform-api.native.no-connection` is logged.
