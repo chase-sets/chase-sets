@@ -229,7 +229,7 @@ async function checkOtherPages(width) {
       ["compare", "/compare/ebay?price=40&cards=3", 200],
       ["help", "/help", 200],
       ["help-category", "/help/selling", 200],
-      ["welcome", "/welcome?signup=wls_01&role=sell", 200],
+      ["welcome", "/welcome?signup=wls_01&key=k-1&role=sell", 200],
       ["founders-terms", "/founders", 200],
       ["missing", "/no-such-page", 404],
     ]) {

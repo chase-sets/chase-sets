@@ -188,7 +188,12 @@ export function createPublicWaitlistRoutes(services: WaitlistServices, resolveRa
         publicEventStoreContext(),
       );
 
-      return c.json({ id: result.signupId, version: result.version, status: "joined" }, 201);
+      return result.answersKey === null
+        ? c.json({ id: result.signupId, version: result.version, status: "already-joined" })
+        : c.json(
+            { id: result.signupId, version: result.version, status: "joined", answersKey: result.answersKey },
+            201,
+          );
     } catch (error) {
       return c.json({ error: { code: "validation_failed", message: refusalMessage(error) } }, 400);
     }
@@ -230,7 +235,10 @@ export function createPublicWaitlistRoutes(services: WaitlistServices, resolveRa
     }
 
     try {
-      const result = await services.provideWaitlistCohortQuality({ signupId, ...fields }, publicEventStoreContext());
+      const result = await services.provideWaitlistCohortQuality(
+        { signupId, answersKey: typeof body.answersKey === "string" ? body.answersKey : null, ...fields },
+        publicEventStoreContext(),
+      );
       return c.json({ id: result.signupId, version: result.version, status: "saved" });
     } catch (error) {
       return c.json({ error: { code: "validation_failed", message: refusalMessage(error) } }, 400);

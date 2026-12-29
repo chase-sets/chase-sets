@@ -35,6 +35,10 @@ const READ_WAIT: Duration = Duration::from_secs(2);
 #[route(query)]
 pub struct Arrival {
     pub signup: Option<String>,
+    /// What saves this signup's answers. It is not part of the referral link.
+    pub key: Option<String>,
+    /// The address was on the list before.
+    pub already: Option<String>,
     pub fresh: Option<String>,
     pub role: Option<String>,
     pub variant: Option<String>,
@@ -51,6 +55,15 @@ impl Arrival {
         let id = self.signup.as_deref()?.trim().to_ascii_lowercase();
         let rest = id.strip_prefix("wls_")?;
         (!rest.is_empty() && rest.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())).then_some(id)
+    }
+
+    /// The key to save answers with, if the address carries one.
+    pub fn key(&self) -> Option<&str> {
+        self.key.as_deref().filter(|key| !key.is_empty())
+    }
+
+    pub fn already(&self) -> bool {
+        self.already.as_deref() == Some("1")
     }
 
     /// Only a seller's signup is asked the wave-placement questions; a missing role (a bookmark)
@@ -90,8 +103,9 @@ pub struct Screen {
 }
 
 impl Screen {
+    /// The wave-placement questions, for a seller whose answers can be saved.
     pub fn asks_wave(&self) -> bool {
-        matches!(self.arrival.role(), Some(Role::Sell | Role::Both))
+        self.arrival.key().is_some() && matches!(self.arrival.role(), Some(Role::Sell | Role::Both))
     }
 
     pub fn goal_reached(&self) -> bool {
@@ -146,8 +160,10 @@ async fn render(req: &Req, config: &Shared, screen: &Screen, saved: Option<Saved
     let p: Pilot = req.t();
     let promos = crate::home::promos(config).await.unwrap_or_default();
     let canonical = format!("{}{}", config.origin, url::files::Welcome::default().href());
+    // This address is the visitor's own, so no other page is told it.
     let head = html! {
         <meta name="robots" content="noindex, nofollow">
+        <meta name="referrer" content="strict-origin">
         <link rel="canonical" href={&canonical}>
     };
     let web = crate::app::public_web();
@@ -171,14 +187,16 @@ pub struct Wave {
 
 impl Wave {
     /// What to send: the named field (a cleared one too), or for Save every field with a value.
-    pub fn cohort(&self) -> Cohort<'_> {
+    pub fn cohort<'a>(&'a self, answers_key: &'a str) -> Cohort<'a> {
         let size = Some(self.inventory_size.trim()).filter(|s| SIZES.contains(s));
         let store = Some(self.store_url.trim()).filter(|s| !s.is_empty());
+        let none = Cohort { answers_key, ..Cohort::default() };
         match self.field.as_str() {
-            "games" => Cohort { games: Some(&self.games), ..Cohort::default() },
-            "inventory_size" => Cohort { inventory_size: Some(size), ..Cohort::default() },
-            "store_url" => Cohort { has_store_link: Some(store.is_some()), store_url: Some(store), ..Cohort::default() },
+            "games" => Cohort { games: Some(&self.games), ..none },
+            "inventory_size" => Cohort { inventory_size: Some(size), ..none },
+            "store_url" => Cohort { has_store_link: Some(store.is_some()), store_url: Some(store), ..none },
             _ => Cohort {
+                answers_key,
                 games: (!self.games.is_empty()).then_some(&self.games[..]),
                 inventory_size: size.map(Some),
                 has_store_link: store.map(|_| true),
@@ -204,7 +222,7 @@ pub(crate) async fn save(
     };
     let client = client.map(|corten::ClientIp(ip)| ip.to_string());
     let caller = config.platform.caller(&headers, config.proto(), None);
-    let saved = match caller.save_cohort(&signup, &wave.cohort(), client.as_deref()).await {
+    let saved = match caller.save_cohort(&signup, &wave.cohort(arrival.key().unwrap_or_default()), client.as_deref()).await {
         Ok(()) => Saved::Yes,
         Err(error) => {
             tracing::warn!("a cohort-quality save failed: {error}");

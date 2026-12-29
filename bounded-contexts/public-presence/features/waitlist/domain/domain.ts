@@ -12,7 +12,6 @@ import {
   normalizeWaitlistInventorySize,
   normalizeWaitlistStoreUrl,
   PublicPresenceDomainError,
-  stableWaitlistSignupId,
   type WaitlistGame,
   type WaitlistInterest,
   type WaitlistInventorySize,
@@ -121,13 +120,15 @@ export const initialWaitlistSignupState: WaitlistSignupState = {
 
 export type RecordWaitlistSignupCommand = Readonly<{
   type: "RecordWaitlistSignup";
+  /** The new signup's id. */
+  signupId: string;
   email: string;
   role: string;
   interests: readonly string[];
   /** Optional consent to additional product updates beyond early-access notifications. Early-access consent is implied by signing up and is not user-optional. */
   marketingConsentAcceptedAt: string | null;
   source: WaitlistSource;
-  /** Referral code (the referring signup's id) captured from the inbound `?ref=` link, if any. Ignored on updates to an existing signup and when it equals the signer-upper's own id. */
+  /** Referral code (the referring signup's id) captured from the inbound `?ref=` link, if any. Ignored when it equals the signer-upper's own id. */
   referredBySignupId?: string | null;
   /** Wave-1 cohort quality signals; see {@link WaitlistCohortQuality}. Ignored (and re-derived as empty) for buy-only signups. */
   games?: readonly string[];
@@ -160,8 +161,15 @@ export type AdmitWaitlistSignupCommand = Readonly<{
   admittedAt: string;
 }>;
 
+/** Turns the optional product updates off. Joining again never turns them on. */
+export type WithdrawWaitlistMarketingConsentCommand = Readonly<{
+  type: "WithdrawWaitlistMarketingConsent";
+  withdrawnAt: string;
+}>;
+
 export type WaitlistSignupCommand =
   | RecordWaitlistSignupCommand
+  | WithdrawWaitlistMarketingConsentCommand
   | ProvideWaitlistCohortQualityCommand
   | AdmitWaitlistSignupCommand;
 
@@ -253,8 +261,9 @@ export const decideWaitlistSignup: AggregateDecider<WaitlistSignupState, Waitlis
 ) => {
   switch (command.type) {
     case "RecordWaitlistSignup": {
+      assert(state.signupId === null, "This signup has already been recorded.");
       const email = normalizeEmail(command.email);
-      const signupId = stableWaitlistSignupId(email);
+      const signupId = command.signupId;
       const role = normalizeWaitlistCommerceIntent(command.role);
       const interests = normalizeWaitlistInterests(command.interests);
       const recordedAt = ensureIsoTimestamp(command.recordedAt, "Waitlist signup must record a timestamp.");
@@ -265,25 +274,6 @@ export const decideWaitlistSignup: AggregateDecider<WaitlistSignupState, Waitlis
         ? ensureIsoTimestamp(command.marketingConsentAcceptedAt, "Marketing consent must record a timestamp.")
         : null;
       const cohortQuality = normalizeCohortQuality(role, command);
-
-      if (state.signupId !== null) {
-        return [
-          {
-            type: "public-presence.waitlist-signup.updated",
-            data: {
-              signupId: state.signupId,
-              email,
-              role,
-              interests,
-              emailConsentAcceptedAt,
-              marketingConsentAcceptedAt,
-              source: normalizeSource(command.source),
-              cohortQuality,
-              updatedAt: recordedAt,
-            },
-          },
-        ];
-      }
 
       const referralCandidate = normalizeReferralCode(command.referredBySignupId ?? null);
       // Self-referral (a signer-upper's own code somehow arriving as their
@@ -304,6 +294,33 @@ export const decideWaitlistSignup: AggregateDecider<WaitlistSignupState, Waitlis
             referredBySignupId,
             cohortQuality,
             recordedAt,
+          },
+        },
+      ];
+    }
+    case "WithdrawWaitlistMarketingConsent": {
+      const updatedAt = ensureIsoTimestamp(command.withdrawnAt, "Withdrawing consent must record a timestamp.");
+      const { signupId, email, role, source, emailConsentAcceptedAt } = state;
+      assert(
+        signupId !== null && email !== null && role !== null && source !== null && emailConsentAcceptedAt !== null,
+        "Join the waitlist before withdrawing consent.",
+      );
+      if (state.marketingConsentAcceptedAt === null) {
+        return [];
+      }
+      return [
+        {
+          type: "public-presence.waitlist-signup.updated",
+          data: {
+            signupId,
+            email,
+            role,
+            interests: [...state.interests],
+            emailConsentAcceptedAt,
+            marketingConsentAcceptedAt: null,
+            source,
+            cohortQuality: state.cohortQuality,
+            updatedAt,
           },
         },
       ];

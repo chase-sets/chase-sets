@@ -403,11 +403,13 @@ export function print(event) {
 
 /**
  * The welcome page joined: the bridge, the signup's success and, for a referred signup, its
- * attribution (public-web's page sends both each time it mounts).
+ * attribution (public-web's page sends both each time it mounts). An address that was on the list
+ * before is not a new signup.
  * @param {HTMLElement} root
  */
 export function welcome(root) {
   bridge();
+  if (root.dataset.already === "1") return;
   const variant = root.dataset.variant ?? "seller_first_v1";
   track("waitlist_signup_succeeded", { section: "welcome", variant });
   if (root.dataset.attributed === "1") track("waitlist_signup_attributed", { section: "welcome", variant });

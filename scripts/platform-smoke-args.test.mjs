@@ -182,6 +182,13 @@ describe("platform smoke waitlist freshness", () => {
     expect(platformSmokeSource).toContain('[readTargetContextHeader]: "public-presence"');
   });
 
+  it("goes on without a receipt only when the address was on the waitlist already", () => {
+    expect(platformSmokeSource).toContain('!waitlistCommitReceipt && waitlistSignupStatus !== "already-joined"');
+    expect(platformSmokeSource).toContain(
+      "waitlistCommitReceipt && !createReadAfterWriteReceiptFromCommitReceipt(waitlistCommitReceipt)",
+    );
+  });
+
   it("can intentionally skip landing-only smoke checks", () => {
     expect(platformSmokeSource).toContain('const requireLanding = readBooleanEnv("SMOKE_REQUIRE_LANDING", true)');
     expect(platformSmokeSource).toContain("Skipping landing smoke; SMOKE_REQUIRE_LANDING is not true.");

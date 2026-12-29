@@ -103,7 +103,12 @@ async function joins(bench: Bench) {
     inventorySize: "under_100",
     source: { pagePath: "/", referrer: "https://example.test/", utmSource: "source-1" },
   };
-  const joined = await compare.same("someone signs up", 201, post("/waitlist", signup), relay);
+  // Each side mints a key of its own.
+  const told = {
+    told: ({ text }: Answer) => readable(text.replace(/"answersKey":"[\w-]{32}"/u, '"answersKey":"one"')),
+  };
+  const joined = await compare.same("someone signs up", 201, post("/waitlist", signup), { ...relay, ...told });
+  const keyOf = (side: Side) => joined[side].json<{ answersKey: string }>().answersKey;
   if (joined.native.status !== 201) return;
   const one = joined.native.json<{ id: string }>().id;
   const place = async (when: string) =>
@@ -122,7 +127,9 @@ async function joins(bench: Bench) {
   expected(bench, "how many there are", known, () => known.json<Row>().totalSignups, people.length + 1);
   const { native: brought } = await compare.same("who brought them", 200, elsewhere(at(standing(host), "nobody")));
   expected(bench, "who brought them", brought, () => brought.json<Row>().referralCount, 5);
-  const quality = post(`/waitlist/${one}/cohort-quality`, { games: ["yu-gi-oh"], hasStoreLink: true });
+  await compare.same("the same address again", 200, post("/waitlist", signup), relay);
+  const quality = (side: Side) =>
+    post(`/waitlist/${one}/cohort-quality`, { answersKey: keyOf(side), games: ["yu-gi-oh"], hasStoreLink: true });
   await compare.same("what they sell", 200, quality, relay);
   await bench.sync();
   for (const path of [`${paths.list}?search=${newcomer}`, paths.list, paths.metrics, paths.campaign])

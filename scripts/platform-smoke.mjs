@@ -760,10 +760,12 @@ async function main() {
       }),
     });
     waitlistCommitReceipt = waitlistSignupResponse.headers.get(commitReceiptHeader);
-    if (!waitlistCommitReceipt) {
+    // An address that is on the list already stores nothing new, so there may be nothing to wait for.
+    const { status: waitlistSignupStatus } = await waitlistSignupResponse.json();
+    if (!waitlistCommitReceipt && waitlistSignupStatus !== "already-joined") {
       throw new Error(`waitlist signup did not return ${commitReceiptHeader}.`);
     }
-    if (!createReadAfterWriteReceiptFromCommitReceipt(waitlistCommitReceipt)) {
+    if (waitlistCommitReceipt && !createReadAfterWriteReceiptFromCommitReceipt(waitlistCommitReceipt)) {
       throw new Error(`waitlist signup returned malformed ${commitReceiptHeader}.`);
     }
   }
@@ -787,18 +789,21 @@ async function main() {
       await expectEventually(
         "admin waitlist list",
         async () => {
-          const waitlistReadAfterWriteReceipt = createReadAfterWriteReceiptFromCommitReceipt(waitlistCommitReceipt);
-          if (!waitlistReadAfterWriteReceipt) {
-            throw new Error(`waitlist signup returned malformed ${commitReceiptHeader}.`);
-          }
+          const waitlistReadAfterWriteReceipt = waitlistCommitReceipt
+            ? createReadAfterWriteReceiptFromCommitReceipt(waitlistCommitReceipt)
+            : null;
           const waitlistResponse = await expectOk(
             "admin waitlist list",
             `${adminUrl}/api/public-presence/admin/waitlist?search=${encodeURIComponent(syntheticEmail)}`,
             {
               headers: {
                 Authorization: `Bearer ${authBody.sessionToken}`,
-                [readAfterWriteHeader]: waitlistReadAfterWriteReceipt,
-                [readTargetContextHeader]: "public-presence",
+                ...(waitlistReadAfterWriteReceipt
+                  ? {
+                      [readAfterWriteHeader]: waitlistReadAfterWriteReceipt,
+                      [readTargetContextHeader]: "public-presence",
+                    }
+                  : {}),
               },
             },
           );
