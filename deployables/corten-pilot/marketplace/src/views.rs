@@ -206,7 +206,7 @@ pub use sku_review_page::SkuReviewPage;
 pub use stock_intake_page::{StockIntakePage, StockIntakeReview};
 pub use submitted_offers_page::{SubmittedOfferPage, SubmittedOfferPreparing, SubmittedOffersPage, submitted_offers_live_parts};
 pub use support_list_page::SupportListPage;
-pub use support_page::SupportPage;
+pub use support_page::{SupportPage, SupportPending};
 pub use take_home_line::TakeHomeLine;
 pub use team_page::TeamPage;
 pub use turnaround_page::TurnaroundPage;
