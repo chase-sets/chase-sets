@@ -149,7 +149,7 @@ What the host's login needs whichever context it answers. A context's own README
    For a source it has no address of, a read waits for the checkpoint too, and nothing failed.
 
 5. With `PLATFORM_CONTROL_DATABASE_URL`, in that database `SELECT`, `INSERT`, `UPDATE` and `DELETE` on
-   `platform_realtime_stream_leases` and `platform_realtime_stream_lease_counters`.
+   `platform_realtime_stream_leases` and `platform_realtime_stream_counters`.
 
 One test needs a database and is ignored without being asked for:
 `cargo test the_server_ends -- --ignored`. It wants `PLATFORM_API_TEST_DATABASE_URL` set as the
