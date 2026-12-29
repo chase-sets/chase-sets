@@ -166,6 +166,7 @@ dependencies = [
  "chase-sets-event-store",
  "chase-sets-marketplace-public-gallery",
  "chase-sets-ordering-review-opportunity-runner",
+ "chase-sets-ordering-support-cancellation-runner",
  "chase-sets-projection-runner",
  "http",
  "serde_json",
@@ -174,6 +175,14 @@ dependencies = [
 
 [[package]]
 name = "chase-sets-ordering-review-opportunity-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-ordering-support-cancellation-runner"
 version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",

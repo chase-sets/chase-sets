@@ -1,7 +1,7 @@
 //! What a change is asked for, and what each part of it has to be: `common.ts`.
 
-use crate::{changes::Stop, instant::instant};
-use chase_sets_api_mounts::{Answer, Body, Failed, coerce, money};
+use crate::changes::Stop;
+use chase_sets_api_mounts::{Answer, Body, Failed, coerce, instant::instant, money};
 use chase_sets_projection_runner::js;
 use serde_json::Value;
 

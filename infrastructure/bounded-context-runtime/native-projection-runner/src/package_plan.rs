@@ -12,24 +12,24 @@ pub struct Unplanned;
 /// `PostagePolicy` with `defaultPostagePolicy` under it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Policy {
-    max_letter_units: f64,
-    max_letter_weight: f64,
-    max_letter_thickness: f64,
-    max_letter_value: f64,
-    envelope_weight: f64,
-    packaging_weight: f64,
-    version: Value,
-    parcel_options: Vec<Value>,
-    letter_flags: Vec<Value>,
-    parcel_flags: Vec<Value>,
-    signature_options: Vec<Value>,
+    pub max_letter_units: f64,
+    pub max_letter_weight: f64,
+    pub max_letter_thickness: f64,
+    pub max_letter_value: f64,
+    pub envelope_weight: f64,
+    pub packaging_weight: f64,
+    pub version: Value,
+    pub parcel_options: Vec<Value>,
+    pub letter_flags: Vec<Value>,
+    pub parcel_flags: Vec<Value>,
+    pub signature_options: Vec<Value>,
     /// Whether the policy itself names `signature_options`.
-    signature_options_named: bool,
-    signature_value: Option<f64>,
-    signature_flags: Vec<Value>,
+    pub signature_options_named: bool,
+    pub signature_value: Option<f64>,
+    pub signature_flags: Vec<Value>,
     /// Whether the policy itself names `signature_flags`.
-    signature_flags_named: bool,
-    insurance_value: Option<f64>,
+    pub signature_flags_named: bool,
+    pub insurance_value: Option<f64>,
 }
 
 impl Policy {
@@ -109,13 +109,13 @@ impl Policy {
 /// The members of a stored measure the plan reads.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Measure {
-    length: f64,
-    width: f64,
-    height: f64,
-    weight: f64,
-    flags: Vec<Value>,
-    non_stackable: bool,
-    version: String,
+    pub length: f64,
+    pub width: f64,
+    pub height: f64,
+    pub weight: f64,
+    pub flags: Vec<Value>,
+    pub non_stackable: bool,
+    pub version: String,
 }
 
 impl Measure {
@@ -302,23 +302,23 @@ fn parcel_package(lines: &[Measured<'_>], option: &Value, policy: &Policy) -> Va
         lines
             .iter()
             .map(|(_, measure)| side(measure))
-            .fold(f64::NEG_INFINITY, f64::max)
+            .fold(f64::NEG_INFINITY, max)
     };
     let height = lines.iter().fold(0.0, |sum, (line, measure)| {
         let units = if measure.non_stackable {
             line.quantity
         } else {
-            line.quantity.max(1.0)
+            max(line.quantity, 1.0)
         };
         sum + measure.height * units
     });
-    let weight = (weight(lines) + policy.packaging_weight).max(1.0);
+    let weight = max(weight(lines) + policy.packaging_weight, 1.0);
     json!({
         "packageId": "pkg_1",
         "mailpieceClass": "parcel",
-        "lengthInches": round_up(longest(|measure| measure.length).max(6.0), 100.0),
-        "widthInches": round_up(longest(|measure| measure.width).max(4.0), 100.0),
-        "heightInches": round_up(height.max(0.75), 100.0),
+        "lengthInches": round_up(max(longest(|measure| measure.length), 6.0), 100.0),
+        "widthInches": round_up(max(longest(|measure| measure.width), 4.0), 100.0),
+        "heightInches": round_up(max(height, 0.75), 100.0),
         "weightOunces": round_up(weight, 100.0),
         "billableWeightOunces": weight.ceil(),
         "serviceLevel": match option.as_str() {
@@ -351,6 +351,15 @@ fn versions(lines: &[Measured<'_>]) -> Vec<String> {
     }
     js::sort(&mut versions);
     versions
+}
+
+/// `Math.max`, which is NaN when either is.
+fn max(left: f64, right: f64) -> f64 {
+    if left.is_nan() || right.is_nan() {
+        f64::NAN
+    } else {
+        left.max(right)
+    }
 }
 
 fn round_up(value: f64, factor: f64) -> f64 {
@@ -397,6 +406,12 @@ pub fn money(text: &str) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_larger_of_a_number_and_none_is_none() {
+        assert_eq!(max(1.0, 2.0), 2.0);
+        assert!(max(f64::NAN, 1.0).is_nan() && max(1.0, f64::NAN).is_nan());
+    }
 
     #[test]
     fn money_reads_a_number_prefix() {

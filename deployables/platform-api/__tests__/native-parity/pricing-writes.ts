@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { PlatformApiContextName } from "../../src/config";
 import { atOnce, everyCaller, type Bench } from "./bench";
 import { accounts, id } from "./callers";
 import { holding, trap, until, type Caught } from "./collections-failures";
@@ -441,8 +442,15 @@ const added: Caught = {
 };
 
 /** Kills the host at a write, which is lost or, once it is done with, stored. */
-export async function strike(bench: Bench, name: string, ask: Ask, write: Caught, isStored: boolean) {
-  const native = bench.databases.on("native", "pricing");
+export async function strike(
+  bench: Bench,
+  name: string,
+  ask: Ask,
+  write: Caught,
+  isStored: boolean,
+  context: PlatformApiContextName = "pricing",
+) {
+  const native = bench.databases.on("native", context);
   const undo = await trap(native, !isStored, write);
   await holding(native, async (caught) => {
     const answer = send(bench.native().port, ask).then(

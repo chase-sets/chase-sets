@@ -11,7 +11,7 @@ use crate::{
     },
     preview, schedules,
 };
-use chase_sets_api_mounts::{Answer, Caller, Failed, money};
+use chase_sets_api_mounts::{Answer, Caller, Failed, instant::instant, money};
 use chase_sets_event_store::{NewEvent, Pool, Stored, Type, create_id, now};
 use chase_sets_projection_runner::{
     js,
@@ -309,7 +309,7 @@ fn meets_another(others: &[Stored], id: &str, window: &Window) -> Result<bool, F
 /// A time as an event has it. Those from before are in one of the forms of the database.
 fn moment(stored: &Value) -> Result<i64, Failed> {
     let text = stored.as_str().ok_or_else(unknown)?;
-    crate::instant::instant(text)
+    instant(text)
         .or(match time::parse(text) {
             Parsed::Ms(at) => Some(at),
             _ => None,
