@@ -157,7 +157,12 @@ jobs:
           node ./scripts/ci-gate-plan.mjs github-output
       - name: Verify the PR merge commit's first parent is in main
         if: github.event_name == 'pull_request' && steps.gate-plan.outputs.static_required == 'true'
-        run: node ./scripts/check-structure/guard-candidate-provenance.mjs
+        run: |
+          set -euo pipefail
+          if ! git merge-base --is-ancestor HEAD^1 refs/remotes/origin/main; then
+            echo "::error::This pull request's base is not in main. Merge current main and target main."
+            exit 1
+          fi
 
   # Scope consumers keep an explicit status check, so none depends on which ancestors are skipped.
   static-source:
