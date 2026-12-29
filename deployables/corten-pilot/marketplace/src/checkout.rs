@@ -229,7 +229,8 @@ impl CheckoutForm {
             Some(fields)
         };
         self.shipping_drawn_address_id.trim() == id
-            && fields(&self.reviewed_shipping_address_signature).is_some_and(|drawn| fields(&signature(&self.typed())) != Some(drawn))
+            && fields(&self.reviewed_shipping_address_signature)
+                .is_some_and(|drawn| fields(&signature(&self.typed())) != Some(drawn))
     }
 
     fn shipping_option(&self) -> &str {
