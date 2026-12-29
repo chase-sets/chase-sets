@@ -2,8 +2,8 @@
 
 Thirty-five reads of a seller's listings, of what a product is offered for, of the offers buyers make, of
 the reviews both write, of how a seller does and of the policies of listings, five changes of reviews, six of
-what a seller sets for the account, three of the review of a seller's stock that is not on sale and four of
-those policies, under `/api/marketplace`, for the
+what a seller sets for the account, three of the review of a seller's stock that is not on sale, two of what
+a guest would sell and four of those policies, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `marketplace`. Both read the same
 tables and store the same events, so requests may be split between them. Nothing here asks another service.
@@ -55,6 +55,8 @@ tables and store the same events, so requests may be split between them. Nothing
 | `POST /account/unlisted-stock` | `unlisted_changes.rs` |
 | `POST /account/unlisted-stock/prices` | `unlisted_changes.rs` |
 | `POST /account/unlisted-stock/confirm` | `unlisted_changes.rs` |
+| `POST /guest/listing-draft-intents` | `drafts.rs` |
+| `POST /account/listing-draft-intents/{id}/claim` | `drafts.rs` |
 | `GET /listing-gate-policy` | `gate.rs` |
 | `GET /listing-gate-policy/{id}` | `gate.rs` |
 | `POST /listing-gate-policy` | `gate.rs` |
@@ -115,6 +117,9 @@ A route the TypeScript gains fails that test until it is added here or there.
     activating one is the TypeScript API's.
 15. How many open orders a seller takes at once, and when the seller is away, are changed with `listings.manage`,
     for the session's account alone. So is the review of the seller's stock that is not on sale.
+16. Anyone may keep a draft of what they would sell. It belongs to the guest that a header names, by an id that
+    begins with `anon_`. Whoever has `listings.manage` and names the same guest claims it for the session's
+    account, and no other account can after that.
 
 A rule is not written twice: what evidence a policy asks for and which photo fills a slot are
 `inventory-supply-runner`'s, an edit of photos is `listing-runner`'s, the fingerprint of an attempt is
@@ -152,6 +157,8 @@ of an order are shown `review-sweeps-runner`'s. What a seller's events of time a
    started here and lists what is confirmed here, in the name of whoever confirmed it. A price and a
    confirmation carry the revision the seller saw, and one statement changes the review at that revision or
    not at all. The same confirmation sent again is answered with the review as it is.
+9. A guest's draft is a row of its own and stores no event. The same draft sent again is the one there is, kept
+   for as long as a new one. How many a guest may have, and for how many days, the policy of listings says.
 
 ## Settings
 
@@ -171,6 +178,8 @@ without photos, and a seller's with the addresses they were stored with.
 5. `CHASE_SETS_RATE_LIMIT_MARKETPLACE_REPORT_LISTING_SUBMIT_MAX`, `_WINDOW_MS` and `_DISABLED`: how many
    reports, 5 in ten minutes unless set. `CHASE_SETS_RATE_LIMITS_DISABLED` lifts both limits.
 
+How many drafts one address may send, 30 in ten minutes, is for the rate limit policy to change.
+
 Each host counts for itself, so an account whose requests are split may send as many to each. Reports of
 listings are the TypeScript API's, and it counts them there.
 
@@ -179,7 +188,8 @@ listings are the TypeScript API's, and it counts them there.
 The host reads `DATABASE_URL_MARKETPLACE`, besides what every context needs. For the changes its login needs
 `INSERT` on `event_store_events`, `INSERT` and `UPDATE` on `event_store_streams`, and `USAGE` on
 `event_store_events_global_position_seq`, and `INSERT` and `UPDATE` on `marketplace_unlisted_stock_reviews` and
-`UPDATE` on `marketplace_unlisted_stock_review_items`. It needs `SELECT` there on:
+`UPDATE` on `marketplace_unlisted_stock_review_items`. It needs `SELECT`, `INSERT` and `UPDATE` on
+`marketplace_anonymous_listing_draft_intents`. It needs `SELECT` there on:
 
 1. `marketplace_listing_pages`, `marketplace_account_pages`,
    `marketplace_seller_listing_availability_pages` and `marketplace_seller_order_capacity_pages`.
@@ -264,6 +274,9 @@ The host reads `DATABASE_URL_MARKETPLACE`, besides what every context needs. For
     read, 409 `history_incomplete`, as in the TypeScript.
 20. A revision over 2,147,483,647 is one no review of stock has, and 409 `review-changed`. It is 500 there. So is
     an item named with half a surrogate pair, which is 400 `invalid-request` here.
+21. A draft of something that cannot be sold, such as without a price or with a path to another site, is 400
+    `listing_command_rejected`, and so are one too many and a claim of a draft that is gone or another's. The
+    TypeScript routes allow that answer, but their runtime refuses with an error they do not know, which is 500.
 
 ## Proof
 

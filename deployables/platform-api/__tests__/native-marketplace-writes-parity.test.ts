@@ -7,6 +7,7 @@ const reports = () => import("./native-parity/marketplace-review-reports");
 const policies = () => import("./native-parity/marketplace-policy-changes");
 const settings = () => import("./native-parity/marketplace-seller-settings");
 const stock = () => import("./native-parity/marketplace-unlisted-changes");
+const drafts = () => import("./native-parity/marketplace-drafts");
 const together = () => import("./native-parity/marketplace-review-races");
 
 /** What Marketplace is told, on databases of their own. */
@@ -46,6 +47,10 @@ describeParity(
     "many policies at once": async () => (await policies()).policyRaces,
     "many settings at once": async () => (await settings()).settingRaces,
     "many changes of a review of stock at once": async () => (await stock()).reviewRaces,
+    "everyone who would keep a draft": async () => (await drafts()).draftCallers,
+    "drafts of listings that are refused": async () => (await drafts()).draftRefusals,
+    "drafts of listings that are kept": async () => (await drafts()).draftsKept,
+    "more drafts than an address may send": async () => (await drafts()).draftsLimited,
     "more than an account may send": async () => (await together()).limited,
   },
   limits,

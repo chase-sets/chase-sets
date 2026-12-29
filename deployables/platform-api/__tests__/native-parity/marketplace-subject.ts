@@ -26,6 +26,7 @@ export const marketplace: Subject = {
         event_store_events, event_store_streams, event_subscription_applications, event_subscription_checkpoints`,
       "INSERT, UPDATE ON marketplace_unlisted_stock_reviews",
       "UPDATE ON marketplace_unlisted_stock_review_items",
+      "SELECT, INSERT, UPDATE ON marketplace_anonymous_listing_draft_intents",
       "INSERT ON event_store_events",
       "INSERT, UPDATE ON event_store_streams",
       "USAGE ON SEQUENCE event_store_events_global_position_seq",

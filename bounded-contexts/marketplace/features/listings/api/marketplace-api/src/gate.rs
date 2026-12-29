@@ -64,6 +64,16 @@ const LIMITS: [Limit; 6] = [
     ),
 ];
 
+/// How many drafts a guest may keep, and for how many days.
+pub async fn drafts(db: &Pool) -> Result<(i64, i64), Failed> {
+    let Some(found) = documents::in_force(db, KEY, &now()).await? else {
+        return Ok((LIMITS[0].usual, LIMITS[1].usual));
+    };
+    let value = decoded(&found.value)?;
+    let of = |limit: &Limit| value[limit.name].as_i64().ok_or_else(documents::unread);
+    Ok((of(&LIMITS[0])?, of(&LIMITS[1])?))
+}
+
 /// `GET /listing-gate-policy`
 pub async fn in_force(db: &Pool) -> Result<Answer, Failed> {
     let now = now();

@@ -34,6 +34,15 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        // `Call::address`
+        (
+            part(
+                RATE_LIMIT,
+                "export function publicClientRequestKey(",
+                "\n}\n",
+            ),
+            0x717d_c838_f922_b84c,
+        ),
         // `Acting::is_platform_admin`
         (
             part(

@@ -3,9 +3,9 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, authored_text::Rejection, authoring, batches, consent, evidence_policy, gate, listing,
-    listings, offers, public, reports, reviews, routes, seller_settings, time_away, unlisted,
-    unlisted_changes,
+    CONTEXT, authored_text::Rejection, authoring, batches, consent, drafts, evidence_policy, gate,
+    listing, listings, offers, public, reports, reviews, routes, seller_settings, time_away,
+    unlisted, unlisted_changes,
 };
 use chase_sets_api_mounts::{Access, Refusals, Rule, Waits};
 use chase_sets_marketplace_listing_runner::LISTING;
@@ -1456,6 +1456,84 @@ fn the_typescript_is_the_one_this_follows() {
             0xa369_0d59_3fba_b209,
         ),
         (
+            ROUTES,
+            "const ANONYMOUS_RAIL_CAPTURE_RATE_LIMIT_WINDOW_MS",
+            "\nconst PUBLIC_STANDARD",
+            0x15a9_acbf_4364_9c4d,
+        ),
+        (
+            ROUTES,
+            "function requireAnonymousListingDraftOwnerId(",
+            "\n}\n",
+            0x1ec8_8298_3ee7_5933,
+        ),
+        (
+            ROUTES,
+            "function assertClosedObject(",
+            "\n}\n",
+            0x8c27_6a36_1eea_25c9,
+        ),
+        (
+            ROUTES,
+            "function assertClosedPurchaseLimits(",
+            "\nconst momentSchema",
+            0x9138_d333_5e2a_ca6f,
+        ),
+        (
+            ROUTES,
+            "function parseLimitValue(",
+            "\nfunction parseOptionalString(",
+            0x05cf_43d6_e92d_f909,
+        ),
+        (
+            ROUTES,
+            "function parseSelectedOptions(",
+            "\n}\n",
+            0x1a2a_6a57_2a52_8b2c,
+        ),
+        (
+            ROUTES,
+            "function parseAnonymousListingDraftBody(",
+            "\n}\n",
+            0x6fd0_0cea_61e1_d1ab,
+        ),
+        (
+            ROUTES,
+            "  app.post(\"/listing-draft-intents/:id/claim\", ",
+            "\n  });\n",
+            0x2d83_f3bf_1270_d8cc,
+        ),
+        (
+            ROUTES,
+            "  const anonymousListingDraftCaptureRateLimiter =",
+            "\n  );\n",
+            0xbdfe_ef3d_6da9_7257,
+        ),
+        (
+            ROUTES,
+            "  app.post(\"/guest/listing-draft-intents\", ",
+            "\n  });\n",
+            0x58ee_cabe_32e0_c6e4,
+        ),
+        (
+            RUNTIME,
+            "function normalizeAnonymousListingDraftRow(",
+            "\nexport function createMarketplaceListingRuntime(",
+            0x8793_239f_53ac_6aa0,
+        ),
+        (
+            RUNTIME,
+            "  async function expireAnonymousListingDraftIntents(",
+            "\n  /** No Listing records",
+            0xeafc_8640_a9af_dcd1,
+        ),
+        (
+            DOMAIN,
+            "export function normalizeListingPriceCurrencyCode(",
+            "\n}\n",
+            0xafc6_3902_a7a4_1bb7,
+        ),
+        (
             UNLISTED_ROUTES,
             "const statusByCode",
             "\n};\n",
@@ -1579,7 +1657,7 @@ const LEFT: [&str; 4] = [
 ];
 
 /// What the TypeScript still changes.
-const LEFT_CHANGES: [&str; 40] = [
+const LEFT_CHANGES: [&str; 38] = [
     "POST /account/offer-policies/{id}/commands",
     "POST /account/offer-payment/commands",
     "POST /account/offers/submitted/bulk",
@@ -1594,7 +1672,6 @@ const LEFT_CHANGES: [&str; 40] = [
     "POST /account/listings/{id}/activate-channel",
     "POST /account/listings/preview",
     "POST /account/listings/evidence-readiness/preview",
-    "POST /account/listing-draft-intents/{id}/claim",
     "POST /account/listings",
     "POST /account/listings/{id}/photos",
     "POST /account/listings/{id}/photos/reorder",
@@ -1612,7 +1689,6 @@ const LEFT_CHANGES: [&str; 40] = [
     "POST /account/listings/{id}/publish",
     "POST /account/listings/{id}/pause",
     "POST /account/listings/{id}/withdraw",
-    "POST /guest/listing-draft-intents",
     "POST /terms/public-standard/listing-preview",
     "POST /listings/{id}/report",
     "POST /listing-evidence-policy/drafts/{id}/validate",
@@ -1906,6 +1982,12 @@ fn a_change_asks_for_what_its_handler_asks_for() {
             assert_eq!(rule.refusals, refusals);
             continue;
         }
+        if path == "/guest/listing-draft-intents" {
+            let handler = part(ROUTES, &format!("app.post(\"{path}\", "), "\n  });\n");
+            assert!(!handler.contains("Access(") && !handler.contains("actor"));
+            assert_eq!(rule.access, Access::Open);
+            continue;
+        }
         if path.starts_with("/account/unlisted-stock") {
             // One place asks for all of them, as for the reads.
             let asks = part(UNLISTED_ROUTES, "  app.use(\"*\", ", "\n  });\n");
@@ -1941,7 +2023,7 @@ fn a_change_asks_for_what_its_handler_asks_for() {
         );
         assert_eq!(rule.refusals, words, "{path}");
     }
-    assert_eq!(count, 18);
+    assert_eq!(count, 20);
 }
 
 /// What a document of each policy says of its values, and what its changes are refused with.
@@ -2043,6 +2125,34 @@ fn a_setting_is_refused_in_the_same_words() {
     );
     let reasons = reasons.split('"').skip(1).step_by(2);
     assert_eq!(reasons.collect::<Vec<_>>(), time_away::REASONS);
+}
+
+/// What keeps a guest's draft from being kept or claimed.
+#[test]
+fn a_draft_is_refused_in_the_same_words() {
+    let words = WORDS.split_whitespace().collect::<Vec<_>>().join(" ");
+    for (name, answer) in drafts::refusals() {
+        let text = |field: &str| answer.body["error"][field].as_str().unwrap();
+        let (code, copy) = (format!("code: \"{}\"", text("code")), text("message"));
+        let key = match name.contains('.') {
+            true => {
+                assert!(ROUTES.contains(&code), "{name}");
+                format!("marketplace.features.listings.api.route.{name}")
+            }
+            false => {
+                let entry = part(REFUSALS, &format!("  \"{name}\": {{"), "\n  },");
+                assert!(entry.contains(&code), "{name}");
+                let status = format!("status: {},", answer.status.as_u16());
+                assert!(entry.contains(&status), "{name}");
+                let (_, copy) = entry.split_once("copy: \"").unwrap();
+                copy.split_once('"').unwrap().0.to_owned()
+            }
+        };
+        let line = format!("\"{key}\": \"{copy}\",");
+        assert_eq!(words.matches(&line).count(), 1, "{name}");
+    }
+    let surface = format!("\"{}\"", drafts::SURFACE);
+    assert_eq!(ROUTES.matches(&surface).count(), 1);
 }
 
 /// Why a review of stock that is not on sale is not changed.

@@ -3,14 +3,14 @@
 use crate::{
     NAME, account, authoring, batches,
     changes::{Maker, limited},
-    evidence, evidence_policy, fees, gate, listings, metrics, offer_payment, offer_policies,
-    offers, public, reports, reviews,
+    drafts, evidence, evidence_policy, fees, gate, listings, metrics, offer_payment,
+    offer_policies, offers, public, reports, reviews,
     seller_settings::{self, Step},
     supply, targets, unlisted, unlisted_changes,
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Limit, Limiter, Mount,
-    Projection, Refusals, Rule, Setting, Subscription, Waits,
+    Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Limit, Limiter, Limits,
+    Mount, Projection, Refusals, Rule, Setting, Subscription, Waits,
 };
 use chase_sets_event_store::Pool;
 use chase_sets_marketplace_public_gallery::{
@@ -20,6 +20,8 @@ use chase_sets_policy_documents as policies;
 use http::{Method, StatusCode};
 use std::sync::Arc;
 
+const DRAFT: &str = "/api/marketplace/guest/listing-draft-intents";
+const CLAIM: &str = "/api/marketplace/account/listing-draft-intents/{id}/claim";
 const LISTINGS: &str = "/api/marketplace/account/listings";
 const TARGETS: &str = "/api/marketplace/account/listings/target-prices";
 const FEE_LOCKS: &str = "/api/marketplace/account/listings/fee-lock-report";
@@ -147,6 +149,15 @@ const fn draft(path: &'static str) -> Rule {
 const fn seller_change(method: Method, path: &'static str) -> Rule {
     change(method, path, "listings.manage", WORDS)
 }
+
+/// What a guest keeps, whom a header names.
+const DRAFTING: Rule = Rule {
+    method: Method::POST,
+    path: DRAFT,
+    access: Access::Open,
+    refusals: SILENT,
+    waits: Waits::None,
+};
 
 /// A change of how many drafts and photos a listing may have.
 const fn gate_change(method: Method, path: &'static str) -> Rule {
@@ -312,6 +323,8 @@ pub static CONTEXT: Context = Context {
             unlisted_change(UNLISTED),
             unlisted_change(UNLISTED_PRICES),
             unlisted_change(UNLISTED_CONFIRM),
+            DRAFTING,
+            seller_change(Method::POST, CLAIM),
             policy_read(GATE),
             policy_read(GATE_ONE),
             gate_change(Method::POST, GATE),
@@ -383,19 +396,26 @@ struct Routes {
     authored: Limiter,
     /// What an account reports.
     reported: Limiter,
+    /// What is kept for guests at one address.
+    drafted: Limiter,
+    limits: Arc<Limits>,
 }
 
 impl Routes {
     fn new(hosted: &Hosted) -> Self {
+        let in_ten_minutes = |max| Limit {
+            max,
+            window_ms: 10 * 60 * 1000,
+            disabled: false,
+        };
         let per_ten_minutes = |surface, key, max| {
-            let limit = Limit {
-                max,
-                window_ms: 10 * 60 * 1000,
-                disabled: false,
-            };
-            Limiter::new(surface, limit.configured(key, |name| hosted.setting(name)))
+            let limit = in_ten_minutes(max).configured(key, |name| hosted.setting(name));
+            Limiter::new(surface, limit)
         };
         Self {
+            // This one a policy can change.
+            drafted: Limiter::new(drafts::SURFACE, in_ten_minutes(30)),
+            limits: hosted.limits.clone(),
             authored: per_ten_minutes(authoring::SURFACE, authoring::LIMIT_KEY, 30),
             reported: per_ten_minutes(reports::SURFACE, reports::LIMIT_KEY, 5),
             db: hosted.database(NAME),
@@ -423,6 +443,7 @@ impl Routes {
             GATE | GATE_ONE | DRAFTS | ROLLBACK if rule.method != Method::GET => {
                 return self.decide(rule, call).await;
             }
+            DRAFT | CLAIM => return self.draft(rule, call).await,
             UNLISTED | UNLISTED_PRICES | UNLISTED_CONFIRM if rule.method != Method::GET => {
                 let caller = call.signed_in()?;
                 let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
@@ -501,6 +522,23 @@ impl Routes {
         }
     }
 
+    /// What a guest would sell. Whoever claims it names the guest too.
+    async fn draft(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+        let guest = match drafts::guest(&call) {
+            Ok(guest) => guest,
+            Err(refused) => return Ok(refused),
+        };
+        if rule.path == CLAIM {
+            let account = &call.signed_in()?.account_id;
+            return drafts::claim(&self.db, &guest, call.params.get("id"), account).await;
+        }
+        let wait = self.drafted.limited(&self.limits, &call.address()).await;
+        match wait {
+            Some(seconds) => Ok(drafts::limited(seconds)),
+            None => drafts::keep(&self.db, &guest, call.body).await,
+        }
+    }
+
     async fn write(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
         let caller = call.signed_in()?;
         let key = format!("account:{}", caller.account_id);
@@ -545,7 +583,7 @@ fn unhandled() -> Failed {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chase_sets_api_mounts::{Body, Caller, Commits, Limits, Query};
+    use chase_sets_api_mounts::{Body, Caller, Commits, Query};
     use http::HeaderMap;
     use std::{collections::HashMap, time::Duration};
 
@@ -636,7 +674,7 @@ mod tests {
                 // Nobody has said anything yet.
                 CAPACITY | UNLISTED if rule.method == Method::GET => assert!(told.is_err()),
                 SUBMIT | UPDATE | REPLY | REPORT | DRAFTS | CAPACITY | LEAVE | RETURN | WINDOW
-                | UNLISTED | UNLISTED_PRICES | UNLISTED_CONFIRM => {
+                | UNLISTED | UNLISTED_PRICES | UNLISTED_CONFIRM | DRAFT | CLAIM => {
                     let told = told.unwrap();
                     assert_eq!(told.status, StatusCode::BAD_REQUEST, "{}", rule.path);
                 }
@@ -729,6 +767,35 @@ mod tests {
             let call = call(rule(WITHDRAW), "", vec!["reputation.manage"]);
             assert!(answers.clone().answer(rule(WITHDRAW), call).await.is_err());
         }
+    }
+
+    /// What a guest keeps is counted by address, whoever the guest is, before it is read.
+    #[tokio::test]
+    async fn guests_at_one_address_keep_so_much_in_ten_minutes() {
+        let answers = (CONTEXT.answers)(&hosted(&[]));
+        let told = async |guest: &str, address: &str| {
+            let mut call = call(rule(DRAFT), "", Vec::new());
+            for (name, value) in [
+                ("x-marketplace-anonymous-listing-draft-id", guest),
+                ("x-forwarded-for", address),
+            ] {
+                call.headers.insert(name, value.parse().unwrap());
+            }
+            let told = answers.clone().answer(rule(DRAFT), call).await.unwrap();
+            told.body["error"]["code"].as_str().unwrap().to_owned()
+        };
+        for n in 0..30 {
+            let guest = format!("anon_{n}");
+            let code = told(&guest, "192.0.2.1").await;
+            assert_eq!(code, "listing_price_currency_invalid");
+            // One who is not named is not counted.
+            let code = told("somebody", "192.0.2.1").await;
+            assert_eq!(code, "anonymous_listing_draft_required");
+        }
+        let code = told("anon_1", "192.0.2.1").await;
+        assert_eq!(code, "anonymous_request_rate_limited");
+        let code = told("anon_1", "192.0.2.2").await;
+        assert_eq!(code, "listing_price_currency_invalid");
     }
 
     #[tokio::test]
