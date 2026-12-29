@@ -4,10 +4,11 @@
 
 use crate::{
     NAME, agreements, body,
-    changes::{account_id, agreement_policy, checked_policy, stored},
+    changes::{checked_policy, stored},
     preview, schedules,
 };
 use chase_sets_api_mounts::{Answer, Caller, Failed, money};
+use chase_sets_commercial_terms_listing_terms::{account_id, agreement_policy, not_available};
 use chase_sets_event_store::{NewEvent, Pool, Stored, Type, create_id, now};
 use chase_sets_policy_documents::{
     Change, Document, Maker, Stop,
@@ -145,7 +146,7 @@ fn is_account_type(text: &str) -> bool {
 async fn known(db: &Pool, account: &str) -> Result<(), Stop> {
     match found(db, KNOWN, &[(&account, Type::TEXT)]).await? {
         Some(_) => Ok(()),
-        None => Err(preview::not_available(account)),
+        None => Err(not_available(account)),
     }
 }
 

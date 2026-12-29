@@ -126,6 +126,7 @@ name = "chase-sets-commercial-terms-api"
 version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
+ "chase-sets-commercial-terms-listing-terms",
  "chase-sets-commercial-terms-public-fee-windows",
  "chase-sets-event-store",
  "chase-sets-policy-documents",
@@ -135,6 +136,19 @@ dependencies = [
  "icu_locale_core",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "chase-sets-commercial-terms-listing-terms"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-commercial-terms-public-fee-windows",
+ "chase-sets-event-store",
+ "chase-sets-identity-account-state",
+ "chase-sets-policy-documents",
+ "chase-sets-projection-runner",
+ "serde_json",
 ]
 
 [[package]]
@@ -161,6 +175,14 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "tracing",
+]
+
+[[package]]
+name = "chase-sets-identity-account-state"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-reported-content-facts",
+ "serde_json",
 ]
 
 [[package]]
@@ -214,6 +236,13 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-postgres",
+]
+
+[[package]]
+name = "chase-sets-reported-content-facts"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
