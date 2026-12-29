@@ -489,10 +489,11 @@ async function browseToSell(page, js, theme) {
   await tile.locator("h3 a").click();
   await page.waitForURL((url) => url.pathname === "/items/luna-plush" && url.searchParams.get("market") === "sell");
   await expect(page.locator("h1")).toHaveText("Luna plush");
-  await expect(page.locator("[data-market-intents]").getByRole("link", { name: "Sell" })).toHaveAttribute(
-    "aria-current",
-    /.+/,
-  );
+  // The held dock names the side on a phone, the switcher beside the rail on a wide screen.
+  await expect(page.locator('#item-dock a[aria-current="page"]:visible')).toHaveText("Sell");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(page.locator('[data-market-intents] a[aria-current="page"]:visible')).toHaveText("Sell");
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.goBack({ waitUntil: "commit" });
   await sells("after Back");
 }
