@@ -246,6 +246,7 @@ const cortenPilotCheckPaths = [
   /^bounded-contexts\/[^/]+\/context\.json$/,
   /^bounded-contexts\/discovery\/features\/item-detail\/domain\/rail-analytics-vocabulary\.json$/,
   /^bounded-contexts\/catalog\/features\/dimensions\/api\/seed\.ts$/,
+  /^contracts\/catalog-seed\/ids\.ts$/,
   /^infrastructure\/platform-runtime\/mcp-activity-reasons\.ts$/,
 ];
 
@@ -2325,8 +2326,8 @@ const hostedDbAdmissionCorpusSeeds = [
     deltaReason: "DB-required footprint executes on the PR fast lane independently of the shared targeted lane",
   },
   {
-    name: "non-DB issue-readiness path",
-    changedFiles: ["scripts/issue-readiness.mjs"],
+    name: "non-DB label registry path",
+    changedFiles: ["scripts/label-registry.mjs"],
     eventName: "pull_request",
     expected: { db: false, e2e: false, integrationRisk: false, clusterPreview: false },
     expectedAffectedWorkspaces: [],
@@ -2354,7 +2355,7 @@ const hostedDbAdmissionCorpusSeeds = [
   },
   {
     name: "merge-group full-battery control",
-    changedFiles: ["scripts/issue-readiness.mjs"],
+    changedFiles: ["scripts/label-registry.mjs"],
     eventName: "merge_group",
     expected: { db: false, e2e: false, integrationRisk: false, clusterPreview: false },
     expectedAffectedWorkspaces: [],
@@ -2825,7 +2826,7 @@ describe("change-scope", () => {
   it("requires DB tests for Public Presence's own DB proof only when its runtime or proof changes", () => {
     const workspaces = listWorkspacePackages({ repoRoot });
     const publicPresence = workspaces.find(({ name }) => name === publicPresenceWorkspaceName);
-    expect(publicPresence.packageJson.scripts["test:db"]).toContain("promo-bar-legacy-claim-retirement.db.test.ts");
+    expect(publicPresence.packageJson.scripts["test:db"]).toContain(".db.test.");
     const db = (changedFiles) => classifyChanges({ changedFiles, workspaces, baseDir: repoRoot }).dbTestsRequired;
     const citation = ["scripts/verify-static-surfaces.mjs"];
     expect(db(citation)).toBe(false);
@@ -3531,7 +3532,7 @@ describe("change-scope", () => {
     const baseDir = path.join(process.cwd(), "repo");
     const scope = classifyChanges({
       baseDir,
-      changedFiles: ["bounded-contexts/catalog/tests/catalog-authoring/acceptance/admin-page-projections.test.ts"],
+      changedFiles: ["bounded-contexts/catalog/tests/catalog-authoring/acceptance/admin-page-projections.db.test.ts"],
       workspaces: [
         {
           ...workspace(baseDir, "bounded-contexts", "catalog", "@test/catalog", {}, { testProfile: "db" }),
@@ -3541,7 +3542,7 @@ describe("change-scope", () => {
             chaseSets: { testProfile: "db" },
             scripts: {
               "test:unit": "test:unit",
-              "test:db": "vitest run tests/catalog-authoring/acceptance/admin-page-projections.test.ts",
+              "test:db": "vitest run .db.test.",
             },
           },
         },
@@ -4446,7 +4447,7 @@ describe("change-scope", () => {
             chaseSets: { testProfile: "db" },
             scripts: {
               "test:unit": "test:unit",
-              "test:db": "vitest run tests/catalog-authoring/acceptance/admin-page-projections.test.ts",
+              "test:db": "vitest run .db.test.",
             },
           },
         },
@@ -4835,7 +4836,7 @@ describe("change-scope", () => {
     const baseDir = path.join(process.cwd(), "repo");
     const scope = classifyChanges({
       baseDir,
-      changedFiles: [".github/workflows/review-cadence-digest.yml"],
+      changedFiles: [".github/workflows/public-docs-stale-review.yml"],
       workspaces: [workspace(baseDir, "deployables", "public-web", "@test/public-web")],
     });
 
@@ -4849,7 +4850,6 @@ describe("change-scope", () => {
     [".github/workflows/platform-pr.yml", true],
     [".github/workflows/platform-ephemeral-verification.yml", false],
     [".github/workflows/platform-production.yml", false],
-    [".github/workflows/platform-production-memory-probe.yml", false],
     [".github/workflows/platform-production-stale-helm-recovery.yml", false],
     [".github/workflows/platform-compose-boot-smoke.yml", false],
     [".github/workflows/platform-pr-scope.yml", false],
@@ -5171,10 +5171,10 @@ describe("change-scope", () => {
   });
 
   it.each([
-    ["bounded-contexts/discovery/features/search/read-model/suggestion-backend/src/postgres.rs", false, false],
-    // The platform image also builds its native hosts from these two crates.
+    // The platform image also builds its native hosts from these crates.
+    ["bounded-contexts/discovery/features/search/read-model/suggestion-backend/src/postgres.rs", true, true],
     ["infrastructure/event-core-postgres/native/src/lib.rs", true, true],
-    ["bounded-contexts/discovery/features/search/read-model/suggestion-backend/Cargo.toml", true, false],
+    ["bounded-contexts/discovery/features/search/read-model/suggestion-backend/Cargo.toml", true, true],
     ["infrastructure/event-core-postgres/native/Cargo.toml", true, true],
     ["infrastructure/observability/native/src/lib.rs", true, true],
     ["infrastructure/observability/native/Cargo.toml", true, true],
@@ -5222,6 +5222,14 @@ describe("change-scope", () => {
 
     expect(select(dimensions + "seed.ts")).toBe(true);
     expect(select(dimensions + "route.ts")).toBe(false);
+  });
+
+  it("requires the Corten pilot check when Catalog's seed ids change, whose printing field it tests", () => {
+    const seed = "contracts/catalog-seed/";
+    const select = (file) => classifyChanges({ changedFiles: [file], workspaces: [] }).cortenPilotCheckRequired;
+
+    expect(select(seed + "ids.ts")).toBe(true);
+    expect(select(seed + "ids.test.ts")).toBe(false);
   });
 
   it("requires the Corten pilot check when the agent activity reasons change, whose sentences it tests", () => {

@@ -11,12 +11,14 @@ import type {
   CatalogPrimaryWorkbenchRouteContext,
 } from "../primary-workbench-admin-contracts";
 import { buildCatalogPrimaryWorkbenchReadModelForSurface } from "../../ui/primary-workbench-read-model";
+import { lifecycleImpact } from "../../ui/primary-workbench-read-model-test-support";
 import {
   catalogPrimaryWorkbenchHref,
   parseCatalogPrimaryWorkbenchRouteContext,
 } from "../../ui/primary-workbench-route-context";
 import {
   catalogProviderIntegrationProfileVersions,
+  catalogProviderProfileVersionIngestionUnitKey,
   type CatalogProviderIntegrationProfileVersionRecord,
   type CatalogProviderScope,
 } from "../provider-integration-profiles";
@@ -885,6 +887,50 @@ describe("Catalog primary workbench surface routes", () => {
     expect(conflict.readModel.routeContext.providerKey).toBe("tcgdex");
   });
 
+  it("reads the authoring model and lifecycle impacts of the profile it shows when profiles share a version", async () => {
+    const version = "2026.06.19";
+    const profiles = catalogProviderIntegrationProfileVersions.filter(
+      (profile) => profile.providerKey === "scryfall" && profile.profileVersion === version,
+    );
+    expect(profiles.length).toBeGreaterThan(1);
+    const requests = [
+      ...profiles.map((profile) => ({
+        location: `/catalog/providers/scryfall?profileVersion=${version}&unitKey=${catalogProviderProfileVersionIngestionUnitKey(profile)}`,
+        profileKey: profile.profileKey,
+      })),
+      // Without a unit the page shows one of them, and its details are that one's.
+      { location: `/catalog/providers/scryfall?profileVersion=${version}`, profileKey: null },
+    ];
+
+    for (const { location, profileKey } of requests) {
+      const previewProviderProfileLifecycleImpact = vi.fn(
+        async (input: Parameters<SourceObservationRouteServices["previewProviderProfileLifecycleImpact"]>[0]) =>
+          lifecycleImpact(input.operation),
+      );
+      const store = mutableProfileStore();
+      const read = vi.spyOn(store, "getProfileVersion");
+      const services = surfaceServices({
+        getSelectedOptionAuthoringSchema: vi.fn(async () => ({ dimensions: [] })),
+        getPromotionTargetAuthoringSchema: vi.fn(async () => ({ blueprints: [], categories: [], fields: [] })),
+        previewProviderProfileLifecycleImpact,
+      });
+      const body = await getJson(buildApp(services, store), surfacePath("health", location));
+
+      const shown = body.readModel.profileAuthoring.selectedProfile.profileKey;
+      if (profileKey) expect(shown).toBe(profileKey);
+      expect(read.mock.calls).toEqual([["scryfall", version, { profileKey: shown }]]);
+      expect(previewProviderProfileLifecycleImpact.mock.calls.map(([input]) => input)).toEqual(
+        ["activation", "rollback", "deprecate", "retire"].map((operation) => ({
+          providerKey: "scryfall",
+          profileVersion: version,
+          profileKey: shown,
+          operation,
+          context,
+        })),
+      );
+    }
+  });
+
   it("reads only path-provider schedules once, retaining wire dates and path identity", async () => {
     const list = vi.fn(async () => [refreshSchedule("tcgdex"), refreshSchedule("tcgplayer")]);
     const app = buildApp(surfaceServices(), mutableProfileStore(), viewOnlyActor, list);
@@ -1121,6 +1167,77 @@ describe("Catalog primary workbench surface routes", () => {
     expect(body.readModelFailures).toEqual([]);
     expect(body.readModel).toEqual(JSON.parse(JSON.stringify(expected)));
     expect(services.listSourceObservations).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, () => Promise<readonly string[]>, readonly (readonly [string, boolean, boolean])[]]>([
+    [
+      "leaves out a Scrydex unit the sync would be refused for",
+      async () => ["scrydex:pokemon:single-card:import"],
+      [
+        [TCGDEX_UNIT, true, false],
+        ["scrydex:pokemon:single-card:import", false, true],
+      ],
+    ],
+    [
+      "keeps a Scrydex unit that is already imported",
+      async () => [],
+      [
+        [TCGDEX_UNIT, true, false],
+        ["scrydex:pokemon:single-card:import", true, false],
+      ],
+    ],
+    [
+      "leaves out every Scrydex unit when it cannot tell",
+      async () => {
+        throw new Error("Synthetic unavailable sync state");
+      },
+      [
+        [TCGDEX_UNIT, true, false],
+        ["scrydex:pokemon:single-card:import", false, true],
+      ],
+    ],
+  ])("%s", async (_case, listCatalogSyncUnitsNeedingCreditLimit, boxes) => {
+    const preview = {
+      scope: { reference: { kind: "expansion", scopeRecordId: "ref_set" } },
+      status: "ready",
+      startAllowed: true,
+      explanation: "Ready.",
+      blockers: [],
+      estimate: { totalEstimatedRequestCount: 2, estimateReason: null, creditConsumingProviders: [] },
+      units: [TCGDEX_UNIT, "scrydex:pokemon:single-card:import"].map((unitKey) => ({
+        providerKey: unitKey.split(":")[0],
+        unitKey,
+        displayName: unitKey,
+        role: "primary-source-observation",
+        requirement: "optional",
+        selected: true,
+        eligibility: "eligible",
+        childExecutionScope: {},
+        estimate: { estimateState: "estimated", estimatedRequestCount: 1, estimateReason: null },
+        blockers: [],
+      })),
+    };
+    const list = vi.fn(listCatalogSyncUnitsNeedingCreditLimit);
+    const services = surfaceServices({
+      previewCatalogSyncScope: vi.fn(async () => preview),
+      listCatalogSyncUnitsNeedingCreditLimit: list,
+    });
+    const body = await getJson(
+      buildApp(services, mutableProfileStore()),
+      surfacePath(
+        "daily",
+        `/catalog/integrations?providerKey=tcgdex&unitKey=${TCGDEX_UNIT}&languageCode=en&expansionId=ref_set`,
+      ),
+    );
+
+    expect(list).toHaveBeenCalledWith(preview);
+    expect(
+      body.readModel.catalogSync.preview.units.map((entry: CatalogSyncUnit) => [
+        entry.unitKey,
+        entry.selected,
+        entry.needsCreditLimit,
+      ]),
+    ).toEqual(boxes);
   });
 
   it("carries the current promotion preview's validation and evidence fingerprint into the daily surface", async () => {

@@ -63,11 +63,27 @@ function targetIdFor(targetType: string) {
   );
 }
 
+/** What the operator reads for each refusal below. */
+const sentences: Readonly<Record<string, string>> = {
+  "invalid-request": "The request was incomplete. Reload the page and choose the action again.",
+  "unknown-target-type":
+    "Only listings, reviews and account profiles can be acted on here. Open the item from the moderation queue.",
+  "invalid-target-id": "This ID isn't one the queue can act on. Open the item from the moderation queue and try again.",
+  "unknown-action": "The queue doesn't know this action. Reload the page and choose one of the actions shown.",
+  "action-not-allowed":
+    "This action isn't available for this kind of item. Choose one of the actions shown on its page.",
+  "note-required": "This action needs a note. Write why you are doing it, then choose the action again.",
+  "target-not-queued":
+    "The moderation queue has no report about this, so there is nothing to act on. Open the item from the queue again.",
+  "invalid-listing-removal-directive":
+    "The marketplace couldn't be told to unlist this listing. Nothing was changed. Send the listing's ID to an engineer.",
+};
+
 async function expectRejected(response: Response, reason: string) {
   const text = await response.text();
   expect(response.status).toBe(400);
   expect(JSON.parse(text)).toEqual({
-    error: { code: "validation_failed", reason, message: "The reported content action was rejected." },
+    error: { code: "validation_failed", reason, message: sentences[reason] },
   });
   expect(text).not.toContain(marker);
 }
@@ -165,12 +181,14 @@ describe("reported-content-target-action-partition", () => {
     }
     const profile = harness();
     await expectRejected(
-      await profile.post("account-profile", `acc_${marker}`, JSON.stringify({ action: "dismiss" })),
+      // No Account id has a space. Letters, digits and underscores alone would name a real one.
+      await profile.post("account-profile", `acc_${marker} 1`, JSON.stringify({ action: "dismiss" })),
       "invalid-target-id",
     );
     const listing = harness();
     await expectRejected(
-      await listing.post("listing", `lst_${marker}`, JSON.stringify({ action: "unlist" })),
+      // No Listing id has a space. Letters, digits and underscores alone would name a real one.
+      await listing.post("listing", `lst_${marker} 1`, JSON.stringify({ action: "unlist" })),
       "invalid-listing-removal-directive",
     );
     expect(profile.appendToStream).not.toHaveBeenCalled();
@@ -188,6 +206,8 @@ describe("reported-content-target-action-partition", () => {
       "target-not-queued",
       "target-disposed",
       "invalid-listing-removal-directive",
+      "action-id-reused",
+      "action-outdated",
     ]);
   });
 });

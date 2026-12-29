@@ -236,6 +236,8 @@ const cortenPilotCheckPatterns = [
   /^bounded-contexts\/discovery\/features\/item-detail\/domain\/rail-analytics-vocabulary\.json$/,
   // The marketplace's option labels are tested against Catalog's list.
   /^bounded-contexts\/catalog\/features\/dimensions\/api\/seed\.ts$/,
+  // Its printings are tested against Catalog's field and card Blueprint ids.
+  /^contracts\/catalog-seed\/ids\.ts$/,
   // Its connected agent page is tested to have a sentence for every reason in this list.
   /^infrastructure\/platform-runtime\/mcp-activity-reasons\.ts$/,
 ];
@@ -460,6 +462,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/payments/features/payments/integrations/transactional-email/payment-email-runner",
   "bounded-contexts/payments/features/payments/read-model/payment-runner",
   "bounded-contexts/payments/features/refunds/integrations/transactional-email/refund-email-runner",
+  "bounded-contexts/payments/features/refunds/integrations/refund-effect-runner",
   "bounded-contexts/payments/features/refunds/read-model/refund-runner",
   "bounded-contexts/payments/features/wallet-funding/api/wallet-funding-reconciliation-runner",
   "bounded-contexts/payments/features/wallet-funding/read-model/wallet-funding-runner",
@@ -520,7 +523,9 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/settlement/features/wallets/integrations/payment-source/payment-source-runner",
   "bounded-contexts/settlement/features/wallets/integrations/support-hold-lifecycle/support-hold-facts-runner",
   "bounded-contexts/settlement/features/wallets/integrations/support-source/support-hold-runner",
+  "bounded-contexts/settlement/features/wallets/integrations/wallet-funding-source/wallet-funding-source-runner",
   "bounded-contexts/settlement/features/wallets/read-model/clearance-window-backend",
+  "bounded-contexts/settlement/features/wallets/read-model/wallet-runner",
   "infrastructure/bounded-context-runtime/native",
   "infrastructure/bounded-context-runtime/native-projection-runner",
   "infrastructure/easypost-postage/native",
@@ -546,14 +551,22 @@ export const apiHostImageCrates = Object.freeze([
   "bounded-contexts/catalog/support/request-support/product-selection",
   "bounded-contexts/checkout/features/sessions/api/checkout-api",
   "bounded-contexts/collections/features/saved-lists/api/collections-api",
+  "bounded-contexts/commercial-terms/features/home/api/commercial-terms-api",
   "bounded-contexts/commercial-terms/support/runtime-support/native-public-fee-windows",
+  "bounded-contexts/discovery/features/browse/read-model/set-browse-backend",
   "bounded-contexts/discovery/features/categories/read-model/category-list-backend",
   "bounded-contexts/discovery/features/item-detail/api/discovery-api",
   "bounded-contexts/discovery/features/item-detail/api/seller-overlay-backend",
   "bounded-contexts/discovery/features/item-detail/read-model/item-page-backend",
+  "bounded-contexts/discovery/features/search/api/search-request",
+  "bounded-contexts/discovery/features/search/read-model/search-paging",
+  "bounded-contexts/discovery/features/search/read-model/similar-items-backend",
+  "bounded-contexts/discovery/features/search/read-model/suggestion-backend",
   "bounded-contexts/discovery/support/market-support/account-detail-backend",
   "bounded-contexts/discovery/support/market-support/listing-detail-backend",
   "bounded-contexts/discovery/support/market-support/sitemap-backend",
+  "bounded-contexts/inventory/features/inventory-items/api/inventory-api",
+  "bounded-contexts/marketplace/features/listings/api/marketplace-api",
   "bounded-contexts/marketplace/features/listings/domain/native-public-gallery",
   "bounded-contexts/notifications/features/notification-center/api/notifications-api",
   "bounded-contexts/ordering/features/orders/api/ordering-api",
@@ -1038,10 +1051,8 @@ export function classifyChanges({
       return true;
     }
 
-    const workspaceDir = normalizePath(path.relative(baseDir, workspace.dir));
-    return (testOnlyFilesByWorkspace.get(workspaceName) ?? [])
-      .map((filePath) => filePath.slice(`${workspaceDir}/`.length))
-      .some((relativeFilePath) => testDbScripts.some((script) => script.includes(relativeFilePath)));
+    // The test:db scripts select these files by name.
+    return (testOnlyFilesByWorkspace.get(workspaceName) ?? []).some((filePath) => /\.db\.test\.tsx?$/.test(filePath));
   }
 
   // A scheduler-owned artifact is the process that selects, orders, times, and

@@ -15,7 +15,7 @@ Cookie: chase_sets_session=...
 Authorization: Bearer ...
 ```
 
-An access token that an account granted to a linked agent (`ucp_at_...`) is accepted as a bearer token too, within the scopes it was granted. No endpoint accepts an Identity API key (`key_...`) for signing in yet.
+An access token that an account granted to a linked agent (`ucp_at_...`) is accepted as a bearer token too, within the scopes it was granted. It acts only for the account and person that linked it, whatever their role. No endpoint accepts an Identity API key (`key_...`) for signing in yet.
 
 Account-scoped endpoints resolve tenant, user, account, and permissions from the authenticated actor. Do not send `accountId` as an authority field in request bodies; bodies may include account IDs only when the owning business action explicitly models another participant.
 
@@ -105,6 +105,8 @@ Browse to Buy Cart:
 3. `GET /api/marketplace/products/{productId}/market-summary`
 4. `POST /api/marketplace/account/cart`
 
+The cart, checkout, Sell List, offer and seller listing reads return an item's title and subtitle without its printing. `GET /api/marketplace/items/card-variants?catalogItemIds={id},{id}` returns the `card_variant` of 1 to 250 items; an item that is not a card, or that Discovery does not show, is left out. It is the printing Catalog has now, so do not use it to say what an order was placed for.
+
 Buy Cart to checkout:
 
 1. `GET /api/marketplace/account/cart`
@@ -162,6 +164,10 @@ Instead of a cost per copy, the write takes one `cost` for all the lines:
 A new item keeps what its dearest copy cost as its `acquisitionCostAmount`, which repricing floors use. It stays `null` when the share of a total or the estimate is zero. Adding copies to an existing item records their cost on the receipt and leaves the item's own cost as it was, as with a cost per copy. A line whose copies cost more than 9999999999.99 in total is refused.
 
 Send the same `lines` and `cost` to the cost preview first. It adds nothing, needs `inventory.manage`, and returns each line's `marketUnitAmount`, its total and what each copy costs. A `marketUnitAmount` is the current Market Price in US dollars, or `null` when the card has none that is up to date. Send each one back with its line in the write. The write never looks prices up, so the cost recorded is the one that was shown, even when prices have moved since. A rate needs a `marketUnitAmount` on every line, `null` included.
+
+Listing photos are decoded one at a time in each API process. When too many uploads are waiting, creating a Listing with photos, adding or replacing a photo, and downloading a photo as JPEG return `503 listing_photos_busy` with `Retry-After`. Nothing was stored; send the same request again.
+
+An upload that has waited and worked for 40 seconds starts no further photo and returns `503 listing_photos_too_slow`. The Listing is not created or changed, and the photos already stored are removed. Send fewer photos per request.
 
 High-dollar Listing publication can fail with `validation_failed` when Marketplace requires Listing Photo evidence or account trust before activation. Draft creation remains allowed; only buyer-visible publication is blocked until the Listing and account-risk policy clears.
 

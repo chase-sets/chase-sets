@@ -8,7 +8,6 @@ use crate::{
     must, sent,
 };
 use chase_sets_api_mounts::{Answer, Body, Params};
-use chase_sets_event_store::Pool;
 use http::StatusCode;
 use serde::{Serialize, Serializer, ser::SerializeMap};
 use serde_json::{Map, Value, json};
@@ -64,6 +63,8 @@ pub(crate) trait Kind: Sized + Send + Sync + 'static {
     const MEMBERS: &'static [&'static str];
     /// Events in its streams that leave a record as it is.
     const BESIDE: &'static [&'static str] = &[];
+    /// Whether one that was never published can be archived.
+    const DRAFTS_END: bool = false;
 
     /// Reads a body, before anyone looks at the record.
     fn sent(body: &Value) -> Result<Self, Refused>;
@@ -71,9 +72,15 @@ pub(crate) trait Kind: Sized + Send + Sync + 'static {
     /// What the event says, once the record is known to take it.
     fn payload(self, now: Option<&Written<Self>>) -> Result<Value, Refused>;
 
-    /// What has to hold besides, looked at before the status of the record is.
+    /// Whether the record `id` can be this, once it is known to take a change.
+    fn suits(&self, _id: &str) -> Result<(), Refused> {
+        Ok(())
+    }
+
+    /// What has to hold besides, looked at before the status of the record `id` is.
     fn check(
-        _db: &Pool,
+        _commands: &Commands<'_>,
+        _id: &str,
         _now: Option<&Written<Self>>,
         _command: &Command<Self>,
     ) -> impl Future<Output = Result<(), Stop>> + Send {
@@ -84,7 +91,7 @@ pub(crate) trait Kind: Sized + Send + Sync + 'static {
 /// A record as its events wrote it. What an event does not say, an answer does not either.
 #[derive(Debug)]
 pub struct Written<K> {
-    id: String,
+    pub id: String,
     pub status: Status,
     said: Map<String, Value>,
     kind: PhantomData<fn() -> K>,
@@ -157,10 +164,11 @@ pub enum Command<K> {
 }
 
 impl<K: Kind> Command<K> {
-    fn decide(self, now: Option<&Written<K>>) -> Result<Event, Refused> {
+    pub fn decide(self, now: Option<&Written<K>>) -> Result<Event, Refused> {
         let (one, many, events) = (K::ONE, K::MANY, K::EVENTS);
         if let Self::Create(id, about) = self {
             must(now.is_none(), &format!("{one} has already been created."))?;
+            about.suits(&id)?;
             let mut payload = about.payload(None)?;
             payload[K::ID.1] = id.into();
             return Ok((events.created, payload));
@@ -171,10 +179,17 @@ impl<K: Kind> Command<K> {
             Self::Revise(about) => {
                 let is_over = now.status == Status::Archived;
                 must(!is_over, &format!("Archived {many} cannot be revised."))?;
+                about.suits(&now.id)?;
                 return Ok((events.revised, about.payload(Some(now))?));
             }
             Self::Publish => (Status::Draft, "draft", "published", events.published),
             Self::Deprecate => (Status::Active, "active", "deprecated", events.deprecated),
+            Self::Archive if K::DRAFTS_END => {
+                let ends = matches!(now.status, Status::Draft | Status::Deprecated);
+                let told = format!("Only draft or deprecated {many} can be archived.");
+                must(ends, &told)?;
+                return Ok((events.archived, json!({})));
+            }
             Self::Archive => (
                 Status::Deprecated,
                 "deprecated",
@@ -231,9 +246,9 @@ pub async fn command<K: Kind>(
     };
     let stream = format!("{}-{id}", K::EVENTS.stream);
     let seen = commands.look::<Written<K>>(&stream).await?;
-    K::check(commands.db, seen.now.as_ref(), &command).await?;
+    K::check(commands, &id, seen.now.as_ref(), &command).await?;
     let event = command.decide(seen.now.as_ref())?;
-    let told = commands.change(&stream, &id, seen, event).await?;
+    let told = commands.change(&stream, &id, seen, [event]).await?;
     Ok(Some(Answer::new(status, told)))
 }
 
@@ -277,6 +292,10 @@ pub mod tests {
         ] {
             assert_eq!(life.does(step.clone()).unwrap(), json!({}));
             let refused = life.does(step).unwrap_err();
+            let was = match status {
+                "archived" if K::DRAFTS_END => "draft or deprecated",
+                _ => was,
+            };
             assert_eq!(refused, format!("Only {was} {many} can be {done}."));
             let revised = life.does(Command::Revise(about.clone()));
             if status == "archived" {
@@ -288,6 +307,16 @@ pub mod tests {
             let now = serde_json::to_value(&life.0).unwrap();
             assert_eq!(now["id"], "x_1");
             assert_eq!(now["status"], status);
+        }
+        let mut draft = Life::<K>(None);
+        draft.does(Command::Create("x_2".into(), about)).unwrap();
+        let ended = draft.does(Command::Archive);
+        if K::DRAFTS_END {
+            assert_eq!(ended.unwrap(), json!({}));
+            assert_eq!(draft.0.unwrap().status, Status::Archived);
+        } else {
+            let refused = format!("Only deprecated {many} can be archived.");
+            assert_eq!(ended.unwrap_err(), refused);
         }
         for kind in K::BESIDE {
             let before = life.told();

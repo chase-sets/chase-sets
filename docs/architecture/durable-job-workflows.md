@@ -56,6 +56,8 @@ Replayable create-style jobs must also store the deterministic target id they wi
 
 Large single-parent jobs should use context-owned work-unit tables when one runner turn cannot use available worker capacity. The parent durable job remains the public SSE/status aggregate. Work units store deterministic unit ids, small private payloads, claim owner, fencing token, claim expiry, attempt count, and terminal outcome. Lane runners claim units with `FOR UPDATE SKIP LOCKED`; parent progress and event append are recorded in the same transaction as the unit terminal transition.
 
+Keep what one unit writes to its parent the same size however many units there are. While another unit is open, add one to the stored count under the parent's row lock, and store no result. The unit that leaves none open reads them all once and stores the complete result. Progress events carry counts, and only the final event carries the result.
+
 Same-job parallelism must have two budgets:
 
 - Workflow active-claim cap: limits total active units for one durable workflow so it cannot consume the worker job group.
@@ -79,7 +81,7 @@ Event streams must use `text/event-stream`, must honor `Last-Event-ID`, and must
 
 Bounded-context job SSE routes must pass the store `waitForEvents` hook into `createDurableJobEventStream`; the structure check rejects new bounded-context durable job routes that omit this hook.
 
-Every durable job SSE stream is subject to the shared stream limiter. Routes should pass a stable authenticated account or actor key as `streamLimitKey`; proxy IP headers are only a fallback. When the limiter is exhausted the route returns `429 too_many_durable_job_streams`; clients should retry with backoff and reconnect with the last received event id. The Postgres limiter maintains bounded counter rows for global and per-key counts; production can use the Redis limiter when stream churn is high.
+Every durable job SSE stream is subject to the shared stream limiter. Routes should pass a stable authenticated account or actor key as `streamLimitKey`; proxy IP headers are only a fallback. When the limiter is exhausted the route returns `429 too_many_durable_job_streams`; clients should retry with backoff and reconnect with the last received event id. A stream whose lease could not be renewed before it expired ends, because it is no longer counted; clients reconnect the same way. The Postgres limiter counts the unexpired leases, in total and per key, while it holds a lock on the global counter row; production can use the Redis limiter when stream churn is high.
 
 ## Worker Shape
 

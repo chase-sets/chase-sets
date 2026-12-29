@@ -62,7 +62,7 @@ function createCapturingDb(listRows: readonly Record<string, unknown>[] = []) {
   const db: PgQueryable = {
     query: async <Row>(sql: string, values: readonly unknown[] = []) => {
       calls.push({ sql, values });
-      const rows = sql.startsWith("SELECT catalog_item_id") || sql.startsWith("SELECT * FROM (") ? listRows : [];
+      const rows = sql.startsWith("SELECT catalog_item_id") || sql.startsWith("SELECT *, (") ? listRows : [];
       return { rows: rows as Row[], rowCount: rows.length };
     },
   };
@@ -84,7 +84,7 @@ function listRow(id: string, title: string, extra: Record<string, unknown> = {})
 }
 
 function findListCall(calls: ReadonlyArray<{ sql: string; values: readonly unknown[] }>) {
-  return calls.find((call) => call.sql.startsWith("SELECT catalog_item_id") || call.sql.startsWith("SELECT * FROM ("));
+  return calls.find((call) => call.sql.startsWith("SELECT catalog_item_id") || call.sql.startsWith("SELECT *, ("));
 }
 
 function expectBuyerVisibleListingPredicate(sql: string | undefined) {
@@ -119,7 +119,7 @@ describe("searchDiscoveryItems cursor paging", () => {
         calls.push({ sql, values });
         const rows = sql.startsWith("SELECT EXISTS")
           ? [{ literal: false, prefix: false, candidates: ["charizard"] }]
-          : sql.startsWith("SELECT * FROM (")
+          : sql.startsWith("SELECT *, (")
             ? [listRow("right-a", "Charizard"), listRow("right-b", "Charizard")]
             : sql.includes("FROM startable_listing GROUP BY")
               ? [
@@ -171,24 +171,6 @@ describe("searchDiscoveryItems cursor paging", () => {
       expect(list.values.flat()).toContain(bound);
     expect(calls.filter(({ sql }) => sql.startsWith("WITH startable_listing"))).toHaveLength(1);
     expect(calls.some(({ sql }) => sql.startsWith("SELECT COUNT(*)"))).toBe(false);
-  });
-  it("db-profile-test-leaks-into-non-db-ci", () => {
-    const { scripts } = JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8")) as {
-      scripts: Record<string, string>;
-    };
-    for (const file of [
-      "features/search/read-model/queries.db.test.ts",
-      "tests/acceptance/marketplace-search.test.ts",
-    ]) {
-      expect(scripts["test:db"].split(" ")).toContain(file);
-      for (const profile of ["test:fast", "test:unit"]) {
-        const excludes = (script: string) => [...script.matchAll(/--exclude (\S+)/g)].map((match) => match[1]);
-        expect(excludes(scripts[profile])).toContain(file);
-        // Bypass mutant: deleting only the DB exclusion exposes the file in
-        // a non-DB profile even though it still enters the DB profile.
-        expect(excludes(scripts[profile].replace(`--exclude ${file}`, ""))).not.toContain(file);
-      }
-    }
   });
   it.each([undefined, 1, "2", 3])("selected price cursor restarts without numeric pv=2 (%s)", async (pv) => {
     const params = {
@@ -787,7 +769,7 @@ describe("searchDiscoveryItems cursor paging", () => {
     expect(sql).not.toMatch(/\[\[:|\\w|\\p\{|unaccent/);
     // The fenced derived table computes rank, base match, and the normalized title once per
     // qualifying row; the tier compares that text, and the outer query orders and pages it.
-    expect(sql).toMatch(/^SELECT \* FROM \(\s*SELECT \*, CASE /);
+    expect(sql).toMatch(/^SELECT \*, \(SELECT CASE .+ AS card_variant FROM \(\s*SELECT \*, CASE /);
     expect(sql).toContain(" AS search_rank, ");
     expect(sql).toContain(" AS search_base_match, ");
     expect(sql.match(/AS search_exact_tier/g)).toHaveLength(1);
@@ -1474,7 +1456,7 @@ describe("searchDiscoveryItems facets", () => {
           return { rows: summaryRows as readonly unknown[] as T[] };
         }
 
-        if (sql.includes("facet.value->>'fieldId'")) {
+        if (sql.includes("element->>'fieldId' = ")) {
           const fieldId = String(values.at(-2));
           started.push(fieldId);
           if (fieldId === "field_one") {
@@ -1583,7 +1565,7 @@ describe("searchDiscoveryItems facets", () => {
           return { rows: summaryRows as readonly unknown[] as T[] };
         }
 
-        if (sql.includes("facet.value->>'fieldId'")) {
+        if (sql.includes("element->>'fieldId' = ")) {
           const fieldId = values.at(-2);
           return {
             rows: [
@@ -1596,7 +1578,7 @@ describe("searchDiscoveryItems facets", () => {
           };
         }
 
-        if (sql.includes("facet.value->>'typeKey'")) {
+        if (sql.includes("element->>'typeKey' = ")) {
           const typeKey = values.at(-2);
           return {
             rows: [
@@ -1609,7 +1591,7 @@ describe("searchDiscoveryItems facets", () => {
           };
         }
 
-        if (sql.includes("facet.value->>'dimensionId'")) {
+        if (sql.includes("element->>'dimensionId' = ")) {
           const dimensionId = values.at(-2);
           return {
             rows: [

@@ -1113,6 +1113,8 @@ describe("delegated projection wakes", () => {
     await expect(rebuild(new AbortController().signal, "rebuild")).rejects.toThrow("did not reset");
     f.port.recover.mockResolvedValueOnce({ kind: "failed" });
     await expect(rebuild(new AbortController().signal, "rebuild")).rejects.toThrow("step failed");
+    f.port.recover.mockResolvedValueOnce({ kind: "failed", overran: true });
+    await expect(rebuild(new AbortController().signal, "rebuild")).rejects.toThrow("ran out of time on its host");
     // Once the rebuild started, a failed step fails the call but records the
     // start, so the caller's retry continues it as a recovery.
     const failed = { started: false };
@@ -1341,18 +1343,75 @@ describe("delegated projection wakes", () => {
         dispatch: f.dispatch,
         workSignalStore: f.store.store,
         pollIntervalMs: 1000,
+        random: () => 0,
         onFailure,
         recover,
         onRecovery: (outcome) => outcomes.push(outcome),
         onPass: (step) => steps.push(step),
       });
-      // Contended and failed attempts back off (1 s, then 2 s); a recovery polls at once.
+      // A contended attempt pauses for 2 polls or more, a failed one backs off (1 s); a recovery polls at once.
       await vi.advanceTimersByTimeAsync(3_100);
       await pump.stop();
       expect(outcomes).toEqual(["contended", "failed", "recovered"]);
       expect(steps.slice(0, 2)).toEqual(["failed", "completed"]);
       expect(f.port.run).toHaveBeenCalledTimes(1);
       expect(onFailure).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("keeps asking for a contended recovery every few polls instead of backing off", async () => {
+    vi.useFakeTimers({ now: 0 });
+    try {
+      const f = selectedProjection({ dispatch: { now: () => 0 } });
+      f.state.recovery = true;
+      const asked: number[] = [];
+      let spread = 0;
+      const pump = startProjectionDispatchPump({
+        dispatch: f.dispatch,
+        workSignalStore: f.store.store,
+        pollIntervalMs: 1000,
+        random: () => spread,
+        onFailure: vi.fn(),
+        recover: async () => {
+          asked.push(Date.now() / 1_000);
+          if (asked.length === 6) spread = 1;
+          return false;
+        },
+      });
+      await vi.advanceTimersByTimeAsync(22_500);
+      await pump.stop();
+      expect(asked).toEqual([0, 2, 4, 6, 8, 10, 16, 22]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("forgets the failures of an outage once a recovery finds the host only busy", async () => {
+    vi.useFakeTimers({ now: 0 });
+    try {
+      const f = selectedProjection({ dispatch: { now: () => 0 } });
+      const attest = f.port.attest.getMockImplementation()!;
+      f.port.attest.mockRejectedValue(new Error("connection refused"));
+      const failed: number[] = [];
+      const asked: number[] = [];
+      const pump = startProjectionDispatchPump({
+        dispatch: f.dispatch,
+        workSignalStore: f.store.store,
+        pollIntervalMs: 1000,
+        random: () => 0,
+        onFailure: () => failed.push(Date.now() / 1_000),
+        recover: async () => {
+          asked.push(Date.now() / 1_000);
+          return false;
+        },
+      });
+      await vi.advanceTimersByTimeAsync(64_000);
+      expect(failed).toEqual([0, 1, 3, 7, 15, 31, 63]);
+      f.port.attest.mockImplementation(attest);
+      f.state.recovery = true;
+      await vi.advanceTimersByTimeAsync(64_500);
+      await pump.stop();
+      expect(asked).toEqual([123, 125, 127]);
     } finally {
       vi.useRealTimers();
     }

@@ -4,6 +4,12 @@
 
 Use this procedure when a package physically arrives at a platform return facility. Carrier delivery and facility intake are separate: never complete intake from a tracking scan alone.
 
+## Current scope
+
+- Return intake is for Chase Sets staff. Only the `platform-admin` role holds `return-intake.view` and `return-intake.manage`; no account role does.
+- The API checks that the person is staff and that the package belongs to the facility named in the request. It does not check that the person works at that facility.
+- No facility is configured yet. Before the first one is, the API must check that the person is assigned to the facility they name.
+
 ## Before scanning
 
 1. Confirm the workstation is scoped to the physical facility shown at the station.
@@ -54,11 +60,12 @@ Use this procedure when a package physically arrives at a platform return facili
 
 - Keep the package at the scanned station or controlled holding area.
 - Record the temporary outage-log entry and retain the package evidence locally under the facility's approved outage procedure.
-- When service returns, reload first and scan once. If an intake already exists, use it; otherwise enter the original physical receipt timestamp and complete intake.
+- When service returns, reload first and scan once. If an intake already exists, use it; otherwise enter the original physical receipt timestamp, add the retained photos, and complete intake. The photos keep their own later upload time.
+- If the station shows an error after you send an unidentified package, send the same form again before you leave the page. It is still recorded only once.
 
 ## Correction
 
-- Corrections require return-intake manage permission and a specific reason.
+- Corrections require `return-intake.manage` and a specific reason.
 - Correct only the owner, next action, or custody identifier fields supported by the correction form.
 - Never delete or replace the original intake, discrepancy, or evidence. Escalate any evidence-retention or access problem to Security and Fulfillment Operations.
 

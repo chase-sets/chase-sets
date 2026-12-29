@@ -42,7 +42,8 @@ refuses when a table outside the group references one of them by foreign key
   quarantines.
 - A stored blueprint whose rules are not objects with a string `dimensionId`,
   nullish or array `appliesWhen` of such objects with nullish or string-array
-  `optionIds`, and nullish or string-array `allowedOptionIds` stalls the group
+  `optionIds`, and nullish or string-array `allowedOptionIds`, or a stored
+  option whose `applies_when` is not such an `appliesWhen`, stalls the group
   when a schema is rebuilt from it. The incumbent throws on some of these
   (quarantining the fact's stream) and builds odd schemas from the rest.
 - A thrown or rejected fact fails with the shared runner's fixed message; the

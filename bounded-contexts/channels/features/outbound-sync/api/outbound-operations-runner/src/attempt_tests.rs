@@ -217,7 +217,7 @@ fn the_calls_are_the_incumbent_text() {
             "  if (status === 401 || status === 408 || status >= 500 || ids.includes(systemError)) return \"provider-unavailable\";\n  if (status === 403) return \"authorization\";\n  if (status === 404 || ids.includes(offerMissing)) return \"not-found\";\n  return \"validation\";\n",
             "/^(\\d{1,12})(?:\\.(\\d{1,2}))?$/u",
             "  value: (price.amountMinor / 100).toFixed(2),\n",
-            "      offer.status === \"PUBLISHED\" && (listing.listingStatus === \"ACTIVE\" || listing.listingStatus === \"OUT_OF_STOCK\"),\n    onHold: listing.listingOnHold === true,\n    managedKind: offer.marketplaceId === \"EBAY_US\" && offer.format === \"FIXED_PRICE\",\n    available: count(offer.availableQuantity) ?? 0,\n    sold: count(listing.soldQuantity),\n    price: usdCents(record(offer.pricingSummary).price),\n",
+            "      offer.status === \"PUBLISHED\" && (listing.listingStatus === \"ACTIVE\" || listing.listingStatus === \"OUT_OF_STOCK\"),\n    onHold: listing.listingOnHold === true,\n    managedKind: offer.marketplaceId === \"EBAY_US\" && offer.format === \"FIXED_PRICE\",\n    available: count(offer.availableQuantity),\n    sold: count(listing.soldQuantity),\n    price: usdCents(record(offer.pricingSummary).price),\n",
             "        ...(quantity === undefined ? {} : { sku: offer.sku, shipToLocationAvailability: { quantity } }),\n        offers: [\n          {\n            offerId: offer.offerId,\n            ...(quantity === undefined ? {} : { availableQuantity: quantity }),\n            ...(price ? { price: ebayMoney(price) } : {}),\n",
             "    throw new EbayPublicationRefusal(answer.errors ? refusal(400, answer.errors) : \"provider-unavailable\");\n  const refused = parts.find(({ statusCode }) => statusCode !== 200 && statusCode !== 204);\n",
             "  if (!text(answer.listingId)) throw new EbayPublicationRefusal(\"provider-unavailable\");\n",
@@ -236,7 +236,7 @@ fn the_stock_rules_are_the_incumbent_text() {
             "        quantity: Math.min(quantity, ledger.unexplained?.quantity ?? quantity),\n        since: ledger.unexplained?.since ?? now,\n",
             "    base += unexplained.quantity;\n    quantity -= unexplained.quantity;\n    unexplained = quantity ? { quantity, since: now } : null;\n",
             "  return { ledger: { ...ledger, base, unexplained }, unread: open + quantity, known: true };\n",
-            "  if (!input.known && quantity > input.available) return input.available;\n  return quantity || Math.min(input.available, 1);\n",
+            "  if (input.available === null) return quantity;\n  if (!input.known && quantity > input.available) return input.available;\n  return quantity || Math.min(input.available, 1);\n",
         ],
     );
     assert_eq!((UNEXPLAINED_FOR, RECHECK), (604_800_000, 21_600_000));
@@ -464,9 +464,9 @@ fn an_offer_reads_as_the_incumbent_reads_it() {
     }
     assert_eq!(priced(json!({"currency": "GBP", "value": "15.00"})), None);
     let odd = Offer::read(&json!({"availableQuantity": -1, "listing": {"soldQuantity": "3"}}));
-    assert_eq!((odd.available, odd.sold, odd.sku), (0, None, None));
+    assert_eq!((odd.available, odd.sold, odd.sku), (None, None, None));
     let whole = Offer::read(&json!({"availableQuantity": 2.0, "listing": {"soldQuantity": 3.5}}));
-    assert_eq!((whole.available, whole.sold), (2, None));
+    assert_eq!((whole.available, whole.sold), (Some(2), None));
 }
 
 const NOW: i64 = 1_787_400_000_000;
@@ -545,13 +545,33 @@ fn a_count_ebay_no_longer_gives_is_not_trusted() {
 
 #[test]
 fn ebay_shows_what_is_left() {
-    assert_eq!(to_show(5, 2, 0, true), 5);
-    assert_eq!(to_show(5, 3, 2, true), 3);
+    assert_eq!(to_show(5, Some(2), 0, true), 5);
+    assert_eq!(to_show(5, Some(3), 2, true), 3);
     // Taking it off sale is the delist's that follows, and a sold-out one stays so.
-    assert_eq!(to_show(1, 1, 1, true), 1);
-    assert_eq!(to_show(1, 0, 1, true), 0);
-    assert_eq!(to_show(2, 5, 3, true), 1);
+    assert_eq!(to_show(1, Some(1), 1, true), 1);
+    assert_eq!(to_show(1, Some(0), 1, true), 0);
+    assert_eq!(to_show(2, Some(5), 3, true), 1);
     // One whose sales are not known is only ever lowered.
-    assert_eq!(to_show(5, 2, 0, false), 2);
-    assert_eq!(to_show(1, 2, 0, false), 1);
+    assert_eq!(to_show(5, Some(2), 0, false), 2);
+    assert_eq!(to_show(1, Some(2), 0, false), 1);
+}
+
+#[test]
+fn an_unreadable_quantity_is_never_none() {
+    for odd in [Value::Null, json!("2"), json!(-1)] {
+        let ebay = fake();
+        ebay.set("/availableQuantity", odd.clone());
+        assert_eq!(ebay.delist(), Ok(()));
+        assert_eq!((ebay.quantity(), ebay.changes.borrow().len()), (0, 1));
+        let mut none = fake();
+        none.publishable = 0;
+        none.set("/availableQuantity", odd.clone());
+        assert_eq!(none.update(3, 1500), Ok(()));
+        assert_eq!(none.quantity(), 0);
+        let some = fake();
+        some.set("/availableQuantity", odd);
+        assert_eq!(some.update(4, 1500), Ok(()));
+        assert_eq!(some.quantity(), 4);
+    }
+    assert_eq!(to_show(2, None, 0, false), 2);
 }

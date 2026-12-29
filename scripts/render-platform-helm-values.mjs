@@ -238,10 +238,12 @@ export const doksWorkerPickerHostEnv = [
 // the market trades group opens the most, one session for each of its six sources. Every worker already binds
 // Settlement for its own startup step.
 //
-// Last come Catalog's scope registry and the read models left in Ordering, Payments, Settlement, Fulfillment and
+// After them come Catalog's scope registry and the read models left in Ordering, Payments, Settlement, Fulfillment and
 // Platform Operations, which need no new binding. Their censuses came back clean in both environments by 2026-12-24.
-// None reads more than four sources. The payment page is left out: production's has a blocked stream, so its rebuild
-// cannot finish, and the host runs no pass of a group until it does.
+// None reads more than four sources.
+//
+// Last come the read models of Channels and Public Presence, on a binding each, then ten more that need no further
+// binding. Their censuses came back clean in both environments by 2026-12-29.
 export const doksProductionNativeProjectionGroups = [
   "allocation",
   "storage-location",
@@ -353,6 +355,7 @@ export const doksProductionNativeProjectionGroups = [
   "ordering-account",
   "review-opp",
   "money-timeline",
+  "payment-page",
   "policy-payments",
   "dispute-evidence",
   "payment-orders",
@@ -383,6 +386,24 @@ export const doksProductionNativeProjectionGroups = [
   "reported-content",
   "appeal-interest",
   "compliance-sales",
+  "item-facts",
+  "channel-connect",
+  "sync-run",
+  "policy-channels",
+  "waitlist",
+  "policy-presence",
+  // Read models that write what they keep, except that wallets queues notices of adjustments and support-return queues
+  // return label requests for the TypeScript job.
+  "wallets",
+  "cart-picture",
+  "listing-picture",
+  "policy-terms",
+  "seller-evidence",
+  "channel-catalog",
+  "channel-stock",
+  "channel-listing",
+  "channel-state",
+  "support-return",
 ];
 export const doksProductionWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
@@ -401,23 +422,35 @@ export const doksProductionWorkerNativeGroupsEnv = [
     "BOOTSTRAP_DATABASE_URL_PLATFORM_OPERATIONS",
     "BOOTSTRAP_DATABASE_URL_AUTHENTICITY",
     "BOOTSTRAP_DATABASE_URL_PRICING",
+    "BOOTSTRAP_DATABASE_URL_CHANNELS",
+    "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE",
   ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
-// Staging hands the host the same groups and the payment page, then the read models of Channels and Public Presence,
-// on a binding each. It listed these and the last groups above all at once, with ten scheduled jobs, for part of
-// 2026-12-24, while a large Catalog import ran, but its worker then ran out of CPU and a release waited too long for
-// search. The cutover runbook says what must hold before each step.
+// Staging hands the host the same groups, then the first groups that queue notifications or append events. It listed 147
+// groups at once, with ten scheduled jobs, for part of 2026-12-24, while a large Catalog import ran, but its worker then
+// ran out of CPU and a release waited too long for search. The cutover runbook says what must hold before each step.
 export const doksStagingNativeProjectionGroups = [
-  ...doksProductionNativeProjectionGroups.flatMap((group) =>
-    group === "policy-payments" ? ["payment-page", group] : [group],
-  ),
-  "item-facts",
-  "channel-connect",
-  "sync-run",
-  "policy-channels",
-  "waitlist",
-  "policy-presence",
+  ...doksProductionNativeProjectionGroups,
+  // Groups that queue notifications to people. Staging sends real email.
+  "fraud-alert",
+  "order-email",
+  "payout-email",
+  "payment-email",
+  "refund-email",
+  "shipment-email",
+  "support-email",
+  "waitlist-email",
+  "alert-notify",
+  // Reactions that append events, and append nothing for a fact they have already followed.
+  "hold-reaction",
+  "scoring-reaction",
+  "moderate-review",
+  "moderate-listing",
+  "moderate-profile",
+  "founder-number",
+  "founders-window",
+  "payout-hold",
 ];
 // Staging also hands the host the scheduled jobs of Marketplace, Settlement and Pricing that ask nobody outside the
 // databases and need no binding beyond those of the groups above.
@@ -439,12 +472,6 @@ export const doksStagingWorkerNativeGroupsEnv = [
       ? { ...entry, value: doksStagingNativeProjectionGroups.join(",") }
       : entry,
   ),
-  // The databases only staging's own steps read or write.
-  ...["BOOTSTRAP_DATABASE_URL_CHANNELS", "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE"].map((name) => ({
-    name,
-    secret: true,
-    secretKey: name,
-  })),
   { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
   // Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
   { name: "WORKER_NATIVE_IDLE_CHECK", value: "native" },
@@ -513,6 +540,7 @@ export const nativeApiContexts = {
 const listingPhotoSettings = ["CATALOG_ASSET_PUBLIC_BASE_URL", "CHASE_SETS_RUNTIME_PROFILE"];
 const nativeApiContextSettings = {
   checkout: ["STRIPE_PUBLISHABLE_KEY"],
+  discovery: ["DISCOVERY_SEARCH_EMBEDDINGS"],
   ordering: listingPhotoSettings,
   payments: ["STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
 };
@@ -534,6 +562,7 @@ function nativeApiSettings(contexts) {
     "DATABASE_POOL_MAX",
     "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED",
     "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS",
+    "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED",
     ...[...own].sort(),
     ...[...databases].sort().map((context) => `DATABASE_URL_${context.replaceAll("-", "_").toUpperCase()}`),
   ];
@@ -593,6 +622,8 @@ export const doksStagingApiOverrides = {
     PROJECTION_INLINE_APPLY_ENABLED: "true",
     // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
     CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
+    // The native host takes the same value. Production waits for staging's before and after readings.
+    READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: "true",
   },
   resources: {
     requests: {
@@ -739,6 +770,7 @@ export function buildPlatformHelmValues(options = {}) {
     productionEnvOverrides: _productionEnvOverrides,
     productionEbayEnv,
     stagingEbayEnv,
+    stagingPrepaidBalanceEnv,
     stagingApiEnv,
     stagingComponents: _stagingComponents,
     productionComponents: _productionComponents,
@@ -784,7 +816,8 @@ export function buildPlatformHelmValues(options = {}) {
   if (options.deploymentEnvironment === "staging") {
     // The API connects eBay test accounts and the worker keeps their access current, so both
     // carry the same Sandbox application.
-    const apiEnv = [...stagingEbayEnv, ...stagingApiEnv];
+    // Both also hold money added by card as Prepaid Balance, from one list so they never differ.
+    const apiEnv = [...stagingEbayEnv, ...stagingPrepaidBalanceEnv, ...stagingApiEnv];
     components["platform-api"] = {
       ...components["platform-api"],
       env: [
@@ -801,6 +834,7 @@ export function buildPlatformHelmValues(options = {}) {
           (entry) =>
             ![
               ...stagingEbayEnv,
+              ...stagingPrepaidBalanceEnv,
               ...doksStagingWorkerScalerEnv,
               ...doksWorkerCategoryHostEnv,
               ...doksWorkerSearchHostEnv,
@@ -809,6 +843,7 @@ export function buildPlatformHelmValues(options = {}) {
             ].some((stagingEntry) => stagingEntry.name === entry.name),
         ),
         ...stagingEbayEnv,
+        ...stagingPrepaidBalanceEnv,
         ...doksStagingWorkerScalerEnv,
         ...doksWorkerCategoryHostEnv,
         ...doksWorkerSearchHostEnv,

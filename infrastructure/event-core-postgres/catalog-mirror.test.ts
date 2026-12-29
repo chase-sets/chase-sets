@@ -391,6 +391,52 @@ describe("buildCatalogMirrorProjectionHandlers", () => {
     expect(allowed.slice(2)).toMatchObject([{ optionId: "opt_new", code: "NEW", label: "New" }]);
   });
 
+  it("tells an item's schema when an option applies, until an event says otherwise", async () => {
+    const replayDb = createCatalogMirrorReplayDb("checkout_catalog");
+    const handlers = buildCatalogMirrorProjectionHandlers(replayDb.db, { tablePrefix: "checkout_catalog" });
+    const stream = "catalog.dimension-dim_grade";
+    const option = { optionId: "opt_half", code: "9.5", label: "9.5" };
+    await handlers["catalog.dimension.option-added"]!(
+      event(
+        "catalog.dimension.option-added",
+        { ...option, appliesWhen: [{ dimensionId: "dim_company", optionIds: ["opt_bgs"] }, { dimensionId: "dim_x" }] },
+        stream,
+      ),
+    );
+    await handlers["catalog.catalog-item.created"]!(
+      event("catalog.catalog-item.created", { itemId: "cat_1", title: "Charizard", subtitle: null }),
+    );
+    await handlers["catalog.blueprint.created"]!(
+      event("catalog.blueprint.created", { blueprintId: "bp_1", name: "Card" }, "catalog.blueprint-bp_1"),
+    );
+    await handlers["catalog.blueprint.dimensions-set"]!(
+      event(
+        "catalog.blueprint.dimensions-set",
+        { dimensionRules: [{ dimensionId: "dim_grade", required: true, allowedOptionIds: ["opt_half"] }] },
+        "catalog.blueprint-bp_1",
+      ),
+    );
+    await handlers["catalog.catalog-item.blueprint-assigned"]!(
+      event("catalog.catalog-item.blueprint-assigned", { blueprintId: "bp_1" }),
+    );
+    const offered = () =>
+      JSON.parse(String(replayDb.snapshotState().items.cat_1!.product_schema)).dimensions[0].allowedOptions[0];
+    const revise = (data: object) =>
+      handlers["catalog.dimension.option-revised"]!(
+        event("catalog.dimension.option-revised", { ...option, ...data }, stream),
+      );
+    const clauses = [
+      { dimensionId: "dim_company", optionIds: ["opt_bgs"] },
+      { dimensionId: "dim_x", optionIds: [] },
+    ];
+
+    expect(offered().appliesWhen).toEqual(clauses);
+    await revise({ label: "Nine and a half" });
+    expect(offered()).toMatchObject({ label: "Nine and a half", appliesWhen: clauses });
+    await revise({ appliesWhen: [] });
+    expect(offered()).not.toHaveProperty("appliesWhen");
+  });
+
   it("refreshes only items assigned to blueprints affected by dimension and option changes", async () => {
     const replayDb = createCatalogMirrorReplayDb("checkout_catalog");
     const handlers = buildCatalogMirrorProjectionHandlers(replayDb.db, { tablePrefix: "checkout_catalog" });

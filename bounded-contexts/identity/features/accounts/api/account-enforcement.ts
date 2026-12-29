@@ -3,7 +3,7 @@ import {
   accountEnforcementReversalReasonCodes,
   type AccountEnforcementReference,
 } from "@chase-sets/event-core";
-import { createId, parseStrictTypedUlid } from "@chase-sets/primitives/typed-ids";
+import { createId, parseSupportRequestId } from "@chase-sets/primitives/typed-ids";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { AccountCommand } from "../domain/domain";
 import type { AccountServices } from "./runtime";
@@ -57,7 +57,7 @@ export function readAccountEnforcementReference(value: unknown): AccountEnforcem
   }
   return {
     kind: "support-request",
-    supportRequestId: parseStrictTypedUlid(value.supportRequestId, "sup"),
+    supportRequestId: parseSupportRequestId(value.supportRequestId),
   };
 }
 

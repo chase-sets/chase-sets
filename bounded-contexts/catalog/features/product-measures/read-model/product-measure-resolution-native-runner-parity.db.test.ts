@@ -147,7 +147,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   );
   // The append inserts events and moves stream heads, and changes no stored
   // event. The reset clears the subscription's ledger, checkpoint and marker.
-  await native.query(`GRANT SELECT ON catalog_items,catalog_blueprints,catalog_product_measure_profiles TO catalog_measure_resolution_target_writer;
+  await native.query(`GRANT SELECT ON catalog_items,catalog_blueprints,catalog_dimension_options,catalog_product_measure_profiles TO catalog_measure_resolution_target_writer;
         GRANT SELECT,INSERT ON event_store_events TO catalog_measure_resolution_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_store_streams TO catalog_measure_resolution_target_writer;
         GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO catalog_measure_resolution_target_writer;
@@ -473,6 +473,17 @@ it.skipIf(!config)(
             ON CONFLICT (blueprint_id) DO UPDATE SET status=EXCLUDED.status,dimension_rules=EXCLUDED.dimension_rules,canonical_dimension_order=EXCLUDED.canonical_dimension_order`,
           [id, status, JSON.stringify(rules), JSON.stringify(order)],
         );
+      const appliesWhen = async (dimension: string, option: string, clauses: unknown) => {
+        await onBoth(
+          "INSERT INTO catalog_dimensions (dimension_id,key,name) VALUES ($1,$1,$1) ON CONFLICT DO NOTHING",
+          [dimension],
+        );
+        await onBoth(
+          `INSERT INTO catalog_dimension_options (dimension_id,option_id,code,applies_when) VALUES ($1,$2,$2,$3::text::jsonb)
+            ON CONFLICT (dimension_id,option_id) DO UPDATE SET applies_when=EXCLUDED.applies_when`,
+          [dimension, option, JSON.stringify(clauses)],
+        );
+      };
       type Match = Readonly<{
         status?: string;
         blueprint?: string | null;
@@ -1045,6 +1056,82 @@ it.skipIf(!config)(
         ]);
         console.info("v: a Field value that is set or cleared publishes the profile it now matches");
 
+        // An Option that applies only with certain others names a Product only
+        // beside one of those, wherever its Dimension stands in the order.
+        const cards = async () =>
+          (await published("card")).at(-1)?.products?.map(({ productId }) => productId.replace("card::form:", ""));
+        const every = await cards();
+        expect(every).toHaveLength(9);
+        await appliesWhen("grade", "10", [{ dimensionId: "language", optionIds: ["ja", "de"] }]);
+        await appliesWhen("grade", "9", []);
+        await appliesWhen("language", "en", [{ dimensionId: "form", optionIds: ["raw"] }]);
+        await happened("card");
+        await happened("card", "category-assigned");
+        await both("p-restricted");
+        expect(await cards()).toEqual([
+          "raw|grade:-|language:en",
+          "raw|grade:-|language:ja",
+          "raw|grade:-|language:-",
+          "slab|grade:9|language:ja",
+          "slab|grade:9|language:-",
+          "slab|grade:10|language:ja",
+        ]);
+        await appliesWhen("grade", "10", []);
+        await appliesWhen("language", "en", []);
+        await happened("card");
+        await both("p-lifted");
+        expect(await cards()).toEqual(every);
+        // The same over generated Blueprints, with and without clauses. The
+        // incumbent throws on the one that is no clause.
+        const dimensions = ["d1", "d2", "d3"];
+        const restrictions: readonly [string, string, readonly object[]][] = [
+          ["d1", "x", [{ dimensionId: "d2", optionIds: ["x", "y"] }]],
+          ["d1", "z", [{ dimensionId: "d1", optionIds: ["z"] }]],
+          [
+            "d2",
+            "x",
+            [
+              { dimensionId: "d1", optionIds: ["x", "y"] },
+              { dimensionId: "d3", optionIds: ["y", "z"] },
+            ],
+          ],
+          ["d2", "z", [{ dimensionId: "d3" }]],
+          ["d3", "z", [{ dimensionId: "d1", optionIds: ["x", "z", "z"] }]],
+        ];
+        for (const restriction of restrictions) await appliesWhen(...restriction);
+        await appliesWhen("odd", "x", [null]);
+        await blueprint("bp_odd", [{ dimensionId: "odd", allowedOptionIds: ["y"] }], ["odd"]);
+        await item("odd", { blueprint: "bp_odd" });
+        await append("odd");
+        for (let i = 0; i < 60; i++) {
+          const rules = dimensions.map((dimensionId) => ({
+            dimensionId,
+            required: random(2) === 0,
+            allowedOptionIds: ["x", "y", "z"].filter(() => random(4) > 0),
+            ...(random(4) ? {} : { appliesWhen: [{ dimensionId: pick(...dimensions), optionIds: ["x", "z"] }] }),
+          }));
+          await blueprint("bp_p" + i, rules, pick(dimensions, [...dimensions].reverse(), ["d2", "d3", "d1"]));
+          await item("p" + i, { blueprint: "bp_p" + i });
+          await append("p" + i);
+        }
+        await itemsProjected();
+        const publishedSince = async (from: number) => {
+          const since = (await events(native)).slice(from);
+          const sizes = since.map((e) => (JSON.parse(e.payload) as { products: readonly unknown[] }).products.length);
+          return JSON.stringify([since.length, sizes.reduce((sum, n) => sum + n, 0)]);
+        };
+        const restrictedFrom = (await events(native)).length;
+        await both("p-generated");
+        note("p-generated-cases", await publishedSince(restrictedFrom));
+        expect((await quarantineDetail(native)).blocked.map((b) => b.stream_id)).toContain(itemStream("odd"));
+        for (const [dimension, option] of restrictions) await appliesWhen(dimension, option, []);
+        for (let i = 0; i < 60; i++) await append("p" + i, "category-assigned");
+        await itemsProjected();
+        const liftedFrom = (await events(native)).length;
+        await both("p-generated-lifted");
+        note("p-generated-lifted-cases", await publishedSince(liftedFrom));
+        console.info("p: Options that apply only with certain others");
+
         // With a blocked stream neither side completes a rebuild.
         await profile("text", snapshot("mv_text"));
         await blueprint("bp_list", [], []);
@@ -1139,6 +1226,16 @@ const RECEIPTS: string[] = [
   "v-set-incumbent=processed 1",
   "v-cleared=applied 159 2",
   "v-cleared-incumbent=processed 2",
+  "p-restricted=applied 161 2",
+  "p-restricted-incumbent=processed 2",
+  "p-lifted=applied 162 1",
+  "p-lifted-incumbent=processed 1",
+  "p-generated=applied 223 61",
+  "p-generated-incumbent=processed 61",
+  "p-generated-cases=[60,363]",
+  "p-generated-lifted=applied 283 60",
+  "p-generated-lifted-incumbent=processed 60",
+  "p-generated-lifted-cases=[56,790]",
   "e-steps=reset,recovery stalled",
   "e-incumbent=Projection group 'catalog.catalog-product-measure-resolution' cannot complete rebuild with blocked streams.",
   'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',

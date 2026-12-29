@@ -88,6 +88,7 @@ import {
 import {
   assertCompleteHistoryTenant,
   executeFulfillmentMutationAttempt,
+  loadSellerShipment,
   readFulfillmentMutationAttempt,
   fulfillmentMutationKeyDigest,
   fulfillmentMutationRequestHash,
@@ -374,6 +375,8 @@ export type FulfillmentShipmentServices = Readonly<{
       commandKind: string | null;
       result: FulfillmentMutationAttemptReceipt["response"] | null;
       actions: readonly string[];
+      // The shipment's latest event: a page that lost its own write's receipt reads after this one.
+      commitReceipt: Readonly<{ eventId: string; globalPosition: string }> | null;
     }>
   >;
   listSellerPackingSlips: (
@@ -1062,6 +1065,36 @@ function addressSnapshotFromPostage(address: PostageAddress): AddressSnapshot {
   });
 }
 
+/** The addresses a label is bought with. A field one of them lacks is the seller's to correct. */
+function readLabelAddresses(
+  shipment: Pick<FulfillmentShipmentDetailRow, "shipping_origin_snapshot" | "shipping_destination_snapshot">,
+  submitted: Readonly<{ sender?: PostageAddress | null; recipient?: PostageAddress | null }>,
+) {
+  try {
+    const senderSnapshot = normalizeAddressSnapshot(
+      shipment.shipping_origin_snapshot ?? {
+        name: "",
+        line1: "",
+        city: "",
+        state: "",
+        postalCode: "",
+        country: "US",
+      },
+      "Shipping origin",
+    );
+    const recipientSnapshot = normalizeAddressSnapshot(shipment.shipping_destination_snapshot, "Shipping destination");
+    return {
+      senderSnapshot,
+      recipientSnapshot,
+      submittedSender: submitted.sender ? addressSnapshotFromPostage(submitted.sender) : senderSnapshot,
+      submittedRecipient: submitted.recipient ? addressSnapshotFromPostage(submitted.recipient) : recipientSnapshot,
+    };
+  } catch (error) {
+    if (error instanceof TypeError || !(error instanceof Error)) throw error;
+    throw new FulfillmentDomainError(error.message);
+  }
+}
+
 function normalizePackagePlanSnapshot(value: PackagePlan | null | undefined) {
   if (!value || typeof value !== "object" || !Array.isArray(value.packages) || value.packages.length === 0) {
     return null;
@@ -1333,11 +1366,13 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
 
   async function requireSellerShipment(shipmentId: string, sellerAccountId: string, context?: EventStoreContext) {
     if (context) {
-      const loaded = await repository.load(`fulfillment.shipment-${shipmentId}`);
-      assertCompleteHistoryTenant(loaded.storedEvents, String(context.tenantId));
-      if (String(loaded.state.sellerAccountId) !== sellerAccountId) {
-        throw new FulfillmentDomainError("Shipment not found.");
-      }
+      await loadSellerShipment({
+        eventStore: deps.eventStore,
+        loadShipment: repository.load,
+        streamId: `fulfillment.shipment-${shipmentId}`,
+        tenantId: String(context.tenantId),
+        sellerAccountId,
+      });
     }
     const shipment = await getSellerShipment(deps.db, shipmentId, sellerAccountId);
     if (!shipment) {
@@ -2672,23 +2707,10 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
         params.sellerAccountId,
         params.mutationAttemptId ? context : undefined,
       );
-      const senderSnapshot = normalizeAddressSnapshot(
-        shipment.shipping_origin_snapshot ?? {
-          name: "",
-          line1: "",
-          city: "",
-          state: "",
-          postalCode: "",
-          country: "US",
-        },
-        "Shipping origin",
+      const { senderSnapshot, recipientSnapshot, submittedSender, submittedRecipient } = readLabelAddresses(
+        shipment,
+        params,
       );
-      const recipientSnapshot = normalizeAddressSnapshot(
-        shipment.shipping_destination_snapshot,
-        "Shipping destination",
-      );
-      const submittedSender = params.sender ? addressSnapshotFromPostage(params.sender) : senderSnapshot;
-      const submittedRecipient = params.recipient ? addressSnapshotFromPostage(params.recipient) : recipientSnapshot;
       const senderChanged = !addressSnapshotsEqual(senderSnapshot, submittedSender);
       const recipientChanged = !addressSnapshotsEqual(recipientSnapshot, submittedRecipient);
       const changedSide = changedAddressSnapshotSide(senderChanged, recipientChanged);
@@ -3582,16 +3604,27 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
       return { shipmentId: params.shipmentId, version: result.version };
     },
     recoverShipmentMutation: async (params, context) => {
-      const loaded = await repository.load(`fulfillment.shipment-${params.shipmentId}`);
+      const streamId = `fulfillment.shipment-${params.shipmentId}`;
+      const loadShipment = () => repository.load(streamId);
       const tenantId = String(context.tenantId);
+      // Whose shipment it is comes first, and what became of it after.
+      const history = await readCompleteStream(deps.eventStore, { streamId });
       try {
-        assertCompleteHistoryTenant(loaded.storedEvents, tenantId);
-        if (String(loaded.state.sellerAccountId) !== params.sellerAccountId) {
+        assertCompleteHistoryTenant(history, tenantId);
+        if (history[0]!.payload.sellerAccountId !== params.sellerAccountId) {
           throw new ShipmentHistoryPoisonedError();
         }
       } catch {
         throw new FulfillmentDomainError("Shipment mutation recovery is unavailable.");
       }
+      const current = (shipment: Awaited<ReturnType<typeof loadShipment>>) => {
+        const latest = shipment.storedEvents.at(-1);
+        return {
+          shipmentVersion: shipment.version,
+          shipmentStatus: shipment.state.status ?? "unknown",
+          commitReceipt: latest ? { eventId: latest.eventId, globalPosition: String(latest.globalPosition) } : null,
+        };
+      };
       const attempt = await readFulfillmentMutationAttempt({
         eventStore: deps.eventStore,
         context,
@@ -3604,8 +3637,8 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
         return {
           schemaVersion: 1,
           shipmentId: params.shipmentId,
-          shipmentVersion: loaded.version,
-          shipmentStatus: loaded.state.status ?? "unknown",
+          // Loaded only now: the attempt may have been applied after the first read.
+          ...current(await loadShipment()),
           status: attempt.resultClass,
           receiptKind: "shipment-attempt",
           commandKind: attempt.commandKind,
@@ -3631,8 +3664,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
         return {
           schemaVersion: 1,
           shipmentId: params.shipmentId,
-          shipmentVersion: loaded.version,
-          shipmentStatus: loaded.state.status ?? "unknown",
+          ...current(await loadShipment()),
           status,
           receiptKind: "postage-operation",
           commandKind: operation.operation_kind,
@@ -3643,8 +3675,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
       return {
         schemaVersion: 1,
         shipmentId: params.shipmentId,
-        shipmentVersion: loaded.version,
-        shipmentStatus: loaded.state.status ?? "unknown",
+        ...current(await loadShipment()),
         status: "confirming",
         receiptKind: "absent",
         commandKind: null,

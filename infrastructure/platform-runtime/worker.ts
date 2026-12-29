@@ -696,6 +696,8 @@ export function createNativeProjectionDispatchRecovery(
       if (reply.kind !== "recovery") {
         if (reply.kind === "contended") return false;
         await throwIfBlocked(signal, heads, cleared);
+        if (reply.overran)
+          throw new Error("Native projection group recovery step ran out of time on its host; a later one goes on.");
         throw new Error("Native projection group recovery step failed; handback required.");
       }
       if (next === "rebuild" && reply.step === "current")
@@ -797,7 +799,12 @@ export function createNativeProjectionDispatchRetry(
   ): Promise<boolean> => {
     const reply = await dispatch.exclusive(() => dispatch.retryStep(signal, streamId, checkpointKey));
     if (reply.kind === "contended") return false;
-    if (reply.kind !== "retry") throw new Error("Native projection stream retry failed on its host.");
+    if (reply.kind !== "retry")
+      throw new Error(
+        reply.overran
+          ? "Native projection stream retry ran out of time on its host."
+          : "Native projection stream retry failed on its host.",
+      );
     progress.started = true;
     options.onRetried?.(reply);
     return reply.reason !== "cascade" && reply.reason !== "deadline";
@@ -824,7 +831,8 @@ const STATUS_REPEAT_LIMIT_MS = 300_000;
 // This pump owns no lease: the socket host acquires and releases the group. A
 // group that needs recovery is handed to `recover`, which the worker wires to the
 // host's own leased reset and replay (createNativeProjectionDispatchRecovery); a
-// failed recovery counts as a failure and backs off like a failed pass. A rebuild that
+// failed recovery counts as a failure and backs off like a failed pass. One that found
+// the group or the host's admission held only pauses for a few polls. A rebuild that
 // only a blocked stream holds open is not one: each later recovery applies the other
 // streams' new events, so it is polled like a caught-up group.
 export function startProjectionDispatchPump(
@@ -1015,7 +1023,15 @@ export function startProjectionDispatchPump(
         } else if (outcome === "recovered") {
           failures = 0;
           delay = 1;
-        } else failures++;
+        } else if (outcome === "failed") failures++;
+        // Contended: not a failure, as for a pass above. After a failover every group is here
+        // and backing off kept most away from the host for longer than they had waited for it.
+        // Each try reads the group again, so it pauses for 2 to 6 polls. That it was read ends
+        // the outage in which its passes failed, so what those had backed off to goes too.
+        else {
+          failures = 0;
+          delay *= 2 + 4 * random();
+        }
       }
       // Queued wakes already cover this horizon; retry on the normal cadence.
       else if (!(error instanceof ProjectionDispatchBusyError)) {

@@ -4,7 +4,7 @@
 
 use crate::{
     CONTEXT, blueprints, categories, components, dimensions, fields, items, publishing, references,
-    templates,
+    templates, uses,
 };
 use chase_sets_api_mounts::Waits;
 use http::Method;
@@ -12,6 +12,7 @@ use serde_json::Value;
 
 const API: &str = include_str!("../../api.ts");
 const RESPONSE: &str = include_str!("../../api-command-response.ts");
+const DRAFTS: &str = include_str!("../../draft-archive.ts");
 const DIMENSIONS: &str = include_str!("../../../../features/dimensions/domain/domain.ts");
 const DIMENSION_ROUTES: &str = include_str!("../../../../features/dimensions/api/route.ts");
 const DIMENSION_RUNTIME: &str = include_str!("../../../../features/dimensions/api/runtime.ts");
@@ -114,13 +115,13 @@ fn the_typescript_is_the_one_this_follows() {
             DIMENSIONS,
             "export const decideDimension:",
             "",
-            0xb788_0766_548f_7ef4,
+            0x78ac_25f5_e40f_d00b,
         ),
         (
             DIMENSION_ROUTES,
             "export function dimensionRoutes(",
             "",
-            0xaf70_f98e_f285_cc92,
+            0x2d75_b8e7_28a9_0ae1,
         ),
         (
             DIMENSION_RUNTIME,
@@ -169,7 +170,7 @@ fn the_typescript_is_the_one_this_follows() {
             COMPONENT_ROUTES,
             "export function componentRoutes(",
             "",
-            0xbae5_4896_2e14_beeb,
+            0xa23d_f7c5_6c68_cf5c,
         ),
         (
             COMPONENT_RUNTIME,
@@ -193,25 +194,25 @@ fn the_typescript_is_the_one_this_follows() {
             BLUEPRINTS,
             "export const decideBlueprint:",
             "",
-            0x34a4_33a1_53d3_e417,
+            0xc658_fdfb_3bc4_679a,
         ),
         (
             BLUEPRINT_ROUTES,
             "export function blueprintRoutes(",
             "",
-            0x7568_3191_b558_67ba,
+            0x4a38_34ef_cbe8_3775,
         ),
         (
             BLUEPRINT_RUNTIME,
             bulk,
             "\n  return {",
-            0x8844_aa98_1290_3311,
+            0x2336_5ff8_39f5_4efc,
         ),
         (
             BLUEPRINT_QUERIES,
             "function blueprintListQuery(",
             "\nexport async function getBlueprintProductResolutionRules(",
-            0x2a7e_950a_fae9_2e08,
+            0x716d_9b26_4167_ba5c,
         ),
         (
             CATEGORIES,
@@ -219,7 +220,7 @@ fn the_typescript_is_the_one_this_follows() {
             "\n};",
             0xa9c5_28bb_692d_fd94,
         ),
-        (CATEGORIES, "const INT32_MIN", "", 0xf131_d78f_8431_a8ec),
+        (CATEGORIES, "const INT32_MIN", "", 0x39d5_6ee4_0cb4_a3bd),
         (
             CATEGORY_ROUTES,
             "export function categoryRoutes(",
@@ -228,15 +229,21 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             CATEGORY_RUNTIME,
+            "async function assertParentIsNotBelow(",
+            "\n  const projectors",
+            0x5a0f_3aa4_a849_f461,
+        ),
+        (
+            CATEGORY_RUNTIME,
             bulk,
             "\n  return {",
-            0x02fe_9d1c_4141_0f4a,
+            0xf7a1_a0df_67b7_a1d1,
         ),
         (
             CATEGORY_QUERIES,
             "function categoryListQuery(",
             "\nexport async function getCategoryItemCounts(",
-            0xc734_c3c2_5449_c81b,
+            0x1497_f456_aa82_0bbf,
         ),
         (
             ITEMS,
@@ -248,31 +255,31 @@ fn the_typescript_is_the_one_this_follows() {
             ITEMS,
             "export const decideCatalogItem:",
             "",
-            0x4cd6_c3db_03e2_2a2d,
+            0x4a45_c010_6920_6172,
         ),
         (
             ITEM_ROUTES,
             "export function catalogItemRoutes(",
             "",
-            0x23c6_6168_8173_e113,
+            0x5621_70a7_1e38_60c7,
         ),
         (
             ITEM_RUNTIME,
             "export type BulkPublishCandidateStatus =",
             "\nexport type BulkPublishPreview =",
-            0x92bf_804d_0b19_962f,
+            0xe19e_e96f_361f_6ce7,
         ),
         (
             ITEM_RUNTIME,
             "export function createCatalogItemRuntime(",
             "\nasync function publishBulk(",
-            0x1cbb_b95f_4a87_d82d,
+            0xe43b_a6d1_7baf_eb1b,
         ),
         (
             ITEM_RUNTIME,
             "async function resolveBulkPublishItemIds(",
             "\nasync function removeDraftsBulk(",
-            0xaf7b_1f77_a615_21e7,
+            0x4941_ff99_6db8_53f2,
         ),
         (
             ITEM_RUNTIME,
@@ -284,7 +291,7 @@ fn the_typescript_is_the_one_this_follows() {
             ITEM_QUERIES,
             "const catalogItemListPageResponseColumns",
             "",
-            0x02a8_6d5b_7298_8131,
+            0x4016_3569_9cdb_8357,
         ),
         (GTINS, "const GTIN_INPUT_LENGTHS", "", 0xdb13_b1b5_cb8f_1a9a),
         (
@@ -383,6 +390,7 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0xa32d_dff0_c056_acd2,
         ),
+        (DRAFTS, "const publishedUses", "", 0xea97_98b0_2629_dad9),
         (
             RESPONSE,
             "export function commandSnapshotResponse<",
@@ -453,6 +461,19 @@ fn the_typescript_is_the_one_this_follows() {
         })
         .collect();
     assert!(changed.is_empty(), "{changed:#?}");
+}
+
+/// Where the uses of a draft are looked for is the same on both sides, besides how it is laid out.
+#[test]
+fn the_uses_of_a_draft_are_looked_for_where_the_typescript_does() {
+    let source = DRAFTS.split_whitespace().collect::<Vec<_>>().join(" ");
+    for (kind, sql) in [
+        ("category", uses::CATEGORY),
+        ("blueprint", uses::BLUEPRINT),
+        ("item", uses::ITEM),
+    ] {
+        assert!(source.contains(&format!("{kind}: `{sql}`")), "{kind}");
+    }
 }
 
 const BASE: &str = "/api/catalog";

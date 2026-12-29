@@ -18,6 +18,7 @@ const row = (id: string): DiscoverySearchItemRow => ({
   subtitle_i18n: null,
   subtitle: null,
   display_badges: [],
+  card_variant: null,
   description_i18n: {},
   description: "",
   blueprint_id: null,

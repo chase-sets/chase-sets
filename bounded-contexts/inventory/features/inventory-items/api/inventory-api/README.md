@@ -1,0 +1,118 @@
+# Inventory API
+
+Nineteen reads of what a seller has in stock, where it came from and where it may be sold, under
+`/api/inventory`, for the
+[native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
+routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `inventory`. Both read the same
+tables, so requests may be split between them. Nothing here writes, sends a file or asks for work.
+
+| Route | Handler |
+| --- | --- |
+| `GET /items` | `items.rs` |
+| `GET /items/{id}` | `items.rs`, `receipts.rs` |
+| `GET /items/{itemId}/channel-stock-allocation` | `items.rs` |
+| `GET /catalog-items/{id}` | `cards.rs` |
+| `GET /stock-intake/cards` | `cards.rs` |
+| `GET /storage-locations` | `locations.rs` |
+| `GET /restock-decisions` | `restock.rs` |
+| `GET /recovered-items` | `recovered.rs` |
+| `GET /recovered-items/metrics` | `recovered.rs` |
+| `GET /recovered-items/{id}` | `recovered.rs` |
+| `GET /mutation-attempts/{id}` | `attempts.rs` |
+| `GET /import-batches` | `imports.rs` |
+| `GET /import-batches/sources` | `imports.rs` |
+| `GET /import-batches/{id}` | `imports.rs` |
+| `GET /import-batches/jobs/{jobId}` | `imports.rs` |
+| `GET /switching-tools` | `switching.rs`, `comparison.rs` |
+| `GET /channel-skus` | `channel_skus.rs` |
+| `GET /channel-skus/items` | `channel_skus.rs` |
+| `GET /turnaround` | `turnaround.rs` |
+
+The host relays the rest:
+
+1. Every write, and every route of holds and of checkout reservations, which have no read.
+2. `GET /channel-skus/items?group=awaiting-form`: it keeps what its reader was shown.
+3. The files: `GET /import-batches/templates/native-csv`, `GET /import-batches/exports/native-csv` and
+   `GET /switching-tools/template.csv`.
+4. The stream `GET /import-batches/jobs/{jobId}/events`.
+
+`selection.rs` reads a card's product schema: which options were chosen, which are graded and which are
+still to choose. `import_sources.json` holds the source profiles as `GET /import-batches/sources` tells
+them. A test compares both with the TypeScript text they follow.
+
+## Who may read what
+
+1. A route needs `inventory.view`. What came back needs `recovered-inventory.view`, and its evidence,
+   its history and what it was worth also need `recovered-inventory.evidence`. Without that the item is
+   told and those parts are empty.
+2. The result of a change is told to whoever has `inventory.view`, `orders.manage` or
+   `guest-checkout.manage`, and only to the user and the account that asked for the change. Anything
+   else is one 404, which never says why, and the answer is never stored.
+3. Stock, places, decisions, files, records, links and money are of the session's account. Another
+   account's are not found. A card is of the catalog and is told to every seller. What came back is the
+   facility's, and is told to its operators whichever account it was sold from.
+4. Work on a file is told only to the user, the account and the tenant that asked for it, and to nobody
+   where it does not say who did.
+5. Where an item may be sold is answered for any id: one without a stored choice, of this account, is
+   shared with every channel.
+
+## Database access
+
+The host reads `DATABASE_URL_INVENTORY`, besides what every context needs. Its login needs `SELECT` on:
+
+1. `inventory_items`, `inventory_holds`, `inventory_item_ledger`, `inventory_storage_locations`,
+   `inventory_channel_stock_allocations`, `inventory_restock_decisions` and
+   `inventory_mutation_attempts`.
+2. `inventory_recovered_items`, `inventory_recovered_item_audit` and `inventory_recovered_item_values`.
+3. `inventory_catalog_items`, `inventory_catalog_dimension_options`,
+   `inventory_catalog_external_product_references` and
+   `inventory_catalog_external_catalog_item_references`.
+4. `inventory_import_batches`, `inventory_import_batch_rows`, `inventory_import_batch_jobs`,
+   `inventory_import_connector_shadows`, `inventory_import_draft_listing_outbox` and
+   `inventory_import_account_sku_mappings`.
+5. `inventory_switch_runs`, `inventory_switch_members`, `inventory_switch_revisions` and
+   `inventory_switch_cutover_baselines`.
+6. `inventory_channel_sku_links` and `inventory_channel_sku_form_assertions`.
+7. `inventory_turnaround_items`, `inventory_turnaround_sales`, `inventory_turnaround_receipt_entries`,
+   `inventory_turnaround_listings` and `inventory_turnaround_listing_states`.
+8. `event_projection_blocked_streams`, `event_projection_group_generations`,
+   `event_projection_group_revisions`, `event_projection_poison_events`,
+   `event_projection_recovery_markers`, `event_store_events`, `event_subscription_applications` and
+   `event_subscription_checkpoints`.
+
+## What it refuses and what it keeps
+
+1. Stock and what came back have 1 to 250 rows a page, 50 unless asked, files 1 to 100, 25 unless
+   asked, and the listings of a channel 1 to 100, 20 unless asked. A whole number out of range is held
+   within it. Anything else is 400 `invalid_query`.
+2. The other pages refuse what is out of range: decisions and places `validation_failed` and
+   `invalid-request`, the rows of a file `invalid_page`, and a record `invalid-page`.
+3. A total is of everything that was asked about, on a page past the last one and on a page of places
+   that leaves some out as well.
+4. A stored option that cannot be read is left out of its item, and the item is told with the others. A
+   card whose choices cannot be read costs its items their summary, has no way to be counted in, and
+   leaves a listing of it only to be ignored. The export marks such an option and logs how many there
+   are, in the TypeScript alone, to which it is left.
+5. An item tells what was paid for each of its lots from its own events, which are read whole. Where they
+   do not agree with each other or with the item it is 400 `validation_failed`, and tells nothing.
+6. A record is compared with the stock as it is at one moment: every statement of
+   `GET /switching-tools` runs in one read-only transaction.
+7. Money is counted in whole cents without a loss, whatever its size.
+8. A read that names the writes it must see waits for the projections in `routes.rs`, which are all
+   Inventory's. An item, the places and the decisions wait for those they are made of alone. The
+   TypeScript API waits for the same ones, unless `Chase-Sets-Read-Target-Context` names another
+   context: then it waits for that context's.
+9. Any other stored value that cannot be read is 500, and so are a time that is stored as `infinity`,
+   which the TypeScript routes tell as none, and one before the year 100. Nothing writes either. Such an
+   answer to `GET /switching-tools` is `private, no-cache`, where the TypeScript route says `no-store`.
+10. A route asks for the permission of its own pattern. The TypeScript asks for
+    `recovered-inventory.view` wherever a path holds `/recovered-items`, so for an item or a card whose
+    id begins with it as well. No id does.
+
+## Proof
+
+`deployables/platform-api/__tests__/native-inventory-parity.test.ts` sends the same requests to the
+TypeScript API and to this host in front of a second one, on two copies of the same databases. It
+compares the status, headers and body of each answer. It is run like the one for
+[Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
+on a cluster of its own.

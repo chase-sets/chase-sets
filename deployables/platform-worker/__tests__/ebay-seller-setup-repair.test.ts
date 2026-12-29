@@ -31,10 +31,10 @@ const due = Date.parse("2030-01-01T00:00:00.000Z");
 const target = { accountId: "acc_synthetic_seller", connectionId: "chn_synthetic" };
 const job = "channels.ebay-seller-setup-reconciliation";
 const policyTypes = ["fulfillment", "payment", "return"] as const;
-const policyItem = (type: (typeof policyTypes)[number], changed = false) => ({
+const policyItem = (type: (typeof policyTypes)[number]) => ({
   [`${type}PolicyId`]: `${type}-1`,
   marketplaceId: "EBAY_US",
-  name: changed ? "changed" : type,
+  name: type,
 });
 const location = {
   merchantLocationKey: "warehouse-1",
@@ -60,7 +60,7 @@ afterEach(() => {
   append.mockReset();
 });
 
-async function fixture({ attempt = 0, disconnected = false, changed = false, delay = 0, firstStatus = 200 } = {}) {
+async function fixture({ attempt = 0, disconnected = false, gone = false, delay = 0, firstStatus = 200 } = {}) {
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
   vi.setSystemTime(due);
   vi.stubGlobal("fetch", async () => {
@@ -204,6 +204,15 @@ async function fixture({ attempt = 0, disconnected = false, changed = false, del
     if (sql.includes("SELECT event_type FROM event_store_events")) {
       return rows({ event_type: disconnected ? "channels.connection.disconnected" : "channels.connection.activated" });
     }
+    if (sql.startsWith("SELECT cycle.connection_id,")) {
+      expect(args[0]).toBe("sandbox");
+      return (cycle.lease_until ?? cycle.due_at) <= (args[1] as Date)
+        ? rows({ connection_id: target.connectionId, account_id: target.accountId, since: "synthetic" })
+        : rows();
+    }
+    if (sql.startsWith("SELECT eligibility FROM channels_ebay_setup_cycles")) {
+      return cycle.eligibility ? rows({ eligibility: cycle.eligibility }) : rows();
+    }
     if (sql.includes("SELECT schedule_generation,")) return rows({ ...cycle });
     if (sql.includes("SELECT selection FROM channels_ebay_seller_setup")) return rows({ selection: baseline });
     if (sql.includes("SELECT 1 FROM channels_ebay_setup_cycles")) {
@@ -228,7 +237,6 @@ async function fixture({ attempt = 0, disconnected = false, changed = false, del
       Object.assign(cycle, {
         policy_revision: args[2],
         schedule_generation: String(Number(cycle.schedule_generation) + 1),
-        eligibility: null,
       });
       return rows();
     }
@@ -307,7 +315,6 @@ async function fixture({ attempt = 0, disconnected = false, changed = false, del
       clientSecret: "synthetic",
       ruName: "synthetic",
     },
-    ebaySellerSetupReconciliationAdmission: { ...target, environment: "sandbox" },
   });
   vi.spyOn(services.ebayConnection!, "withSellerSetupCredential").mockImplementation(async (_target, work) => {
     await barriers.beforeCredential();
@@ -375,8 +382,13 @@ async function fixture({ attempt = 0, disconnected = false, changed = false, del
     await barriers.beforeResponse(transport.mock.calls.length);
     if (transport.mock.calls.length === 1 && firstStatus !== 200) return new Response(null, { status: firstStatus });
     const type = policyTypes.find((type) => url.pathname === `/sell/account/v1/${type}_policy`);
-    if (type)
-      return Response.json({ total: 1, [`${type}Policies`]: [policyItem(type, changed && type === "payment")] });
+    if (type && gone && type === "payment") return Response.json({ total: 0 });
+    if (gone && url.pathname === "/sell/account/v1/payment_policy/payment-1")
+      return Response.json(
+        { errors: [{ errorId: 20404, domain: "API_ACCOUNT", category: "REQUEST" }] },
+        { status: 400 },
+      );
+    if (type) return Response.json({ total: 1, [`${type}Policies`]: [policyItem(type)] });
     if (url.pathname === "/sell/inventory/v1/location")
       return Response.json({ total: 1, limit: 100, locations: [location] });
     throw new Error("Unexpected synthetic read path");
@@ -467,7 +479,7 @@ async function fixture({ attempt = 0, disconnected = false, changed = false, del
 it.each(["current", "attention-required", "disconnected"] as const)(
   "does not mask the exact due tick: %s",
   async (mode) => {
-    const f = await fixture({ disconnected: mode === "disconnected", changed: mode === "attention-required" });
+    const f = await fixture({ disconnected: mode === "disconnected", gone: mode === "attention-required" });
     const active = mode !== "disconnected";
     vi.setSystemTime(due - 1);
     // Positive control: the real control plane advances an ordinary interval and refuses at D.
@@ -481,7 +493,7 @@ it.each(["current", "attention-required", "disconnected"] as const)(
     await expect(f.runner.runOnce()).resolves.toMatchObject({ processed: Number(active) });
     await expect(f.runner.runOnce()).resolves.toMatchObject({ processed: 0 });
     expect(f.writes).toEqual(active ? ["claim", "settle"] : []);
-    expect(f.transport).toHaveBeenCalledTimes(active ? 4 : 0);
+    expect(f.transport).toHaveBeenCalledTimes(mode === "attention-required" ? 5 : active ? 4 : 0);
     expect(f.cycle.eligibility).toEqual(active ? expect.objectContaining({ result: mode }) : null);
   },
 );
@@ -520,15 +532,18 @@ it.each(["fast", "slow", "401", "503"] as const)(
         ],
       }),
     );
-    expect(f.health).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ outcome: unknown ? "failure" : "success" }),
-      expect.anything(),
-      append.mock.calls[0]![0],
-    );
+    // eBay not answering is not a fault of the seller's setup, so health never hears of it.
+    if (unknown) expect(f.health).not.toHaveBeenCalled();
+    else
+      expect(f.health).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ outcome: "success" }),
+        expect.anything(),
+        append.mock.calls[0]![0],
+      );
   },
 );
 
-it.each([0, 2])("refreshes the mounted policy once per revision with spent attempt %i", async (attempt) => {
+it.each([0, 2])("adopts the newest policy revision when the check is due with spent attempt %i", async (attempt) => {
   const f = await fixture({ attempt });
   vi.setSystemTime(due - 1);
   for (const version of [1, 2, 2]) {
@@ -536,17 +551,18 @@ it.each([0, 2])("refreshes the mounted policy once per revision with spent attem
     await expect(f.runner.runOnce()).resolves.toMatchObject({ processed: 0 });
     expect(f.cycle).toMatchObject({
       attempt,
-      policy_revision: JSON.stringify(["pol_synthetic_setup", String(version)]),
-      schedule_generation: String(version + 1),
+      policy_revision: "fallback",
+      schedule_generation: "1",
       due_at: new Date(due),
     });
   }
-  expect(f.writes).toEqual(["revision", "revision"]);
+  expect(f.writes).toEqual([]);
   expect(f.transport).not.toHaveBeenCalled();
   vi.setSystemTime(due);
   await expect(f.runner.runOnce()).resolves.toMatchObject({ processed: 1 });
+  expect(f.writes).toEqual(["revision", "claim", "settle"]);
   const sourceWorkId = createHash("sha256")
-    .update(JSON.stringify(["ebay-seller-setup", target.connectionId, 1, '["pol_synthetic_setup","2"]', 3]))
+    .update(JSON.stringify(["ebay-seller-setup", target.connectionId, 1, '["pol_synthetic_setup","2"]', 2]))
     .digest("hex");
   expect(f.health).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ sourceWorkId, sourceAttempt: attempt + 1 }),
@@ -585,11 +601,16 @@ it.each(["beforeCredential", "afterCredential"] as const)(
     expect(f.health).not.toHaveBeenCalled();
     expect(f.cycle).toMatchObject({ attempt: 1, due_at: new Date(due), schedule_generation: "2", eligibility: null });
     await expect(f.runner.runOnce()).resolves.toMatchObject({ processed: 0 });
+    expect(f.cycle).toMatchObject({ schedule_generation: "2", lease_until: new Date(due + 60_000) });
+    // Once the claim has run out, the next pass settles it under the new revision without asking eBay again.
+    vi.setSystemTime(due + 60_000);
+    await expect(f.runner.runOnce()).resolves.toMatchObject({ processed: 1 });
+    expect(f.transport).toHaveBeenCalledTimes(boundary === "beforeCredential" ? 0 : 4);
     expect(f.cycle).toMatchObject({
       attempt: 1,
-      due_at: new Date(due),
       schedule_generation: "3",
-      lease_until: new Date(due + 60_000),
+      lease_until: null,
+      eligibility: { result: "unknown" },
     });
   },
 );
@@ -609,12 +630,14 @@ it("does not start another read when the projected policy window ends in flight"
   expect(f.transport).toHaveBeenCalledTimes(1);
   expect(append).not.toHaveBeenCalled();
   expect(f.health).not.toHaveBeenCalled();
-  await expect(f.runner.runOnce()).resolves.toMatchObject({ processed: 0 });
+  vi.setSystemTime(due + 60_000);
+  await expect(f.runner.runOnce()).resolves.toMatchObject({ processed: 1 });
+  expect(f.transport).toHaveBeenCalledTimes(1);
   expect(f.cycle).toMatchObject({
     policy_revision: "fallback",
     schedule_generation: "3",
     attempt: 1,
-    due_at: new Date(due),
+    eligibility: { result: "unknown" },
   });
 });
 
@@ -694,11 +717,7 @@ it.each([60_000, 60_001])("does not send when the policy lock arrives at lease o
     eligibility: { result: "unknown", eligible: false },
   });
   expect(append).toHaveBeenCalledTimes(1);
-  expect(f.health).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ sourceAttempt: 1, outcome: "failure" }),
-    expect.anything(),
-    append.mock.calls[0]![0],
-  );
+  expect(f.health).not.toHaveBeenCalled();
   await expect(f.runner.runOnce()).resolves.toMatchObject({ processed: 0 });
 });
 

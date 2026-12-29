@@ -6,6 +6,10 @@ display templates, reference data and what a sealed product holds with, under `/
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `catalog`. Both write the same streams,
 so requests may be split between them.
 
+**Before the host may name `catalog`:** the TypeScript routes refuse a `set` or `expansion` key that gives
+another such record's page address (`features/reference-data/api/set-keys.ts`), under the lease set creations
+share. `POST` and `PUT /reference-records` here do not check that yet.
+
 | Route | Handler |
 | --- | --- |
 | `GET` and `POST /dimensions` | `dimensions.rs` |
@@ -97,7 +101,7 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
    `catalog_admin_catalog_item_list_pages`, `catalog_admin_catalog_item_detail_pages`,
    `catalog_external_product_references`, `catalog_external_catalog_item_references`,
    `catalog_item_aliases`, `catalog_reference_record_aliases`, `catalog_product_content_types`,
-   `catalog_product_content_inclusion_policies`,
+   `catalog_product_content_inclusion_policies`, `catalog_product_measure_profiles`,
    `event_projection_blocked_streams`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
 2. `SELECT, UPDATE` on `catalog_item_display_identities`.
@@ -122,15 +126,20 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
 3. The rules of a Component or a Blueprint name a Field or a Dimension by its id, and `required` is
    true or false. A Dimension rule lists `allowedOptionIds`, which only a Component may leave out, and
    may say in `appliesWhen` which Options of other Dimensions it is for, each with its `dimensionId`
-   and `optionIds`. `canonicalDimensionOrder` is a list of texts. `displayOrder` is a whole number of
-   32 bits, or null. Anything else is 400. Whether a named record is there is not checked.
+   and `optionIds`. `canonicalDimensionOrder` is a list of Dimension ids. `displayOrder` is a whole
+   number of 32 bits, or null. Anything else is 400. Whether a named record is there is not checked.
 4. A revision that leaves out `description` keeps a Component's, and empties that of any other kind.
-   One that names no `displayOrder` keeps the Category's.
+   One that names no `displayOrder` keeps the Category's. A Category is not its own parent, and its
+   parent is not below it. What each one is under is read from the streams, so two changes made at
+   the same moment do not see each other and can still close a loop.
 5. A Blueprint in use only takes `fields` that make a Field optional and change nothing else, and
    `dimensions` that allow more Options of its Dimensions and change nothing else. It is published
    once its order names each of its Dimensions and each allows an Option. One published before that
    was asked may have a list without Options. That list stays without.
 6. When someone else changed the record first, the change is 409 `conflict` and nothing is written.
+   A revision of an Option may say in `expected` what its caller read: `code`, `label`,
+   `numericValue` and `appliesWhen`. If the Option says anything else by now, that is 409 `conflict`
+   too. The order of clauses and of ids does not count, and no number is the same as null.
 7. A name needs an English text. A language is written as a BCP 47 tag, in ASCII letters. One that
    is none is refused, unless its text is blank: then it is left out like any blank text.
 8. A display template that is published, or revised while it is in use, may only name Fields,
@@ -160,30 +169,38 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
     change is 409 `conflict`, whatever its lines say. What cannot be read is 400 before that: a
     `containedCatalogItemId` that is an id of another kind, a Dimension that
     `containerSelectedOptions` names twice, chosen options that cannot be kept.
-15. A draft item takes a Blueprint or is removed, and an item in use is archived. One that is archived
-    or removed takes no change. An item in use keeps a value that its Blueprint requires, and
+15. A draft item takes a Blueprint or is removed, and a draft or an item in use is archived. One that
+    is archived or removed takes no change. An item in use keeps a value that its Blueprint requires, and
     `requiredFieldIds` has to be there to clear another.
 16. An item has an English `title`. That one, `subtitle` and `description` are text, or a
-    `defaultLocale` with `values`. A `subtitle` that is false or 0 is none. `languageCode` is text,
+    `defaultLocale` with `values`, a text for each locale. A `subtitle` that is false or 0 is none. `languageCode` is text,
     `tags` and `imageUrls` are lists of texts, and a field takes any `value` that is JSON. Anything
     else is 400. A revision keeps the language and the description it leaves out, and drops the
     subtitle. A fallback picture has a `url` and an `alt`, both text. Its `usage` is `permanent`
     unless it says `loading-only`, and a size without a picture is left out.
 17. The provider and the key of a reference are kept in small letters. Each of `selectedOptions` has a
-    `dimensionId` and an `optionId`, one for a Dimension. A reference whose provider and key, joined by
-    a colon, read like those of another one is 400.
+    `dimensionId` and an `optionId`, one for a Dimension. A new reference whose provider and key, joined
+    by a colon, read like those of another one is 400, and the answer names that one.
 18. A barcode has 8, 12, 13 or 14 digits, of which the last follows from the others. What else is in it
     is left out, and it is kept as 14 digits. No other is linked, and a lookup of one finds nothing.
 19. A draft is published with a Blueprint in use, a value for each Field that one requires, and what it
     is shown as resolved from what it is now. Otherwise it is 409, and `error.code` says why:
-    `publication-precondition` with `missingFieldIds`, or `display-identity-degraded`, `-outdated` or
-    `-unavailable` with `missingTokens`. An item that is no draft is 400.
+    `publication-precondition` with `missingFieldIds`, whose names the message lists, or `display-identity-degraded`, `-outdated` or
+    `-unavailable` with `missingTokens`. An item that is no draft is 400. One whose title is still its
+    own ID takes the title and subtitle it was resolved to: `display-identity-resolved` is appended
+    just before `published`, in one step.
 20. `expectedVersion` of a publication is a whole number from 0, `any` or `no_stream`, and may be left
     out. Anything else is 400, and so is a body that is null. Another version is 409 `conflict`.
 21. The read of an item and the preview of a publication say what stands in the way of it. What it is
     shown as is `unavailable` when it cannot be worked out, and the rest is answered all the same. The
     preview reads the items and what is stored of how they are shown together, so without either it is
-    500.
+    500. For a draft the read also has `precondition`: null, or the `code` of what publishing would
+    refuse first and the `missing_fields` with their names.
+22. A draft Category, Blueprint or item is archived unless something published uses it (`uses.rs`).
+    The refusal names up to three of those. It reads what the projections have applied, so one that was
+    published a moment ago may be missed. A change of many leaves drafts as they are.
+23. A list of Categories, Blueprints or items leaves out the archived ones, unless `status` asks for
+    them.
 
 ## Proof
 

@@ -488,6 +488,39 @@ export async function listCatalogMergeCandidateIdsForScopeRecords(
   return result.rows.map((row) => row.candidate_id).filter(Boolean);
 }
 
+/** Whether any of these scopes still has a Catalog Merge Candidate that conflicts keep from promotion. */
+export async function catalogScopesHoldConflictedMergeCandidates(
+  db: PgQueryable,
+  scopeRecordIds: readonly string[],
+): Promise<boolean> {
+  if (scopeRecordIds.length === 0) return false;
+  const result = await db.query(
+    `SELECT 1
+     FROM catalog_merge_candidates
+     WHERE scope_record_id = ANY($1::text[])
+       AND status = 'has-conflicts'
+     LIMIT 1`,
+    [scopeRecordIds],
+  );
+  return result.rows.length > 0;
+}
+
+/** Which of these scopes still have a Catalog Merge Candidate that conflicts keep from promotion. */
+export async function listCatalogScopesHoldingConflictedMergeCandidates(
+  db: PgQueryable,
+  scopeRecordIds: readonly string[],
+): Promise<ReadonlySet<string>> {
+  if (scopeRecordIds.length === 0) return new Set();
+  const result = await db.query<{ scope_record_id: string }>(
+    `SELECT DISTINCT scope_record_id
+     FROM catalog_merge_candidates
+     WHERE scope_record_id = ANY($1::text[])
+       AND status = 'has-conflicts'`,
+    [scopeRecordIds],
+  );
+  return new Set(result.rows.map((row) => row.scope_record_id));
+}
+
 export async function listSourceObservationsForCandidateMatching(
   db: PgQueryable,
   params: SourceObservationFilterScope = {},

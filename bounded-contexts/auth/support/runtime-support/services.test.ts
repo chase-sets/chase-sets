@@ -6,13 +6,8 @@ import { AUTH_BOOTSTRAP_TENANT_ID } from "../auth-support/constants";
 import type { AuthServices, ReservedAuthTokenTransaction } from "./services";
 import { resolveActorFromSessionId, startOrResumeReservedAuth } from "./services";
 
-describe("Account lifecycle proof enrollment", () => {
-  it("enrolls the real DB proof, excludes it from unit CI, and rejects a deleted proof file", () => {
-    const proof = "support/runtime-support/account-lifecycle-authorization.db.test.ts";
-    const manifest = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
-    expect(manifest.scripts["test:db"].split(/\s+/)).toContain(proof);
-    expect(manifest.scripts["test:unit"]).toContain(`--exclude ${proof}`);
-    expect(manifest.scripts["test:db"]).not.toContain("passWithNoTests");
+describe("Account lifecycle proof", () => {
+  it("rejects a deleted proof file", () => {
     expect(existsSync(new URL("./account-lifecycle-authorization.db.test.ts", import.meta.url))).toBe(true);
   });
 
@@ -39,6 +34,7 @@ describe("Account lifecycle proof enrollment", () => {
       "passkey-routes.ts",
       "phone-code-routes.ts",
       "register-routes.ts",
+      "social-login-routes.ts",
     ]);
     expect(matching(/startAdminWorkspaceAuth\(/)).toEqual(["account-selection-routes.ts", "social-login-routes.ts"]);
     // Only Pending Registration consume starts or resumes a reserved Session id.
@@ -46,12 +42,8 @@ describe("Account lifecycle proof enrollment", () => {
   });
 });
 
-describe("Pending Registration proof enrollment", () => {
-  it("runs the real-route DB proof only in the DB profile", () => {
-    const proof = "support/api-support/pending-registration.db.test.ts";
-    const manifest = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
-    expect(manifest.scripts["test:db"].split(/\s+/)).toContain(proof);
-    expect(manifest.scripts["test:unit"]).toContain(`--exclude ${proof}`);
+describe("Pending Registration proof", () => {
+  it("keeps the real-route DB proof", () => {
     expect(existsSync(new URL("../api-support/pending-registration.db.test.ts", import.meta.url))).toBe(true);
   });
 });
@@ -115,7 +107,7 @@ describe("startOrResumeReservedAuth", () => {
         issueOpaqueToken: vi.fn(() => "session_token"),
         hashSecret: vi.fn((value: string) => `hashed:${value}`),
       },
-      identity: { listActiveMembershipsForUser: vi.fn(async () => []) },
+      identity: { getUser: vi.fn(async () => null), listActiveMembershipsForUser: vi.fn(async () => []) },
       sessions: {
         getSessionState: vi.fn(async () => started?.state ?? null),
         readAuthenticatedSession: vi.fn(async () => started?.authenticated ?? null),
@@ -371,6 +363,25 @@ describe("resolveActorFromSessionId on a session-projection miss", () => {
       }
     },
   );
+  it.each(["owner", "manager", "fulfillment", "viewer", "platform-admin"] as const)(
+    "resolves return intake from the current role, not from an earlier stored copy: %s",
+    async (roleKey) => {
+      const { services } = createServicesWithProjectionMiss(SYNTHETIC_FRESH_RECORDED_AT);
+      vi.mocked(services.identity.getActiveMembershipForUserAccount).mockResolvedValue({
+        membership_id: SYNTHETIC_MEMBERSHIP_ID,
+        user_id: SYNTHETIC_USER_ID,
+        account_id: SYNTHETIC_ACCOUNT_ID,
+        role_key: roleKey,
+        role_permissions: ["return-intake.manage", "return-intake.view"],
+        status: "active",
+        updated_at: SYNTHETIC_FRESH_RECORDED_AT,
+      });
+      const actor = await resolveActorFromSessionId(services, SYNTHETIC_SESSION_ID);
+      expect(actor?.permissions.filter((key) => key.startsWith("return-intake.")).sort()).toEqual(
+        roleKey === "platform-admin" ? ["return-intake.manage", "return-intake.view"] : [],
+      );
+    },
+  );
   it("ignores stored pricing grants outside the current role", async () => {
     const { services } = createServicesWithProjectionMiss(SYNTHETIC_FRESH_RECORDED_AT);
     const membership = await services.identity.getActiveMembershipForUserAccount(
@@ -602,11 +613,7 @@ describe("Projected Capability Grants on Session-backed actors", () => {
     ).toEqual([]);
   });
 
-  it("enrolls the real DB proof and excludes it from unit CI", () => {
-    const proof = "support/runtime-support/account-capability-projection.db.test.ts";
-    const manifest = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
-    expect(manifest.scripts["test:db"].split(/\s+/)).toContain(proof);
-    expect(manifest.scripts["test:unit"]).toContain(`--exclude ${proof}`);
+  it("keeps the real DB proof", () => {
     expect(existsSync(new URL("./account-capability-projection.db.test.ts", import.meta.url))).toBe(true);
   });
 

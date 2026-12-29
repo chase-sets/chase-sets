@@ -3074,6 +3074,7 @@ describe("operator invocation context", () => {
         ...operatorWriteGrant,
         roleKey: "platform-admin",
         permissions: ROLE_PERMISSIONS["platform-admin"],
+        operatorAuthorityGranted: true,
       });
       expect(handlerActor.agentGrant).toEqual(operatorWriteGrant.agentGrant);
     }

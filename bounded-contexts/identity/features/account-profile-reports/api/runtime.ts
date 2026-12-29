@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { parseIdentityAccountProfileReportSubmittedPayload } from "@chase-sets/event-core/public-event-payloads";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { createId, parseStrictTypedUlid, type AccountId } from "@chase-sets/primitives/typed-ids";
+import { createId, type AccountId } from "@chase-sets/primitives/typed-ids";
 import {
   eligibilityScopeKeys,
   type IdentityMutationPersistence,
@@ -21,26 +21,17 @@ function digest(parts: readonly (string | null)[]): string {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 }
 
-function readTargetId(target: string): AccountId | null {
-  try {
-    return parseStrictTypedUlid(target, "acc");
-  } catch {
-    return null;
-  }
-}
-
 export function createAccountProfileReportRuntime(persistence: Pick<IdentityMutationPersistence, "transaction">) {
   return async function submitAccountProfileReport(
-    input: AccountProfileReportSubmission & Readonly<{ target: string; reporterAccountId: AccountId }>,
+    input: AccountProfileReportSubmission & Readonly<{ target: AccountId; reporterAccountId: AccountId }>,
     context: EventStoreContext,
   ): Promise<typeof received> {
     const { tenantId } = context;
     const { attemptId, target, reporterAccountId, reason, details } = input;
     const attemptKey = digest([tenantId, reporterAccountId, attemptId]);
     const requestDigest = digest([target, reason, details]);
-    const targetId = readTargetId(target);
-    const targetStream = targetId && targetId !== reporterAccountId ? `identity.account-${targetId}` : null;
-    const reportStream = `identity.account-profile-report-${digest([tenantId, reporterAccountId, targetId])}`;
+    const targetStream = target !== reporterAccountId ? `identity.account-${target}` : null;
+    const reportStream = `identity.account-profile-report-${digest([tenantId, reporterAccountId, target])}`;
     const scopes = targetStream ? eligibilityScopeKeys(tenantId, targetStream, []) : [];
     return persistence.transaction(scopes, async (tx: IdentityMutationTransaction) => {
       const inserted = await tx.db.query(
@@ -56,7 +47,7 @@ export function createAccountProfileReportRuntime(persistence: Pick<IdentityMuta
         if (prior.rows[0]?.request_digest !== requestDigest) throw new AccountProfileReportAttemptConflict();
         return received;
       }
-      if (!targetStream || !targetId) return received;
+      if (!targetStream) return received;
       const eligibility = await tx.db.query<{ eligible: boolean }>(
         `SELECT NOT EXISTS (SELECT 1 FROM event_store_streams WHERE stream_id = $1)
             AND COALESCE((
@@ -75,7 +66,7 @@ export function createAccountProfileReportRuntime(persistence: Pick<IdentityMuta
         version: 1,
         reportId: createId("rpt"),
         targetType: "account-profile",
-        targetId,
+        targetId: target,
         reporterAccountId,
         reason,
         details,

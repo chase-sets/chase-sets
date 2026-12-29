@@ -455,6 +455,9 @@ export const pricingEnglishTranslations = {
   "pricing.features.bulkRepriceIngestion.ui.bulkRepricePage.unavailable":
     "Bulk reprice is not available for your account yet.",
   "pricing.features.bulkRepriceIngestion.ui.bulkRepricePage.unchanged": "Unchanged",
+  "pricing.features.bulkRepriceIngestion.ui.bulkRepricePage.unconfirmed": "Not confirmed",
+  "pricing.features.bulkRepriceIngestion.ui.bulkRepricePage.unconfirmed.check":
+    "We couldn't confirm the price for some rows. Check those listings before you upload them again. The results file shows which rows.",
   "pricing.features.bulkRepriceIngestion.ui.bulkRepricePage.upload": "Upload CSV",
   "pricing.features.bulkRepriceIngestion.ui.bulkRepricePage.upload.a.csv":
     "Upload a CSV of seller SKUs or listing IDs with new prices. Unchanged rows are skipped automatically.",
@@ -793,10 +796,14 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.activity.outcome.changed": "Price changed",
   "pricing.features.repricingPolicies.ui.activity.outcome.skipped": "No change",
   "pricing.features.repricingPolicies.ui.activity.outcome.pauseRequested": "Pause requested",
+  "pricing.features.repricingPolicies.ui.activity.outcome.pauseRequestedNoStart": "Pause requested: no starting price",
   "pricing.features.repricingPolicies.ui.activity.outcome.notifyOnly": "Listed for you to check",
+  "pricing.features.repricingPolicies.ui.activity.outcome.notifyOnlyNoStart":
+    "Listed for you to check: no starting price",
   "pricing.features.repricingPolicies.ui.activity.skip.withinTolerance": "Change too small to make",
   "pricing.features.repricingPolicies.ui.activity.skip.anchorChainExhausted": "No starting price available",
-  "pricing.features.repricingPolicies.ui.activity.skip.terminalHold": "Kept the current price",
+  "pricing.features.repricingPolicies.ui.activity.skip.terminalHold": "Price kept",
+  "pricing.features.repricingPolicies.ui.activity.skip.terminalHoldNoStart": "Price kept: no starting price",
   "pricing.features.repricingPolicies.ui.activity.skip.terminalPause": "Paused by your rule",
   "pricing.features.repricingPolicies.ui.activity.skip.terminalNotifyOnly":
     "Your rule keeps the price and lists it here",

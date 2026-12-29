@@ -30,6 +30,7 @@ function createDb() {
   const rows = new Map<string, Record<string, unknown>>();
   const db = {
     query: vi.fn(async (sql: string, params: readonly unknown[] = []) => {
+      if (sql.startsWith("SELECT pg_advisory_xact_lock(")) return { rows: [], rowCount: 1 };
       // Response derivation has pure matrix coverage and PostgreSQL replay coverage;
       // this stand-in only models the original report/action merge below.
       if (sql.includes("response_actions = (") || sql.includes("SELECT q.*")) return { rows: [], rowCount: 0 };
@@ -583,49 +584,51 @@ describe("reported content projection", () => {
     }
   });
 
-  it("queues an Account Profile Report owned by the reported Account and maps its actions", async () => {
-    const db = createDb();
-    const handlers = buildReportedContentProjectionHandlers(db);
-    const target = "acc_01BX5ZZKBKACTAV9WEVGEMMVRZ";
-    await handlers["identity.account-profile.report-submitted"]!(
-      event(
-        "identity.account-profile.report-submitted",
-        {
-          version: 1,
-          reportId: "rpt_01ARZ3NDEKTSV4RRFFQ69G5FAV",
-          targetType: "account-profile",
-          targetId: target,
-          reporterAccountId: "acc_01ARZ3NDEKTSV4RRFFQ69G5FAV",
-          reason: "harassment-or-abuse",
-          details: null,
-          submittedAt: "2026-07-07T00:00:00.000Z",
-        },
-        `identity.account-profile-report-${target}`,
-      ),
-    );
-    expect(db.rows.get(`account-profile:${target}`)).toMatchObject({
-      status: "needs-review",
-      target_owner_account_id: target,
-      report_count: 1,
-      reasons: [{ reason: "harassment-or-abuse", count: 1 }],
-    });
-    for (const [action, status, recordedAt] of [
-      ["contact-account", "account-contact-requested", "2026-07-07T01:30:00.000Z"],
-      ["redact-profile-display-name", "profile-display-name-redacted", "2026-07-07T02:30:00.000Z"],
-    ]) {
-      await handlers["platform-operations.reported-content.action-recorded"]!(
-        actionRecorded({
-          targetType: "account-profile",
-          targetId: target,
-          action,
-          note: "Display name impersonates a seller.",
-          operatorUserId: "usr_ops",
-          recordedAt,
-        }),
+  it.each(["acc_01BX5ZZKBKACTAV9WEVGEMMVRZ", "acc_platform_admin"])(
+    "queues an Account Profile Report owned by the reported Account %s and maps its actions",
+    async (target) => {
+      const db = createDb();
+      const handlers = buildReportedContentProjectionHandlers(db);
+      await handlers["identity.account-profile.report-submitted"]!(
+        event(
+          "identity.account-profile.report-submitted",
+          {
+            version: 1,
+            reportId: "rpt_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            targetType: "account-profile",
+            targetId: target,
+            reporterAccountId: "acc_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            reason: "harassment-or-abuse",
+            details: null,
+            submittedAt: "2026-07-07T00:00:00.000Z",
+          },
+          `identity.account-profile-report-${target}`,
+        ),
       );
-      expect(db.rows.get(`account-profile:${target}`)).toMatchObject({ status, last_action: action });
-    }
-  });
+      expect(db.rows.get(`account-profile:${target}`)).toMatchObject({
+        status: "needs-review",
+        target_owner_account_id: target,
+        report_count: 1,
+        reasons: [{ reason: "harassment-or-abuse", count: 1 }],
+      });
+      for (const [action, status, recordedAt] of [
+        ["contact-account", "account-contact-requested", "2026-07-07T01:30:00.000Z"],
+        ["redact-profile-display-name", "profile-display-name-redacted", "2026-07-07T02:30:00.000Z"],
+      ]) {
+        await handlers["platform-operations.reported-content.action-recorded"]!(
+          actionRecorded({
+            targetType: "account-profile",
+            targetId: target,
+            action,
+            note: "Display name impersonates a seller.",
+            operatorUserId: "usr_ops",
+            recordedAt,
+          }),
+        );
+        expect(db.rows.get(`account-profile:${target}`)).toMatchObject({ status, last_action: action });
+      }
+    },
+  );
 
   it.each([
     ["marketplace.report.submitted", { reportId: "rpt_1", targetType: "listing" }],

@@ -135,7 +135,9 @@ describe("candidate bulk job operator cancel", () => {
         };
       }
       expect(sql).toContain("(progress->>'completed')::integer < $5::integer");
-      if (job.status === "failed" && job.errorMessage === values[3] && job.progress.completed < Number(values[4])) {
+      expect(sql).toContain("coalesce(jsonb_array_length(result->'outcomes'), 0) < $5::integer");
+      const known = Math.min(job.progress.completed, job.result?.outcomes.length ?? 0);
+      if (job.status === "failed" && job.errorMessage === values[3] && known < Number(values[4])) {
         job = { ...job, progress: JSON.parse(String(values[1])), result: JSON.parse(String(values[2])) };
       }
       return { rows: [] };
@@ -170,6 +172,7 @@ describe("candidate bulk job operator cancel", () => {
       status: "cancelled",
       cancellation: { done: 1, left: 2 },
       progress: { phase: "cancelled", completed: 1, total: 3 },
+      result: { requested: 3, deferred: 1, outcomes: [{ candidateId: "cand_0" }] },
       errorMessage: null,
     });
     expect(await h.services.cancelCatalogMergeCandidateBulkJob({ jobId: "job_synthetic", context })).toEqual(cancelled);

@@ -183,7 +183,7 @@ it("keeps sibling filters, selections, ordering and market counts on real incumb
   expect(sql(reference)).toContain("selected_market.total_visible_quantity > 0");
   expect(bindings(empty).slice(-2)).toEqual(["finish", []]);
   expect(sql(sortOnly)).toContain("selected_market.catalog_catalog_item_id = item.catalog_item_id");
-  expect(sql(sortOnly)).toContain("COUNT(DISTINCT item.catalog_item_id)::integer AS count");
+  expect(sql(sortOnly)).toContain("COUNT(*) FILTER (WHERE facet.counts_item)::integer AS count");
   expect(sql(listings)).toContain("SUM(market.listing_count)::integer");
   expect(sql(listings)).toContain("WHERE market.visible_quantity > 0 AND");
   expect(sql(listings)).toContain("WHERE selected OR (count > 0 AND facet_rank <= 50)");

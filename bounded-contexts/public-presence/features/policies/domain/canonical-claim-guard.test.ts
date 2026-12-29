@@ -101,17 +101,17 @@ describe("ordinary interest versus the ruled Prepaid Balance term", () => {
 const chargeSourceRoles = [
   {
     role: "request",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:2985-3030",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:2990-3035",
     markers: ["createPaymentSession", "amount: processorAmount"],
   },
   {
     role: "saved request",
-    ref: "infrastructure/stripe-payments/index.ts:1577-1606",
+    ref: "infrastructure/stripe-payments/index.ts:1493-1522",
     markers: ['endpoint: "/v1/payment_intents"', 'confirm: "true"', "statement_descriptor_suffix"],
   },
   {
     role: "new session request",
-    ref: "infrastructure/stripe-payments/index.ts:1606-1670",
+    ref: "infrastructure/stripe-payments/index.ts:1522-1586",
     markers: [
       'mode: "payment"',
       '"/v1/checkout/sessions"',
@@ -121,7 +121,7 @@ const chargeSourceRoles = [
   },
   {
     role: "new card confirmation request",
-    ref: "infrastructure/stripe-payments/index.ts:2068-2118",
+    ref: "infrastructure/stripe-payments/index.ts:1984-2034",
     markers: [
       '"/v1/payment_intents"',
       'confirm: "true"',
@@ -137,7 +137,7 @@ const chargeSourceRoles = [
   },
   {
     role: "session outcomes",
-    ref: "infrastructure/stripe-payments/index.ts:1080-1145",
+    ref: "infrastructure/stripe-payments/index.ts:982-1047",
     markers: [
       'case "checkout.session.completed"',
       'paymentObject.mode === "setup"',
@@ -149,7 +149,7 @@ const chargeSourceRoles = [
   },
   {
     role: "intent outcomes",
-    ref: "infrastructure/stripe-payments/index.ts:1207-1234",
+    ref: "infrastructure/stripe-payments/index.ts:1129-1156",
     markers: [
       'case "payment_intent.processing"',
       'case "payment_intent.amount_capturable_updated"',
@@ -160,7 +160,7 @@ const chargeSourceRoles = [
   },
   {
     role: "webhook capture recording",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3708-3761",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3713-3766",
     markers: [
       'case "payment-authorized"',
       'type: "RecordPaymentAuthorization"',
@@ -171,7 +171,7 @@ const chargeSourceRoles = [
   },
   {
     role: "reconciliation outcomes",
-    ref: "infrastructure/stripe-payments/index.ts:489-589",
+    ref: "infrastructure/stripe-payments/index.ts:493-593",
     markers: [
       'processorStatus === "succeeded"',
       'processorStatus === "requires_capture"',
@@ -1163,7 +1163,11 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // beside the original, used for the label and slip, and deleted no later than the original and when the account
   // closes. Its two new pilot-evidenced refs move the registration ref from productTruthRefs[33] to [35] with its
   // citation unchanged. C1-C7 normalization is unchanged.
-  [citationFencePaths.privacyPolicy]: "eb05103a4ebac17e26302fb9cb9a8dabeeb4ab6cda89743a4f66d968c7eabf3e",
+  // Repinned when the Stripe adapters' shared plumbing moved to stripe-config: the recipients section cites the start
+  // of the card payment request, which moved from 1577-1598 to 1488-1509. C1-C7 normalization is unchanged.
+  // Repinned for the byte-identical move of that same request from 1488-1509 to 1493-1514, after five lines were added
+  // above it. C1-C7 normalization is unchanged.
+  [citationFencePaths.privacyPolicy]: "bf2fe307b3c0735b1bbb7cebffb9bc1750202c6714769304d616134392df2a27",
   // Repinned for #11849: the quote function ref follows the same move to 79-105.
   // Repinned after the fee band category lists were deleted: the policy definition ref moved to 138-145 and
   // the quote function ref to 70-94.
@@ -1189,7 +1193,15 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // evidence ranges follow the shorter files. No rule or path changed; C1-C7 normalization is unchanged.
   // Repinned when the component index generator lost its placeholder purposes, which moved its evidence range. No rule
   // or path changed; C1-C7 normalization is unchanged.
-  [citationFencePaths.staticSurfaces]: "e44a6bf824927af8a5c5c9b50a82486ac8cd8104b9390f4261d8c0c32bf9a3d9",
+  // Repinned when the retired planning skills were deleted: the script tests' evidence names another test, because the
+  // one it named checked those skills. No rule or path changed; C1-C7 normalization is unchanged.
+  // Repinned when the generated workflow inventory was deleted: its verify:static surface entry leaves with it. No
+  // other entry changed; C1-C7 normalization is unchanged.
+  // Repinned when the consent authorization guard's test became plain tables: that entry's evidence range and wording
+  // follow the new test. No rule or path changed; C1-C7 normalization is unchanged.
+  // Repinned when the SQL surface partition was deleted: that test's evidence lines and the structure scan's wording
+  // follow. No rule or path changed; C1-C7 normalization is unchanged.
+  [citationFencePaths.staticSurfaces]: "4489c3954a6ccd7533d197b9f165a03626f04baf010925a275a9c5f325e45042",
 };
 
 const citationFenceOccurrences: Readonly<Record<string, readonly RegExp[]>> = {
@@ -1205,6 +1217,8 @@ const citationFenceOccurrences: Readonly<Record<string, readonly RegExp[]>> = {
   [citationFencePaths.authenticityTest]: [
     /(ref: "bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts:)\d+(")/g,
   ],
+  // Repinned when the retired planning skills were deleted: the script tests' evidence names another test, because the
+  // one it named checked those skills. No rule or path changed; C1-C7 normalization is unchanged.
   [citationFencePaths.staticSurfaces]: [
     /(evidence: \["bounded-contexts\/public-presence\/features\/policies\/domain\/canonical-claim-guard\.ts:)\d+-\d+("\])/g,
   ],
@@ -1567,7 +1581,7 @@ describe("canonical claim consistency guard", () => {
     // Privacy keeps the same settled claim but swaps one canonical citation for
     // an adjacent range that still resolves and still contains a required
     // keyword, so only the provenance-identity rule can catch it.
-    const adjacentRef = "infrastructure/stripe-payments/index.ts:1673-1711";
+    const adjacentRef = "infrastructure/stripe-payments/index.ts:1589-1627";
     expect(canonicalRefs).not.toContain(adjacentRef);
     const drifted = publicPolicyRegistry.map((entry) =>
       entry.artifact.metadata.policyKey === "privacy-policy"

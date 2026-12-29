@@ -334,6 +334,14 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     reaction: true,
     zeroTaxOrders: true,
   }),
+  // The same runner's other reaction: a sale that ended with part of its batch accepted orders that part.
+  "offer-batch-end": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-unfinished-offer-batch",
+    sourceContextName: "checkout",
+    reaction: true,
+    zeroTaxOrders: true,
+  }),
   "offer-work": Object.freeze({
     targetContextName: "marketplace",
     projectionName: "marketplace-managed-offer-reaction",
@@ -444,6 +452,14 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     furtherContextNames: Object.freeze(["marketplace"] as const),
     signals: true,
   }),
+  // The same runner's other projection: a shipment that left takes its order's units out of stock.
+  "order-dispatch": Object.freeze({
+    targetContextName: "inventory",
+    projectionName: "inventory-order-dispatch-workflow",
+    sourceContextName: "fulfillment",
+    furtherContextNames: Object.freeze(["marketplace"] as const),
+    signals: true,
+  }),
   // Signals: an order group reserves, commits and releases its anchor order's shipment.
   "group-admission": Object.freeze({
     targetContextName: "fulfillment",
@@ -487,6 +503,14 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "settlement-payment-input-projection",
     sourceContextName: "payments",
     signals: true,
+  }),
+  // Signals: money added by card becomes Prepaid Balance on the account's wallet.
+  "funding-source": Object.freeze({
+    targetContextName: "settlement",
+    projectionName: "settlement-wallet-funding-source-projection",
+    sourceContextName: "payments",
+    signals: true,
+    readsPrepaidSetting: true,
   }),
   // Signals: a buyer's saved payment methods are mirrored, and the mirror tells the offers that name one.
   "buyer-instrument": Object.freeze({
@@ -569,6 +593,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
   "payout-email": Object.freeze({
     targetContextName: "settlement",
     projectionName: "settlement-payout-transactional-email-projection",
+    sourceContextName: "settlement",
+  }),
+  wallets: Object.freeze({
+    targetContextName: "settlement",
+    projectionName: "settlement-wallet-projection",
     sourceContextName: "settlement",
   }),
   "auth-account": Object.freeze({
@@ -1276,6 +1305,20 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextNames: Object.freeze(["channels", "identity"] as const),
     furtherContextNames: Object.freeze(["channels"] as const),
   }),
+  // Signals: a cancelled order's refund is reserved here, and payments.reconciliation asks Stripe for it.
+  "cancel-refund": Object.freeze({
+    targetContextName: "payments",
+    projectionName: "payments-order-cancellation-refund-effect",
+    sourceContextNames: Object.freeze(["ordering", "payments"] as const),
+    signals: true,
+  }),
+  // Signals: so is the refund a support request ends in, once any return it waits for allows it.
+  "support-refund": Object.freeze({
+    targetContextName: "payments",
+    projectionName: "payments-support-refund-effect",
+    sourceContextNames: Object.freeze(["platform-operations", "fulfillment"] as const),
+    signals: true,
+  }),
 } as const);
 
 export type NativeSharedGroupName = keyof typeof NATIVE_SHARED_GROUPS;
@@ -1315,6 +1358,11 @@ export function sharedGroupReacts(name: NativeSharedGroupName) {
  */
 export function sharedGroupAppends(name: NativeSharedGroupName) {
   return sharedGroupReacts(name) || "signals" in NATIVE_SHARED_GROUPS[name];
+}
+
+/** Whether this group works by whether the worker holds added funds as Prepaid Balance. */
+export function sharedGroupReadsPrepaidSetting(name: NativeSharedGroupName) {
+  return "readsPrepaidSetting" in NATIVE_SHARED_GROUPS[name];
 }
 
 /** Whether a registered group's runner creates orders that carry no sales tax. */

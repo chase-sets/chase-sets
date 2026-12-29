@@ -2,7 +2,7 @@
 //! `EbayAccountDeletionLookupPage`): an operator enters one exact eBay user ID and gets its
 //! unexpired account-deletion receipts, under Production's eBay subject data counts. Read from
 //! Channels' `/api/channels/staff/ebay-account-deletion` as the signed-in staff member; every
-//! route needs `support.manage`, as the API's do.
+//! route needs `support.platform.manage`, as the API's do.
 //!
 //! | Route | Answers |
 //! |---|---|
@@ -22,7 +22,7 @@ use super::views;
 use crate::{
     api::Method,
     app::{Shared, sign_in},
-    auth::{Staff, SupportManage, Viewer},
+    auth::{Staff, SupportPlatformManage, Viewer},
     text::Sup,
 };
 
@@ -31,7 +31,7 @@ const BASE: &str = "/api/channels/staff/ebay-account-deletion";
 /// The longest user ID the API takes (admin-web's `maxLength`).
 pub const MAX_USER_ID: usize = 1024;
 
-#[corten::routes(state = crate::app::Shared, area = crate::support::ebay::url::Lookup, caller = crate::auth::Staff<crate::auth::SupportManage>)]
+#[corten::routes(state = crate::app::Shared, area = crate::support::ebay::url::Lookup, caller = crate::auth::Staff<crate::auth::SupportPlatformManage>)]
 pub mod url {
     /// The lookup; a `POST` looks a user ID up.
     #[derive(Clone, Debug, Default)]
@@ -99,7 +99,7 @@ async fn counts(config: &Shared, headers: &HeaderMap) -> Result<Option<Counts>, 
 
 async fn page(
     req: Req,
-    Caller(staff): Caller<Staff<SupportManage>>,
+    Caller(staff): Caller<Staff<SupportPlatformManage>>,
     State(config): State<Shared>,
     headers: HeaderMap,
 ) -> HtmlResult {
@@ -113,7 +113,7 @@ async fn page(
 
 async fn look_up(
     req: Req,
-    Caller(staff): Caller<Staff<SupportManage>>,
+    Caller(staff): Caller<Staff<SupportPlatformManage>>,
     State(config): State<Shared>,
     headers: HeaderMap,
     Form(form): Form<LookupForm>,

@@ -657,9 +657,10 @@
         },
         {
           "id": "channel-ebay-listings",
-          "task": "Match your existing eBay listings to your stock, and put new ones there.",
+          "task": "Match your existing eBay listings to your stock, give those without a custom label one, and put new ones there.",
           "pages": [
             "marketplace:/account/channels/ebay/{id}/listings",
+            "marketplace:/account/channels/ebay/{id}/labels",
             "marketplace:/account/channels/ebay/{id}/new-listings"
           ]
         },
@@ -881,6 +882,8 @@
           "pages": [
             "admin:/catalog/catalog-items",
             "admin:/catalog/catalog-items/{id}",
+            "admin:/catalog/catalog-items/{id}/blueprint",
+            "admin:/catalog/catalog-items/{id}/categories",
             "admin:/catalog/catalog-items/{id}/fields",
             "admin:/catalog/catalog-items/{id}/publish",
             "marketplace:/search",
@@ -957,7 +960,13 @@
         {
           "id": "catalog-component",
           "task": "Two models share the same details. Define the details once and use them in both.",
-          "pages": ["admin:/catalog/components", "admin:/catalog/components/{id}"]
+          "pages": [
+            "admin:/catalog/components",
+            "admin:/catalog/components/{id}",
+            "admin:/catalog/components/{id}/dimension-rules",
+            "admin:/catalog/components/{id}/field-rules",
+            "admin:/catalog/blueprints/{id}/components"
+          ]
         },
         {
           "id": "catalog-titles",

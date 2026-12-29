@@ -6,12 +6,13 @@ use std::num::NonZeroU16;
 
 use crate::subscription_stream::SELECT_BLOCKED;
 use crate::{
-    ApplicationFailureKind, ApplicationLease, AppliedSubscriptionEvent,
-    ApplySubscriptionEventCause, ApplySubscriptionEventError, QuarantineSubscriptionEventError,
-    QuarantinedSubscriptionEvent, RecordedApplicationFailure, SubscriptionEvent,
-    SubscriptionHandlerFailure, SubscriptionHandlerFailureKind, SubscriptionPoison,
-    SubscriptionPoisonTarget, SubscriptionStreamTarget, apply_subscription_event,
-    quarantine_failed_subscription_event, record_subscription_application_failure,
+    ApplicationError, ApplicationFailureKind, ApplicationLease, AppliedSubscriptionEvent,
+    ApplySubscriptionEventCause as Cause, ApplySubscriptionEventError,
+    QuarantineSubscriptionEventError, QuarantinedSubscriptionEvent, RecordedApplicationFailure,
+    SubscriptionEvent, SubscriptionHandlerFailure, SubscriptionHandlerFailureKind,
+    SubscriptionPoison, SubscriptionPoisonTarget, SubscriptionStreamTarget,
+    apply_subscription_event, quarantine_failed_subscription_event,
+    record_subscription_application_failure,
 };
 
 // The incumbent's markProjectionBlockedStreamRetrying, markProjectionBlockedStreamBlocked
@@ -109,7 +110,8 @@ pub struct BlockedStreamRetry<'a> {
 /// failures; the rest stop where the next retry continues.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StillBlocked {
-    /// A transient failure, recorded; the stream is blocked again.
+    /// A transient failure, recorded, or an event that ran out of time, which is
+    /// not; the stream is blocked again.
     Transient,
     /// A permanent failure: the event is quarantined and blocks the stream.
     Poison,
@@ -167,7 +169,9 @@ fn held<E>(active: &mut impl FnMut() -> bool) -> Result<(), RetryBlockedStreamEr
 /// handler's own failure is classified and recorded; any other failure ends the
 /// retry with the row still `retrying`, which replay treats as blocked.
 /// Events the ledger already records as applied are skipped without a
-/// transaction. `within_deadline` is checked before each event once this retry
+/// transaction. An event that runs out of time is not recorded either: the retry
+/// ends as one between events does, or as transient if it applied nothing.
+/// `within_deadline` is checked before each event once this retry
 /// has attempted one, so every retry attempts at least one event the stream
 /// still needs; running out leaves the stream blocked for the next retry.
 #[allow(clippy::too_many_arguments)]
@@ -221,6 +225,7 @@ where
     let (mut inspected, mut applied) = (0u64, 0u64);
     let mut last_inspected = 0i64;
     let mut attempted = false;
+    let mut progress = false;
     let stopped =
         'stream: loop {
             held(&mut lease_active)?;
@@ -280,13 +285,29 @@ where
                             | AppliedSubscriptionEvent::Applied,
                         ) => {
                             applied += 1;
+                            progress = true;
                             continue;
                         }
                         Ok(AppliedSubscriptionEvent::CascadeIncomplete { .. }) => {
                             break 'stream Some(StillBlocked::CascadeIncomplete);
                         }
                         Err(ApplySubscriptionEventError {
-                            cause: ApplySubscriptionEventCause::Handler(error),
+                            cause:
+                                Cause::Begin(error)
+                                | Cause::Ledger(ApplicationError::Query(error))
+                                | Cause::Handler(error),
+                            rollback_failure: None,
+                        }) if classify(&error).kind
+                            == SubscriptionHandlerFailureKind::OutOfTime =>
+                        {
+                            break 'stream Some(if progress {
+                                StillBlocked::Deadline
+                            } else {
+                                StillBlocked::Transient
+                            });
+                        }
+                        Err(ApplySubscriptionEventError {
+                            cause: Cause::Handler(error),
                             rollback_failure: None,
                         }) => classify(&error),
                         Err(error) => return Err(Application(error)),

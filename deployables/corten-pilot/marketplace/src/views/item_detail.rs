@@ -29,10 +29,11 @@ use platform::{
 use serde_json::{Value, json};
 
 use super::{
-    item_tile::{ItemShelf, ItemTile, TileArt, TileBody, TileNote, TileStage, TileTitle},
+    item_tile::{ItemShelf, ItemTile, TileArt, TileBody, TileNote, TilePrinting, TileStage, TileTitle},
     on_marketplace,
     product_options::options_text,
     save_dialog::{SaveDialog, SaveToListId},
+    search_page::identity,
 };
 use crate::{
     api::{FieldValue, Item, Listing, MarketAggregate, MarketState, Offer, Reference, RollupPoint, SimilarItem},
@@ -47,9 +48,10 @@ use crate::{
     },
     listing::{self, ListFields},
     listing_new::USD,
+    printing,
     saving::{self, SaveState},
     selling::{self, SellForm, SellIntent},
-    text::{ItemMsg, Pilot},
+    text::{ItemMsg, Pilot, SearchMsg},
     watching::{self, Side},
 };
 
@@ -81,6 +83,10 @@ struct SelectedEvidenceId;
 
 #[derive(Id)]
 struct ItemChoiceBookId(&'static str);
+
+/// The Buy side's offer form, which the Sell side leads a buyer to.
+#[derive(Id)]
+struct MakeOfferId;
 
 #[derive(Id)]
 struct SalesRangesId<'a>(&'a str);
@@ -452,6 +458,9 @@ pub fn ItemDetail<'a>(
                     if let Some(subtitle) = &item.subtitle {
                         <p class={Subtitle}>{subtitle}</p>
                     }
+                    if let Some(printing) = printing::unsaid(printing::of(item), item.subtitle.as_deref()) {
+                        <p class={Printing}>{printing}</p>
+                    }
                 </div>
                 if screen.product_id.is_some() {
                     <SaveToList t={t} screen={screen} address={address} slug={slug} notice={notice} />
@@ -667,15 +676,22 @@ fn Alike<'a>(t: ItemMsg, item: &'a SimilarItem) -> impl Render {
     let slug = if item.slug.is_empty() { item.catalog_item_id.as_str() } else { item.slug.as_str() };
     let href = url::Item { slug, state: Address::default(), after: Default::default() };
     let image = similar_image(item);
+    let search = SearchMsg::default();
+    let name = search.card_view_details_for(&identity(search, item)).to_string();
     html! {
         <li class={ItemTile {}}>
             <a class={TileStage {}} href={&href} tabindex="-1" aria-hidden="true" on:click={analytics::similarItem()}>
                 <TileArt image={image.as_ref()} missing={t.page_image_coming_soon()} priority={false} />
             </a>
             <div class={TileBody {}}>
-                <h3 class={(SubTitle {}, TileTitle {})}><a href={&href} on:click={analytics::similarItem()}>{&item.title}</a></h3>
+                <h3 class={(SubTitle {}, TileTitle {})}>
+                    <a href={&href} aria-label={&name} on:click={analytics::similarItem()}>{&item.title}</a>
+                </h3>
                 if let Some(subtitle) = item.subtitle.as_deref().filter(|s| !s.is_empty()) {
                     <p class={TileNote {}}>{subtitle}</p>
+                }
+                if let Some(printing) = item.printing() {
+                    <p class={TilePrinting {}}>{printing}</p>
                 }
             </div>
         </li>
@@ -1156,7 +1172,7 @@ fn DimensionChoice<'a>(
     let picks = &screen.picks;
     let id = dimension.dimension_id.as_str();
     let selected = picks.get(id);
-    let options = ordered_options(dimension);
+    let options = ordered_options(dimension, picks);
     let summaries = screen.option_summaries.get(id);
     let note = move |option: &str| option_note(t, screen.market, summaries.and_then(|s| s.get(option)).and_then(Option::as_ref));
     let with = move |option: Option<&str>| -> String {
@@ -1352,6 +1368,8 @@ fn Rail<'a>(
     let title = match (listing, offer) {
         _ if watch => t.route_watch(),
         (Some(_), _) if screen.listing_explicit => t.page_selected_listing(),
+        // The first of listings whose sellers are all at capacity: none of them is available.
+        (Some(l), _) if l.seller_at_capacity => p.item_buy_title(),
         (Some(_), _) => t.route_best_available_listing(),
         (_, Some(_)) if screen.offer_explicit => t.route_selected_offer_heading(),
         (_, Some(_)) => t.route_best_offer_heading(),
@@ -1551,7 +1569,7 @@ fn Rail<'a>(
                         </fieldset>
                     </form>
                 </details>
-                <details class={ProductBuy} open={offered.is_some()}>
+                <details id={MakeOfferId} class={ProductBuy} open={offered.is_some()}>
                     <summary on:click={analytics::workflow(target, "buy", "make_offer", "", viewer)}>
                         <span class={Strong}>{t.route_make_an_offer()}</span>
                         <span class={Muted}>{t.route_make_offer_action_description()}</span>
@@ -2478,6 +2496,10 @@ fn Listings<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: 
 #[component(css = ItemDetail)]
 fn Offers<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a str, clear: Option<&'a str>) -> impl Render {
     let label = if screen.offers.len() == 1 { t.page_offer_singular() } else { t.page_offer_plural() };
+    // Someone who chose Sell to make an offer finds nothing to accept: the way to the offer.
+    let to_offer = (screen.market == Market::Sell && screen.can_offer(address)).then(|| {
+        format!("{}#make-offer", url::Item { slug, state: address.with_market(Market::Buy), after: Default::default() }.href())
+    });
     let best_in = |o: &Offer| {
         let Some(currency) = o.price_currency_code.as_deref() else { return false };
         let high = screen
@@ -2509,7 +2531,13 @@ fn Offers<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'
             }
             if screen.offers.is_empty() {
                 let none = if screen.all_offers > 0 { t.page_no_offers_match_these_filters() } else { t.page_buyers_have_not_placed_offers_for() };
-                <EmptyState title={none}>{""}</EmptyState>
+                <EmptyState title={none}>
+                    if let Some(to_offer) = &to_offer {
+                        <p class={Muted}>
+                            {Pilot::default().item_want_to_buy()} " " <a href={to_offer}>{t.route_make_an_offer()}</a>
+                        </p>
+                    }
+                </EmptyState>
             } else {
                 <ul class={Rows}>
                     for o in &screen.offers {

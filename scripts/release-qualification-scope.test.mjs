@@ -605,12 +605,6 @@ describe("reviewed-ruling applicability schema", () => {
         rationale:
           "Import-to-promotion admin UI renders the import workflow; the import mutations live under the registered source-observations api surface.",
       },
-      {
-        pattern: "^scripts\\/provider-object-disposition\\/browser-boundary\\/bootstrap\\.mjs$",
-        expectedClass: "not_applicable",
-        rationale:
-          "Memory-only browser bootstrap under parent-only exact GET; no persistent seed, import, reconciliation or environment mutation.",
-      },
     ]);
     expect(Object.isFrozen(rulings)).toBe(true);
     for (const entry of rulings) {
@@ -1063,9 +1057,13 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
       // So is the native read of the wallet adjustment reconciliation report.
       // The native runner that asks what became of a payment added sixteen, all persistent, and the one that asks
       // what became of a wallet funding seven.
-      discovered: 219,
-      persistentCount: 215,
-      ruledCount: 4,
+      // Pricing's server entry point left when it stopped exporting a browser test's price seed.
+      // The provider browser boundary's two bootstrap scripts, one persistent and one ruled, left with it.
+      // Catalog's native bulk review runner added its backfill and the six files of its picture maker, under
+      // api/seeding/, all persistent.
+      discovered: 223,
+      persistentCount: 220,
+      ruledCount: 3,
     });
   });
 
@@ -1088,10 +1086,9 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
     }
   });
 
-  it("pins both browser bootstrap callers and discriminates the exact inventory ruling", () => {
-    const bootstrap = "scripts/provider-object-disposition/browser-boundary/bootstrap.mjs";
-    const controls = "scripts/provider-object-disposition/browser-boundary/bootstrap-controls.mjs";
-    const adjacent = "scripts/provider-object-disposition/browser-boundary/SYNTHETIC-bootstrap.mjs";
+  it("applies an exact inventory ruling to its own file only", () => {
+    const bootstrap = "scripts/browser-e2e-bootstrap-observation.mjs";
+    const adjacent = "scripts/SYNTHETIC-browser-e2e-bootstrap-observation.mjs";
     const classify = (filePath, readFileAt = realReadFileAt) =>
       classifyReleaseQualificationScope({
         base: DUMMY_BASE,
@@ -1106,11 +1103,10 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
       const expected = entries.find((entry) => entry.pattern.test(filePath))?.expectedClass ?? "persistent_required";
       return record.class === expected || record.class === "persistent_required";
     };
-    expect(discovered).toEqual(expect.arrayContaining([bootstrap, controls]));
+    expect(discovered).toContain(bootstrap);
     const record = classify(bootstrap);
     expect(record.class).toBe("not_applicable");
-    expect(classify(controls).class).toBe("persistent_required");
-    expect(rulings.some((entry) => entry.pattern.test(controls))).toBe(false);
+    expect(rulings.some((entry) => entry.pattern.test(adjacent))).toBe(false);
     expect(meetsInventory(bootstrap, record)).toBe(true);
     expect(
       meetsInventory(
@@ -1132,10 +1128,8 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
     expect(meetsInventory(bootstrap, persistent)).toBe(true);
   });
 
-  it.each([
-    "bounded-contexts/identity/support/seed-support/market-following-verification.ts",
-    "bounded-contexts/pricing/server.ts",
-  ])("discovers and classifies the retained market-following seed caller %s as persistent_required", (filePath) => {
+  it("discovers and classifies the retained market-following seed caller as persistent_required", () => {
+    const filePath = "bounded-contexts/identity/support/seed-support/market-following-verification.ts";
     expect(discovered).toContain(filePath);
     const record = classifyReleaseQualificationScope({
       base: DUMMY_BASE,
@@ -1338,7 +1332,6 @@ describe("registration contract drift (fail-closed registration)", () => {
   });
 
   it("registers every workflow, action, deployable, and infrastructure directory", () => {
-    expect(releaseQualificationScopeRegistry.workflows["browser-boundary-timeout-verifier.yml"]).toBe("ci");
     const tracked = execFileSync("git", ["ls-files"], {
       cwd: repoRoot,
       encoding: "utf8",
@@ -1521,7 +1514,7 @@ describe("git plumbing", () => {
       "scripts/stripe-money-smoke-test.mjs",
       "scripts/ops.mjs",
       "scripts/rollback-readiness.mjs",
-      "scripts/staging-mixed-version-wake-drill.mjs",
+      "scripts/staging-wake-drills.mjs",
       "scripts/platform-kubernetes-deployment.mjs",
     ]) {
       expect(references.has(scriptPath), `${scriptPath} must be release-referenced`).toBe(true);

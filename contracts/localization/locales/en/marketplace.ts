@@ -134,6 +134,8 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.api.route.error.photoMultipartRequired": "Upload listing photos using the photo form.",
   "marketplace.features.listings.api.route.error.photoReplacementRequired": "Choose a replacement photo.",
   "marketplace.features.listings.api.route.error.idInvalid": "Check the ID and try again.",
+  "marketplace.features.listings.api.route.error.queryInvalid":
+    "Use whole numbers for the page, and a full date and time with its time zone.",
   "marketplace.features.listings.api.route.error.inventorySnapshotInvalid":
     "Check the inventory details and try again.",
   "marketplace.features.listings.api.route.error.listingNotFound": "Listing not found.",
@@ -151,6 +153,10 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.api.route.error.bulkPriceUpdateInvalid":
     "Bulk price updates are not available with the current settings.",
   "marketplace.features.listings.api.route.error.evidenceInvalid": "Check the listing photos and try again.",
+  "marketplace.features.listings.api.route.error.photosBusy":
+    "Too many photos are being processed right now. Try again in a minute.",
+  "marketplace.features.listings.api.route.error.photosTooSlow":
+    "The photos took too long to process. Try again in a minute. If you added several, add fewer at once.",
   "marketplace.features.listings.api.listingBatch.target.recorded":
     "The batch already recorded this target as {outcome}.",
   "marketplace.features.listings.api.listingBatch.target.unknown": "The target's outcome is unknown; retry the batch.",
@@ -325,8 +331,8 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.ui.evidence.readiness.refreshing": "Checking which photos this item needs.",
   "marketplace.features.listings.ui.evidence.readiness.select.inventory":
     "Choose stock to see what this item needs now, or save a draft and add photos next.",
-  "marketplace.features.listings.ui.evidence.ready.description": "This item can go on sale without photos.",
-  "marketplace.features.listings.ui.evidence.ready.title": "No photos needed",
+  "marketplace.features.listings.ui.evidence.ready.description": "You can add some to show buyers the exact item.",
+  "marketplace.features.listings.ui.evidence.ready.title": "Photos are optional",
   "marketplace.features.listings.ui.evidence.remove": "Remove",
   "marketplace.features.listings.ui.evidence.replace": "Replace",
   "marketplace.features.listings.ui.evidence.replace.photo": "Replace this photo",
@@ -721,6 +727,8 @@ export const marketplaceEnglishTranslations = {
   "marketplace.routes.accountListingsNew.view.account": "View account",
   "marketplace.routes.accountListings.bulk.action.listing.label": "Listing {listingId}",
   "marketplace.routes.accountListings.bulk.action.request.failed": "Bulk listing action failed.",
+  "marketplace.features.offers.api.route.account.registration.required":
+    "Register or sign in before submitting an offer.",
   "marketplace.features.offers.api.route.authentication.context.missing": "Authentication context missing.",
   "marketplace.features.offers.api.route.authentication.context.missing.2": "Authentication context missing.",
   "marketplace.features.offers.api.route.authentication.context.missing.3": "Authentication context missing.",

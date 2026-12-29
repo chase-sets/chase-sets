@@ -3,6 +3,15 @@
 version = 4
 
 [[package]]
+name = "aho-corasick"
+version = "1.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "android_system_properties"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -66,6 +75,15 @@ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
 name = "block-buffer"
+version = "0.10.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3078c7629b62d3f0439517fa394996acacc5cbc91c5a20d8c658e77abd503a71"
+dependencies = [
+ "generic-array",
+]
+
+[[package]]
+name = "block-buffer"
 version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "43e7eabd7bc4da18c621ff9b7b3c6709f373bc4894616cdc37a72d4cf98b5e88"
@@ -114,7 +132,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65c35e4b699c7e15ccbe7ee35c005e4fc0a278d22238a2857e6ce2dadeda1b06"
 dependencies = [
  "cfg-if",
- "cpufeatures",
+ "cpufeatures 0.3.2",
  "rand_core 0.10.1",
 ]
 
@@ -148,7 +166,7 @@ dependencies = [
  "chase-sets-event-store",
  "chase-sets-projection-runner",
  "serde_json",
- "sha2",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -188,7 +206,7 @@ dependencies = [
  "icu_collator",
  "icu_locale_core",
  "serde_json",
- "sha2",
+ "sha2 0.11.3",
  "tokio",
  "tokio-postgres",
  "url",
@@ -210,7 +228,7 @@ dependencies = [
  "icu_locale_core",
  "serde",
  "serde_json",
- "sha2",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -267,7 +285,7 @@ dependencies = [
  "chase-sets-projection-runner",
  "http",
  "serde_json",
- "sha2",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -284,8 +302,21 @@ dependencies = [
  "icu_locale_core",
  "opentelemetry",
  "serde_json",
- "sha2",
+ "sha2 0.11.3",
  "tracing",
+]
+
+[[package]]
+name = "chase-sets-commercial-terms-api"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-commercial-terms-public-fee-windows",
+ "chase-sets-event-store",
+ "http",
+ "icu_collator",
+ "icu_locale_core",
+ "serde_json",
 ]
 
 [[package]]
@@ -314,10 +345,16 @@ dependencies = [
  "chase-sets-discovery-category-list",
  "chase-sets-discovery-item-page",
  "chase-sets-discovery-listing-detail",
+ "chase-sets-discovery-search-paging",
+ "chase-sets-discovery-search-request",
+ "chase-sets-discovery-set-browse",
+ "chase-sets-discovery-similar-items",
  "chase-sets-discovery-sitemap",
+ "chase-sets-discovery-suggestions",
  "chase-sets-event-store",
  "chase-sets-projection-runner",
  "discovery-seller-overlay",
+ "futures-util",
  "http",
  "serde",
  "serde_json",
@@ -348,11 +385,61 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-discovery-search-paging"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "ryu-js",
+ "serde",
+ "serde_json",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "chase-sets-discovery-search-request"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-discovery-search-paging",
+ "form_urlencoded",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "chase-sets-discovery-set-browse"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-discovery-search-paging",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-discovery-similar-items"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-discovery-sitemap"
 version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "chase-sets-discovery-suggestions"
+version = "0.1.0"
+dependencies = [
+ "http",
+ "regex",
+ "serde",
+ "serde_json",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -373,6 +460,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-identity-account-state"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-reported-content-facts",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-inventory-api"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "http",
+ "icu_collator",
+ "icu_locale_core",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "chase-sets-inventory-draft-listing-message"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "chase-sets-managed-postgres"
 version = "0.1.0"
 dependencies = [
@@ -381,6 +502,92 @@ dependencies = [
  "tokio-postgres",
  "tokio-postgres-rustls",
  "url",
+]
+
+[[package]]
+name = "chase-sets-marketplace-api"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-event-store",
+ "chase-sets-marketplace-inventory-supply-runner",
+ "chase-sets-marketplace-listing-command-runner",
+ "chase-sets-marketplace-listing-runner",
+ "chase-sets-marketplace-public-gallery",
+ "chase-sets-projection-runner",
+ "http",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
+name = "chase-sets-marketplace-inventory-draft-consumer-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-identity-account-state",
+ "chase-sets-inventory-draft-listing-message",
+ "chase-sets-marketplace-inventory-supply-runner",
+ "chase-sets-marketplace-listing-stock-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-marketplace-inventory-supply-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-marketplace-listing-moderation-runner",
+ "chase-sets-projection-runner",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
+name = "chase-sets-marketplace-listing-command-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-marketplace-inventory-draft-consumer-runner",
+ "chase-sets-marketplace-inventory-supply-runner",
+ "chase-sets-marketplace-listing-stock-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
+name = "chase-sets-marketplace-listing-moderation-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "chase-sets-reported-content-facts",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-marketplace-listing-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-marketplace-offer-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-marketplace-listing-stock-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-marketplace-inventory-supply-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-marketplace-offer-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
 ]
 
 [[package]]
@@ -470,8 +677,11 @@ dependencies = [
  "chase-sets-catalog-api",
  "chase-sets-checkout-api",
  "chase-sets-collections-api",
+ "chase-sets-commercial-terms-api",
  "chase-sets-discovery-api",
  "chase-sets-event-store",
+ "chase-sets-inventory-api",
+ "chase-sets-marketplace-api",
  "chase-sets-notifications-api",
  "chase-sets-observability",
  "chase-sets-ordering-api",
@@ -509,8 +719,16 @@ dependencies = [
  "chrono",
  "ryu-js",
  "serde_json",
+ "sha2 0.11.3",
  "tokio",
  "tokio-postgres",
+]
+
+[[package]]
+name = "chase-sets-reported-content-facts"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
@@ -532,7 +750,7 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",
  "serde_json",
- "sha2",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -615,11 +833,30 @@ dependencies = [
 
 [[package]]
 name = "cpufeatures"
+version = "0.2.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "59ed5838eebb26a2bb2e58f6d5b5316989ae9d08bab10e0e6d103e656d1b0280"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "cpufeatures"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "792875f53bfca91efff5671af88fdc4e2522c9f2252002f23045316c3aaaba4f"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "crypto-common"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "78c8292055d1c1df0cce5d180393dc8cce0abec0a7102adb6c7b1eef6016d60a"
+dependencies = [
+ "generic-array",
+ "typenum",
 ]
 
 [[package]]
@@ -671,13 +908,23 @@ checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 
 [[package]]
 name = "digest"
+version = "0.10.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292"
+dependencies = [
+ "block-buffer 0.10.4",
+ "crypto-common 0.1.7",
+]
+
+[[package]]
+name = "digest"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
 dependencies = [
- "block-buffer",
+ "block-buffer 0.12.3",
  "const-oid 0.10.3",
- "crypto-common",
+ "crypto-common 0.2.2",
  "ctutils",
 ]
 
@@ -720,7 +967,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -829,6 +1076,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "generic-array"
+version = "0.14.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "85649ca51fd72272d7821adaf274ad91c288277713d9c18820d8499a7ff69e9a"
+dependencies = [
+ "typenum",
+ "version_check",
+]
+
+[[package]]
 name = "getrandom"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -875,7 +1132,7 @@ version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f"
 dependencies = [
- "digest",
+ "digest 0.11.3",
 ]
 
 [[package]]
@@ -1258,7 +1515,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98"
 dependencies = [
  "cfg-if",
- "digest",
+ "digest 0.11.3",
 ]
 
 [[package]]
@@ -1482,7 +1739,7 @@ dependencies = [
  "md-5",
  "memchr",
  "rand 0.10.5",
- "sha2",
+ "sha2 0.11.3",
  "stringprep",
 ]
 
@@ -1635,6 +1892,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "regex"
+version = "1.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857"
+dependencies = [
+ "aho-corasick",
+ "memchr",
+ "regex-automata",
+ "regex-syntax",
+]
+
+[[package]]
+name = "regex-automata"
+version = "0.4.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41d60ef07df457506a0a1a2073112eb4aae5733dbd2813c3da77d1b0fd441158"
+dependencies = [
+ "aho-corasick",
+ "memchr",
+ "regex-syntax",
+]
+
+[[package]]
+name = "regex-syntax"
+version = "0.8.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
+
+[[package]]
 name = "reqwest"
 version = "0.13.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1689,7 +1975,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1802,13 +2088,24 @@ dependencies = [
 
 [[package]]
 name = "sha2"
+version = "0.10.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.2.17",
+ "digest 0.10.7",
+]
+
+[[package]]
+name = "sha2"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
- "cpufeatures",
- "digest",
+ "cpufeatures 0.3.2",
+ "digest 0.11.3",
 ]
 
 [[package]]
@@ -2096,7 +2393,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4c2ad44aa0ae96db89c4742212ed41645b2f597311ff6e1945542a4d9fadc2fb"
 dependencies = [
  "rustls",
- "sha2",
+ "sha2 0.11.3",
  "tokio",
  "tokio-postgres",
  "tokio-rustls",
@@ -2255,9 +2552,9 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "unicode-normalization"
-version = "0.1.26"
+version = "0.1.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
+checksum = "5fd4f6878c9cb28d874b009da9e8d183b5abc80117c40bbd187a1fde336be6e8"
 dependencies = [
  "tinyvec",
 ]
@@ -2315,6 +2612,12 @@ name = "valuable"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
+
+[[package]]
+name = "version_check"
+version = "0.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "want"

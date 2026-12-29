@@ -75,7 +75,30 @@ export type ResolvedActor = Readonly<{
    * Auth's decision from the role table.
    */
   withheldPermissions?: readonly ResolvedActorWithheldPermission[];
+  /**
+   * Set only on the per-call actor of an operator capability that the
+   * `OperatorAuthority` admitted. Never part of a resolved request actor, so
+   * no route sees it. Read it through `actsAsPlatformAdmin`.
+   */
+  operatorAuthorityGranted?: true;
 }>;
+
+/**
+ * Whether this actor may use the platform-admin role to reach accounts and
+ * people other than its own: a platform admin who signed in, or an operator
+ * capability the `OperatorAuthority` admitted for this call. Any other agent
+ * acts only for the member and account that linked it, whatever that member's
+ * role is.
+ *
+ * Use this wherever the role widens a permission that ordinary members also
+ * hold. A capability guarded by a permission only operators hold may compare
+ * the role directly; `scripts/platform-admin-role-checks.test.mjs` lists those.
+ */
+export function actsAsPlatformAdmin(
+  actor: Pick<ResolvedActor, "roleKey" | "agentGrant" | "operatorAuthorityGranted"> | null | undefined,
+): boolean {
+  return actor?.roleKey === "platform-admin" && (!actor.agentGrant || actor.operatorAuthorityGranted === true);
+}
 
 export const AUTH_WITHHELD_PERMISSION_REASONS = ["email_verification_required"] as const;
 export type AuthWithheldPermissionReason = (typeof AUTH_WITHHELD_PERMISSION_REASONS)[number];
@@ -409,8 +432,6 @@ export const ROLE_PERMISSIONS = {
     "listings.view",
     "offers.view",
     "orders.view",
-    "return-intake.manage",
-    "return-intake.view",
     // No platform-feedback.* -- operator feedback is platform-staff only.
     "pricing.view",
     "reputation.view",

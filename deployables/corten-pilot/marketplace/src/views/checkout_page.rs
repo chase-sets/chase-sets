@@ -20,7 +20,10 @@
 //! each line at the offer and says No payment today, and its one control is Submit offer.
 use corten::{i18n::Currency, prelude::*, view::AttrValue};
 
-use super::{on_public, order_page::display_reference, product_options::options, set_page::month_day, stripe_paper::StripePaper};
+use super::{
+    on_public, order_page::display_reference, printing_line::PrintingLine, product_options::options, set_page::month_day,
+    stripe_paper::StripePaper,
+};
 use crate::{
     api::{FulfillmentPreview, PaymentSummary, SessionLine},
     app::url,
@@ -174,7 +177,7 @@ fn steps(t: CheckoutMsg, screen: &Screen) -> Vec<(&'static str, &'static str, &'
 /// an unreadable checkout says the payment has not started, as marketplace's recoveries do;
 /// `sign_in` is the sign-in back to this page, the second way out of access-required.
 #[component(css = CheckoutPage)]
-pub fn CheckoutRecovery<'a>(t: CheckoutMsg, kind: Recovery, sign_in: &'a str) -> impl Render {
+pub fn CheckoutRecovery<'a>(t: CheckoutMsg, p: Pilot, kind: Recovery, sign_in: &'a str) -> impl Render {
     let (title, description) = match kind {
         Recovery::NotFound => (t.route_checkout_session_not_found(), t.route_checkout_session_not_found_description()),
         Recovery::WrongAccount => {
@@ -183,6 +186,7 @@ pub fn CheckoutRecovery<'a>(t: CheckoutMsg, kind: Recovery, sign_in: &'a str) ->
         Recovery::Preparing => (t.recovery_checkout_preparing(), t.recovery_checkout_preparing_auto_description()),
         Recovery::Unavailable => (t.route_checkout_unavailable(), t.route_checkout_unavailable_description()),
         Recovery::AccessRequired => (t.route_checkout_access_required(), t.route_checkout_access_required_description()),
+        Recovery::CartChanged => (p.checkout_cart_changed_title(), p.checkout_cart_changed()),
     };
     let not_started = kind != Recovery::Unavailable;
     html! {
@@ -375,7 +379,9 @@ fn Stepper<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Screen) -> impl Render {
             .into_iter()
             .map(|(label, description, status)| Step { label, description: Some(description), link: None, state: step_state(p, status) })
             .collect();
-        <KitSteps label={t.page_checkout_steps()} layout={StepsLayout::Row} steps={&steps} />
+        <div class={StepRow}>
+            <KitSteps label={t.page_checkout_steps()} layout={StepsLayout::Row} steps={&steps} />
+        </div>
     }
 }
 
@@ -1355,6 +1361,11 @@ fn Summary<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Screen, in_disclosure: bool
                             if let Some(subtitle) = &line.item_subtitle {
                                 <p class={StepDescription}>{subtitle}</p>
                             }
+                            <PrintingLine
+                                printing={line.card_variant.as_deref()}
+                                said={line.item_subtitle.as_deref()}
+                                lead={false}
+                            />
                             if line.product_summary.is_some() {
                                 <ul class={Chips}>
                                     for option in options(line.product_summary.as_deref()) {

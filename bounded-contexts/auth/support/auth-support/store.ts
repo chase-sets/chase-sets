@@ -158,6 +158,100 @@ export async function getPasswordCredentialByUserId(db: PgQueryable, userId: str
   return result.rows[0] ?? null;
 }
 
+/** The person's stored password, with whether it was written so recently that a repeated change may be a retry. */
+export async function readPasswordCredentialForChange(db: PgQueryable, userId: string, retryWindowMinutes: number) {
+  const result = await db.query<{ credential_id: string; secret_hash: string; recently_written: boolean }>(
+    `SELECT credential_id,
+            secret_hash,
+            updated_at > now() - make_interval(mins => $2::int) AS recently_written
+     FROM identity_password_credentials
+     WHERE user_id = $1`,
+    [userId, retryWindowMinutes],
+  );
+
+  return result.rows[0] ?? null;
+}
+
+/**
+ * Strengthens a stored hash without changing the password. It writes only over
+ * the hash that was just verified, so a sign-in that overlaps a password change
+ * cannot put the old password back.
+ */
+export async function upgradePasswordCredentialHash(
+  db: PgQueryable,
+  params: Readonly<{ credentialId: string; verifiedHash: string; upgradedHash: string }>,
+) {
+  await db.query(
+    `UPDATE identity_password_credentials
+     SET secret_hash = $3,
+         updated_at = now()
+     WHERE credential_id = $1
+       AND secret_hash = $2`,
+    [params.credentialId, params.verifiedHash, params.upgradedHash],
+  );
+}
+
+/**
+ * Sets a person's password in the caller's transaction, provided what is stored
+ * is still what the caller verified (`null`: no password), and returns whether
+ * it was. The table does not limit a User to one row, so every row of theirs
+ * gets the new hash.
+ */
+export async function replacePasswordCredential(
+  db: PgQueryable,
+  params: Readonly<{ userId: string; verifiedHash: string | null; credentialId: string; secretHash: string }>,
+): Promise<boolean> {
+  await db.query("SELECT pg_advisory_xact_lock(hashtextextended('auth_password_change:' || $1::text, 0))", [
+    params.userId,
+  ]);
+  if (params.verifiedHash === null) {
+    const inserted = await db.query(
+      `INSERT INTO identity_password_credentials (credential_id, user_id, secret_hash, created_at, updated_at)
+       SELECT $1, $2, $3, now(), now()
+       WHERE NOT EXISTS (SELECT 1 FROM identity_password_credentials WHERE user_id = $2)
+       RETURNING credential_id`,
+      [params.credentialId, params.userId, params.secretHash],
+    );
+    return inserted.rows.length > 0;
+  }
+  const updated = await db.query(
+    `UPDATE identity_password_credentials
+     SET secret_hash = $3,
+         updated_at = now()
+     WHERE user_id = $1
+       AND EXISTS (SELECT 1 FROM identity_password_credentials WHERE user_id = $1 AND secret_hash = $2)
+     RETURNING credential_id`,
+    [params.userId, params.verifiedHash, params.secretHash],
+  );
+  return updated.rows.length > 0;
+}
+
+/**
+ * A User's live Sessions except one. The Session projection can lag, so a
+ * Session it has not reached yet is matched by the User its start event names.
+ */
+export async function listOtherLiveSessionIds(
+  db: PgQueryable,
+  params: Readonly<{ userId: string; keepSessionId: string }>,
+): Promise<readonly string[]> {
+  const result = await db.query<{ session_id: string }>(
+    `SELECT tokens.session_id
+     FROM identity_session_tokens AS tokens
+     LEFT JOIN identity_sessions AS sessions ON sessions.session_id = tokens.session_id
+     LEFT JOIN event_store_events AS started
+       ON sessions.session_id IS NULL
+      AND started.stream_id = 'auth.session-' || tokens.session_id
+      AND started.stream_version = 1
+     WHERE tokens.expires_at > now()
+       AND tokens.session_id <> $2
+       AND COALESCE(sessions.user_id, started.payload->>'userId') = $1
+       AND COALESCE(sessions.status, 'active') = 'active'
+     ORDER BY tokens.session_id`,
+    [params.userId, params.keepSessionId],
+  );
+  return result.rows.map((row) => row.session_id);
+}
+
 export async function upsertPasskeyCredential(
   db: PgQueryable,
   params: Readonly<{
@@ -322,6 +416,73 @@ export async function updatePasskeySignCount(
      WHERE external_credential_id = $1`,
     [params.externalCredentialId, params.signCount, params.credentialDeviceType, params.credentialBackedUp],
   );
+}
+
+/**
+ * A User's passkeys, newest first. The row is written when the passkey is added
+ * and at each sign-in with it, so a later `updated_at` is its last use.
+ */
+export async function listPasskeyCredentials(db: PgQueryable, userId: string) {
+  const result = await db.query<{ credential_id: string; created_at: Date | string; updated_at: Date | string }>(
+    `SELECT credential_id, created_at, updated_at
+     FROM identity_passkey_credentials
+     WHERE user_id = $1
+     ORDER BY created_at DESC, credential_id`,
+    [userId],
+  );
+  return result.rows;
+}
+
+const EMAIL_SIGN_IN_WAYS = ["password", "magic-link", "passkey"] as const;
+
+/**
+ * How a User can still sign in by email without the passkey `credentialId`:
+ * with their password, an email link to an address they confirmed or another
+ * passkey. The first and the last are asked for with an email too.
+ */
+export async function otherWaysToSignIn(
+  db: PgQueryable,
+  params: Readonly<{ userId: string; credentialId: string }>,
+): Promise<readonly (typeof EMAIL_SIGN_IN_WAYS)[number][]> {
+  const result = await db.query<Record<(typeof EMAIL_SIGN_IN_WAYS)[number], boolean>>(
+    `SELECT EXISTS (SELECT 1 FROM identity_password_credentials WHERE user_id = $1) AS "password",
+            bool_or(emails.is_verified) AS "magic-link",
+            EXISTS (SELECT 1 FROM identity_passkey_credentials WHERE user_id = $1 AND credential_id <> $2) AS "passkey"
+     FROM auth_identity_user_emails AS emails
+     WHERE emails.user_id = $1
+     HAVING count(*) > 0`,
+    [params.userId, params.credentialId],
+  );
+  return EMAIL_SIGN_IN_WAYS.filter((way) => result.rows[0]?.[way]);
+}
+
+/**
+ * Removes a User's passkey in the caller's transaction, unless it is their only
+ * way to sign in. Nothing but a passkey is ever removed, so a User's removals
+ * take turns: of two at once, the second no longer counts the first one's
+ * passkey. One that is not theirs, or no longer there, changes nothing.
+ */
+export async function removePasskeyCredential(
+  db: PgQueryable,
+  params: Readonly<{ userId: string; credentialId: string; hasSocialLogin: boolean }>,
+): Promise<"removed" | "only-way"> {
+  const { userId, credentialId } = params;
+  await db.query("SELECT pg_advisory_xact_lock(hashtextextended('auth_passkey_removal:' || $1::text, 0))", [userId]);
+  const stored = await db.query(
+    `SELECT 1 FROM identity_passkey_credentials WHERE user_id = $1 AND credential_id = $2`,
+    [userId, credentialId],
+  );
+  if (stored.rows.length === 0) return "removed";
+  if (!params.hasSocialLogin && (await otherWaysToSignIn(db, { userId, credentialId })).length === 0) return "only-way";
+  await db.query(`DELETE FROM identity_passkey_lookup WHERE user_id = $1 AND credential_id = $2`, [
+    userId,
+    credentialId,
+  ]);
+  await db.query(`DELETE FROM identity_passkey_credentials WHERE user_id = $1 AND credential_id = $2`, [
+    userId,
+    credentialId,
+  ]);
+  return "removed";
 }
 
 export async function insertMagicLinkToken(
@@ -848,6 +1009,17 @@ export async function consumeAccountSelectionToken(db: PgQueryable, tokenHash: s
   );
 
   return result.rows[0] ?? null;
+}
+
+/** Voids every sign-in a User started but has not finished by choosing an Account. */
+export async function consumeAccountSelectionTokensForUser(db: PgQueryable, userId: string) {
+  await db.query(
+    `UPDATE identity_account_selection_tokens
+     SET consumed_at = now()
+     WHERE user_id = $1
+       AND consumed_at IS NULL`,
+    [userId],
+  );
 }
 
 export async function upsertGuestCheckoutToken(

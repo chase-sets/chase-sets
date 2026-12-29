@@ -12,6 +12,7 @@ const DOMAIN: &str = include_str!("../../../../domain/domain.ts");
 const COMMON: &str = include_str!("../../../../domain/common.ts");
 const ATTEMPT: &str = include_str!("../../../../domain/mutation-attempt.ts");
 const ORDER_GROUPS: &str = include_str!("../../../../../../../../contracts/order-groups/index.ts");
+const TYPED_IDS: &str = include_str!("../../../../../../../../contracts/primitives/typed-ids.ts");
 const ADDRESS: &str =
     include_str!("../../../../../../../../contracts/primitives/address-snapshot.ts");
 
@@ -182,7 +183,7 @@ fn the_rules_are_the_incumbent_text() {
             PROJECTION_TS,
             "    \"ordering.order.created\": async (event) => {",
             "    \"payments.payment-fraud-warning-received\"",
-            0x30e4_b1b2_e889_bf37,
+            0x9102_8231_c149_f989,
         ),
         (
             PROJECTION_TS,
@@ -242,7 +243,7 @@ fn the_rules_are_the_incumbent_text() {
             COMMON,
             "export function assert(",
             "export function normalizeShippingMethod(",
-            0x7980_3463_b1f6_bd04,
+            0x1ccd_0c80_0b3a_ef5a,
         ),
         (
             ATTEMPT,
@@ -250,7 +251,19 @@ fn the_rules_are_the_incumbent_text() {
             "function stableFailureReason(",
             0x5b95_9fd8_c6ae_cc2e,
         ),
-        (ORDER_GROUPS, "", "", 0x4e2a_7595_33fc_1cb2),
+        (ORDER_GROUPS, "", "", 0xab2a_3f50_79b3_d2e4),
+        (
+            TYPED_IDS,
+            "export function parseShipmentId(",
+            "\n}\n",
+            0xc16c_b059_7b21_15e7,
+        ),
+        (
+            TYPED_IDS,
+            "export function parseOrderId(",
+            "\n}\n",
+            0x6c2f_997d_0943_5d93,
+        ),
         (
             ADDRESS,
             "function normalizeRequiredText(",
@@ -348,12 +361,24 @@ fn a_created_order_replaces_its_row_and_lines() {
                     None,
                     s("NM"),
                     s("2"),
+                    None,
                 ]
             ),
             // A member of a scalar is undefined.
             (
                 LINE_SQL,
-                vec![s("ord_1"), None, s("1"), None, None, None, None, None, None]
+                vec![
+                    s("ord_1"),
+                    None,
+                    s("1"),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                ]
             ),
         ]
     );

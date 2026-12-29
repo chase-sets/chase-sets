@@ -16,7 +16,7 @@ use serde_json::Value;
 use std::future::Future;
 use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
-use tokio_postgres::Client;
+use tokio_postgres::{Client, error::SqlState};
 
 // `claimScheduledRunner` and `recordScheduledRunnerCompleted` of
 // platform-runtime/control-plane.ts.
@@ -51,12 +51,15 @@ impl Schedule {
     }
 
     /// The limits a group's own transactions have, for the work it runs between
-    /// them (`Projection::after_rollback`). It is never claimed as a job.
-    pub(super) fn of_group(replay: &Replay) -> Self {
+    /// them (`Projection::after_rollback`), in the time `left` of its pass. It is
+    /// never claimed as a job.
+    pub(super) fn of_group(replay: &Replay, left: Duration) -> Self {
+        let seconds = u32::try_from(left.as_secs()).unwrap_or(u32::MAX);
+        let left = NonZeroU32::new(seconds).unwrap_or(NonZeroU32::MIN);
         Self {
             name: replay.projection,
             target: replay.target,
-            statement_seconds: replay.statement_seconds,
+            statement_seconds: replay.statement_seconds.min(left),
             idle_transaction_seconds: replay.idle_transaction_seconds,
             pass_timeout: replay.pass_timeout,
         }
@@ -320,7 +323,8 @@ impl<'a> Transactions<'a> {
     }
 
     /// One transaction, committed only when its work succeeds under the lease.
-    /// `Error::Drain` means its end is not confirmed.
+    /// `Error::Drain` means its end is not confirmed, and `Error::Database` can be
+    /// a statement that failed without the work saying so.
     pub(super) async fn run<T>(
         &self,
         work: impl AsyncFnOnce(&mut Handler<'_>) -> Result<T, Error>,
@@ -338,24 +342,46 @@ impl<'a> Transactions<'a> {
         if !(self.active)() {
             return Err(Error::Lease);
         }
-        self.batch(&self.begin).await?;
+        let begun = self.client.batch_execute(&self.begin).await;
+        begun.map_err(|_| Error::Drain)?;
         let mut handler = Handler::for_job(self.client, self.active, self.target);
         let mut result = work(&mut handler).await;
         if let (Ok(_), Err(lost)) = (&result, handler.guard()) {
             result = Err(lost);
         }
         *unsettled = handler.take_unsettled();
-        let end = if result.is_ok() { "COMMIT" } else { "ROLLBACK" };
-        self.batch(end).await?;
-        result
+        end(self.client, result).await
     }
+}
 
-    async fn batch(&self, sql: &str) -> Result<(), Error> {
-        self.client
-            .batch_execute(sql)
-            .await
-            .map_err(|_| Error::Drain)
+/// Commits a transaction whose work succeeded and rolls back one whose work failed.
+/// `Error::Drain` means that its end is not confirmed.
+pub(super) async fn end<T>(client: &Client, work: Result<T, Error>) -> Result<T, Error> {
+    if work.is_ok() {
+        commit(client).await?;
+    } else {
+        rollback(client).await?;
     }
+    work
+}
+
+/// Commits the open transaction. PostgreSQL answers a COMMIT after a statement that
+/// failed by rolling back, which is no error to the client. It refuses any other
+/// statement then, so one goes ahead of the COMMIT, in the same message.
+pub(super) async fn commit(client: &Client) -> Result<(), Error> {
+    match client.batch_execute("SELECT 1; COMMIT").await {
+        Ok(()) => Ok(()),
+        Err(error) if error.code() == Some(&SqlState::IN_FAILED_SQL_TRANSACTION) => {
+            rollback(client).await?;
+            Err(Error::Database)
+        }
+        Err(_) => Err(Error::Drain),
+    }
+}
+
+pub(super) async fn rollback(client: &Client) -> Result<(), Error> {
+    let ended = client.batch_execute("ROLLBACK").await;
+    ended.map_err(|_| Error::Drain)
 }
 
 #[cfg(test)]

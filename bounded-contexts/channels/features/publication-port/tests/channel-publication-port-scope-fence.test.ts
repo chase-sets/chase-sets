@@ -14,6 +14,7 @@ describe("channel-publication-port-scope-fence", () => {
       "ebay-connection",
       "ebay-orders",
       "ebay-publication",
+      "ebay-listing-labels",
       "ebay-account-deletion",
       "connector-feed",
       "connections",
@@ -104,6 +105,18 @@ describe("channel-publication-port-scope-fence", () => {
           "Supply the public photos of a seller's active Marketplace listings for new eBay listings; absent, nothing new can be listed on eBay.",
       },
       {
+        portName: "ebayListingLabelsEnabled",
+        providedBy: "platform-api, platform-worker",
+        purpose:
+          "Let sellers give the eBay listings they already have custom labels; absent or false, no label is offered or sent.",
+      },
+      {
+        portName: "ebayListingComparisonEnabled",
+        providedBy: "platform-worker",
+        purpose:
+          "Compare the eBay listings sellers manage in Chase Sets with eBay to notice what changed there; absent or false, no listing is looked at.",
+      },
+      {
         portName: "liveExportShadowImports",
         providedBy: "inventory",
         purpose:
@@ -114,11 +127,6 @@ describe("channel-publication-port-scope-fence", () => {
         providedBy: "inventory",
         purpose:
           "Hold outbound channel work while an account's switch to Chase Sets waits for the Live export that verifies it.",
-      },
-      {
-        portName: "readyToShipCanaryOwnerUserId",
-        providedBy: "platform-api",
-        purpose: "Name the one owner who may arm the ready-to-ship canary; unset keeps it closed.",
       },
       {
         portName: "readSoldStockCosts",

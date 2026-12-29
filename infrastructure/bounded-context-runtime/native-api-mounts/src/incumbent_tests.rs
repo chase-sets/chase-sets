@@ -2,6 +2,8 @@
 //! here depends on it, and then take the hash the failure names.
 
 const API_MOUNTS: &str = include_str!("../../api-mounts.ts");
+const HANDLED: &str = include_str!("../../handled-event-waits.ts");
+const EVENT_STORE: &str = include_str!("../../../event-core-postgres/event-store.ts");
 const SUBSCRIPTIONS: &str = include_str!("../../subscription-store.ts");
 const RESPONSES: &str = include_str!("../../../../contracts/http/responses.ts");
 const RATE_LIMIT: &str = include_str!("../../../../contracts/http/rate-limit.ts");
@@ -37,7 +39,7 @@ fn the_typescript_is_the_one_this_follows() {
                 "export function attachWriteConsistencyMiddleware(",
                 "\nasync function waitForNextFreshnessCheck(",
             ),
-            0x29b7_a36f_e89e_ce3a,
+            0x3bb6_0d8d_6b9a_f48b,
         ),
         (
             part(
@@ -45,7 +47,47 @@ fn the_typescript_is_the_one_this_follows() {
                 "async function findPendingProjectionFreshness(",
                 "\nfunction recordReadConsistencyAudit(",
             ),
-            0x8f1d_e92b_c097_64cb,
+            0x5272_57de_d6d8_0b05,
+        ),
+        (
+            part(API_MOUNTS, "function createRouteTuningMatcher(", "\n}\n"),
+            0xe0db_71a2_f137_ebc5,
+        ),
+        (
+            part(
+                API_MOUNTS,
+                "function resolveRouteTuningForRequest(",
+                "\n}\n",
+            ),
+            0xfca7_d0b4_2c14_3f3e,
+        ),
+        (
+            part(
+                API_MOUNTS,
+                "function compileMountRelativeRoutePattern(",
+                "\n}\n",
+            ),
+            0xa83b_a307_6cdf_ade5,
+        ),
+        (
+            part(HANDLED, "function isKnown(", "\n}\n"),
+            0x5b99_49a4_4c02_29b6,
+        ),
+        (
+            part(
+                HANDLED,
+                "export async function findHandledEventRequirements<",
+                "\nasync function readHealthyCheckpoints<",
+            ),
+            0xe91e_496f_fb6a_8399,
+        ),
+        (
+            part(HANDLED, "function selects(", "\n}\n"),
+            0x9a92_0e63_28a8_cdd0,
+        ),
+        (
+            part(EVENT_STORE, "function gapSafeHeadSql(", "\n}\n"),
+            0xa678_1540_a6b0_4b59,
         ),
         (
             part(

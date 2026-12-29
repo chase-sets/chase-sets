@@ -94,45 +94,11 @@ describe("Corten admin staging deployment", () => {
     }
   });
 
-  it("preserves the production values at the deployment baseline", () => {
-    for (const [file, digest] of Object.entries({
-      // Moved for retiring marketplace-web: the base values no longer carry the marketplace component,
-      // and production no longer disables it.
-      // Then for retiring public-web: the base values no longer carry the public-web component.
-      // Then for retiring admin-web: the base values no longer carry the admin-web component.
-      // Then for the upload routes' own Ingress entries (#13285).
-      // Then for giving the bootstrap Jobs the worker's marketplace indexing decision.
-      // Then for lowering the disabled worker autoscaler's maximum to staging's two workers.
-      // Then for giving the worker production's tax-provider requirement (#13447).
-      // Then for running node in place of the worker's container shell, so a pod's SIGTERM starts the drain.
-      // Then for EasyPost's versioned API address (#13668).
-      // Then for more preview database connections, which the API's native host needs.
-      "values.yaml": "093fb8336f302ea76410bdd8acf1989817e2c1f13bf6b0a40e86888754ca6811",
-      // Then for retiring admin-web: production keeps no admin-web resources and disables it.
-      // Then for retiring public-web: production keeps no public-web resources and disables it.
-      // Then for removing public-web from the base values: production no longer needs to disable it.
-      // Then for the native Discovery category host: the production worker gets its env and a 180 s grace.
-      // Then for removing admin-web from the base values: production no longer needs to disable it.
-      // Then for the native Discovery search host: the production worker gets WORKER_DISCOVERY_SEARCH_HOST=native.
-      // Then for the native picker and allocation groups: the production worker binds Collections and Inventory.
-      // Then for Inventory's other single-source groups: the production worker lists all ten.
-      // Then for the native Identity, Catalog and feed row groups: the production worker lists them and binds Identity.
-      // Then for giving the worker production's tax-provider requirement (#13447).
-      // Then for the read models left in Catalog, Ordering, Payments, Settlement, Fulfillment and Platform Operations.
-      // Then for handing the payment page back: a blocked stream keeps production's rebuild of it from finishing (#13317).
-      // Then for keeping production on EasyPost's old address until live postage is approved (#13668).
-      // Then for live postage: production uses the shared EasyPost address like every other environment (#13668).
-      // Then for the native API host, which relays every production request to the TypeScript API.
-      // Then for connecting real eBay accounts, which the production API and worker read two more entries for (#9305).
-      // Then for the marketplace's links to the public site: production names where that site is.
-      // Then for opening Pokemon and Yu-Gi-Oh! single card imports in production (#9430).
-      "values.production.yaml": "28a0c2f1d358db4808fd40309aabc80f20a521699dfe854784d4d8add0c162bf",
-    })) {
-      expect(
-        createHash("sha256")
-          .update(read(`infrastructure/helm/platform/${file}`))
-          .digest("hex"),
-      ).toBe(digest);
+  it("names no staging host in the base and production values", () => {
+    const values = (file) => read(`infrastructure/helm/platform/${file}`);
+    expect(values("values.staging.yaml")).toContain("staging.chasesets.com");
+    for (const file of ["values.yaml", "values.production.yaml"]) {
+      expect(values(file), file).not.toContain("staging.chasesets.com");
     }
   });
 

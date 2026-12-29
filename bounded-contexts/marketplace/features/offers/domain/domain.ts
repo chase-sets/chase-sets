@@ -18,6 +18,15 @@ function ensurePositiveInteger(value: number, message: string): number {
   return value;
 }
 
+/** The most units one Offer can ask for: what the read models can store. */
+const MAX_OFFER_QUANTITY = 2_147_483_647;
+
+function ensureOfferQuantity(value: number): number {
+  ensurePositiveInteger(value, "Offer quantity requested must be a positive whole number.");
+  assert(value <= MAX_OFFER_QUANTITY, `Offer quantity requested must be at most ${MAX_OFFER_QUANTITY}.`);
+  return value;
+}
+
 function normalizeRequiredText(value: string, message: string): string {
   const normalized = value.trim();
   assert(normalized.length > 0, message);
@@ -431,10 +440,7 @@ function decideOffer(
             ),
             priceAmount: normalizeMoneyAmount(command.priceAmount),
             priceCurrencyCode: normalizeOfferPriceCurrencyCode(command.priceCurrencyCode),
-            quantityRequested: ensurePositiveInteger(
-              command.quantityRequested,
-              "Offer quantity requested must be a positive whole number.",
-            ),
+            quantityRequested: ensureOfferQuantity(command.quantityRequested),
           },
         },
       ];

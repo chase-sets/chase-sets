@@ -34,6 +34,7 @@ import { validateIaRegistry } from "./ia-registry-guard.mjs";
 import { validateReadAfterWriteRouteInventory } from "./read-after-write-inventory.mjs";
 import { findFeatureRouteReexports } from "./feature-route-reexports.mjs";
 import { validateServerBarrelReactFree } from "./server-barrel-react-free.mjs";
+import { createServerExportImporterCheck } from "./server-export-importers.mjs";
 import { findBootSchemaDdlDisciplineViolations } from "./boot-schema-ddl-discipline.mjs";
 import { validateDoksIngressChartVersion } from "./doks-ingress-chart-version.mjs";
 import { validateRetentionSweepCoverage } from "./retention-sweep-coverage.mjs";
@@ -1353,6 +1354,47 @@ function isRunnableWorkspaceTestFile(relativeFile) {
   return /\.(?:test|spec)\.(?:ts|tsx|js|jsx|mjs|cjs)$/.test(relativeFile);
 }
 
+const testsWithoutDatabase = '--exclude "**/*.db.test.*"';
+
+/**
+ * A test's file name decides whether it runs with PostgreSQL: `test:db` selects every `.db.test.` file and the
+ * scripts that run without a database exclude them, so no script may keep its own list of files.
+ */
+export function databaseTestScriptViolations({ packageJson, testFiles, readsDatabaseUrl }) {
+  const scripts = packageJson.scripts ?? {};
+  const unitScripts = ["test:unit", "test:fast", ...(packageJson.chaseSets?.testProfile === "db" ? [] : ["test"])];
+  const unitCommands = unitScripts.filter((name) => typeof scripts[name] === "string");
+  const databaseCommands = Object.keys(scripts).filter((name) => /^test:db(?::|$)/.test(name));
+  const hasDatabaseTests = testFiles.some((file) => file.includes(".db.test."));
+  const violations = [];
+
+  if (hasDatabaseTests && databaseCommands.length === 0) {
+    violations.push("workspace has .db.test. files but no test:db script");
+  }
+  for (const name of [...unitCommands, ...databaseCommands]) {
+    if (/\w\.db\.test\./.test(scripts[name])) {
+      violations.push(`${name} names single .db.test. files; select them by the file name rule instead`);
+    }
+  }
+  if (unitCommands.length === 0) {
+    return violations;
+  }
+  if (hasDatabaseTests) {
+    for (const name of unitCommands.filter((name) => !scripts[name].includes(testsWithoutDatabase))) {
+      violations.push(`${name} runs without a database and must carry ${testsWithoutDatabase}`);
+    }
+  }
+  for (const name of databaseCommands) {
+    if (scripts[name].includes("vitest run") && !/\s\.db\.test\.(?:\s|$)/.test(scripts[name])) {
+      violations.push(`${name} must select its files with the .db.test. filter`);
+    }
+  }
+  for (const file of testFiles.filter((file) => !file.includes(".db.test.") && readsDatabaseUrl(file))) {
+    violations.push(`${file} reads TEST_DATABASE_URL, so its name must end in .db.test.ts or .db.test.tsx`);
+  }
+  return violations;
+}
+
 function isTypecheckableWorkspaceTestFile(relativeFile) {
   return /\.(?:test|spec)\.tsx?$/.test(relativeFile);
 }
@@ -2220,6 +2262,17 @@ export async function runStructureCheck(options = {}) {
           normalizeRelative(workspace.packageJsonPath),
           `workspace has ${testFiles.length} test file(s) but no runnable test script (expected test, test:unit, or test:db)`,
         );
+      }
+
+      // platform-api divides its tests over two named lists, which its check-bootstrap-db-enrollment.mjs guards.
+      if (workspace.name !== "@chase-sets/app-platform-api") {
+        for (const violation of databaseTestScriptViolations({
+          packageJson: workspace.packageJson,
+          testFiles,
+          readsDatabaseUrl: (file) => readFileSync(path.join(repoRoot, file), "utf8").includes("TEST_DATABASE_URL"),
+        })) {
+          addPathViolation(normalizeRelative(workspace.packageJsonPath), violation);
+        }
       }
 
       const typecheckableTestFiles = testFiles.filter(isTypecheckableWorkspaceTestFile);
@@ -3398,6 +3451,7 @@ export async function runStructureCheck(options = {}) {
     }
   }
 
+  const serverExportImporters = createServerExportImporterCheck({ repoRoot });
   await runImportBoundaryValidation({
     roots: roots.map((root) => path.join(repoRoot, root)),
     walk,
@@ -3458,11 +3512,15 @@ export async function runStructureCheck(options = {}) {
         }
       }
 
+      // Operator scripts are .mts files. The rules below do not cover them, but they do import server exports.
+      if (extension === ".mts") serverExportImporters.observe(normalizedFile, await readFile(file, "utf8"));
+
       if (!sourceExtensions.has(extension)) {
         return;
       }
 
       content ??= await readFile(file, "utf8");
+      serverExportImporters.observe(normalizedFile, content);
 
       const deployableBoundaryViolation = findDeployableBoundaryViolation(normalizedFile, content);
       if (deployableBoundaryViolation) {
@@ -4025,6 +4083,7 @@ export async function runStructureCheck(options = {}) {
   for (const warning of serverBarrelReactFreeResult.warnings) {
     warnings.push(warning);
   }
+  violations.push(...serverExportImporters.finish());
 
   const iaRegistryResult = validateIaRegistry({ repoRoot, contextManifests });
   for (const violation of iaRegistryResult.violations) {

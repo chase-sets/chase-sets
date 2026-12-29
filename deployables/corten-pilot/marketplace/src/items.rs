@@ -38,7 +38,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     api::{
-        AccountOfferMatch, ApiError, Caller, Dimension, DimensionOption, Discovery, Item, Listing, MarketHistory as _,
+        AccountOfferMatch, ApiError, Caller, Clause, Dimension, DimensionOption, Discovery, Item, Listing, MarketHistory as _,
         MarketStats, Marketplace as _, Money, Offer, RollupPoint, Schema, Selected, SellerOverlay, SeriesWindow, SimilarItem,
         StandardTerms,
     },
@@ -415,34 +415,47 @@ pub fn ordered_dimensions(schema: &Schema) -> impl Iterator<Item = &Dimension> {
         .filter_map(|order| schema.dimensions.iter().find(|d| d.dimension_id == order.dimension_id))
 }
 
-/// Whether a dimension applies to `picks` (a grade only once the form is graded).
-fn is_active(dimension: &Dimension, picks: &Picks) -> bool {
-    dimension.applies_when.iter().all(|clause| picks.get(&clause.dimension_id).is_some_and(|o| clause.option_ids.contains(o)))
+/// Whether what a dimension or an option depends on is chosen (a grade only once the form is
+/// graded).
+pub fn applies(clauses: &[Clause], picks: &Picks) -> bool {
+    clauses.iter().all(|clause| picks.get(&clause.dimension_id).is_some_and(|o| clause.option_ids.contains(o)))
+}
+
+/// A dimension's options that apply to `picks`, as the schema lists them
+/// (`getApplicableProductSelectionOptions`).
+pub fn applicable_options<'a>(dimension: &'a Dimension, picks: &Picks) -> impl Iterator<Item = &'a DimensionOption> {
+    dimension.allowed_options.iter().filter(|o| applies(&o.applies_when, picks))
+}
+
+/// Whether `picks` names one of the dimension's options that apply.
+pub fn has_option(dimension: &Dimension, picks: &Picks) -> bool {
+    picks.get(&dimension.dimension_id).is_some_and(|o| applicable_options(dimension, picks).any(|a| &a.option_id == o))
 }
 
 /// The dimensions that apply to `picks`, in order (`getOrderedActiveDimensions`).
 pub fn active_dimensions<'a>(schema: &'a Schema, picks: &Picks) -> Vec<&'a Dimension> {
-    ordered_dimensions(schema).filter(|d| is_active(d, picks)).collect()
+    ordered_dimensions(schema).filter(|d| applies(&d.applies_when, picks)).collect()
 }
 
-/// `picks` without the options of dimensions that do not apply or do not have them
+/// `picks` without the options that do not apply, or whose dimension does not apply or have them
 /// (`normalizeProductSearchOptionsForSchema`), dropped in order so a dropped form drops its grade.
 pub fn normalize(schema: &Schema, picks: &Picks) -> Picks {
     let mut next = picks.clone();
     for dimension in ordered_dimensions(schema) {
-        let keep = is_active(dimension, &next)
-            && next.get(&dimension.dimension_id).is_some_and(|o| dimension.allowed_options.iter().any(|a| &a.option_id == o));
-        if !keep {
+        if !(applies(&dimension.applies_when, &next) && has_option(dimension, &next)) {
             next.remove(&dimension.dimension_id);
         }
     }
     next
 }
 
-/// Every required dimension that applies has an option (`isProductSelectionComplete`).
+/// Every required dimension that applies has an option, and every chosen option still applies
+/// (`isProductSelectionComplete`).
 fn is_complete(schema: &Schema, picks: &Picks) -> bool {
     let picks = normalize(schema, picks);
-    active_dimensions(schema, &picks).iter().all(|d| !d.required || picks.contains_key(&d.dimension_id))
+    active_dimensions(schema, &picks)
+        .iter()
+        .all(|d| if picks.contains_key(&d.dimension_id) { has_option(d, &picks) } else { !d.required })
 }
 
 /// The product id the options name (`createDiscoveryProductDescriptor`):
@@ -467,10 +480,11 @@ pub fn option_label(option: &DimensionOption) -> &str {
     option.label.as_deref().filter(|l| !l.is_empty()).unwrap_or(&option.code)
 }
 
-/// A dimension's options in the order the selector shows them (`getOrderedDimensionOptions`):
+/// A dimension's options that apply to `picks`, in the order the selector shows them
+/// (`getOrderedDimensionOptions`):
 /// ordered by their order, numeric highest first, unordered as the schema lists them.
-pub fn ordered_options(dimension: &Dimension) -> Vec<&DimensionOption> {
-    let mut options: Vec<&DimensionOption> = dimension.allowed_options.iter().collect();
+pub fn ordered_options<'a>(dimension: &'a Dimension, picks: &Picks) -> Vec<&'a DimensionOption> {
+    let mut options: Vec<&DimensionOption> = applicable_options(dimension, picks).collect();
     let by_order = |a: &&DimensionOption, b: &&DimensionOption| {
         a.display_order
             .cmp(&b.display_order)
@@ -650,7 +664,10 @@ impl ItemScreen {
         let visible: Vec<&Listing> =
             buyable.iter().copied().filter(|l| schema.is_none() || matches(&l.selected_options, &picks)).collect();
         let explicit_listing = address.listing.as_ref().and_then(|id| visible.iter().copied().find(|l| &l.listing_id == id));
-        let selected_listing = explicit_listing.or(visible.first().copied());
+        // Best available is one that can be bought, so a seller with no room for another order is
+        // passed over; with nobody left, the first is shown as what it is.
+        let open = visible.iter().copied().find(|l| !l.seller_at_capacity);
+        let selected_listing = explicit_listing.or(open).or(visible.first().copied());
         let single = (!complete && visible.len() == 1).then(|| visible[0]);
         let explicit_product = complete.then(|| product_id(&item.catalog_item_id, schema, &picks));
         let offers: Vec<&Offer> = item_offers
@@ -779,6 +796,13 @@ impl ItemScreen {
 
     pub fn selected_listing(&self) -> Option<&Listing> {
         self.listing_id.as_ref().and_then(|id| self.listings.iter().find(|l| &l.listing_id == id))
+    }
+
+    /// Whether the Buy side of `address` has a product to make an offer on: the one the options
+    /// name, or else the one of the listing it shows.
+    pub fn can_offer(&self, address: &Address) -> bool {
+        let cleared = address.filtered && address.options.is_empty();
+        self.complete || (!cleared && !self.listings.is_empty())
     }
 
     pub fn selected_offer(&self) -> Option<&Offer> {
@@ -1487,4 +1511,60 @@ pub fn render(
             </views::Layout>
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{Picks, Schema, is_complete, normalize, ordered_dimensions, ordered_options};
+
+    fn picks(chosen: &[(&str, &str)]) -> Picks {
+        chosen.iter().map(|(d, o)| ((*d).to_owned(), (*o).to_owned())).collect()
+    }
+
+    /// Discovery's schema for a slab: only PSA grades to 10, and only a 10 has a gold label, which
+    /// comes before the grade.
+    fn slab() -> Schema {
+        let option = |id: &str| json!({ "optionId": id, "code": id, "label": id, "displayOrder": 0, "numericValue": null });
+        let only_with = |id: &str, dimension: &str, other: &str| {
+            let mut option = option(id);
+            option["appliesWhen"] = json!([{ "dimensionId": dimension, "optionIds": [other] }]);
+            option
+        };
+        let dimension = |id: &str, required: bool, options: serde_json::Value| {
+            json!({ "dimensionId": id, "dimensionName": id, "valueKind": "unordered", "required": required,
+                    "appliesWhen": [], "allowedOptions": options })
+        };
+        serde_json::from_value(json!({
+            "canonicalDimensionOrder": [{ "dimensionId": "company" }, { "dimensionId": "label" }, { "dimensionId": "grade" }],
+            "dimensions": [
+                dimension("company", true, json!([option("psa"), option("cgc")])),
+                dimension("label", false, json!([only_with("gold", "grade", "10")])),
+                dimension("grade", false, json!([only_with("10", "company", "psa"), option("9")])),
+            ],
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn an_option_is_offered_kept_and_complete_only_while_it_applies() {
+        let slab = slab();
+        let grades = |chosen: &[(&str, &str)]| -> Vec<String> {
+            let grade = ordered_dimensions(&slab).last().unwrap();
+            ordered_options(grade, &picks(chosen)).iter().map(|o| o.option_id.clone()).collect()
+        };
+        assert_eq!(grades(&[("company", "psa")]), ["10", "9"]);
+        assert_eq!(grades(&[("company", "cgc")]), ["9"]);
+
+        let chosen = picks(&[("company", "psa"), ("label", "gold"), ("grade", "10")]);
+        assert_eq!(normalize(&slab, &chosen), chosen);
+        assert!(is_complete(&slab, &chosen));
+        // Another company takes the 10 away; a 9 stays.
+        let other = |grade| picks(&[("company", "cgc"), ("grade", grade)]);
+        assert_eq!(normalize(&slab, &other("10")), picks(&[("company", "cgc")]));
+        assert_eq!(normalize(&slab, &other("9")), other("9"));
+        // The gold label outlives the 10 it depends on in one pass, but names no product.
+        assert!(!is_complete(&slab, &picks(&[("company", "cgc"), ("label", "gold"), ("grade", "10")])));
+    }
 }

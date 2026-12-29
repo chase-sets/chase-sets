@@ -20,17 +20,18 @@ const { t } = createTranslator({ catalogs: { en: csatAdminExperienceCopy } });
 
 type CustomerFeedbackApiEnv = AuthenticatedApiEnv;
 
+const exportPermission = privacyPermission("export-sensitive-feedback");
+
 function accessFor(c: { get(key: "actor"): CustomerFeedbackApiEnv["Variables"]["actor"] }, permission: string) {
   const actor = c.get("actor");
   if (!actor) return new Response(JSON.stringify({ error: { code: "authentication_required" } }), { status: 401 });
   if (!actor.permissions.includes(permission)) {
-    return new Response(
-      JSON.stringify({ error: { code: "authorization_forbidden", message: t("experience.api.forbidden") } }),
-      {
-        status: 403,
-        headers: { "Content-Type": "application/json" },
-      },
-    );
+    const message =
+      permission === exportPermission ? t("experience.api.csat.export.forbidden") : t("experience.api.csat.forbidden");
+    return new Response(JSON.stringify({ error: { code: "authorization_forbidden", message } }), {
+      status: 403,
+      headers: { "Content-Type": "application/json" },
+    });
   }
   return actor;
 }
@@ -127,7 +128,7 @@ export function buildCustomerFeedbackApi(port: CsatAdminReadPort) {
   });
 
   app.get("/export", async (c) => {
-    const access = accessFor(c, privacyPermission("export-sensitive-feedback"));
+    const access = accessFor(c, exportPermission);
     if (access instanceof Response) return access;
     const reason = normalizeExportReason(c.req.query("reason"));
     if (!reason) return c.json({ error: { code: "export_reason_code_required" } }, 400);
@@ -143,7 +144,7 @@ export function buildCustomerFeedbackApi(port: CsatAdminReadPort) {
   });
 
   app.get("/export/:exportId", async (c) => {
-    const access = accessFor(c, privacyPermission("export-sensitive-feedback"));
+    const access = accessFor(c, exportPermission);
     if (access instanceof Response) return access;
     const artifact = await port.getAdminExportArtifact(
       c.req.param("exportId"),

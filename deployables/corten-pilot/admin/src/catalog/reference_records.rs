@@ -193,8 +193,7 @@ async fn page_list(
     create: Option<RecordDraft>,
     preview: Option<Previewed<'_>>,
 ) -> HtmlResult {
-    let receipt = Receipt::from_param(notice.after_write.as_deref());
-    let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
+    let caller = config.platform.caller(headers, config.proto, None);
     let page = query.page.unwrap_or(1).max(1);
     // The type filter's options: the active types (`referenceTypes`).
     let (list, types) = join(
@@ -204,7 +203,7 @@ async fn page_list(
     .await;
     let list = match list {
         Ok(list) => list,
-        Err(error) => return read_failed(req, error, receipt.is_some()),
+        Err(error) => return read_failed(req, error, false),
     };
     let types = types.map(|l| l.items).unwrap_or_else(|error| {
         tracing::warn!("reference types read for the list's filter failed: {error}");
@@ -215,8 +214,7 @@ async fn page_list(
     screen.job = follow(&caller, notice.job.as_deref()).await;
     let t: Cat = req.t();
     let bulk = bulk(viewer, t, Kind::ReferenceRecords, notice.job.is_some(), preview, screen.job.as_ref());
-    let notice = notice.done.map(|done| done.ref_record(t));
-    let view = views::ref_record_list(t, req.t(), query, &screen, &types, create, notice, bulk);
+    let view = views::ref_record_list(t, req.t(), query, &screen, &types, create, bulk);
     req.screen(
         &screen,
         html! {
@@ -297,8 +295,7 @@ async fn create(
     let errors = match input.body(req.t(), true) {
         Ok(body) => match command(&caller, Method::POST, Kind::ReferenceRecords, "", Some(&body)).await {
             Sent::Written(written) => {
-                let notice = url::ListNotice { after_write: receipt(&written), done: Some(Done::Created), job: None };
-                return req.redirect(&url::RefRecords { query, notice });
+                return to_record(&req, &input.reference_record_id, &written, Done::Created);
             }
             Sent::Refused(errors) => errors,
             Sent::Denied(denied) => return denied.answer(&req),
@@ -498,7 +495,7 @@ async fn confirm_bulk(
     let caller = config.platform.caller(&headers, config.proto, None);
     let (errors, preview) = match confirm(&req, &caller, Kind::ReferenceRecords, &input, selection_filter(&query)).await {
         Confirming::Started(job) => {
-            let notice = url::ListNotice { job: Some(job.job_id), ..Default::default() };
+            let notice = url::ListNotice { job: Some(job.job_id) };
             return req.redirect(&url::RefRecords { query, notice });
         }
         Confirming::Refused(errors, preview) => (errors, preview),

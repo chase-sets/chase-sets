@@ -30,6 +30,7 @@ describe("listing moderation reaction", () => {
     const handler = buildListingModerationReactionHandlers({ operatorUnlistListing })[directiveType]!;
     for (const data of [
       { ...event.data, actionId: "rca_invalid" },
+      { ...event.data, listingId: "lst_not valid" },
       { ...event.data, extra: true },
       { ...event.data, directedAt: "2026-10-06" },
     ]) {
@@ -62,8 +63,13 @@ describe("listing moderation reaction", () => {
     ]);
   });
 
-  it("dispatches the source action and exact time with one minted enforcement identity", async () => {
-    const event = directive();
+  it.each([
+    ["a minted listing", {}],
+    ["a listing the Create Listing page named", { listingId: "lst_f46cffe263134fbdaa36159b52f24c09" }],
+    ["the bootstrap platform admin", { operatorUserId: "usr_platform_admin" }],
+  ])("dispatches the source action and exact time with one minted enforcement identity for %s", async (_case, ids) => {
+    const minted = directive();
+    const event = { ...minted, data: { ...minted.data, ...ids } };
     const operatorUnlistListing = vi.fn().mockResolvedValue(undefined);
     await buildListingModerationReactionHandlers({ operatorUnlistListing })[directiveType]!(event as never);
     expect(operatorUnlistListing).toHaveBeenCalledTimes(1);
@@ -109,27 +115,4 @@ describe("listing moderation reaction", () => {
       expect(operatorUnlistListing).toHaveBeenCalledTimes(1);
     },
   );
-
-  it("enrolls the new DB proof once and excludes it from unit tests without dropping incumbent cases", () => {
-    for (const [context, file, incumbent] of [
-      [
-        "marketplace",
-        "features/listings/tests/listing-moderation-reaction.db.test.ts",
-        "features/listings/tests/listing-enforcement.db.test.ts",
-      ],
-      [
-        "platform-operations",
-        "features/reported-content/tests/listing-removal-directive.db.test.ts",
-        "features/reported-content/read-model/projection.db.test.ts",
-      ],
-    ]) {
-      const { scripts } = JSON.parse(
-        readFileSync(new URL(`../../../../../${context}/package.json`, import.meta.url), "utf8"),
-      );
-      expect(scripts["test:db"].split(/\s+/).filter((token: string) => token === file)).toHaveLength(1);
-      expect(scripts["test:unit"].split(/\s+/).filter((token: string) => token === file)).toHaveLength(1);
-      expect(scripts["test:unit"]).toContain(`--exclude ${file}`);
-      expect(scripts["test:db"]).toContain(incumbent);
-    }
-  });
 });

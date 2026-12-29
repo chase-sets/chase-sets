@@ -16,9 +16,12 @@ use corten::{
     Answer, AnyAnswer, Params, Signal,
     answer::{AnyInputs, Format, NotAFeed},
     extract::bytes_up_to,
-    http::{Body, Bytes, HeaderMap, HeaderValue, IntoResponse, Method, Request, Response, header},
+    http::{
+        Body, Bytes, HeaderMap, HeaderValue, IntoResponse, Method, Request, Response, StatusCode,
+        header,
+    },
 };
-use std::{collections::HashMap, fmt, sync::Arc};
+use std::{collections::HashMap, fmt, sync::Arc, time::Instant};
 use tracing::Instrument;
 
 /// As much as nginx lets through where no route says otherwise.
@@ -101,7 +104,31 @@ impl Native {
         if let Some(refused) = rule.refuse(caller.as_ref()) {
             return errors::response(refused);
         }
-        match wait(mount, rule, &parts.headers, hosted, shared.patience).await {
+        let started = Instant::now();
+        let waited = wait(mount, rule, &parts.headers, hosted, shared.patience).await;
+        if waited.has_looked {
+            let handled = waited.handled;
+            let outcome = match &waited.outcome {
+                Ok(()) => "fresh",
+                Err(Unfresh::Told(answer)) if answer.status == StatusCode::SERVICE_UNAVAILABLE => {
+                    "timeout"
+                }
+                Err(_) => "failed",
+            };
+            tracing::info!(
+                r#type = "read-after-write.freshness",
+                outcome,
+                method = %rule.method,
+                route = rule.path,
+                durationMs = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                handledEventsOnly = shared.patience.handled_events_only,
+                handledEventWaits.skipped = handled.map(|one| one.skipped),
+                handledEventWaits.keptCheckpointRule = handled.map(|one| one.kept_checkpoint_rule),
+                handledEventWaits.queryFailed = handled.map(|one| one.query_failed),
+                "Read-after-write freshness evaluated."
+            );
+        }
+        match waited.outcome {
             Ok(()) => {}
             Err(Unfresh::Told(answer)) => return errors::response(answer),
             Err(Unfresh::Failed(why)) => return failed("wait", &why),
@@ -259,7 +286,8 @@ pub mod routes {
 mod tests {
     use super::*;
     use crate::config::{CONTEXTS, UPSTREAM};
-    use std::collections::BTreeMap;
+    use chase_sets_event_store::Session;
+    use std::{collections::BTreeMap, time::Duration};
 
     #[test]
     fn a_context_announces_its_own_commits_whoever_shares_its_database() {
@@ -286,6 +314,47 @@ mod tests {
             ("platform-operations", Some("platform-operations")),
         ];
         assert_eq!(announced, BTreeMap::from(expected));
+    }
+
+    /// `PLATFORM_API_TEST_DATABASE_URL` is a disposable database. The README has the form this host
+    /// connects to, and what else has to be set.
+    #[tokio::test]
+    #[ignore = "requires a disposable PostgreSQL that speaks TLS; run explicitly for changes to the limits"]
+    async fn the_server_ends_a_transaction_that_stalls() {
+        let url = std::env::var("PLATFORM_API_TEST_DATABASE_URL").unwrap();
+        let session = async |limit: Option<&str>| {
+            let var = |name: &str| match name {
+                UPSTREAM => Some("http://platform-api:8080".to_owned()),
+                CONTEXTS => Some("collections".to_owned()),
+                "HOSTS" => Some("chasesets.test".to_owned()),
+                "DATABASE_URL" => Some(url.clone()),
+                "DATABASE_POOL_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS" => limit.map(str::to_owned),
+                _ => None,
+            };
+            let config = Config::from(var, crate::CONTEXTS).unwrap();
+            pools(&config)["collections"].session().await.unwrap()
+        };
+        let shown = async |db: &mut Session| {
+            let sql = "SHOW idle_in_transaction_session_timeout";
+            let rows = db.batch(sql).await.unwrap();
+            rows[0].get(0).unwrap().to_owned()
+        };
+        let mut db = session(None).await;
+        let servers_own = shown(&mut db).await;
+        db.begin().await.unwrap();
+        assert_eq!(shown(&mut db).await, "15s");
+        db.commit().await.unwrap();
+        // A pooler gives the server's connection to others next.
+        assert_eq!(shown(&mut db).await, servers_own);
+
+        let lock = "SELECT pg_advisory_xact_lock(1)";
+        let mut stalled = session(Some("200")).await;
+        stalled.begin().await.unwrap();
+        stalled.batch(lock).await.unwrap();
+        db.begin().await.unwrap();
+        let next = tokio::time::timeout(Duration::from_secs(5), db.batch(lock)).await;
+        next.expect("the lock is still held").unwrap();
+        assert!(stalled.commit().await.is_err());
     }
 
     #[test]

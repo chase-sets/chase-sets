@@ -1,7 +1,17 @@
 import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
-import { isReportedContentModerationAction, ReportedContentActionRejectedError } from "./contracts";
+import {
+  OPERATOR_ACTION_ID_HEADER,
+  OPERATOR_ACTION_SEEN_HEADER,
+  readOperatorActionId,
+  readSeenAction,
+} from "../../../support/runtime-support/operator-action";
+import {
+  isReportedContentModerationAction,
+  ReportedContentActionRejectedError,
+  type ReportedContentActionRejectionCode,
+} from "./contracts";
 import type { ReportedContentServices } from "./runtime";
 
 type ExperienceApiEnv = AuthenticatedApiEnv;
@@ -32,7 +42,9 @@ function requireActor(
     return {
       actor: null,
       response: new Response(
-        JSON.stringify({ error: { code: "authorization_forbidden", message: t("experience.api.forbidden") } }),
+        JSON.stringify({
+          error: { code: "authorization_forbidden", message: t("experience.api.reported.content.forbidden") },
+        }),
         {
           status: 403,
           headers: { "Content-Type": "application/json" },
@@ -64,6 +76,42 @@ function parseActionBody(body: unknown) {
     throw new ReportedContentActionRejectedError("unknown-action");
   }
   return { action, note: note?.trim() || null };
+}
+
+/** Why the operator's action was refused and what to do about it. */
+function rejectionMessage(code: ReportedContentActionRejectionCode): string {
+  switch (code) {
+    case "invalid-request":
+      return t("experience.api.reported.content.action.rejected.invalidRequest");
+    case "unknown-target-type":
+      return t("experience.api.reported.content.action.rejected.unknownTargetType");
+    case "invalid-target-id":
+      return t("experience.api.reported.content.action.rejected.invalidTargetId");
+    case "unknown-action":
+      return t("experience.api.reported.content.action.rejected.unknownAction");
+    case "action-not-allowed":
+      return t("experience.api.reported.content.action.rejected.actionNotAllowed");
+    case "note-required":
+      return t("experience.api.reported.content.action.rejected.noteRequired");
+    case "target-not-queued":
+      return t("experience.api.reported.content.action.rejected.targetNotQueued");
+    case "target-disposed":
+      return t("experience.api.reported.content.action.rejected.targetDisposed");
+    case "invalid-listing-removal-directive":
+      return t("experience.api.reported.content.action.rejected.invalidListingRemovalDirective");
+    case "action-id-reused":
+      return t("experience.api.reported.content.action.rejected.actionIdReused");
+    case "action-outdated":
+      return t("experience.api.reported.content.action.rejected.actionOutdated");
+  }
+}
+
+/** The bounded code and its sentence are the whole explanation; request text is never echoed. */
+function rejected({ code: reason }: ReportedContentActionRejectedError) {
+  // The page tells this one with who took the latest action, so it has a code of its own.
+  const outdated = reason === "action-outdated";
+  const error = { code: outdated ? "action_outdated" : "validation_failed", reason, message: rejectionMessage(reason) };
+  return [{ error }, outdated ? 409 : 400] as const;
 }
 
 export function createReportedContentRoutes(services: ReportedContentServices) {
@@ -130,8 +178,13 @@ export function createReportedContentRoutes(services: ReportedContentServices) {
 
     try {
       const body = parseActionBody(await c.req.json().catch(() => null));
+      const actionId = readOperatorActionId(c.req.header(OPERATOR_ACTION_ID_HEADER), "rca");
+      const seen = readSeenAction(c.req.header(OPERATOR_ACTION_SEEN_HEADER));
+      if (actionId === null || seen === null) throw new ReportedContentActionRejectedError("invalid-request");
       const result = await services.recordModerationAction(
         {
+          actionId,
+          seen,
           targetType: c.req.param("targetType"),
           targetId: c.req.param("targetId"),
           action: body.action,
@@ -142,19 +195,7 @@ export function createReportedContentRoutes(services: ReportedContentServices) {
       );
       return c.json({ id: result.actionId, recordedAt: result.recordedAt });
     } catch (error) {
-      if (error instanceof ReportedContentActionRejectedError) {
-        // The bounded code is the whole explanation; request text is never echoed.
-        return c.json(
-          {
-            error: {
-              code: "validation_failed",
-              reason: error.code,
-              message: t("experience.api.reported.content.action.rejected"),
-            },
-          },
-          400,
-        );
-      }
+      if (error instanceof ReportedContentActionRejectedError) return c.json(...rejected(error));
       throw error;
     }
   });
@@ -176,8 +217,7 @@ export function createReportedContentRoutes(services: ReportedContentServices) {
         ),
       );
     } catch (error) {
-      if (error instanceof ReportedContentActionRejectedError)
-        return c.json({ error: { code: "validation_failed", reason: error.code } }, 400);
+      if (error instanceof ReportedContentActionRejectedError) return c.json(...rejected(error));
       throw error;
     }
   });

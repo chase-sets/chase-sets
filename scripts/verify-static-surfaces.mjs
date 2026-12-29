@@ -400,7 +400,7 @@ export const VERIFY_STATIC_GUARD_TEST_SURFACES = {
   "scripts/check-structure/sql-execution-surface.test.mjs": {
     rule: "repository-wide tracked TypeScript inventory and module-resolution file inventory",
     evidence: [
-      "scripts/check-structure/sql-execution-surface.test.mjs:967-985,1038-1045",
+      "scripts/check-structure/sql-execution-surface.test.mjs:943-961,1014-1019",
       "scripts/check-structure/module-resolution.mjs:264-315",
     ],
     include: [{ kind: "any" }],
@@ -424,8 +424,8 @@ export const VERIFY_STATIC_GUARD_TEST_SURFACES = {
     include: [{ kind: "any" }],
   },
   "scripts/check-structure/consent-authorization-sites.test.mjs": {
-    rule: "repository-wide tracked authorization evidence inventory, product corpus, and fixture evidence",
-    evidence: ["scripts/check-structure/consent-authorization-sites.test.mjs:152-186,1238-1260,3266-3276"],
+    rule: "repository-wide tracked product corpus, the consent registry, and census fixture evidence",
+    evidence: ["scripts/check-structure/consent-authorization-sites.test.mjs:41-49,173-217,687-695"],
     include: [{ kind: "any" }],
   },
   "scripts/check-structure/json-import-attributes.test.mjs": {
@@ -558,19 +558,6 @@ export const VERIFY_STATIC_SURFACES = {
     include: [
       ...prefix(".github/workflows", ".github/actions"),
       ...exact("scripts/workflow-canonical-artifacts-baseline.json"),
-    ],
-  },
-  "check:workflow-inventory": {
-    classification: MAY_NARROW,
-    rule: "workflow inventory generator, its fixture, or the generated inventory artifact",
-    evidence: ["scripts/workflow-inventory.mjs:1-150", "scripts/workflow-inventory.test.mjs:1-55"],
-    include: [
-      ...exact(
-        "scripts/workflow-inventory.mjs",
-        "scripts/workflow-inventory.test.mjs",
-        "scripts/workflow-inventory.json",
-      ),
-      ...prefix(".github/workflows", ".github/actions"),
     ],
   },
   "check:no-legacy-forms": {
@@ -733,7 +720,7 @@ export const VERIFY_STATIC_SURFACES = {
   },
   "check:structure": {
     classification: ALWAYS_RUN,
-    rule: "repo-wide structure scan plus diff-consuming SQL and boot-schema guards",
+    rule: "repo-wide structure and SQL scans plus the diff-consuming boot-schema guard",
     evidence: ["scripts/check-structure/run.mjs:40-55,1261-1270,3238-3246"],
     scopedSteps: [
       {
@@ -796,7 +783,7 @@ export const VERIFY_STATIC_SURFACES = {
     evidence: [
       "vitest.scripts.config.mjs:3-10",
       "scripts/digitalocean-platform-config.test.mjs:8-18",
-      "scripts/check-structure/skill-mirror.test.mjs:15-16",
+      "scripts/label-registry.test.mjs:107-122",
     ],
   },
 };

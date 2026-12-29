@@ -340,9 +340,29 @@ export const authEnglishTranslations = {
     "Passkey does not match the requested account.",
   "auth.support.apiSupport.passkeyRoutes.passkey.registration.requires.a.user": "Passkey registration requires a user.",
   "auth.support.apiSupport.passkeyRoutes.passkeys.can.only.be.linked.to": "Passkeys can only be linked to your user.",
+  "auth.support.apiSupport.passkeyRoutes.add.crossSite": "This request didn't come from Chase Sets.",
+  "auth.support.apiSupport.passkeyRoutes.add.recentRequired": "Sign in again, then add your passkey right after.",
+  "auth.support.apiSupport.passkeyRoutes.add.sessionRequired": "Only the person signed in can add a passkey.",
+  "auth.support.apiSupport.passkeyRoutes.remove.crossSite": "This request didn't come from Chase Sets.",
+  "auth.support.apiSupport.passkeyRoutes.remove.onlyWay":
+    "This passkey is the only way you can sign in. Set a password, add another passkey, or sign in once with an email link first.",
+  "auth.support.apiSupport.passkeyRoutes.remove.recentRequired": "Sign in again, then remove your passkey right after.",
+  "auth.support.apiSupport.passkeyRoutes.remove.sessionRequired":
+    "Only the person signed in can see or remove their passkeys.",
   "auth.support.apiSupport.passkeyRoutes.sign.in.before.adding.a.passkey":
     "Sign in before adding a passkey to an existing account.",
   "auth.support.apiSupport.passkeyRoutes.unknown.passkey.credential": "Unknown passkey credential.",
+  "auth.support.apiSupport.passwordRoutes.change.conflict":
+    "Your password was changed somewhere else just now. Check it, then try again.",
+  "auth.support.apiSupport.passwordRoutes.change.crossSite": "This request didn't come from Chase Sets.",
+  "auth.support.apiSupport.passwordRoutes.change.currentIncorrect": "That isn't your current password.",
+  "auth.support.apiSupport.passwordRoutes.change.currentRequired":
+    "Enter your current password, or sign in again and change it right after.",
+  "auth.support.apiSupport.passwordRoutes.change.newRequired": "Enter a new password.",
+  "auth.support.apiSupport.passwordRoutes.change.recentRequired": "Sign in again, then set your password right after.",
+  "auth.support.apiSupport.passwordRoutes.change.sessionRequired":
+    "Only the person signed in can change their password.",
+  "auth.support.apiSupport.passwordRoutes.change.unchanged": "Choose a password that isn't your current one.",
   "auth.support.apiSupport.passwordRoutes.invalid.email.or.password": "Invalid email or password.",
   "auth.support.apiSupport.passwordRoutes.invalid.email.or.password.2": "Invalid email or password.",
   "auth.support.apiSupport.phoneCodeRoutes.phone.and.code.are.required": "Phone and code are required.",

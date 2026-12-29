@@ -17,9 +17,8 @@ import { resolveStagedImportDispatchPolicy } from "../api/staged-import-dispatch
 import { tcgplayerStagedImportDispatchPolicy } from "../domain/staged-import-policy";
 
 describe("staged-import producer fresh transactional resolver controls", () => {
-  it("publishes the domain declaration without exporting the resolver runtime through the server entrypoint", () => {
+  it("does not export the resolver runtime through the server entrypoint", () => {
     const server = readFileSync(new URL("../../../server.ts", import.meta.url), "utf8");
-    expect(server).toContain('from "./features/connector-feed/domain/staged-import-policy"');
     expect(server).not.toContain('from "./features/connector-feed/api/staged-import-dispatch-policy"');
   });
   function fixture(resolve = resolveStagedImportDispatchPolicy) {

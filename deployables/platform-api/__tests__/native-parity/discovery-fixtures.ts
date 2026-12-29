@@ -3,6 +3,7 @@ import type { Fixture } from "./bench";
 import { accounts, id, insert, seedCallers } from "./callers";
 import type { ContextUrls } from "./databases";
 import { noteEvents } from "./freshness";
+import { seedSearch } from "./discovery-search-fixtures";
 import { composeTypeScriptApi } from "./hosts";
 import { ago, day, hour, minute } from "./times";
 
@@ -499,6 +500,7 @@ export async function seedDiscovery(urls: ContextUrls): Promise<Fixture> {
   try {
     const { callers, tokens } = await seedCallers(api.pools.auth, api.pools.identity);
     await seedTables(api.pools.discovery);
+    await seedSearch(api.pools.discovery);
     for (const source of Object.keys(noted) as (keyof typeof noted)[])
       await noteEvents(api.pools[source], source, noted[source]);
     return { callers, secrets: [...tokens, ownWords, "Rúnir"] };
@@ -513,6 +515,21 @@ async function seedTables(db: PgTransactionalPool) {
   for (const [table, rows] of [
     ["discovery_market_accounts", accountRows],
     ["discovery_item_detail_pages", itemRows],
+    [
+      // For the printing beside a listing. A draft, because a search would price it, and one of its
+      // listings has a price that is no number.
+      "discovery_search_items",
+      [
+        {
+          catalog_item_id: item(items.rich),
+          slug: "charizard",
+          title: "Charizard",
+          status: "draft",
+          blueprint_id: "bpr_seed_pokemon_card_single",
+          field_filter_values: [{ fieldId: "fld_seed_card_variant", valueLabel: "Parallel Set - Reverse Foil" }],
+        },
+      ],
+    ],
     [
       "discovery_item_detail_product_contents",
       numbered(contents, "line_id", "lin").map((row) => ({

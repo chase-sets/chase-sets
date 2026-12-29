@@ -101,6 +101,18 @@ export const identityEnglishTranslations = {
   "identity.features.accessHub.ui.account.team.empty": "No memberships found",
   "identity.features.accessHub.ui.account.team.empty.description":
     "Invite a team member to add access for this account.",
+  "identity.features.accounts.api.closure.available":
+    "The wallet has {amount} from sales. Withdraw it from the Money page, or contact support if it is too small to withdraw.",
+  "identity.features.accounts.api.closure.enforcement":
+    "To close it for enforcement, choose the reason that applies. Money left in the wallet then shows in Money Health.",
+  "identity.features.accounts.api.closure.owed": "The wallet owes {amount}. Contact support to settle it.",
+  "identity.features.accounts.api.closure.pending": "{amount} from sales isn't available to withdraw yet.",
+  "identity.features.accounts.api.closure.prepaid":
+    "{amount} was added by card. Withdraw it to the card from the Money page, or spend it.",
+  "identity.features.accounts.api.closure.refused": "This account can't be closed yet.",
+  "identity.features.accounts.api.closure.unavailable":
+    "We couldn't check this account's wallet, so the account wasn't closed. Try again.",
+  "identity.features.accounts.api.closure.unfinished": "A payment, refund or dispute isn't finished yet.",
   "identity.features.accounts.api.route.account.not.found": "Account not found.",
   "identity.features.accounts.api.route.account.badge.not.supported": "Account badge is not supported.",
   "identity.features.accounts.api.route.forbidden": "Forbidden.",
@@ -310,6 +322,8 @@ export const identityEnglishTranslations = {
   "identity.features.invitations.api.route.invitation.not.found": "Invitation not found.",
   "identity.features.invitations.api.route.forbidden": "Forbidden.",
   "identity.features.invitations.api.route.role.key.invalid": "Role key is invalid. Valid role keys: {validRoleKeys}.",
+  "identity.features.invitations.api.route.expires.at.invalid":
+    "Invitation expiry must be a date and time, such as 2026-12-31T00:00:00Z.",
   "identity.features.invitations.api.route.account.id.invalid":
     "Account must be selected from the account list before creating an invitation.",
   "identity.features.invitations.api.route.account.not.found":
@@ -426,6 +440,7 @@ export const identityEnglishTranslations = {
   "identity.features.preferences.api.route.validation.failed": "User preferences are invalid.",
   "identity.features.users.api.route.forbidden": "Forbidden.",
   "identity.features.users.api.route.auth.method.invalid": "Auth method is invalid.",
+  "identity.features.users.api.route.contact.method.in.use": "Another user already has this contact method.",
   "identity.features.users.api.route.user.not.found": "User not found.",
   "identity.features.users.errors.displayName.required": "Display name is required.",
   "identity.features.users.readModel.schema.create.table.if.not.exists.identity":

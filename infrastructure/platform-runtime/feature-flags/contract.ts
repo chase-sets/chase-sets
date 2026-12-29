@@ -1,6 +1,6 @@
 import type { IsoUtcTimestamp } from "@chase-sets/primitives/iso-utc-timestamp";
 import { parseIsoUtcTimestamp } from "@chase-sets/primitives/iso-utc-timestamp";
-import { parseStrictTypedUlid } from "@chase-sets/primitives/typed-ids";
+import { parseAccountId } from "@chase-sets/primitives/typed-ids";
 
 export type FeatureFlagDefinition = Readonly<{
   key: string;
@@ -92,7 +92,7 @@ export function decodeFeatureFlagEnvironmentState(raw: unknown): FeatureFlagEnvi
     const value = recordWithExactKeys(raw, ENVIRONMENT_STATE_KEYS);
     const percentageBasisPoints = value.percentageBasisPoints;
     const accountAllowlist = boundedSortedUniqueStrings(value.accountAllowlist, 1_000, (item) => {
-      parseStrictTypedUlid(item, "acc");
+      parseAccountId(item);
     });
     const badgeAnyOf = boundedSortedUniqueStrings(value.badgeAnyOf, 64, (item) => {
       if (!BADGE_RE.test(item)) invalid();

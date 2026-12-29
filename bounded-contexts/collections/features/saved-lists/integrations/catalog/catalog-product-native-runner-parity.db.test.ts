@@ -267,7 +267,7 @@ async function mirror(db: PgQueryable) {
       "SELECT dimension_id,name,updated_at::text AS updated_at FROM collections_catalog_dimensions ORDER BY dimension_id",
     ),
     options: await rows(
-      `SELECT option_id,dimension_id,code,label_i18n::text AS label_i18n,label,updated_at::text AS updated_at
+      `SELECT option_id,dimension_id,code,label_i18n::text AS label_i18n,label,updated_at::text AS updated_at,applies_when::text AS applies_when
         FROM collections_catalog_dimension_options ORDER BY option_id`,
     ),
   };
@@ -444,6 +444,8 @@ it.skipIf(!config)(
           optionId: "opt_holo",
           code: "holo",
           label: " Holo ",
+          // Kept by the revision below, which does not name them.
+          appliesWhen: [{ dimensionId: "dim_grade", optionIds: ["opt_psa"] }, { dimensionId: "dim_lang" }],
         });
         await appendTo(dimension("dim_finish"), "catalog.dimension.option-added", {
           optionId: "opt_rev",
@@ -460,6 +462,7 @@ it.skipIf(!config)(
           optionId: "opt_psa",
           code: "psa-10",
           label: { values: { "EN-us": "PSA 10", "sr-latn": "x", de: "  " } },
+          appliesWhen: [],
         });
         // Blueprints: rules with a required flag, an applicability clause and a
         // missing option; an order with a number and an unnamed dimension; a

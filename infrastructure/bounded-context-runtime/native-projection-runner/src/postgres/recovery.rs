@@ -1,5 +1,7 @@
 use super::{
     Endpoints, Error, Handler, Projection, Session,
+    clock::{self, Clock},
+    job::{commit, rollback},
     lease::fenced,
     member::{Boxed, Member},
     target::Target,
@@ -82,9 +84,10 @@ fn recover<'a>(
                     step,
                 }))
             };
+            let clock = Clock::new(config.pass_timeout);
             let reset = async |handler: &mut Handler<'_>| member.reset(handler).await;
             let (step, started_at) =
-                match prepare(&[config], &session, active, token, request, reset).await {
+                match prepare(&[config], &session, active, token, request, &clock, reset).await {
                     Ok(prepared) => prepared,
                     Err(Error::Drain) => {
                         return WorkerLeaseWork::DrainUnconfirmed(Err(Error::Drain));
@@ -100,22 +103,31 @@ fn recover<'a>(
             let Some(started_at) = started_at else {
                 return WorkerLeaseWork::Drained(Err(Error::Generation));
             };
-            let mut target =
-                match Target::rebuilding(session, active, member, generation, started_at).await {
-                    Ok(t) => t.with_source(source),
-                    Err(e) => return WorkerLeaseWork::Drained(Err(e)),
-                };
+            let target =
+                Target::rebuilding(session, active, member, generation, started_at, &clock);
+            let mut target = match target.await {
+                Ok(t) => t.with_source(source),
+                Err(e) => return WorkerLeaseWork::Drained(Err(e)),
+            };
             // Replay passes back to back on these sessions while another pass and
             // the settle (bounded by the longest pass so far) still fit inside
-            // the pass deadline, and for at most half of it.
-            let started = Instant::now();
-            let r = tokio::time::timeout(config.pass_timeout, async {
+            // the pass deadline, and for at most half of it. One that runs out of time
+            // after another applied events leaves the rest to the next call.
+            let r = tokio::time::timeout_at(clock.backstop(), async {
                 let mut total = 0u64;
+                let mut last = 0i64;
                 let mut longest = Duration::ZERO;
+                let replayed = |checkpoint, processed| Recovery::Replayed {
+                    checkpoint,
+                    processed,
+                };
                 loop {
                     let began = Instant::now();
-                    let (receipt, idle) =
-                        pass(source, &mut target, owner_id, token, active).await?;
+                    let passed = pass(source, &mut target, owner_id, token, active).await;
+                    let (receipt, idle) = match passed {
+                        Err(Error::Overrun) if total > 0 => return Ok(replayed(last, total)),
+                        passed => passed?,
+                    };
                     longest = longest.max(began.elapsed());
                     let super::Receipt::Applied {
                         checkpoint,
@@ -125,18 +137,19 @@ fn recover<'a>(
                         return Err(Error::State);
                     };
                     total = total.saturating_add(processed);
+                    last = checkpoint;
                     if idle {
-                        target.settle_rebuild(&[config.checkpoint]).await?;
-                        return Ok(Recovery::Completed { checkpoint });
+                        let settled = target.settle_rebuild(&[config.checkpoint]).await;
+                        return match settled.map_err(|error| target.ended(error)) {
+                            Err(Error::Overrun) if total > 0 => Ok(replayed(last, total)),
+                            settled => settled.map(|()| Recovery::Completed { checkpoint }),
+                        };
                     }
-                    let elapsed = started.elapsed();
+                    let elapsed = clock.elapsed();
                     if elapsed >= config.pass_timeout / 2
                         || elapsed.saturating_add(longest.saturating_mul(2)) >= config.pass_timeout
                     {
-                        return Ok(Recovery::Replayed {
-                            checkpoint,
-                            processed: total,
-                        });
+                        return Ok(replayed(checkpoint, total));
                     }
                 }
             })
@@ -163,6 +176,7 @@ pub(super) async fn prepare(
     active: &dyn Fn() -> bool,
     token: i64,
     request: Request,
+    clock: &Clock,
     group_reset: impl AsyncFnOnce(&mut Handler<'_>) -> Result<(), Error>,
 ) -> Result<(Step, Option<String>), Error> {
     let Some(&config) = configs.first() else {
@@ -172,14 +186,33 @@ pub(super) async fn prepare(
     if !active() {
         return Err(Error::Lease);
     }
+    clock.applying()?;
+    let configured = config.statement_seconds.get().into();
+    let begin = match clock.opening(Duration::from_secs(configured)) {
+        Some(timeout) => format!("{}; {}", config.begin_sql(), clock::statement(timeout)),
+        None => config.begin_sql(),
+    };
     client
-        .batch_execute(&config.begin_sql())
+        .batch_execute(&begin)
         .await
         .map_err(|_| Error::Drain)?;
     let r = async {
-        let lease = || if active() { Ok(()) } else { Err(Error::Lease) };
+        // Ahead of every statement: the lease, the time left, and a timeout no longer
+        // than that.
+        let lease = async || {
+            if !active() {
+                return Err(Error::Lease);
+            }
+            clock.check()?;
+            if let Some(timeout) = clock.shorten() {
+                let shortened = clock::statement(timeout);
+                let set = client.batch_execute(&shortened).await;
+                set.map_err(|_| Error::Database)?;
+            }
+            Ok(())
+        };
         let ids: [&(dyn ToSql + Sync); 2] = [&config.target, &config.projection];
-        lease()?;
+        lease().await?;
         let generation = client
             .query_opt(recovery::GENERATION, &ids)
             .await
@@ -194,7 +227,7 @@ pub(super) async fn prepare(
             })
             .transpose()
             .map_err(|_| Error::Recovery)?;
-        lease()?;
+        lease().await?;
         let revision = client
             .query_opt(recovery::REVISION, &ids)
             .await
@@ -204,7 +237,7 @@ pub(super) async fn prepare(
             .map_err(|_| Error::Recovery)?;
         let mut recovery_required = false;
         for member in configs {
-            lease()?;
+            lease().await?;
             recovery_required |=
                 load_checkpoint_recovery_state(member.checkpoint, async |sql, key| {
                     client
@@ -240,27 +273,21 @@ pub(super) async fn prepare(
             recovery_required || rebuild,
         );
         if step == Step::Reset {
-            reset(configs, session, active, &lease, token, group_reset).await?;
+            reset(configs, session, active, &lease, token, clock, group_reset).await?;
         }
         Ok((step, started_at))
     }
-    .await;
+    .await
+    .map_err(|error| if active() { clock.fault(error) } else { error });
+    clock.closed();
     // Commit only a reset; every other step read under locks it now releases.
-    let end = match &r {
-        Ok((Step::Reset, _)) => "COMMIT",
-        _ => "ROLLBACK",
-    };
-    let ended = match (end, active()) {
-        ("COMMIT", false) => Err(Error::Lease),
-        _ => Ok(()),
-    };
-    let statement = if ended.is_err() { "ROLLBACK" } else { end };
-    client
-        .batch_execute(statement)
-        .await
-        .map_err(|_| Error::Drain)?;
-    ended?;
-    r
+    let reset = matches!(r, Ok((Step::Reset, _)));
+    if reset && active() {
+        commit(client).await?;
+        return r;
+    }
+    rollback(client).await?;
+    if reset { Err(Error::Lease) } else { r }
 }
 
 /// The incumbent's `resetProjectionGroup`: start the rebuilding generation,
@@ -272,15 +299,16 @@ async fn reset(
     configs: &[crate::Replay],
     session: &Session,
     active: &dyn Fn() -> bool,
-    lease: &impl Fn() -> Result<(), Error>,
+    lease: &impl AsyncFn() -> Result<(), Error>,
     token: i64,
+    clock: &Clock,
     group_reset: impl AsyncFnOnce(&mut Handler<'_>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let config = configs.first().copied().ok_or(Error::Identity)?;
     let client = session.db.client();
     let revision = i32::try_from(config.revision).map_err(|_| Error::Identity)?;
     let fence = Some(token);
-    lease()?;
+    lease().await?;
     client
         .query_one(
             recovery::START_REBUILD,
@@ -288,34 +316,30 @@ async fn reset(
         )
         .await
         .map_err(|_| Error::Database)?;
-    lease()?;
+    lease().await?;
     client
         .query_one(recovery::RESET_PATH, &[&session.schema])
         .await
         .map_err(|_| Error::Database)?;
-    // The reset shares the replay's pass budget, checked before each statement,
-    // so an overrun rolls back and releases the lease instead of reaching the
-    // host's request limit.
-    let deadline = Some(Instant::now() + config.pass_timeout);
-    group_reset(&mut Handler::new(
-        client, active, deadline, "", &config, false,
-    ))
-    .await?;
+    // The reset shares the call's time, so an overrun rolls back and releases the
+    // lease instead of reaching the host's request limit.
+    let mut handler = Handler::new(client, active, None, "", &config, false).timed(clock);
+    group_reset(&mut handler).await?;
     for member in configs {
         clear(client, lease, member.checkpoint, fence).await?;
     }
-    lease()
+    lease().await
 }
 
 /// One subscription's part of the reset: its checkpoint, ledger, recovery
 /// marker, cascade progress and open errors.
 async fn clear(
     client: &tokio_postgres::Client,
-    lease: &impl Fn() -> Result<(), Error>,
+    lease: &impl AsyncFn() -> Result<(), Error>,
     key: &str,
     fence: Option<i64>,
 ) -> Result<(), Error> {
-    lease()?;
+    lease().await?;
     client
         .execute(recovery::DELETE_CHECKPOINT, &[&key, &fence])
         .await
@@ -331,7 +355,7 @@ async fn clear(
     if remains {
         return Err(Error::Lease);
     }
-    lease()?;
+    lease().await?;
     client
         .execute(recovery::DELETE_APPLICATIONS, &[&key, &fence])
         .await
@@ -342,11 +366,11 @@ async fn clear(
         recovery::RESOLVE_BLOCKED,
         recovery::RESOLVE_POISON,
     ] {
-        lease()?;
+        lease().await?;
         client
             .execute(statement, &[&key])
             .await
             .map_err(|_| Error::Database)?;
     }
-    lease()
+    lease().await
 }

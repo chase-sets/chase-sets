@@ -11,7 +11,7 @@ import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgr
 import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-support";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
 import { buildPlatformApiApp, createPlatformApiHost } from "../../src/app";
-import type { PlatformApiContextName } from "../../src/config";
+import { CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, type PlatformApiContextName } from "../../src/config";
 import { closePlatformApiPools, createPlatformApiPools } from "../../src/database-pools";
 import type { ParityConfig } from "./config";
 import type { ContextUrls, Databases } from "./databases";
@@ -19,13 +19,19 @@ import type { ContextUrls, Databases } from "./databases";
 /** The name both hosts are called by. */
 export const publicHost = "api.test";
 
-/** How long a read waits for the projections it names, on both hosts. */
+/** How long a read waits for the projections it names, on both hosts. Some routes have limits of their own. */
 export const patience = { timeoutMs: 600, pollIntervalMs: 25 };
 
 /** Where both hosts say the photos of a listing are. */
 const photos = "https://photos.example.test";
 
 export type TypeScriptApi = Awaited<ReturnType<typeof startTypeScriptApi>>;
+
+/**
+ * Items are compared by what is stored of their meaning only where a provider is set. Only a search
+ * for words would ask it, and no spec may send one.
+ */
+const searchEmbeddingConfig = { apiKey: "parity", rescueValue: "off" };
 
 /** The TypeScript API as `main.ts` composes it, on these databases, without its background work. */
 export function composeTypeScriptApi(urls: ContextUrls) {
@@ -36,6 +42,8 @@ export function composeTypeScriptApi(urls: ContextUrls) {
     port: 6182,
   });
   const processorGateway = createFakePaymentProcessorGateway();
+  const delivery = { baseUrl: photos, allowLocal: false };
+  const noFiles = () => Promise.reject(new Error("photos are not kept here"));
   const runtime = createPlatformApiHost({
     pools,
     hostPorts: {
@@ -43,7 +51,9 @@ export function composeTypeScriptApi(urls: ContextUrls) {
       processorGateway,
       paymentProcessorPublicConfiguration: processorGateway.getPublicConfiguration(),
       moneyMovementGateway: createFakeMoneyMovementGateway(),
-      listingPhotoDelivery: { baseUrl: photos, allowLocal: false },
+      listingPhotoDelivery: delivery,
+      listingPhotoStorage: { getObject: noFiles, putObject: noFiles, publicDelivery: delivery },
+      searchEmbeddingConfig,
     },
   });
   // As the worker does, a tail without an event for the group is saved at once.
@@ -54,10 +64,10 @@ export function composeTypeScriptApi(urls: ContextUrls) {
   return { pools, runtime, sync, close: () => closePlatformApiPools(pools) };
 }
 
-export async function startTypeScriptApi(urls: ContextUrls) {
+export async function startTypeScriptApi(urls: ContextUrls, handledEventsOnly = false) {
   const { runtime, sync, close } = composeTypeScriptApi(urls);
   const app = buildPlatformApiApp(runtime, {
-    readConsistency: patience,
+    readConsistency: { ...patience, routeTuning: CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, handledEventsOnly },
     resolveActor: (request) =>
       resolveActorFromRequest(runtime.services.auth as Parameters<typeof resolveActorFromRequest>[0], request, {
         linkedPlatformAuthorizations: (
@@ -74,6 +84,7 @@ export async function startTypeScriptApi(urls: ContextUrls) {
   });
   return {
     port: (server.address() as AddressInfo).port,
+    projectionGroups: runtime.projectionGroups,
     sync,
     close: async () => {
       await new Promise<void>((resolve) => {
@@ -161,6 +172,7 @@ export async function nativeHosts(
         MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL: photos,
         // What the stand-in for the payment provider calls its own.
         STRIPE_PUBLISHABLE_KEY: "pk_seed_offline",
+        DISCOVERY_SEARCH_EMBEDDINGS: "enabled",
         READ_CONSISTENCY_TIMEOUT_MS: String(patience.timeoutMs),
         READ_CONSISTENCY_POLL_INTERVAL_MS: String(patience.pollIntervalMs),
         ...databases.nativeUrls(proxy.port, certificates.caA),

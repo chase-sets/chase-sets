@@ -135,9 +135,8 @@ impl VisibleRows {
             .into_iter()
             .zip(&self.ids)
             .map(|(mut row, id)| {
-                for column in INTERNAL_COLUMNS {
-                    row.remove(*column);
-                }
+                // Not `remove`: with preserve_order it moves the last column into the gap.
+                row.retain(|column, _| !INTERNAL_COLUMNS.contains(&column.as_str()));
                 with_market_summary(row, summaries.get(id))
             })
             .collect();

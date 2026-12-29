@@ -32,8 +32,8 @@ use crate::{
     access::{
         self,
         account::{
-            self, AUTH_METHODS, CONTACT_METHOD_TYPES, GRANTABLE_ROLES, HubForm, HubScreen, LABEL_CHOICES, SHIPPING_REASON_MAX,
-            START_SHIPPING, Tab,
+            self, AUTH_METHODS, CLOSE_REASONS, CONTACT_METHOD_TYPES, GRANTABLE_ROLES, HubForm, HubScreen, LABEL_CHOICES,
+            SHIPPING_REASON_MAX, START_SHIPPING, Tab, UnsentInvitation,
         },
         api::{self, ApiKey, Hub, Invitation, Membership, Shipping, Unshipped, User},
         people,
@@ -141,6 +141,9 @@ pub fn AccountPage<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, screen: &'a HubScre
         }
         if screen.catching_up {
             <p class={(Callout::INFO, CalloutApart {})} role="status">{crate::views::saved_unseen(p)}</p>
+        }
+        if let Some(unsent) = screen.unsent.as_ref().filter(|_| viewer.can("memberships.manage")) {
+            <Unsent t={t} p={p} hub={hub} unsent={unsent} />
         }
         <div class={Panels}>
             <Tabs>
@@ -257,6 +260,32 @@ fn ToShip<'a>(p: Pilot, orders: Option<&'a Unshipped>) -> impl Render {
                 <p>{p.access_to_ship_unknown()}</p>
             </div>
         }
+    }
+}
+
+/// In the close dialog, why the account closes. Only a platform admin is asked: Identity takes an
+/// enforcement reason from nobody else.
+#[component(css = AccountPage)]
+fn CloseReason(p: Pilot) -> impl Render {
+    let words = |reason: &str| match reason {
+        "policy-violation" => p.access_close_policy(),
+        "fulfillment-failure" => p.access_close_fulfillment(),
+        "payment-risk" => p.access_close_payment_risk(),
+        "identity-verification" => p.access_close_identity(),
+        "seller-requested" => p.access_close_seller(),
+        _ => p.access_close_another(),
+    };
+    html! {
+        <label class={Field}>
+            <span>{p.access_close_reason()}</span>
+            <select name={HubForm::FIELDS.close_reason} required>
+                <option value="">{p.access_close_choose()}</option>
+                for reason in CLOSE_REASONS {
+                    <option value={reason}>{words(reason)}</option>
+                }
+            </select>
+        </label>
+        <p class={Muted}>{p.access_close_wallet()}</p>
     }
 }
 
@@ -377,7 +406,12 @@ fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, screen: &'a HubScreen) -> 
     } else {
         t.account_detail_assign_account_badge(t.badges_trusted_seller()).to_string()
     };
-    let to_ship = html! { <ToShip p={p} orders={screen.unshipped.as_ref()} /> };
+    let before_closing = html! {
+        <ToShip p={p} orders={screen.unshipped.as_ref()} />
+        if admin {
+            <CloseReason p={p} />
+        }
+    };
     html! {
         <section class={Card}>
             <h2 class={PartTitle {}}>{t.account_overview_profile()}</h2>
@@ -451,7 +485,7 @@ fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, screen: &'a HubScreen) -> 
                         label={t.account_detail_close()}
                         title={&t.account_close_confirm_title(name).to_string()}
                         description={&t.account_close_confirm_description(name).to_string()}
-                        note={Some(&to_ship)}
+                        note={Some(&before_closing)}
                         confirm={t.account_close_confirm_action()}
                         small={false}
                     />
@@ -709,7 +743,7 @@ fn MembershipRow<'a>(t: Acc, p: Pilot, id: &'a str, account: &'a str, m: &'a Mem
 fn InvitationRow<'a>(t: Acc, p: Pilot, id: &'a str, account: &'a str, i: &'a Invitation, manage: bool) -> impl Render {
     let f = HubForm::FIELDS;
     let target = [(f.invitation_id.as_str(), i.invitation_id.as_str())];
-    let resend = [(f.invitation_id.as_str(), i.invitation_id.as_str()), (f.expires_at.as_str(), i.expires_at.as_str())];
+    let resend = resend_fields(i);
     html! {
         <tr>
             <td>
@@ -760,6 +794,43 @@ fn InvitationRow<'a>(t: Acc, p: Pilot, id: &'a str, account: &'a str, i: &'a Inv
                 }
             </td>
         </tr>
+    }
+}
+
+/// What a Resend form sends. This server ignores `expiresAt` and sets a new expiry itself; a server
+/// of the release before, which may still answer during a rollout, passes the field on to Identity.
+fn resend_fields(i: &Invitation) -> [(&'static str, &str); 2] {
+    [(HubForm::FIELDS.invitation_id.as_str(), i.invitation_id.as_str()), ("expiresAt", i.expires_at.as_str())]
+}
+
+/// An invitation that was saved and may not have been emailed: with Resend, or when to try again
+/// if too many were asked for. One no longer pending has nothing to send.
+#[component(css = AccountPage)]
+fn Unsent<'a>(t: Acc, p: Pilot, hub: &'a Hub, unsent: &'a UnsentInvitation) -> impl Render {
+    let listed = hub.invitations.iter().find(|i| i.invitation_id == unsent.invitation_id);
+    html! {
+        match listed {
+            Some(i) if i.status != "pending" => {}
+            _ if unsent.limited => {
+                <p class={(Callout::WARNING, CalloutApart {})} role="alert">{p.access_invitation_unsent_limited()}</p>
+            }
+            Some(i) => {
+                <div class={(Callout::WARNING, CalloutApart {})} role="alert">
+                    <p>{p.access_invitation_unsent(&i.email)}</p>
+                    <Act
+                        id={&hub.account.account_id}
+                        intent="resend-invitation"
+                        hidden={&resend_fields(i)}
+                        label={t.invitation_detail_resend()}
+                        primary={false}
+                        small={true}
+                    />
+                </div>
+            }
+            None => {
+                <p class={(Callout::WARNING, CalloutApart {})} role="alert">{p.access_invitation_unsent_unlisted()}</p>
+            }
+        }
     }
 }
 

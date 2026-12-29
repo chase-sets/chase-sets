@@ -2004,11 +2004,16 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         amount: operation.amount,
       });
       let reason: string | null = null;
-      if (!held) {
+      // A refund listed in another currency, or in none that can be read, does not answer for this one.
+      const unclear = refund !== undefined && refund.currencyCode !== operation.currency_code;
+      if (!held || unclear) {
         const unanswered =
           Date.now() - new Date(operation.completed_at).getTime() >= UNCONFIRMED_REFUND_UNANSWERED_AFTER_MS;
+        const why = unclear
+          ? "The processor does not list it in the currency recorded here"
+          : "The processor could not be asked about it";
         reason = unanswered
-          ? `Refund ${refundId} was handed to the payment processor more than a day ago and is not recorded as issued. The processor could not be asked about it; look it up there.`
+          ? `Refund ${refundId} was handed to the payment processor more than a day ago and is not recorded as issued. ${why}; look it up there.`
           : null;
       } else if (!refund) {
         reason = `Refund ${refundId} was handed to the payment processor, which no longer holds it, so it did not reach the buyer. It needs manual review.`;

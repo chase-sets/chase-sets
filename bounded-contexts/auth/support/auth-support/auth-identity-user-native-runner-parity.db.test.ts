@@ -144,11 +144,10 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   await source.query(
     "GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO auth_user_source_reader",
   );
-  // A pass upserts and updates users, replaces their lookups and upserts the
+  // A pass upserts and updates users and upserts their lookups and the
   // social login view; replay-only recovery truncates nothing. The reset
   // clears the subscription's ledger, checkpoint and marker.
-  await native.query(`GRANT SELECT,INSERT,UPDATE ON auth_identity_users,auth_identity_user_social_login_links TO auth_user_target_writer;
-        GRANT SELECT,INSERT,UPDATE,DELETE ON auth_identity_user_emails,auth_identity_user_phones TO auth_user_target_writer;
+  await native.query(`GRANT SELECT,INSERT,UPDATE ON auth_identity_users,auth_identity_user_emails,auth_identity_user_phones,auth_identity_user_social_login_links TO auth_user_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_cascade_progress TO auth_user_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_poison_events,event_projection_blocked_streams TO auth_user_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO auth_user_target_writer`);
@@ -402,8 +401,8 @@ it.skipIf(!config)(
       };
       await withProbe(config, fixture.passwords, async (probe) => {
         note("empty", await probe());
-        // Registration's own rows: an email lookup that usr_c's added email
-        // takes over, and a social login view row of another user.
+        // Registration's own rows: a verified email lookup that usr_c's added
+        // email leaves alone, and a social login view row of another user.
         for (const db of [native, inc])
           await db.query(
             `INSERT INTO auth_identity_user_emails (email,user_id,contact_method_id,is_verified,updated_at)
@@ -460,7 +459,7 @@ it.skipIf(!config)(
         await on("usr_b", "suspended", {});
         await on("usr_b", "reactivated", {});
         // usr_c: an empty primary email, a number for its name, then an
-        // added email that takes over registration's lookup.
+        // added email whose lookup registration's user has verified.
         await created("usr_c", { primaryEmail: "", displayName: 7 });
         await on("usr_c", "contact-method-added", {
           contactMethodId: "c_c1",
@@ -484,7 +483,7 @@ it.skipIf(!config)(
           list.map((r) => [r[key], r.user_id, r.contact_method_id, r.is_verified]);
         expect(lookups(afterA.emails, "email")).toEqual([
           ["ann@x.io", "usr_a", "c_a2", true],
-          ["shared@x.io", "usr_c", "c_c1", false],
+          ["shared@x.io", "usr_reg", "c_reg", true],
         ]);
         expect(lookups(afterA.phones, "phone")).toEqual([
           ["+15550001111", "usr_a", "c_a3", false],
@@ -534,6 +533,52 @@ it.skipIf(!config)(
         await ts();
         await parity();
         console.info("b: handback to the incumbent and back on one fenced target with increasing tokens");
+
+        // One value two users add and verify, in every order that matters: it
+        // belongs to the first until only the other has verified it.
+        const steps = [
+          ["add first", "add second"],
+          ["add first", "verify first", "add second"],
+          ["add first", "verify first", "add second", "verify second"],
+          ["add first", "add second", "verify second"],
+          ["add first", "add second", "verify second", "verify first"],
+        ] as const;
+        for (const [n, order] of steps.entries()) {
+          for (const who of ["first", "second"]) await created(`usr_${who}${n}`, { primaryEmail: null });
+          for (const [contactMethodType, value] of [
+            ["email", `held${n}@x.io`],
+            ["phone", `+1555777000${n}`],
+          ] as const)
+            for (const step of order) {
+              const [action, who] = step.split(" ");
+              const contactMethodId = `c_${contactMethodType}`;
+              if (action === "add")
+                await on(`usr_${who}${n}`, "contact-method-added", { contactMethodId, contactMethodType, value });
+              else
+                await on(`usr_${who}${n}`, "contact-method-verified", {
+                  contactMethodId,
+                  verifiedAt: "2026-12-02T00:00:00.000Z",
+                });
+            }
+        }
+        note("w", await probe());
+        await ts();
+        await parity();
+        const held = await rows(native);
+        const holders = [
+          ["usr_first0", false],
+          ["usr_first1", true],
+          ["usr_first2", true],
+          ["usr_second3", true],
+          ["usr_second4", true],
+        ];
+        expect(
+          held.emails.filter((r) => String(r.email).startsWith("held")).map((r) => [r.user_id, r.is_verified]),
+        ).toEqual(holders);
+        expect(
+          held.phones.filter((r) => String(r.phone).startsWith("+1555777")).map((r) => [r.user_id, r.is_verified]),
+        ).toEqual(holders);
+        console.info("w: a contact method stays with its holder until only another user has verified it");
 
         // A lost recovery marker makes the native step replay over the kept
         // rows (replay-only clears no table) and settle revision 1, as the
@@ -623,16 +668,17 @@ it.skipIf(!config)(
         "a=applied 28 26",
         "b-incumbent=1",
         "b-native=applied 30 1",
+        "w=applied 72 42",
         "f-steps=reset,completed",
         "f-incumbent=completed",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
         "f-current=current",
-        "f-after=applied 30 0",
+        "f-after=applied 72 0",
         "g-steps=reset,completed",
-        "g-after=applied 30 0",
+        "g-after=applied 72 0",
         // Two rejections and three throws, the creation q1 defers, the valid
         // creations of q2, q4 and q5 and usr_a's profile change.
-        "d=applied 40 10",
+        "d=applied 82 10",
         'd-blocked=[["identity.user-q1",1],["identity.user-q2",0],["identity.user-q4",0],["identity.user-q5",0],["identity.users-q3",0]]',
         "d-retry=still blocked",
         "d-retry-none=already resolved",

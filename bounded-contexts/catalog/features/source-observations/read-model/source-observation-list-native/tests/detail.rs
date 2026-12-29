@@ -20,9 +20,10 @@ fn keeps_null_distinct_from_a_missing_payload_or_row() {
     assert!(detail::body(vec![Value::Null]).is_err());
     assert!(detail::body(vec![json!({"observation_id": "id"})]).is_err());
     let row = json!({"source_payload": null, "normalized": {"price": 1}});
+    let expected = json!({"source_payload": null, "normalized": {"price": 1}, "picture_url": null});
     assert_eq!(
         detail::body(vec![row.clone(), json!({"source_payload": "second"})]),
-        Ok(Some(row))
+        Ok(Some(expected))
     );
 }
 
@@ -51,6 +52,66 @@ fn redacts_substrings_in_nested_keys_not_values_and_preserves_punctuation() {
                 "credential": {"refreshToken": "<redacted>"},
             },
             "normalized": {"inventory": true},
+            "picture_url": null,
         })))
     );
+}
+
+#[test]
+fn chooses_the_first_picture_on_a_known_host_only() {
+    let row = json!({
+        "provider_key": "scrydex",
+        "normalized": {"imageUrls": [
+            "https://images.example/nope.png",
+            "https://cdn.scrydex.com/card.png",
+            "https://images.scrydex.com/later.png"
+        ]},
+        "source_payload": null,
+    });
+    assert_eq!(
+        detail::body(vec![row]),
+        Ok(Some(json!({
+            "provider_key": "scrydex",
+            "normalized": {"imageUrls": [
+                "https://images.example/nope.png",
+                "https://cdn.scrydex.com/card.png",
+                "https://images.scrydex.com/later.png"
+            ]},
+            "source_payload": null,
+            "picture_url": "https://cdn.scrydex.com/card.png",
+        })))
+    );
+}
+
+#[test]
+fn refuses_unknown_hosts_credentials_ports_queries_and_fragments() {
+    for (provider, url) in [
+        ("scrydex", "https://images.example/card.png"),
+        ("scrydex", "https://user@images.scrydex.com/card.png"),
+        ("scrydex", "https://images.scrydex.com:443/card.png"),
+        ("scrydex", "https://images.scrydex.com:444/card.png"),
+        ("scrydex", "https://:@images.scrydex.com/card.png"),
+        ("scrydex", "https://images.scrydex.com/card.png?x=1"),
+        ("scrydex", "https://images.scrydex.com/card.png#x"),
+        ("lorcast", "https://cards.lorcast.io/card.png?abc"),
+        ("lorcast", "https://cards.lorcast.io/card.png?123"),
+    ] {
+        let row = json!({
+            "provider_key": provider,
+            "normalized": {"imageUrls": [url]},
+            "source_payload": null,
+        });
+        let expected =
+            if url.ends_with("?123") || url.contains(":443/") || url.contains("https://:@") {
+                Value::String(url.into())
+            } else {
+                Value::Null
+            };
+        let mut expected_row = row;
+        expected_row["picture_url"] = expected;
+        assert_eq!(
+            detail::body(vec![expected_row.clone()]),
+            Ok(Some(expected_row))
+        );
+    }
 }

@@ -42,7 +42,8 @@ use crate::{
     api::{
         ApiError, CartWrite, CommandError, CompositeReview, InventoryOption, LineSelection, ListingCommand, ListingSelection,
         OfferMatchCalls as _, OfferReview, OfferSelection, Photo, ProductOfferReview, ReviewSelections, SellList as _,
-        SellListConfirmation, SellListLineReview, SellListRow, SellListScreenReview, SellPayoutReadiness, SellerListings as _,
+        SellListConfirmation, SellListLineReview, SellListRow, SellListScreenReview, SellPayoutReadiness, SellerListingList as _,
+        SellerListings as _,
     },
     app::{Config, Shared, read_failed, sign_in_back_to, url},
     auth::{DeskSeller, Session},
@@ -50,6 +51,7 @@ use crate::{
     clock::Clock,
     items::Raw,
     listing_new::{LIMITS, first},
+    printing::Printings,
     selling::{ANONYMOUS_SELL_LIST_COOKIE, SellListLine, account_sell_list},
     text::SellListMsg,
     uploads::{self, Over},
@@ -485,6 +487,8 @@ pub struct SellListScreen {
     pub notice: Option<String>,
     /// The last write, when it is not known to have applied or applied in part.
     pub attempt: Option<AttemptNotice>,
+    /// The account's open order limit, once it is reached (`SellerListingList::reached_order_limit`).
+    pub order_limit: Option<u64>,
 }
 
 /// The list's totals in cents, as Checkout added them up. The amounts are none while they are
@@ -580,6 +584,7 @@ impl SellListScreen {
             recovery: None,
             notice: None,
             attempt: None,
+            order_limit: None,
         }
     }
 
@@ -824,7 +829,7 @@ async fn render(
     // An add whose receipt has expired, and whose line is still not there, is "missing".
     let lapsed = matches!(&handoff, HandoffState::NotFreshWrite(h, Freshness::Expired) if adds_a_line(h));
     let mut recovery = None;
-    let list = match read {
+    let mut list = match read {
         Ok(list) => list,
         Err(error) if waiting && error.catching_up() => {
             outcomes.caught_up_with(&error, handoff.freshness(), "fresh-read");
@@ -860,9 +865,15 @@ async fn render(
         }
     }
     // A list with lines is reviewed by Checkout, payout readiness and all; an empty one has only
-    // the payout readiness to show.
+    // the payout readiness to show. The lines' printings are read beside the review.
+    let mut printings = Printings::default();
+    let mut order_limit = None;
     let (review, payout) = if account && !list.items.is_empty() {
-        let review = match caller.sell_list_review(place.registration(), surface.path()).await {
+        let plain = config.platform.caller(headers, config.proto, None);
+        let review = caller.sell_list_review(place.registration(), surface.path());
+        let (review, limit, read) = tokio::join!(review, plain.reached_order_limit(), Printings::of(config, &list.items));
+        (order_limit, printings) = (limit, read);
+        let review = match review {
             Ok(review) => review,
             Err(error) if waiting && error.catching_up() => {
                 outcomes.caught_up_with(&error, handoff.freshness(), "sell-list-composite-review");
@@ -877,17 +888,21 @@ async fn render(
         (CompositeReview::default(), payout)
     } else {
         let review = match guest.as_deref().filter(|_| !list.items.is_empty()) {
-            Some(id) => match caller.guest_sell_list_review(id).await {
-                Ok(review) => review,
-                Err(error) => {
-                    if waiting && error.catching_up() {
-                        outcomes.caught_up_with(&error, handoff.freshness(), "guest-sell-list-offer-reviews");
-                        recovery = recovery.or(Some(Recovery::Pending));
+            Some(id) => {
+                let (review, read) = tokio::join!(caller.guest_sell_list_review(id), Printings::of(config, &list.items));
+                printings = read;
+                match review {
+                    Ok(review) => review,
+                    Err(error) => {
+                        if waiting && error.catching_up() {
+                            outcomes.caught_up_with(&error, handoff.freshness(), "guest-sell-list-offer-reviews");
+                            recovery = recovery.or(Some(Recovery::Pending));
+                        }
+                        tracing::warn!("guest sell list review: {error}");
+                        CompositeReview::default()
                     }
-                    tracing::warn!("guest sell list review: {error}");
-                    CompositeReview::default()
                 }
-            },
+            }
             None => CompositeReview::default(),
         };
         (review, None)
@@ -896,11 +911,13 @@ async fn render(
         let available = payout.is_some() || review.screen.as_ref().is_some_and(|s| s.payout_readiness.is_some());
         outcomes.payout_readiness(available, Freshness::Valid);
     }
+    printings.fill(&mut list.items);
     let mut screen = SellListScreen::of(surface, account, list.items, review, payout);
     screen.registration = account && place.registration();
     screen.merged = merged.filter(|_| screen.registration);
     screen.confirmation = confirmation.filter(|_| account);
     screen.recovery = recovery;
+    screen.order_limit = order_limit;
     let status = match &notice {
         None => StatusCode::OK,
         Some(Notice::Refused(_)) => StatusCode::UNPROCESSABLE_ENTITY,
@@ -1271,7 +1288,14 @@ pub(crate) async fn evidence(
         }
         Done::Status(status) => Err(corten::Error::status(status)),
         Done::Failed(error) => {
-            let message = error.refusal().map_or(failed, str::to_owned);
+            // A browser does not keep a chosen file. It is asked for again unless the listing itself refuses photos.
+            let listing_refused = matches!(error.status(), Some(StatusCode::FORBIDDEN | StatusCode::NOT_FOUND))
+                || error.code() == Some("listing_command_rejected");
+            let message = match error.refusal() {
+                Some(refused) if listing_refused => refused.to_owned(),
+                Some(refused) => format!("{refused} {}", p.sell_list_photo_again()),
+                None => failed,
+            };
             render(&req, session, &config, &headers, surface, &Place::default(), Some(Notice::Refused(message))).await
         }
     }

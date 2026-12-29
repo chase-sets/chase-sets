@@ -229,6 +229,10 @@ impl Item {
         self.status == "active"
     }
 
+    pub fn is_draft(&self) -> bool {
+        self.status == "draft"
+    }
+
     /// What publishing asks of the item.
     pub fn to_publish(&self) -> Option<State> {
         let said = |member: &Option<Value>| member.clone().filter(|value| !value.is_null());
@@ -299,15 +303,19 @@ impl Item {
         references.any(|reference| reference.key == *key)
     }
 
-    /// Two keys that read the same when they are joined are refused.
+    /// `assertReadsUnlikeOthers`: two keys that read the same when they are joined are refused.
     fn can_tell_apart(&self, key: &Key, target: Target) -> Result<(), Refused> {
-        let keys = self.references(target).iter().map(|held| &held.key);
-        let mut others = keys.filter(|held| *held != key);
-        let name = target.name();
-        must(
-            !others.any(|held| held.joined() == key.joined()),
-            &format!("External {name} references must be unique per provider and key."),
-        )
+        let joined = key.joined();
+        let mut keys = self.references(target).iter().map(|held| &held.key);
+        match keys.find(|held| *held != key && held.joined() == joined) {
+            Some(Key {
+                provider_key,
+                external_key,
+            }) => Err(Refused(format!(
+                r#"This item already has a reference with provider "{provider_key}" and key "{external_key}". Together they read "{joined}", like this one. Unlink that one first."#
+            ))),
+            None => Ok(()),
+        }
     }
 
     /// Whether a value can go, of those that `required` says an item in use has to have.
@@ -521,7 +529,10 @@ impl Command {
         };
         match self {
             Self::AssignBlueprint(_) => is("draft", "Blueprint may only be assigned while draft.")?,
-            Self::Archive => is("active", "Only active items can be archived.")?,
+            Self::Archive => must(
+                now.is_draft() || now.is_active(),
+                "Only draft or active items can be archived.",
+            )?,
             Self::Remove => is("draft", "Only draft items can be removed.")?,
             Self::Revise(_) => is_open("revised")?,
             _ => is_open("modified")?,
@@ -728,21 +739,23 @@ mod tests {
         ] {
             assert_eq!(active.refuses(command), told);
         }
-        assert_eq!(
-            drafted().refuses(Command::Archive),
-            "Only active items can be archived."
-        );
-        assert_eq!(active.does(Command::Archive), json!({}));
+        let mut unpublished = drafted();
+        for life in [&mut active, &mut unpublished] {
+            assert_eq!(life.does(Command::Archive), json!({}));
+        }
         let mut removed = drafted();
         assert_eq!(removed.does(Command::Remove), json!({}));
         let mut retired = published();
         retired.sees(RETIRED, json!({}));
         for (life, status, who) in [
             (&mut active, "archived", "Archived"),
+            (&mut unpublished, "archived", "Archived"),
             (&mut retired, "archived", "Archived"),
             (&mut removed, "removed", "Removed draft"),
         ] {
             assert_eq!(life.told()["status"], status);
+            let told = "Only draft or active items can be archived.";
+            assert_eq!(life.refuses(Command::Archive), told);
             // This comes before anything a command says is looked at.
             for command in changes() {
                 let told = format!("{who} items cannot be modified.");
@@ -787,8 +800,8 @@ mod tests {
             json!(null),
             json!(" "),
             map(json!({ "ja": "a" })),
-            map(json!({ "en": 7 })),
-            map(json!(null)),
+            map(json!({ "en": " " })),
+            map(json!({})),
         ] {
             let told = refused(json!({ "title": title, "languageCode": "" }));
             assert_eq!(told, "Catalog items require an English title.", "{title}");
@@ -996,7 +1009,7 @@ mod tests {
             life.does(link(key("a", "b:c")));
             assert_eq!(
                 life.refuses(link(key("a:b", "c"))),
-                format!("External {name} references must be unique per provider and key.")
+                r#"This item already has a reference with provider "a" and key "b:c". Together they read "a:b:c", like this one. Unlink that one first."#
             );
             life.does(link(key("a:b", "d")));
         }

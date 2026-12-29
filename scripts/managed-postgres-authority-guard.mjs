@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { readFile, readdir, stat } from "node:fs/promises";
-import { dirname, extname, relative, resolve, sep } from "node:path";
+import { dirname, extname, posix, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { parseDocument } from "yaml";
@@ -12,11 +12,45 @@ const MANIFEST_PATH = "scripts/managed-postgres-authority-manifest.json";
 const SCHEMA_PATH = "scripts/managed-postgres-authority-manifest.schema.json";
 const CANONICAL_BOUNDARY_ACTION = "./.github/actions/export-managed-postgres-authority";
 const ROOT_AUTHORITY_SECRETS = new Set(["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]);
+// Job env reaches every step and action in the job, so a secret belongs in the env of the step that reads it.
+// These jobs already use job env. A root authority secret may not be there either.
+const JOB_ENV_SECRET_JOBS = new Set(
+  [
+    // Terraform reads TF_VAR_* in several steps of these jobs.
+    "platform-preview-cleanup-worker.yml destroy-preview",
+    "platform-production.yml deploy-production",
+    "platform-production.yml deploy-staging",
+    "platform-staging-reset.yml reset-staging",
+    // Each of these jobs does one provider or staging task, and its scripts read the values from job env.
+    "catalog-staging-provider-uat.yml staging-provider-uat",
+    "marketplace-easypost-refund-event-replay.yml easypost-refund-event-replay",
+    "platform-digitalocean-drift-digest.yml digest",
+    "platform-preview-cleanup.yml delete-stale-verification-webhooks",
+    "platform-preview-cleanup.yml destroy-stale-gate",
+    "platform-preview-cleanup.yml destroy-stale-verification",
+    "platform-staging-admin-qa-actor-fixtures.yml provision-admin-qa-actor-fixtures",
+    "platform-staging-admin-smoke.yml staging-admin-smoke-evidence",
+    "platform-staging-representative-commerce-state.yml combined-parcel-probe",
+    "platform-staging-representative-commerce-state.yml refresh-representative-commerce-state",
+    "platform-staging-representative-commerce-state.yml verify-sandbox-provider-evidence",
+    "platform-staging-rollback-drill.yml staging-rollback-drill",
+    "platform-staging-route-matrix-evidence.yml staging-route-matrix-evidence",
+  ].map((job) => `.github/workflows/${job}`),
+);
+// A pull request runs its own version of the workflow. Only the image build and the preview deploy need secrets there.
+const PULL_REQUEST_SECRET_JOBS = new Set([
+  ".github/workflows/platform-pr.yml docker-image",
+  ".github/workflows/platform-pr.yml preview-deploy-smoke",
+]);
 const YAML_EXTENSIONS = new Set([".yml", ".yaml"]);
 const ACTION_MANIFEST_NAMES = new Set(["action.yml", "action.yaml"]);
 const EXCLUDED_DIRECTORIES = new Set([".git", "node_modules", ".pnpm"]);
 const MAX_OUTSTANDING_READDIRS = 4;
 const SECRET_REFERENCE = /\bsecrets\.([A-Za-z_][A-Za-z0-9_]*)\b/g;
+// GitHub ends an expression at the first `}}` outside a string literal and ignores case in context names.
+const EXPRESSION = /\$\{\{((?:'[^']*'|[^'}]|\}(?!\}))*)\}\}/g;
+const EXPRESSION_STRING = /'[^']*'/g;
+const SECRETS_CONTEXT = /(?<![\w-]|\.\s*)secrets(?![\w-])(?:\.[A-Za-z_]\w*(?![\w-]))?/gi;
 const REMOTE_PINNED_USES = /^[^/@\s]+\/[^@\s]+(?:\/[^@\s]+)*@[0-9a-f]{40}$/i;
 const TLS_DOWNGRADE =
   /(?:rejectUnauthorized\s*:\s*false|sslmode\s*(?:=|["']?\s*[,):]\s*["']?)require\b|PGSSLMODE\s*[:=]\s*["']?require\b|NODE_TLS_REJECT_UNAUTHORIZED\s*[:=]\s*["']?0\b)/i;
@@ -91,6 +125,7 @@ export async function scanManagedPostgresAuthority(options = {}) {
     manifest: schemaValid ? manifest : { grants: [], dockerConsumers: [] },
     violations,
   });
+  enforceSecretPlacement(discovery, parsedFiles, violations);
   const layerB = await scanLayerB(repositoryRoot, parsedFiles, violations);
   const uniqueViolations = deduplicateAndSortViolations(violations);
   const totalYamlFileCount = yamlPaths.length;
@@ -199,6 +234,7 @@ function discoverIngressAndSteps(parsedFiles, violations) {
         stepAnchor: "workflow",
         scope: "workflow",
         ingresses,
+        violations,
         excludeKeys: new Set(["jobs"]),
       });
       for (const [jobId, job] of Object.entries(parsed.value.jobs ?? {})) {
@@ -208,13 +244,14 @@ function discoverIngressAndSteps(parsedFiles, violations) {
         const jobUses = typeof job.uses === "string" ? job.uses : null;
         if (job.secrets === "inherit") {
           violations.push(violation("secrets-inherit-forbidden", { file: parsed.file, jobId, stepAnchor: "job" }));
-        } else if (job.secrets && typeof job.secrets === "object") {
+        } else if (job.secrets) {
           collectSecretReferences(job.secrets, {
             file: parsed.file,
             jobId,
             stepAnchor: jobUses ? `uses:${jobUses}` : "job",
             scope: "job-call",
             ingresses,
+            violations,
           });
         }
         collectSecretReferences(job, {
@@ -223,12 +260,14 @@ function discoverIngressAndSteps(parsedFiles, violations) {
           stepAnchor: "job",
           scope: "job",
           ingresses,
+          violations,
+          conditionKey: "if",
           excludeKeys: new Set(["steps", "secrets"]),
         });
         if (jobUses) {
           usesSites.push({ file: parsed.file, jobId, stepAnchor: `uses:${jobUses}`, target: jobUses, kind: "job" });
         }
-        collectSteps(parsed.file, jobId, job.steps, ingresses, steps, usesSites);
+        collectSteps(parsed.file, jobId, job.steps, ingresses, steps, usesSites, violations);
       }
       continue;
     }
@@ -239,6 +278,7 @@ function discoverIngressAndSteps(parsedFiles, violations) {
       stepAnchor: "action",
       scope: "action",
       ingresses,
+      violations,
       excludeKeys: new Set(["runs"]),
     });
     collectSecretReferences(parsed.value.runs, {
@@ -247,14 +287,15 @@ function discoverIngressAndSteps(parsedFiles, violations) {
       stepAnchor: "action",
       scope: "action",
       ingresses,
+      violations,
       excludeKeys: new Set(["steps"]),
     });
-    collectSteps(parsed.file, "action", parsed.value.runs?.steps, ingresses, steps, usesSites);
+    collectSteps(parsed.file, "action", parsed.value.runs?.steps, ingresses, steps, usesSites, violations);
   }
   return { ingresses, steps, usesSites };
 }
 
-function collectSteps(file, jobId, candidateSteps, ingresses, steps, usesSites) {
+function collectSteps(file, jobId, candidateSteps, ingresses, steps, usesSites, violations) {
   if (!Array.isArray(candidateSteps)) {
     return;
   }
@@ -285,12 +326,18 @@ function collectSteps(file, jobId, candidateSteps, ingresses, steps, usesSites) 
       stepAnchor,
       scope: "step",
       ingresses,
+      violations,
+      conditionKey: "if",
     });
   }
 }
 
+// excludeKeys and conditionKey name keys of the given value only, never of the values nested in it.
 function collectSecretReferences(value, context) {
   if (typeof value === "string") {
+    if (hasUnnamedSecretReference(value, context.isCondition)) {
+      context.violations.push(violation("secret-reference-form-forbidden", context));
+    }
     SECRET_REFERENCE.lastIndex = 0;
     for (const match of value.matchAll(SECRET_REFERENCE)) {
       context.ingresses.push({
@@ -312,12 +359,24 @@ function collectSecretReferences(value, context) {
     }
     return;
   }
+  const nested = { ...context, excludeKeys: undefined, conditionKey: undefined };
   for (const [key, child] of Object.entries(value)) {
     if (context.excludeKeys?.has(key)) {
       continue;
     }
-    collectSecretReferences(child, context);
+    collectSecretReferences(key, nested);
+    collectSecretReferences(child, { ...nested, isCondition: key === context.conditionKey });
   }
+}
+
+// Only `secrets.NAME` tells the manifest which secret is read. A condition is an expression even without `${{ }}`.
+function hasUnnamedSecretReference(value, isCondition) {
+  const expressions = isCondition && !value.includes("${{") ? [value] : matches(value, EXPRESSION, 1);
+  return expressions.some((expression) =>
+    matches(expression.replace(EXPRESSION_STRING, "''"), SECRETS_CONTEXT, 0).some(
+      (reference) => !reference.startsWith("secrets."),
+    ),
+  );
 }
 
 async function validateUsesTargets(repositoryRoot, usesSites, parsedFiles, violations) {
@@ -456,19 +515,15 @@ function enforceBoundaryInvariants({ discovery, manifest, violations }) {
     const step = stepByKey.get(stepKey(grant));
     if (step?.target) {
       targets.add(step.target);
-      const key = `${step.file}\u0000${step.jobId}\u0000${step.stepAnchor}`;
-      consumers.set(key, publicAnchor(step));
+      consumers.set(stepKey(step), publicAnchor(step));
     }
   }
   if (targets.size !== 1 || !targets.has(CANONICAL_BOUNDARY_ACTION)) {
     violations.push(violation("boundary-producer-duplicate", { file: MANIFEST_PATH }));
   }
 
-  for (const ingress of discovery.ingresses) {
-    if (ROOT_AUTHORITY_SECRETS.has(ingress.secretName) && !["step", "job-call"].includes(ingress.scope)) {
-      violations.push(violation("secret-scope-too-wide", ingress));
-    }
-  }
+  // A job that uses the export action is a consumer whatever purpose its grants name.
+  for (const step of discovery.steps.filter(usesBoundaryAction)) consumers.set(stepKey(step), publicAnchor(step));
 
   const boundaryJobs = new Map();
   for (const consumer of consumers.values()) {
@@ -476,7 +531,7 @@ function enforceBoundaryInvariants({ discovery, manifest, violations }) {
   }
   for (const consumer of boundaryJobs.values()) {
     const jobSteps = discovery.steps.filter(({ file, jobId }) => file === consumer.file && jobId === consumer.jobId);
-    const boundaryActionSteps = jobSteps.filter(({ target }) => target === CANONICAL_BOUNDARY_ACTION);
+    const boundaryActionSteps = jobSteps.filter(usesBoundaryAction);
     const isTrustOnlyJob =
       boundaryActionSteps.length > 0 &&
       boundaryActionSteps.every(({ step }) => step.with?.mode === "trust-only-kubernetes-secret");
@@ -499,6 +554,47 @@ function enforceBoundaryInvariants({ discovery, manifest, violations }) {
     }
   }
   return { consumers: [...consumers.values()].sort(compareAnchors) };
+}
+
+function usesBoundaryAction({ target }) {
+  return ownPath(target) === posix.normalize(CANONICAL_BOUNDARY_ACTION);
+}
+
+// The path of an action or workflow of this repository, called by path or pinned to a commit.
+function ownPath(target) {
+  const [, local, pinned] = /^(?:(\.\/.*)|chase-sets\/chase-sets\/([^@]+)@.*)$/i.exec(target ?? "") ?? [];
+  const path = local ?? pinned;
+  return path && posix.normalize(path).replace(/\/$/, "");
+}
+
+function enforceSecretPlacement({ ingresses, usesSites }, parsedFiles, violations) {
+  const pullRequestFiles = new Set(
+    parsedFiles.filter(({ kind, value }) => kind === "workflow" && runsOnPullRequest(value)).map(({ file }) => file),
+  );
+  // Iterating a Set also visits the workflows added on the way, so nested calls are followed.
+  for (const file of pullRequestFiles) {
+    for (const site of usesSites) {
+      const called = site.kind === "job" && site.file === file && ownPath(site.target);
+      if (called) pullRequestFiles.add(called);
+    }
+  }
+  for (const ingress of ingresses) {
+    if (ingress.secretName === "GITHUB_TOKEN") continue;
+    const job = `${ingress.file} ${ingress.jobId}`;
+    const allowedInJobEnv =
+      ingress.scope === "job" && JOB_ENV_SECRET_JOBS.has(job) && !ROOT_AUTHORITY_SECRETS.has(ingress.secretName);
+    if (!["step", "job-call"].includes(ingress.scope) && !allowedInJobEnv) {
+      violations.push(violation("secret-scope-too-wide", ingress));
+    }
+    if (pullRequestFiles.has(ingress.file) && !PULL_REQUEST_SECRET_JOBS.has(job)) {
+      violations.push(violation("pull-request-secret-forbidden", ingress));
+    }
+  }
+}
+
+function runsOnPullRequest(workflow) {
+  const triggers = plainObject(workflow.on) ? Object.keys(workflow.on) : [workflow.on].flat();
+  return triggers.some((trigger) => /^pull_request/.test(trigger));
 }
 
 async function scanLayerB(repositoryRoot, parsedFiles, violations) {

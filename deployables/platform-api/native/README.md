@@ -91,12 +91,20 @@ misspelled hand-back cannot pass for one.
    connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is `preview`, an address the TypeScript API
    uses in plaintext is reached over TLS, with the authority the chart mounts for that release.
 5. `DATABASE_POOL_*` and `READ_CONSISTENCY_*`: the TypeScript API's settings of the same names. A
-   value that is not a positive number stops the start.
+   value that is not a positive number stops the start, or for
+   `READ_CONSISTENCY_HANDLED_EVENTS_ENABLED` one that is not a boolean. Without
+   `DATABASE_POOL_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS` the server ends a transaction that asks nothing
+   for 15 seconds, as it does the TypeScript API's. A route with limits of its own keeps them whatever
+   `READ_CONSISTENCY_TIMEOUT_MS` and `READ_CONSISTENCY_POLL_INTERVAL_MS` say, as there. Two settings are
+   not read: `READ_CONSISTENCY_ROUTE_TUNING_JSON` and `READ_CONSISTENCY_EXACT_DEPENDENCY_MODE`. Before
+   either is set, hand the routes it is for back to the TypeScript API.
 6. `PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED` and `PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS`:
    the TypeScript API's settings of the same names. They turn commit wakes off, or leave them on for
    the named contexts. A context has them if its entry in the wake registry says so
    (`infrastructure/platform-runtime/source-context-wake-registry/`).
-7. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+7. `DISCOVERY_SUGGESTION_READER_ORIGIN`: the TypeScript API's setting of the same name. Where it is set,
+   `GET /api/marketplace/items/suggest` stays with the TypeScript API, which asks that service.
+8. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 
 At its start the host raises its limit on open files to what the container allows, since each relayed
@@ -115,14 +123,32 @@ What the host's login needs whichever context it answers. A context's own README
    `identity_guest_checkout_tokens` and `identity_session_tokens`.
 2. In Identity, `SELECT` on `identity_linked_platform_authorizations`.
 3. In Platform Operations, `SELECT` on `platform_policy_documents`.
+4. With `READ_CONSISTENCY_HANDLED_EVENTS_ENABLED`, in the database of each context it answers, `SELECT` on
+   `event_projection_blocked_streams`, `event_projection_group_generations`,
+   `event_projection_group_revisions`, `event_projection_poison_events`,
+   `event_projection_recovery_markers` and `event_subscription_checkpoints`. There and in the contexts it
+   also reads, `SELECT` on `event_store_events` and `USAGE` on
+   `event_store_events_global_position_seq`. Where one is missing, a read waits for the checkpoint as
+   without the setting, and its log line says `handledEventWaits.queryFailed=true`. That holds for the
+   sequence on PostgreSQL 16, which refuses to read it, and on 18, which answers null as for a store
+   without events: the host asks for the right first, and without it leaves the append fence alone.
+   For a source it has no address of, a read waits for the checkpoint too, and nothing failed.
+
+One test needs a database and is ignored without being asked for:
+`cargo test the_server_ends -- --ignored`. It wants `PLATFORM_API_TEST_DATABASE_URL` set as the
+[mounts' README](../../../infrastructure/bounded-context-runtime/native-api-mounts/README.md) sets
+`API_MOUNTS_TEST_DATABASE_URL`, and the two other variables named there. It changes nothing in the database.
 
 ## What a caller sees
 
 For the routes this host owns:
 
-1. Answers carry `Cache-Control: private, no-cache` and Corten's security headers.
+1. Answers carry `Cache-Control: private, no-cache`, unless the route says otherwise of its own, and Corten's
+   security headers.
 2. A request over 30 seconds is ended with 408 or 503. A write that was already running goes on, so
-   it may still take effect.
+   it may still take effect. A read ends there, as it does when its caller leaves, but a statement the
+   database is working on keeps its connection until it is done. A host that is told to stop does not
+   wait for it.
 3. The keys of a JSON object may come in another order than from the TypeScript API.
 4. Events hold the ids of the request's trace only where `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 

@@ -1,5 +1,6 @@
 import { t } from "@chase-sets/localization";
 import { hasPermission as hasActorPermission } from "@chase-sets/platform-runtime/auth";
+import { resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import {
   CHASE_SETS_COMMIT_RECEIPT_HEADER,
@@ -7,6 +8,7 @@ import {
   encodeCommitReceipt,
   mergeCommitEventIds,
   getMutationResultCommandReceipt,
+  type FreshWriteReceipt,
   type SourceCommitPosition,
 } from "@chase-sets/http/responses";
 import {
@@ -60,6 +62,14 @@ export function getRequiredActor(c: AuthApiContext) {
   }
 
   return actor;
+}
+
+/** Whether a write says it was sent from a page of ours. One that names no origin does not. */
+export function isFromOwnOrigin(request: Request) {
+  return (
+    request.headers.get("origin") === resolvePublicRequestOrigin(request) &&
+    request.headers.get("sec-fetch-site") !== "cross-site"
+  );
 }
 
 export function createIdentityMutations(c: AuthApiContext) {
@@ -148,6 +158,14 @@ function mergeSourceCommitPositions(sources: readonly SourceCommitPosition[]) {
   return [...byContext.values()].sort((left, right) => left.sourceContextName.localeCompare(right.sourceContextName));
 }
 
+/** What these mutations committed, as one receipt to wait for. Null when none of them wrote anything. */
+export function freshWriteReceiptFromMutations(mutations: readonly unknown[]): FreshWriteReceipt | null {
+  const sources = mergeSourceCommitPositions(
+    mutations.flatMap((mutation) => getMutationResultCommandReceipt(mutation)?.commitPositions ?? []),
+  );
+  return sources.length > 0 ? { observedAtMs: Date.now(), sources } : null;
+}
+
 export function mutationReceiptHeadersFromSources(sources: readonly unknown[]): Record<string, string> {
   let commitPosition: string | undefined;
   const commitEventIds = new Set<string>();
@@ -221,6 +239,13 @@ export function createPermissionGuard(permission: string): MiddlewareHandler<Aut
     }
 
     await next();
+  };
+}
+
+/** The answer, on every way of signing in, once the caller has proved who they are and that User is suspended. */
+export function userUnavailable() {
+  return {
+    error: { code: "user_unavailable", message: t("auth.support.apiSupport.socialLoginRoutes.user.unavailable") },
   };
 }
 

@@ -187,6 +187,10 @@ export async function discoverEbayOffers(
             (offer.lotSize === undefined || offer.lotSize === 1) &&
             condition.complete &&
             Boolean(priceUsd);
+          const ended =
+            offer.status === "UNPUBLISHED" ||
+            listing.listingStatus === "ENDED" ||
+            listing.listingStatus === "EBAY_ENDED";
           return [
             {
               listingId,
@@ -210,6 +214,7 @@ export async function discoverEbayOffers(
                 quantity !== null &&
                 quantity > 0 &&
                 (!condition.certificate || quantity === 1),
+              ...(ended ? { ended } : {}),
             },
           ];
         });

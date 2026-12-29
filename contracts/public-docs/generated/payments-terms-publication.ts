@@ -12,6 +12,6 @@ export const publicPaymentsTermsPublicationRecord = {
   counselApprovalReference: null,
   rolloutJurisdictionsOrProductLimits: [],
   launchRequired: true,
-  contentFingerprint: "sha256:39b5365aaae2cd089c35ff068cfdd55680e97f56397a752264bbb42a5a98cf7a",
+  contentFingerprint: "sha256:a1dd43c0d74479db4567deabb967871e728f2a92d048daea68d39e3083614bd2",
   consentActivatable: false,
 } as const satisfies PublicPolicyPublicationRecord<"payments-terms">;

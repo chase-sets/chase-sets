@@ -3,7 +3,8 @@
 
 use crate::{
     Refused,
-    authored::{Events, Kind, Written, events, paths},
+    authored::{Command, Events, Kind, Written, events, paths},
+    command::Event,
     must, order, sent,
     table::{Table, escaped},
     text,
@@ -24,6 +25,7 @@ pub mod types {
         id: "reference_type_id",
         plural: "Reference Types",
         begin: ("publish", "published"),
+        drafts_end: false,
         order: "name ASC",
         searched: &["key", "name"],
         equal: &[],
@@ -49,6 +51,7 @@ pub mod records {
         id: "reference_record_id",
         plural: "Reference Records",
         begin: ("publish", "published"),
+        drafts_end: false,
         order: "name ASC",
         searched: &["key", "name"],
         equal: &[("type_key", "typeKey")],
@@ -127,6 +130,20 @@ impl Kind for ReferenceType {
             "attributeKeys": order::sorted_unique(keys.collect::<Result<_, _>>()?),
         }))
     }
+}
+
+/// The event that creates the reference type `id` as a body describes it.
+pub fn type_created(id: &str, body: &Value) -> Result<Event, Refused> {
+    created::<ReferenceType>(id, body)
+}
+
+/// The event that creates the reference record `id` as a body describes it.
+pub fn record_created(id: &str, body: &Value) -> Result<Event, Refused> {
+    created::<ReferenceRecord>(id, body)
+}
+
+fn created<K: Kind>(id: &str, body: &Value) -> Result<Event, Refused> {
+    Command::Create(id.to_owned(), K::sent(body)?).decide(None)
 }
 
 /// How one record relates to another.
@@ -244,10 +261,7 @@ fn relationships(sent: Vec<Relationship>) -> Result<Value, Refused> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::authored::{
-        Command,
-        tests::{Life, lives},
-    };
+    use crate::authored::tests::{Life, lives};
 
     fn a_type() -> Value {
         json!({ "key": " Set ", "name": "Set", "attributeKeys": ["code", " Released ", "released"] })

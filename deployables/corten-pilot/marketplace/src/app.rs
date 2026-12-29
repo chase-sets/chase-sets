@@ -31,7 +31,7 @@
 //! | `GET /account?<place>`, `POST /account` | the account's own page and its profile's update (see `account_home`) |
 //! | `GET /account/sessions?<filters>`, `../{id}?<place>`, `POST ../{id}/revoke`, `../{id}/switch` | the user's sessions (see `sessions`) |
 //! | `GET /account/agents`, `../{id}?<place>`, `POST ../{id}/revoke`, `../mandate`, `../webhook`, `../webhook/disable`, `GET /account/agents/consent`, `POST ..`, `GET`, `POST /ucp/oauth/authorize` | the account's connected agents, their writes and an agent's consent (see `agents`) |
-//! | `GET /account/security?<place>`, `POST ..` | the user's names and API keys, and their writes (see `security`) |
+//! | `GET /account/security?<place>`, `POST ..` | the user's password, passkeys, names and API keys, and their writes (see `security`) |
 //! | `GET /account/team?<place>`, `POST ..` | the account's members and invitations, and their writes (see `team`) |
 //! | `GET /account/consents?<place>`, `POST ..` | the user's consent history, and withdrawing a consent (see `consents`) |
 //! | `GET /account/reviews`, `/received?<place>`, `/written?<place>`, `POST ..` | the account's review summary and lists, and reporting a review (see `reviews`) |
@@ -146,6 +146,8 @@ pub struct Config {
     pub search_results_cache: PublicReadCache<SearchResults>,
     pub search_categories_cache: PublicReadCache<Vec<SearchCategory>>,
     pub search_category_cache: PublicReadCache<Option<SearchCategory>>,
+    /// How long a page waits for its cards' printings before it is drawn without them.
+    pub printings_wait: std::time::Duration,
 }
 
 impl Config {
@@ -166,6 +168,7 @@ impl Config {
             search_results_cache: PublicReadCache::default(),
             search_categories_cache: PublicReadCache::default(),
             search_category_cache: PublicReadCache::default(),
+            printings_wait: crate::printing::WAIT,
         }
     }
 
@@ -240,7 +243,7 @@ pub mod url {
     pub use consents::Consents;
     pub use desk::Desk;
     pub use desk_offers::DeskOffers;
-    pub use ebay::{EbayConnect, EbayMatches, EbayNewListings, EbayOrders};
+    pub use ebay::{EbayConnect, EbayLabels, EbayMatches, EbayNewListings, EbayOrders};
     pub use guest_claims::GuestClaim;
     pub use guest_payments::{GuestPayment, GuestPaymentStatus};
     pub use home::{FakeCdnAsset, Home, Sitemap, SitemapPage, SocialSignIn};
@@ -939,7 +942,7 @@ pub mod url {
         pub struct OAuthAuthorize;
     }
 
-    /// The user's security page (Identity's `account-security`): its names and its API keys. Every
+    /// The user's security page (Identity's `account-security`): its password, passkeys, names and API keys. Every
     /// write posts to the page itself, which answers a key's create or rotate with its secret, so
     /// a reload asks the API again (which then says the secret cannot be shown) instead of
     /// loading another address. Every handler takes a `SecurityOwner` (`security.manage`).
@@ -1571,6 +1574,14 @@ pub mod url {
             pub id: &'a str,
             #[route(query)]
             pub place: crate::ebay_matches::Place,
+        }
+
+        /// Listings made on eBay without a custom label. A post asks for the list, or confirms labels from it.
+        #[route("/account/channels/ebay/{id}/labels", get = crate::ebay_labels::page, post = crate::ebay_labels::write, no_store)]
+        pub struct EbayLabels<'a> {
+            pub id: &'a str,
+            #[route(query)]
+            pub place: crate::ebay_labels::Place,
         }
 
         /// What the seller has for sale here and eBay does not. A post asks Channels to list it there.

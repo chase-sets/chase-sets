@@ -1,0 +1,673 @@
+[
+  {
+    "providerKey": "mtgjson",
+    "profileKey": "mtg-card-reference-data",
+    "profileVersion": "2026.06.19",
+    "unitKey": "mtgjson:mtg:single-card:reference-data",
+    "productDomain": "mtg",
+    "displayName": "MTGJSON",
+    "normalizedKind": "magic-card-print",
+    "catalogFieldMapping": {
+      "blueprintKey": "magic-card-print",
+      "categoryKey": "magic-card-prints",
+      "fieldKeys": {
+        "cardNumber": "card-number",
+        "cardName": "card-name",
+        "set": "set",
+        "expansion": "set",
+        "rarity": "rarity",
+        "cardVariant": "card-variant",
+        "cardIllustrator": "card-illustrator",
+        "releaseYear": "release-year"
+      }
+    }
+  },
+  {
+    "providerKey": "mtgjson",
+    "profileKey": "mtg-set-reference-data",
+    "profileVersion": "2026.06.19",
+    "unitKey": "mtgjson:mtg:set:reference-data",
+    "productDomain": "mtg",
+    "displayName": "MTGJSON Set Reference",
+    "normalizedKind": "magic-set-reference",
+    "catalogFieldMapping": {
+      "blueprintKey": "magic-set-reference",
+      "categoryKey": "magic-sets",
+      "fieldKeys": {
+        "cardNumber": "set-code",
+        "cardName": "set-name",
+        "set": "set",
+        "expansion": "set",
+        "rarity": "set-type",
+        "cardVariant": "set-type",
+        "cardIllustrator": "publisher",
+        "releaseYear": "release-year"
+      }
+    }
+  },
+  {
+    "providerKey": "lorcanajson",
+    "profileKey": "lorcana-card-reference-data",
+    "profileVersion": "2026.06.23",
+    "unitKey": "lorcanajson:lorcana:single-card:reference-data",
+    "productDomain": "lorcana",
+    "displayName": "LorcanaJSON",
+    "normalizedKind": "lorcana-card-print",
+    "catalogFieldMapping": {
+      "blueprintKey": "lorcana-card-print",
+      "categoryKey": "lorcana-card-prints",
+      "fieldKeys": {
+        "cardNumber": "card-number",
+        "cardName": "card-name",
+        "set": "set",
+        "expansion": "set",
+        "rarity": "rarity",
+        "cardVariant": "card-type",
+        "cardIllustrator": "publisher",
+        "releaseYear": "release-year"
+      }
+    }
+  },
+  {
+    "providerKey": "lorcanajson",
+    "profileKey": "lorcana-set-reference-data",
+    "profileVersion": "2026.06.23",
+    "unitKey": "lorcanajson:lorcana:set:reference-data",
+    "productDomain": "lorcana",
+    "displayName": "LorcanaJSON Set Reference",
+    "normalizedKind": "lorcana-set-reference",
+    "catalogFieldMapping": {
+      "blueprintKey": "lorcana-set-reference",
+      "categoryKey": "lorcana-sets",
+      "fieldKeys": {
+        "cardNumber": "set-code",
+        "cardName": "set-name",
+        "set": "set",
+        "expansion": "set",
+        "rarity": "set-type",
+        "cardVariant": "set-type",
+        "cardIllustrator": "publisher",
+        "releaseYear": "release-year"
+      }
+    }
+  },
+  {
+    "providerKey": "lorcast",
+    "profileKey": "lorcana-card-reference-data",
+    "profileVersion": "2026.06.23",
+    "unitKey": "lorcast:lorcana:single-card:reference-data",
+    "productDomain": "lorcana",
+    "displayName": "Lorcast",
+    "normalizedKind": "lorcana-card-print",
+    "catalogFieldMapping": {
+      "blueprintKey": "lorcana-card-print",
+      "categoryKey": "lorcana-card-prints",
+      "fieldKeys": {
+        "cardNumber": "card-number",
+        "cardName": "card-name",
+        "set": "set",
+        "expansion": "set",
+        "rarity": "rarity",
+        "cardVariant": "card-type",
+        "cardIllustrator": "publisher",
+        "releaseYear": "release-year"
+      }
+    }
+  },
+  {
+    "providerKey": "lorcast",
+    "profileKey": "lorcana-set-reference-data",
+    "profileVersion": "2026.06.23",
+    "unitKey": "lorcast:lorcana:set:reference-data",
+    "productDomain": "lorcana",
+    "displayName": "Lorcast Set Reference",
+    "normalizedKind": "lorcana-set-reference",
+    "catalogFieldMapping": {
+      "blueprintKey": "lorcana-set-reference",
+      "categoryKey": "lorcana-sets",
+      "fieldKeys": {
+        "cardNumber": "set-code",
+        "cardName": "set-name",
+        "set": "set",
+        "expansion": "set",
+        "rarity": "set-type",
+        "cardVariant": "set-type",
+        "cardIllustrator": "publisher",
+        "releaseYear": "release-year"
+      }
+    }
+  },
+  {
+    "providerKey": "scryfall",
+    "profileKey": "mtg-card-print-reference-data",
+    "profileVersion": "2026.06.19",
+    "unitKey": "scryfall:mtg:single-card:reference-data",
+    "productDomain": "mtg",
+    "displayName": "Scryfall",
+    "normalizedKind": "magic-card-print",
+    "catalogFieldMapping": {
+      "blueprintKey": "magic-card-print",
+      "categoryKey": "magic-card-prints",
+      "fieldKeys": {
+        "cardNumber": "card-number",
+        "cardName": "card-name",
+        "set": "set",
+        "expansion": "set",
+        "rarity": "rarity",
+        "cardVariant": "card-variant",
+        "cardIllustrator": "card-illustrator",
+        "releaseYear": "release-year"
+      }
+    }
+  },
+  {
+    "providerKey": "scryfall",
+    "profileKey": "mtg-card-image-evidence",
+    "profileVersion": "2026.06.19",
+    "unitKey": "scryfall:mtg:single-card:image-evidence",
+    "productDomain": "mtg",
+    "displayName": "Scryfall Image Evidence",
+    "normalizedKind": "magic-card-print",
+    "catalogFieldMapping": {
+      "blueprintKey": "magic-card-print",
+      "categoryKey": "magic-card-prints",
+      "fieldKeys": {
+        "cardNumber": "card-number",
+        "cardName": "card-name",
+        "set": "set",
+        "expansion": "set",
+        "rarity": "rarity",
+        "cardVariant": "card-variant",
+        "cardIllustrator": "card-illustrator",
+        "releaseYear": "release-year"
+      }
+    }
+  },
+  {
+    "providerKey": "scrydex",
+    "profileKey": "one-piece-card-print-source-observation",
+    "profileVersion": "2026.06.22",
+    "unitKey": "scrydex:one-piece:single-card:source-observation-import",
+    "productDomain": "one-piece",
+    "displayName": "Scrydex One Piece Cards",
+    "normalizedKind": "one-piece-card-print",
+    "catalogFieldMapping": {
+      "blueprintKey": "one-piece-card-print",
+      "categoryKey": "one-piece-card-prints",
+      "fieldKeys": {
+        "cardNumber": "card-number",
+        "cardName": "card-name",
+        "set": "set",
+        "expansion": "set",
+        "rarity": "rarity",
+        "cardVariant": "card-type",
+        "cardIllustrator": "publisher",
+        "releaseYear": "release-year"
+      }
+    }
+  },
+  {
+    "providerKey": "scrydex",
+    "profileKey": "one-piece-set-reference-data",
+    "profileVersion": "2026.06.22",
+    "unitKey": "scrydex:one-piece:set:reference-data",
+    "productDomain": "one-piece",
+    "displayName": "Scrydex One Piece Set Reference",
+    "normalizedKind": "one-piece-set-reference",
+    "catalogFieldMapping": {
+      "blueprintKey": "one-piece-set-reference",
+      "categoryKey": "one-piece-sets",
+      "fieldKeys": {
+        "cardNumber": "set-code",
+        "cardName": "set-name",
+        "set": "set",
+        "expansion": "set",
+        "rarity": "set-type",
+        "cardVariant": "set-type",
+        "cardIllustrator": "publisher",
+        "releaseYear": "release-year"
+      }
+    }
+  },
+  {
+    "providerKey": "scrydex",
+    "profileKey": "one-piece-sealed-product-source-observation",
+    "profileVersion": "2026.06.22",
+    "unitKey": "scrydex:one-piece:sealed-product:source-observation-import",
+    "productDomain": "one-piece",
+    "displayName": "Scrydex One Piece Sealed Products",
+    "normalizedKind": "one-piece-sealed-product",
+    "catalogFieldMapping": {
+      "blueprintKey": "one-piece-sealed-product",
+      "categoryKey": "one-piece-sealed-products",
+      "fieldKeys": {
+        "cardNumber": "sealed-product-number",
+        "cardName": "sealed-product-name",
+        "set": "set",
+        "expansion": "set",
+        "rarity": "product-kind",
+        "cardVariant": "sealed-product-form",
+        "cardIllustrator": "publisher",
+        "releaseYear": "release-year",
+        "packCount": "pack-count"
+      }
+    }
+  },
+  {
+    "providerKey": "scrydex",
+    "profileKey": "lorcana-card-print-source-observation",
+    "profileVersion": "2026.06.23",
+    "unitKey": "scrydex:lorcana:single-card:source-observation-import",
+    "productDomain": "lorcana",
+    "displayName": "Scrydex Lorcana Cards",
+    "normalizedKind": "lorcana-card-print",
+    "catalogFieldMapping": {
+      "blueprintKey": "lorcana-card-print",
+      "categoryKey": "lorcana-card-prints",
+      "fieldKeys": {
+        "cardNumber": "card-number",
+        "cardName": "card-name",
+        "set": "set",
+        "expansion": "set",
+        "rarity": "rarity",
+        "cardVariant": "card-type",
+        "cardIllustrator": "publisher",
+        "releaseYear": "release-year"
+      }
+    }
+  },
+  {
+    "providerKey": "scrydex",
+    "profileKey": "lorcana-set-reference-data",
+    "profileVersion": "2026.06.23",
+    "unitKey": "scrydex:lorcana:set:reference-data",
+    "productDomain": "lorcana",
+    "displayName": "Scrydex Lorcana Set Reference",
+    "normalizedKind": "lorcana-set-reference",
+    "catalogFieldMapping": {
+      "blueprintKey": "lorcana-set-reference",
+      "categoryKey": "lorcana-sets",
+      "fieldKeys": {
+        "cardNumber": "set-code",
+        "cardName": "set-name",
+        "set": "set",
+        "expansion": "set",
+        "rarity": "set-type",
+        "cardVariant": "set-type",
+        "cardIllustrator": "publisher",
+        "releaseYear": "release-year"
+      }
+    }
+  },
+  {
+    "providerKey": "scrydex",
+    "profileKey": "lorcana-sealed-product-source-observation",
+    "profileVersion": "2026.06.23",
+    "unitKey": "scrydex:lorcana:sealed-product:source-observation-import",
+    "productDomain": "lorcana",
+    "displayName": "Scrydex Lorcana Sealed Products",
+    "normalizedKind": "lorcana-sealed-product",
+    "catalogFieldMapping": {
+      "blueprintKey": "lorcana-sealed-product",
+      "categoryKey": "lorcana-sealed-products",
+      "fieldKeys": {
+        "cardNumber": "sealed-product-number",
+        "cardName": "sealed-product-name",
+        "set": "set",
+        "expansion": "set",
+        "rarity": "product-kind",
+        "cardVariant": "sealed-product-form",
+        "cardIllustrator": "publisher",
+        "releaseYear": "release-year",
+        "packCount": "pack-count"
+      }
+    }
+  },
+  {
+    "providerKey": "ygoprodeck",
+    "profileKey": "yugioh-card-print-reference-data",
+    "profileVersion": "2026.12.23",
+    "unitKey": "ygoprodeck:yugioh:single-card:reference-data",
+    "productDomain": "yugioh",
+    "displayName": "YGOPRODeck",
+    "normalizedKind": "yugioh-card-print",
+    "catalogFieldMapping": {
+      "blueprintKey": "yugioh-card-print",
+      "categoryKey": "yugioh-card-prints",
+      "fieldKeys": {
+        "cardNumber": "card-number",
+        "cardName": "card-name",
+        "set": "set",
+        "expansion": "set",
+        "rarity": "rarity",
+        "cardVariant": "card-type",
+        "cardIllustrator": "publisher",
+        "releaseYear": "release-year"
+      }
+    }
+  },
+  {
+    "providerKey": "ygoprodeck",
+    "profileKey": "yugioh-set-reference-data",
+    "profileVersion": "2026.10.18",
+    "unitKey": "ygoprodeck:yugioh:set:reference-data",
+    "productDomain": "yugioh",
+    "displayName": "YGOPRODeck Set Reference",
+    "normalizedKind": "yugioh-set-reference",
+    "catalogFieldMapping": {
+      "blueprintKey": "yugioh-set-reference",
+      "categoryKey": "yugioh-sets",
+      "fieldKeys": {
+        "cardNumber": "set-code",
+        "cardName": "set-name",
+        "set": "set",
+        "expansion": "set",
+        "rarity": "set-type",
+        "cardVariant": "set-type",
+        "cardIllustrator": "publisher",
+        "releaseYear": "release-year"
+      }
+    }
+  },
+  {
+    "providerKey": "ygojson",
+    "profileKey": "yugioh-set-reference-data",
+    "profileVersion": "2026.10.25",
+    "unitKey": "ygojson:yugioh:set:reference-data",
+    "productDomain": "yugioh",
+    "displayName": "YGOJSON",
+    "normalizedKind": "yugioh-set-reference",
+    "catalogFieldMapping": {
+      "blueprintKey": "yugioh-set-reference",
+      "categoryKey": "yugioh-sets",
+      "fieldKeys": {
+        "cardNumber": "set-code",
+        "cardName": "set-name",
+        "set": "set",
+        "expansion": "set",
+        "rarity": "set-type",
+        "cardVariant": "set-type",
+        "cardIllustrator": "publisher",
+        "releaseYear": "release-year"
+      }
+    }
+  },
+  {
+    "providerKey": "ygojson",
+    "profileKey": "yugioh-sealed-product-reference-data",
+    "profileVersion": "2026.12.16",
+    "unitKey": "ygojson:yugioh:sealed-product:reference-data",
+    "productDomain": "yugioh",
+    "displayName": "YGOJSON Sealed Products",
+    "normalizedKind": "yugioh-sealed-product",
+    "catalogFieldMapping": {
+      "blueprintKey": "yugioh-sealed-product",
+      "categoryKey": "yugioh-sealed-products",
+      "fieldKeys": {
+        "cardNumber": "sealed-product-number",
+        "cardName": "sealed-product-name",
+        "set": "set",
+        "expansion": "set",
+        "rarity": "product-kind",
+        "cardVariant": "sealed-product-form",
+        "cardIllustrator": "publisher",
+        "releaseYear": "release-year",
+        "packCount": "pack-count"
+      }
+    }
+  },
+  {
+    "providerKey": "tcgdex",
+    "profileKey": "pokemon-tcg",
+    "profileVersion": "2026.06.03",
+    "unitKey": "tcgdex:pokemon:single-card:source-observation-import",
+    "productDomain": "pokemon",
+    "displayName": "TCGdex",
+    "normalizedKind": "pokemon-card",
+    "catalogFieldMapping": {
+      "blueprintKey": "pokemon-card-single",
+      "categoryKey": "singles",
+      "fieldKeys": {
+        "cardNumber": "card-number",
+        "cardName": "card-name",
+        "expansion": "expansion",
+        "rarity": "rarity",
+        "cardVariant": "card-variant",
+        "cardIllustrator": "card-illustrator",
+        "releaseYear": "release-year"
+      }
+    }
+  },
+  {
+    "providerKey": "tcgplayer",
+    "profileKey": "mtg-single-card-product-sku",
+    "profileVersion": "2026.06.19",
+    "unitKey": "tcgplayer:mtg:single-card:source-observation-import",
+    "productDomain": "mtg",
+    "displayName": "TCGplayer Magic Single Cards",
+    "normalizedKind": "provider-product",
+    "catalogFieldMapping": {
+      "blueprintKey": "magic-card-print",
+      "categoryKey": "magic-card-prints",
+      "fieldKeys": {
+        "cardNumber": "card-number",
+        "cardName": "card-name",
+        "set": "set",
+        "expansion": "set",
+        "rarity": "rarity",
+        "cardVariant": "card-variant",
+        "cardIllustrator": "card-illustrator",
+        "releaseYear": "release-year"
+      }
+    }
+  },
+  {
+    "providerKey": "tcgplayer",
+    "profileKey": "mtg-sealed-product-sku",
+    "profileVersion": "2026.06.19",
+    "unitKey": "tcgplayer:mtg:sealed-product:source-observation-import",
+    "productDomain": "mtg",
+    "displayName": "TCGplayer Magic Sealed Products",
+    "normalizedKind": "magic-sealed-product",
+    "catalogFieldMapping": {
+      "blueprintKey": "magic-sealed-product",
+      "categoryKey": "magic-sealed-products",
+      "fieldKeys": {
+        "cardNumber": "card-number",
+        "cardName": "card-name",
+        "set": "set",
+        "expansion": "set",
+        "rarity": "rarity",
+        "cardVariant": "card-variant",
+        "cardIllustrator": "card-illustrator",
+        "releaseYear": "release-year",
+        "packCount": "pack-count"
+      }
+    }
+  },
+  {
+    "providerKey": "tcgplayer",
+    "profileKey": "yugioh-single-card-product-sku",
+    "profileVersion": "2026.06.20",
+    "unitKey": "tcgplayer:yugioh:single-card:source-observation-import",
+    "productDomain": "yugioh",
+    "displayName": "TCGplayer Yu-Gi-Oh Single Cards",
+    "normalizedKind": "provider-product",
+    "catalogFieldMapping": {
+      "blueprintKey": "yugioh-card-print",
+      "categoryKey": "yugioh-card-prints",
+      "fieldKeys": {
+        "cardNumber": "card-number",
+        "cardName": "card-name",
+        "set": "set",
+        "expansion": "set",
+        "rarity": "rarity",
+        "cardVariant": "card-variant",
+        "cardIllustrator": "card-illustrator",
+        "releaseYear": "release-year"
+      }
+    }
+  },
+  {
+    "providerKey": "tcgplayer",
+    "profileKey": "one-piece-single-card-product-sku",
+    "profileVersion": "2026.06.22",
+    "unitKey": "tcgplayer:one-piece:single-card:source-observation-import",
+    "productDomain": "one-piece",
+    "displayName": "TCGplayer One Piece Single Cards",
+    "normalizedKind": "provider-product",
+    "catalogFieldMapping": {
+      "blueprintKey": "one-piece-card-print",
+      "categoryKey": "one-piece-card-prints",
+      "fieldKeys": {
+        "cardNumber": "card-number",
+        "cardName": "card-name",
+        "set": "set",
+        "expansion": "set",
+        "rarity": "rarity",
+        "cardVariant": "card-variant",
+        "cardIllustrator": "publisher",
+        "releaseYear": "release-year"
+      }
+    }
+  },
+  {
+    "providerKey": "tcgplayer",
+    "profileKey": "one-piece-sealed-product-sku",
+    "profileVersion": "2026.06.23",
+    "unitKey": "tcgplayer:one-piece:sealed-product:source-observation-import",
+    "productDomain": "one-piece",
+    "displayName": "TCGplayer One Piece Sealed Products",
+    "normalizedKind": "provider-product",
+    "catalogFieldMapping": {
+      "blueprintKey": "one-piece-sealed-product",
+      "categoryKey": "one-piece-sealed-products",
+      "fieldKeys": {
+        "cardNumber": "sealed-product-number",
+        "cardName": "sealed-product-name",
+        "set": "set",
+        "expansion": "set",
+        "rarity": "rarity",
+        "cardVariant": "sealed-product-form",
+        "cardIllustrator": "publisher",
+        "releaseYear": "release-year"
+      }
+    }
+  },
+  {
+    "providerKey": "tcgplayer",
+    "profileKey": "lorcana-single-card-product-sku",
+    "profileVersion": "2026.06.23",
+    "unitKey": "tcgplayer:lorcana:single-card:source-observation-import",
+    "productDomain": "lorcana",
+    "displayName": "TCGplayer Lorcana Single Cards",
+    "normalizedKind": "provider-product",
+    "catalogFieldMapping": {
+      "blueprintKey": "lorcana-card-print",
+      "categoryKey": "lorcana-card-prints",
+      "fieldKeys": {
+        "cardNumber": "card-number",
+        "cardName": "card-name",
+        "set": "set",
+        "expansion": "set",
+        "rarity": "rarity",
+        "cardVariant": "card-type",
+        "cardIllustrator": "publisher",
+        "releaseYear": "release-year"
+      }
+    }
+  },
+  {
+    "providerKey": "tcgplayer",
+    "profileKey": "lorcana-sealed-product-sku",
+    "profileVersion": "2026.06.23",
+    "unitKey": "tcgplayer:lorcana:sealed-product:source-observation-import",
+    "productDomain": "lorcana",
+    "displayName": "TCGplayer Lorcana Sealed Products",
+    "normalizedKind": "provider-product",
+    "catalogFieldMapping": {
+      "blueprintKey": "lorcana-sealed-product",
+      "categoryKey": "lorcana-sealed-products",
+      "fieldKeys": {
+        "cardNumber": "sealed-product-number",
+        "cardName": "sealed-product-name",
+        "set": "set",
+        "expansion": "set",
+        "rarity": "product-kind",
+        "cardVariant": "sealed-product-form",
+        "cardIllustrator": "publisher",
+        "releaseYear": "release-year",
+        "packCount": "pack-count"
+      }
+    }
+  },
+  {
+    "providerKey": "tcgplayer",
+    "profileKey": "lorcana-sealed-product-sku",
+    "profileVersion": "2026.11.15",
+    "unitKey": "tcgplayer:lorcana:sealed-product:source-observation-import",
+    "productDomain": "lorcana",
+    "displayName": "TCGplayer Lorcana Sealed Products",
+    "normalizedKind": "lorcana-sealed-product",
+    "catalogFieldMapping": {
+      "blueprintKey": "lorcana-sealed-product",
+      "categoryKey": "lorcana-sealed-products",
+      "fieldKeys": {
+        "cardNumber": "sealed-product-number",
+        "cardName": "sealed-product-name",
+        "set": "set",
+        "expansion": "set",
+        "rarity": "product-kind",
+        "cardVariant": "sealed-product-form",
+        "cardIllustrator": "publisher",
+        "releaseYear": "release-year",
+        "packCount": "pack-count"
+      }
+    }
+  },
+  {
+    "providerKey": "tcgplayer",
+    "profileKey": "pokemon-single-card-product-sku",
+    "profileVersion": "2026.06.05",
+    "unitKey": "tcgplayer:pokemon:single-card:source-observation-import",
+    "productDomain": "pokemon",
+    "displayName": "TCGplayer Pokemon Single Cards",
+    "normalizedKind": "provider-product",
+    "catalogFieldMapping": {
+      "blueprintKey": "pokemon-card-single",
+      "categoryKey": "singles",
+      "fieldKeys": {
+        "cardNumber": "card-number",
+        "cardName": "card-name",
+        "expansion": "expansion",
+        "rarity": "rarity",
+        "cardVariant": "card-variant",
+        "cardIllustrator": "card-illustrator",
+        "releaseYear": "release-year"
+      }
+    }
+  },
+  {
+    "providerKey": "tcgplayer",
+    "profileKey": "pokemon-sealed-product-sku",
+    "profileVersion": "2026.07.13",
+    "unitKey": "tcgplayer:pokemon:sealed-product:source-observation-import",
+    "productDomain": "pokemon",
+    "displayName": "TCGplayer Pokemon Sealed Products",
+    "normalizedKind": "pokemon-sealed-product",
+    "catalogFieldMapping": {
+      "blueprintKey": "pokemon-sealed-product",
+      "categoryKey": "sealed-products",
+      "fieldKeys": {
+        "cardNumber": "card-number",
+        "cardName": "card-name",
+        "expansion": "expansion",
+        "rarity": "rarity",
+        "cardVariant": "card-variant",
+        "cardIllustrator": "card-illustrator",
+        "releaseYear": "release-year",
+        "packCount": "pack-count"
+      }
+    }
+  }
+]

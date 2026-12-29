@@ -103,7 +103,7 @@ A **Postage Operation** is Fulfillment's durable provider-command receipt for a 
 Notes:
 
 - `ambiguous` means provider invocation may have occurred and no reissue is authorized. The reconciliation job asks the provider for a Shipment purchase's label by the operation's key: it attaches one it finds, and closes the operation when there is still none 30 minutes later. It asks how the refund of a `void-label` or `orphan-label-void` stands before it requests one, and closes one whose postage account has not been the configured one for 48 hours.
-- `orphan-label-void` gives back a label bought for a Shipment that takes no label any more, because it was cancelled or already has another one, and a label the provider sold without the insurance the purchase asked for. The label never becomes a Shipment fact, so the seller is not charged for it and its refund changes only the operation. It closes as `failed-safe` when the provider refuses the refund, when the postage account that bought the label has not been the configured one for 48 hours, and when the Shipment uses the label after all.
+- `orphan-label-void` gives back a label bought for a Shipment that takes no label any more, because it was cancelled or already has another one, and a label the provider sold without the insurance the purchase asked for. The label never becomes a Shipment fact, so the seller is not charged for it and its refund changes only the operation. It closes as `failed-safe` when the provider refuses the refund, when the postage account that bought the label has not been the configured one for 48 hours, and when the Shipment uses the label after all. A TCGplayer or eBay order's label sold that way gets an ordinary `void-label` instead, and its seller's hold goes back with the purchase's closing.
 - `failed-safe` means the operation no longer holds its label target, so a new one may start. A purchase closed this way bought nothing, or its label was voided since.
 - `confirming` is a client read-only state while a keyed owner receipt is absent or unavailable.
 - `effect-applied` means the matching subject fact is authoritative; it is the only provider-operation success state exposed by recovery.
@@ -226,6 +226,7 @@ Notes:
 
 - Intake establishes platform custody; carrier `Delivered` alone does not.
 - Completion requires the facility, station, operator, receipt timestamp, package and seal condition, custody identifier, private evidence, and at least one expected or discrepancy state.
+- When the package was received, when a photo was uploaded, and when the intake was completed are separate times. Photos may be uploaded any time up to completion, also when the package arrived much earlier.
 - Duplicate and racing scans preserve one completion and return the accepted custody result.
 - A correction never replaces prior evidence; it appends a reasoned, permissioned fact.
 

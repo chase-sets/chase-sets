@@ -25,11 +25,13 @@ import {
   consumeChallenge,
   getPasswordCredentialByUserId,
   upsertPasskeyCredential,
+  upgradePasswordCredentialHash,
   upsertPasswordCredential,
 } from "../auth-support/store";
 import { verifyPasskeyRegistration } from "../auth-support/webauthn";
 import { getSafeSameSitePath } from "../auth-support/same-site-path";
 import { startInteractiveAuth, type AuthServices } from "../runtime-support/services";
+import { isUserUnavailable, UserUnavailableError } from "../runtime-support/user-availability";
 import {
   createIdentityMutations,
   createOwnedUserDisplayName,
@@ -39,6 +41,7 @@ import {
   readRegistrationConsentRejection,
   readIdentityDisplayNameRejection,
   resolveUnaffirmedRegistrationConsent,
+  userUnavailable,
   type AuthApiApp,
 } from "./support";
 import { qualifiesForFoundersWindow, screenRegistrationEmailDomain } from "./registration-gates";
@@ -83,6 +86,18 @@ function invitationTokenExpiresAt(invitationExpiresAt: string, magicLinkTtlMs: n
   return new Date(Math.min(Date.now() + magicLinkTtlMs, Date.parse(invitationExpiresAt))).toISOString();
 }
 
+/**
+ * The marketplace has the invitation page, so a link asked for from another site (admin) still opens
+ * there. Without a usable marketplace origin the link stays on the site that asked for it.
+ */
+function invitationPageOrigin(request: Request) {
+  const marketplace = URL.parse(process.env.CHASE_SETS_MARKETPLACE_ORIGIN?.trim() ?? "");
+  const usable =
+    marketplace?.protocol === "https:" ||
+    (marketplace?.protocol === "http:" && ["localhost", "127.0.0.1"].includes(marketplace.hostname));
+  return marketplace && usable ? marketplace.origin : resolvePublicRequestOrigin(request);
+}
+
 function buildInvitationAcceptanceLink(
   request: Request,
   input: Readonly<{
@@ -91,7 +106,7 @@ function buildInvitationAcceptanceLink(
     landingPath: unknown;
   }>,
 ) {
-  const origin = resolvePublicRequestOrigin(request);
+  const origin = invitationPageOrigin(request);
   const fallback = `/invite/${encodeURIComponent(input.invitationId)}`;
   let url = new URL(safeLandingPath(input.landingPath, fallback), origin);
   if (url.origin !== origin) {
@@ -295,6 +310,7 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
         }
         return c.json(result);
       } catch (error) {
+        if (error instanceof UserUnavailableError) return c.json(userUnavailable(), 403);
         if (error instanceof InvitationAttemptError)
           return c.json(
             { error: { code: error.code, message: t("auth.invitationAttempt.safeRecovery") } },
@@ -360,6 +376,7 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
 
     // Read before the passkey ceremony so a failed wave lookup cannot spend the challenge.
     const existingUser = await services.identity.getUserByEmail(invitation.email);
+    if (isUserUnavailable(existingUser)) return c.json(userUnavailable(), 403);
     const foundersBetaAccessStartedAt =
       !existingUser && (await qualifiesForFoundersWindow(services, invitation.email))
         ? new Date().toISOString()
@@ -443,10 +460,10 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
       });
     } else if (existingPasswordCredential && existingPasswordVerification?.upgradedHash) {
       // Transparent migration: strengthen a legacy/weak hash on this successful verify.
-      await upsertPasswordCredential(services.db, {
+      await upgradePasswordCredentialHash(services.db, {
         credentialId: existingPasswordCredential.credential_id,
-        userId: existingPasswordCredential.user_id,
-        secretHash: existingPasswordVerification.upgradedHash,
+        verifiedHash: existingPasswordCredential.secret_hash,
+        upgradedHash: existingPasswordVerification.upgradedHash,
       });
     }
 
