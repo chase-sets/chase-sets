@@ -193,7 +193,7 @@ fn the_rules_are_the_incumbent_text() {
             ITEM,
             "function normalizeOptionalText(",
             "",
-            0xfd1d_9905_b351_e4a0,
+            0xad5d_128b_a2ce_f9c2,
         ),
         (
             COST,

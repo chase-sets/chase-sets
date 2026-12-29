@@ -281,13 +281,13 @@ fn the_rules_are_the_incumbent_text() {
             attempts,
             "function validateReceipt(",
             "export function createInventoryMutationRuntime(",
-            0x30bf_0b9f_f160_b8bf,
+            0x2724_84a2_f423_5a14,
         ),
         (
             attempts,
             "  async function execute<T>(",
             "  async function read(",
-            0x4e29_c24d_963b_4aca,
+            0x5f69_bfd1_25ef_86ef,
         ),
         (
             attempts,
