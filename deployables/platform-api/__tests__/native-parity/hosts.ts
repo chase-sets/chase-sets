@@ -36,6 +36,8 @@ export function composeTypeScriptApi(urls: ContextUrls) {
     port: 6182,
   });
   const processorGateway = createFakePaymentProcessorGateway();
+  const delivery = { baseUrl: photos, allowLocal: false };
+  const noFiles = () => Promise.reject(new Error("photos are not kept here"));
   const runtime = createPlatformApiHost({
     pools,
     hostPorts: {
@@ -43,7 +45,8 @@ export function composeTypeScriptApi(urls: ContextUrls) {
       processorGateway,
       paymentProcessorPublicConfiguration: processorGateway.getPublicConfiguration(),
       moneyMovementGateway: createFakeMoneyMovementGateway(),
-      listingPhotoDelivery: { baseUrl: photos, allowLocal: false },
+      listingPhotoDelivery: delivery,
+      listingPhotoStorage: { getObject: noFiles, putObject: noFiles, publicDelivery: delivery },
     },
   });
   // As the worker does, a tail without an event for the group is saved at once.

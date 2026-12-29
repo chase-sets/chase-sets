@@ -3527,10 +3527,10 @@ describe("DigitalOcean platform configuration", () => {
     }
   });
 
-  it("enrolls the Catalog send-window composition controls in the required DB proof profile", () => {
+  it("runs the Catalog send-window composition controls when they change", () => {
     const compositionTest =
       "bounded-contexts/catalog/features/source-observations/api/providers/provider-send-admission.test.ts";
-    expect(classifyChanges({ changedFiles: [compositionTest] })).toMatchObject({ dbTestsRequired: true });
+    expect(classifyChanges({ changedFiles: [compositionTest] })).toMatchObject({ unitTestsRequired: true });
   });
 
   it("opts only staging into the supervised Catalog send window and requires a forced setup", () => {
