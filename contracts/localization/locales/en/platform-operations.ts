@@ -630,6 +630,7 @@ export const platformOperationsEnglishTranslations = {
   "platformOperations.operationsAttention.source.supportRequestDeadline": "Support case",
   "platformOperations.operationsAttention.source.platformFeedbackUnreviewed": "Platform feedback",
   "platformOperations.operationsAttention.source.orderPaymentOverdue": "Unpaid order",
+  "platformOperations.operationsAttention.source.paymentFraudSignal": "Fraud signal",
   "platformOperations.operationsAttention.summary.poisonEvent":
     "Poison event {eventType} on {projectionKey} (retried {retryCount})",
   "platformOperations.operationsAttention.summary.blockedStream":
@@ -641,4 +642,10 @@ export const platformOperationsEnglishTranslations = {
   "platformOperations.operationsAttention.summary.feedbackUnreviewed": "Unreviewed {topic} feedback",
   "platformOperations.operationsAttention.summary.orderPaymentOverdue":
     "Order {reference} is unpaid past its payment deadline. Its items stay reserved until the payment is settled or the order is cancelled.",
+  "platformOperations.operationsAttention.summary.fraudWarning":
+    "Fraud warning on payment {payment}, orders: {orders}. Stop any shipment that has not left and check whether the payment was refunded.",
+  "platformOperations.operationsAttention.summary.fraudReviewOpened":
+    "Fraud review opened on payment {payment}, orders: {orders}. Hold any shipment that has not left until the review closes.",
+  "platformOperations.operationsAttention.summary.fraudReviewClosed":
+    "Fraud review closed on payment {payment}, orders: {orders}. Check the result with the payment processor before shipping.",
 } as const;

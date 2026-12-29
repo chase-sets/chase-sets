@@ -2252,3 +2252,66 @@ export async function recordPaymentReconciliationRun(
     ],
   );
 }
+
+export type PaymentFraudSignal = Readonly<{
+  event_id: string;
+  kind: "warning" | "review-opened" | "review-closed";
+  payment_id: string;
+  order_ids: readonly string[];
+  received_at: string;
+}>;
+
+/**
+ * The processor's fraud signals for staff, newest first: early fraud warnings
+ * and closed reviews recorded since `receivedAfter`, and reviews opened since
+ * `openReviewAfter` that have not closed. Read from Payments' own events, so a
+ * projection replay cannot repeat one. The processor's texts and references and
+ * the buyer are left out.
+ */
+export async function listPaymentFraudSignals(
+  db: PgQueryable,
+  params: Readonly<{ receivedAfter: string; openReviewAfter: string; limit: number }>,
+): Promise<Readonly<{ items: readonly PaymentFraudSignal[]; total: number | "unknown" }>> {
+  const result = await db.query<Omit<PaymentFraudSignal, "received_at"> & Readonly<{ received_at: Date | string }>>(
+    `SELECT
+       signal.event_id,
+       CASE signal.event_type
+         WHEN 'payments.payment-fraud-warning-received' THEN 'warning'
+         WHEN 'payments.payment-fraud-review-opened' THEN 'review-opened'
+         ELSE 'review-closed'
+       END AS kind,
+       signal.payload ->> 'paymentId' AS payment_id,
+       COALESCE(signal.payload -> 'orderIds', '[]'::jsonb) AS order_ids,
+       signal.occurred_at AS received_at
+     FROM event_store_events AS signal
+     WHERE signal.event_type IN (
+         'payments.payment-fraud-warning-received',
+         'payments.payment-fraud-review-opened',
+         'payments.payment-fraud-review-closed'
+       )
+       AND signal.occurred_at >= CASE signal.event_type
+         WHEN 'payments.payment-fraud-review-opened' THEN $2::timestamptz
+         ELSE $1::timestamptz
+       END
+       AND NOT (
+         signal.event_type = 'payments.payment-fraud-review-opened'
+         AND EXISTS (
+           SELECT 1
+           FROM event_store_events AS closed
+           WHERE closed.stream_id = signal.stream_id
+             AND closed.stream_version > signal.stream_version
+             AND closed.event_type = 'payments.payment-fraud-review-closed'
+             AND closed.payload ->> 'providerReviewId' = signal.payload ->> 'providerReviewId'
+         )
+       )
+     ORDER BY signal.global_position DESC
+     LIMIT $3`,
+    [params.receivedAfter, params.openReviewAfter, params.limit + 1],
+  );
+  return {
+    items: result.rows
+      .slice(0, params.limit)
+      .map((row) => ({ ...row, received_at: new Date(row.received_at).toISOString() })),
+    total: result.rows.length > params.limit ? "unknown" : result.rows.length,
+  };
+}

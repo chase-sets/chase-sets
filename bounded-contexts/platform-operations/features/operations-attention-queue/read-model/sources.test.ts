@@ -4,6 +4,7 @@ import {
   canViewOperationsAttentionSource,
   mapBlockedStreamsToItems,
   mapOrdersPastPaymentDeadlineToItems,
+  mapPaymentFraudSignalsToItems,
   mapPlatformFeedbackToItems,
   mapPoisonEventsToItems,
   mapSupportRequestsToItems,
@@ -160,6 +161,52 @@ describe("mapOrdersPastPaymentDeadlineToItems", () => {
       }),
       expect.objectContaining({ id: "order-payment-overdue:ord_2", severity: "critical" }),
     ]);
+  });
+});
+
+describe("mapPaymentFraudSignalsToItems", () => {
+  const signal = {
+    event_id: "evt_1",
+    kind: "warning",
+    payment_id: "pay_1",
+    order_ids: ["ord_1", "ord_2"],
+    received_at: "2026-07-13T12:00:00.000Z",
+  } as const;
+
+  it("names the payment and its orders and opens the first order", () => {
+    expect(mapPaymentFraudSignalsToItems([signal], CONTEXT)).toEqual([
+      expect.objectContaining({
+        id: "payment-fraud-signal:ord_1:evt_1",
+        severity: "critical",
+        summary: { code: "fraudWarning", params: { payment: "pay_1", orders: "ord_1, ord_2" } },
+        observedAt: "2026-07-13T12:00:00.000Z",
+        dueAt: null,
+        deepLink: { surface: "support-reference-lookup", href: "/support/reference-lookup?reference=ord_1" },
+      }),
+    ]);
+  });
+
+  it("makes a warning less urgent after three days, and says which part of a review it is", () => {
+    const items = mapPaymentFraudSignalsToItems(
+      [
+        { ...signal, received_at: "2026-07-11T12:00:00.001Z" },
+        { ...signal, received_at: "2026-07-11T12:00:00.000Z" },
+        { ...signal, kind: "review-opened" },
+        { ...signal, kind: "review-closed" },
+      ],
+      CONTEXT,
+    );
+    expect(items.map(({ severity, summary }) => [severity, summary.code])).toEqual([
+      ["critical", "fraudWarning"],
+      ["warning", "fraudWarning"],
+      ["warning", "fraudReviewOpened"],
+      ["info", "fraudReviewClosed"],
+    ]);
+  });
+
+  it("opens the lookup page when a payment names no order", () => {
+    const [item] = mapPaymentFraudSignalsToItems([{ ...signal, order_ids: [] }], CONTEXT);
+    expect(item?.deepLink.href).toBe("/support/reference-lookup");
   });
 });
 

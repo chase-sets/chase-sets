@@ -128,6 +128,7 @@ import {
 import {
   createPaymentsPolicyConsoleSource,
   createPaymentsUcpPublicHandoff,
+  listPaymentFraudSignals,
   preflightPaymentStart,
   type PaymentsServices,
   type PrepaidBalanceSwitch,
@@ -590,6 +591,12 @@ export function createPlatformApiHost(
         ? {
             listOrdersPastPaymentDeadline: (params: Parameters<typeof listOrdersPastPaymentDeadline>[1]) =>
               listOrdersPastPaymentDeadline(orderingPool, params),
+          }
+        : {}),
+      ...(paymentsPool
+        ? {
+            listPaymentFraudSignals: (params: Parameters<typeof listPaymentFraudSignals>[1]) =>
+              listPaymentFraudSignals(paymentsPool, params),
           }
         : {}),
       ...(pricingPool ? { managedOfferPricing: createBuyerOfferPricing(pricingPool) } : {}),

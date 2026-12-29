@@ -752,14 +752,6 @@
     "fields": []
   },
   {
-    "id": "bounded-contexts/payments/features/payments/integrations/fraud-alerts/fraud-alert-projection.ts::fraudAlertMessage",
-    "classification": "non-actionable",
-    "reason": "This current message has no action or transactional-email link field.",
-    "messageTypes": ["`payments.${kind}`"],
-    "sourceDigest": "adf0b4aa1edd9a72eefaee06776c5b2c84025523c6c9487dabd29ee1f6d4f33c",
-    "fields": []
-  },
-  {
     "id": "bounded-contexts/payments/features/payments/integrations/transactional-email/transactional-email-intents.ts::mapPaymentCapturedToTransactionalEmail",
     "classification": "non-actionable",
     "reason": "This current message has no action or transactional-email link field.",

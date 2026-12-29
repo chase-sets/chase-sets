@@ -11,6 +11,7 @@ import {
   canViewOperationsAttentionSource,
   mapBlockedStreamsToItems,
   mapOrdersPastPaymentDeadlineToItems,
+  mapPaymentFraudSignalsToItems,
   mapPlatformFeedbackToItems,
   mapPoisonEventsToItems,
   mapSupportRequestsToItems,
@@ -33,11 +34,17 @@ type OperationsAttentionServices = Pick<
   | "reportedContent"
   | "operationsAttentionRuntimeReads"
   | "listOrdersPastPaymentDeadline"
+  | "listPaymentFraudSignals"
 >;
 
 const QUEUE_READ_LIMIT = 100;
 // Ordering checks overdue orders every minute and settles most of them within a few passes.
 const ORDER_PAYMENT_SETTLING_MS = 15 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+// Nothing resolves a fraud warning or a closed review here, so each leaves the queue after two weeks. An open
+// review stays until it closes; one still open after ninety days most likely closed without a word.
+const FRAUD_SIGNAL_MS = 14 * DAY_MS;
+const OPEN_FRAUD_REVIEW_MS = 90 * DAY_MS;
 
 function collectPoisonEvents(
   snapshot: Readonly<{ blockedProjections: ProjectionOperationsSnapshot["blockedProjections"] }>,
@@ -189,6 +196,20 @@ function sourceFor(
           return loaded(mapOrdersPastPaymentDeadlineToItems(result.items, context), result.total);
         },
       };
+    case "payment-fraud-signal":
+      return {
+        id,
+        load: async (context) => {
+          if (!services.listPaymentFraudSignals) return notMounted();
+          const now = Date.parse(context.now);
+          const result = await services.listPaymentFraudSignals({
+            receivedAfter: new Date(now - FRAUD_SIGNAL_MS).toISOString(),
+            openReviewAfter: new Date(now - OPEN_FRAUD_REVIEW_MS).toISOString(),
+            limit: QUEUE_READ_LIMIT,
+          });
+          return loaded(mapPaymentFraudSignalsToItems(result.items, context), result.total);
+        },
+      };
     case "platform-feedback-unreviewed":
       return {
         id,
@@ -234,8 +255,9 @@ export function createOperationsAttentionRoutes(services: OperationsAttentionSer
     const sources = OPERATIONS_ATTENTION_SOURCES.filter(
       ({ id }) =>
         canViewOperationsAttentionSource(id, actor.permissions) &&
-        // A host without Ordering has no orders to list.
-        (id !== "order-payment-overdue" || services.listOrdersPastPaymentDeadline !== undefined),
+        // A host without Ordering has no orders to list, and one without Payments no fraud signals.
+        (id !== "order-payment-overdue" || services.listOrdersPastPaymentDeadline !== undefined) &&
+        (id !== "payment-fraud-signal" || services.listPaymentFraudSignals !== undefined),
     ).map(({ id }) => sourceFor(id, services, blockedProjections, wakeStatus));
     const queue = await aggregateOperationsAttentionQueue(sources, { now } satisfies OperationsAttentionContext);
     return c.json(queue);

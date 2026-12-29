@@ -295,6 +295,45 @@ export function mapOrdersPastPaymentDeadlineToItems(
 }
 
 // ---------------------------------------------------------------------------
+// Payment fraud signals — a processor's early fraud warning, or a fraud review
+// it opened or closed. A warning is critical for its first three days, while a
+// shipment may still be stopped.
+// ---------------------------------------------------------------------------
+
+export type PaymentFraudSignalInput = Readonly<{
+  event_id: string;
+  kind: "warning" | "review-opened" | "review-closed";
+  payment_id: string;
+  order_ids: readonly string[];
+  received_at: string;
+}>;
+
+const FRAUD_WARNING_CRITICAL_FOR_MS = 3 * 24 * 60 * 60 * 1000;
+const FRAUD_SIGNAL_CODES = {
+  warning: "fraudWarning",
+  "review-opened": "fraudReviewOpened",
+  "review-closed": "fraudReviewClosed",
+} as const;
+
+export function mapPaymentFraudSignalsToItems(
+  signals: readonly PaymentFraudSignalInput[],
+  context: OperationsAttentionContext,
+): readonly OperationsAttentionItem[] {
+  return signals.map((signal) => {
+    const observedAt = isoOrNull(signal.received_at) ?? context.now;
+    const recent = Date.parse(context.now) - Date.parse(observedAt) < FRAUD_WARNING_CRITICAL_FOR_MS;
+    const orders = signal.order_ids.join(", ") || "none";
+    return buildOperationsAttentionItem({
+      source: "payment-fraud-signal",
+      entityId: `${signal.order_ids[0] ?? ""}:${signal.event_id}`,
+      severity: signal.kind === "review-closed" ? "info" : signal.kind === "warning" && recent ? "critical" : "warning",
+      summary: { code: FRAUD_SIGNAL_CODES[signal.kind], params: { payment: signal.payment_id, orders } },
+      observedAt,
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Unreviewed platform feedback — submissions still awaiting operator review.
 // Informational: worth reading, never blocking.
 // ---------------------------------------------------------------------------

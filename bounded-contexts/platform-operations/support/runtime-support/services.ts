@@ -51,6 +51,7 @@ import { createAccountAppealRuntime, type AccountAppealRuntime } from "../../fea
 import type { ProjectionOperationsSnapshot } from "../../features/projection-operations/read-model/contracts";
 import type { WakeStoreStatus } from "../../features/projection-operations/read-model/wake-status-contracts";
 import { buildAccountAppealProjectionHandlerSet } from "../../features/account-appeals/read-model/projection";
+import type { PaymentFraudSignalInput } from "../../features/operations-attention-queue/read-model/sources";
 import { publishOperationsAttentionChanges, SUPPORT_REQUEST_QUEUE_PROJECTION } from "./operations-attention-realtime";
 
 export type OperationsAttentionRuntimeReads = Readonly<{
@@ -64,6 +65,10 @@ export type ListOrdersPastPaymentDeadline = (params: Readonly<{ deadlineBefore: 
     total: number | "unknown";
   }>
 >;
+
+export type ListPaymentFraudSignals = (
+  params: Readonly<{ receivedAfter: string; openReviewAfter: string; limit: number }>,
+) => Promise<Readonly<{ items: readonly PaymentFraudSignalInput[]; total: number | "unknown" }>>;
 
 export type PlatformOperationsHostPorts = Readonly<{
   providerConnectionsCrossContext?: ProviderConnectionsCrossContextPort;
@@ -106,6 +111,8 @@ export type PlatformOperationsHostPorts = Readonly<{
   operationsAttentionRuntimeReads?: OperationsAttentionRuntimeReads;
   /** Ordering's read of unpaid orders held past their payment deadline, for the operations attention API. */
   listOrdersPastPaymentDeadline?: ListOrdersPastPaymentDeadline;
+  /** Payments' read of its processor fraud signals, for the operations attention API. */
+  listPaymentFraudSignals?: ListPaymentFraudSignals;
 }>;
 
 export type PlatformOperationsServices = Readonly<{
@@ -132,6 +139,7 @@ export type PlatformOperationsServices = Readonly<{
   sellerComplianceCohorts: ReturnType<typeof createCohortEvaluationRuntime>;
   operationsAttentionRuntimeReads?: OperationsAttentionRuntimeReads;
   listOrdersPastPaymentDeadline?: ListOrdersPastPaymentDeadline;
+  listPaymentFraudSignals?: ListPaymentFraudSignals;
 }>;
 
 export function createPlatformOperationsServices(
@@ -273,5 +281,6 @@ export function createPlatformOperationsServices(
     }),
     operationsAttentionRuntimeReads: ports.operationsAttentionRuntimeReads,
     listOrdersPastPaymentDeadline: ports.listOrdersPastPaymentDeadline,
+    listPaymentFraudSignals: ports.listPaymentFraudSignals,
   };
 }
