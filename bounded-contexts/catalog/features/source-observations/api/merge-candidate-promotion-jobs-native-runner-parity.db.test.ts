@@ -1309,7 +1309,11 @@ it.skipIf(!config)(
             ...{ fieldPath: "catalogItem.name", value: printed, confidence: "manual", evidence: {} },
             ...{ observationId, providerKey, sourceProfileKey, sourceProfileVersion },
           } as const;
-          await created(label, candidateId, label === "reviewed" ? { ...snapshot, fieldProvenance: [chosen] } : snapshot);
+          await created(
+            label,
+            candidateId,
+            label === "reviewed" ? { ...snapshot, fieldProvenance: [chosen] } : snapshot,
+          );
         }
         await submit();
         await drained(picturing, otherControl);

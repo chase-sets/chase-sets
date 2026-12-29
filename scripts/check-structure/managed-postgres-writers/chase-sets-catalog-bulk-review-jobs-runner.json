@@ -22,7 +22,7 @@
     "src/promotion/apply/alone/target.rs": "c36a33c53052c703e9cf2471776b0d29b00792550fcee82608acef3cddd33ec9",
     "src/promotion/apply/alone/tests.rs": "864e81b48af67ccd89d65ca31160a618b9a038baed808b1c7c9753907c73d2b5",
     "src/promotion/apply/backfill.rs": "574f1678687530343e252fc446bd45089ca543d5820ff3c57edcb7d5625da843",
-    "src/promotion/apply/tests.rs": "4ae9e06e60a6d44f7cd8affd440c03adba59117d3bed0aed945a68e96fb40d37",
+    "src/promotion/apply/tests.rs": "b7abd83cb28cfca32d7c7f489107e7c78101e41c1c942f887df679a34b7b5a73",
     "src/promotion/approval.rs": "e6f3d7320dbddca3429e71ef5b851fea48c862db17a696f9879b8f1708fb607a",
     "src/promotion/author.rs": "7906704b78d26ab1d3663f7ee527711f1d945b560bc66f291914ebdb847ba13d",
     "src/promotion/binding.rs": "ad202c87a8d1990c191954dfd5478e866fc4f4e8febd1b38fb151f598f61d9b1",

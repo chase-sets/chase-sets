@@ -476,13 +476,23 @@ fn a_name_nobody_can_read_gives_way_to_the_one_its_source_has_now() {
         "field-value-set",
         "display-identity-resolved",
     ];
-    assert_eq!(world.kinds(&stream)[world.streams[&stream].len() - 4..], kinds);
-    assert!(written.iter().all(|entry| entry.corrects.as_deref() == Some("c1")));
+    assert_eq!(
+        world.kinds(&stream)[world.streams[&stream].len() - 4..],
+        kinds
+    );
+    assert!(
+        written
+            .iter()
+            .all(|entry| entry.corrects.as_deref() == Some("c1"))
+    );
     assert_eq!(revised.payload["title"], title);
     for kept in ["languageCode", "subtitle", "description"] {
         assert_eq!(revised.payload[kept], before[kept], "{kept}");
     }
-    assert_eq!(field.payload, json!({ "fieldId": "id-name", "value": title }));
+    assert_eq!(
+        field.payload,
+        json!({ "fieldId": "id-name", "value": title })
+    );
     let hash = shown.payload["displayIdentityHash"].as_str().unwrap();
     assert_eq!(hash.len(), 64);
     assert_eq!(
@@ -532,7 +542,10 @@ fn a_name_stays_unless_it_is_still_the_one_that_was_set_aside() {
             "catalog.catalog-item.metadata-revised",
             json!({ "languageCode": "en", "title": own, "subtitle": null, "description": null }),
         ),
-        (item::FIELD_SET, json!({ "fieldId": "id-name", "value": own })),
+        (
+            item::FIELD_SET,
+            json!({ "fieldId": "id-name", "value": own }),
+        ),
     ];
     for (kind, payload) in edits {
         let (mut world, stream) = misnamed("scryfall");
