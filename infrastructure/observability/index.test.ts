@@ -406,7 +406,15 @@ describe("Discovery search observability", () => {
       }),
     } as never);
     try {
-      for (const outcome of ["cache-hit", "joined", "loaded", "timeout", "error", "not-attempted"] as const) {
+      for (const outcome of [
+        "cache-hit",
+        "joined",
+        "loaded",
+        "timeout",
+        "error",
+        "over-limit",
+        "not-attempted",
+      ] as const) {
         recordDiscoverySearchQuerySignal({
           queryHash: "secret-hash",
           resultSetKey: "secret-result",
@@ -424,7 +432,7 @@ describe("Discovery search observability", () => {
           retrievalDurationMs: 10,
           totalDurationMs: 10,
           queryEmbeddingOutcome: outcome,
-          queryEmbeddingWaiterDurationMs: outcome === "not-attempted" ? 0 : 10,
+          queryEmbeddingWaiterDurationMs: outcome === "over-limit" || outcome === "not-attempted" ? 0 : 10,
         });
       }
       for (const outcome of ["loaded", "timeout", "error"] as const)
@@ -445,7 +453,7 @@ describe("Discovery search observability", () => {
       records
         .filter(({ name }) => name === "chase_sets_discovery_search_queries_total")
         .map(({ attributes }) => (attributes as { query_embedding_outcome: string }).query_embedding_outcome),
-    ).toEqual(["cache-hit", "joined", "loaded", "timeout", "error", "not-attempted"]);
+    ).toEqual(["cache-hit", "joined", "loaded", "timeout", "error", "over-limit", "not-attempted"]);
   });
 
   it("staggered joined waiter is not provider load", () => {

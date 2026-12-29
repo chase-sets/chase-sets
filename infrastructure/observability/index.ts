@@ -249,7 +249,7 @@ export type DiscoverySearchQuerySignal = Readonly<{
   normalizationDurationMs: number;
   retrievalDurationMs: number;
   totalDurationMs: number;
-  queryEmbeddingOutcome: "cache-hit" | "joined" | "loaded" | "timeout" | "error" | "not-attempted";
+  queryEmbeddingOutcome: "cache-hit" | "joined" | "loaded" | "timeout" | "error" | "over-limit" | "not-attempted";
   queryEmbeddingWaiterDurationMs: number;
 }>;
 
@@ -1281,7 +1281,7 @@ export function recordDiscoverySearchQuerySignal(event: DiscoverySearchQuerySign
   discoverySearchQueryDuration.record(event.normalizationDurationMs, { ...attributes, phase: "normalization" });
   discoverySearchQueryDuration.record(event.retrievalDurationMs, { ...attributes, phase: "retrieval" });
   discoverySearchQueryDuration.record(event.totalDurationMs, { ...attributes, phase: "total" });
-  if (event.queryEmbeddingOutcome !== "not-attempted") {
+  if (event.queryEmbeddingOutcome !== "not-attempted" && event.queryEmbeddingOutcome !== "over-limit") {
     discoveryQueryEmbeddingWaiterDuration.record(event.queryEmbeddingWaiterDurationMs, {
       outcome: event.queryEmbeddingOutcome,
     });
