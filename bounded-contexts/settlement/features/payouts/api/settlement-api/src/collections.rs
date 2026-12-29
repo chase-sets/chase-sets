@@ -23,6 +23,8 @@ const CANDIDATES: &str = "SELECT account_id FROM settlement_wallet_pages \
     ORDER BY negative_balance_started_at ASC, account_id ASC \
     LIMIT $4";
 
+const AMOUNT: &str = "SELECT $1::numeric";
+
 /// Who owes how much for how long, and how many of them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Asked {
@@ -102,28 +104,31 @@ fn refused(message: &str) -> Stop {
 
 impl Operator {
     async fn candidates(&self, asked: &Asked, at: &str) -> Result<Vec<String>, Stop> {
+        let unread = |error| match error {
+            DbError::Refused(code) => match asked.unread(&code) {
+                Some(message) => refused(&message),
+                None => DbError::Refused(code).into(),
+            },
+            error => error.into(),
+        };
+        let mut session = self.db.session().await?;
         if asked.limit.fract() != 0.0 {
+            // The database reads the amount before the limit, and the days after it.
+            let params = &[(&asked.threshold as _, Type::TEXT)];
+            session.query(AMOUNT, params).await.map_err(unread)?;
             let limit = text(asked.limit);
             return Err(refused(&format!(
                 "invalid input syntax for type bigint: \"{limit}\""
             )));
         }
         let (days, limit) = (text(asked.days), asked.limit as i64);
-        let mut session = self.db.session().await?;
         let params = &[
             (&at as _, Type::TEXT),
             (&asked.threshold as _, Type::TEXT),
             (&days as _, Type::TEXT),
             (&limit as _, Type::INT8),
         ];
-        let rows = match session.query(CANDIDATES, params).await {
-            Ok(rows) => rows,
-            Err(DbError::Refused(code)) => {
-                let told = asked.unread(&code).map(|message| refused(&message));
-                return Err(told.unwrap_or_else(|| DbError::Refused(code).into()));
-            }
-            Err(error) => return Err(error.into()),
-        };
+        let rows = session.query(CANDIDATES, params).await.map_err(unread)?;
         let accounts = rows.iter().map(|row| column(row, 0));
         Ok(accounts.collect::<Result<_, _>>()?)
     }
