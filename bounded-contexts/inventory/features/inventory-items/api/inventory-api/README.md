@@ -1,7 +1,7 @@
 # Inventory API
 
-Nineteen reads of what a seller has in stock, where it came from and where it may be sold, and two
-changes of where it is kept, under `/api/inventory`, for the
+Nineteen reads of what a seller has in stock, where it came from and where it may be sold, two changes
+of where it is kept and one of how much there is, under `/api/inventory`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `inventory`. Both read and write the
 same tables, so requests may be split between them, and either answers a change the other made. Nothing
@@ -11,6 +11,7 @@ here sends a file or asks for work.
 | --- | --- |
 | `GET /items` | `items.rs` |
 | `GET /items/{id}` | `items.rs`, `receipts.rs` |
+| `POST /items/{id}/adjustments` | `adjustments.rs`, `receipt_cost.rs`, `acquired.rs` |
 | `GET /items/{itemId}/channel-stock-allocation` | `items.rs` |
 | `GET /catalog-items/{id}` | `cards.rs` |
 | `GET /stock-intake/cards` | `cards.rs` |
@@ -77,9 +78,29 @@ them. A test compares both with the TypeScript text they follow.
    can be sent again.
 7. Where the answer to the commit is lost it is 500, and the same attempt says what became of it.
 
+## How stock changes
+
+1. `POST /items/{id}/adjustments` adds stock, takes it away, or corrects what a lot of it cost. What
+   there is and what is kept of it is read from the events of the item and of its holds (`stock.rs`),
+   by the rules the native order reservations go by. A history that does not hold together is refused.
+2. Less than was asked for is taken away where orders need the rest (`collisions.rs`). An owner, a
+   manager or a platform administrator may let a sale outside Chase Sets win instead: the newest orders
+   give way, each hold and its reservation in the same transaction, and each release has a receipt below
+   that of the change. What a seller or a checkout set aside never gives way.
+3. A price or an offer of Marketplace's may rest on the stock. Before it changes, its place in the
+   seller's stock and its two streams are closed, as `stock-reservations.ts` does, with
+   [`chase-sets-owner-writes`](../../../../../../infrastructure/event-core-postgres/native-owner-writes/README.md).
+   A request that is still open is ended first, in Marketplace's database, and the change is made anew. One
+   whose end nobody can tell keeps the change from being made: 409 or 400, and nothing is stored.
+4. A graded card is in stock on one item (`certificates.rs`). An item with nothing in stock takes its
+   certificate in the transaction that adds to it, or is refused.
+5. Where another change of the item was first, taking away is tried twice more on what there is then.
+   Adding and correcting are 409 and can be sent again.
+
 ## Database access
 
-The host reads `DATABASE_URL_INVENTORY`, besides what every context needs. Its login needs `SELECT` on:
+The host reads `DATABASE_URL_INVENTORY` and `DATABASE_URL_MARKETPLACE`, besides what every context
+needs. Its login needs `SELECT` on:
 
 1. `inventory_items`, `inventory_holds`, `inventory_item_ledger`, `inventory_storage_locations`,
    `inventory_channel_stock_allocations`, `inventory_restock_decisions` and
@@ -101,9 +122,15 @@ The host reads `DATABASE_URL_INVENTORY`, besides what every context needs. Its l
    `event_projection_recovery_markers`, `event_store_events`, `event_store_streams`,
    `event_subscription_applications` and `event_subscription_checkpoints`.
 
-For its changes it also needs `INSERT` and `UPDATE` on `inventory_mutation_attempts`,
-`inventory_storage_locations` and `event_store_streams`, `INSERT` on `event_store_events`, and `USAGE` on
-`event_store_events_global_position_seq`.
+For its changes it also needs:
+
+1. `INSERT` and `UPDATE` on `inventory_mutation_attempts`, `inventory_storage_locations` and
+   `event_store_streams`, `INSERT` on `event_store_events`, and `USAGE` on
+   `event_store_events_global_position_seq`.
+2. `SELECT`, `INSERT` and `UPDATE` on `inventory_certificate_holders` and
+   `event_owner_stream_invalidations`, and `SELECT` and `UPDATE` on `event_owner_stream_reservations`.
+3. In Marketplace's database, `SELECT` on `event_configuration_store_identity`, and `SELECT` and
+   `UPDATE` on `event_request_terminals`.
 
 ## What it refuses and what it keeps
 
@@ -135,9 +162,11 @@ For its changes it also needs `INSERT` and `UPDATE` on `inventory_mutation_attem
     id begins with it as well. No id does.
 11. A change that waited 5 seconds for an event stream is told that another was first. The TypeScript
     says that it took too long. Both are 409 `conflict`.
-12. A change that gets no connection in 5 seconds is 500 here and 409 in the TypeScript. A body with half
-    a character, a number no double holds or more than 128 levels of nesting is 400 here. A place with
-    more than 10,000 events is 500 here.
+12. A body with half a character, a number no double holds or more than 128 levels of nesting is 400
+    here. A place with more than 10,000 events is 500 here.
+13. A change of stock without a reason, or to more than 2,147,483,647, is 400 `validation_failed` here.
+    An item could not be read again after the one, nor listed after the other.
+14. A change of stock that waited 5 seconds for another one is always 409 `conflict` here.
 
 ## Proof
 

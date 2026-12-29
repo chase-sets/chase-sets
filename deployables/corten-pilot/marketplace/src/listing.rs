@@ -19,6 +19,7 @@
 //! stock's ensure sends no graded card's details: for a graded product Inventory takes the grading
 //! company and grade from the options.
 use corten::{
+    ClientIp,
     extract::State,
     http::{HeaderMap, StatusCode, Uri, header},
     prelude::*,
@@ -212,6 +213,7 @@ pub(crate) async fn list(
     session: Option<corten::Caller<Session>>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<ClientIp>,
     Params(route): Params<crate::app::url::items::ItemList<'_>>,
     Form(raw): Form<Raw>,
 ) -> HtmlResult {
@@ -267,7 +269,7 @@ pub(crate) async fn list(
             "quantityCap": quantity,
         });
         let owner = guest_owner(&headers);
-        let intent = match caller.listing_draft_intent(&owner, &draft).await {
+        let intent = match caller.listing_draft_intent(&owner, &draft, client).await {
             Ok(intent) => intent,
             Err(error) => {
                 return match failed(error) {
