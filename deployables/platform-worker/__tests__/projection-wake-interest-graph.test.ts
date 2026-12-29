@@ -157,8 +157,17 @@ describe("platform worker projection wake interest graph", () => {
     const first = new Set(critical.flat());
     const other = awaited(waits).filter((name) => !first.has(name));
     expect(other.length).toBeGreaterThan(0);
-    // The routes' own order, then each group where it is listed.
-    expect(order).toEqual([...first, ...other, ...names.filter((name) => !first.has(name) && !other.includes(name))]);
+    // Two reactions that no read declares go right before the group that shows what they did.
+    const undeclared: readonly NativeSharedGroupName[] = ["reserve-outcome", "payment-capture"];
+    expect(awaited(waits).filter((name) => undeclared.includes(name))).toEqual([]);
+    expect(other).toEqual(expect.arrayContaining(["payment-orders", "order-page"]));
+    expect(order[order.indexOf("payment-orders") - 1]).toBe("reserve-outcome");
+    expect(order[order.indexOf("order-page") - 1]).toBe("payment-capture");
+    // The routes' own order, then each group where it is listed, whether the two are listed or not.
+    const rest = names.filter((name) => !first.has(name) && !other.includes(name) && !undeclared.includes(name));
+    const listed = (name: NativeSharedGroupName) => !undeclared.includes(name);
+    expect(order.filter(listed)).toEqual([...first, ...other, ...rest]);
+    expect(readsFirst(names.filter(listed), projectionGroups, workerContextRegistry)).toEqual(order.filter(listed));
     expect(first).toContain("cart");
     expect(first).toContain("checkout-session");
   });
@@ -167,6 +176,12 @@ describe("platform worker projection wake interest graph", () => {
     const { projectionGroups } = createPlatformWorkerHost();
     const listed = ["offer-accept", "cart"] as const;
     expect(readsFirst(listed, projectionGroups, workerContextRegistry)).toEqual(["cart", "offer-accept"]);
+    // One whose showing group is not listed still goes before those that no read waits for.
+    expect(readsFirst(["offer-accept", "reserve-outcome", "cart"], projectionGroups, workerContextRegistry)).toEqual([
+      "cart",
+      "reserve-outcome",
+      "offer-accept",
+    ]);
     // Neither a group this worker does not compose nor a declaration that names no group matters.
     expect(readsFirst(listed, [], workerContextRegistry)).toEqual(listed);
     const { mountPath, routePath } = CRITICAL_READ_CONSISTENCY_ROUTE_TUNING[0]!;
