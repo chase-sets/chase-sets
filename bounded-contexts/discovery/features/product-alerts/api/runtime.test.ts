@@ -1,15 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
+import { getEventCommitMetadata, runWithEventCommitMetadata } from "@chase-sets/event-core/consistency";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { ProjectionCheckpointStore } from "@chase-sets/event-core/projector";
-import type {
-  AppendToStreamInput,
-  GlobalPosition,
-  ReadAllInput,
-  ReadStreamInput,
-  StoredEvent,
-} from "@chase-sets/event-core/storage";
+import type { AppendToStreamInput, GlobalPosition } from "@chase-sets/event-core/storage";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
+import { productAlertStreamId } from "../domain/domain";
 import { createProductAlertRuntime } from "./runtime";
 
 function createCheckpointStore(): ProjectionCheckpointStore {
@@ -91,6 +87,10 @@ function createAnonymousProductAlertIntentDb() {
 
   const db = {
     query: vi.fn(async (sql: string, params: readonly unknown[] = []) => {
+      if (/^(BEGIN|COMMIT|ROLLBACK|SET LOCAL lock_timeout)|pg_advisory_xact_lock/.test(sql)) {
+        return { rows: [] };
+      }
+
       if (sql.includes("SET status = 'expired'")) {
         const ownerId = String(params[0] ?? "");
         for (const row of rows) {
@@ -182,26 +182,6 @@ function createAnonymousProductAlertIntentDb() {
         return { rows: [row] };
       }
 
-      if (sql.includes("SET status = 'active'") && sql.includes("claimed_alert_id = NULL")) {
-        const row = rows.find(
-          (candidate) =>
-            candidate.intent_id === params[0] &&
-            candidate.anonymous_owner_id === params[1] &&
-            candidate.status === "claimed" &&
-            candidate.claimed_account_id === params[2] &&
-            candidate.claimed_alert_id === params[3],
-        );
-        if (!row) {
-          return { rows: [] };
-        }
-        row.status = "active";
-        row.claimed_account_id = null;
-        row.claimed_alert_id = null;
-        row.claimed_at = null;
-        row.updated_at = now();
-        return { rows: [row] };
-      }
-
       if (sql.includes("WHERE intent_id = $1") && sql.includes("anonymous_owner_id = $2")) {
         return {
           rows: rows.filter((row) => row.intent_id === params[0] && row.anonymous_owner_id === params[1]).slice(0, 1),
@@ -228,7 +208,7 @@ function createAnonymousProductAlertIntentDb() {
     }),
   };
 
-  return { db, rows };
+  return { db, pool: { ...db, connect: async () => ({ query: db.query, release: () => {} }) }, rows };
 }
 
 const context = {
@@ -249,11 +229,12 @@ describe("product alert runtime anonymous intents", () => {
     ["10000000000.00", null],
   ])("normalizes price amounts through the money primitive: %s", async (thresholdAmount, expected) => {
     const { eventStore } = createInMemoryEventStore();
-    const { db } = createAnonymousProductAlertIntentDb();
+    const { db, pool } = createAnonymousProductAlertIntentDb();
     const services = createProductAlertRuntime({
       eventStore,
       checkpointStore: createCheckpointStore(),
       db: db as never,
+      pool: pool as never,
     });
     const result = services.createAnonymousProductAlertIntent({
       anonymousOwnerId: "anon_watch_1",
@@ -276,11 +257,12 @@ describe("product alert runtime anonymous intents", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-06-10T12:00:00.000Z"));
     const { eventStore } = createInMemoryEventStore();
-    const { db, rows } = createAnonymousProductAlertIntentDb();
+    const { db, pool, rows } = createAnonymousProductAlertIntentDb();
     const services = createProductAlertRuntime({
       eventStore,
       checkpointStore: createCheckpointStore(),
       db: db as never,
+      pool: pool as never,
     });
 
     try {
@@ -377,11 +359,12 @@ describe("product alert runtime anonymous intents", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-06-10T12:00:00.000Z"));
     const { eventStore } = createInMemoryEventStore();
-    const { db } = createAnonymousProductAlertIntentDb();
+    const { db, pool } = createAnonymousProductAlertIntentDb();
     const services = createProductAlertRuntime({
       eventStore,
       checkpointStore: createCheckpointStore(),
       db: db as never,
+      pool: pool as never,
     });
 
     try {
@@ -420,11 +403,12 @@ describe("product alert runtime anonymous intents", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-06-10T12:00:00.000Z"));
     const { eventStore } = createInMemoryEventStore();
-    const { db, rows } = createAnonymousProductAlertIntentDb();
+    const { db, pool, rows } = createAnonymousProductAlertIntentDb();
     const services = createProductAlertRuntime({
       eventStore,
       checkpointStore: createCheckpointStore(),
       db: db as never,
+      pool: pool as never,
     });
 
     try {
@@ -457,57 +441,6 @@ describe("product alert runtime anonymous intents", () => {
       vi.useRealTimers();
     }
   });
-
-  it("releases a claimed anonymous intent when account Product Alert creation fails", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-06-10T12:00:00.000Z"));
-    const { db, rows } = createAnonymousProductAlertIntentDb();
-    const eventStore: EventStore = {
-      appendToStream: vi.fn(async () => {
-        throw new Error("Event store unavailable.");
-      }),
-      readStream: vi.fn(async () => []),
-      readAll: vi.fn(async () => []),
-    };
-    const services = createProductAlertRuntime({
-      eventStore,
-      checkpointStore: createCheckpointStore(),
-      db: db as never,
-    });
-
-    try {
-      const intent = await services.createAnonymousProductAlertIntent({
-        anonymousOwnerId: "anon_watch_1",
-        sourcePath: "/items/charizard-base-set?market=watch",
-        marketSide: "listing",
-        catalogItemId: "cat_charizard",
-        productId: "cat_charizard::form:raw|grade:-",
-        selectedOptions: [{ dimensionId: "form", optionId: "raw" }],
-        productSummary: "Raw",
-        thresholdAmount: null,
-      });
-
-      await expect(
-        services.claimAnonymousProductAlertIntent(
-          {
-            anonymousOwnerId: "anon_watch_1",
-            intentId: intent.intent_id,
-            accountId: "acc_buyer",
-          },
-          context,
-        ),
-      ).rejects.toThrow("Event store unavailable.");
-      expect(rows[0]).toMatchObject({
-        intent_id: intent.intent_id,
-        status: "active",
-        claimed_account_id: null,
-        claimed_alert_id: null,
-        claimed_at: null,
-      });
-    } finally {
-      vi.useRealTimers();
-    }
-  });
 });
 
 describe("product alert runtime catalog check", () => {
@@ -528,11 +461,12 @@ describe("product alert runtime catalog check", () => {
 
   function setUp() {
     const { eventStore } = createInMemoryEventStore();
-    const { db, rows } = createAnonymousProductAlertIntentDb();
+    const { db, pool, rows } = createAnonymousProductAlertIntentDb();
     const services = createProductAlertRuntime({
       eventStore,
       checkpointStore: createCheckpointStore(),
       db: db as never,
+      pool: pool as never,
     });
     return { services, rows, eventStore };
   }
@@ -652,5 +586,172 @@ describe("product alert runtime catalog check", () => {
     ).rejects.toThrow("Product Alert requires an active Catalog Item.");
     expect(rows[0]).toMatchObject({ status: "active", claimed_alert_id: null });
     expect(await eventStore.readAll()).toEqual([]);
+  });
+
+  it("refuses to claim an alert whose saved price has no currency, and keeps it", async () => {
+    const { services, rows, eventStore } = setUp();
+    const intent = await services.createAnonymousProductAlertIntent(guest);
+    rows[0]!.threshold_currency_code = null;
+
+    await expect(
+      services.claimAnonymousProductAlertIntent(
+        { anonymousOwnerId: guest.anonymousOwnerId, intentId: intent.intent_id, accountId: "acc_buyer" },
+        context,
+      ),
+    ).rejects.toThrow("Product Alert threshold must include both amount and currency.");
+    expect(rows[0]).toMatchObject({ status: "active", claimed_alert_id: null });
+    expect(await eventStore.readAll()).toEqual([]);
+  });
+
+  it("refuses text the database cannot store with the words for a missing value", async () => {
+    const { services } = setUp();
+    const refused = async (answer: Promise<unknown>, words: string) =>
+      expect(answer).rejects.toMatchObject({
+        name: "DiscoveryDomainError",
+        message: expect.stringContaining(words),
+      });
+
+    await refused(
+      services.createProductAlert({ ...account, catalogItemId: "cat_\0" }, context),
+      "requires a Catalog Item.",
+    );
+    await refused(
+      services.createAnonymousProductAlertIntent({ ...guest, sourcePath: "/\0" }),
+      "source path is required.",
+    );
+    await refused(
+      services.claimAnonymousProductAlertIntent(
+        { anonymousOwnerId: guest.anonymousOwnerId, intentId: "pai_\0", accountId: "acc_buyer" },
+        context,
+      ),
+      "Watch alert was not found.",
+    );
+    await refused(
+      services.pauseProductAlert({ accountId: "acc_buyer", alertId: "pal_\0" }, context),
+      "Product Alert was not found.",
+    );
+  });
+});
+
+describe("a guest's alert claimed by an account", () => {
+  const guest = {
+    anonymousOwnerId: "anon_watch_1",
+    sourcePath: "/items/charizard?market=watch",
+    marketSide: "listing" as const,
+    catalogItemId: "cat_charizard",
+    productId: "cat_charizard::form:raw|grade:ungraded",
+    selectedOptions: [
+      { dimensionId: "form", optionId: "raw" },
+      { dimensionId: "grade", optionId: "ungraded" },
+    ],
+    thresholdAmount: "20.00",
+    thresholdCurrencyCode: "USD",
+  };
+
+  /** `appends` says, append by append, whether the alert is stored and whether its answer arrives. */
+  async function setUp(appends: ("refused" | "answer lost")[] = []) {
+    const { eventStore: stored } = createInMemoryEventStore();
+    const eventStore: EventStore = {
+      ...stored,
+      appendToStream: async (input: AppendToStreamInput) => {
+        const outcome = appends.shift();
+        if (outcome === "refused") throw new Error("Event store unavailable.");
+        const result = await stored.appendToStream(input);
+        if (outcome === "answer lost") throw new Error("Connection terminated unexpectedly");
+        return result;
+      },
+    };
+    const { db, pool, rows } = createAnonymousProductAlertIntentDb();
+    const services = createProductAlertRuntime({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: db as never,
+      pool: pool as never,
+    });
+    const { intent_id: intentId } = await services.createAnonymousProductAlertIntent(guest);
+    const claim = (accountId = "acc_buyer") =>
+      services.claimAnonymousProductAlertIntent(
+        { anonymousOwnerId: guest.anonymousOwnerId, intentId, accountId },
+        context,
+      );
+    const created = async () =>
+      (await stored.readAll()).filter((event) => event.eventType === "discovery.product-alert.created");
+    return { services, rows, claim, created };
+  }
+
+  it("creates the alert under the stored id when a retry follows a claim whose alert was not stored", async () => {
+    const { rows, claim, created } = await setUp(["refused"]);
+
+    await expect(claim()).rejects.toThrow("Event store unavailable.");
+    const alertId = rows[0]!.claimed_alert_id;
+    expect(rows[0]).toMatchObject({ status: "claimed", claimed_account_id: "acc_buyer" });
+    expect(alertId).toMatch(/^pal_/);
+    expect(await created()).toHaveLength(0);
+
+    await expect(claim()).resolves.toMatchObject({ status: "claimed", claimed_alert_id: alertId });
+    await expect(claim()).resolves.toMatchObject({ status: "claimed", claimed_alert_id: alertId });
+    expect((await created()).map((event) => event.payload)).toEqual([
+      expect.objectContaining({
+        alertId,
+        accountId: "acc_buyer",
+        thresholdAmount: "20.00",
+        thresholdCurrencyCode: "USD",
+      }),
+    ]);
+  });
+
+  it("creates the alert for an intent that was already claimed without one", async () => {
+    const { rows, claim, created } = await setUp();
+    Object.assign(rows[0]!, { status: "claimed", claimed_account_id: "acc_buyer", claimed_alert_id: "pal_stored" });
+
+    await expect(claim()).resolves.toMatchObject({ claimed_alert_id: "pal_stored" });
+    expect((await created()).map((event) => event.payload)).toEqual([
+      expect.objectContaining({ alertId: "pal_stored" }),
+    ]);
+  });
+
+  it("answers the alert that was stored when the answer to its append is lost", async () => {
+    const { rows, claim, created } = await setUp(["answer lost"]);
+
+    const claimed = await runWithEventCommitMetadata(async () => ({
+      answer: await claim(),
+      receipt: getEventCommitMetadata(),
+    }));
+
+    const [event] = await created();
+    expect(claimed.answer).toMatchObject({ status: "claimed", claimed_alert_id: rows[0]!.claimed_alert_id });
+    expect(claimed.receipt.eventIds).toEqual([String(event!.eventId)]);
+    await expect(claim()).resolves.toMatchObject({ claimed_alert_id: claimed.answer.claimed_alert_id });
+    expect(await created()).toHaveLength(1);
+  });
+
+  it("answers concurrent claims by one account with the same alert", async () => {
+    const { claim, created } = await setUp();
+
+    const answers = await Promise.all([claim(), claim(), claim()]);
+
+    expect(new Set(answers.map((answer) => answer.claimed_alert_id)).size).toBe(1);
+    expect(await created()).toHaveLength(1);
+  });
+
+  it("keeps an unfinished claim for the account that made it", async () => {
+    const { claim, created } = await setUp(["refused"]);
+    await expect(claim()).rejects.toThrow("Event store unavailable.");
+
+    await expect(claim("acc_other")).rejects.toThrow("Watch alert is no longer available.");
+    expect(await created()).toHaveLength(0);
+  });
+
+  it("answers a claimed alert that was deleted since and does not make it again", async () => {
+    const { services, rows, claim, created } = await setUp();
+    await claim();
+    await services.commandHandler({
+      streamId: productAlertStreamId(rows[0]!.claimed_alert_id!),
+      context,
+      command: { type: "DeleteProductAlert" },
+    });
+
+    await expect(claim()).resolves.toMatchObject({ status: "claimed" });
+    expect(await created()).toHaveLength(1);
   });
 });

@@ -77,7 +77,8 @@ the seven other contexts that share the prefix, and these of Discovery.
 3. The options, the product and its words are the Catalog's, held to what the request names. The words
    of a request are not kept.
 4. What a guest asks for is a row that is kept for 30 days. Asked for again, the same row is kept for 30
-   days more. One guest has at most 20 that wait.
+   days more. One guest has at most 20 that wait. The saves of one guest wait for each other in both APIs,
+   under one advisory lock and for two seconds at most.
 5. A job of Google Shopping is a row, with its first event and a notice to whoever follows it, in one
    transaction. A worker does the rest. Maintenance adds a job only when something is due.
 
@@ -137,11 +138,12 @@ gives each statement what those views stand for, and a test holds it to the view
    not fail it. A condition nobody can read is 500.
 9. A 200 of items like another or of printings is `public, max-age=60, stale-while-revalidate=300`.
    Every other answer has the host's own `Cache-Control`.
-10. A window of days that ends before the year 1, and a search with a NUL, are 400
-    `validation_failed`. The first says "Invalid time value", as the TypeScript API does of a window
-    past every date.
-11. A change says what is wrong with it as 400 `validation_failed`, also when another change of the same
-    alert came first. A request to Google Shopping that is `null`, or has a number that cannot be one, is 500.
+10. A window of days that ends before the year 1 is 400 `validation_failed` "Invalid time value", and a
+    search with a NUL is 400 too, before either API reads anything. Of a request with both, this one
+    names the search and the TypeScript API the window.
+11. A change says what is wrong with it as 400 `validation_failed`, and one of an alert that another change
+    came before as 409 `conflict`. A value that can be no text or no number is 500, and so is a request to
+    Google Shopping that is `null`.
 
 ## Proof
 

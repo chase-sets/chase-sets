@@ -163,13 +163,11 @@ export async function shoppingJobs({ compare, at }: Bench) {
     await compare.same(`the job ${name}`, 404, at(syncJob(name), operator));
 }
 
-/** What is asked for or stored in a form nobody can use. The two servers tell of some of it in different ways. */
+/** What is asked for or stored in a form nobody can use. */
 export async function shoppingUnread({ compare, databases, at }: Bench) {
-  const native = (name: string, path: string, status: number) =>
-    compare.alone(name, "native", at(path, operator), "front", status);
-  await native("a search no row can match", feedRows("search=%00"), 400);
+  await compare.same("a search no row can match", 400, at(feedRows("search=%00"), operator));
   for (const path of [feedRows, maintenance])
-    await native("a window that ends before the first year", path("refreshWindowDays=750000"), 400);
+    await compare.same("a window that ends before the first year", 400, at(path("refreshWindowDays=750000"), operator));
 
   const everywhere = async (sql: string, values: readonly unknown[]) => {
     for (const side of sides) await databases.on(side, "discovery").query(sql, [...values]);
@@ -180,7 +178,7 @@ export async function shoppingUnread({ compare, databases, at }: Bench) {
       "shopping-1",
     ]);
   await issues('"no JSON"');
-  for (const path of [feedRows(), diagnostics()]) await native("issues nobody can read", path, 500);
+  for (const path of [feedRows(), diagnostics()]) await compare.same("issues nobody can read", 500, at(path, operator));
   await compare.same("what there is to do beside them", 200, at(maintenance(), operator), { told });
   await issues('"5"');
   await compare.same("issues that are a number", 200, at(diagnostics(), operator));
