@@ -3,6 +3,7 @@ import { describeParity } from "./native-parity/spec";
 const reads = () => import("./native-parity/platform-operations-reads");
 const changes = () => import("./native-parity/platform-operations-changes");
 const policies = () => import("./native-parity/platform-operations-policies");
+const setting = () => import("./native-parity/platform-operations-policy-changes");
 const cases = () => import("./native-parity/platform-operations-cases");
 const feedback = () => import("./native-parity/platform-operations-feedback");
 const reports = () => import("./native-parity/platform-operations-reports");
@@ -28,6 +29,12 @@ describeParity(
     "what others change": async () => (await changes()).written,
     "what is in force": async () => (await policies()).inForce,
     "policies that are set": async () => (await policies()).set,
+    "policies that cannot be set": async () => (await setting()).refusals,
+    "every caller who sets a policy": async () => (await setting()).writers,
+    "policies the other host set": async () => (await setting()).across,
+    "policies by the wrong route": async () => (await setting()).histories,
+    "policies that somebody holds up": async () => (await setting()).heldUp,
+    "policies of hosts that die and callers who leave": async () => (await setting()).failures,
     "feedback that is none": async () => (await feedback()).refusals,
     "every caller on every change": async () => (await feedback()).writers,
     "what the other host changed": async () => (await feedback()).across,
@@ -45,6 +52,7 @@ describeParity(
     "everything stored": async () => (await changes()).stored,
     "many at once": async () => (await feedback()).races,
     "many who act at once": async () => (await reports()).races,
+    "many who set at once": async () => (await setting()).races,
     "nothing at all": async () => (await changes()).empty,
   },
 );

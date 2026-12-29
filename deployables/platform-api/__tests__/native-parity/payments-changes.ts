@@ -147,7 +147,6 @@ const rest = {
   payments: [
     ["payments-account-risk-source-projection", 1],
     ["payments-dispute-evidence-submission", 1],
-    ["payments-fraud-alert-projection", 1],
     ["payments-order-cancellation-refund-effect", 1],
     ["payments-payment-transactional-email-projection", 1],
     ["payments-refund-projection", 1],

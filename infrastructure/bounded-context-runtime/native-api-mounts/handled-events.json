@@ -2221,15 +2221,6 @@
       "streamPrefixes": null
     },
     "payments-dispute-evidence-submission:payments:v1": null,
-    "payments-fraud-alert-projection:payments:v1": {
-      "projectionRevision": 1,
-      "eventTypes": [
-        "payments.payment-fraud-review-closed",
-        "payments.payment-fraud-review-opened",
-        "payments.payment-fraud-warning-received"
-      ],
-      "streamPrefixes": ["payments."]
-    },
     "payments-fulfillment-dispute-evidence-source-projection:fulfillment:v1": {
       "projectionRevision": 1,
       "eventTypes": [

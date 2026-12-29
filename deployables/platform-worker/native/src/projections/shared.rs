@@ -250,8 +250,6 @@ groups! {
         streams: chase_sets_identity_founder_claim_runner::STREAM_PREFIXES;
     "postage-policy" => chase_sets_ordering_postage_policy_runner,
         streams: chase_sets_ordering_postage_policy_runner::STREAM_PREFIXES;
-    "fraud-alert" => chase_sets_payments_fraud_alert_runner,
-        streams: chase_sets_payments_fraud_alert_runner::STREAM_PREFIXES;
     "payment-page" => chase_sets_payments_payment_runner,
         streams: chase_sets_payments_payment_runner::STREAM_PREFIXES;
     "order-email" => chase_sets_ordering_order_email_runner,
