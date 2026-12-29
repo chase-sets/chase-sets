@@ -36,6 +36,7 @@ import {
   decideMarketplaceReport,
   evolveMarketplaceReport,
   initialMarketplaceReportState,
+  reportDetailsFit,
   type MarketplaceReportCommand,
   type MarketplaceReportEvent,
   type MarketplaceReportState,
@@ -209,7 +210,7 @@ export function createMarketplaceReportRuntime(
     // Check caller text against the stored fact shape without classifying failures from the whole decider.
     assertReportInput(
       command.targetType,
-      reportAttemptFactSchema.shape.details.safeParse(command.details?.trim() ?? null).success,
+      reportDetailsFit(command.details),
       "Report details must be 1000 characters or fewer.",
     );
     assertReportInput(
