@@ -84,12 +84,17 @@ const OF_CART: Waits = Waits::On(&[
     "checkout-seller-accounts-projection",
 ]);
 
-/// The same rule for a request that asks with a body. It changes nothing, and waits for nothing.
-const fn asked(rule: Rule) -> Rule {
+/// A request that asks with a body. It changes nothing, and waits for nothing.
+const fn asked(path: &'static str, access: Access, signed_out: Option<&'static str>) -> Rule {
     Rule {
         method: Method::POST,
+        path,
+        access,
+        refusals: Refusals {
+            signed_out,
+            forbidden: None,
+        },
         waits: Waits::None,
-        ..rule
     }
 }
 
@@ -112,9 +117,9 @@ pub static CONTEXT: Context = Context {
         name: NAME,
         rules: &[
             signed_in(CART, OF_CART),
-            asked(signed_in(CART_READINESS, Waits::None)),
+            asked(CART_READINESS, Access::SignedIn, Some(SIGNED_OUT)),
             guest(GUEST_CART, OF_CART),
-            asked(guest(GUEST_CART_READINESS, Waits::None)),
+            asked(GUEST_CART_READINESS, Access::Open, None),
             signed_in(
                 LIST,
                 Waits::On(&[
