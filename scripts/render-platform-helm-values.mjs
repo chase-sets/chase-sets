@@ -479,9 +479,9 @@ export const doksProductionWorkerNativeGroupsEnv = [
   ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
-// Staging hands the host the same groups and two more. It listed 147
-// groups at once, with ten scheduled jobs, for part of 2026-12-24, while a large Catalog import ran, but its worker then
-// ran out of CPU and a release waited too long for search. The cutover runbook says what must hold before each step.
+// Staging hands the host the same groups and two more. It listed 147 groups at once, with ten scheduled jobs, for part
+// of 2026-12-24, while a large Catalog import ran, but its worker then ran out of CPU and a release waited too long for
+// search. The cutover runbook says what must hold before each step.
 export const doksStagingNativeProjectionGroups = [
   // Only staging lists `fraud-alert`, ahead of the other groups that queue notifications, and `collision-case`, after
   // the other group of support cases.
