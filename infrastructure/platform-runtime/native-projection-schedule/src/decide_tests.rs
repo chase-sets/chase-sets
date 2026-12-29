@@ -12,9 +12,11 @@ fn group(members: usize) -> Group {
             .map(|i| Member {
                 checkpoint: keys[i],
                 source: sources[i],
+                event_types: &[],
                 cascade_budget: 0,
             })
             .collect(),
+        awaits: &[],
     }
 }
 

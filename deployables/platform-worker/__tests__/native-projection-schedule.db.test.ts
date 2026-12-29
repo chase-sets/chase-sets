@@ -36,6 +36,8 @@ const name = "native_schedule_spec";
 const contextNames = getPlatformWorkerContextsForRuntimeProfile("public");
 /** What appends hold shared until they commit. */
 const APPEND_FENCE = "-8041932795057830931";
+/** An event that no group handles. */
+const IGNORED = "identity.fixture.noted";
 /** The groups whose rows are followed, each alone in its context here. */
 const groups = {
   waitlist: {
@@ -177,6 +179,11 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
       expect((await this.lines("native-schedule.started")).length).toBe(times);
     }
 
+    /** How many hosts it has lost so far. */
+    async exits() {
+      return (await this.lines("discovery-category-host.exited")).length;
+    }
+
     running() {
       return this.process.exitCode === null && this.process.signalCode === null;
     }
@@ -287,7 +294,13 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
         INSERT INTO audit.receipts (runner, owner, token) VALUES (NEW.runner_name, NEW.owner_id, NEW.fencing_token);
         RETURN NULL; END $$;
       CREATE TRIGGER audit_receipt AFTER INSERT OR UPDATE ON platform_runner_statuses
-        FOR EACH ROW EXECUTE FUNCTION audit.receipt()`);
+        FOR EACH ROW EXECUTE FUNCTION audit.receipt();
+      CREATE TABLE audit.leases (id bigserial PRIMARY KEY, name text NOT NULL, origin text);
+      CREATE FUNCTION audit.lease() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
+        INSERT INTO audit.leases (name, origin) VALUES (NEW.lease_name, NEW.metadata ->> 'origin');
+        RETURN NULL; END $$;
+      CREATE TRIGGER audit_lease AFTER INSERT ON platform_control_leases
+        FOR EACH ROW EXECUTE FUNCTION audit.lease()`);
   }
 
   const pace = (group: GroupName, seconds: number, of: "row" | "append" = "row") =>
@@ -354,6 +367,47 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
     });
     for (let i = 0; i < count; i++) appended[group].push(id);
     return Number(facts.at(-1)!.globalPosition);
+  }
+
+  /** Appends one event to Identity that none of its groups handles. Where it ends. */
+  async function appendIgnored() {
+    const [fact] = await createPostgresEventStore({ pool: pools.identity! }).appendToStream({
+      streamId: "identity.fixture-notes",
+      expectedVersion: "any",
+      context,
+      events: [{ eventType: IGNORED, payload: { noted: true } }],
+    });
+    return Number(fact!.globalPosition);
+  }
+
+  /** How often the group's lease was taken for a move of its checkpoint alone, and for anything else. */
+  async function leasesTaken(group: GroupName) {
+    const [taken] = await rowsOf<{ moves: string; others: string }>(
+      pools.control!,
+      "SELECT count(*) FILTER (WHERE origin = 'native-unhandled-events') AS moves, count(*) FILTER (WHERE origin IS DISTINCT FROM 'native-unhandled-events') AS others FROM audit.leases WHERE name = $1",
+      [leaseName(group)],
+    );
+    return { moves: Number(taken!.moves), others: Number(taken!.others) };
+  }
+
+  /** The followed group's marker, its recorded readiness and the position its status tells. */
+  async function told(group: GroupName) {
+    const [marker] = await rowsOf<{ at: string }>(
+      poolOf(group),
+      "SELECT last_global_position AS at FROM event_projection_recovery_markers WHERE projection_kind = 'subscription' AND projection_key = $1",
+      [groups[group].checkpoint],
+    );
+    const [ready] = await rowsOf<{ at: string }>(
+      pools.control!,
+      "SELECT ready_position AS at FROM platform_projection_checkpoint_readiness WHERE checkpoint_key = $1",
+      [groups[group].checkpoint],
+    );
+    const [status] = await rowsOf<{ at: string }>(
+      pools.control!,
+      "SELECT status #>> '{subscriptions,0,lastGlobalPosition}' AS at FROM platform_projection_status_snapshots WHERE projection_key = $1",
+      [runnerName(group)],
+    );
+    return [marker, ready, status].map((row) => Number(row?.at));
   }
 
   const checkpoint = async (group: GroupName) => {
@@ -447,7 +501,8 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
         pool,
         "SELECT payload ->> '" +
           groups[group].id +
-          "' AS row_key, count(*) FROM event_store_events GROUP BY 1 ORDER BY 1",
+          "' AS row_key, count(*) FROM event_store_events WHERE event_type <> $1 GROUP BY 1 ORDER BY 1",
+        [IGNORED],
       ),
     );
     expect(
@@ -647,6 +702,26 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
     }
   });
 
+  step("events that a group ignores take its checkpoint on, beside another worker's passes", async () => {
+    const before = await leasesTaken("user-preferences");
+    let last = 0;
+    for (let i = 0; i < 100; i++) {
+      last = i % 25 === 24 ? await append("user-preferences") : await appendIgnored();
+      await sleep(250);
+    }
+    await level("user-preferences", last);
+    const after = await leasesTaken("user-preferences");
+    note(
+      "beside a polling worker, 96 ignored events and 4 handled ones: " +
+        (after.moves - before.moves) +
+        " moves and " +
+        (after.others - before.others) +
+        " passes",
+    );
+    expect(after.moves).toBeGreaterThan(before.moves);
+    for (const group of groupNames) await proven(group);
+  });
+
   step("a wake that arrives during a scheduled pass waits for it and is done", async () => {
     expect(await polling.signal("SIGTERM")).toBe(0);
     const { held } = await midPass("waitlist");
@@ -672,7 +747,61 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
     await proven("waitlist");
   });
 
+  step("a group has no pass for events it ignores, and its checkpoint is told all the same", async () => {
+    await level("user-preferences", await append("user-preferences"));
+    await sleep(2_000);
+    const before = await leasesTaken("user-preferences");
+    const waits: number[] = [];
+    for (let i = 0; i < 20; i++) {
+      const began = performance.now();
+      const position = await appendIgnored();
+      await level("user-preferences", position, 20_000);
+      waits.push(Math.round(performance.now() - began));
+      await until("the move to be told", 10_000, async () =>
+        (await told("user-preferences")).every((at) => at === position),
+      );
+    }
+    note("moved past ignored events after ms " + waits.join(", "));
+    const after = await leasesTaken("user-preferences");
+    expect(after.moves - before.moves).toBe(20);
+    // The one that every group has now and then may fall into this.
+    expect(after.others - before.others).toBeLessThanOrEqual(1);
+
+    // A host that is killed while checkpoints move leaves each with its marker.
+    let going = true;
+    const appending = (async () => {
+      // More than a thousand between two looks would be left to passes.
+      while (going) {
+        await appendIgnored();
+        await sleep(20);
+      }
+    })();
+    const exits = await scheduled.exits();
+    try {
+      for (let i = 0; i < 3; i++) {
+        const host = await scheduled.host();
+        const { moves } = await leasesTaken("user-preferences");
+        await until("its checkpoint to move again", 60_000, async () => {
+          return (await leasesTaken("user-preferences")).moves > moves;
+        });
+        process.kill(host, "SIGKILL");
+        const { position } = await checkpoint("user-preferences");
+        const [marker] = await told("user-preferences");
+        expect(marker).toBeGreaterThanOrEqual(position);
+        await scheduled.started(exits + i + 2);
+        expect(await scheduled.host()).not.toBe(host);
+      }
+    } finally {
+      going = false;
+      await appending;
+    }
+    await level("user-preferences", await append("user-preferences"));
+    await scheduled.ready();
+    for (const group of groupNames) await proven(group);
+  });
+
   step("a pass whose lease is taken over writes nothing after the new holder", async () => {
+    const exits = await scheduled.exits();
     const { last, held } = await midPass("waitlist");
     const taken = await withPgTransaction(pools.control!, async (db) => {
       await db.query(
@@ -697,8 +826,8 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
     // The host ends after a pass whose end it can't tell, and the next one has an owner id of its own.
     const after = await level("waitlist", await append("waitlist"));
     expect(["thief", ownerId]).not.toContain(after.owner);
-    expect((await scheduled.lines("discovery-category-host.exited")).length).toBe(1);
-    await scheduled.started(2);
+    expect(await scheduled.exits()).toBe(exits + 1);
+    await scheduled.started(exits + 2);
     const unconfirmed = await scheduled.lines("discovery-waitlist-host.pass_unconfirmed");
     note("lost lease " + JSON.stringify(unconfirmed.at(-1)));
     expect(unconfirmed.length).toBeGreaterThan(0);
@@ -760,6 +889,7 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
   });
 
   step("a database that refuses its credential holds up its own groups only, and they recover", async () => {
+    const exits = await scheduled.exits();
     const { username, password } = new URL(urls.identity!);
     await pools.admin!.query("ALTER ROLE " + username + " PASSWORD 'refused'");
     await pools.admin!.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = $1", [username]);
@@ -791,11 +921,12 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
     const began = performance.now();
     await level("user-preferences", position, 90_000);
     note("level again after the credential is accepted, ms " + Math.round(performance.now() - began));
-    expect((await scheduled.lines("discovery-category-host.exited")).length).toBe(1);
+    expect(await scheduled.exits()).toBe(exits);
     for (const group of groupNames) await proven(group);
   });
 
   step("a host killed in the middle of a pass is started again and applies nothing twice", async () => {
+    const exits = await scheduled.exits();
     const { last } = await midPass("waitlist");
     const host = await scheduled.host();
     process.kill(host, "SIGKILL");
@@ -804,7 +935,7 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
     await level("waitlist", last, 180_000);
     note("level again after the host was killed, ms " + Math.round(performance.now() - began));
     expect(await scheduled.host()).not.toBe(host);
-    await scheduled.started(3);
+    await scheduled.started(exits + 2);
     await level("waitlist", await append("waitlist"));
     await scheduled.ready();
     for (const group of groupNames) await proven(group);
@@ -865,6 +996,178 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
     ).toEqual([]);
     await proven("waitlist");
     expect(await polling.signal("SIGTERM")).toBe(0);
+  });
+
+  step("a worker that takes over from another of its kind keeps checkpoints moving past ignored events", async () => {
+    const first = await pod("scheduled-3", "native");
+    const [{ id }] = (await rowsOf<{ id: string }>(
+      poolOf("user-preferences"),
+      "SELECT coalesce(max(id), 0) AS id FROM audit.checkpoints",
+    )) as [{ id: string }];
+    let going = true;
+    const waiting: { position: number; since: number }[] = [];
+    const appending = (async () => {
+      for (let i = 0; going; i++) {
+        const position = i % 20 === 19 ? await append("user-preferences") : await appendIgnored();
+        waiting.push({ position, since: performance.now() });
+        await sleep(200);
+      }
+    })();
+    let longest = 0;
+    const watching = (async () => {
+      while (going) {
+        const { position } = await checkpoint("user-preferences");
+        while (waiting[0] && waiting[0].position <= position) waiting.shift();
+        if (waiting[0]) longest = Math.max(longest, performance.now() - waiting[0].since);
+        await sleep(50);
+      }
+    })();
+    const second = await pod("scheduled-4", "native");
+    await sleep(10_000);
+    expect(await first.signal("SIGTERM")).toBe(0);
+    await sleep(10_000);
+    going = false;
+    await Promise.all([appending, watching]);
+    await level("user-preferences", await append("user-preferences"));
+    note("an event waited at most ms while one worker took over from another: " + Math.round(longest));
+    // A pass saves under an owner id of the host's own, a move under its worker's.
+    const movers = await rowsOf<{ owner: string; moves: string }>(
+      poolOf("user-preferences"),
+      "SELECT owner, count(*) AS moves FROM audit.checkpoints WHERE id > $1 AND owner = ANY($2) GROUP BY owner ORDER BY owner",
+      [id, [first.id, second.id]],
+    );
+    note("each moved the checkpoint so many times: " + movers.map((row) => row.moves).join(", "));
+    expect(movers.map((row) => row.owner)).toEqual([first.id, second.id]);
+    for (const { moves } of movers) expect(Number(moves)).toBeGreaterThanOrEqual(3);
+    for (const group of groupNames) await proven(group);
+    expect(await second.signal("SIGTERM")).toBe(0);
+  });
+
+  step("checkpoints move only as they were read, with nothing else to see to", async () => {
+    const source = await readFile(
+      join(import.meta.dirname, "../../../infrastructure/platform-runtime/native-projection-schedule/src/postgres.rs"),
+      "utf8",
+    );
+    const advance = /const ADVANCE: &str = "([^"]+)";/u.exec(source)![1]!.replaceAll("{schema}", "public");
+    const pool = pools["replay:identity"]!;
+    const keys = ["fixture-a", "fixture-b"];
+    /** Rolls back whatever a case did. */
+    const attempt = (change?: string, use: Partial<Record<"from" | "to" | "token" | "generation", string>> = {}) =>
+      withPgTransaction(pool, async (db) => {
+        await db.query(
+          "INSERT INTO event_projection_group_revisions (target_context_name, projection_name, projection_revision, updated_at) VALUES ('identity', 'fixture', 3, now())",
+        );
+        await db.query(
+          "INSERT INTO event_projection_group_generations (target_context_name, projection_name, active_generation, state, updated_at) VALUES ('identity', 'fixture', 2, 'active', now())",
+        );
+        for (const [i, key] of keys.entries()) {
+          await db.query(
+            "INSERT INTO event_subscription_checkpoints (checkpoint_key, projection_name, source_context_name, subscription_version, last_global_position, lease_owner_id, lease_fencing_token, updated_at) VALUES ($1, 'fixture', $3, 1, $2, 'before', 7, now())",
+            [key, 10 + i, ["identity", "catalog"][i]],
+          );
+          await db.query(
+            "INSERT INTO event_projection_recovery_markers (projection_kind, projection_key, last_global_position, updated_at) VALUES ('subscription', $1, $2, now())",
+            [key, 10 + i],
+          );
+        }
+        if (change) await db.query(change);
+        await db.query(
+          "PREPARE advance (text[], bigint[], bigint[], text, bigint, text, text, integer, bigint, text) AS " + advance,
+        );
+        const moved = await db.query(
+          "EXECUTE advance(ARRAY['fixture-a','fixture-b'], '" +
+            (use.from ?? "{10,11}") +
+            "', '" +
+            (use.to ?? "{20,11}") +
+            "', 'after', " +
+            (use.token ?? "8") +
+            ", 'identity', 'fixture', 3, " +
+            (use.generation ?? "2") +
+            ", '500ms')",
+        );
+        const { rows } = await db.query<{ row: string }>(
+          "SELECT concat_ws(' ', c.last_global_position, m.last_global_position, c.lease_owner_id, c.lease_fencing_token) AS row FROM event_subscription_checkpoints c LEFT JOIN event_projection_recovery_markers m ON m.projection_key = c.checkpoint_key WHERE c.projection_name = 'fixture' ORDER BY c.checkpoint_key",
+        );
+        await db.query("DEALLOCATE advance");
+        throw Object.assign(new Error("rolled back"), { result: [moved.rows.length, ...rows.map((row) => row.row)] });
+      }).catch((error: Error & { result?: unknown }) => {
+        if (!error.result) throw error;
+        return error.result;
+      });
+    expect(await attempt()).toEqual([2, "20 20 after 8", "11 11 after 8"]);
+    // A pass of the same lease may have been the last to write.
+    expect(await attempt(undefined, { token: "7" })).toEqual([2, "20 20 after 7", "11 11 after 7"]);
+    const kept = [0, "10 10 before 7", "11 11 before 7"];
+    expect(await attempt(undefined, { token: "6" })).toEqual(kept);
+    expect(await attempt(undefined, { from: "{10,10}" })).toEqual(kept);
+    expect(await attempt(undefined, { to: "{20,10}" })).toEqual(kept);
+    expect(await attempt(undefined, { generation: "1" })).toEqual(kept);
+    const group = " WHERE projection_name = 'fixture'";
+    for (const change of [
+      "UPDATE event_projection_group_generations SET state = 'rebuilding', rebuilding_generation = 3, target_projection_revision = 3, started_at = now()" +
+        group,
+      "UPDATE event_projection_group_revisions SET projection_revision = 4" + group,
+      "INSERT INTO event_projection_blocked_streams VALUES ('fixture-b', 's', 5, 1, 5, 0, 'blocked', now())",
+      "INSERT INTO event_projection_poison_events (projection_key, event_id, projection_name, projection_kind, stream_id, stream_version, event_type, global_position, failure_kind, error_message, state, first_seen_at, last_seen_at) VALUES ('fixture-a', 'e', 'fixture', 'subscription', 's', 1, 't', 5, 'poison', 'm', 'retrying', now(), now())",
+    ])
+      expect(await attempt(change), change).toEqual(kept);
+    expect(await attempt("DELETE FROM event_projection_recovery_markers WHERE projection_key = 'fixture-b'")).toEqual([
+      0,
+      "10 10 before 7",
+      "11 before 7",
+    ]);
+    expect(
+      await attempt(
+        "UPDATE event_projection_recovery_markers SET last_global_position = 9 WHERE projection_key = 'fixture-a'",
+      ),
+    ).toEqual([0, "10 9 before 7", "11 11 before 7"]);
+    expect(await attempt("DELETE FROM event_subscription_checkpoints WHERE checkpoint_key = 'fixture-a'")).toEqual([
+      0,
+      "11 11 before 7",
+    ]);
+  });
+
+  step("what a source took lately is read by position, whatever the store holds", async () => {
+    const source = await readFile(
+      join(import.meta.dirname, "../../../infrastructure/platform-runtime/native-projection-schedule/src/postgres.rs"),
+      "utf8",
+    );
+    const recent = /"(SELECT event_type, max[^"]+)\\"\{schema\}\\"([^"]+)"/u.exec(source)!;
+    const sql = (recent[1]! + "public" + recent[2]!).replace(/\\\s+/gu, " ");
+    const pool = pools["replay:public-presence"]!;
+    await withPgTransaction(pool, async (db) => {
+      await db.query(
+        "INSERT INTO event_store_streams (stream_id, current_version, updated_at) SELECT 'fixture.s-' || i, 100, now() FROM generate_series(1, 3000) i",
+      );
+      await db.query(`INSERT INTO event_store_events (event_id, stream_id, stream_version, tenant_id, stream_context_name, stream_category, event_type, payload, occurred_at, recorded_at, performed_by_user_id, for_account_id)
+        SELECT 'e-' || i, 'fixture.s-' || (1 + i % 3000), 1 + i / 3000, 't', 'fixture', 's', 'fixture.s.' || (i % 40), '{}', now(), now(), 'u', 'a' FROM generate_series(0, 299999) i`);
+      const [{ head }] = (
+        await db.query<{ head: string }>("SELECT max(global_position) AS head FROM event_store_events")
+      ).rows as [{ head: string }];
+      for (const analyzed of [false, true]) {
+        if (analyzed) await db.query("ANALYZE event_store_events");
+        await db.query("PREPARE recent (bigint, bigint) AS " + sql);
+        for (const behind of [1, 1_000]) {
+          const { rows } = await db.query<{ "QUERY PLAN": [{ Plan: object; "Execution Time": number }] }>(
+            "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) EXECUTE recent(" + (Number(head) - behind) + ", " + head + ")",
+          );
+          const plan = JSON.stringify(rows[0]!["QUERY PLAN"]);
+          note(
+            "recent of 300,000 events, " +
+              behind +
+              " behind, analyzed " +
+              analyzed +
+              ": " +
+              rows[0]!["QUERY PLAN"][0]["Execution Time"] +
+              " ms",
+          );
+          expect(plan).toContain('"Index Name":"event_store_events_pkey"');
+          expect(plan).not.toContain("Seq Scan");
+        }
+        await db.query("DEALLOCATE recent");
+      }
+      throw new Error("rolled back");
+    }).catch((error: Error) => expect(error.message).toBe("rolled back"));
   });
 
   step("the rows are those of a clean replay", async () => {

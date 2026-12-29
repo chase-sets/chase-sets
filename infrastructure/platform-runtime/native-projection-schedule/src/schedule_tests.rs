@@ -8,6 +8,8 @@ const KEYS: [&str; 3] = ["a:v1", "b:v1", "c:v1"];
 const NAMES: [&str; 3] = ["a", "b", "c"];
 /// Group a reads `one`, the others read `two`. Each has a context of its own.
 const CONTEXTS: [&str; 3] = ["x", "y", "z"];
+/// Every group handles an item, and each something of its own.
+const TYPES: [&[&str]; 3] = [&["item", "a"], &["item", "b"], &["item", "c"]];
 
 fn group(i: usize) -> Group {
     Group {
@@ -18,8 +20,10 @@ fn group(i: usize) -> Group {
         members: vec![Member {
             checkpoint: KEYS[i],
             source: if i == 0 { "one" } else { "two" },
+            event_types: TYPES[i],
             cascade_budget: 0,
         }],
+        awaits: &[],
     }
 }
 
@@ -71,6 +75,24 @@ struct World {
     uncontrolled: Cell<bool>,
     /// A later lease's receipt is there already.
     superseded: Cell<bool>,
+    /// The events that are no items, by source and position.
+    kinds: RefCell<Vec<(&'static str, i64, &'static str)>>,
+    /// The reads of a source's latest events fail.
+    unscanned: Cell<bool>,
+    /// How long such a read takes.
+    scanning: Cell<Duration>,
+    /// The next moves of checkpoints find other rows than were last read.
+    changed: Cell<bool>,
+    /// The next move of checkpoints does so, but its answer is lost.
+    unanswered: Cell<bool>,
+    /// The next record of readiness is lost.
+    unrecorded: Cell<bool>,
+    /// A group whose passes apply one event each.
+    pages: Cell<Option<usize>>,
+    /// How long a move of checkpoints takes.
+    moving: Cell<Duration>,
+    /// Group b waits for the checkpoint of c.
+    awaiting: Cell<bool>,
     /// What the next runs of a group answer instead of applying everything.
     runs: RefCell<Vec<(usize, RunReply)>>,
     steps: RefCell<Vec<(usize, Step)>>,
@@ -94,6 +116,15 @@ impl World {
             held: Cell::new(false),
             uncontrolled: Cell::new(false),
             superseded: Cell::new(false),
+            kinds: RefCell::default(),
+            unscanned: Cell::new(false),
+            scanning: Cell::new(Duration::ZERO),
+            changed: Cell::new(false),
+            unanswered: Cell::new(false),
+            unrecorded: Cell::new(false),
+            pages: Cell::new(None),
+            moving: Cell::new(Duration::from_millis(5)),
+            awaiting: Cell::new(false),
             runs: RefCell::default(),
             steps: RefCell::default(),
             took: Cell::new(Duration::from_millis(10)),
@@ -131,6 +162,12 @@ impl World {
         *self.heads.borrow_mut().get_mut(source).unwrap() += 1;
     }
 
+    fn append_a(&self, kind: &'static str, source: &'static str) {
+        self.append(source);
+        let at = self.heads.borrow()[source];
+        self.kinds.borrow_mut().push((source, at, kind));
+    }
+
     fn next_token(&self) -> i64 {
         self.token.set(self.token.get() + 1);
         self.token.get()
@@ -138,10 +175,13 @@ impl World {
 
     /// Applies everything, as a pass of this owner does.
     fn apply(&self, i: usize, owner: &str) -> Ran {
-        let head = self.heads.borrow()[group(i).members[0].source];
+        let mut head = self.heads.borrow()[group(i).members[0].source];
         let token = self.next_token();
         let mut stored = self.stored.borrow_mut();
         let member = &mut stored[i].members[0];
+        if self.pages.get() == Some(i) {
+            head = head.min(member.position.unwrap_or(0) + 1);
+        }
         let processed = head - member.position.unwrap_or(0);
         if processed > 0 {
             member.position = Some(head);
@@ -233,6 +273,9 @@ impl Store for World {
     }
 
     async fn record_ready(&self, group: &Group, _: usize, position: i64) -> Result<(), Failure> {
+        if self.unrecorded.take() {
+            return Err(Cause::Connect.into());
+        }
         self.note(format!("ready {} {position}", group.projection));
         Ok(())
     }
@@ -240,6 +283,69 @@ impl Store for World {
     async fn clear_ready(&self, group: &Group) -> Result<(), Failure> {
         self.note(format!("clear {}", group.projection));
         Ok(())
+    }
+
+    async fn recent(&self, source: &str, after: i64, through: i64) -> Result<Recent, Failure> {
+        self.reach(source, 5).await?;
+        if self.unscanned.get() {
+            return Err(Cause::Database.into());
+        }
+        if !self.scanning.get().is_zero() {
+            sleep(self.scanning.get()).await;
+        }
+        self.note(format!("recent {source} {after} {through}"));
+        let kinds = self.kinds.borrow();
+        let kind = |at: i64| {
+            let known = kinds.iter().find(|(s, p, _)| *s == source && *p == at);
+            known.map_or("item", |(.., kind)| kind).to_owned()
+        };
+        let mut last = BTreeMap::new();
+        for at in after + 1..=through {
+            last.insert(kind(at), at);
+        }
+        Ok(Recent::new(after, through, last))
+    }
+
+    async fn advance(
+        &self,
+        group: &Group,
+        before: &Stored,
+        after: &Stored,
+        status: &Value,
+    ) -> Result<Advance, Failure> {
+        sleep(self.moving.get()).await;
+        if self.uncontrolled.get() {
+            return Err(Cause::Connect.into());
+        }
+        if self.held.get() {
+            return Ok(Advance::Contended);
+        }
+        let i = NAMES.iter().position(|n| *n == group.projection).unwrap();
+        let mut stored = self.stored.borrow_mut();
+        // As in the statement, only a later lease number would matter, and there is none.
+        let unleased = |stored: &Stored| {
+            let mut stored = stored.clone();
+            for member in &mut stored.members {
+                member.owner = None;
+                member.token = None;
+            }
+            stored
+        };
+        if self.changed.get() || unleased(&stored[i]) != unleased(before) {
+            return Ok(Advance::Refused);
+        }
+        let token = self.next_token();
+        stored[i] = after.clone();
+        stored[i].members[0].token = Some(token);
+        if self.unanswered.take() {
+            return Err(Cause::Connect.into());
+        }
+        let to = after.members[0].position.unwrap();
+        self.note(format!(
+            "move {} {to} {}",
+            group.projection, status["state"]
+        ));
+        Ok(Advance::Moved { token })
     }
 }
 
@@ -305,7 +411,10 @@ impl Host for World {
 
 /// Runs the schedule beside `script`, then stops it.
 async fn during(world: &World, script: impl AsyncFnOnce(&[Gate])) {
-    let groups: Vec<Scheduled> = (0..3).map(scheduled).collect();
+    let mut groups: Vec<Scheduled> = (0..3).map(scheduled).collect();
+    if world.awaiting.get() {
+        groups[1].group.awaits = &[KEYS[2]];
+    }
     let gates: Vec<Gate> = (0..3).map(|_| Gate::default()).collect();
     let stop = Notify::new();
     let refs: Vec<&Gate> = gates.iter().collect();
@@ -366,6 +475,305 @@ async fn a_new_event_passes_every_group_that_reads_its_source() {
         assert!(!log.contains(&"run a".to_owned()), "{log:?}");
     })
     .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_group_that_handles_none_of_the_new_events_has_no_turn() {
+    let world = World::new();
+    during(&world, async |_| {
+        seconds(5).await;
+        world.noted();
+        world.events.take();
+        world.append_a("c", "two");
+        seconds(5).await;
+        let log = world.noted();
+        for line in [
+            "recent two 5 6",
+            "move b 6 \"caught-up\"",
+            "ready b 6",
+            "run c",
+            "ready c 6",
+        ] {
+            assert_eq!(log.iter().filter(|l| *l == line).count(), 1, "{log:?}");
+        }
+        assert!(!log.contains(&"run b".to_owned()), "{log:?}");
+        assert!(
+            world
+                .events
+                .borrow()
+                .contains(&Event::Completed { group: 1 })
+        );
+
+        // Its own sessions are tried as often as before all the same.
+        for _ in 0..60 {
+            world.append_a("other", "two");
+            seconds(5).await;
+        }
+        assert_eq!(world.count("run b"), 1);
+        assert_eq!(world.count("run c"), 1);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_group_whose_checkpoint_may_not_be_all_there_is_to_it_has_its_turn() {
+    type Change = fn(&World);
+    let changes: [(&str, Change); 7] = [
+        ("blocked", |w| {
+            w.stored.borrow_mut()[1].members[0].blocked = 1
+        }),
+        ("poison", |w| w.stored.borrow_mut()[1].members[0].poison = 1),
+        ("unscanned", |w| w.unscanned.set(true)),
+        ("changed", |w| w.changed.set(true)),
+        ("far behind", |w| {
+            *w.heads.borrow_mut().get_mut("two").unwrap() += 1_000;
+        }),
+        ("not all handled", |w| {
+            w.append_a("b", "two");
+        }),
+        ("refusing", |w| w.refusing.borrow_mut().push(1)),
+    ];
+    for (name, change) in changes {
+        let world = World::new();
+        during(&world, async |_| {
+            seconds(5).await;
+            change(&world);
+            seconds(2).await;
+            world.noted();
+            world.append_a("other", "two");
+            seconds(5).await;
+            let moved = world.noted().iter().any(|line| line.starts_with("move b"));
+            // Once its turn has handled what there was, the later one is nothing to it.
+            assert_eq!(
+                moved,
+                ["far behind", "not all handled"].contains(&name),
+                "{name}"
+            );
+        })
+        .await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_move_waits_for_the_workers_own_pass_and_for_another_workers() {
+    let world = World::new();
+    during(&world, async |gates| {
+        seconds(5).await;
+        world.noted();
+        let held = gates[1].hold().await;
+        world.append_a("other", "two");
+        seconds(5).await;
+        assert_eq!(world.count("move b 6 \"caught-up\""), 0);
+        drop(held);
+        seconds(2).await;
+        assert_eq!(world.count("move b 6 \"caught-up\""), 1);
+
+        world.held.set(true);
+        world.append_a("other", "two");
+        seconds(5).await;
+        assert_eq!(world.count("move b 7 \"caught-up\""), 0);
+        world.held.set(false);
+        seconds(2).await;
+        assert_eq!(world.count("move b 7 \"caught-up\""), 1);
+        assert_eq!(world.count("run b"), 0);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_move_goes_by_the_rows_as_they_are_when_its_time_comes() {
+    let world = World::new();
+    during(&world, async |_| {
+        seconds(5).await;
+        world.noted();
+        // The move of c waits for that of b.
+        world.moving.set(Duration::from_secs(4));
+        world.append_a("c", "two");
+        world.append_a("other", "two");
+        world.stored.borrow_mut()[2] = active(6);
+        seconds(2).await;
+        // A rebuild has completed since, which has not applied the event before it yet.
+        let mut rebuilt = active(5);
+        rebuilt.active = Some(2);
+        world.stored.borrow_mut()[2] = rebuilt;
+        seconds(20).await;
+        let log = world.noted();
+        let of_c = log
+            .iter()
+            .filter(|l| l.starts_with("run c") || l.starts_with("move c"));
+        assert_eq!(of_c.collect::<Vec<_>>(), ["run c"], "{log:?}");
+        assert_eq!(world.stored.borrow()[2].members[0].position, Some(7));
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_source_that_goes_on_all_the_time_has_every_group_moved_in_turn() {
+    // With the longer read, moves end while it is under way.
+    for (scanning, moving) in [
+        (0, 1_500),
+        (300, 1_100),
+        (700, 1_300),
+        (700, 1_700),
+        (900, 1_400),
+    ] {
+        let world = World::new();
+        during(&world, async |_| {
+            seconds(5).await;
+            world.noted();
+            world.scanning.set(Duration::from_millis(scanning));
+            world.moving.set(Duration::from_millis(moving));
+            for _ in 0..40 {
+                world.append_a("other", "two");
+                seconds(1).await;
+            }
+            let log = world.noted();
+            let moves = log.iter().filter_map(|line| line.strip_prefix("move "));
+            let moves: Vec<&str> = moves.map(|line| &line[..1]).collect();
+            assert!(moves.len() >= 10, "{scanning}: {log:?}");
+            let again = moves.windows(2).any(|two| two[0] == two[1]);
+            assert!(!again, "{scanning} {moving}: {moves:?}");
+        })
+        .await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_event_to_handle_that_comes_before_a_move_has_its_turn_without_it() {
+    let world = World::new();
+    during(&world, async |_| {
+        seconds(5).await;
+        world.noted();
+        // The move of c waits for that of b.
+        world.moving.set(Duration::from_secs(5));
+        world.append_a("other", "two");
+        seconds(2).await;
+        world.append_a("c", "two");
+        seconds(2).await;
+        assert_eq!(world.count("run c"), 1);
+        assert_eq!(world.count("move b 6 \"caught-up\""), 0);
+        seconds(10).await;
+        assert_eq!(world.count("run c"), 1);
+        assert!(!world.noted().iter().any(|l| l.starts_with("move c")));
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_event_to_handle_that_comes_during_a_move_has_its_turn_right_after() {
+    let world = World::new();
+    during(&world, async |_| {
+        seconds(5).await;
+        world.noted();
+        world.moving.set(Duration::from_millis(1_400));
+        world.append_a("other", "two");
+        seconds(1).await;
+        world.append_a("b", "two");
+        while world.count("move b 6 \"caught-up\"") == 0 {
+            sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(world.count("run b"), 0);
+        sleep(Duration::from_millis(100)).await;
+        assert_eq!(world.count("run b"), 1);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn readiness_that_was_not_recorded_with_a_move_is_recorded_after_it() {
+    type Loss = fn(&World);
+    let losses: [Loss; 2] = [|w| w.unanswered.set(true), |w| w.unrecorded.set(true)];
+    for lose in losses {
+        let world = World::new();
+        during(&world, async |_| {
+            seconds(5).await;
+            world.noted();
+            lose(&world);
+            // Only group a reads it.
+            world.append_a("other", "one");
+            seconds(5).await;
+            assert_eq!(world.stored.borrow()[0].members[0].position, Some(6));
+            assert_eq!(world.count("ready a 6"), 1);
+            assert_eq!(world.count("run a"), 0);
+        })
+        .await;
+    }
+}
+
+/// The groups in the order of their passes since they were last noted.
+fn order(world: &World) -> Vec<String> {
+    let log = world.noted();
+    let runs = log.iter().filter_map(|line| line.strip_prefix("run "));
+    runs.map(str::to_owned).collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_group_goes_after_the_one_whose_checkpoint_it_waits_for() {
+    for (awaiting, expected) in [(false, ["b", "c"]), (true, ["c", "b"])] {
+        let world = World::new();
+        world.awaiting.set(awaiting);
+        during(&world, async |_| {
+            seconds(5).await;
+            world.noted();
+            world.append("two");
+            seconds(5).await;
+            assert_eq!(order(&world), expected);
+        })
+        .await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_group_that_another_waits_for_goes_ahead_once_and_not_until_it_is_done() {
+    // Its rebuild, or a backlog of which each pass applies one event.
+    for rebuilds in [true, false] {
+        let world = World::new();
+        world.awaiting.set(true);
+        during(&world, async |_| {
+            seconds(5).await;
+            world.noted();
+            world.took.set(Duration::from_secs(1));
+            if rebuilds {
+                let steps = (0..40).map(|_| (2, Step::Replayed));
+                world.steps.borrow_mut().extend(steps);
+                world.stored.borrow_mut()[2] = crashed();
+            } else {
+                *world.heads.borrow_mut().get_mut("two").unwrap() += 40;
+                world.pages.set(Some(2));
+            }
+            world.append("one");
+            world.append("two");
+            seconds(8).await;
+            world.append("one");
+            seconds(8).await;
+            let log = world.noted();
+            let count = |line| log.iter().filter(|l| *l == line).count();
+            assert_eq!(count("run a"), 2, "{log:?}");
+            assert!(count("run b") >= 1, "{log:?}");
+            assert!(count("step c") + count("run c") >= 10, "{log:?}");
+        })
+        .await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_group_with_nothing_to_handle_lets_the_others_go_first_but_not_for_long() {
+    for (busy, expected) in [(1_500, ["a", "c", "b"]), (4_500, ["a", "b", "c"])] {
+        let world = World::new();
+        during(&world, async |_| {
+            seconds(5).await;
+            world.noted();
+            world.took.set(Duration::from_millis(busy));
+            world.append("one");
+            seconds(1).await;
+            // Group b fell due first, and only its blocked stream asks for a turn.
+            world.stored.borrow_mut()[1].members[0].blocked = 1;
+            world.append_a("c", "two");
+            seconds(20).await;
+            assert_eq!(order(&world)[..3], expected, "{busy}");
+        })
+        .await;
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -875,6 +1283,12 @@ async fn a_pass_whose_receipt_is_not_taken_fails() {
             "{events:?}"
         );
         assert_eq!(world.count("ready a 6"), 0);
+
+        // The rows have moved, so whoever waits for them is told once that can be.
+        world.superseded.set(false);
+        seconds(10).await;
+        assert_eq!(world.count("ready a 6"), 1);
+        assert_eq!(world.count("run a"), 1);
     })
     .await;
 }

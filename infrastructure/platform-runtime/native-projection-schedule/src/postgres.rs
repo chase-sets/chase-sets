@@ -2,7 +2,8 @@
 //! pooler: every statement names its parameters' types instead of being prepared, and
 //! nothing is set on a session. A pass itself needs direct sessions and opens its own.
 use crate::admission::Leases;
-use crate::decide::{Group, Stored, StoredMember};
+use crate::decide::{Group, Standing, Stored, StoredMember};
+use crate::recent::{FURTHEST, Recent};
 use crate::schedule::Store;
 use crate::status::runner_state;
 use crate::{Cause, Failure};
@@ -27,6 +28,11 @@ const TICK_LIMIT: Duration = Duration::from_secs(5);
 const STEP_LIMIT: Duration = Duration::from_secs(10);
 /// What publishing a blocked rebuild may keep the group's lease for.
 const BLOCKED_LEASE_MS: u64 = 30_000;
+/// What moving a group's checkpoints may keep its lease for: longer than the answers to the
+/// lease and to the move after it take at most.
+const ADVANCE_LEASE_MS: u64 = 30_000;
+/// How long the move waits for the rows of another transaction.
+const ADVANCE_PATIENCE: &str = "500ms";
 
 /// One database behind its pooler, and who it must answer as.
 #[derive(Debug, Clone, Copy)]
@@ -162,6 +168,8 @@ pub struct Context<'a> {
     statement: String,
     events: String,
     restore: String,
+    recent: String,
+    advance: String,
 }
 
 impl<'a> Context<'a> {
@@ -179,6 +187,11 @@ impl<'a> Context<'a> {
             restore: RESTORE
                 .replace("INTO event_", &format!("INTO \"{schema}\".event_"))
                 .replace("FROM event_", &format!("FROM \"{schema}\".event_")),
+            recent: format!(
+                "SELECT event_type, max(global_position) FROM \"{schema}\".event_store_events \
+                 WHERE global_position > $1 AND global_position <= $2 GROUP BY event_type"
+            ),
+            advance: ADVANCE.replace("{schema}", &format!("\"{schema}\"")),
             pooled: Pooled::new(address),
         })
     }
@@ -244,6 +257,70 @@ impl<'a> Context<'a> {
         let row = rows.first().ok_or(Failure::from(Cause::Refused))?;
         let head: String = cell(row, 0)?;
         head.parse().map(Some).map_err(|_| Cause::Refused.into())
+    }
+
+    /// The types of the events after `after` and up to `through`, where every append under
+    /// way must have settled.
+    pub async fn recent(&self, after: i64, through: i64) -> Result<Recent, Failure> {
+        if after < 0 || !(0..=FURTHEST).contains(&(through - after)) {
+            return Err(Cause::Refused.into());
+        }
+        let positions: [Param<'_>; 2] = [(&after, Type::INT8), (&through, Type::INT8)];
+        let rows = self
+            .pooled
+            .with(TICK_LIMIT, async |client| {
+                query(client, &self.recent, &positions).await
+            })
+            .await?;
+        let last = rows.iter().map(|row| Ok((cell(row, 0)?, cell(row, 1)?)));
+        let last = last.collect::<Result<Vec<_>, Failure>>()?;
+        Ok(Recent::new(after, through, last))
+    }
+
+    /// Moves every checkpoint of the group, with its marker, from where `before` has it to
+    /// where `after` does, under this number of the group's lease. False, and nothing is
+    /// written, unless the rows still are as `before` has them and the group is sound.
+    pub async fn advance(
+        &self,
+        group: &Group,
+        [before, after]: [&Stored; 2],
+        owner: &str,
+        token: i64,
+    ) -> Result<bool, Failure> {
+        let Standing::Serving { generation } = before.standing(group) else {
+            return Ok(false);
+        };
+        let positions = |stored: &Stored| -> Option<Vec<i64>> {
+            stored
+                .members
+                .iter()
+                .map(|member| member.position)
+                .collect()
+        };
+        let (Some(from), Some(to)) = (positions(before), positions(after)) else {
+            return Ok(false);
+        };
+        let keys: Vec<&str> = group.members.iter().map(|m| m.checkpoint).collect();
+        let revision = i32::try_from(group.revision).map_err(|_| Failure::from(Cause::Refused))?;
+        let params: [Param<'_>; 10] = [
+            (&keys, Type::TEXT_ARRAY),
+            (&from, Type::INT8_ARRAY),
+            (&to, Type::INT8_ARRAY),
+            (&owner, Type::TEXT),
+            (&token, Type::INT8),
+            (&group.context, Type::TEXT),
+            (&group.projection, Type::TEXT),
+            (&revision, Type::INT4),
+            (&generation, Type::INT8),
+            (&ADVANCE_PATIENCE, Type::TEXT),
+        ];
+        let moved = self.pooled.with(STEP_LIMIT, async |client| {
+            match query(client, &self.advance, &params).await {
+                Err(failure) if failure.code.as_deref() == Some(LOCK_NOT_AVAILABLE) => Ok(0),
+                rows => Ok(rows?.len()),
+            }
+        });
+        Ok(moved.await? == keys.len())
     }
 
     /// Writes back the marker a crash truncated from a checkpoint still at 0.
@@ -362,6 +439,51 @@ const RESTORE: &str = "INSERT INTO event_projection_recovery_markers (
      FOR UPDATE
      ON CONFLICT (projection_kind, projection_key) DO NOTHING";
 
+/// All of the group's checkpoints and their markers, or none. The generation is locked first,
+/// then the checkpoints, then the markers, but the rows of several members in no set order, and
+/// without the advisory lock that a save takes. The group's lease keeps other writers out, and
+/// the wait for a row that one holds all the same ends by its limit.
+const ADVANCE: &str = "WITH patience AS MATERIALIZED (
+       SELECT set_config('lock_timeout', $10, true)
+     ), wanted AS MATERIALIZED (
+       SELECT named.* FROM patience, unnest($1, $2, $3) AS named(checkpoint, was, goes)
+     ), serving AS MATERIALIZED (
+       SELECT 1 FROM {schema}.event_projection_group_generations AS generation
+       JOIN {schema}.event_projection_group_revisions AS revision USING (target_context_name, projection_name)
+       WHERE generation.target_context_name = $6 AND generation.projection_name = $7
+         AND generation.state = 'active' AND generation.active_generation = $9
+         AND generation.rebuilding_generation IS NULL AND revision.projection_revision = $8
+         AND EXISTS (SELECT 1 FROM wanted)
+       FOR SHARE OF generation, revision
+     ), found AS MATERIALIZED (
+       SELECT checkpoint.checkpoint_key FROM {schema}.event_subscription_checkpoints AS checkpoint
+       JOIN wanted ON wanted.checkpoint = checkpoint.checkpoint_key
+       WHERE checkpoint.last_global_position = wanted.was
+         AND (checkpoint.lease_fencing_token IS NULL OR checkpoint.lease_fencing_token <= $5)
+         AND EXISTS (SELECT 1 FROM serving)
+       FOR UPDATE OF checkpoint
+     ), marked AS MATERIALIZED (
+       SELECT marker.projection_key FROM {schema}.event_projection_recovery_markers AS marker
+       JOIN wanted ON wanted.checkpoint = marker.projection_key
+       WHERE marker.projection_kind = 'subscription' AND marker.last_global_position >= wanted.was
+         AND (SELECT count(*) FROM found) = cardinality($1)
+       FOR UPDATE OF marker
+     ), sound AS MATERIALIZED (
+       SELECT 1 WHERE (SELECT count(*) FROM marked) = cardinality($1)
+         AND NOT EXISTS (SELECT 1 FROM wanted WHERE goes < was)
+         AND NOT EXISTS (SELECT 1 FROM {schema}.event_projection_blocked_streams WHERE projection_key = ANY($1) AND state IN ('blocked', 'retrying'))
+         AND NOT EXISTS (SELECT 1 FROM {schema}.event_projection_poison_events WHERE projection_key = ANY($1) AND state IN ('blocked', 'retrying'))
+     ), moved AS (
+       UPDATE {schema}.event_subscription_checkpoints AS checkpoint
+       SET last_global_position = wanted.goes, lease_owner_id = $4, lease_fencing_token = $5, updated_at = now()
+       FROM wanted, sound WHERE checkpoint.checkpoint_key = wanted.checkpoint
+       RETURNING checkpoint.checkpoint_key, checkpoint.last_global_position
+     )
+     UPDATE {schema}.event_projection_recovery_markers AS marker
+     SET last_global_position = GREATEST(marker.last_global_position, moved.last_global_position), updated_at = now()
+     FROM moved WHERE marker.projection_kind = 'subscription' AND marker.projection_key = moved.checkpoint_key
+     RETURNING marker.projection_key";
+
 const PUBLISH: &str = "WITH current_fence AS (
          SELECT fencing_token FROM platform_control_lease_fencing_tokens
          WHERE lease_name = 'projection-group:' || $1 AND fencing_token = $3::bigint
@@ -392,6 +514,18 @@ const HELD_BY_OTHER: &str = "SELECT 1 FROM platform_control_leases
        WHERE lease_name = $1 AND owner_id <> $2 AND expires_at > now()";
 const CLEAR_READINESS: &str = "DELETE FROM platform_projection_checkpoint_readiness
         WHERE checkpoint_key = ANY($1::text[])";
+
+/// What came of moving a group's checkpoints without a pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Advance {
+    Moved {
+        token: i64,
+    },
+    /// Another worker has the group.
+    Contended,
+    /// The rows are no longer as they were, and none was written.
+    Refused,
+}
 
 /// Who passed, under which lease number, and what it left.
 pub struct Receipt<'a> {
@@ -466,6 +600,47 @@ impl<'a> Control<'a> {
             .await;
         self.release(lease).await?;
         published.map(drop)
+    }
+
+    /// Moves the group's checkpoints under its own lease and publishes that as a pass does.
+    pub async fn advance(
+        &self,
+        context: &Context<'_>,
+        group: &Group,
+        owner: &str,
+        rows: [&Stored; 2],
+        status: &Value,
+    ) -> Result<Advance, Failure> {
+        let name = format!("projection-group:{}", group.runner_name());
+        let taken = self
+            .take(&name, owner, ADVANCE_LEASE_MS, "native-unhandled-events")
+            .await?;
+        let Some(lease) = taken else {
+            return Ok(Advance::Contended);
+        };
+        let token = lease.receipt().fencing_token;
+        let advanced = async {
+            if !context.advance(group, rows, owner, token).await? {
+                return Ok(Advance::Refused);
+            }
+            let receipt = Receipt {
+                group,
+                owner,
+                token,
+                processed: 0,
+                stored: rows[1],
+                status,
+            };
+            // The rows have moved all the same, and the group's next status says so.
+            match self.publish(&receipt).await? {
+                true => Ok(Advance::Moved { token }),
+                false => Err(Cause::Refused.into()),
+            }
+        }
+        .await;
+        // One that cannot be given back is free once it expires.
+        let _ = self.release(lease).await;
+        advanced
     }
 
     /// Whether any unexpired owner holds the group's lease.
@@ -698,6 +873,24 @@ impl Store for Databases<'_> {
 
     async fn clear_ready(&self, group: &Group) -> Result<(), Failure> {
         self.control.clear_ready(group).await
+    }
+
+    async fn recent(&self, source: &str, after: i64, through: i64) -> Result<Recent, Failure> {
+        self.of(source)?.recent(after, through).await
+    }
+
+    async fn advance(
+        &self,
+        group: &Group,
+        before: &Stored,
+        after: &Stored,
+        status: &Value,
+    ) -> Result<Advance, Failure> {
+        let (context, rows) = (self.of(group.context)?, [before, after]);
+        let owner = self.owner;
+        self.control
+            .advance(context, group, owner, rows, status)
+            .await
     }
 }
 

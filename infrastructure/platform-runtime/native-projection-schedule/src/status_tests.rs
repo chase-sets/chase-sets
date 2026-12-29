@@ -11,9 +11,11 @@ fn group() -> Group {
             .map(|(checkpoint, source)| Member {
                 checkpoint,
                 source,
+                event_types: &[],
                 cascade_budget: 0,
             })
             .into(),
+        awaits: &[],
     }
 }
 
