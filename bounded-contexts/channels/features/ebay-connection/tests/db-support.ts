@@ -87,9 +87,9 @@ export function fixture(suffix: string) {
       beforeConnectionLock: service.beforeConnectionLock,
       disconnectEffect: service.disconnectEffect,
     });
-    // Tests write Connection history directly, which the store of the runtimes would refuse.
+    /** Writes Connection history as it was stored, which `eventStore` would refuse. */
     const history = createPostgresEventStore({ pool: db() });
-    return { service, provider: overrides.provider ?? provider, eventStore: history, feed };
+    return { service, provider: overrides.provider ?? provider, eventStore, history, feed };
   }
   async function authorize(r: ReturnType<typeof runtime>, accountId = owner, connectionId: string | null = null) {
     const { authorizationUrl } = await r.service.start(accountId, false, connectionId);

@@ -5,6 +5,7 @@ import { repoRoot } from "../lib/repo.mjs";
 import {
   discoverOwnerWriters,
   enrollmentErrors,
+  eventStoreMutation,
   ownerWriterSourcePaths,
   ownerWriterSources,
 } from "./owner-writer-enrollment-census.mjs";
@@ -36,13 +37,14 @@ describe("owner writer enrollment census", () => {
     const guarded = "bounded-contexts/channels/features/connections/api/owner-epochs.ts";
     const guard = readFileSync(path.join(repoRoot, guarded), "utf8");
     expect(guard).toContain("createPostgresEventStore({ ...config, configurationEpochKey: connectionOwnerKey })");
-    const bypass =
-      /createPostgresEventStore|\b(?:INSERT INTO|UPDATE|DELETE FROM|TRUNCATE)\s+event_store_(?:events|streams)\b/u;
     const channels = sourcePaths.filter((file) => file.startsWith("bounded-contexts/channels/"));
     const others = sourcePaths.filter((file) => !file.startsWith("bounded-contexts/channels/"));
-    const matches = (files, pattern) =>
-      files.filter((file) => pattern.test(readFileSync(path.join(repoRoot, file), "utf8")));
-    expect(matches(channels, bypass)).toEqual([guarded]);
+    const matches = (files, ...patterns) =>
+      files.filter((file) => {
+        const text = readFileSync(path.join(repoRoot, file), "utf8");
+        return patterns.some((pattern) => pattern.test(text));
+      });
+    expect(matches(channels, /createPostgresEventStore/u, eventStoreMutation)).toEqual([guarded]);
     expect(matches(others, /channels\.connection-(?!health|attention)/u)).toEqual([]);
   });
   it("discovers stock streams through aliases, computed appends and SQL dataflow and rejects an unenrolled writer", () => {

@@ -146,12 +146,23 @@ describe("ebay-account-deletion-consumer-races", () => {
       await source.registerConsumer(key, consumer);
       const grant = await source.captureGrant(key, consumer);
       await f.record();
+      let refusal: unknown;
       const active: ConnectionEpochs = omitClosure
-        ? { ...epochs, transaction: (_keys, work) => withConfigurationEpochTransaction(f.db(), work) }
+        ? {
+            ...epochs,
+            transaction: (_keys, work) =>
+              withConfigurationEpochTransaction(f.db(), work).catch((error: unknown) => {
+                refusal = error;
+                throw error;
+              }),
+          }
         : epochs;
       const consume = f.consumer(r, active).consume("synthetic-notice");
-      if (omitClosure) await expect(consume).rejects.toThrow("storage-unavailable");
-      else expect(await consume).toBe(1);
+      if (omitClosure) {
+        await expect(consume).rejects.toThrow("storage-unavailable");
+        // The consumer hides the cause.
+        expect(String(refusal)).toContain(`Append refused: ${key} was not closed first.`);
+      } else expect(await consume).toBe(1);
       const refused = await r.eventStore.appendToStreams!([
         {
           streamId: `synthetic.deletion-terminal-${target.connectionId}`,

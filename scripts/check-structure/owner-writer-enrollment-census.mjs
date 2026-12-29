@@ -48,6 +48,9 @@ ownerPatterns.push([
   "stock",
   /inventory\.(?:item|hold|channel-stock-allocation)[-.]|\bInventory(?:Item|Hold)(?:Event|Command|State)\b|channelStockAllocationStreamId|\b(?:items\.(?:createItem|adjustItem|ensureListingStock)|holds\.(?:createHold|releaseHold|consumeHold|planCreateHold|planConvertCheckoutHold)|holdCollisions\.reduceItem)\b/u,
 ]);
+export const eventStoreMutation =
+  /\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO|COPY|TRUNCATE(?:\s+TABLE)?)\s+(?:[a-z_][a-z_0-9]*\.)?"?event_store_(?:events|streams)"?\b/iu;
+
 export function ownerWriterSourcePaths() {
   return execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], {
     cwd: repoRoot,
@@ -171,13 +174,7 @@ export function discoverOwnerWriters(sources, { mutant } = {}) {
         /\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO|COPY|TRUNCATE(?:\s+TABLE)?)\s+(?:[a-z_][a-z_0-9]*\.)?"?identity_session(?:_tokens|s)"?\b/iu.test(
           statement,
         );
-      const sql =
-        delegationSql ||
-        sessionSql ||
-        (querySink &&
-          /\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO|COPY|TRUNCATE(?:\s+TABLE)?)\s+(?:[a-z_][a-z_0-9]*\.)?"?event_store_(?:events|streams)"?\b/iu.test(
-            statement,
-          ));
+      const sql = delegationSql || sessionSql || (querySink && eventStoreMutation.test(statement));
       if (sink || sql) {
         const callee = node.expression.getText(source);
         const data = `${callee} ${resolved.target} ${node.arguments.map((arg) => flow(arg)).join(" ")}`;

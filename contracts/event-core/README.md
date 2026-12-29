@@ -126,7 +126,7 @@ A Postgres store with `configurationEpochKey` refuses an event on an owner strea
 unless its transaction holds that key's EXCLUSIVE lock, which the closing writer
 takes first. A context that builds every store this way needs no list of its
 writers. The store checks the lock, not the installed record, and it does not see
-direct SQL or the native event store.
+direct SQL, a schema migration's data step or the native event store.
 
 Grant capture checks registered consumer identity under the source SHARED
 guard. Terminal `appendToStreams` takes ordered consumer-local SHARED key

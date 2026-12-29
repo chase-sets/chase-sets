@@ -35,7 +35,7 @@ describe("ebay-sandbox-credential-custody-law", () => {
       target = { accountId: owner, ...(await f.connect(r)) };
     if (status !== "pending-setup") {
       const row = (await f.envelopes())[0];
-      await r.eventStore.appendToStream({
+      await r.history.appendToStream({
         streamId: `channels.connection-${target.connectionId}`,
         expectedVersion: 1,
         events: [
@@ -51,7 +51,7 @@ describe("ebay-sandbox-credential-custody-law", () => {
         context: context(),
       });
       if (status === "paused")
-        await r.eventStore.appendToStream({
+        await r.history.appendToStream({
           streamId: `channels.connection-${target.connectionId}`,
           expectedVersion: 2,
           events: [{ eventType: "channels.connection.paused", payload: { connectionId: target.connectionId } }],
