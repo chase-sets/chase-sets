@@ -109,7 +109,10 @@ pub fn SecurityPage<'a>(t: SecurityMsg, p: Pilot, clock: Clock, viewer: &'a View
                 <div class={Stack { gap: Gap::Md }}>
                     <p>{p.account_pages_security_password_unconfirmed()}</p>
                     <RecordActions>
-                        <a class={primary()} href={url::CheckDetails { back: Back { return_to: Some(url::Security::default().href()) } }}>
+                        <a
+                            class={primary()}
+                            href={url::CheckDetails { back: Back { return_to: Some(url::Security::default().href()) } }}
+                        >
                             {p.account_pages_security_password_confirm()}
                         </a>
                     </RecordActions>
