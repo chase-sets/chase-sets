@@ -1,6 +1,6 @@
 import { CHASE_SETS_READ_TARGET_CONTEXT_HEADER } from "@chase-sets/http/responses";
 import type { Bench } from "./bench";
-import { accounts, type CallerName } from "./callers";
+import { accounts, id, type CallerName } from "./callers";
 import type { Answer, Ask } from "./compare";
 import type { Side } from "./databases";
 import * as fresh from "./freshness";
@@ -403,7 +403,7 @@ export async function relayed(bench: Bench) {
   for (const [name, status, ask] of [
     ["a listing that is added", 401, at(all, "nobody", post)],
     ["listings that are changed at once", 401, at(`${all}/batch`, "nobody", post)],
-    ["a seller who is away", 401, at(`${availability}/disable`, "nobody", post)],
+    ["a listing that is taken off sale", 401, at(`${single(listings.full)}/withdraw`, "nobody", post)],
     ["a photo as a JPEG", 401, at(`${single(listings.full)}/photos/${photoId(1)}/jpeg`, "nobody")],
     ["an offer that is made", 401, at(submitted, "nobody", post)],
     ["what a seller would be paid", 401, at(terms(offers.graded), "nobody")],
@@ -411,7 +411,11 @@ export async function relayed(bench: Bench) {
     ["what is paid with, changed", 401, at(`${payment}/commands`, "nobody", post)],
     ["a text put in force", 401, at("/policies/offer-payment-consent/activate", "nobody", post)],
     ["a listing that is reported", 400, at(`/listings/${listing(listings.full)}/report`, "nobody", post)],
-    ["a policy of evidence that is drafted", 401, at(`${evidencePolicy}/drafts`, "nobody", post)],
+    [
+      "a policy of evidence that is checked",
+      401,
+      at(`${evidencePolicy}/drafts/${id("pol", 1)}/validate`, "nobody", post),
+    ],
     ["what waits at the desk", 401, at("/account/seller-attention-queue", "nobody")],
     ["what became of an attempt", 401, at("/mutation-attempts/parity", "nobody")],
     ["a path with a slash at its end", 404, at(`${all}/`, "owner")],
