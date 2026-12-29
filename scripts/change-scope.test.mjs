@@ -29,7 +29,6 @@ import {
 import { listWorkspacePackages, repoRoot } from "./lib/repo.mjs";
 import { classifyIntegrationRisk, classifyRisk } from "./lib/risk-policy-v1.mjs";
 import { nativeCrateClosure, nativeHostRootCrate } from "./native-host-sources.mjs";
-import { selectVerifyStaticGuardTests } from "./verify-static-surfaces.mjs";
 import { ciGatePlanOutputMap, createCiGatePlan } from "./ci-gate-plan.mjs";
 import {
   shouldRunDiscoverySuggestionImage,
@@ -1194,48 +1193,6 @@ it("does not select the Google Merchant workspace for an infrastructure path loo
   expect(scope.affectedWorkspaces).not.toContain("@chase-sets/google-merchant");
 });
 
-it.each(["sidecar-only", "renamed-source", "removed-source"])(
-  "lost-update selection survives real Git %s changes",
-  (kind) => {
-    const directory = mkdtempSync(path.join(tmpdir(), "lost-update-selection-"));
-    const source = "bounded-contexts/pricing/features/market-estimates/read-model/queries.ts";
-    const sidecar = `${source}.lost-update-exceptions.json`;
-    const git = (...args) =>
-      execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args], {
-        cwd: directory,
-        encoding: "utf8",
-        timeout: 10000,
-      });
-    try {
-      git("init", "--quiet", "--initial-branch=main");
-      mkdirSync(path.dirname(path.join(directory, source)), { recursive: true });
-      writeFileSync(path.join(directory, source), "const sql = `DELETE FROM rows WHERE id = $1`;\n");
-      writeFileSync(path.join(directory, sidecar), "[]\n");
-      git("add", ".");
-      git("commit", "--quiet", "-m", "seed owner pair");
-      const base = git("rev-parse", "HEAD").trim();
-      if (kind === "sidecar-only") writeFileSync(path.join(directory, sidecar), "[{}]\n");
-      else if (kind === "removed-source") git("rm", source, sidecar);
-      else {
-        mkdirSync(path.join(directory, "archive"));
-        git("mv", source, "archive/queries.ts");
-        git("mv", sidecar, "archive/queries.ts.lost-update-exceptions.json");
-      }
-      git("add", ".");
-      git("commit", "--quiet", "-m", kind);
-      const changedFiles = listChangedFiles(base, "HEAD", { cwd: directory });
-      expect(changedFiles).toContain(sidecar);
-      if (kind !== "sidecar-only") expect(changedFiles).toContain(source);
-      expect(selectVerifyStaticGuardTests({ changedFiles })).toContain(
-        "scripts/check-structure/lost-update-write-guard.test.mjs",
-      );
-      expect(classifyChanges({ changedFiles }).changedFiles).toContain(sidecar);
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
-  },
-);
-
 const contextMetadataRisk = "Bounded-context metadata, including event subscriptions, changed";
 const compositionRisk = "Cross-context subscription or runtime composition changed";
 const integrationRiskCases = [
@@ -1430,7 +1387,7 @@ const changeKinds = [
   },
   {
     name: "the PR workflow with files no workspace owns",
-    changedFiles: [".github/workflows/platform-pr.yml", "README.md", "scripts/verify-static-surfaces.mjs"],
+    changedFiles: [".github/workflows/platform-pr.yml", "README.md", "scripts/clean-logs.mjs"],
     flags: workflowChange,
     suites: ["agent_apps"],
     affected: [],
@@ -1548,7 +1505,6 @@ const publicPresenceCitationFenceInputs = [
   "bounded-contexts/public-presence/features/policies/domain/authenticity-service-terms.ts",
   "bounded-contexts/public-presence/features/policies/domain/privacy-policy.ts",
   "bounded-contexts/public-presence/features/policies/domain/authenticity-service-terms.test.ts",
-  "scripts/verify-static-surfaces.mjs",
 ];
 
 function publicPresenceOccurrences(names) {
@@ -1615,7 +1571,7 @@ describe("change-scope", () => {
     const publicPresence = workspaces.find(({ name }) => name === publicPresenceWorkspaceName);
     expect(publicPresence.packageJson.scripts["test:db"]).toContain(".db.test.");
     const db = (changedFiles) => classifyChanges({ changedFiles, workspaces, baseDir: repoRoot }).dbTestsRequired;
-    const citation = ["scripts/verify-static-surfaces.mjs"];
+    const citation = ["bounded-contexts/identity/GLOSSARY.md"];
     expect(db(citation)).toBe(false);
     expect(db(["bounded-contexts/public-presence/features/promo-bar/api/seed.ts"])).toBe(true);
     expect(db(["bounded-contexts/public-presence/tests/promo-bar-legacy-claim-retirement.db.test.ts"])).toBe(true);

@@ -116,6 +116,11 @@ fn invalid_clock_and_window_stop_before_reads() {
             refresh_window_days: Some(1e16),
             ..fixture.request.typed()
         },
+        // It would begin in the year 0.
+        FeedRowsRequest {
+            refresh_window_days: Some(740_000.0),
+            ..fixture.request.typed()
+        },
     ] {
         assert_eq!(
             run(read_feed_rows(&reader, request)),
@@ -178,6 +183,34 @@ fn decodes_old_json_columns_before_the_presentation_rules() {
     assert_eq!(row["activeIssueCount"], 3);
     assert_eq!(row["unknownIssueCodeCount"], 2);
     assert_eq!(row["blockingIssueCount"], 12);
+}
+
+#[test]
+fn reads_a_time_as_milliseconds_or_as_the_text_of_a_date() {
+    let read = |change: &dyn Fn(&mut Value)| {
+        let mut fixture: Value =
+            serde_json::from_str(include_str!("feed-rows-wire-fixture.json")).unwrap();
+        change(&mut fixture["row"]);
+        serde_json::from_value::<Fixture>(fixture).map(|fixture| fixture.row)
+    };
+    let row = read(&|row| {
+        row["updated_at"] = "2026-06-03T12:00:00.050Z".into();
+        row["last_submitted_at"] = "1969-12-31T23:59:59.999Z".into();
+    })
+    .unwrap();
+    assert_eq!(row.updated_at, 1_780_488_000_050);
+    assert_eq!(row.last_submitted_at, Some(-1));
+    assert_eq!(row.last_accepted_at, None);
+    for (column, value) in [
+        ("updated_at", Value::Null),
+        ("updated_at", "yesterday".into()),
+        ("last_accepted_at", 1.5.into()),
+    ] {
+        assert!(
+            read(&|row| row[column] = value.clone()).is_err(),
+            "{column}"
+        );
+    }
 }
 
 #[test]

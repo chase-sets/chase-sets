@@ -63,7 +63,7 @@ const cases = [
     "set",
     ["sv4"],
   ),
-  probe("unselected group has an empty selected array", scoped, "field", "finish", []),
+  probe("unselected group has an empty selected array", scoped, "dimension", "finish", []),
   probe(
     "sort-only dimension scope keeps the other selected-market filter",
     { ...scoped, sort: "price_asc" },
@@ -123,7 +123,11 @@ async function observe(input: Case): Promise<Result> {
     async query<Row>(sql: string, bindings: readonly unknown[] = []): Promise<{ rows: Row[] }> {
       const canonical = canonicalSql(sql);
       if (canonical.startsWith("SELECT * FROM ( SELECT 'field'::text AS kind,")) {
-        return { rows: [{ kind: input.kind, id: input.id, label: "Group", coverage: 3, distinct_count: 2 }] as Row[] };
+        return {
+          rows: [
+            { kind: input.kind, id: input.id, label: "Group", coverage: 3, distinct_count: 2, top_values: [] },
+          ] as Row[],
+        };
       }
       if (/^WITH (facet_values|catalog_options) AS /.test(canonical)) {
         statements.push({ sql: canonical, bindings });

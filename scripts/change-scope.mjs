@@ -563,6 +563,8 @@ export const apiHostImageCrates = Object.freeze([
   "bounded-contexts/customer-feedback/features/csat/api/customer-feedback-api",
   "bounded-contexts/discovery/features/browse/read-model/set-browse-backend",
   "bounded-contexts/discovery/features/categories/read-model/category-list-backend",
+  "bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-rows-backend",
+  "bounded-contexts/discovery/features/google-shopping-operations/read-model/sync-job-status-backend",
   "bounded-contexts/discovery/features/item-detail/api/discovery-api",
   "bounded-contexts/discovery/features/item-detail/api/seller-overlay-backend",
   "bounded-contexts/discovery/features/item-detail/read-model/item-page-backend",

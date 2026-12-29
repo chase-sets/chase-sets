@@ -160,11 +160,13 @@ dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-discovery-account-detail",
  "chase-sets-discovery-category-list",
+ "chase-sets-discovery-google-shopping-feed-rows",
  "chase-sets-discovery-item-page",
  "chase-sets-discovery-listing-detail",
  "chase-sets-discovery-search-paging",
  "chase-sets-discovery-search-request",
  "chase-sets-discovery-set-browse",
+ "chase-sets-discovery-shopping-job-status",
  "chase-sets-discovery-similar-items",
  "chase-sets-discovery-sitemap",
  "chase-sets-discovery-suggestions",
@@ -184,6 +186,16 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "chase-sets-discovery-google-shopping-feed-rows"
+version = "0.1.0"
+dependencies = [
+ "ryu-js",
+ "serde",
+ "serde_json",
+ "time",
 ]
 
 [[package]]
@@ -229,6 +241,15 @@ name = "chase-sets-discovery-set-browse"
 version = "0.1.0"
 dependencies = [
  "chase-sets-discovery-search-paging",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-discovery-shopping-job-status"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-platform-runtime",
  "serde",
  "serde_json",
 ]
