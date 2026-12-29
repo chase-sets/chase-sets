@@ -8,6 +8,7 @@ import { looseFolds } from "./closed-folds.mjs";
 import { fixturePicture } from "./fixture-pictures.mjs";
 import { axeRules, paintedContrast, unmarkedChoices } from "./forced-colors.mjs";
 import { unreadableWhenHovered } from "./hovered-buttons.mjs";
+import { printsAsInLight } from "./printed-light.mjs";
 import { readerZone, timesAreTheReaders, zoneIsKnown } from "./reader-zone.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
@@ -1944,57 +1945,68 @@ async function printedSlips() {
     const theme = await page.evaluate(() => document.documentElement.dataset.theme ?? "light");
     await capture(page, "printing-slip-paper-" + format, theme);
   }
-  // Paper is white in dark mode too, chosen here or by the device: every word, line and fill of a sheet is what
-  // light mode gives it, on screen and printed, and nothing dark is left on the paper around it.
+  await page.emulateMedia({ media: "screen" });
+  // A slip is paper on screen too, so in dark mode, chosen here or by the device, every word, line and fill of its
+  // sheet is what light mode gives it.
   for (const [name, session, path] of [
     ["packing", "shipper", printedSlip + "letter"],
     ["packing-thermal", "shipper", printedSlip + "thermal-4x6"],
     ["label", "stock_shipper", labels + "&format=letter"],
   ]) {
-    for (const media of ["screen", "print"]) {
-      const drawn = [];
-      for (const [mode, device] of [
-        ["light", "light"],
-        ["dark", "light"],
-        ["system", "dark"],
-      ]) {
-        await context.addCookies([
-          { name: "chase_sets_session", value: session, url: origin },
-          { name: "chase_sets_color_mode", value: mode, url: origin },
-        ]);
-        await page.emulateMedia({ media, colorScheme: device });
-        await page.setViewportSize({ width: 816, height: 1056 });
-        await visit(page, path);
-        const sheet = await page.evaluate(() => {
-          const { colorScheme } = getComputedStyle(document.documentElement);
-          const { backgroundColor, backgroundImage } = getComputedStyle(document.body);
-          const parts = document.querySelectorAll("main [data-format] > article, main [data-format] > article *");
-          return {
-            colorScheme,
-            around: [backgroundColor, backgroundImage],
-            parts: Array.from(parts, (el) => {
-              const { color, backgroundColor, borderBottomColor } = getComputedStyle(el);
-              return `${el.localName}.${el.className}: ${color} on ${backgroundColor}, ${borderBottomColor}`;
-            }),
-          };
-        });
-        assert.equal(sheet.colorScheme, mode === "light" ? "light" : "dark", `${path} is drawn in ${mode} mode`);
-        drawn.push(sheet);
-        if (media === "screen" && mode === "dark") await capture(page, "slip-sheet-" + name, "dark");
-      }
-      const [light, dark, system] = drawn;
-      assert.match(light.parts[0], /^article.* on rgb\(255, 255, 255\)/);
-      assert.deepEqual(dark.parts, light.parts, `${path} in dark mode on ${media}`);
-      assert.deepEqual(system.parts, light.parts, `${path} on a dark device on ${media}`);
-      if (media === "print") {
-        for (const { around } of drawn) assert.deepEqual(around, ["rgb(255, 255, 255)", "none"], `${path}'s paper`);
-      }
+    const drawn = [];
+    for (const [mode, device] of [
+      ["light", "light"],
+      ["dark", "light"],
+      ["system", "dark"],
+    ]) {
+      await context.addCookies([
+        { name: "chase_sets_session", value: session, url: origin },
+        { name: "chase_sets_color_mode", value: mode, url: origin },
+      ]);
+      await page.emulateMedia({ colorScheme: device });
+      await page.setViewportSize({ width: 816, height: 1056 });
+      await visit(page, path);
+      const scheme = await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme);
+      assert.equal(scheme, mode === "light" ? "light" : "dark", `${path} is drawn in ${mode} mode`);
+      const sheet = page.locator("main [data-format] > article, main [data-format] > article *");
+      drawn.push(
+        await sheet.evaluateAll((parts) =>
+          parts.map((el) => {
+            const { color, backgroundColor, borderBottomColor } = getComputedStyle(el);
+            return `${el.localName}.${el.className}: ${color} on ${backgroundColor}, ${borderBottomColor}`;
+          }),
+        ),
+      );
+      if (mode === "dark") await capture(page, "slip-sheet-" + name, "dark");
     }
+    const [light, dark, system] = drawn;
+    assert.match(light[0], /^article.* on rgb\(255, 255, 255\)/);
+    assert.deepEqual(dark, light, `${path} in dark mode`);
+    assert.deepEqual(system, light, `${path} on a dark device`);
+    await printsAsInLight(browser, origin, name + "-slip", session, (paper) => visit(paper, path));
   }
   await context.close();
 }
+
+// The pick list stays dark on screen and is pulled from on paper: the list being counted, and its print view.
+async function printedPickList() {
+  const button = (page, name) => page.locator("main").getByRole("button", { name, exact: true });
+  const counting = async (page) => {
+    await visit(page, sales + "/pick-list");
+    await button(page, "Start picking").click();
+    await expect(page.locator("main progress")).toBeVisible();
+  };
+  await printsAsInLight(browser, origin, "pick-list-counting", "shipper", counting);
+  await printsAsInLight(browser, origin, "pick-list", "shipper", async (page) => {
+    await counting(page);
+    await button(page, "Print view").click();
+    await expect(button(page, "Print pick list")).toBeVisible();
+  });
+}
+
 try {
   await printedSlips();
+  await printedPickList();
   await searchStock(390, "light", false);
   for (const width of [320, 390, 1280]) {
     for (const theme of ["dark", "light"]) await searchStock(width, theme, true);

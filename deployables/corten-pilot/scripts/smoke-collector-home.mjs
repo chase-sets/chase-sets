@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { unmarkedChoices } from "./forced-colors.mjs";
+import { printsAsInLight } from "./printed-light.mjs";
 
 const [origin, catalog] = process.argv.slice(2);
 for (const url of [origin, catalog]) assert.match(url, /^http:\/\/127\.0\.0\.1:\d+$/);
@@ -607,6 +608,10 @@ try {
   await noScript.locator('[data-cta="nav"]').click();
   await expect(noScript.locator("#waitlist-form")).toBeInViewport();
   await noScript.context().close();
+  await printsAsInLight(browser, origin, "terms", null, async (page) => {
+    await page.goto("/terms");
+    await expect(page.getByRole("button", { name: "Print", exact: false }).first()).toBeVisible();
+  });
   assert.deepEqual(errors, []);
   console.log("Collector landing: four widths, both themes, keyboard, Back, waitlist role sync and no-script passed.");
 } finally {
