@@ -1117,12 +1117,12 @@ export const discoveryEnglishTranslations = {
   "discovery.googleShoppingOperations.limit": "Limit",
   "discovery.googleShoppingOperations.limitFilter": "Limit: {limit}",
   "discovery.googleShoppingOperations.liveFullSyncGated": "Live full sync gated",
-  "discovery.googleShoppingOperations.liveGateAction": "Launch gate #3032",
+  "discovery.googleShoppingOperations.liveGateAction": "Open the launch gate",
   "discovery.googleShoppingOperations.liveGateBadge": "Live writes gated",
   "discovery.googleShoppingOperations.liveGateError":
-    "Live Google Shopping writes remain gated by launch-readiness issue #3032.",
+    "Live Google Shopping writes are off until the launch gate is complete.",
   "discovery.googleShoppingOperations.liveGateMessage":
-    "Live Merchant writes and targeted retry remain blocked until Google Shopping launch-readiness issue #3032 is complete.",
+    "Live Google Shopping writes and retries are off until the launch gate is complete.",
   "discovery.googleShoppingOperations.liveMaintenanceGated": "Live maintenance gated",
   "discovery.googleShoppingOperations.listing": "Listing",
   "discovery.googleShoppingOperations.maintenancePreviewed": "Maintenance dry-run found {total} candidate rows.",
