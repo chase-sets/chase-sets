@@ -86,7 +86,7 @@ impl Maker {
             context: &self.context,
             events,
         };
-        let stored = append(&mut *db.session().await.map_err(Failed::from)?, appending).await?;
+        let stored = append(&mut db.session().await.map_err(Failed::from)?, appending).await?;
         self.commits.record(NAME, &stored);
         Ok(version + stored.len() as i64)
     }

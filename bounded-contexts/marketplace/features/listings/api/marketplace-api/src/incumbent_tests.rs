@@ -3,9 +3,10 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, batches, consent, gate, listing, listings, offers, public, reviews, routes, unlisted,
+    CONTEXT, authored_text::Rejection, authoring, batches, consent, gate, listing, listings, offers,
+    public, reports, reviews, routes, unlisted,
 };
-use chase_sets_api_mounts::{Access, Refusals, Waits};
+use chase_sets_api_mounts::{Access, Refusals, Rule, Waits};
 use chase_sets_marketplace_listing_runner::LISTING;
 use http::Method;
 use serde_json::Value;
@@ -62,6 +63,22 @@ const EVIDENCE_POLICY_ROUTES: &str =
     include_str!("../../../../listing-evidence-policy/api/route.ts");
 const REVIEW_ROUTES: &str = include_str!("../../../../reviews/api/route.ts");
 const REVIEW_QUERIES: &str = include_str!("../../../../reviews/read-model/queries.ts");
+const REVIEW_RUNTIME: &str = include_str!("../../../../reviews/api/runtime.ts");
+const REVIEW_DOMAIN: &str = include_str!("../../../../reviews/domain/domain.ts");
+const REVIEW_COMMON: &str = include_str!("../../../../reviews/domain/common.ts");
+const REVIEW_SCORING: &str = include_str!("../../../../reviews/domain/review-scoring.ts");
+const REVIEW_FACTS: &str =
+    include_str!("../../../../../../../contracts/event-core/review-scoring-facts.ts");
+const REPLY_RESULTS: &str = include_str!("../../../../reviews/api/attempt-result.ts");
+const SAFEGUARD: &str = include_str!("../../../../reviews/domain/authored-text-safeguard.ts");
+const SAFE_WORDS: &str = include_str!("../../../../reviews/ui/authored-text-recovery.ts");
+const ATTEMPT: &str = include_str!("../../../../mutation-recovery/api/attempt.ts");
+const OUTCOMES: &str = include_str!("../../../../mutation-recovery/api/review-report-outcome.ts");
+const RECEIPT: &str = include_str!("../../../../mutation-recovery/api/receipt.ts");
+const REPORTS: &str = include_str!("../../../../reports/api/runtime.ts");
+const REPORT: &str = include_str!("../../../../reports/domain/domain.ts");
+const REPORT_FACT: &str = include_str!("../../../../reports/api/attempt-result.ts");
+const REPORTER: &str = include_str!("../../../../reports/api/reporter.ts");
 const REVIEW_WORDS: &str =
     include_str!("../../../../../../../contracts/localization/locales/en/reputation.ts");
 const METRICS_ROUTES: &str = include_str!("../../../../seller-metrics/api/route.ts");
@@ -995,6 +1012,48 @@ fn the_typescript_is_the_one_this_follows() {
             "\n  }\n",
             0xd212_1758_1214_e4cb,
         ),
+        (REVIEW_ROUTES, "function errorMessage(", "\nexport function createPublicReputationRoutes(", 0x5bf2_6516_02ab_1627),
+        (REVIEW_ROUTES, "const authoringRateLimiter =", "\n  app.get(", 0x09e3_feba_8efd_0db1),
+        (REVIEW_ROUTES, "app.post(\"/\", async (c) => {", "\n  });\n", 0xc896_e7c4_700f_5c72),
+        (REVIEW_ROUTES, "app.post(\"/:id/update\", async (c) => {", "\n  });\n", 0x4a7c_355f_6939_0990),
+        (REVIEW_ROUTES, "app.post(\"/:id/withdraw\", async (c) => {", "\n  });\n", 0x65da_5419_7765_4964),
+        (REVIEW_ROUTES, "app.post(\"/:id/reply\", async (c) => {", "\n  });\n", 0xe440_fff4_fdb3_086f),
+        (REVIEW_RUNTIME, "function inferAuthorRoleFromEligibility(", "\nexport function createReviewRuntime(", 0x2aff_19ec_190b_ea0d),
+        (REVIEW_RUNTIME, "  async function isDirectionHeld(", "\n  async function recordReviewHold(", 0x7260_1878_709d_0398),
+        (REVIEW_RUNTIME, "    async submitReview(", "\n    },\n", 0xd54b_b4c7_f71d_63af),
+        (REVIEW_RUNTIME, "    async updateReview(", "\n    },\n", 0x28a3_cee9_e526_d6ca),
+        (REVIEW_RUNTIME, "    async withdrawReview(", "\n    },\n", 0x3f07_170c_750c_ed68),
+        (REVIEW_RUNTIME, "    async submitReviewReply(", "\n    },\n", 0xb16d_7353_126e_c137),
+        (REVIEW_QUERIES, "export async function getReviewEligibility(", "\n}\n", 0x37e9_478e_f384_4df1),
+        (REVIEW_QUERIES, "export async function findPendingCounterpartReview(", "\n}\n", 0xf0b6_f5c9_16ce_f6ec),
+        (REVIEW_QUERIES, "export async function findActiveReviewForDirection(", "\n}\n", 0x519c_b168_a6f3_6ff6),
+        (REVIEW_QUERIES, "export async function getReviewModerationTarget(", "\n}\n", 0xca26_896c_204f_419e),
+        (REVIEW_DOMAIN, "    case \"SubmitReview\": {", "\n    case \"RevealReview\": {", 0x1b2f_f1ad_e0de_1658),
+        (REVIEW_DOMAIN, "    case \"SubmitReviewReply\": {", "\n    case \"OperatorWithdrawReviewReply\": {", 0xf8ba_a667_ee22_35f0),
+        (REVIEW_DOMAIN, "export const evolveReview:", "", 0x8d83_210c_0f62_29e0),
+        (REVIEW_COMMON, "export function normalizeRequiredText(", "\n}\n", 0xc8e1_5324_fcd5_003d),
+        (REVIEW_COMMON, "export function normalizeRating(", "\n// Moderation actions", 0xc266_e2c2_a0be_e5a9),
+        (REVIEW_COMMON, "export function normalizeReplyFeedback(", "", 0xfcd7_0e43_ab5d_709b),
+        (REVIEW_SCORING, "export const evolveReviewScoring:", "", 0xdbfc_a779_e975_d064),
+        (REVIEW_FACTS, "const contextOnlyUnknownPolicy:", "\n  if (record.resolutionContext", 0xa416_403c_a987_a0d7),
+        (SAFEGUARD, "const CONTROL_CHARACTER =", "", 0x6133_e23c_174f_2267),
+        (SAFE_WORDS, "export const authoredTextRecoveryCopy =", "\n/**\n * A closed rejection", 0x5005_46b1_b12f_6036),
+        (REPLY_RESULTS, "export const reviewAttemptResultSchema", "", 0x9d9d_f728_5a8a_c842),
+        (ATTEMPT, "export function hashMarketplaceRequest(", "\nexport class MarketplaceAttemptError", 0xf537_b346_a42b_0315),
+        (ATTEMPT, "export function marketplaceAttemptBinding(", "", 0xf9b7_75e3_e1bd_c89c),
+        (ATTEMPT_CONTRACTS, "export const marketplaceOwnerReceiptSchema", "\n  return isMarketplaceListingMutationKind(kind)", 0x8a66_cf3e_7230_1b79),
+        (ATTEMPT_CONTRACTS, "function canonicalReviewText(", "\n}\n", 0x45d6_1213_6f57_40a5),
+        (OUTCOMES, "export async function validateReviewReportOutcome(", "", 0x700e_128e_9d50_07cf),
+        (RECEIPT, "export function withMarketplaceAttemptReceipt<", "", 0x82ec_c3b1_6be8_f028),
+        (REPORT_ROUTES, "const reportListingSubmitRateLimiter =", "\n\n", 0xe4b4_3e9e_3e16_d84c),
+        (REPORT_ROUTES, "function reportErrorResponse(", "\nfunction visitorReporterKey(", 0xe418_e728_4cea_d711),
+        (REPORT_ROUTES, "app.post(\"/reviews/:id/report\", async (c) => {", "\n  });\n", 0x21b9_6c7f_abd0_865a),
+        (REPORTS, "export function reportValidationError(", "\nexport function createMarketplaceReportRuntime(", 0xd689_4ed1_3f8e_477b),
+        (REPORTS, "  async function readReport(", "\n  /**\n   * The Listing Report Auto-Unlist Policy", 0xd95f_2f24_21e7_6706),
+        (REPORTS, "    async reportReview(", "", 0x6b5a_e83a_de52_1144),
+        (REPORT, "export const decideMarketplaceReport:", "", 0xad61_9116_4a27_f386),
+        (REPORT_FACT, "export const reportAttemptFactSchema", "\nexport const listingReportAttemptResultSchema", 0x150d_32f9_8339_7a8f),
+        (REPORTER, "export function marketplaceReporterFingerprint(", "", 0xbefa_c365_2459_fc6f),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -1043,12 +1102,69 @@ fn a_listing_is_read_with_the_same_columns() {
 const BASE: &str = "/api/marketplace";
 
 /// A photo from the file store, the terms a sale would have and the seller's desk, which ask other contexts,
-/// and what became of an attempt, which goes with the writes.
+/// and what became of an attempt, which goes with the last of the writes that take one.
 const LEFT: [&str; 4] = [
-    "/api/marketplace/account/listings/{id}/photos/{photoId}/jpeg",
-    "/api/marketplace/account/offers/matches/{id}/terms-preview",
-    "/api/marketplace/account/seller-attention-queue",
-    "/api/marketplace/mutation-attempts/{attemptId}",
+    "GET /account/listings/{id}/photos/{photoId}/jpeg",
+    "GET /account/offers/matches/{id}/terms-preview",
+    "GET /account/seller-attention-queue",
+    "GET /mutation-attempts/{attemptId}",
+];
+
+/// What the TypeScript still changes.
+const LEFT_CHANGES: [&str; 53] = [
+    "POST /account/offer-policies/{id}/commands",
+    "POST /account/offer-payment/commands",
+    "POST /account/offers/submitted/bulk",
+    "POST /account/offers/submitted/{id}/pause",
+    "POST /account/offers/submitted/{id}/resume",
+    "POST /account/offers/submitted/{id}/withdraw",
+    "POST /account/offers/submitted",
+    "PATCH /account/offers/submitted/{id}/price",
+    "POST /account/offers/matches/{id}/accept",
+    "POST /account/offers/matches/{id}/decline",
+    "POST /account/listings/{id}/target-price",
+    "POST /account/listings/{id}/activate-channel",
+    "POST /account/listing-availability/disable",
+    "POST /account/listing-availability/enable",
+    "POST /account/order-capacity",
+    "DELETE /account/order-capacity",
+    "POST /account/listing-availability/away-window",
+    "DELETE /account/listing-availability/away-window",
+    "POST /account/listings/preview",
+    "POST /account/listings/evidence-readiness/preview",
+    "POST /account/listing-draft-intents/{id}/claim",
+    "POST /account/listings",
+    "POST /account/listings/{id}/photos",
+    "POST /account/listings/{id}/photos/reorder",
+    "POST /account/listings/{id}/photos/{photoId}/classify",
+    "POST /account/listings/{id}/photos/{photoId}/replace",
+    "DELETE /account/listings/{id}/photos/{photoId}",
+    "POST /account/listings/{id}/price",
+    "POST /account/listings/prices/bulk",
+    "POST /account/listings/batch/prepare",
+    "POST /account/listings/batch/retry",
+    "POST /account/listings/batch",
+    "POST /account/listings/{id}/quantity-cap",
+    "POST /account/listings/{id}/purchase-limits",
+    "POST /account/listings/{id}/certification-number",
+    "POST /account/listings/{id}/publish",
+    "POST /account/listings/{id}/pause",
+    "POST /account/listings/{id}/withdraw",
+    "POST /guest/listing-draft-intents",
+    "POST /terms/public-standard/listing-preview",
+    "POST /account/unlisted-stock",
+    "POST /account/unlisted-stock/prices",
+    "POST /account/unlisted-stock/confirm",
+    "POST /listings/{id}/report",
+    "POST /listing-gate-policy",
+    "PUT /listing-gate-policy/{id}",
+    "POST /listing-evidence-policy/drafts",
+    "POST /listing-evidence-policy/drafts/{id}/validate",
+    "POST /listing-evidence-policy/drafts/{id}/reject",
+    "POST /listing-evidence-policy/drafts/{id}/activate",
+    "POST /listing-evidence-policy/documents/{id}/rollback-draft",
+    "POST /listing-evidence-policy/evaluation",
+    "POST /policies/offer-payment-consent/activate",
 ];
 
 /// Each mount of the context, the function that builds it, and the file that has it.
@@ -1082,11 +1198,19 @@ const PARTS: [(&str, &str); 17] = [
     ("createPublicSellerMetricsRoutes", METRICS_ROUTES),
 ];
 
-/// The paths a function registers a `GET` for, with its parameters as a rule writes them.
-fn reads(under: &str, code: &str) -> Vec<String> {
-    let registered = code.split("app.get(").skip(1);
-    registered
-        .map(|rest| {
+/// The routes a function registers, with their parameters as a rule writes them.
+fn registered(under: &str, code: &str) -> Vec<String> {
+    // Another way to register one would be missed below.
+    for unknown in ["app.all(", "app.on(", "app.route("] {
+        assert!(!code.contains(unknown), "{under}: {unknown}");
+    }
+    let methods = ["get", "post", "put", "patch", "delete"].into_iter();
+    let routes = methods.flat_map(|method| {
+        let routes = code.split(&format!("app.{method}(")).skip(1);
+        routes.map(move |rest| (method, rest)).collect::<Vec<_>>()
+    });
+    routes
+        .map(|(method, rest)| {
             let path = rest.split('"').nth(1).unwrap();
             let segments = path
                 .split('/')
@@ -1096,14 +1220,15 @@ fn reads(under: &str, code: &str) -> Vec<String> {
                 });
             let path = segments.collect::<Vec<_>>().join("/");
             let under = under.trim_end_matches('/');
-            format!("{BASE}{under}{}", path.trim_end_matches('/'))
+            let method = method.to_uppercase();
+            format!("{method} {under}{}", path.trim_end_matches('/'))
         })
         .collect()
 }
 
-/// A read the TypeScript gains must be moved here, or be left to it on purpose.
+/// A route the TypeScript gains must be moved here, or be left to it on purpose.
 #[test]
-fn every_read_is_here_or_left_on_purpose() {
+fn every_route_is_here_or_left_on_purpose() {
     let mount = format!("mountPath: \"{BASE}\"");
     let built = INDEX.split(&mount).skip(1).map(|mount| {
         let (_, router) = mount.split_once("router: ").unwrap();
@@ -1116,7 +1241,9 @@ fn every_read_is_here_or_left_on_purpose() {
     for (name, source) in MOUNTS {
         let routes = part(source, &format!("export function {name}("), "\n}\n");
         // One that registers a route itself would be missed below.
-        assert!(!routes.contains("app.get("), "{name}");
+        assert!(!["get", "post", "put", "patch", "delete", "all", "on"].iter().any(|method| {
+            routes.contains(&format!("app.{method}("))
+        }), "{name}");
         let routes: String = routes.split_whitespace().collect();
         for route in routes.split("app.route(\"").skip(1) {
             let (under, rest) = route.split_once("\",").unwrap();
@@ -1126,21 +1253,25 @@ fn every_read_is_here_or_left_on_purpose() {
                 .find(|(name, _)| *name == function)
                 .unwrap_or_else(|| panic!("{function} is not known here"));
             let code = part(source, &format!("export function {function}("), "\n}\n");
-            offered.extend(reads(under, &code));
+            offered.extend(registered(under, &code));
             mounted.push(function.to_owned());
         }
     }
     assert_eq!(mounted, PARTS.map(|(name, _)| name));
     offered.sort_unstable();
     let rules = CONTEXT.mount.rules;
-    for left in LEFT {
-        assert!(!rules.iter().any(|rule| takes(rule.path, left)), "{left}");
+    let left = LEFT.into_iter().chain(LEFT_CHANGES);
+    for left in left.clone() {
+        let (method, path) = left.split_once(' ').unwrap();
+        let path = format!("{BASE}{path}");
+        let taken = |rule: &Rule| rule.method == *method && takes(rule.path, &path);
+        assert!(!rules.iter().any(taken), "{left}");
     }
     let here = rules.iter().map(|rule| {
-        assert_eq!(rule.method, Method::GET);
-        rule.path
+        let path = rule.path.strip_prefix(BASE).unwrap();
+        format!("{} {path}", rule.method)
     });
-    let mut here: Vec<&str> = here.chain(LEFT).collect();
+    let mut here: Vec<String> = here.chain(left.map(str::to_owned)).collect();
     here.sort_unstable();
     assert_eq!(here, offered);
 }
@@ -1158,7 +1289,7 @@ fn takes(pattern: &str, path: &str) -> bool {
 /// What a buyer allows is asked for in one place for all the routes of its part.
 #[test]
 fn a_read_asks_for_what_its_handler_asks_for() {
-    for rule in CONTEXT.mount.rules {
+    for rule in reads() {
         let path = rule.path.strip_prefix(BASE).unwrap();
         let own = path.strip_prefix("/account");
         let path = own.filter(|own| own.starts_with('/')).unwrap_or(path);
@@ -1258,6 +1389,98 @@ fn a_read_asks_for_what_its_handler_asks_for() {
             None => Access::Open,
         };
         assert_eq!(rule.access, wanted, "{path}");
+    }
+}
+
+fn reads() -> impl Iterator<Item = &'static Rule> {
+    let rules = CONTEXT.mount.rules.iter();
+    rules.filter(|rule| rule.method == Method::GET)
+}
+
+/// The routes that change something: who may, and that none waits for a projection.
+#[test]
+fn a_change_asks_for_what_its_handler_asks_for() {
+    let words = CONTEXT.mount.rules[0].refusals;
+    let mut rules = CONTEXT.mount.rules.iter();
+    let changes = rules.by_ref().filter(|rule| rule.method != Method::GET);
+    let mut count = 0;
+    for rule in changes {
+        count += 1;
+        assert_eq!(rule.waits, Waits::None, "{}", rule.path);
+        let path = rule.path.strip_prefix(BASE).unwrap();
+        let path = path.replace('{', ":").replace('}', "");
+        if path == "/reviews/:id/report" {
+            let handler = part(REPORT_ROUTES, &format!("app.post(\"{path}\", "), "\n  });\n");
+            assert!(!handler.contains("permissions"));
+            let refused = "code: \"authentication_required\",\n            message: t(\"marketplace.features.reports.api.reporter.required\"),";
+            assert_eq!(handler.matches(refused).count(), 2);
+            assert_eq!(rule.access, Access::SignedIn);
+            let refusals = Refusals {
+                signed_out: Some(routes::REPORTER_REQUIRED),
+                forbidden: None,
+            };
+            assert_eq!(rule.refusals, refusals);
+            continue;
+        }
+        let own = match path.strip_prefix("/reviews").unwrap() {
+            "" => "/",
+            own => own,
+        };
+        let handler = part(REVIEW_ROUTES, &format!("app.post(\"{own}\", "), "\n  });\n");
+        let asks = "requireReviewAccess(c, \"reputation.manage\")";
+        assert_eq!(handler.matches(asks).count(), 1, "{path}");
+        let is_limited = handler.contains("rateLimitedAuthoring(access.actor.accountId)");
+        assert_eq!(is_limited, own != "/:id/withdraw", "{path}");
+        assert_eq!(rule.access, Access::Permission("reputation.manage"), "{path}");
+        assert_eq!(rule.refusals, words, "{path}");
+    }
+    assert_eq!(count, 5);
+}
+
+/// What is written in reviews and reported of them, by the names of the TypeScript.
+#[test]
+fn a_review_and_a_report_are_refused_in_the_same_words() {
+    let codes = listed(SAFEGUARD, "export const authoredTextRejectionCodes = [", "]");
+    let rejections = [
+        (Rejection::ControlCharacter, "controlCharacter"),
+        (Rejection::DirectionOverride, "directionOverride"),
+        (Rejection::UnsafeLink, "unsafeLink"),
+        (Rejection::DuplicateLink, "duplicateLink"),
+    ];
+    assert_eq!(codes, rejections.map(|(rejection, _)| rejection.told().0));
+    let words = WORDS.split_whitespace().collect::<Vec<_>>().join(" ");
+    let recovery = "features.reviews.ui.authoredTextRecovery";
+    let mut told = rejections
+        .map(|(rejection, key)| (format!("{recovery}.{key}"), rejection.told().1))
+        .to_vec();
+    let reporter = "features.reports.api.reporter.required".to_owned();
+    told.push((reporter, routes::REPORTER_REQUIRED));
+    for (key, told) in told {
+        let line = format!("\"marketplace.{key}\": \"{told}\",");
+        assert_eq!(words.matches(&line).count(), 1, "{key}");
+    }
+    let reasons = listed(REPORT, "export const marketplaceReviewReportReasons = [", "]");
+    assert_eq!(reasons, reports::REASONS);
+    let reasons = listed(
+        REVIEW_FACTS,
+        "export const marketplaceReviewScoringReasonCodes = [",
+        "]",
+    );
+    assert_eq!(reasons, authoring::REASONS);
+    for (surface, key) in [
+        (authoring::SURFACE, authoring::LIMIT_KEY),
+        (reports::SURFACE, reports::LIMIT_KEY),
+    ] {
+        // `rateLimitEnvKey`
+        let named = surface.replace(['.', '-'], "_").to_uppercase();
+        assert_eq!(named, key);
+        let quoted = format!("\"{surface}\"");
+        assert!(REVIEW_ROUTES.contains(&quoted) || REPORT_ROUTES.contains(&quoted));
+        for name in ["MAX", "WINDOW_MS", "DISABLED"] {
+            let name = format!("CHASE_SETS_RATE_LIMIT_{key}_{name}");
+            let mut settings = CONTEXT.settings.iter();
+            assert!(settings.any(|setting| setting.name == name), "{name}");
+        }
     }
 }
 
@@ -1367,7 +1590,7 @@ fn a_read_waits_for_what_the_context_names() {
         group.unwrap()["projectionName"].as_str().unwrap()
     };
     let mut named = 0;
-    for rule in CONTEXT.mount.rules {
+    for rule in reads() {
         let path = rule.path.strip_prefix(BASE).unwrap();
         let fits = |route: &&&Value| takes(route["routePath"].as_str().unwrap(), path);
         let mut owners = Vec::new();

@@ -34,7 +34,7 @@ const NO_SOURCE: &str = "Source route path is required.";
 const MOST_DETAILS: usize = 1000;
 
 /// `marketplaceReviewReportReasons`
-const REASONS: [&str; 5] = [
+pub const REASONS: [&str; 5] = [
     "harassment-or-abuse",
     "hate-or-discrimination",
     "personal-information",

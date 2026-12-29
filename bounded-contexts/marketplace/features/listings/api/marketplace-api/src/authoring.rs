@@ -354,7 +354,7 @@ fn scoring(facts: &[Fact], role: &str) -> [(&'static str, Value); 5] {
 const UNRECOGNIZED: &str = "responsibility-unrecognized";
 
 /// `marketplaceReviewScoringReasonCodes`
-const REASONS: [&str; 10] = [
+pub const REASONS: [&str; 10] = [
     "normal-completion",
     "subject-responsible",
     "reviewer-responsible",
