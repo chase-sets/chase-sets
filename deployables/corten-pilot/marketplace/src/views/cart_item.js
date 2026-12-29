@@ -94,7 +94,7 @@ export function checkOut(event, pressed, unconfirmed) {
     if (field.form && !out().includes(field.form) && !drawnWith(field, Number(field.value))) send(field);
   if (!out().length) return;
   event.preventDefault();
-  hold(sentBy(pressed), event.submitter, unconfirmed, Date.now() + PATIENCE);
+  hold(sentBy(pressed), unconfirmed, Date.now() + PATIENCE);
   watch();
   look();
 }
@@ -117,10 +117,7 @@ export function goesOn(unconfirmed) {
   for (const [id, quantity] of kept.wanted) wanted.set(id, quantity);
   for (const id of kept.again) again.add(id);
   const { sends, until, writes } = kept;
-  if (sends) {
-    const pressed = checksOut().find((form) => takesOffer(sentBy(form)) === takesOffer(sends));
-    hold(sends, pressed?.querySelector("button") ?? null, unconfirmed, until, writes);
-  }
+  if (sends) hold(sends, unconfirmed, until, writes);
   settle();
 }
 
@@ -153,11 +150,9 @@ function keep() {
 
 /**
  * Check out waits, for the cart to be drawn with every write in it.
- * @param {Fields} sends @param {HTMLElement | null} button @param {ElementId} unconfirmed
- * @param {number} until @param {string[]} [writes]
+ * @param {Fields} sends @param {ElementId} unconfirmed @param {number} until @param {string[]} [writes]
  */
-function hold(sends, button, unconfirmed, until, writes) {
-  button?.setAttribute("aria-busy", "true");
+function hold(sends, unconfirmed, until, writes) {
   const said = document.getElementById(unconfirmed);
   if (said) said.hidden = true;
   const patience = setTimeout(() => waiting?.end(true), until - Date.now());
@@ -169,11 +164,18 @@ function hold(sends, button, unconfirmed, until, writes) {
       waiting = null;
       leaves = false;
       clearTimeout(patience);
-      button?.removeAttribute("aria-busy");
+      pressedFor(sends)?.removeAttribute("aria-busy");
       const now = document.getElementById(unconfirmed);
       if (now) now.hidden = !notConfirmed;
     },
   };
+  showWaiting();
+}
+
+/** Marks the button that was pressed as busy: a cart drawn while Check out waits comes without the mark. */
+function showWaiting() {
+  const button = waiting && pressedFor(waiting.sends);
+  if (button && button.getAttribute("aria-busy") !== "true") button.setAttribute("aria-busy", "true");
 }
 
 /** The cart's quantity fields that can be changed. */
@@ -202,6 +204,12 @@ const takesOffer = (sends) => sends.some(([name, value]) => name === "offer" && 
 /** The cart's forms that check out: Check out, and the lower price. */
 const checksOut = () =>
   /** @type {HTMLFormElement[]} */ (Array.from(document.querySelectorAll("main form[data-checks-out]")));
+
+/** The button on the cart as it is now that sends the like of `sends`. @param {Fields} sends */
+const pressedFor = (sends) =>
+  checksOut()
+    .find((form) => takesOffer(sentBy(form)) === takesOffer(sends))
+    ?.querySelector("button");
 
 /** @param {HTMLInputElement} field */
 function send(field) {
@@ -246,6 +254,7 @@ const failed = () => lost || !!document.querySelector("main [data-attempt]");
 
 function look() {
   if (!watching || leaves) return;
+  showWaiting();
   const writes = out();
   for (const form of writes) {
     const quantity = new FormData(form).get("quantity");
