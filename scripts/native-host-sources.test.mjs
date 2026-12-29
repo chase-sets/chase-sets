@@ -125,7 +125,7 @@ describe("native host sources", () => {
   it("refuses a path dependency the build context leaves out", () => {
     const root = context();
     rmSync(path.join(root, "infrastructure", "dev"), { recursive: true });
-    expect(() => nativeCrateClosure(root)).toThrow(/re-include its Rust inputs in \.dockerignore/);
+    expect(() => nativeCrateClosure(root)).toThrow(/is not in the build context .*check \.dockerignore/);
   });
 
   it("refuses a path dependency outside the build context", () => {

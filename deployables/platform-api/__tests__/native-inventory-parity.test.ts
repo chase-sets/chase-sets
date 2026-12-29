@@ -5,6 +5,7 @@ const files = () => import("./native-parity/inventory-file-reads");
 const changes = () => import("./native-parity/inventory-changes");
 const locations = () => import("./native-parity/inventory-locations");
 const adjustments = () => import("./native-parity/inventory-adjustments");
+const sales = () => import("./native-parity/inventory-offline-sales");
 const handled = () => import("./native-parity/inventory-handled");
 
 describeParity(
@@ -39,8 +40,17 @@ describeParity(
     "receipts of stock that are damaged": async () => (await adjustments()).damaged,
     "changes of stock that wait for each other": async () => (await adjustments()).heldUp,
     "changes of stock that are cut off": async () => (await adjustments()).failures,
+    "sales nobody may record": async () => (await sales()).refused,
+    "a sale by every caller": async () => (await sales()).callers,
+    "sales outside Chase Sets": async () => (await sales()).sold,
+    "sales of what orders need": async () => (await sales()).kept,
+    "sales of stock others decide on": async () => (await sales()).decided,
+    "sales that are damaged": async () => (await sales()).damaged,
+    "sales that wait for each other": async () => (await sales()).heldUp,
+    "sales that are cut off": async () => (await sales()).failures,
     "everything stored": async () => (await changes()).stored,
     "changes at one time": async () => (await locations()).races,
     "changes of stock at one time": async () => (await adjustments()).races,
+    "sales at one time": async () => (await sales()).races,
   },
 );

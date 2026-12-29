@@ -193,7 +193,7 @@ async fn made(
     };
     let place = Place::read(&body)?;
     let account = &caller.account_id;
-    let mut making = Making::new(dbs, &caller, call.trace, &attempt, &call.commits, 0);
+    let mut making = Making::new(dbs, &caller, call.trace, Some(&attempt), &call.commits, 0);
     let done = async {
         loop {
             let mut work = making.begin().await?;
