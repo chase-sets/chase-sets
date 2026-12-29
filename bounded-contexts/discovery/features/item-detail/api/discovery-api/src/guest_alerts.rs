@@ -98,7 +98,7 @@ fn address(call: &Call) -> String {
 }
 
 /// The guest a request says it is from: `requireAnonymousProductAlertOwnerId`.
-fn guest(call: &Call) -> Option<String> {
+pub fn guest(call: &Call) -> Option<String> {
     let guest = call.header(GUEST)?;
     let guest = js::trim(&guest);
     guest.starts_with("anon_").then(|| guest.to_owned())
@@ -173,26 +173,13 @@ pub async fn keep(
 /// `POST /account/product-alert-intents/{id}/claim`. The row is claimed first and names the alert,
 /// which is set after it. Whatever stops that, the next try finds the name and sets the alert, or
 /// finds it set. What would be refused is refused while the guest still has what they asked for.
-pub async fn claim(alerts: &Alerts<'_>, call: &Call) -> Result<Answer, Stop> {
-    let Some(guest) = guest(call) else {
+pub async fn claim(alerts: &Alerts<'_>, guest: Option<String>, id: &str) -> Result<Answer, Stop> {
+    let Some(guest) = guest else {
         return Ok(no_guest());
     };
-    let id = call.params.get("id");
     let (db, account) = (alerts.db, alerts.maker.account());
-    let read = async || {
-        // No column holds a text with a NUL.
-        if id.contains('\0') {
-            return Ok(None);
-        }
-        let mut session = db.session().await?;
-        session.execute(EXPIRE, &[(&guest, Type::TEXT)]).await?;
-        let of: [Param<'_>; 2] = [(&id, Type::TEXT), (&guest, Type::TEXT)];
-        let found = session
-            .query(&format!("SELECT {TOLD} {INTENT}"), &of)
-            .await?;
-        intent(found.first(), alerts.collation)
-    };
-    let mut kept = read().await?.ok_or_else(|| Stop::said(NO_INTENT))?;
+    let kept = intent(alerts, &guest, id).await?;
+    let mut kept = kept.ok_or_else(|| Stop::said(NO_INTENT))?;
     if kept["status"] == "active" {
         let alert = create_id("pal");
         let event = alerts.creation(&alert, &wished(&kept, alerts)?).await?;
@@ -207,14 +194,15 @@ pub async fn claim(alerts: &Alerts<'_>, call: &Call) -> Result<Answer, Stop> {
             let claimed = session
                 .query(&format!("{CLAIM} RETURNING {TOLD}"), &of)
                 .await?;
-            intent(claimed.first(), alerts.collation)?
+            row(claimed.first(), alerts.collation)?
         };
         if let Some(claimed) = claimed {
             settle(alerts, &alert, event).await?;
             return Ok(Answer::ok(claimed));
         }
         // It expired, or another request was first.
-        kept = read().await?.ok_or_else(|| Stop::said(TAKEN))?;
+        let held = intent(alerts, &guest, id).await?;
+        kept = held.ok_or_else(|| Stop::said(TAKEN))?;
     }
     let is_own = kept["status"] == "claimed" && kept["claimed_account_id"] == account;
     let alert = kept["claimed_alert_id"].as_str().unwrap_or_default();
@@ -250,7 +238,20 @@ fn wished(intent: &Value, alerts: &Alerts<'_>) -> Result<Asked, Stop> {
     Asked::of(&asked, alerts.collation)
 }
 
-fn intent(row: Option<&Row>, collation: &EnglishOfferCollation) -> Result<Option<Value>, Stop> {
+/// What a guest kept, once what is too old has expired.
+async fn intent(alerts: &Alerts<'_>, guest: &str, id: &str) -> Result<Option<Value>, Stop> {
+    // No column holds a text with a NUL.
+    if id.contains('\0') {
+        return Ok(None);
+    }
+    let mut session = alerts.db.session().await?;
+    session.execute(EXPIRE, &[(&guest, Type::TEXT)]).await?;
+    let of: [Param<'_>; 2] = [(&id, Type::TEXT), (&guest, Type::TEXT)];
+    let query = format!("SELECT {TOLD} {INTENT}");
+    row(session.query(&query, &of).await?.first(), alerts.collation)
+}
+
+fn row(row: Option<&Row>, collation: &EnglishOfferCollation) -> Result<Option<Value>, Stop> {
     let row = row.map(node_row).transpose().map_err(|_| unread())?;
     row.map(|row| told(row, collation)).transpose()
 }

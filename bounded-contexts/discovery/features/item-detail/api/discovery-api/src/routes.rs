@@ -274,7 +274,10 @@ impl Routes {
             REFRESH => {
                 return shopping_jobs::request(db, maker, Work::Diagnostics, call.body).await;
             }
-            CLAIM => return refusal::told(guest_alerts::claim(&alerts, &call).await),
+            CLAIM => {
+                let guest = guest_alerts::guest(&call);
+                return refusal::told(guest_alerts::claim(&alerts, guest, alert).await);
+            }
             MAINTAIN => return shopping_jobs::maintain(db, maker, call.body).await,
             ALERTS => alerts.create(call.body).await,
             PAUSE => alerts.change(alert, Change::Pause).await,
