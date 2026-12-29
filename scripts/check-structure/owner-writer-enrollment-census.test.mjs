@@ -14,6 +14,11 @@ const manifest = JSON.parse(
   readFileSync(path.join(repoRoot, "scripts/check-structure/owner-writer-enrollment.json"), "utf8"),
 );
 const sourcePaths = ownerWriterSourcePaths();
+const matches = (files, ...patterns) =>
+  files.filter((file) => {
+    const text = readFileSync(path.join(repoRoot, file), "utf8");
+    return patterns.some((pattern) => pattern.test(text));
+  });
 const sourceScopes = Map.groupBy(sourcePaths, (file) => file.split("/").slice(0, 2).join("/"));
 describe("owner writer enrollment census", () => {
   it("binds Pricing predicate writers to the shared append adapters and their omission controls", () => {
@@ -39,34 +44,25 @@ describe("owner writer enrollment census", () => {
     expect(guard).toContain("createPostgresEventStore({ ...config, configurationEpochKey: connectionOwnerKey })");
     const channels = sourcePaths.filter((file) => file.startsWith("bounded-contexts/channels/"));
     const others = sourcePaths.filter((file) => !file.startsWith("bounded-contexts/channels/"));
-    const matches = (files, ...patterns) =>
-      files.filter((file) => {
-        const text = readFileSync(path.join(repoRoot, file), "utf8");
-        return patterns.some((pattern) => pattern.test(text));
-      });
     expect(matches(channels, /createPostgresEventStore/u, eventStoreMutation)).toEqual([guarded]);
     expect(matches(others, /channels\.connection-(?!health|attention)/u)).toEqual([]);
   });
-  it("discovers stock streams through aliases, computed appends and SQL dataflow and rejects an unenrolled writer", () => {
-    expect(manifest.owners).toContain("inventory");
-    expect(manifest.keys).toContain("stock/<accountId>/<inventoryItemId>");
-    for (const source of [
-      'const stream = "inventory.item-" + itemId; const payload = {streamId: stream}; const sink = store.appendToStreams; sink([payload]);',
-      'const method = "appendToStream"; store[method]({streamId: `inventory.channel-stock-allocation-${itemId}`});',
-      "const statement = \"INSERT INTO event_store_events (stream_id) VALUES (\\'inventory.item-foreign\\')\"; const execute = db.query; execute(statement);",
-    ]) {
-      const planted = discoverOwnerWriters({ "packages/arbitrary/generated.ts": source });
-      expect(planted.length).toBeGreaterThan(0);
-      expect(planted.some((row) => row.keys.includes("stock"))).toBe(true);
-      expect(enrollmentErrors(planted, manifest).some((error) => error.startsWith("UNKNOWN writer"))).toBe(true);
-      const omitStockClassification = discoverOwnerWriters(
-        { "packages/arbitrary/generated.ts": source },
-        { mutant: "omit-stock-classification" },
-      );
-      expect(
-        enrollmentErrors(omitStockClassification, manifest).some((error) => error.startsWith("UNKNOWN writer")),
-      ).toBe(false);
-    }
+  // Inventory keeps no writer list either: one file builds its store, and hands out only a reader and the stock
+  // reservations, which close what others reserved on the stock before they append.
+  it("keeps Inventory's writing store behind the stock reservations", () => {
+    const inventory = sourcePaths.filter((file) => file.startsWith("bounded-contexts/inventory/"));
+    const others = sourcePaths.filter((file) => !file.startsWith("bounded-contexts/inventory/"));
+    expect(matches(inventory, /createPostgresEventStore/u)).toEqual([
+      "bounded-contexts/inventory/support/runtime-support/event-store.ts",
+    ]);
+    expect(matches(inventory, eventStoreMutation)).toEqual([]);
+    // A migration's data step gets a store of its own and has to close the stock itself.
+    expect(matches(inventory, /\.appendToStreams?InTransaction\b/u)).toEqual([
+      "bounded-contexts/inventory/features/inventory-items/api/stock-reservations.ts",
+      "bounded-contexts/inventory/features/inventory-items/read-model/schema.ts",
+    ]);
+    const stock = matches(others, /inventory\.(?:item|hold|channel-stock-allocation)-/u);
+    expect(matches(stock, /appendToStream/u, eventStoreMutation)).toEqual([]);
   });
   it.each([...sourceScopes])("closes every append, handler and SQL writer in %s", (_scope, files) => {
     const selected = new Set(files);
