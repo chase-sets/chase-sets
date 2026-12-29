@@ -34,6 +34,17 @@ pub trait SubscriptionBatchTarget<T>: SubscriptionPageTarget<T> {
         key: &str,
         event: ApplicationEvent<'_>,
     ) -> impl Future<Output = Result<(), Self::Error>>;
+    /// `next` is on `event`'s stream, and the open transaction applies it right
+    /// after `event`, or commits neither. So `event`'s handler, which
+    /// `apply_in_page` runs next, may leave to it what it would do again.
+    fn leave_to_next(&mut self, event: &T, next: &T) {
+        let _ = (event, next);
+    }
+    /// Whether the last handler left something to its stream's next event. The
+    /// page then starts that event whatever `may_start` says.
+    fn owes_next(&self) -> bool {
+        false
+    }
     /// Run only the handler. With a cascade controller, also report whether
     /// it visited a site. Cleanup/ledger errors are not handler failures.
     /// `shared_page` is true when other events share the transaction, so an
@@ -54,10 +65,19 @@ pub enum PageTransactionError<E> {
     Streams(E),
     Defer(E),
     Ledger(ApplicationError<E>),
-    Handler { index: usize, error: E },
+    Handler {
+        index: usize,
+        error: E,
+    },
     CascadeNeedsOwnTransaction,
+    /// The event that the one before it left its work to does not run in this
+    /// page, because it was already applied.
+    LeftUndone,
     CommitUnconfirmed(E),
-    Rollback { cause: Box<Self>, error: E },
+    Rollback {
+        cause: Box<Self>,
+        error: E,
+    },
 }
 
 pub(crate) enum PageOutcome<E> {
@@ -149,10 +169,11 @@ pub(crate) async fn attempt_page<T: SubscriptionEvent, D: SubscriptionBatchTarge
         let mut complete = Vec::new();
         let mut incomplete = None;
         let mut done = events.len();
-        for (index, row) in rows {
+        let mut rows = rows.into_iter().peekable();
+        while let Some((index, row)) = rows.next() {
             check(active)?;
             // Nothing is claimed or deferred for an event the page does not reach.
-            if started > 0 && !db.may_start(true) {
+            if started > 0 && !db.owes_next() && !db.may_start(true) {
                 done = index;
                 break;
             }
@@ -169,9 +190,17 @@ pub(crate) async fn attempt_page<T: SubscriptionEvent, D: SubscriptionBatchTarge
                 .await
                 .map_err(Ledger)?
             else {
+                if db.owes_next() {
+                    return Err(LeftUndone);
+                }
                 continue;
             };
             check(active)?;
+            if let Some((_, next)) = rows.peek()
+                && next.application_identity().stream_id == event.stream_id
+            {
+                db.leave_to_next(row, next);
+            }
             let (progress, visited) = db
                 .apply_in_page(row, bounded, !single)
                 .await
@@ -246,7 +275,7 @@ pub(crate) async fn attempt_page<T: SubscriptionEvent, D: SubscriptionBatchTarge
         Handler { index, error } => (settings.policy != SubscriptionErrorPolicy::GlobalStrict
             && classify(&error).kind == SubscriptionHandlerFailureKind::Permanent)
             .then_some((index, error)),
-        CascadeNeedsOwnTransaction => None,
+        CascadeNeedsOwnTransaction | LeftUndone => None,
         Begin(ref e) | Streams(ref e) | Defer(ref e) | Ledger(ApplicationError::Query(ref e))
             if settings.batch_bounded_cascades
                 && classify(e).kind
