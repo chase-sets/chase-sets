@@ -2023,7 +2023,7 @@ function pictureRequestFailure(error: unknown): BoundedHttpObjectErrorCode | nul
 }
 
 /** Whether an applied Item without a picture gets the one its provider supplies later. */
-function fillsPictureLater(kind: ItemAuthor["normalized"]["kind"]): boolean {
+function fillsPictureLater(kind: Parameters<typeof isCatalogOwnedPromotionImageKind>[0]): boolean {
   return kind === "pokemon-card" || isCatalogOwnedPromotionImageKind(kind);
 }
 
