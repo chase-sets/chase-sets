@@ -229,7 +229,7 @@ pub struct AttemptNotice {
 }
 
 impl AttemptNotice {
-    /// The cart's other writes wait until the buyer sends this one again or refreshes.
+    /// The cart's other writes, and Check out, wait until the buyer sends this one again or refreshes.
     pub fn pauses(&self) -> bool {
         self.state == Attempted::Ambiguous
     }

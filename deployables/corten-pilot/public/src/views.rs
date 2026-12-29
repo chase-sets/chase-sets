@@ -134,6 +134,7 @@ pub fn Layout<'a, T: Render, H: Render, C: Render>(req: &'a Req, title: T, head:
                 >
                 <link rel="stylesheet" href={req.asset(crate::app::Static::FONTS_CSS)}>
                 <link rel="stylesheet" href={req.asset(crate::app::Static::STYLE_CSS)}>
+                <link rel="stylesheet" media="print" href={req.asset(crate::app::Static::PRINT_CSS)}>
                 <title>{title}</title>
                 {head}
                 <Corten />
@@ -195,6 +196,7 @@ pub fn HomeLayout<'a, T: Render, H: Render, C: Render>(
                 >
                 <link rel="stylesheet" href={req.asset(crate::app::Static::FONTS_CSS)}>
                 <link rel="stylesheet" href={req.asset(crate::app::Static::STYLE_CSS)}>
+                <link rel="stylesheet" media="print" href={req.asset(crate::app::Static::PRINT_CSS)}>
                 <title>{title}</title>
                 {head}
                 <Corten />

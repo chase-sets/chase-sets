@@ -534,7 +534,7 @@ fn slip_details(t: Pilot, line: &SlipLine) -> Option<String> {
 #[component(css = BatchDocumentsPage)]
 fn PackageSlip<'a>(t: Pilot, slip: &'a Slip, total: u64) -> impl Render {
     html! {
-        <article class={Sheet}>
+        <article class={Sheet} data-theme="light">
             <header class={SheetHeader}>
                 <h2 class={SheetTitle}>{t.postage_docs_packing_slip()}</h2>
                 <div class={Reference}>{package_title(t, slip.number, total)}</div>

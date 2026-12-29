@@ -868,9 +868,12 @@
     "update": "Update quantity",
     "fee": "Marketplace Checkout Fee",
     "wallet_used": "Wallet balance used",
-    "moved_on": "Your cart changed after you opened this page. It’s up to date now. Check the items and costs, then press Check out again."
+    "moved_on": "Your cart changed after you opened this page. It’s up to date now. Check the items and costs, then press Check out again.",
+    "unconfirmed": "We couldn’t confirm your last change. Refresh your cart, then check out."
   },
   "checkout": {
+    "cart_changed_title": "Your cart changed after this checkout was started",
+    "cart_changed": "Go back to your cart to see what’s in it now, then check out again.",
     "short_title": "Not enough left in stock",
     "short_cart": "You haven’t been charged and nothing was ordered. Fix this in your cart, then check out again.",
     "short_buy_now": "You haven’t been charged and nothing was ordered. Another listing may still have it.",
