@@ -197,6 +197,21 @@ fn a_candidate_becomes_an_item_and_says_so_once() {
 }
 
 #[test]
+fn whoever_waits_for_other_appends_has_written_nothing() {
+    let mut world = sealed();
+    // The set is in use under another id, and not projected yet.
+    let set = "catalog.reference-record-ref_theirs";
+    let created = json!({ "referenceRecordId": "ref_theirs", "typeKey": "set", "key": "base" });
+    world.add(set, "catalog.reference-record.created", created);
+    world.add(set, "catalog.reference-record.published", json!({}));
+    let told = run(&mut world);
+    assert_eq!(told.status, "promoted", "{}", told.value);
+    assert_eq!(world.waits, [0, 0]);
+    assert!(world.kinds("catalog.reference-record-ref_set").is_empty());
+    assert_eq!(world.kinds(set), ["created", "published"]);
+}
+
+#[test]
 fn whoever_comes_next_finishes_what_was_begun() {
     let whole = {
         let mut world = sealed();

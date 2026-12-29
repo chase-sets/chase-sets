@@ -268,6 +268,9 @@ const OPERATION: &str = "SELECT gen_random_uuid()::text";
 /// it locks a stream, as the event store does.
 const OWNER_LOCK: &str =
     "SELECT pg_advisory_xact_lock(hashtextextended('owner_stream:' || $1::text, 0))";
+const LOCKING: &str = "SAVEPOINT promotion_streams";
+const UNLOCKED: &str = "ROLLBACK TO SAVEPOINT promotion_streams";
+const LOCKED: &str = "RELEASE SAVEPOINT promotion_streams";
 const CATEGORY_EVENTS: [&str; 2] = [
     "catalog.catalog-item.category-assigned",
     "catalog.catalog-item.category-removed",
@@ -728,8 +731,15 @@ impl Store for Catalog<'_, '_> {
         Ok(now()?)
     }
 
+    /// Whoever looks again once a stream moved holds none of them. It may wait for other appends.
     async fn write(&mut self, writes: &[Write]) -> Result<bool, Fault> {
-        if !self.lock(writes).await? {
+        self.handler.run(LOCKING, &[]).await?;
+        let is_as_decided = self.lock(writes).await?;
+        if !is_as_decided {
+            self.handler.run(UNLOCKED, &[]).await?;
+        }
+        self.handler.run(LOCKED, &[]).await?;
+        if !is_as_decided {
             return Ok(false);
         }
         let mut events = Vec::new();

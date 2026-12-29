@@ -163,14 +163,17 @@ is refused is promoted without one, and an Item that has one keeps it. The log t
   the Item's events and the application each on their own. Here a type or a record is created and
   published in one append, and the rest is one transaction. The events and their order are the same.
 - A correction of an Item's value is an append of its own in that transaction.
-- A category that a repricing request still has reserved, and a set lease that someone else holds
-  for over 30 seconds, end the attempt, and the next one comes after a growing pause. The fifth one
-  fails the unit and keeps nothing of its plan or its approval.
+- A category that a repricing request still has reserved, and a set lease that a TypeScript worker
+  holds for over 30 seconds, end the attempt, and the next one comes after a growing pause. The
+  fifth one fails the unit and keeps nothing of its plan or its approval. A native holder has the
+  lease row locked until its transaction ends, and a wait for that ends the attempt after five
+  seconds.
 - A database error while reference data is written ends the attempt too, and it counts.
 - The set lease is held within the one transaction that creates the set. Before it looks for who
-  has the key, that transaction waits for every append in progress. A step that has written
-  something ends first, so it holds nothing that such an append may wait for. After five seconds the
-  wait ends the attempt, which counts.
+  has the key, that transaction waits for every append in progress, and so does each later look for
+  a set that is not projected yet. It does so before it locks or writes a stream, and a step that
+  created a type or a record ends first, so it holds no stream that such an append may wait for.
+  After five seconds the wait ends the attempt, which counts.
 - A stored profile version without an ingestion unit, in its column and in its contract, is
   refused.
 - Reasons for a refusal that no application can come to are left out.

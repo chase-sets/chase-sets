@@ -89,6 +89,8 @@ pub struct World {
     pub is_busy: bool,
     /// How often the lease of whoever creates sets was asked for.
     pub holds: usize,
+    /// How many writes were asked for before each wait for the appends in progress.
+    pub waits: Vec<usize>,
     /// The records whose games are registered, and these.
     pub games: BTreeMap<&'static str, &'static str>,
     /// The next answers about an observation, the last one first. After them its stream is.
@@ -175,6 +177,7 @@ impl Records for World {
     }
 
     async fn batch(&mut self, _: &'static str) -> Result<(), Refusal> {
+        self.waits.push(self.writes);
         Ok(())
     }
 

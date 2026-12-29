@@ -1002,6 +1002,26 @@ it.skipIf(!config)(
               inc.query(`DELETE FROM ${table} WHERE reference_record_id=ANY($1)`, [ids]),
             ),
           );
+        /** A set of the same game that is in use under an id of its own, and not projected. */
+        const inUse = async (id: string, key: string) => {
+          await author(id, "set", key, ofLorcana);
+          await services.referenceData.referenceRecordCommandHandler({
+            streamId: "catalog.reference-record-" + id,
+            command: { type: "PublishReferenceRecord" },
+            context: others,
+          });
+        };
+        /** How many appends wait for whoever looks for a set. */
+        const sharing = async () =>
+          Number(
+            (
+              await all(
+                native,
+                `SELECT count(*)::int AS n FROM pg_locks WHERE locktype='advisory' AND NOT granted AND mode='ShareLock'
+                  AND database=(SELECT oid FROM pg_database WHERE datname=current_database())`,
+              )
+            )[0]!.n,
+          );
         const holders: Record<string, (code: string) => Promise<void>> = {
           free: async () => {},
           magic: async (code: string) => void (await author("ref_t_magic", "set", code, ofMagic)),
@@ -1024,6 +1044,51 @@ it.skipIf(!config)(
           await both("t-" + tag, job, { hashes: true });
           note(`t-${tag}-sets`, await sets(code));
         }
+        // Each look for a set waits for the appends in progress, and holds no stream meanwhile.
+        await scene("keys_open");
+        await inUse("ref_t_open", "keyopen");
+        const open = await lorcanaCards("KEYOPEN", 47);
+        await both("t-open", open, {
+          hashes: true,
+          before: () => unproject("ref_t_open"),
+          async meanwhile() {
+            const looking = async () =>
+              (
+                await all(
+                  native,
+                  `SELECT EXISTS (SELECT FROM pg_locks held WHERE held.pid=waits.pid AND held.granted
+                      AND (held.locktype='advisory' OR held.relation='event_store_streams'::regclass AND held.mode='RowExclusiveLock')) AS holds
+                    FROM pg_locks waits WHERE waits.locktype='advisory' AND NOT waits.granted AND waits.mode='ExclusiveLock'
+                      AND waits.database=(SELECT oid FROM pg_database WHERE datname=current_database())`,
+                )
+              ).map(({ holds }) => (holds ? "holds a stream" : "holds none"));
+            const seen: string[] = [];
+            const appending = [await native.connect(), await native.connect()];
+            const begin = async (at: number) => {
+              await appending[at]!.query("BEGIN");
+              // What an append shares until its transaction ends.
+              await appending[at]!.query("SELECT pg_advisory_xact_lock_shared('-8041932795057830931'::bigint)");
+            };
+            try {
+              await begin(0);
+              const receipt = probe();
+              for (const at of appending.keys()) {
+                await until("a look for a set", async () => (await looking()).length > 0);
+                seen.push(...(await looking()));
+                const next = at + 1 < appending.length ? begin(at + 1) : undefined;
+                if (next) await until("the next append", async () => (await sharing()) > 0);
+                await appending[at]!.query("COMMIT");
+                await next;
+              }
+              const told = await receipt;
+              note("t-open-meanwhile", ...seen);
+              return told;
+            } finally {
+              for (const client of appending) client.release();
+            }
+          },
+        });
+        note("t-open-sets", await sets("keyopen"));
         // Another card finds the set by the key it was given, and needs nobody's leave for that.
         await scene("keys_again");
         const lease = (until: string) =>
@@ -1403,6 +1468,10 @@ const RECEIPTS: readonly string[] = [
   "t-both=ran 1 1 1 0 | processed 1",
   "t-both-says=KEY646: failed unexpected-promotion-error promotion-reference-set-key-unavailable:set:key6",
   "t-both-sets=ref_t_both_1 set key6 1, ref_t_both_2 expansion lorcana-key6 1",
+  "t-open-meanwhile=holds none | holds none",
+  "t-open=ran 1 1 1 0 | processed 1",
+  "t-open-says=KEYOPEN47: promoted create",
+  "t-open-sets=ref_t_open set keyopen 2",
   "t-again=ran 1 1 1 0 | processed 1",
   "t-again-says=KEY151: promoted create",
   "t-again-sets=ref_scrydex_lorcana_set_key1 set lorcana-key1 2, ref_t_magic set key1 1",

@@ -472,12 +472,15 @@ async fn prepared<S: Store>(
         reuse: &reuse,
         blueprint: &mapping.blueprint,
     };
-    let mut session = acquired(store, target, &profiles).await?;
+    // Looking for a set waits for every append in progress, and one of them may wait for a stream
+    // that the bindings of the target lock.
+    let mut rests_on = Vec::new();
     for author in authors {
-        let (_, versions) = material(store, author, scope).await?;
-        for (stream, version) in versions {
-            session.guard(&stream, version)?;
-        }
+        rests_on.extend(material(store, author, scope).await?.1);
+    }
+    let mut session = acquired(store, target, &profiles).await?;
+    for (stream, version) in rests_on {
+        session.guard(&stream, version)?;
     }
     let target = held(&session)?;
     let mode = match text(approved, "promotionIntent") {
