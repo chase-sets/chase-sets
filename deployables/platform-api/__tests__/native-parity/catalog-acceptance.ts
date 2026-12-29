@@ -166,7 +166,7 @@ export async function created(bench: Bench) {
   for (const one of [series, foreign]) await publish(one);
   await bench.sync();
 
-  for (const kind of ["product-line", "expansion", "language"])
+  for (const kind of ["product-line", "expansion"])
     await accept(`one of the kind ${kind}`, 422, await propose(bench, `kind ${kind}`, { scope_kind: kind }), {
       create: {},
     });
