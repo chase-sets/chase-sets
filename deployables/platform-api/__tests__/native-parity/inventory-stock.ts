@@ -147,8 +147,7 @@ function held(n: number, { n: of, quantity, order, isConverted, isOdd, isLetGo }
     `inventory.reservation-${reservationRequestId}`,
     isLetGo ? [reserved, released] : [reserved],
   ];
-  if (!isConverted)
-    return [[[stream, [place({ purpose: "order", sourceRef, expiresAt: null })]], reservation], []];
+  if (!isConverted) return [[[stream, [place({ purpose: "order", sourceRef, expiresAt: null })]], reservation], []];
   const checkout = place({
     purpose: "checkout",
     sourceRef: { checkoutSessionId: "chk_1", lineKey: "1" },

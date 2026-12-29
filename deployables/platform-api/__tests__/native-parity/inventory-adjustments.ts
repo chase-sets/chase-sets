@@ -86,20 +86,45 @@ export async function refused(bench: Bench) {
     ["a cost that is none", stock.free, more(1, { receiptCost: null }), notAccepted],
     ["a cost of another kind", stock.free, more(1, { receiptCost: { kind: "free" } }), notAccepted],
     ["a cost below nothing", stock.free, more(1, { receiptCost: actual("-1") }), notAccepted],
-    ["a rate above all of it", stock.free, more(1, { receiptCost: { kind: "market-rate-v2", marketUnitAmount: "1", rateBps: 10_001 } }), notAccepted],
+    [
+      "a rate above all of it",
+      stock.free,
+      more(1, { receiptCost: { kind: "market-rate-v2", marketUnitAmount: "1", rateBps: 10_001 } }),
+      notAccepted,
+    ],
     ["a day for less", stock.free, less(-1, { acquisitionOccurredAt: null }), failed],
     ["a day for nothing", stock.free, more(0, { acquisitionOccurredAt: "2026-01-01T00:00:00Z" }), failed],
     ["a cost for less", stock.free, less(-1, { receiptCost: actual("1") }), failed],
     ["a correction of more", stock.free, { ...correction, quantityDelta: 1, reason, correctsEntryId: "evt_1" }, failed],
     ["a correction of nothing", stock.free, { ...correction, reason, correctsEntryId: " " }, failed],
-    ["a correction without a cost", stock.free, more(0, { reasonCode: "correction", correctsEntryId: "evt_1" }), failed],
-    ["a correction for another reason", stock.free, { ...correction, reason, reasonCode: "found", correctsEntryId: "evt_1" }, failed],
-    ["a reason nobody may choose", stock.free, less(-1, { reasonCode: "sold-external-channel" }), "Choose why the quantity changed."],
+    [
+      "a correction without a cost",
+      stock.free,
+      more(0, { reasonCode: "correction", correctsEntryId: "evt_1" }),
+      failed,
+    ],
+    [
+      "a correction for another reason",
+      stock.free,
+      { ...correction, reason, reasonCode: "found", correctsEntryId: "evt_1" },
+      failed,
+    ],
+    [
+      "a reason nobody may choose",
+      stock.free,
+      less(-1, { reasonCode: "sold-external-channel" }),
+      "Choose why the quantity changed.",
+    ],
     ["a note that is no text", stock.free, more(1, { note: 5 }), "The note must be text."],
     ["a choice nobody knows", stock.free, less(-1, { collisionMode: "both" }), "Choose whether to keep the orders"],
     ["a sale of more", stock.free, honored(1), "when you're taking stock away"],
     ["a sale for another reason", stock.free, honored(-1, { reasonCode: "lost" }), "Sold outside Chase Sets"],
-    ["a sale nobody confirmed", stock.free, honored(-1, { confirmSellerCannotFulfill: "true" }), "honor_offline_confirmation_required"],
+    [
+      "a sale nobody confirmed",
+      stock.free,
+      honored(-1, { confirmSellerCannotFulfill: "true" }),
+      "honor_offline_confirmation_required",
+    ],
     ["a day that is no text", stock.free, more(1, { acquisitionOccurredAt: 5 }), ""],
     ["a day nobody can read", stock.free, more(1, { acquisitionOccurredAt: "yesterday" }), ""],
     ["a day without a zone", stock.free, more(1, { acquisitionOccurredAt: "2026-01-01T00:00:00" }), ""],
@@ -131,16 +156,41 @@ export async function refused(bench: Bench) {
     ["less of an item that keeps more than there is", stock.tooMuchHeld, less(-1), unreadable],
     ["what a seller set aside", stock.promised, honored(-10), orders],
     ["what was let go before", stock.letGo, honored(-1), "Only confirmed inventory reservations can be released."],
-    ["a correction of an entry nobody knows", stock.free, { ...correction, reason, correctsEntryId: "evt_1" }, "requires the current cost entry"],
-    ["a correction without a reason", stock.free, { ...correction, correctsEntryId: "evt_1" }, "requires a cost, a reason"],
-    ["a correction for an item of another", stock.ofStranger, { ...correction, reason, correctsEntryId: "evt_1" }, "receipt history is unavailable"],
-    ["a correction for an item nobody has", 999, { ...correction, reason, correctsEntryId: "evt_1" }, "receipt history is unavailable"],
+    [
+      "a correction of an entry nobody knows",
+      stock.free,
+      { ...correction, reason, correctsEntryId: "evt_1" },
+      "requires the current cost entry",
+    ],
+    [
+      "a correction without a reason",
+      stock.free,
+      { ...correction, correctsEntryId: "evt_1" },
+      "requires a cost, a reason",
+    ],
+    [
+      "a correction for an item of another",
+      stock.ofStranger,
+      { ...correction, reason, correctsEntryId: "evt_1" },
+      "receipt history is unavailable",
+    ],
+    [
+      "a correction for an item nobody has",
+      999,
+      { ...correction, reason, correctsEntryId: "evt_1" },
+      "receipt history is unavailable",
+    ],
   ] as readonly (readonly [string, number, unknown, string, number?])[]) {
     const title = `a change of ${name}`;
     says(bench, title, await compare.same(title, status, adjust(bench, n, body)), word);
   }
   const unnamed = "a change without a name";
-  says(bench, unnamed, await compare.same(unnamed, 400, adjust(bench, stock.free, more(1), { attempt: "" })), notAccepted);
+  says(
+    bench,
+    unnamed,
+    await compare.same(unnamed, 400, adjust(bench, stock.free, more(1), { attempt: "" })),
+    notAccepted,
+  );
   // Only the native host refuses these.
   for (const [name, body, word] of [
     ["for no reason", more(1, { reason: " \t" }), "Choose why the quantity changed."],
@@ -190,10 +240,9 @@ export async function callers(bench: Bench) {
 const eventAt = async ({ databases }: Bench, side: Side, stream: string, version: number) => {
   const { rows } = await databases
     .on(side, "inventory")
-    .query<{ id: string }>(
-      "SELECT event_id AS id FROM event_store_events WHERE stream_id = $1 AND stream_version = $2",
-      [stream, version],
-    );
+    .query<{
+      id: string;
+    }>("SELECT event_id AS id FROM event_store_events WHERE stream_id = $1 AND stream_version = $2", [stream, version]);
   return rows[0]?.id ?? "evt_none";
 };
 
@@ -204,10 +253,10 @@ async function pairReceipts({ compare, databases }: Bench, attempt: string) {
     sides.map(async (side) => {
       const { rows } = await databases
         .on(side, "inventory")
-        .query<{ intent_hash: string; result_hash: string }>(
-          "SELECT intent_hash, result_hash FROM inventory_mutation_attempts WHERE attempt_key = $1",
-          [key],
-        );
+        .query<{
+          intent_hash: string;
+          result_hash: string;
+        }>("SELECT intent_hash, result_hash FROM inventory_mutation_attempts WHERE attempt_key = $1", [key]);
       return rows[0];
     }),
   );
@@ -237,9 +286,22 @@ export async function changed(bench: Bench) {
     ["more by intake", more([2], { reasonCode: "intake", note: null, confirmSellerCannotFulfill: "x" })],
     ["more, for what each cost", more(3, { receiptCost: actual(" 007.5 ") })],
     ["more, for a total", more(3, { receiptCost: { kind: "actual", currencyCode: "EUR", totalAmount: "-0.05" } })],
-    ["more, for about a total", more(7, { receiptCost: { kind: "estimated", currencyCode: "USD", totalAmount: "100" } })],
+    [
+      "more, for about a total",
+      more(7, { receiptCost: { kind: "estimated", currencyCode: "USD", totalAmount: "100" } }),
+    ],
     ["more, for a part of the market", more(2, { receiptCost: { kind: "market-rate-v2", marketUnitAmount: "12.35" } })],
-    ["more, for nearly nothing", more(2, { receiptCost: { kind: "market-rate-v2", marketUnitAmount: "0.1", rateBps: 1, deductionCents: 9_007_199_254_740_991 } })],
+    [
+      "more, for nearly nothing",
+      more(2, {
+        receiptCost: {
+          kind: "market-rate-v2",
+          marketUnitAmount: "0.1",
+          rateBps: 1,
+          deductionCents: 9_007_199_254_740_991,
+        },
+      }),
+    ],
     ["more, for nobody knows what", more(1, { receiptCost: { kind: "unknown" } })],
     ["bought on a day", day("2026-02-01T10:00:00.120-05:30")],
     ["bought at the end of a day", day("2026-02-01T24:00:00Z")],
@@ -273,8 +335,16 @@ export async function changed(bench: Bench) {
       ["for less", adjust(bench, n, less(-1, { note: "x" }), { attempt: first }), another],
       ["without its note", adjust(bench, n, more(1), { attempt: first }), another],
       ["for another item", adjust(bench, stock.held, one, { attempt: first }), another],
-      ["by a colleague", adjust(bench, n, one, { attempt: first, caller: "manager" }), "Inventory mutation is not authorized."],
-      ["by a stranger", adjust(bench, n, one, { attempt: first, caller: "stranger" }), "Inventory mutation is not authorized."],
+      [
+        "by a colleague",
+        adjust(bench, n, one, { attempt: first, caller: "manager" }),
+        "Inventory mutation is not authorized.",
+      ],
+      [
+        "by a stranger",
+        adjust(bench, n, one, { attempt: first, caller: "stranger" }),
+        "Inventory mutation is not authorized.",
+      ],
     ] as const) {
       const title = `the same attempt ${name}, ${door}`;
       says(bench, title, await compare.same(title, 400, ask, { door }), word);
@@ -343,7 +413,12 @@ export async function kept(bench: Bench) {
     ["to a sale, and the newest gives way", honored(-1), collided, "1 orders can't be filled now."],
     ["to a sale of two", honored(-2, { note }), collided, "1 orders can't be filled now."],
     ["to a sale of what is left of an order", honored(-3), collided, "1 orders can't be filled now."],
-    ["when only the seller's own is kept", less(-1), collided, "1 are set aside for orders, so they weren't removed.\""],
+    [
+      "when only the seller's own is kept",
+      less(-1),
+      collided,
+      "1 are set aside for orders, so they weren't removed.\"",
+    ],
   ] as const) {
     const title = `less ${name}`;
     const ask = adjust(bench, stock.promised, body, { caller: "manager" });
@@ -353,10 +428,17 @@ export async function kept(bench: Bench) {
     await again(bench, title, 200, ask, answers);
   }
   const own = "less of what the seller set aside";
-  says(bench, own, await compare.same(own, 400, adjust(bench, stock.promised, honored(-1))), "Honor offline cannot displace");
+  says(
+    bench,
+    own,
+    await compare.same(own, 400, adjust(bench, stock.promised, honored(-1))),
+    "Honor offline cannot displace",
+  );
   await shown(bench, "the item whose orders gave way", stock.promised, 2);
 
-  const all = await changedTo(bench, "all of it to a sale", adjust(bench, stock.kept, honored(-3)), 2, { status: collided });
+  const all = await changedTo(bench, "all of it to a sale", adjust(bench, stock.kept, honored(-3)), 2, {
+    status: collided,
+  });
   says(bench, "all of it to a sale", all, '"releasedHoldQuantity":3');
   const none = "less of an item that is sold out";
   says(bench, none, await compare.same(none, 400, adjust(bench, stock.kept, less(-1))), "cannot fall below zero");
@@ -423,7 +505,12 @@ export async function certified(bench: Bench) {
   await changedTo(bench, "the other item is sold", adjust(bench, stock.another, less(-1)), 2);
   await changedTo(bench, "the card comes back", adjust(bench, stock.soldOut, more(1)), 3);
   const back = "the card on the other item again";
-  says(bench, back, await compare.same(back, 400, adjust(bench, stock.another, more(1))), "is already in your inventory.");
+  says(
+    bench,
+    back,
+    await compare.same(back, 400, adjust(bench, stock.another, more(1))),
+    "is already in your inventory.",
+  );
   await changedTo(bench, "more of what is in stock", adjust(bench, stock.soldOut, more(1)), 4);
   await changedTo(bench, "the card is sold", adjust(bench, stock.soldOut, less(-2)), 5);
   await changedTo(bench, "the card on the other item", adjust(bench, stock.another, more(1)), 3);
@@ -446,7 +533,12 @@ export async function certified(bench: Bench) {
   says(bench, unread, await compare.same(unread, 400, adjust(bench, stock.besideGap, more(1))), "Contact support.");
   await move(5, 4);
   const still = "a card on an item that can be read again";
-  says(bench, still, await compare.same(still, 400, adjust(bench, stock.besideGap, more(1))), "already in your inventory");
+  says(
+    bench,
+    still,
+    await compare.same(still, 400, adjust(bench, stock.besideGap, more(1))),
+    "already in your inventory",
+  );
   await align(bench, "inventory");
 }
 
@@ -462,7 +554,11 @@ export async function damaged(bench: Bench) {
   const key = `attempt_key = encode(sha256(convert_to('${attempt}' || chr(10), 'UTF8')), 'hex')`;
   await everywhere(`CREATE TABLE receipt_as_it_was AS SELECT * FROM inventory_mutation_attempts WHERE ${key}`);
   for (const [name, set, word] of [
-    ["that was never finished", "status = 'accepted', result = NULL, result_hash = NULL, completed_at = NULL", "reconciliation"],
+    [
+      "that was never finished",
+      "status = 'accepted', result = NULL, result_hash = NULL, completed_at = NULL",
+      "reconciliation",
+    ],
     ["with another result", "result = result || '{\"version\": 9}'", "reconciliation"],
     ["of another intent", "intent_hash = repeat('a', 64)", "accepted intent"],
     ["of another item", `target_id = '${item(stock.free)}'`, "accepted intent"],
@@ -501,12 +597,7 @@ export async function heldUp(bench: Bench) {
     for (const body of [more(1), less(-1)]) {
       const ask = adjust(bench, n, body);
       const title = `${name}, for ${body.quantityDelta}`;
-      await blocking(
-        bench,
-        hold,
-        () => compare.same(`${title}, for long`, 409, ask, { told: conflict }),
-        "inventory",
-      );
+      await blocking(bench, hold, () => compare.same(`${title}, for long`, 409, ask, { told: conflict }), "inventory");
       version += 1;
       await blocking(
         bench,
@@ -630,12 +721,18 @@ export async function races(bench: Bench) {
   for (const body of [more(1), less(-1)]) {
     const before = [await count(bench), await totalOf(n)] as const;
     const one = adjust(bench, n, body);
-    const told = await all("one change many times", many(() => one));
+    const told = await all(
+      "one change many times",
+      many(() => one),
+    );
     must("one change many times: events", (await count(bench)) - before[0], 1);
     must("one change many times: stock", (await totalOf(n)) - before[1], Number(body.quantityDelta));
     must("one change many times: answers", new Set(told.map(({ text }) => text)).size, 1);
   }
-  const sold = await all("many buyers of few", many(() => adjust(bench, n, less(-1))));
+  const sold = await all(
+    "many buyers of few",
+    many(() => adjust(bench, n, less(-1))),
+  );
   must("many buyers of few: stock", await totalOf(n), 8 - sold.length);
   compare.note("many buyers of few", sold.length > 0 ? null : "nobody was first");
   const left = await totalOf(n);
@@ -643,21 +740,25 @@ export async function races(bench: Bench) {
     ...many(() => adjust(bench, n, more(1)), crowd / 2),
     ...many(() => adjust(bench, n, less(-1)), crowd / 2),
   ]);
-  const by = await Promise.all(mixed.map(async ({ text }) => {
-    const { version } = JSON.parse(text) as Told;
-    const { rows } = await databases
-      .on("native", "inventory")
-      .query<{ delta: number }>(
-        "SELECT (payload ->> 'quantityDelta')::int AS delta FROM event_store_events WHERE stream_id = $1 AND stream_version = $2",
-        [stockEvents(n), version],
-      );
-    return rows[0]!.delta;
-  }));
+  const by = await Promise.all(
+    mixed.map(async ({ text }) => {
+      const { version } = JSON.parse(text) as Told;
+      const { rows } = await databases
+        .on("native", "inventory")
+        .query<{
+          delta: number;
+        }>("SELECT (payload ->> 'quantityDelta')::int AS delta FROM event_store_events WHERE stream_id = $1 AND stream_version = $2", [stockEvents(n), version]);
+      return rows[0]!.delta;
+    }),
+  );
   must("more and less at once: stock", await totalOf(n), left + by.reduce((sum, delta) => sum + delta, 0));
 
   // What orders have is let go once, however many sales there are.
   const promised = stock.crowdedPromised;
-  const away = await all("many sales of what orders have", many(() => adjust(bench, promised, honored(-1))));
+  const away = await all(
+    "many sales of what orders have",
+    many(() => adjust(bench, promised, honored(-1))),
+  );
   must("many sales of what orders have: stock", await totalOf(promised), 5 - away.length);
   compare.note("many sales of what orders have", away.length > 0 ? null : "nobody was first");
   const twice = await count(
@@ -676,7 +777,8 @@ export async function races(bench: Bench) {
     const totals = [await totalOf(one), await totalOf(other)];
     must("one card on two items: items that have it", totals.filter((total) => total > 0).length, 1);
     for (const [at, total] of totals.entries())
-      if (total > 0) await compare.alone("the card is sold", "native", adjust(bench, [one, other][at]!, less(-total)), "front", 200);
+      if (total > 0)
+        await compare.alone("the card is sold", "native", adjust(bench, [one, other][at]!, less(-total)), "front", 200);
   }
   const gaps = await count(
     bench,
