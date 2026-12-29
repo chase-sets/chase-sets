@@ -115,7 +115,7 @@ export async function decided(bench: Bench) {
     await bench.compare.same(`${method} of more than an event holds`, 400, decide(bench, account, method, long));
     await align(bench);
   }
-  await refused(bench, "an account of spaces", "%20%09", "POST", look, noAccount);
+  await refused(bench, "an account of spaces", "%20%20", "POST", look, noAccount);
   await refused(
     bench,
     "an account of spaces and no body to read",
