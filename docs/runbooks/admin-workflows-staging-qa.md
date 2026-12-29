@@ -73,6 +73,7 @@ Evidence is support-safe only when it excludes:
 - Emails, passwords, passkeys, one-time codes, session cookies, CSRF tokens, and raw authorization headers.
 - User ids, account ids, membership ids, invitation tokens, API keys, provider account ids, provider tokens, provider raw payloads, and webhook signatures.
 - Raw `afterWrite`, `postWriteToken`, event ids, checkout session ids, payment ids, payout ids, order ids, sale ids, inventory ids, listing ids, and offer ids.
+- Session, job, operation, projection, stream and observation ids, provider data-source ids, private profile version ids, database rows, and details that identify an operator.
 - Full URLs when they contain ids or recovery tokens. Prefer route templates such as `/commerce/postage-policies/:policyId`.
 - Screenshots that show private customer, seller, provider, or account identity details.
 
@@ -84,11 +85,10 @@ Check a transcript against this list before you post it.
 
 Cite these instead of proving the same thing by hand:
 
-- **API topology and SSE**: [Admin Shell Smoke Matrix](./admin-shell-smoke-matrix.md) lists every admin-shell API dependency and stream probe. `pnpm run smoke:platform` and the deployed Playwright probes in `deployables/corten-pilot/e2e/admin/` (`admin-cross-cutting-topology.spec.ts`, `catalog-integrations.spec.ts`, `catalog-modeling.spec.ts` and `platform-projection-operations.spec.ts`) run them. Each probe asserts a controlled `text/event-stream` open or a controlled JSON auth/not-found response, and rejects host-level HTML fallback.
-- **Error redaction**: the Corten admin (`deployables/corten-pilot/admin`) redacts per surface, with regression cases in `deployables/corten-pilot/admin/src/tests.rs`.
+- **API topology and SSE**: [Admin Shell Smoke Matrix](./admin-shell-smoke-matrix.md) lists the admin-shell API dependencies and stream probes that `pnpm run smoke:platform` and the deployed Playwright specs in `deployables/corten-pilot/e2e/admin/` check. A stream probe asserts a controlled `text/event-stream` open or a controlled JSON auth/not-found response, and rejects host-level HTML fallback. `platform-projection-operations.spec.ts` adds the projection operation stream.
 - **Responsive and error states**: `admin-cross-cutting-topology.spec.ts` opens an unknown admin route at desktop and mobile (390x844) sizes and asserts the shared not-found shell, without a raw stack trace; it also asserts that the signed-in mobile shell does not overflow sideways. `auth-shell-rbac.spec.ts` covers mobile navigation, the account menu and sign-out.
 
-Not automated: each section's own empty and loading states, every sign-in method on both hosts, account select with a multi-account user, and the five-role permission matrix on deployed staging.
+Not automated: error text shown on a page, each section's own empty and loading states, sign-in methods other than password, account select with a multi-account user, the root hub (one section, several sections, no access), and the five-role permission matrix on deployed staging.
 
 ## Representative State Checks
 
@@ -101,7 +101,7 @@ Before section QA starts, confirm state exists for these visible workflows:
 | Commerce | Fee schedules, agreements, and postage policies available for read/write and read-only actor checks. | File a commerce setup issue, or refresh staging data if the row is controlled-empty. |
 | Growth | Google Shopping, waitlist, and promo-bar state available without production provider side effects. | File a growth setup issue; production Merchant Center actions remain gated by launch approval. |
 | Support | Support requests plus platform feedback records available for staff review/archive by the platform-admin actor. Customer-submit coverage uses an authenticated role fixture's own session. | File a support setup issue or create feedback through the public product UI when the workflow requires fresh state. |
-| Platform | Projection operations and durable job streams visible without destructive production impact. | File a platform setup issue and keep destructive operations controlled-unavailable until approved. |
+| Platform | Projection operations and durable job streams visible without destructive production impact. | File a platform setup issue and keep destructive operations controlled-unavailable until approved. Rehearse a rebuild only on a disposable projection. |
 
 For commerce marketplace data, prefer the [Staging Representative Commerce State](./staging-representative-commerce-state.md) workflow and copy only its support-safe selector fields into evidence.
 
