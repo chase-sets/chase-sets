@@ -207,6 +207,37 @@ type ShipmentLoader = (
   streamId: string,
 ) => Promise<LoadedAggregate<FulfillmentShipmentState, FulfillmentShipmentEvent>>;
 
+/**
+ * The Shipment a seller wants to change. A missing one and another seller's are refused alike, and only its own
+ * seller learns that a Shipment cannot be read.
+ */
+export async function loadSellerShipment(
+  input: Readonly<{
+    eventStore: EventStore;
+    loadShipment: ShipmentLoader;
+    streamId: string;
+    tenantId: string;
+    sellerAccountId: string;
+  }>,
+) {
+  const requireOwn = (created: StoredEvent | undefined) => {
+    if (String(created?.tenantId) !== input.tenantId || created?.payload.sellerAccountId !== input.sellerAccountId) {
+      throw new FulfillmentDomainError("Shipment not found.");
+    }
+  };
+  let loaded: Awaited<ReturnType<ShipmentLoader>>;
+  try {
+    loaded = await input.loadShipment(input.streamId);
+  } catch (error) {
+    // The creation event alone names the seller, and it is there even when the rest cannot be read.
+    requireOwn((await input.eventStore.readStream({ streamId: input.streamId, fromVersion: 1, limit: 1 }))[0]);
+    throw error;
+  }
+  requireOwn(loaded.storedEvents[0]);
+  assertCompleteHistoryTenant(loaded.storedEvents, input.tenantId);
+  return loaded;
+}
+
 export async function executeFulfillmentMutationAttempt(
   input: Readonly<{
     eventStore: EventStore;
@@ -248,11 +279,13 @@ export async function executeFulfillmentMutationAttempt(
   });
 
   for (let retry = 0; retry < 3; retry += 1) {
-    const loaded = await input.loadShipment(shipmentStreamId);
-    assertCompleteHistoryTenant(loaded.storedEvents, tenantId);
-    if (String(loaded.state.sellerAccountId) !== input.sellerAccountId) {
-      throw new FulfillmentDomainError("Shipment not found.");
-    }
+    const loaded = await loadSellerShipment({
+      eventStore: input.eventStore,
+      loadShipment: input.loadShipment,
+      streamId: shipmentStreamId,
+      tenantId,
+      sellerAccountId: input.sellerAccountId,
+    });
 
     const attemptEvents = await readCompleteStream(input.eventStore, { streamId: attemptStreamId });
     const replay = parseAttemptReceipt(attemptEvents, {

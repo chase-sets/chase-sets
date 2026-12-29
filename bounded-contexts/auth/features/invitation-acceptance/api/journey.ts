@@ -11,6 +11,7 @@ import {
 import { verifyPasskeyRegistration } from "../../../support/auth-support/webauthn";
 import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
 import { startInteractiveAuth, type AuthServices } from "../../../support/runtime-support/services";
+import { isUserUnavailable, UserUnavailableError } from "../../../support/runtime-support/user-availability";
 import { qualifiesForFoundersWindow } from "../../../support/api-support/registration-gates";
 import {
   resolveUnaffirmedRegistrationConsent,
@@ -143,6 +144,8 @@ export async function acceptInvitationAttempt(
       acceptanceTokenHash,
       ...(state ? { operation: operation(state) } : {}),
     });
+    if (authority.user && isUserUnavailable(await services.identity.getUser(authority.user.userId)))
+      throw new UserUnavailableError();
     const kind = input.challengeId ? "passkey" : "password";
     if (
       state &&
