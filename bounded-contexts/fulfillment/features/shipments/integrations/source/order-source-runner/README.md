@@ -15,12 +15,13 @@ quarantine. Each fact runs the statements of the incumbent's
 `fulfillment_order_source_lines`. Two of them then signal the order's shipment:
 
 - `ordering.order.ready-for-fulfillment-recorded` creates it, as
-  `createShipmentForReadyOrder` does: only when the order has no shipment page and
-  its row is ready. The shipment's id is a digest of the fact and the order, so
-  the same fact never creates a second one.
-- `ordering.order.cancelled` cancels it, as `cancelShipmentForCancelledOrder`
-  does. A shipment that is being packed, shipped or grouped keeps a
-  `cancellation-conflict-recorded` for its seller instead.
+  `createShipmentForReadyOrder` does: only when no stored event ever created a
+  shipment for the order, and its row is ready. The shipment's id is a digest of
+  the fact and the order.
+- `ordering.order.cancelled` cancels every shipment the stored events created for
+  the order, as `cancelShipmentForCancelledOrder` does. One that is being packed,
+  shipped or grouped keeps a `cancellation-conflict-recorded` for its seller
+  instead.
 
 `src/shipment.rs` folds the shipment's stream and takes the `CancelShipment`
 branch a signal reaches, `src/admission.rs` keeps an order group's hold on it and
@@ -35,9 +36,9 @@ host names Fulfillment, which the wake registry does not today.
 ## Grants
 
 - Ordering source: SELECT on the event store and its position sequence.
-- Fulfillment target: SELECT on `fulfillment_shipment_pages`; SELECT, INSERT and
-  UPDATE on `fulfillment_order_sources`; SELECT, INSERT, UPDATE and DELETE on
-  `fulfillment_order_source_lines`; SELECT and INSERT on `event_store_events`;
+- Fulfillment target: SELECT, INSERT and UPDATE on `fulfillment_order_sources`;
+  SELECT, INSERT, UPDATE and DELETE on `fulfillment_order_source_lines`; SELECT and
+  INSERT on `event_store_events`, which is also searched for the order's shipments;
   SELECT, INSERT and UPDATE on `event_store_streams`; USAGE on
   `event_store_events_global_position_seq`; and the group's lease, checkpoint,
   ledger, cascade progress, quarantine, generation, revision and marker tables.
@@ -63,20 +64,23 @@ Two behaviors are the same on both sides and matter to an operator:
 
 - A shipment reserved for an order group makes its order's cancellation wait. The
   group retries that fact, and every later one waits, until the reservation ends.
-- The shipment is found by its page. While the shipment page projection lags, a
-  cancellation finds no shipment and does nothing, and a second ready fact creates
-  a second shipment.
+  The order's other shipments wait with it.
+- Both signals find the order's shipments in Fulfillment's stored events and never
+  read its shipment pages, so it does not matter whether those lag, rebuild or are
+  empty.
 
 ## Replay
 
 The group's reset is replay-only, as `context.json` declares. A replay re-applies
 every order fact over the kept rows. A shipment that is there, cancelled or already
-in conflict is left alone.
+in conflict is left alone. A replay creates none for an order that has one, also
+while the shipment pages are empty after a database crash.
 
-**A replay can cancel a shipment.** A cancellation that once found no page finds it
-now, and an untouched shipment is then cancelled. The incumbent does the same.
-Confirm that the group's generation is `active` before cutover, because a missing
-row starts a replay.
+**A replay can cancel a shipment.** A cancellation that was applied by an earlier
+release, which looked for one shipment by its page, now reaches every shipment of
+its order: an untouched one is cancelled, and one in progress keeps a conflict. The
+incumbent does the same. Confirm that the group's generation is `active` before
+cutover, because a missing row starts a replay.
 
 ## Evidence and cutover
 
@@ -88,13 +92,17 @@ for shape, stream heads, ledger, quarantine and the row count of every table
 through:
 
 - orders through each step, repeated and out of order
-- shipments cancelled, in conflict, already cancelled, or held by an order group
+- shipments cancelled, in conflict, already cancelled, or held by an order group,
+  alone and as one of several of their order
 - handback in both directions with increasing fencing tokens
 - a lost marker and an operator's rebuild
+- unlogged tables emptied as a database crash empties them, with an older shipment
+  under another id, two ready facts in one page and a cancelled shipment, and a
+  cancellation and a warning that arrive before the pages are back
 - a shipment that moves under its cancellation, and a failure after the append
 - the stalls above, and each refusal with its retry
 - 200 generated histories, 100 later cancellations and warnings, and 200 more
-  histories with one member of one fact damaged, where a group stalls 34 times
+  histories with one member of one fact damaged, where a group stalls 28 times
 - a replay of all of it with blocked streams
 
 It also shows that the incumbent sends no commit wake for Fulfillment.
@@ -104,4 +112,4 @@ still writes it under the group lease.
 
 Cutover still needs the runbook's readiness fingerprint and handback rehearsal, a
 census of stored order facts and shipment events for the stalling shapes above, and
-a check that no stream is blocked. The shipment page projection must be caught up.
+a check that no stream is blocked.
