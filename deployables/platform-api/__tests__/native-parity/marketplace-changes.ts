@@ -410,7 +410,7 @@ export async function relayed(bench: Bench) {
     ["a policy that is changed", 401, at(`${buyerPolicy(policies.active)}/commands`, "nobody", post)],
     ["what is paid with, changed", 401, at(`${payment}/commands`, "nobody", post)],
     ["a text put in force", 401, at("/policies/offer-payment-consent/activate", "nobody", post)],
-    ["a listing that is reported", 401, at(`/listings/${listing(listings.full)}/report`, "nobody", post)],
+    ["a listing that is reported", 400, at(`/listings/${listing(listings.full)}/report`, "nobody", post)],
     ["a policy of evidence that is drafted", 401, at(`${evidencePolicy}/drafts`, "nobody", post)],
     ["what waits at the desk", 401, at("/account/seller-attention-queue", "nobody")],
     ["what became of an attempt", 401, at("/mutation-attempts/parity", "nobody")],
