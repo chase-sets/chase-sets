@@ -1,18 +1,8 @@
 {
-  "grants": [
-    {
-      "file": ".github/workflows/platform-preview-wildcard-tls.yml",
-      "jobId": "restore-preview-wildcard-tls",
-      "stepAnchor": "name:Configure staging Kubernetes context#4",
-      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
-      "purpose": "digitalocean-ops"
-    },
-    {
-      "file": ".github/workflows/platform-preview-wildcard-tls.yml",
-      "jobId": "restore-preview-wildcard-tls",
-      "stepAnchor": "name:Converge staging preview DNS-01 token and renewal#5",
-      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
-      "purpose": "digitalocean-ops"
-    }
-  ]
+  "name:Configure staging Kubernetes context": {
+    "DIGITALOCEAN_ACCESS_TOKEN": "digitalocean-ops"
+  },
+  "name:Converge staging preview DNS-01 token and renewal": {
+    "DIGITALOCEAN_ACCESS_TOKEN": "digitalocean-ops"
+  }
 }

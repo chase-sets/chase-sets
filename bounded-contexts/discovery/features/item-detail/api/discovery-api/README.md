@@ -97,9 +97,9 @@ gives each statement what those views stand for, and a test holds it to the view
    not fail it. A condition nobody can read is 500.
 9. A 200 of items like another or of printings is `public, max-age=60, stale-while-revalidate=300`.
    Every other answer has the host's own `Cache-Control`.
-10. A window of days that ends before the year 1, and a search with a NUL, are 400
-    `validation_failed`. The first says "Invalid time value", as the TypeScript API does of a window
-    past every date.
+10. A window of days that ends before the year 1 is 400 `validation_failed` "Invalid time value", and a
+    search with a NUL is 400 too, before either API reads anything. Of a request with both, this one
+    names the search and the TypeScript API the window.
 
 ## Proof
 

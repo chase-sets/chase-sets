@@ -19,6 +19,7 @@ import {
 } from "./public-presence-fixtures";
 import { elsewhere, network, operator, paths, standing } from "./public-presence-reads";
 import { anew, everywhere, own, tables } from "./public-presence-stored";
+import { told } from "./public-presence-writes";
 import { ago, day } from "./times";
 
 const mail = "public-presence-waitlist-transactional-email-projection";
@@ -103,7 +104,12 @@ async function joins(bench: Bench) {
     inventorySize: "under_100",
     source: { pagePath: "/", referrer: "https://example.test/", utmSource: "source-1" },
   };
-  const joined = await compare.same("someone signs up", 201, post("/waitlist", signup), relay);
+  // Each side mints a key of its own.
+  const keyless = {
+    told: ({ text }: Answer) => readable(text.replace(/"answersKey":"[\w-]{32}"/u, '"answersKey":"one"')),
+  };
+  const joined = await compare.same("someone signs up", 201, post("/waitlist", signup), { ...relay, ...keyless });
+  const keyOf = (side: Side) => joined[side].json<{ answersKey: string }>().answersKey;
   if (joined.native.status !== 201) return;
   const one = joined.native.json<{ id: string }>().id;
   const place = async (when: string) =>
@@ -122,7 +128,9 @@ async function joins(bench: Bench) {
   expected(bench, "how many there are", known, () => known.json<Row>().totalSignups, people.length + 1);
   const { native: brought } = await compare.same("who brought them", 200, elsewhere(at(standing(host), "nobody")));
   expected(bench, "who brought them", brought, () => brought.json<Row>().referralCount, 5);
-  const quality = post(`/waitlist/${one}/cohort-quality`, { games: ["yu-gi-oh"], hasStoreLink: true });
+  await compare.same("the same address again", 200, post("/waitlist", signup), relay);
+  const quality = (side: Side) =>
+    post(`/waitlist/${one}/cohort-quality`, { answersKey: keyOf(side), games: ["yu-gi-oh"], hasStoreLink: true });
   await compare.same("what they sell", 200, quality, relay);
   await bench.sync();
   for (const path of [`${paths.list}?search=${newcomer}`, paths.list, paths.metrics, paths.campaign])
@@ -131,9 +139,6 @@ async function joins(bench: Bench) {
 
 async function announces(bench: Bench) {
   const { compare, at } = bench;
-  // Each side mints an id of its own.
-  const minted = /pbm_[0-9a-f]{32}/gu;
-  const told = { told: ({ text }: Answer) => readable(text.replace(minted, "one")) };
   const body = {
     title: theirWords,
     tone: "success",
@@ -142,7 +147,7 @@ async function announces(bench: Bench) {
     endsAt: "2099-01-01T00:00:00Z",
   };
   const create = at(paths.messages, operator, { method: "POST", body });
-  const made = await compare.same("one more message", 201, create, { ...relay, ...told });
+  const made = await compare.same("one more message", 201, create, told);
   const mine = (side: Side) => `${paths.messages}/${made[side].json<{ id: string }>().id}`;
   const read = async (when: string, shows: boolean) => {
     for (const [path, caller, there] of [
@@ -155,7 +160,7 @@ async function announces(bench: Bench) {
     }
   };
   const say = (name: string, path: (side: Side) => string, method: string, more?: unknown) =>
-    compare.same(name, 200, (side) => at(path(side), operator, { method, body: more }), { ...relay, ...told });
+    compare.same(name, 200, (side) => at(path(side), operator, { method, body: more }), told);
   await read("with one more", true);
   await say("a message is taken down", (side) => `${mine(side)}/deactivate`, "POST", {});
   await read("with one taken down", false);
@@ -166,7 +171,7 @@ async function announces(bench: Bench) {
   expected(bench, "the messages at the end", native, () => native.text.includes("More"), false);
 }
 
-/** What visitors and operators write, which the TypeScript API does, is read at either one. */
+/** What visitors and operators write is read at either host. */
 export async function written(bench: Bench) {
   await joins(bench);
   await announces(bench);
@@ -185,9 +190,7 @@ export async function relayed(bench: Bench) {
     ["what someone sells who is not there", 400, post("/waitlist/wls_nobody/cohort-quality", "nobody")],
     ["a wave, by a seller", 403, post("/admin/waitlist/waves/1/admit", "owner")],
     ["a wave that is none", 400, post("/admin/waitlist/waves/4/admit", operator)],
-    ["a message without a title", 400, post(paths.messages, operator)],
-    ["a message, by nobody", 401, post(paths.messages, "nobody")],
-    ["a message nobody knows", 404, post(`${paths.messages}/pbm_nobody/activate`, operator)],
+    ["a change nobody can make", 404, post(`${paths.messages}/pbm_first/show`, operator)],
     ["one message", 404, at(`${paths.messages}/pbm_first`, operator)],
     ["a list with a slash at its end", 404, at(`${paths.list}/`, operator)],
     ["the waitlist, for a visitor", 404, at("/waitlist", "nobody")],
@@ -197,8 +200,14 @@ export async function relayed(bench: Bench) {
   ] as const satisfies readonly (readonly [string, number, Ask])[])
     await compare.same(`relayed: ${name}`, status, ask, relay);
 
-  await bench.restart({ PLATFORM_API_NATIVE_EXCEPT: `GET /api/${own}${paths.list}` });
+  const message = `${paths.messages}/{messageId}`;
+  await bench.restart({
+    PLATFORM_API_NATIVE_EXCEPT: `GET /api/${own}${paths.list},PUT /api/${own}${message}`,
+  });
+  const change = (method: string) => at(`${paths.messages}/pbm_nobody`, operator, { method, body: { title: "a" } });
   await compare.same("handed back", 200, at(paths.list, operator), relay);
+  await compare.same("a change handed back", 404, change("PUT"), relay);
+  await compare.same("a change not handed back", 404, change("DELETE"));
   await compare.same("not handed back", 200, at(paths.metrics, operator));
   await bench.restart();
 }

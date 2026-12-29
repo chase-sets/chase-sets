@@ -355,13 +355,14 @@ pub async fn unshipped(caller: &Caller<'_>, id: &str) -> Result<Unshipped, ApiEr
 }
 
 /// Whether a seller can confirm a sale from their Sell List: the label choice in the shipping setup
-/// they saved, and which choices a platform admin has turned on.
+/// they saved, and which choices are on.
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
 #[serde(rename_all = "camelCase")]
 pub struct Shipping {
     /// `prepaid-label` or `seller-label-later`, or none before the seller saves a setup.
     pub label_preference: Option<String>,
-    /// None until an admin first turns shipping on, which turns both choices on.
+    /// None until shipping is first turned on, for both choices: by itself when an active account's
+    /// seller saves a setup, or by an admin.
     pub support: Option<ShippingSupport>,
 }
 
@@ -373,7 +374,7 @@ pub struct ShippingSupport {
 }
 
 impl Shipping {
-    /// Whether an admin has this label choice on.
+    /// Whether this label choice is on.
     pub fn is_on(&self, choice: &str) -> bool {
         self.support.as_ref().is_some_and(|support| {
             let state = if choice == "prepaid-label" { &support.prepaid_label } else { &support.seller_label_later };

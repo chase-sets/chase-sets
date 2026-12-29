@@ -1,28 +1,68 @@
-//! What a policy would do before it is in force: the reads of `repricing-engine/api/dry-run-route.ts`
-//! and `dry-run.ts`.
+//! What a policy would do before it is in force: `repricing-engine/api/dry-run-route.ts` and what it
+//! asks of `dry-run.ts`.
 
-use crate::{activity, invalid, limit, refused};
+use crate::{
+    Row, activity,
+    authored::{self, Refused},
+    health, invalid,
+    jobs::{Job, Queue, uuid},
+    limit,
+    maker::Maker,
+    refused,
+};
 use chase_sets_api_mounts::{
-    Answer, Failed, Query,
+    Answer, Body, Failed, Query, coerce,
     rows::{self, Bind},
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{DbError, Param, Pool, Session, Type};
+use chase_sets_pricing_repricing_round_planner::sha256;
+use chase_sets_projection_runner::{js, postgres::row::node_row};
 use http::StatusCode;
-use serde_json::Value;
+use serde_json::{Value, json};
+
+pub const REFUSED: &str = "Invalid policy command.";
 
 const OUTCOMES: [&str; 4] = ["changed", "skipped", "pause-requested", "notify-only"];
 
+/// What a run is told by, but for its status.
+macro_rules! told {
+    ($status:literal) => {
+        concat!(
+            "run.dry_run_id AS \"dryRunId\", run.body, run.body_hash AS \"bodyHash\", ",
+            "run.replacing_policy_id AS \"replacingPolicyId\", ",
+            $status,
+            ", run.requested_at::text AS \"requestedAt\", run.completed_at::text AS \"completedAt\", ",
+            "run.consumed_at::text AS \"consumedAt\", run.summary, run.health, run.cursor, ",
+            "run.updated_at::text AS \"updatedAt\"",
+        )
+    };
+}
+
 /// A run whose job has failed is told as failed, whatever its own row says.
-const RUNS: &str = "SELECT run.dry_run_id AS \"dryRunId\", run.body, run.body_hash AS \"bodyHash\", \
-        run.replacing_policy_id AS \"replacingPolicyId\", \
-        CASE WHEN job.status = 'failed' THEN job.status ELSE run.status END AS status, \
-        run.requested_at::text AS \"requestedAt\", run.completed_at::text AS \"completedAt\", \
-        run.consumed_at::text AS \"consumedAt\", run.summary, run.health, run.cursor, \
-        run.updated_at::text AS \"updatedAt\" \
-    FROM pricing_repricing_dry_runs AS run \
-    JOIN pricing_repricing_dry_run_jobs AS job \
-        ON job.job_id = run.dry_run_id AND job.payload->>'sellerAccountId' = run.seller_account_id \
-    WHERE run.seller_account_id = $1";
+const RUNS: &str = concat!(
+    "SELECT ",
+    told!("CASE WHEN job.status = 'failed' THEN job.status ELSE run.status END AS status"),
+    " FROM pricing_repricing_dry_runs AS run JOIN pricing_repricing_dry_run_jobs AS job ",
+    "ON job.job_id = run.dry_run_id AND job.payload->>'sellerAccountId' = run.seller_account_id ",
+    "WHERE run.seller_account_id = $1",
+);
+
+const OWNED: &str = "SELECT policy_id FROM pricing_repricing_policies \
+    WHERE seller_account_id = $1 AND policy_id = $2";
+
+const ADD: &str = concat!(
+    "INSERT INTO pricing_repricing_dry_runs AS run ",
+    "(dry_run_id, seller_account_id, replacing_policy_id, body, body_hash, status, requested_at, updated_at) ",
+    "VALUES ($1, $2, $3, $4::jsonb, $5, 'queued', clock_timestamp(), clock_timestamp()) RETURNING ",
+    told!("run.status"),
+);
+
+const QUEUE: Queue = Queue {
+    jobs: "pricing_repricing_dry_run_jobs",
+    events: "pricing_repricing_dry_run_job_events",
+};
+/// Which workers take a run, and what its caller knows its job as.
+const KIND: &str = "repricing-dry-run";
 
 const TRACES: &str = "SELECT item.trace FROM pricing_repricing_dry_run_traces AS item \
     WHERE item.seller_account_id = $1 AND item.dry_run_id = $2 \
@@ -60,7 +100,88 @@ pub async fn one(db: &Pool, account: &str, id: &str) -> Result<Answer, Failed> {
     Ok(run.map_or_else(missing, Answer::ok))
 }
 
-fn missing() -> Answer {
+/// `POST /account/repricing-policies/dry-runs`
+pub async fn request(db: &Pool, maker: &Maker, body: Body) -> Result<Answer, Failed> {
+    let given = match body.read().await {
+        Ok(body) => coerce::parse(&body),
+        Err(refused) => return Ok(refused),
+    };
+    let Some(given) = given.filter(|given| !given.is_null()) else {
+        return Ok(invalid());
+    };
+    let replacing = match given.get("replacingPolicyId") {
+        None => None,
+        Some(Value::String(policy)) => Some(policy.as_str()),
+        Some(_) => return Ok(invalid()),
+    };
+    let kept = match authored::kept(&given) {
+        Ok(kept) => kept,
+        Err(refused) => return Ok(unkept(refused)),
+    };
+    match ask(&mut db.session().await?, maker, &kept, replacing).await {
+        Ok(run) => Ok(run.map_or_else(missing, |run| Answer::new(StatusCode::ACCEPTED, run))),
+        // A text that no column can hold.
+        Err(DbError::Refused(code)) if code.starts_with("22") => Ok(invalid()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// What is wrong with a body no policy keeps.
+pub fn unkept(refused: Refused) -> Answer {
+    let Refused::Told(message) = refused else {
+        return invalid();
+    };
+    let error = json!({
+        "code": "validation_failed",
+        "message": REFUSED,
+        "details": [{ "message": message }],
+    });
+    Answer::new(StatusCode::BAD_REQUEST, json!({ "error": error }))
+}
+
+/// Has the workers run a body that can be kept, and tells the run: `enqueueDryRun`. None when the
+/// policy it would take the place of is not the seller's.
+pub async fn ask(
+    session: &mut Session,
+    maker: &Maker,
+    kept: &Value,
+    replacing: Option<&str>,
+) -> Result<Option<Value>, DbError> {
+    let account = maker.account();
+    session.begin().await?;
+    if let Some(policy) = replacing {
+        let of: [Param<'_>; 2] = [(&account, Type::TEXT), (&policy, Type::TEXT)];
+        if session.query(OWNED, &of).await?.is_empty() {
+            session.rollback().await?;
+            return Ok(None);
+        }
+    }
+    let id = format!("{KIND}:{}", uuid());
+    let hash = sha256(&health::body(kept.as_object().ok_or(DbError::Column)?));
+    let text = js::stringify(kept);
+    let of: [Param<'_>; 5] = [
+        (&id, Type::TEXT),
+        (&account, Type::TEXT),
+        (&replacing, Type::TEXT),
+        (&text, Type::TEXT),
+        (&hash, Type::TEXT),
+    ];
+    let added = session.query(ADD, &of).await?;
+    let told: Row = node_row(added.first().ok_or(DbError::Column)?).map_err(|_| DbError::Column)?;
+    let job = Job {
+        id: &id,
+        kind: KIND,
+        shown: KIND,
+        payload: &json!({ "dryRunId": id, "sellerAccountId": account }),
+        progress: &json!({ "phase": "queued" }),
+        context: &maker.json(),
+    };
+    QUEUE.add(session, job).await?;
+    session.commit().await?;
+    Ok(Some(told.into()))
+}
+
+pub fn missing() -> Answer {
     refused(StatusCode::NOT_FOUND, "not_found")
 }
 

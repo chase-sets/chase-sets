@@ -119,14 +119,14 @@ const nativeProof = {
         "../search-paging/src/lib.rs": "18fe91d4c8b04a5b8f3c9b9ea810af0beb9a51a8f4bef3f1dffcfb3e62ab0ad4",
         "../search-paging/src/cursor.rs": "8645bc2b4f79e2c0b888d8f029af54b3800b6482e7134cae5d69a307edb53e1b",
         "../search-paging/src/bulk_cart.rs": "fce2d7daf7918dd5cecaa244266171f7364005be14c0c526a571e371624401a0",
-        "../search-paging/src/lexical.rs": "bd1cbbf18c7ec1175b29e50b9f3e78e48b1d1974f1f35fb90dfebf152d21262c",
+        "../search-paging/src/lexical.rs": "bcf073f9d3c0e0133ddabe738a831a5c58dd3465942cf1c2ef1e45fe8b7f526a",
         "../search-paging/src/lexical/correction.rs":
           "ebdd11abeb9defcea5bdb726ea7b4d5aad6d595e656c27527f45f9ccf1f0d42b",
         "../search-paging/src/lexical/execute.rs": "270be91c206b8139e525e576556aa9b9f4d7873223238ab700c1ea83e650c500",
         "../search-paging/src/lexical/facet_groups.rs":
           "26eca612259c1b9c53e40b1f25e2b002603d1698b5b9e8e5893bbc04cd7b9604",
-        "../search-paging/src/lexical/facets.rs": "41ff37a75ac6cd46bfb39567c28f42178810d932cb7fbc65f7dbf7acdd5bb2d4",
-        "../search-paging/src/lexical/filters.rs": "f127f06e680c8fde94651a2824e9c40e9ebefcf566352b9ce9baa74faae64be4",
+        "../search-paging/src/lexical/facets.rs": "0a160b85407c31bf179b3fbe409385348aac54cbb4ad907750462905504ec514",
+        "../search-paging/src/lexical/filters.rs": "37ecb19e7387290f665e09c6297a0fffe86920754e048f606a1a3432d1dc1df8",
         "../search-paging/src/lexical/interpretation.rs":
           "88326425481c0dceb38727e3fcba12448e584ab2a2faa3c06c74407cf7cbd8f7",
         "../search-paging/src/lexical/page.rs": "425ba3ca74820f08d43c4dc42b0f9b9c404a5bdf2cbfd728bcaa8b89b258ef73",
@@ -281,7 +281,7 @@ const projectionRunner = {
     // How long a pass and each of its statements may take.
     "src/postgres/clock.rs": "972659e5342bb52eae4e36ba3fd565bb9f138cb89b5ae7d0a4dcab07c2173444",
     "src/pass.rs": "8d9bfa1d015eb98ab6904787c17d5e7005373cc9084e529d1cce9255e6cd1d1a",
-    "src/postgres.rs": "71a1b437c759d0eaff6a473dbee39c004ddeee3e21274f029d94f3b62866e7ed",
+    "src/postgres.rs": "f115323acbfc9cd216f2dea86aad33dd34dfd62e01c86d1ca45960e55fff7589",
     // Census only: copies a group's reference tables from a read-only source into the target.
     "src/postgres/reference.rs": "49dc4da361152ec8097627951d3bf197ece6ddd69ed66febaba5e6cd74332cf6",
     "src/postgres/row.rs": "f69e4ffc24f9bd412e7b0ef05548bb7cf227fcfc4c393927f91dea8f6af00ea2",
@@ -291,7 +291,7 @@ const projectionRunner = {
     "src/postgres/source.rs": "480fa40ca3386b9976312c50b747d98206a792f41c2b4d8c43ffa11f1490796f",
     // A projection's constants and handlers without its type.
     "src/postgres/member.rs": "4343e83c24aebd0595d06bb86227a53a1f05a9aec67840862e74a804e19fae6d",
-    "src/postgres/target.rs": "1a48d9a51bb6c00e2f74eb478b2edd3d754db6331f3a90455e74a625a5ac072f",
+    "src/postgres/target.rs": "3079e003425eaf075c48fe3634bf93a888a2cae6755468263941e103d888ea7a",
     // Reads what is stored of a context's groups in one statement, for a worker whose groups rest.
     "src/postgres/idle.rs": "5dcb22f40e107829c888147b1e14c705437d66cc1fb9a5431d0feda78439f8d9",
     "src/postgres/lease.rs": "3ba623a3e5f3dba128db567ddc24d32fbf582449e08373049509a96fdb1ed993",
@@ -327,7 +327,9 @@ const projectionRunner = {
     "src/postgres/predicate.rs": "1b045e7d28a82d2698dfa7d4b31037ceee9ff7ea0d63e5536cb25eb3d2918751",
     // Reads the platform policy document a job's dials come from.
     "src/postgres/policy.rs": "b52a759f11d044dc0c9be5e4befbf8ec8dc4e9115d62de58d367a6250df88196",
-    "src/postgres/handler.rs": "73694752d47e7a35c759da61de04216f71846b6611287d0f4f78da8ba8936cde",
+    // The statements a page's transaction keeps prepared.
+    "src/postgres/statements.rs": "6825a81b4eae41242e043c9c15aba9a18e1415f37bda5b208936e75e957efe7c",
+    "src/postgres/handler.rs": "c499f12f3516de7b09e75585f19078b1e0476600fd71134fbb66927f35311c15",
   },
 };
 const categoryWriter = {

@@ -5,7 +5,7 @@ import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serve, type ServerType } from "@hono/node-server";
-import { resolveActorFromRequest } from "@chase-sets/auth/server";
+import { createGoogleSocialLoginProvider, resolveActorFromRequest } from "@chase-sets/auth/server";
 import { syncProjectionGroup } from "@chase-sets/bounded-context-runtime";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-support";
@@ -24,6 +24,9 @@ export const patience = { timeoutMs: 600, pollIntervalMs: 25 };
 
 /** Where both hosts say the photos of a listing are. */
 const photos = "https://photos.example.test";
+
+/** The one company whose logins both hosts take. Nobody is sent to it. */
+const google = { clientId: "parity-client", clientSecret: "offline" };
 
 export type TypeScriptApi = Awaited<ReturnType<typeof startTypeScriptApi>>;
 
@@ -54,6 +57,7 @@ export function composeTypeScriptApi(urls: ContextUrls) {
       listingPhotoDelivery: delivery,
       listingPhotoStorage: { getObject: noFiles, putObject: noFiles, publicDelivery: delivery },
       searchEmbeddingConfig,
+      socialLoginProviders: [createGoogleSocialLoginProvider(google)],
     },
   });
   // As the worker does, a tail without an event for the group is saved at once.
@@ -64,8 +68,10 @@ export function composeTypeScriptApi(urls: ContextUrls) {
   return { pools, runtime, sync, close: () => closePlatformApiPools(pools) };
 }
 
-export async function startTypeScriptApi(urls: ContextUrls, handledEventsOnly = false) {
+export async function startTypeScriptApi(urls: ContextUrls, handledEventsOnly: boolean, hasMarketplace: boolean) {
   const { runtime, sync, close } = composeTypeScriptApi(urls);
+  // As `main.ts` does before it takes requests.
+  if (hasMarketplace) await runtime.initializeListingAuthority();
   const app = buildPlatformApiApp(runtime, {
     readConsistency: { ...patience, routeTuning: CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, handledEventsOnly },
     resolveActor: (request) =>
@@ -170,6 +176,7 @@ export async function nativeHosts(
         PLATFORM_API_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
         PLATFORM_API_NATIVE_CONTEXTS: contexts,
         MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL: photos,
+        GOOGLE_SOCIAL_LOGIN_CLIENT_ID: google.clientId,
         // What the stand-in for the payment provider calls its own.
         STRIPE_PUBLISHABLE_KEY: "pk_seed_offline",
         DISCOVERY_SEARCH_EMBEDDINGS: "enabled",

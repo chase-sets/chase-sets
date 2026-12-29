@@ -23,6 +23,21 @@ export const inventory: Subject = {
       `SELECT ON event_projection_blocked_streams, event_projection_group_generations,
         event_projection_group_revisions, event_projection_poison_events, event_projection_recovery_markers,
         event_store_events, event_subscription_applications, event_subscription_checkpoints`,
+      // What a change stores.
+      `SELECT, INSERT, UPDATE ON inventory_mutation_attempts, inventory_storage_locations,
+        inventory_certificate_holders, inventory_item_adjustment_idempotency, event_store_streams`,
+      // Whoever changes stock closes it to those who decide on it first.
+      "SELECT, INSERT, UPDATE ON event_owner_stream_invalidations",
+      "SELECT, UPDATE ON event_owner_stream_reservations",
+      "INSERT ON event_store_events",
+      "USAGE ON SEQUENCE event_store_events_global_position_seq",
+    ],
+    // Its requests rest on what there is in stock.
+    marketplace: [
+      "SELECT ON event_configuration_store_identity",
+      "SELECT, UPDATE ON event_request_terminals",
+      // To wait for handled events alone, as the host's README says.
+      "SELECT ON event_store_events",
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
     ],
   },

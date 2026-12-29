@@ -242,8 +242,9 @@ export const doksWorkerPickerHostEnv = [
 // Platform Operations, which need no new binding. Their censuses came back clean in both environments by 2026-12-24.
 // None reads more than four sources.
 //
-// Last come the read models of Channels and Public Presence, on a binding each, then ten more that need no further
-// binding. Their censuses came back clean in both environments by 2026-12-29.
+// Then come the read models of Channels and Public Presence, on a binding each, then ten more that need no further
+// binding, and last the first groups that queue notifications or append events. Their censuses came back clean in both
+// environments by 2026-12-29.
 export const doksProductionNativeProjectionGroups = [
   "allocation",
   "storage-location",
@@ -404,6 +405,24 @@ export const doksProductionNativeProjectionGroups = [
   "channel-listing",
   "channel-state",
   "support-return",
+  // Groups that queue notifications to people. Staging and production send real email.
+  "order-email",
+  "payout-email",
+  "payment-email",
+  "refund-email",
+  "shipment-email",
+  "support-email",
+  "waitlist-email",
+  "alert-notify",
+  // Reactions that append events, and append nothing for a fact they have already followed.
+  "hold-reaction",
+  "scoring-reaction",
+  "moderate-review",
+  "moderate-listing",
+  "moderate-profile",
+  "founder-number",
+  "founders-window",
+  "payout-hold",
 ];
 export const doksProductionWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
@@ -427,30 +446,14 @@ export const doksProductionWorkerNativeGroupsEnv = [
   ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
-// Staging hands the host the same groups, then groups that queue notifications or append events. It listed 147
+// Staging hands the host the same groups, then more that queue notifications or append events. It listed 147
 // groups at once, with ten scheduled jobs, for part of 2026-12-24, while a large Catalog import ran, but its worker then
 // ran out of CPU and a release waited too long for search. The cutover runbook says what must hold before each step.
 export const doksStagingNativeProjectionGroups = [
-  ...doksProductionNativeProjectionGroups,
-  // Groups that queue notifications to people. Staging sends real email.
-  "fraud-alert",
-  "order-email",
-  "payout-email",
-  "payment-email",
-  "refund-email",
-  "shipment-email",
-  "support-email",
-  "waitlist-email",
-  "alert-notify",
-  // Reactions that append events, and append nothing for a fact they have already followed.
-  "hold-reaction",
-  "scoring-reaction",
-  "moderate-review",
-  "moderate-listing",
-  "moderate-profile",
-  "founder-number",
-  "founders-window",
-  "payout-hold",
+  // Only staging lists `fraud-alert`, ahead of the other groups that queue notifications.
+  ...doksProductionNativeProjectionGroups.flatMap((group) =>
+    group === "order-email" ? ["fraud-alert", group] : group,
+  ),
   // Order pages, the stock Ordering counts, and the reactions that move an order along.
   "order-page",
   "ship-cancel",
@@ -500,6 +503,8 @@ export const doksStagingNativeJobs = [
   "settlement.account-linkage-closer",
   "pricing.market-rollups-closer",
 ];
+// Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
+export const doksWorkerNativeIdleCheckEnv = [{ name: "WORKER_NATIVE_IDLE_CHECK", value: "native" }];
 export const doksStagingWorkerNativeGroupsEnv = [
   ...doksProductionWorkerNativeGroupsEnv.map((entry) =>
     entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
@@ -507,8 +512,7 @@ export const doksStagingWorkerNativeGroupsEnv = [
       : entry,
   ),
   { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
-  // Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
-  { name: "WORKER_NATIVE_IDLE_CHECK", value: "native" },
+  ...doksWorkerNativeIdleCheckEnv,
   // The host polls, admits and recovers those groups itself over the same reads. It needs the idle check above.
   { name: "WORKER_NATIVE_SCHEDULER", value: "native" },
 ];
@@ -560,8 +564,8 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
   };
 }
 
-// The contexts the API's native host answers, each with the other contexts whose databases it reads
-// (`reads` in the context's crate). Taking one out hands it back to the TypeScript API.
+// The contexts the API's native host answers in staging and previews, each with the other contexts whose
+// databases it reads (`reads` in the context's crate). Taking one out hands it back to the TypeScript API.
 export const nativeApiContexts = {
   checkout: [],
   collections: ["catalog"],
@@ -571,6 +575,33 @@ export const nativeApiContexts = {
   payments: ["commercial-terms", "settlement"],
   settlement: [],
 };
+
+// Those staging's host answers: the ones above, and these, which previews leave to the TypeScript API.
+export const nativeApiStagingContexts = {
+  ...nativeApiContexts,
+  channels: ["fulfillment", "inventory", "ordering", "settlement"],
+  fulfillment: ["ordering"],
+  "platform-operations": [],
+  pricing: ["catalog", "marketplace", "commercial-terms"],
+  "public-presence": [],
+};
+
+// What staging leaves to the TypeScript API: `<context>:writes` for every write a context has or gains, or a
+// single route as the context's crate has it (`POST /api/...`). The host's own tests refuse a name it does
+// not have, and a native write that nobody decided on. Previews leave none, so a context's writes are tried
+// there before its entry here goes.
+export const nativeApiStagingExcept = [
+  "channels:writes",
+  "checkout:writes",
+  "discovery:writes",
+  "fulfillment:writes",
+  "ordering:writes",
+  "payments:writes",
+  "platform-operations:writes",
+  "pricing:writes",
+  "public-presence:writes",
+  "settlement:writes",
+];
 
 // The TypeScript API's settings that only one of these contexts reads (`settings` in its crate).
 const listingPhotoSettings = ["CATALOG_ASSET_PUBLIC_BASE_URL", "CHASE_SETS_RUNTIME_PROFILE"];
@@ -625,15 +656,23 @@ export const nativeApiRelay = {
   terminationGracePeriodSeconds: 60,
 };
 
-// The same host where it answers the contexts above itself: staging and previews.
-export const nativeApiHost = {
-  ...nativeApiRelay,
-  nativeHost: {
-    ...nativeApiRelay.nativeHost,
-    env: { PLATFORM_API_NATIVE_CONTEXTS: Object.keys(nativeApiContexts).join(",") },
-    componentEnv: nativeApiSettings(nativeApiContexts),
-  },
-};
+/** The same host where it answers contexts itself. */
+function nativeApiHostOf(contexts, except = []) {
+  return {
+    ...nativeApiRelay,
+    nativeHost: {
+      ...nativeApiRelay.nativeHost,
+      env: {
+        PLATFORM_API_NATIVE_CONTEXTS: Object.keys(contexts).sort().join(","),
+        ...(except.length > 0 ? { PLATFORM_API_NATIVE_EXCEPT: except.join(",") } : {}),
+      },
+      componentEnv: nativeApiSettings(contexts),
+    },
+  };
+}
+
+export const nativeApiPreviewHost = nativeApiHostOf(nativeApiContexts);
+export const nativeApiStagingHost = nativeApiHostOf(nativeApiStagingContexts, nativeApiStagingExcept);
 
 export const doksStagingApiOverrides = {
   // The cutover-evidence battery fans authenticated setup across many
@@ -672,7 +711,7 @@ export const doksStagingApiOverrides = {
     },
   },
   rollout: rolloutValues(true, true, "/health/ready"),
-  ...nativeApiHost,
+  ...nativeApiStagingHost,
 };
 
 // Staging workers had no request, so KEDA's extra pods landed on the small node
@@ -824,12 +863,12 @@ export function buildPlatformHelmValues(options = {}) {
   );
   if (options.deploymentEnvironment === "production" || options.deploymentEnvironment === "preview") {
     // Preview releases run category and search only; production also hands the host the picker and
-    // its shared groups, as staging does.
+    // its shared groups and lets them rest on the host's idle check, as staging does.
     const hostEnv = [
       ...doksWorkerCategoryHostEnv,
       ...doksWorkerSearchHostEnv,
       ...(options.deploymentEnvironment === "production"
-        ? [...doksWorkerPickerHostEnv, ...doksProductionWorkerNativeGroupsEnv]
+        ? [...doksWorkerPickerHostEnv, ...doksProductionWorkerNativeGroupsEnv, ...doksWorkerNativeIdleCheckEnv]
         : []),
     ];
     components["platform-worker"] = {
@@ -1165,7 +1204,7 @@ export function buildPlatformHelmPreviewValues(options = {}) {
           name,
           {
             resources: previewResources(name),
-            ...(name === "platform-api" ? nativeApiHost : {}),
+            ...(name === "platform-api" ? nativeApiPreviewHost : {}),
             ...(name === "platform-worker" ? previewWorker : {}),
           },
         ]),

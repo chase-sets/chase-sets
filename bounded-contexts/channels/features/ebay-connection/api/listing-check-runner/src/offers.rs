@@ -1,6 +1,6 @@
 //! What a seller has in eBay's Inventory API, read to the end (`api/listing-discovery.ts`).
 use crate::{Keep, Refusal, census::Progress, condition, matching::Assignment, sha256};
-use chase_sets_channels_ebay::Ebay;
+use chase_sets_channels_ebay::{ANSWER as REFUSAL, Ebay};
 use chase_sets_projection_runner::js;
 use futures_util::future::try_join_all;
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,10 @@ pub const MOST: usize = 5000;
 const AT_ONCE: usize = 4;
 const ANSWER: usize = 1024 * 1024;
 const INVENTORY: &str = "/sell/inventory/v1";
+/// eBay's number for an offer that is not there, which it gives instead of an empty list.
+const NO_OFFER: usize = 25713;
+/// How many of eBay's errors are looked at.
+const ERRORS: usize = 5;
 /// `Number.MAX_SAFE_INTEGER`
 const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
 
@@ -100,6 +104,21 @@ pub(crate) fn count(value: &Value) -> Option<usize> {
     usize::try_from(whole(value)?).ok()
 }
 
+/// eBay's name of something as text. A whole number names the same thing (`identifier`).
+pub(crate) fn identifier(value: &Value, most: usize) -> Option<String> {
+    match value {
+        Value::Number(_) => whole(value).filter(|id| *id > 0).map(|id| id.to_string()),
+        _ => text(value, most).map(str::to_owned),
+    }
+}
+
+/// eBay's own numbers for what it refused, among the first of its errors (`errorNumbers`).
+pub(crate) fn numbers(answer: &Value) -> impl Iterator<Item = usize> {
+    let errors = answer.get("errors").and_then(Value::as_array);
+    let errors = errors.into_iter().flatten().take(ERRORS);
+    errors.filter_map(|error| count(error.get("errorId")?))
+}
+
 /// What a truth test in JavaScript says of a member.
 fn there(value: Option<&Value>) -> bool {
     match value {
@@ -131,18 +150,31 @@ fn within<'a>(fields: &'a Fields, name: &str) -> Result<Option<&'a Fields>, Refu
 }
 
 /// Every row of a list. Part of one must never make an offer, or a second copy of a slab,
-/// disappear. Only addresses made here are asked for, never a link of eBay's.
-async fn pages(ebay: &Ebay, token: &str, path: &str, key: &str) -> Result<Vec<Fields>, Refusal> {
+/// disappear. Only addresses made here are asked for, never a link of eBay's. With
+/// `may_be_missing`, eBay may say in its own words that a SKU has no offers.
+async fn pages(
+    ebay: &Ebay,
+    token: &str,
+    path: &str,
+    key: &str,
+    may_be_missing: bool,
+) -> Result<Vec<Fields>, Refusal> {
     let joined = if path.contains('?') { '&' } else { '?' };
     let mut rows = Vec::new();
     let mut seen = HashMap::new();
-    let mut received = 0;
+    let (mut received, mut offset) = (0, 0);
     let mut total = None;
     loop {
-        let url = format!("{INVENTORY}{path}{joined}limit={PAGE}&offset={received}");
+        let url = format!("{INVENTORY}{path}{joined}limit={PAGE}&offset={offset}");
         let reply = ebay.get(&url, token).await.ok_or(Refusal::Incomplete)?;
         if !reply.ok() {
-            return Err(Refusal::Incomplete);
+            let may_be = may_be_missing && received == 0 && matches!(reply.status(), 400 | 404);
+            let missing = may_be
+                && reply
+                    .json(REFUSAL)
+                    .await
+                    .is_some_and(|said| numbers(&said).any(|id| id == NO_OFFER));
+            return missing.then_some(rows).ok_or(Refusal::Incomplete);
         }
         let mut body = reply.json(ANSWER).await.ok_or(Refusal::Incomplete)?;
         let body = body.as_object_mut().ok_or(Refusal::Incomplete)?;
@@ -157,9 +189,12 @@ async fn pages(ebay: &Ebay, token: &str, path: &str, key: &str) -> Result<Vec<Fi
             body.get(name)
                 .is_none_or(|said| count(said) == Some(number))
         };
+        // eBay documents an item page's size as the number of pages, and sends that of items.
+        let sized = says("size", page.len())
+            || (key == "inventoryItems" && says("size", all.div_ceil(PAGE)));
         if total.is_some_and(|before| before != all)
-            || !says("offset", received)
-            || !says("size", page.len())
+            || !says("offset", offset)
+            || !sized
             || page.len() > PAGE
         {
             return Err(Refusal::Incomplete);
@@ -183,7 +218,22 @@ async fn pages(ebay: &Ebay, token: &str, path: &str, key: &str) -> Result<Vec<Fi
         if received == all {
             return Ok(rows);
         }
+        // It documents the offset as the page's number, and other reads count rows. The link
+        // to the next page shows which.
+        let linked = body.get("next").and_then(Value::as_str).and_then(offset_in);
+        offset = linked
+            .filter(|next| *next == offset + 1)
+            .unwrap_or(received);
     }
+}
+
+/// The offset a link names: `/[?&]offset=(\d{1,6})(?:&|$)/`.
+fn offset_in(next: &str) -> Option<usize> {
+    next.match_indices("offset=").find_map(|(at, name)| {
+        let said = next[at + name.len()..].split('&').next()?;
+        let number = (1..=6).contains(&said.len()) && said.bytes().all(|b| b.is_ascii_digit());
+        (next[..at].ends_with(['?', '&']) && number).then(|| said.parse().ok())?
+    })
 }
 
 /// Whether an offer was not on a page before. The same one twice on a page, or another
@@ -193,11 +243,11 @@ fn new_offer(
     here: &mut HashSet<String>,
     seen: &mut HashMap<String, String>,
 ) -> Result<bool, Refusal> {
-    let offer = text(member(row, "offerId"), 128);
-    let listing = within(row, "listing")?.and_then(|it| text(member(it, "listingId"), 128));
+    let offer = identifier(member(row, "offerId"), 128);
+    let listing = within(row, "listing")?.and_then(|it| identifier(member(it, "listingId"), 128));
     let (identity, shape) = match (offer, listing) {
-        (Some(offer), Some(listing)) => (offer.to_owned(), format!("{offer}\0{listing}")),
-        (Some(offer), None) => (offer.to_owned(), offer.to_owned()),
+        (Some(offer), Some(listing)) => (offer.clone(), format!("{offer}\0{listing}")),
+        (Some(offer), None) => (offer.clone(), offer),
         (None, Some(listing)) => {
             let listing = format!("listing:{listing}");
             (listing.clone(), listing)
@@ -222,12 +272,14 @@ struct Stated {
     certificate: Option<String>,
     /// Of eBay's descriptor ids, not translated labels.
     key: Option<String>,
-    /// A slab names its grader, its grade and its certificate together.
+    /// Every descriptor has one value, and a slab names its grader, its grade and its
+    /// certificate together.
     complete: bool,
 }
 
 fn stated(item: &Fields) -> Result<Stated, Refusal> {
     let mut found: Vec<(String, String)> = Vec::new();
+    let mut readable = true;
     let entries = match member(item, "conditionDescriptors") {
         Value::Null => &[],
         Value::Array(entries) => entries.as_slice(),
@@ -244,15 +296,16 @@ fn stated(item: &Fields) -> Result<Stated, Refusal> {
                 _ => None,
             }
         };
-        let value = value.ok_or(Refusal::Incomplete)?;
         if found.iter().any(|(before, _)| before == id) {
             return Err(Refusal::Incomplete);
         }
-        found.push((id.to_owned(), value.to_owned()));
+        // One without a value that can be read stays in the key, so that it equals no stock.
+        readable &= value.is_some();
+        found.push((id.to_owned(), value.unwrap_or_default().to_owned()));
     }
     let of = |id: &str| {
         let (_, value) = found.iter().find(|(name, _)| name == id)?;
-        Some(value.as_str())
+        Some(value.as_str()).filter(|value| !value.is_empty())
     };
     let certificate = condition::certificate(of(condition::CERTIFICATE));
     let (grader, grade) = (
@@ -265,7 +318,7 @@ fn stated(item: &Fields) -> Result<Stated, Refusal> {
     Ok(Stated {
         key: text(member(item, "condition"), 128).map(|stated| condition::key(stated, &found)),
         certificate,
-        complete: !some || all,
+        complete: readable && (!some || all),
     })
 }
 
@@ -287,8 +340,8 @@ fn offer(row: &Fields, sku: &str, item: &Fields) -> Result<Option<Observed>, Ref
         return Ok(None);
     }
     let listing = record(member(row, "listing"))?;
-    let listing_id = text(member(listing, "listingId"), 128).ok_or(Refusal::Incomplete)?;
-    let offer_id = text(member(row, "offerId"), 128).ok_or(Refusal::Incomplete)?;
+    let listing_id = identifier(member(listing, "listingId"), 128).ok_or(Refusal::Incomplete)?;
+    let offer_id = identifier(member(row, "offerId"), 128).ok_or(Refusal::Incomplete)?;
     let price = match within(row, "pricingSummary")? {
         Some(summary) => within(summary, "price")?,
         None => None,
@@ -305,11 +358,14 @@ fn offer(row: &Fields, sku: &str, item: &Fields) -> Result<Option<Observed>, Ref
     let stated = stated(item)?;
     let quantity = whole(member(row, "availableQuantity"));
     let status = member(listing, "listingStatus");
+    // eBay gives a size for lots only, so none, zero and one are all a single item.
+    let lot = member(row, "lotSize");
+    let single = lot.is_null() || matches!(whole(lot), Some(0 | 1));
     let sellable = member(row, "status") == "PUBLISHED"
         && member(listing, "listingOnHold") != &Value::Bool(true)
         && member(row, "format") == "FIXED_PRICE"
         && member(row, "marketplaceId") == "EBAY_US"
-        && row.get("lotSize").is_none_or(|lot| whole(lot) == Some(1))
+        && single
         && stated.complete
         && price.is_some();
     let some = quantity.is_some_and(|n| n > 0 && (stated.certificate.is_none() || n == 1));
@@ -322,8 +378,8 @@ fn offer(row: &Fields, sku: &str, item: &Fields) -> Result<Option<Observed>, Ref
             || status == "ENDED"
             || status == "EBAY_ENDED",
         offer: Offer {
-            listing_id: listing_id.to_owned(),
-            offer_id: offer_id.to_owned(),
+            listing_id,
+            offer_id,
             variation: sha256(sku),
             title: of("title", 160),
             product: of("epid", 128),
@@ -361,7 +417,7 @@ pub async fn discover(
     let mut items = Vec::new();
     let mut skus = HashMap::new();
     let mut listed = String::new();
-    for item in pages(ebay, token, "/inventory_item", "inventoryItems").await? {
+    for item in pages(ebay, token, "/inventory_item", "inventoryItems", false).await? {
         let sku = text(member(&item, "sku"), 50).ok_or(Refusal::Incomplete)?;
         let sku = sku.to_owned();
         if skus.insert(sha256(&sku), sku.clone()).is_some() {
@@ -397,10 +453,18 @@ pub async fn discover(
         by_offer.insert(offer.offer_id.clone(), place(offer));
         places.insert(place(offer));
     }
+    // Where something is linked, only a whole list says that its offer is gone.
+    let linked: HashSet<&str> = before
+        .links
+        .iter()
+        .map(|it| it.link.variation.as_str())
+        .collect();
+    let linked = &linked;
     while kept.checked < items.len() {
         let batch = &items[kept.checked..items.len().min(kept.checked + AT_ONCE)];
         let asked = batch.iter().map(|(sku, item)| async move {
-            let rows = pages(ebay, token, &offers_of(sku), "offers").await?;
+            let unknown = !linked.contains(sha256(sku).as_str());
+            let rows = pages(ebay, token, &offers_of(sku), "offers", unknown).await?;
             let item = record(item)?;
             let read = |row: &Fields| offer(row, sku, item).transpose();
             rows.iter().filter_map(read).collect::<Result<Vec<_>, _>>()
@@ -466,19 +530,17 @@ async fn still_missing(
     variation: &str,
     by_offer: &HashMap<String, Place>,
 ) -> Result<(), Refusal> {
-    for row in pages(ebay, token, &offers_of(sku), "offers").await? {
+    for row in pages(ebay, token, &offers_of(sku), "offers", false).await? {
         if member(&row, "sku") != sku {
             return Err(Refusal::Incomplete);
         }
         if unpublished(&row) {
             continue;
         }
-        let listing = member(record(member(&row, "listing"))?, "listingId").as_str();
-        let known = member(&row, "offerId")
-            .as_str()
-            .and_then(|id| by_offer.get(id));
+        let listing = identifier(member(record(member(&row, "listing"))?, "listingId"), 128);
+        let known = identifier(member(&row, "offerId"), 128).and_then(|id| by_offer.get(&id));
         let read =
-            known.is_some_and(|(id, hash)| Some(id.as_str()) == listing && hash == variation);
+            known.is_some_and(|(id, hash)| Some(id) == listing.as_ref() && hash == variation);
         if !read {
             return Err(Refusal::Incomplete);
         }

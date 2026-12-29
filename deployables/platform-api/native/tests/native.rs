@@ -11,9 +11,12 @@ use chase_sets_event_store::Stored;
 use chase_sets_platform_api::{CONTEXTS, app, caller::caller, config::Config};
 use corten::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use serde_json::{Value, json};
-use std::{net::SocketAddr, sync::Arc};
+use std::{
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+};
 use tokio::{
-    io::AsyncWriteExt,
+    io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     sync::Notify,
     time::timeout,
@@ -43,6 +46,8 @@ static LISTS: Context = Context {
             rule(Method::POST, "/api/lists/broken", Access::Open),
             rule(Method::POST, "/api/lists/slow", Access::Open),
             rule(Method::GET, "/api/lists/handed-back", Access::Open),
+            rule(Method::GET, "/api/lists/{listId}/left", Access::Open),
+            rule(Method::POST, "/api/lists/{listId}/left", Access::Open),
         ],
         relayed: &[
             Relayed {
@@ -113,6 +118,12 @@ impl Answers for Lists {
                     ENDED.notify_one();
                     Ok(Answer::ok(Value::Null))
                 }
+                (_, "/api/lists/{listId}/left") => {
+                    if call.params.get("listId") == "stored" {
+                        call.commits.record("lists", &stored);
+                    }
+                    Ok(Answer::relayed())
+                }
                 _ => panic!("no caller gets here"),
             }
         })
@@ -136,8 +147,12 @@ fn owning(upstream: SocketAddr, known: &[&'static Context], enabled: &str, excep
 }
 
 async fn host() -> SocketAddr {
+    host_before(nobody().await).await
+}
+
+async fn host_before(upstream: SocketAddr) -> SocketAddr {
     let except = "GET /api/lists/handed-back";
-    let config = owning(nobody().await, &[&LISTS], "lists", except);
+    let config = owning(upstream, &[&LISTS], "lists", except);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(corten::serve_wrapped(vec![listener], caller, app(config)));
@@ -176,6 +191,7 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
     assert_eq!(
         names,
         [
+            "auth",
             "catalog",
             "channels",
             "checkout",
@@ -425,4 +441,77 @@ async fn a_write_ends_what_it_began_when_its_caller_has_left() {
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     GO.notify_one();
     timeout(PATIENCE, ENDED.notified()).await.expect("it ends");
+}
+
+/// A handler that has read the database may leave a read to the TypeScript API, which then gets the
+/// request its caller sent and answers in its own words.
+#[tokio::test]
+async fn a_read_its_handler_leaves_is_answered_by_the_typescript_api() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream = listener.local_addr().unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let kept = seen.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut message = Vec::new();
+            while !message.ends_with(b"\r\n\r\n") {
+                message.push(socket.read_u8().await.unwrap());
+            }
+            kept.lock()
+                .unwrap()
+                .push(String::from_utf8(message).unwrap());
+            let answer = "HTTP/1.1 202 Accepted\r\ncache-control: no-store\r\nx-upstream: kept\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+            socket.write_all(answer.as_bytes()).await.unwrap();
+        }
+    });
+    let host = host_before(upstream).await;
+    for (method, body) in [("GET", ""), ("GET", "{}"), ("HEAD", "")] {
+        let line = format!("{method} /api/lists/a%3Ab/left?q=a+b");
+        let named = [
+            "cookie: chase_sets_session=abc",
+            "x-forwarded-for: 203.0.113.7",
+        ];
+        let answer = exchange(host, &request(&line, &named, body)).await;
+        let (head, _) = parts(&answer);
+        assert_eq!(
+            head,
+            [
+                "HTTP/1.1 202 Accepted",
+                "cache-control: no-store",
+                "content-length: 0",
+                "x-upstream: kept",
+            ],
+            "{method} {body}"
+        );
+        let seen = std::mem::take(&mut *seen.lock().unwrap());
+        let [seen] = seen.as_slice() else {
+            panic!("one request, not {}", seen.len())
+        };
+        assert_eq!(
+            parts(seen).0,
+            [
+                &format!("{line} HTTP/1.1"),
+                "cookie: chase_sets_session=abc",
+                "host: localhost",
+                "x-forwarded-for: 203.0.113.7",
+            ],
+            "{method} {body}"
+        );
+    }
+    // Neither a write nor what follows one is ever sent on.
+    let internal = r#"{"error":{"code":"internal_error","message":"Internal server error."}}"#;
+    for (line, commits) in [
+        ("POST /api/lists/a/left", 0),
+        ("GET /api/lists/stored/left", 1),
+    ] {
+        let named = ["chase-sets-commit-position"];
+        let (status, headers, body) = ask(host, request(line, &[], ""), &named).await;
+        assert_eq!(
+            (status, headers.len(), body.as_str()),
+            (500, commits, internal),
+            "{line}"
+        );
+    }
+    assert!(seen.lock().unwrap().is_empty());
 }

@@ -467,12 +467,37 @@ Note of 2026-12-28: eBay will end the Trading API call this file is built on,
 on June 30, 2027, and points to `updateListing` in its Listing API instead. We found no end date for
 the feed itself. Check that page again before relying on this after that date.
 
+### When a listing check or a move stops
+
+A listing check reads everything the seller has on eBay, or it ends without a result: a listing left
+out could be sold twice. While the last check has no result, nothing is published for that seller.
+
+A move into the Inventory API is asked for once per confirmation. When eBay's answer doesn't account
+for every listing, the page says that not every move could be confirmed, and nothing is asked for
+again. The seller checks their listings again: a listing that eBay did move then appears with the item
+it can be linked to. Don't confirm the same move again before a check has finished.
+
+The worker logs why a check or a move stopped. A line holds names of fields, types, HTTP statuses and
+eBay's error numbers, never a listing, a price or a token:
+
+- `a seller's eBay offers could not be read`: `part` is the field or list that stopped the check, and
+  `found` is what eBay sent there. When eBay refused the read, the line has its `status` and
+  `errorIds` instead.
+- `a condition on eBay could not be read`: the check went on. Those listings are shown and held, and
+  can't be linked until their condition is complete on eBay.
+- `a move to eBay's Inventory API could not be confirmed`: the part of eBay's answer that left the
+  outcome open.
+- `a move eBay answered could not be recorded`: eBay answered, and saving that answer failed.
+- `a seller's eBay listings could not be read`: the search over every listing, whatever made it.
+
+eBay answers error 25713, "This Offer is not available", for an item without an offer. A check takes
+that as no offer, except for a listing that is already linked here: then it stops.
+
 ### Graded cards from a seller's eBay listings
 
 `EBAY_LISTING_STOCK_ENABLED` lets sellers add the graded cards they already sell on eBay to their
-inventory. No environment has it on: production set it to `"false"` again on 2026-12-29, because the
-trial below failed at step 5. Turn it on again only for a new trial, once drafts made this way can be
-matched to their eBay listing. The API and the worker each have their own, beside
+inventory. Production sets it to `"true"` for the second trial below; staging and previews don't. If that
+trial fails too, turn it off again. The API and the worker each have their own, beside
 `EBAY_PRODUCTION_CONNECTION_ENABLED` and set in the same way:
 
 - The API's switch shows sellers the page and adds what they confirm.
@@ -485,9 +510,19 @@ the API's to `"false"` first, then the worker's. A switch takes effect when its 
 Nothing here changes eBay. The seller finds their listings, picks one or up to 25, chooses the
 Catalog card for each and a storage location, and confirms. Each listing becomes one inventory item
 of one, with its certificate number, and one request for a draft listing at eBay's price. Marketplace
-makes the draft a little later. It can refuse, for example when the card has no shipping measure; the
-item then stays without one. A draft is not for sale: the seller adds photos and publishes it. Nothing
-is added on a title alone.
+makes the draft a little later, with the same certificate number. It can refuse, for example when the
+card has no shipping measure; the item then stays without one. A draft is not for sale: the seller adds
+photos and publishes it. Nothing is added on a title alone.
+
+Listing checks and custom labels find a graded card by the certificate number on its draft or listing.
+Some drafts have none, so a check says `Not found in your inventory` for their card:
+
+- Drafts from an imported file, which has no certificate numbers. The seller types the number on the
+  draft.
+- Drafts of cards added here before the release that carries the number over. They are not changed
+  afterwards: the seller types the number once on the draft and checks the eBay listings again.
+- Drafts of a card whose number does not fit the grading company's format, for example a PSA number of
+  seven digits. The item keeps the number, but the draft can't take it and can't be published without one.
 
 Limits:
 
@@ -524,17 +559,20 @@ nothing twice. Finding listings again drops the ones that were not added yet.
 #### The trial on one graded card
 
 It ran once, on 2026-12-29, and failed at step 5: the draft had no certificate number, so the listing
-was not matched to the new item. Do it again with one seller who agreed to it, before a second one
-uses it:
+was not matched to the new item. Drafts carry the number since then. Do the trial again with one
+seller who agreed to it, before a second one uses it:
 
 1. Check the seller's eBay listings and wait until the check has finished.
 2. On the **eBay listings** page, open **Add graded cards from eBay** and find the graded cards.
 3. Press **Add only this one** for one card. Compare its title, certificate number, grade and price
    with the listing on eBay, choose the card and add it.
-4. Open the new item and its draft. There must be one item of one, one draft, and no change on eBay.
-5. Check the eBay listings again. The listing must now show the new item it can be matched to.
-6. Go back in the browser to the confirmation and press **Add to inventory** again. Nothing may be
-   added.
+4. Open the new item and its draft. There must be one item of one, one draft with the certificate
+   number, and no change on eBay.
+5. Check the eBay listings again. The listing must now show the new item it can be matched to, without
+   the seller typing anything on the draft.
+6. Go back in the browser to the confirmation. It must say that something changed after the page was
+   opened, and offer no button that adds the card again. There must still be one item of one and one
+   draft. This does not send the same confirmation a second time; the automated tests do that.
 
 Write the result on
 [#14261 [channels] Bring a seller's existing eBay listings into inventory without retyping them](https://github.com/chase-sets/chase-sets/issues/14261)

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { InventoryDomainError } from "../../../support/runtime-support/common";
 import { decideRecoveredItem, evolveRecoveredItem, initialRecoveredItemState } from "./recovered-item";
 
 const created = {
@@ -237,6 +238,12 @@ describe("RecoveredItem", () => {
     expect(() => decideRecoveredItem(stateAfter(created), command)).toThrow(
       "Recovered value requires a recorded disposition",
     );
+    for (const amount of ["", "ten", "-1.00", "1.234", "99999999999.00"]) {
+      expect(() => decideRecoveredItem(state, { ...command, grossAmount: amount })).toThrow(InventoryDomainError);
+      expect(() => decideRecoveredItem(state, { ...command, costAmount: amount })).toThrow(
+        "Enter the amounts in dollars and cents.",
+      );
+    }
     const event = decideRecoveredItem(state, command)[0]!;
     const updated = evolveRecoveredItem(state, event);
 

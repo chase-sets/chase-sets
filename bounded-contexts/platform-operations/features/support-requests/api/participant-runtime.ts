@@ -298,7 +298,10 @@ export function validateParticipantHistory(events: readonly StoredEvent[], id: s
     )
       throw new Error("Invalid history target or lifecycle");
     if (event.metadata.participantAttempt) {
-      if (!pending.length && (state.status === "closed" || state.status === "cancelled"))
+      // A return can take longer than the week after which its case closes, and its seller may object then.
+      const disputesReturn =
+        event.eventType === participantActions["return-condition-dispute"].fact && state.status === "closed";
+      if (!pending.length && !disputesReturn && (state.status === "closed" || state.status === "cancelled"))
         throw new Error("Post-terminal attempt");
       pending.push(event);
     }

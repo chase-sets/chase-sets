@@ -12,7 +12,7 @@ Operations' Postgres notification outbox: the message
 `createTransactionalEmailNotificationMessage`, the outbox's upsert statement
 and its delivery id (the idempotency key, as the message has one email
 channel). The worker's native host runs it as group `support-email` when
-`WORKER_NATIVE_PROJECTION_GROUPS` lists it; only staging does, so the
+`WORKER_NATIVE_PROJECTION_GROUPS` lists it; staging and production do, so the
 TypeScript incumbent keeps running elsewhere.
 
 The pass, its recovery and the operator's blocked-stream retry go through the

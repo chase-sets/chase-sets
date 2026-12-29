@@ -21,10 +21,12 @@ sends an eBay shipment.
   order.
 - Only USPS, UPS and FedEx tracking is sent. A letter without tracking goes to
   TCGplayer alone.
-- A tracked TCGplayer order carries the buyer's message once. The pass takes
-  the incumbent's advisory lock for the order, looks for a message already
-  queued or sent, then renders the seller's saved template or the default.
-  A disabled or broken template, or a missing tracking page, sends none.
+- A TCGplayer order, by letter or parcel, carries the buyer's message once. The
+  pass takes the incumbent's advisory lock for the order, looks for a message
+  already queued or sent, then renders the seller's saved template or the
+  default. A disabled or broken template, or a missing tracking page, sends
+  none. A letter's payload is version 2 and a parcel's version 1; both keep the
+  page's link.
 - An eBay retry keeps the lines and shipping day of the order's first row in
   the package.
 - Both inserts are `ON CONFLICT (operation_id) DO NOTHING`, and the id comes
@@ -50,8 +52,8 @@ removed row again, here as in the incumbent.
   tracking number or one of its ids, an array, object or text as a packed
   quantity, and an array as a line id stall the group without writing. The
   incumbent would pass them on as JavaScript coerces them, or quarantine the
-  package if a later order in it throws. Fulfillment's contract types none of
-  them so.
+  package if this or a later order in it throws. Fulfillment's contract types
+  none of them so.
 - An eBay line id is read with `serde_json`, which refuses a few texts that
   `JSON.parse` accepts, such as an unpaired surrogate escape or a number too
   large for a double. Such a line counts as unnamed. The ids Channels writes
@@ -64,12 +66,14 @@ binary against the incumbent on separate schemas of one disposable database
 over the same stored Fulfillment facts. It compares both tables except eBay's
 two insert-time clocks, the checkpoint, the ledger and quarantine through:
 
-- each channel, message rule and order that is passed by, and the type filter
-- retries after a refused and an accepted write-back, and a repeated try
+- each channel, message rule and order that is passed by, for parcels and
+  letters, and the type filter
+- retries after a refused, an accepted and an unconfirmed write-back, and a
+  repeated try
 - handback in both directions
 - a coerced member, which stalls the native pass alone
-- replay in place over claimed rows with one of each removed, and operator
-  rebuild
+- replay in place over claimed rows and a letter queued as version 1, with one
+  of each kind removed, and operator rebuild
 - throws and a table refusal with their retries, and a replay that stops on
   blocked streams
 

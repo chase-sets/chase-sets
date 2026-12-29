@@ -26,7 +26,7 @@ export const theirWords = "Très déçu 🐉 'really' \\ \"quietly\"";
 export const reporter = "account:acc_reporter";
 const at = (before: number, digits: string) => ago(before).replace("456Z", `${digits}Z`);
 
-const report = (n: number, change: Row = {}): Row => ({
+export const report = (n: number, change: Row = {}): Row => ({
   reportId: `rpt_${n}`,
   reporterKey: reporter,
   reporterKind: "account",
@@ -37,7 +37,7 @@ const report = (n: number, change: Row = {}): Row => ({
   ...change,
 });
 
-const item = (targetId: string, change: Row = {}): Row => ({
+export const item = (targetId: string, change: Row = {}): Row => ({
   target_type: "listing",
   target_id: targetId,
   target_owner_account_id: accounts.owner,

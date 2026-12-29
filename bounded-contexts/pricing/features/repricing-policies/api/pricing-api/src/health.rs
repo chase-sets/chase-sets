@@ -1,27 +1,38 @@
 //! Pricing Health: what a policy comes to, what its seller could have it aim for instead, and what
-//! their stock would list for. The read of `pricing-health/api/route.ts`, with `getHealth` of its
-//! `services.ts`.
+//! their stock would list for. `pricing-health/api/route.ts`, with `getHealth`, `compute` and
+//! `compare` of its `services.ts`.
 
 mod advice;
-mod goals;
+mod apply;
+pub(crate) mod goals;
 mod grades;
 mod runs;
 pub(crate) mod what_if;
 
-use crate::{economics::Economics, history, invalid, policies::is_of, policy, refused, text};
+use crate::{
+    authored, dry_runs, economics::Economics, history, invalid, maker::Maker, policies::is_of,
+    policy, refused, text,
+};
+pub use apply::apply;
 use chase_sets_api_mounts::{
-    Answer, Caller, Failed, Query,
+    Answer, Body, Caller, Failed, Query, coerce,
     rows::{self, Bind},
 };
-use chase_sets_event_store::{Pool, now};
+use chase_sets_event_store::{Pool, Session, now};
 use chase_sets_pricing_repricing_round_planner::sha256;
-use chase_sets_projection_runner::time::{self, Parsed};
+use chase_sets_projection_runner::{
+    js,
+    time::{self, Parsed},
+};
 use http::StatusCode;
 use runs::Wanted;
 use serde_json::{Map, Value, json};
 
 const ACTIVE: &str = "SELECT policy_id, name FROM pricing_repricing_policies \
     WHERE seller_account_id = $1 AND status = 'active' ORDER BY updated_at DESC, policy_id DESC";
+
+pub const UNPARSED: &str = "compare body must be JSON";
+pub const ONLY_GOALS: &str = "compare body must contain only a goals array";
 
 /// The policy a seller looks at, as its stream has it.
 struct Target {
@@ -75,15 +86,84 @@ pub async fn health(
             Answer::ok(health)
         }
         Told::Missing => refused(StatusCode::NOT_FOUND, "not_found"),
-        Told::Refused(details) => {
-            let details: Vec<Value> = details
-                .into_iter()
-                .map(|message| json!({ "message": message }))
-                .collect();
-            let error = json!({ "code": "validation_failed", "details": details });
-            Answer::new(StatusCode::BAD_REQUEST, json!({ "error": error }))
-        }
+        Told::Refused(details) => unasked(&details),
     })
+}
+
+/// What cannot be compared.
+fn unasked<T: AsRef<str>>(details: &[T]) -> Answer {
+    let details = details.iter().map(|own| json!({ "message": own.as_ref() }));
+    let details: Vec<Value> = details.collect();
+    let error = json!({ "code": "validation_failed", "details": details });
+    Answer::new(StatusCode::BAD_REQUEST, json!({ "error": error }))
+}
+
+/// `POST /account/pricing-health/{policyId}/compute`: a dry run of a policy as it is in force.
+pub async fn compute(db: &Pool, maker: &Maker, id: &str) -> Result<Answer, Failed> {
+    let Some(target) = target(db, maker.account(), id).await? else {
+        return Ok(dry_runs::missing());
+    };
+    let run = run(&mut db.session().await?, maker, id, &target.body).await?;
+    Ok(run.map_or_else(dry_runs::missing, |run| {
+        Answer::new(StatusCode::ACCEPTED, run)
+    }))
+}
+
+/// `POST /account/pricing-health/{policyId}/compare`: a dry run of a policy with each goal it can have.
+pub async fn compare(db: &Pool, maker: &Maker, id: &str, body: Body) -> Result<Answer, Failed> {
+    let body = match body.read().await {
+        Ok(body) => body,
+        Err(refused) => return Ok(refused),
+    };
+    let asked = match compared(&body) {
+        Ok(asked) => asked,
+        Err(message) => return Ok(unasked(&[message])),
+    };
+    let target = target(db, maker.account(), id).await?;
+    let Some(target) = target.filter(Target::is_one_rule) else {
+        return Ok(dry_runs::missing());
+    };
+    let choices = match goals::asked(&asked) {
+        Ok(choices) => choices,
+        Err(details) => return Ok(unasked(&details)),
+    };
+    let mut session = db.session().await?;
+    let mut runs = Vec::with_capacity(choices.len());
+    for choice in &choices {
+        let candidate = choice.candidate(&target.body).ok_or_else(rows::unread)?;
+        let Some(run) = run(&mut session, maker, id, &candidate).await? else {
+            return Ok(refused(StatusCode::CONFLICT, "candidate_enqueue_refused"));
+        };
+        runs.push(json!({
+            "goalId": choice.goal.id, "goalVersion": choice.goal.version, "dryRunId": run["dryRunId"],
+        }));
+    }
+    Ok(Answer::new(StatusCode::ACCEPTED, json!({ "runs": runs })))
+}
+
+/// The goals a request names. One without a body names none.
+fn compared(body: &[u8]) -> Result<Vec<Value>, &'static str> {
+    if js::trim(&String::from_utf8_lossy(body)).is_empty() {
+        return Ok(Vec::new());
+    }
+    match coerce::parse(body).ok_or(UNPARSED)? {
+        Value::Object(mut body) if body.len() == 1 => match body.remove("goals") {
+            Some(Value::Array(goals)) => Ok(goals),
+            _ => Err(ONLY_GOALS),
+        },
+        _ => Err(ONLY_GOALS),
+    }
+}
+
+/// A dry run of what is in force. What could not be saved today is no error of the caller.
+async fn run(
+    session: &mut Session,
+    maker: &Maker,
+    policy: &str,
+    body: &Value,
+) -> Result<Option<Value>, Failed> {
+    let kept = authored::kept(body).map_err(|why| Failed(format!("a policy in force: {why:?}")))?;
+    Ok(dry_runs::ask(session, maker, &kept, Some(policy)).await?)
 }
 
 enum Told {
@@ -237,7 +317,7 @@ async fn target(db: &Pool, account: &str, id: &str) -> Result<Option<Target>, Fa
 }
 
 /// What `hashRepricingDryRunBody` hashes of a policy or of the body of a dry run.
-fn body(of: &Map<String, Value>) -> Value {
+pub(crate) fn body(of: &Map<String, Value>) -> Value {
     let mut body = Map::new();
     for name in ["scope", "excludedListingIds", "rules", "maxChangesPerDay"] {
         if let Some(value) = of.get(name) {
@@ -302,5 +382,24 @@ mod tests {
             assert_eq!(is_before(left, right).unwrap(), told, "{left}");
         }
         assert!(is_before("yesterday", "today").is_err());
+    }
+
+    #[test]
+    fn a_comparison_names_goals_or_nothing() {
+        for (body, asked) in [
+            ("", Ok(vec![])),
+            (" \n\u{feff}", Ok(vec![])),
+            (r#"{"goals":[]}"#, Ok(vec![])),
+            (r#"{"goals":[1]}"#, Ok(vec![json!(1)])),
+            ("{", Err(UNPARSED)),
+            ("null", Err(ONLY_GOALS)),
+            ("[]", Err(ONLY_GOALS)),
+            ("{}", Err(ONLY_GOALS)),
+            (r#"{"goals":null}"#, Err(ONLY_GOALS)),
+            (r#"{"goals":[],"a":1}"#, Err(ONLY_GOALS)),
+            (r#"{"a":[]}"#, Err(ONLY_GOALS)),
+        ] {
+            assert_eq!(compared(body.as_bytes()), asked, "{body}");
+        }
     }
 }
