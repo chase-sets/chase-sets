@@ -448,19 +448,21 @@ export const discoverySearchSchemaMigrations: readonly BcSchemaMigration[] = [
     description: "Leave the Search Index one index of each kind, without the copies that rebuilds and boots added.",
     statements: [
       `SET lock_timeout = '5s'`,
-      `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_items_search_text_idx
+      // New names: the table a rebuild retired can still hold the old ones. Where an index
+      // already exists, the last step drops the one built here.
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_items_search_text_lookup_idx
   ON discovery_search_items USING gin (search_text)`,
-      `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_items_search_text_simple_idx
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_items_search_text_simple_lookup_idx
   ON discovery_search_items USING gin (search_text_simple)`,
-      `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_items_status_idx
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_items_status_lookup_idx
   ON discovery_search_items (status)`,
-      `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_items_blueprint_idx
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_items_blueprint_lookup_idx
   ON discovery_search_items (blueprint_id)`,
-      `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_items_tags_idx
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_items_tags_lookup_idx
   ON discovery_search_items USING gin (tags)`,
-      `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_items_category_slugs_idx
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_items_category_slugs_lookup_idx
   ON discovery_search_items USING gin (category_slugs)`,
-      `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_items_category_names_idx
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_items_category_names_lookup_idx
   ON discovery_search_items USING gin (category_names)`,
       // The copies have generated names, so they are found by what they index. No
       // query can use the indexes on whole filter-value lists: Search reads those
@@ -469,6 +471,8 @@ export const discoverySearchSchemaMigrations: readonly BcSchemaMigration[] = [
 DECLARE
   spare regclass;
 BEGIN
+  -- Wait for a running rebuild first, so the lookup below finds the table it swapped in.
+  LOCK TABLE discovery_search_items IN ACCESS EXCLUSIVE MODE;
   FOR spare IN
     SELECT found.indexrelid::regclass
     FROM (
