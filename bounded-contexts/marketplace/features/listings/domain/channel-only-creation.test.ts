@@ -53,6 +53,8 @@ const classification = {
   ActivateListingForChannel: "target",
   UpdateListingPrice: "native",
   UpdateListingQuantityCap: "native",
+  SellListingQuantity: "order",
+  ReturnListingQuantity: "order",
   UpdateListingPurchaseLimits: "native",
   SetListingCertificationNumber: "grading",
   AddListingPhotos: "evidence",
@@ -180,6 +182,13 @@ describe("channel-only Listing creation", () => {
       }
     });
   }
+
+  it("keeps its quantity whatever an Order says, since no Order sells it", () => {
+    const { state } = created();
+    const order = { orderId: "ord_1", units: 1, feeLocks: [] };
+    for (const type of ["SellListingQuantity", "ReturnListingQuantity"] as const)
+      expect(decideMarketplaceListing({ ...state, status: "active" }, { type, ...order })).toEqual([]);
+  });
 
   it("withdraws and cannot be recreated or republished", () => {
     const { state } = created();

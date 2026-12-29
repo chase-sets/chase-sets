@@ -8769,6 +8769,7 @@ export const englishTranslations = {
   "marketplace.features.listings.api.route.error.bulkPriceUpdateInvalid": "Bulk price updates are not available with the current settings.",
   "marketplace.features.listings.api.route.error.certificationNumberInvalid": "Enter a certification number in the format Chase Sets accepts for this grading company.",
   "marketplace.features.listings.api.route.error.certificationNumberRequired": "Add a certification number before publishing this Listing.",
+  "marketplace.features.listings.api.route.error.quantitySold": "Every unit you offered here has sold. Set how many are for sale now to put this listing back on sale.",
   "marketplace.features.listings.api.route.error.commandRejected": "This listing change is not available. Check the listing details and try again.",
   "marketplace.features.listings.api.route.error.evidenceIncomplete": "This listing isn't ready to publish yet. Open it to see what it still needs.",
   "marketplace.features.listings.api.route.error.evidenceInvalid": "Check the listing photos and try again.",
