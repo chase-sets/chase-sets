@@ -4,7 +4,8 @@
 
 use crate::{
     CONTEXT, NOT_WHOLE, acquired, adjustments, attempts, cards, certificates, channel_skus,
-    collisions, imports, items, location_changes, mutations, receipts, recovered, restock, stock,
+    collisions, imports, items, location_changes, mutations, offline_sales, receipts, recovered,
+    reductions, restock, stock,
 };
 use chase_sets_api_mounts::{Access, Rule, Waits};
 use http::Method;
@@ -85,6 +86,9 @@ const HISTORY: &str = include_str!("../../../../../support/runtime-support/stock
 const SNAPSHOT: &str = include_str!("../../../../../support/runtime-support/stock-snapshot.ts");
 const IDEMPOTENCY: &str =
     include_str!("../../../../../support/runtime-support/inventory-adjustment-idempotency.ts");
+const OUTCOMES: &str = include_str!("../../../../hold-collisions/api/offline-sale-outcome.ts");
+const KEYS: &str = include_str!("../../../../../../../contracts/primitives/command-key.ts");
+const MONEY: &str = include_str!("../../../../../../../contracts/primitives/money.ts");
 const PAYLOADS: &str =
     include_str!("../../../../../../../contracts/event-core/public-event-payloads/inventory.ts");
 const SEEDS: &str = include_str!("../../../../../../../contracts/catalog-seed/ids.ts");
@@ -774,6 +778,20 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0xa2b3_4aab_5746_4eba,
         ),
+        (ROUTES, "app.post(\"/:id/offline-sales\", async (c) => {", "\n  });\n", 0x2410_c940_a7e8_fd70),
+        (ROUTES, "const offlineSaleRequestFields = new Set([", "\n}\n", 0xcd35_193b_8c9e_9dc4),
+        (ROUTES, "function unconfirmedOfflineSaleMessage(", "\n}\n", 0x42d6_cecb_d58f_9115),
+        (KEYS, "export const COMMAND_KEY_MAX_LENGTH", "", 0x5f95_0a37_38a3_e36e),
+        (OUTCOMES, "export const OFFLINE_SALE_RECORDING_LIMIT_MS", "", 0x5601_6353_fb79_93c9),
+        (COLLISIONS, "function normalizeOfflineSaleReduction(", "\n}\n", 0x26ca_4241_4c5a_6f1f),
+        (COLLISIONS, "function completedOfflineSaleResult(", "\n}\n", 0xd364_fb33_9896_455a),
+        (COLLISIONS, "function parseInventoryHoldCollisionPlan(", "\n}\n", 0x2e62_2faf_da31_ff5c),
+        (IDEMPOTENCY, "export function inventoryAdjustmentCommandFingerprint(", "\n}\n", 0x7f24_a35b_e43a_e780),
+        (IDEMPOTENCY, "export async function claimInventoryAdjustmentIdempotency<", "\n}\n", 0x0d58_17bd_579d_90ed),
+        (IDEMPOTENCY, "export async function completeInventoryAdjustmentIdempotency<", "\n}\n", 0x9239_8d5e_bc73_004c),
+        (ITEMS, "    case \"RecordOfflineSale\": {", "    case \"ClaimInventoryStockAuthority\":", 0x9204_8a86_65a4_79f2),
+        (ATTEMPTS, "  async function transaction<T>(", "\n  }\n", 0x7de5_4d91_a50e_9bef),
+        (MONEY, "export function isCanonicalMoneyAmount(", "\n}\n", 0x5e7d_3f9e_91f7_3d92),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -820,8 +838,10 @@ fn a_kind_is_named_in_the_same_words() {
     assert_eq!(held, [imports::HELD]);
     let reasons = "inventoryCallerSelectableAdjustmentReasons = [";
     assert_eq!(listed(PAYLOADS, reasons, "]"), adjustments::REASONS);
+    let channels = listed(PAYLOADS, "inventoryOfflineSaleChannels = [", "]");
+    assert_eq!(channels, offline_sales::CHANNELS);
     let deciders = listed(COLLISION, "inventoryHonorOfflineRoles = [", "]");
-    assert_eq!(deciders, adjustments::DECIDERS);
+    assert_eq!(deciders, reductions::DECIDERS);
     for (source, line) in [
         (
             SKU_RESOLUTION,
@@ -868,7 +888,7 @@ const PARTS: [(&str, &str); 14] = [
 ];
 
 /// The changes the TypeScript goes on making.
-const LEFT_CHANGES: [&str; 22] = [
+const LEFT_CHANGES: [&str; 21] = [
     "POST /api/inventory/channel-skus/tcgplayer/form",
     "POST /api/inventory/channel-skus/tcgplayer/{skuId}/answer",
     "POST /api/inventory/channel-skus/tcgplayer/{skuId}/ignore",
@@ -883,7 +903,6 @@ const LEFT_CHANGES: [&str; 22] = [
     "POST /api/inventory/items",
     "POST /api/inventory/items/listing-stock/ensure",
     "POST /api/inventory/items/{id}/holds",
-    "POST /api/inventory/items/{id}/offline-sales",
     "POST /api/inventory/recovered-items/{id}/actions",
     "POST /api/inventory/restock-decisions/{id}/decision",
     "POST /api/inventory/stock-intake",
@@ -1084,7 +1103,7 @@ fn a_caller_reads_the_same_words() {
         ),
         (
             "inventoryItems.api.route.adjustment.reason.code.invalid",
-            adjustments::NO_REASON,
+            reductions::NO_REASON,
         ),
         (
             "inventoryItems.api.route.adjustment.note.invalid",
@@ -1104,12 +1123,15 @@ fn a_caller_reads_the_same_words() {
         ),
         (
             "inventoryItems.api.route.honor.offline.authority.required",
-            adjustments::NOT_THEIRS,
+            reductions::NOT_THEIRS,
         ),
         (
             "inventoryItems.api.route.honor.offline.confirmation.required",
-            adjustments::UNCONFIRMED,
+            reductions::UNCONFIRMED,
         ),
+        ("inventoryItems.api.route.offline.sale.unconfirmed", offline_sales::UNKNOWN),
+        ("inventoryItems.api.route.offline.sale.stock.changing", offline_sales::CHANGING),
+        ("inventoryItems.api.route.offline.sale.sent.with.other.details", offline_sales::OTHER_DETAILS),
         (
             "inventoryItems.api.route.protect.orders.refused",
             "{count} are set aside for orders, so they weren't removed.",
@@ -1158,12 +1180,19 @@ fn a_caller_reads_the_same_words() {
         (RECEIPTS, adjustments::NOT_CURRENT),
         (COSTS, adjustments::NO_LOT),
         (ITEMS, adjustments::NO_CHANGE),
-        (COLLISIONS, adjustments::TOO_FEW),
+        (COLLISIONS, reductions::TOO_FEW),
         (COLLISIONS, stock::NOT_FOUND),
         (COLLISIONS, stock::UNREADABLE),
         (COLLISION, collisions::NOT_ORDERS),
-        (RESERVATIONS, adjustments::NOT_CONFIRMED),
+        (RESERVATIONS, reductions::NOT_CONFIRMED),
         (CLAIMS, certificates::UNREADABLE),
+        (ROUTES, offline_sales::NO_OBJECT),
+        (ROUTES, offline_sales::NOT_WHOLE),
+        (ROUTES, offline_sales::NO_PRICE),
+        (ROUTES, offline_sales::NO_CHANNEL),
+        (ROUTES, offline_sales::NO_NOTE),
+        (ROUTES, offline_sales::NO_MODE),
+        (ROUTES, offline_sales::NOT_SURE),
     ];
     for rule in CONTEXT.mount.rules {
         said.push((API, rule.refusals.signed_out.unwrap()));

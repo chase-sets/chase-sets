@@ -12,6 +12,7 @@ use crate::{
     mutations::{Making, OVERTAKEN, Stop, Work, event, text},
     reductions::{self, OFFLINE, Reduction, reduce},
     refused,
+    stock::Stock,
 };
 use chase_sets_api_mounts::{Answer, Call, Failed, coerce, money, rows};
 use chase_sets_event_store::{Pool, Type, create_id, now};
@@ -180,7 +181,7 @@ impl Sale {
     }
 
     /// `RecordOfflineSale`
-    fn events(&self, item: &str, stock: &crate::stock::Stock, quantity: i64) -> [Value; 2] {
+    fn events(&self, item: &str, stock: &Stock, quantity: i64) -> [Value; 2] {
         let mut adjusted = json!({
             "itemId": item,
             "quantityDelta": -quantity,
@@ -278,7 +279,7 @@ async fn sell(
         }
         return told(&row, sale.quantity).map(Some);
     }
-    let gone = |stock: &crate::stock::Stock, quantity: i64| {
+    let gone = |stock: &Stock, quantity: i64| {
         let [adjusted, recorded] = sale.events(of.item, stock, quantity);
         vec![event(ADJUSTED, adjusted), event(RECORDED, recorded)]
     };
@@ -372,7 +373,7 @@ fn answered(done: Result<Option<Value>, Stop>) -> Answer {
         Err(Stop::Reserved(_)) => ("a decision on the stock is still open".into(), CHANGING),
         Err(Stop::Overtaken(why)) if why == OVERTAKEN => (why, CHANGING),
         Err(Stop::Overtaken(why)) => (why, UNKNOWN),
-        Err(Stop::Failed(Failed(why))) => (why, UNKNOWN),
+        Err(Stop::Failed(Failed(why))) => (why.into(), UNKNOWN),
     };
     tracing::error!(%why, "Offline sale not confirmed.");
     // Never one of the 400s: after those a form takes a new key.
@@ -385,7 +386,7 @@ mod tests {
     use super::*;
     use crate::{
         mutations::TIMED_OUT,
-        stock::{Item, Stock},
+        stock::Item,
     };
 
     fn sale(more: &Value) -> Result<Sale, String> {
