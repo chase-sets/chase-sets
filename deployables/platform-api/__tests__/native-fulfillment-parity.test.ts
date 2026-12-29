@@ -3,6 +3,7 @@ import { describeParity } from "./native-parity/spec";
 const reads = () => import("./native-parity/fulfillment-reads");
 const changes = () => import("./native-parity/fulfillment-changes");
 const returns = () => import("./native-parity/fulfillment-returns");
+const intake = () => import("./native-parity/fulfillment-intake");
 const packing = () => import("./native-parity/fulfillment-packing");
 const choices = () => import("./native-parity/fulfillment-choices");
 const settings = () => import("./native-parity/fulfillment-settings");
@@ -28,7 +29,11 @@ describeParity(
     "reads after a write": async () => (await changes()).readAfterWrite,
     "reads that wait for handled events alone": async () => (await changes()).handledEvents,
     "reads after what the TypeScript API writes": async () => (await settings()).afterChanges,
-    "a return after a correction": async () => (await returns()).corrected,
+    "what was wrong about a return": async () => (await intake()).corrections,
+    "which return a parcel belongs to": async () => (await intake()).reconciliations,
+    "every caller on every change at a facility": async () => (await intake()).facilityStaff,
+    "changes at a facility that somebody holds up": async () => (await intake()).facilityHeldUp,
+    "hosts that die over a change at a facility": async () => (await intake()).facilityCut,
     "how channels are to ship": async () => (await choices()).choices,
     "where one is to ship from": async () => (await choices()).places,
     "what an operator lets a seller do": async () => (await choices()).supporting,
@@ -47,5 +52,6 @@ describeParity(
     "everything stored": async () => (await changes()).stored,
     "many at once": async () => (await packing()).races,
     "many choices at once": async () => (await choices()).choicesAtOnce,
+    "many at once at a facility": async () => (await intake()).facilityAtOnce,
   },
 );

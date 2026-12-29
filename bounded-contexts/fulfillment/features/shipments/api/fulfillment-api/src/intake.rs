@@ -1,0 +1,553 @@
+//! What the people of a facility change about a parcel it took in: what was written down wrong, and which
+//! return a parcel without a name belongs to. `route.ts`, `runtime.ts`, `domain.ts`,
+//! `facility-intake.ts` and `unidentified-package.ts` of `return-shipments`.
+
+use crate::{
+    NAME, Row,
+    recovery::{has_gap, payload, said, stored},
+    returns::{self, Return},
+    setup::acting_for,
+    text,
+};
+use chase_sets_api_mounts::{
+    Answer, Call, Commits, Failed, coerce,
+    rows::{Bind, all, unread},
+};
+use chase_sets_event_store::{
+    Append, Context, DbError, Expected, NewEvent, Pool, StoreError, append_all, create_id, now,
+};
+use chase_sets_projection_runner::{
+    js,
+    time::{self, Parsed},
+};
+use http::StatusCode;
+use serde_json::{Map, Value, json};
+
+/// `getUnidentifiedReturnPackage`, of what is needed here.
+const PACKAGE: &str = "\
+SELECT facility_id
+FROM fulfillment_unidentified_return_package_pages
+WHERE unidentified_package_id = $1";
+
+const CORRECTED: &str = "fulfillment.return-shipment.facility-intake-corrected.v1";
+const RECORDED: &str = "fulfillment.unidentified-return-package.recorded.v1";
+const RECONCILED: &str = "fulfillment.unidentified-return-package.reconciled.v1";
+
+pub const NO_RETURN: &str = "Return shipment was not found.";
+pub const NO_PACKAGE: &str = "Unidentified package was not found.";
+pub const NOT_EXPECTED: &str = "Return shipment is not expected at this facility.";
+pub const OVERTAKEN: &str = "Expected stream version does not match current version.";
+
+pub const NO_KEY: &str = "The correction id is required.";
+pub const LONG_KEY: &str = "The correction id must be 200 characters or fewer.";
+pub const ODD_KEY: &str = "The correction id contains characters that cannot be used.";
+/// `COMMAND_KEY_MAX_LENGTH`
+const LONGEST: usize = 200;
+
+pub const NOT_ASKED_FOR: &str = "Return shipment must be requested first.";
+pub const NOT_TAKEN_IN: &str = "Facility intake must be completed before it can be corrected.";
+pub const NOTHING_NEW: &str = "A correction must change at least one field.";
+pub const NO_REASON: &str = "A correction reason is required.";
+pub const NO_CORRECTOR: &str = "Correction operator is required.";
+pub const TOO_EARLY: &str = "An intake correction cannot be earlier than the package's receipt.";
+pub const ANOTHER_REMEDY: &str = "Fact metadata must correlate to the return shipment's remedy.";
+pub const NOT_RECORDED: &str = "Unidentified package must be recorded first.";
+pub const ANOTHER_RETURN: &str = "Package is already reconciled to another return shipment.";
+pub const NO_RECONCILER: &str = "Reconciliation operator is required.";
+pub const NO_RECONCILING: &str = "Reconciliation reason is required.";
+pub const POLICY: &str = "return-intake-v1";
+
+/// Why a change was not made.
+#[derive(Debug, PartialEq)]
+enum Stop {
+    Told(&'static str),
+    Overtaken,
+    Failed(Failed),
+}
+
+impl From<Failed> for Stop {
+    fn from(why: Failed) -> Self {
+        Self::Failed(why)
+    }
+}
+
+impl From<DbError> for Stop {
+    fn from(why: DbError) -> Self {
+        Self::Failed(why.into())
+    }
+}
+
+impl From<StoreError> for Stop {
+    fn from(why: StoreError) -> Self {
+        Self::Failed(why.into())
+    }
+}
+
+impl Stop {
+    /// `refusalResponse`
+    fn answer(self, code: &str, status: StatusCode) -> Result<Answer, Failed> {
+        match self {
+            Self::Told(words) => Ok(Answer::error(status, code, words)),
+            Self::Overtaken => Ok(Answer::error(
+                StatusCode::CONFLICT,
+                "stale_intake",
+                OVERTAKEN,
+            )),
+            Self::Failed(why) => Err(why),
+        }
+    }
+}
+
+fn asked(given: bool, words: &'static str) -> Result<(), Stop> {
+    given.then_some(()).ok_or(Stop::Told(words))
+}
+
+/// What JavaScript throws for, outside of any refusal.
+fn thrown() -> Failed {
+    Failed("a body that could not be read".into())
+}
+
+/// `String(body[name] ?? "")`. Null has no fields, and any other value has none by these names.
+fn said_of(body: &Value, name: &str) -> Result<String, Failed> {
+    coerce::text(body.get(name)).ok_or_else(thrown)
+}
+
+/// `body[name] == null ? null : String(body[name])`, as `normalizeOptionalText` leaves it.
+fn change_of(body: &Value, name: &str) -> Result<Option<String>, Failed> {
+    let text = said_of(body, name)?;
+    let text = js::trim(&text);
+    Ok((!text.is_empty()).then(|| text.to_owned()))
+}
+
+/// `readCommandKey(body.correctionId ?? createId("ric"))`
+fn key(body: &Value) -> Result<String, &'static str> {
+    let key = match body.get("correctionId") {
+        None | Some(Value::Null) => return Ok(create_id("ric")),
+        Some(given) => js::trim(given.as_str().unwrap_or_default()),
+    };
+    if key.is_empty() {
+        Err(NO_KEY)
+    } else if js::length(key) > LONGEST {
+        Err(LONG_KEY)
+    } else if key.contains(char::is_control) {
+        Err(ODD_KEY)
+    } else {
+        Ok(key.to_owned())
+    }
+}
+
+/// The version a body says its sender saw. One that no stream can have is one that none has.
+fn version(body: &Value) -> Option<i64> {
+    let version = body.get("expectedVersion")?.as_f64()?;
+    (version.fract() == 0.0).then_some(version as i64)
+}
+
+/// A correction as it is stored, in the order its fields are checked.
+#[derive(Debug, PartialEq)]
+struct Correction {
+    id: String,
+    reason: String,
+    owner: Option<String>,
+    next: Option<String>,
+    custody: Option<String>,
+}
+
+impl Correction {
+    fn read(id: String, body: &Value) -> Result<Self, Failed> {
+        Ok(Self {
+            id,
+            reason: said_of(body, "reason")?,
+            owner: change_of(body, "owner")?,
+            next: change_of(body, "nextAction")?,
+            custody: change_of(body, "custodyIdentifier")?,
+        })
+    }
+
+    /// `CorrectReturnShipmentFacilityIntake`
+    fn decide(&self, of: &Return, remedy: &str, user: &str, at: &str) -> Result<NewEvent, Stop> {
+        asked(of.is_requested(), NOT_ASKED_FOR)?;
+        let received = of.received.as_ref().ok_or(Stop::Told(NOT_TAKEN_IN))?;
+        let is_change = [&self.owner, &self.next, &self.custody]
+            .into_iter()
+            .any(Option::is_some);
+        asked(is_change, NOTHING_NEW)?;
+        let (reason, user) = (js::trim(&self.reason), js::trim(user));
+        asked(!reason.is_empty(), NO_REASON)?;
+        asked(!user.is_empty(), NO_CORRECTOR)?;
+        let received = match received.as_str().map(time::parse) {
+            Some(Parsed::Ms(received)) => Some(received),
+            Some(Parsed::Unknown) => return Err(unread().into()),
+            Some(Parsed::NaN) | None => None,
+        };
+        let is_later = match (time::parse(at), received) {
+            (Parsed::Ms(at), Some(received)) => at >= received,
+            _ => false,
+        };
+        asked(is_later, TOO_EARLY)?;
+        asked(of.remedy.as_deref() == Some(remedy), ANOTHER_REMEDY)?;
+        let mut payload = Map::new();
+        payload.extend(of.id.clone().map(|id| ("returnShipmentId".into(), id)));
+        payload.insert(
+            "correction".into(),
+            json!({
+                "correctionId": self.id,
+                "reason": reason,
+                "correctedByUserId": user,
+                "correctedAt": at,
+                "owner": self.owner,
+                "nextAction": self.next,
+                "custodyIdentifier": self.custody,
+            }),
+        );
+        payload.insert(
+            "metadata".into(),
+            json!({
+                "correlationRemedyId": remedy,
+                "causationId": null,
+                "idempotencyKey": self.id,
+                "policyVersion": POLICY,
+            }),
+        );
+        Ok(NewEvent {
+            kind: CORRECTED,
+            payload: payload.into(),
+            metadata: Value::Null,
+        })
+    }
+}
+
+/// Writes down what was wrong about a parcel that was taken in.
+pub async fn correct(db: &Pool, call: Call) -> Result<Answer, Failed> {
+    let context = acting_for(call.signed_in()?, call.trace.clone());
+    let body = match call.body.read().await {
+        Ok(body) => coerce::parse(&body).filter(|body| !body.is_null()),
+        Err(refused) => return Ok(refused),
+    };
+    let body = body.ok_or_else(thrown)?;
+    let facility = said_of(&body, "facilityId")?;
+    let mut found = returns::named(db, call.params.get("id"), &facility).await?;
+    if found.len() != 1 {
+        let status = StatusCode::NOT_FOUND;
+        return Ok(Answer::error(status, "not_found", NO_RETURN));
+    }
+    let page = found.remove(0);
+    let (id, remedy) = (
+        text(&page, "return_shipment_id")?,
+        text(&page, "remedy_id")?,
+    );
+    let key = match key(&body) {
+        Ok(key) => key,
+        Err(words) => return Ok(returns::invalid(words)),
+    };
+    let correction = Correction::read(key, &body)?;
+    let stream = returns::stream(id);
+    let made = async {
+        let events = stored(db, &stream).await?;
+        let of = Return::of(&events)?;
+        let event = correction.decide(&of, remedy, &context.performed_by_user_id, &now())?;
+        let expected = version(&body).unwrap_or(of.version);
+        append(db, &call.commits, &context, &stream, expected, event).await
+    };
+    match made.await {
+        Ok(version) => Ok(Answer::ok(
+            json!({ "returnShipmentId": id, "version": version }),
+        )),
+        Err(stop) => stop.answer("correction_failed", StatusCode::BAD_REQUEST),
+    }
+}
+
+/// A parcel that nobody could name when it arrived.
+#[derive(Debug, Default, PartialEq)]
+struct Unnamed {
+    version: i64,
+    id: Value,
+    returned: Value,
+}
+
+impl Unnamed {
+    /// `evolveUnidentifiedReturnPackage`
+    fn of(events: &[Row]) -> Result<Self, Failed> {
+        if has_gap(events) {
+            return Err(unread());
+        }
+        let mut unnamed = Self {
+            version: events.len() as i64,
+            ..Self::default()
+        };
+        for event in events {
+            let data = payload(event).as_object().ok_or_else(unread)?;
+            let of = |name: &str| data.get(name).cloned().unwrap_or_default();
+            match said(event, "event_type") {
+                Ok(RECORDED) => unnamed.id = of("unidentifiedPackageId"),
+                Ok(RECONCILED) => {}
+                _ => return Err(unread()),
+            }
+            unnamed.returned = of("returnShipmentId");
+        }
+        Ok(unnamed)
+    }
+
+    /// `ReconcileUnidentifiedReturnPackage`. None where it was done before.
+    fn decide(
+        &self,
+        id: &str,
+        reason: &str,
+        user: &str,
+        at: &str,
+    ) -> Result<Option<NewEvent>, Stop> {
+        asked(!self.id.is_null(), NOT_RECORDED)?;
+        if !self.returned.is_null() {
+            asked(self.returned == id, ANOTHER_RETURN)?;
+            return Ok(None);
+        }
+        let (user, reason) = (js::trim(user), js::trim(reason));
+        asked(!user.is_empty(), NO_RECONCILER)?;
+        asked(!reason.is_empty(), NO_RECONCILING)?;
+        Ok(Some(NewEvent {
+            kind: RECONCILED,
+            payload: json!({
+                "unidentifiedPackageId": self.id,
+                "returnShipmentId": id,
+                "reconciledByUserId": user,
+                "reconciledAt": at,
+                "reason": reason,
+            }),
+            metadata: Value::Null,
+        }))
+    }
+}
+
+/// Writes down which return a parcel without a name belongs to.
+pub async fn reconcile(db: &Pool, call: Call) -> Result<Answer, Failed> {
+    let context = acting_for(call.signed_in()?, call.trace.clone());
+    let body = match call.body.read().await {
+        Ok(body) => coerce::parse(&body).ok_or_else(thrown)?,
+        Err(refused) => return Ok(refused),
+    };
+    let package = call.params.get("id");
+    let pages = all(db, PACKAGE, &[Bind::Text(package)]).await?;
+    let Some(page) = pages.first() else {
+        let status = StatusCode::NOT_FOUND;
+        return Ok(Answer::error(status, "not_found", NO_PACKAGE));
+    };
+    // It is looked at only now, so that a parcel nobody knows is refused first.
+    let body = Some(body)
+        .filter(|body| !body.is_null())
+        .ok_or_else(thrown)?;
+    let named = said_of(&body, "returnShipmentId")?;
+    let found = returns::named(db, &named, text(page, "facility_id")?).await?;
+    let (code, status) = ("reconciliation_conflict", StatusCode::CONFLICT);
+    let [target] = &found[..] else {
+        return Ok(Answer::error(status, code, NOT_EXPECTED));
+    };
+    let id = text(target, "return_shipment_id")?;
+    let reason = said_of(&body, "reason")?;
+    let stream = format!("fulfillment.unidentified-return-package-{package}");
+    let made = async {
+        let unnamed = Unnamed::of(&stored(db, &stream).await?)?;
+        let user = &context.performed_by_user_id;
+        match unnamed.decide(id, &reason, user, &now())? {
+            Some(event) => {
+                let version = unnamed.version;
+                append(db, &call.commits, &context, &stream, version, event).await
+            }
+            None => Ok(unnamed.version),
+        }
+    };
+    match made.await {
+        Ok(version) => Ok(Answer::ok(json!({
+            "unidentifiedPackageId": package,
+            "returnShipmentId": id,
+            "version": version,
+        }))),
+        Err(stop) => stop.answer(code, status),
+    }
+}
+
+/// The version the stream has with the event.
+async fn append(
+    db: &Pool,
+    commits: &Commits,
+    context: &Context,
+    stream: &str,
+    expected: i64,
+    event: NewEvent,
+) -> Result<i64, Stop> {
+    let append = Append {
+        stream,
+        expected: Expected::Version(expected),
+        context,
+        events: &[event],
+    };
+    let stored = append_all(&mut db.session().await?, &[append]).await;
+    let stored = match stored {
+        Ok(stored) => stored.concat(),
+        Err(StoreError::Conflict) => return Err(Stop::Overtaken),
+        Err(why) => return Err(why.into()),
+    };
+    commits.record(NAME, &stored);
+    let last = stored.last().ok_or_else(unread)?;
+    Ok(last.version)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: &str = "2026-12-29T10:00:00.000Z";
+
+    fn event(version: usize, kind: &str, payload: Value) -> Row {
+        let event = json!({
+            "stream_version": version.to_string(), "event_type": kind, "payload": payload,
+        });
+        event.as_object().unwrap().clone()
+    }
+
+    fn history(of: &[(&str, Value)]) -> Vec<Row> {
+        let events = of.iter().zip(1..);
+        let events = events.map(|((kind, payload), at)| event(at, kind, payload.clone()));
+        events.collect()
+    }
+
+    fn taken_in(received: &str) -> Return {
+        let requested = json!({ "returnShipmentId": "rsh_1", "remedyId": "rem_1", "metadata": {} });
+        let intake = json!({ "intake": { "receivedAt": received, "discrepancies": [] } });
+        let events = history(&[
+            ("fulfillment.return-shipment.requested.v2", requested),
+            (
+                "fulfillment.return-shipment.facility-intake-completed.v1",
+                intake,
+            ),
+        ]);
+        Return::of(&events).unwrap()
+    }
+
+    fn correction(body: Value) -> Correction {
+        Correction::read("cor_1".into(), &body).unwrap()
+    }
+
+    #[test]
+    fn a_correction_says_only_what_changes() {
+        let correction = correction(json!({ "reason": " Typo\n", "owner": 7, "nextAction": " " }));
+        let of = taken_in(NOW);
+        let event = correction.decide(&of, "rem_1", " usr_1 ", NOW).unwrap();
+        assert_eq!(event.kind, CORRECTED);
+        assert_eq!(
+            js::stringify(&event.payload),
+            concat!(
+                r#"{"returnShipmentId":"rsh_1","correction":{"correctionId":"cor_1","reason":"Typo","#,
+                r#""correctedByUserId":"usr_1","correctedAt":"2026-12-29T10:00:00.000Z","owner":"7","#,
+                r#""nextAction":null,"custodyIdentifier":null},"metadata":{"correlationRemedyId":"rem_1","#,
+                r#""causationId":null,"idempotencyKey":"cor_1","policyVersion":"return-intake-v1"}}"#
+            )
+        );
+    }
+
+    #[test]
+    fn a_correction_is_refused_for_the_first_reason() {
+        let good = json!({ "reason": "Typo", "owner": "facility" });
+        let nothing = json!({});
+        let bare = Return::of(&history(&[(
+            "fulfillment.return-shipment.requested.v1",
+            json!({ "returnShipmentId": "rsh_1", "remedyId": "rem_1", "metadata": {} }),
+        )]))
+        .unwrap();
+        let later = "2026-12-29T10:00:00.001Z";
+        for (of, body, remedy, user, words) in [
+            (&Return::default(), &nothing, "", "", NOT_ASKED_FOR),
+            (&bare, &nothing, "", "", NOT_TAKEN_IN),
+            (&taken_in(later), &nothing, "", "", NOTHING_NEW),
+            (
+                &taken_in(later),
+                &json!({ "owner": "facility", "reason": "\u{a0}" }),
+                "",
+                "",
+                NO_REASON,
+            ),
+            (&taken_in(later), &good, "", " ", NO_CORRECTOR),
+            (&taken_in(later), &good, "", "usr_1", TOO_EARLY),
+            (&taken_in(""), &good, "rem_1", "usr_1", TOO_EARLY),
+            (&taken_in(NOW), &good, "rem_2", "usr_1", ANOTHER_REMEDY),
+        ] {
+            let told = correction(body.clone()).decide(of, remedy, user, NOW);
+            assert_eq!(told, Err(Stop::Told(words)), "{body}");
+        }
+    }
+
+    #[test]
+    fn a_correction_has_a_key_that_can_be_stored() {
+        let given = |id: Value| key(&json!({ "correctionId": id }));
+        assert_eq!(given(json!(" a b ")), Ok("a b".into()));
+        assert_eq!(given(json!("k".repeat(200))), Ok("k".repeat(200)));
+        for made in [key(&json!({})), given(Value::Null), key(&json!([]))] {
+            assert!(chase_sets_event_store::is_id("ric", &made.unwrap()));
+        }
+        for (id, words) in [
+            (json!(""), NO_KEY),
+            (json!(7), NO_KEY),
+            (json!(["a"]), NO_KEY),
+            (json!("k".repeat(201)), LONG_KEY),
+            (json!("\u{1f0cf}".repeat(101)), LONG_KEY),
+            (json!("a\u{85}b"), ODD_KEY),
+        ] {
+            assert_eq!(given(id.clone()), Err(words), "{id}");
+        }
+    }
+
+    #[test]
+    fn a_version_is_a_whole_number() {
+        for (given, version_of) in [
+            (json!(3), Some(3)),
+            (json!(3.0), Some(3)),
+            (json!(-1), Some(-1)),
+            (json!(1e300), Some(i64::MAX)),
+            (json!(3.5), None),
+            (json!("3"), None),
+            (json!(null), None),
+        ] {
+            let body = json!({ "expectedVersion": given });
+            assert_eq!(version(&body), version_of, "{given}");
+        }
+    }
+
+    #[test]
+    fn a_parcel_belongs_to_one_return() {
+        let recorded = (RECORDED, json!({ "unidentifiedPackageId": "urp_1" }));
+        let reconciled = (RECONCILED, json!({ "returnShipmentId": "rsh_1" }));
+        let of = |events: &[(&str, Value)]| Unnamed::of(&history(events)).unwrap();
+        let known = of(std::slice::from_ref(&recorded));
+        let event = known.decide("rsh_1", " Label found ", "usr_1", NOW);
+        let event = event.unwrap().unwrap();
+        assert_eq!(event.kind, RECONCILED);
+        assert_eq!(
+            js::stringify(&event.payload),
+            concat!(
+                r#"{"unidentifiedPackageId":"urp_1","returnShipmentId":"rsh_1","reconciledByUserId":"usr_1","#,
+                r#""reconciledAt":"2026-12-29T10:00:00.000Z","reason":"Label found"}"#
+            )
+        );
+        let done = of(&[recorded.clone(), reconciled.clone()]);
+        assert_eq!(done.version, 2);
+        // It is done already, whatever else is asked with it.
+        assert_eq!(done.decide("rsh_1", "", "", NOW), Ok(None));
+        for (unnamed, id, user, words) in [
+            (&of(&[]), "rsh_1", "usr_1", NOT_RECORDED),
+            (&done, "rsh_2", "usr_1", ANOTHER_RETURN),
+            (&known, "rsh_1", " ", NO_RECONCILER),
+            (&known, "rsh_1", "usr_1", NO_RECONCILING),
+        ] {
+            let told = unnamed.decide(id, " ", user, NOW);
+            assert_eq!(told, Err(Stop::Told(words)));
+        }
+        let odd = [recorded, ("fulfillment.shipment.created", json!({}))];
+        assert!(Unnamed::of(&history(&odd)).is_err());
+    }
+
+    #[test]
+    fn a_body_is_read_as_javascript_reads_it() {
+        let body = json!({ "owner": { "toString": 1 }, "reason": [1, null, "a"] });
+        assert_eq!(said_of(&body, "reason"), Ok("1,,a".into()));
+        assert_eq!(said_of(&body, "owner"), Err(thrown()));
+        assert_eq!(said_of(&json!([1]), "reason"), Ok(String::new()));
+    }
+}

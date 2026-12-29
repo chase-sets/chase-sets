@@ -3,10 +3,10 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, changes, command_center,
+    CONTEXT, changes, command_center, intake,
     packing::{self, Command},
     preferences, recovery, returns,
-    routes::{MANAGES, RECOVERS, TAKE_IN},
+    routes::{MANAGES, RECOVERS, TAKE_IN, TAKES_IN},
     shipments,
 };
 use chase_sets_api_mounts::{Access, Rule, Waits};
@@ -59,6 +59,14 @@ const RETURNS: &str = include_str!("../../../../return-shipments/api/route.ts");
 const RETURN_RUNTIME: &str = include_str!("../../../../return-shipments/api/runtime.ts");
 const RETURN_QUERIES: &str = include_str!("../../../../return-shipments/read-model/queries.ts");
 const RETURN_EVENTS: &str = include_str!("../../../../return-shipments/domain/domain.ts");
+const INTAKE: &str = include_str!("../../../../return-shipments/domain/facility-intake.ts");
+const UNNAMED: &str = include_str!("../../../../return-shipments/domain/unidentified-package.ts");
+const RETURN_RULES: &str = include_str!("../../../../return-shipments/domain/common.ts");
+const COMMAND_KEY: &str = include_str!("../../../../../../../contracts/primitives/command-key.ts");
+const COMMANDS: &str =
+    include_str!("../../../../../../../contracts/event-core/command-handler-internal.ts");
+const EVENT_STORE: &str =
+    include_str!("../../../../../../../infrastructure/event-core-postgres/event-store.ts");
 const SETUP: &str = include_str!("../../../../seller-checkout-readiness/api/route.ts");
 const SETUP_RUNTIME: &str = include_str!("../../../../seller-checkout-readiness/api/runtime.ts");
 const SETUP_RULES: &str =
@@ -467,6 +475,108 @@ fn the_typescript_is_the_one_this_follows() {
             0xf3a1_c4a2_da6f_522a,
         ),
         (
+            RETURNS,
+            "function requireContext(",
+            "\n}\n",
+            0xc8ee_8148_8685_310a,
+        ),
+        (
+            RETURNS,
+            "function isConcurrencyConflict(",
+            "\n}\n",
+            0x2d80_e3a0_c21f_1631,
+        ),
+        (
+            RETURNS,
+            "function refusalResponse(",
+            "\n}\n",
+            0xf699_4090_7358_2601,
+        ),
+        (
+            RETURNS,
+            "  app.post(\"/:returnShipmentId/corrections\"",
+            "\n  });\n",
+            0x49ec_13bf_81fe_eca9,
+        ),
+        (
+            RETURNS,
+            "  app.post(\"/unidentified/:unidentifiedPackageId/reconcile\"",
+            "\n  });\n",
+            0x1b6a_a869_2ebc_85e8,
+        ),
+        (
+            RETURN_RUNTIME,
+            "export function unidentifiedReturnPackageStreamId(",
+            "\n}\n",
+            0x809e_6eab_eb82_9c88,
+        ),
+        (
+            RETURN_RUNTIME,
+            "  const { commandHandler, repository } = createAggregateCommandHandler(",
+            "\n  const labelPurchase",
+            0xddc2_65d6_5816_b3e0,
+        ),
+        (
+            RETURN_QUERIES,
+            "export async function getUnidentifiedReturnPackage(",
+            "\n}\n",
+            0x59be_7910_3a2b_8789,
+        ),
+        (
+            RETURN_EVENTS,
+            "function normalizeMetadata(",
+            "\n}\n",
+            0xb7c7_9550_cbb0_e95f,
+        ),
+        (
+            RETURN_EVENTS,
+            "    case \"CorrectReturnShipmentFacilityIntake\": {",
+            "\n    case \"",
+            0x9fda_5e1a_fbd2_b995,
+        ),
+        (
+            RETURN_EVENTS,
+            "export const evolveReturnShipment:",
+            "",
+            0x0d62_550d_1a76_ff40,
+        ),
+        (
+            INTAKE,
+            "export function normalizeReturnShipmentIntakeCorrection(",
+            "",
+            0xe261_c7cf_ecda_f120,
+        ),
+        (
+            UNNAMED,
+            "    case \"ReconcileUnidentifiedReturnPackage\":",
+            "\n    default:",
+            0x25cb_7717_ad08_37a4,
+        ),
+        (
+            UNNAMED,
+            "export const evolveUnidentifiedReturnPackage:",
+            "",
+            0x7c1f_f516_0792_8f62,
+        ),
+        (
+            RETURN_RULES,
+            "export function normalizeRequiredText(",
+            "",
+            0x61d2_2c62_11bb_e383,
+        ),
+        (
+            COMMAND_KEY,
+            "export const COMMAND_KEY_MAX_LENGTH",
+            "",
+            0x5f95_0a37_38a3_e36e,
+        ),
+        (
+            COMMANDS,
+            "export function createCommandHandler<",
+            "",
+            0x9696_553f_aa11_7bea,
+        ),
+        (
             ROUTES,
             "app.post(\"/sales/shipments/:id/packing/start\"",
             "\n  });\n",
@@ -834,7 +944,7 @@ const BASE: &str = "/api/marketplace";
 
 /// What the TypeScript still answers. It buys, prices and gives back postage, keeps files, and does all
 /// that also reads or locks another context's data.
-const LEFT: [&str; 31] = [
+const LEFT: [&str; 29] = [
     "GET /api/marketplace/account/sales/channel-picks/ready",
     "GET /api/marketplace/operations/return-intake/evidence/{attachmentId}",
     "POST /api/marketplace/account/sales/channel-picks/preview",
@@ -863,9 +973,7 @@ const LEFT: [&str; 31] = [
     "POST /api/marketplace/account/sales/shipments/{id}/label/void",
     "POST /api/marketplace/operations/return-intake/evidence",
     "POST /api/marketplace/operations/return-intake/unidentified",
-    "POST /api/marketplace/operations/return-intake/unidentified/{unidentifiedPackageId}/reconcile",
     "POST /api/marketplace/operations/return-intake/{returnShipmentId}/complete",
-    "POST /api/marketplace/operations/return-intake/{returnShipmentId}/corrections",
 ];
 /// The function that registers the routes of each part, and the file that has it.
 const PARTS: [(&str, &str); 9] = [
@@ -1043,7 +1151,7 @@ fn a_caller_reads_the_same_words() {
     let refused = rules.filter(|rule| matches!(rule.access, Access::Permission(_)));
     for rule in refused.chain([&RECOVERS, &MANAGES]) {
         let refusals = &rule.refusals;
-        if rule.access == TAKE_IN {
+        if [TAKE_IN, TAKES_IN].contains(&rule.access) {
             for told in [refusals.signed_out, refusals.forbidden] {
                 let told = format!("\"{}\"", told.unwrap());
                 assert!(RETURNS.contains(&told), "{told}");
@@ -1055,6 +1163,27 @@ fn a_caller_reads_the_same_words() {
     }
     for told in [returns::NO_FACILITY, returns::NO_IDENTIFIER] {
         assert!(RETURNS.contains(&format!("\"{told}\"")), "{told}");
+    }
+    for (source, told) in [
+        (RETURNS, &[intake::NO_RETURN, intake::NO_PACKAGE][..]),
+        (RETURNS, &[intake::NOT_EXPECTED, intake::POLICY]),
+        (EVENT_STORE, &[intake::OVERTAKEN]),
+        (
+            RETURN_EVENTS,
+            &[intake::NOT_ASKED_FOR, intake::NOT_TAKEN_IN],
+        ),
+        (RETURN_EVENTS, &[intake::TOO_EARLY, intake::ANOTHER_REMEDY]),
+        (
+            INTAKE,
+            &[intake::NOTHING_NEW, intake::NO_REASON, intake::NO_CORRECTOR],
+        ),
+        (UNNAMED, &[intake::NOT_RECORDED, intake::ANOTHER_RETURN]),
+        (UNNAMED, &[intake::NO_RECONCILER, intake::NO_RECONCILING]),
+    ] {
+        for told in told {
+            let is_said = source.contains(&format!("\"{told}\""));
+            assert!(is_said, "{told}");
+        }
     }
     said("idempotency.key.required", recovery::NO_KEY);
     said("request.failed", recovery::FAILED);

@@ -4,7 +4,7 @@
 use crate::{
     NAME,
     changes::{self, Step},
-    command_center, operator, preferences, recovery, returns,
+    command_center, intake, operator, preferences, recovery, returns,
     setup::{self, Owner},
     shipments::{self, Side},
     unshipped,
@@ -38,6 +38,8 @@ const SETUP: &str = "/api/marketplace/account/seller-shipping-setup";
 const GUEST_SETUP: &str = "/api/marketplace/guest/seller-shipping-setup";
 const INTAKE: &str = "/api/marketplace/operations/return-intake";
 const EXPECTED: &str = "/api/marketplace/operations/return-intake/resolve";
+const CORRECTIONS: &str = "/api/marketplace/operations/return-intake/{id}/corrections";
+const RECONCILE: &str = "/api/marketplace/operations/return-intake/unidentified/{id}/reconcile";
 
 const SUPPORT: &str = "/api/marketplace/operations/seller-shipping-support";
 const SUPPORT_OF: &str = "/api/marketplace/operations/accounts/{accountId}/seller-shipping-support";
@@ -61,6 +63,8 @@ const WORDS: Refusals = Refusals {
 };
 /// What only those who work at a facility may see.
 pub(crate) const TAKE_IN: Access = Access::Permission("return-intake.view");
+/// What only they may change.
+pub(crate) const TAKES_IN: Access = Access::Permission("return-intake.manage");
 const INTAKE_WORDS: Refusals = Refusals {
     signed_out: Some("Authentication is required."),
     forbidden: Some("Return intake access is required."),
@@ -103,6 +107,13 @@ const fn change(method: Method, path: &'static str) -> Rule {
 
 const fn post(path: &'static str) -> Rule {
     change(Method::POST, path)
+}
+
+const fn intake_change(path: &'static str) -> Rule {
+    Rule {
+        method: Method::POST,
+        ..rule(path, TAKES_IN, INTAKE_WORDS, Waits::None)
+    }
 }
 
 /// Who may change a shipment, once the key of the change can be read.
@@ -175,6 +186,8 @@ pub static CONTEXT: Context = Context {
             refusing(UNSHIPPED, Waits::All),
             rule(INTAKE, TAKE_IN, INTAKE_WORDS, Waits::All),
             rule(EXPECTED, TAKE_IN, INTAKE_WORDS, Waits::All),
+            intake_change(CORRECTIONS),
+            intake_change(RECONCILE),
         ],
         relayed: &[],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
@@ -252,6 +265,8 @@ impl Routes {
                 return answer.map(preferences::private);
             }
             RECOVERY => return self.recovery(call).await,
+            CORRECTIONS => return intake::correct(&self.db, call).await,
+            RECONCILE => return intake::reconcile(&self.db, call).await,
             _ if !is_read => return self.change(rule, call).await,
             _ => {}
         }
@@ -547,6 +562,7 @@ mod tests {
             // Some have words of their own for it.
             let code = match rule.path {
                 SUPPORT | SUPPORT_OF => Some((503, "authority-unavailable")),
+                CORRECTIONS | RECONCILE => None,
                 _ if rule.method == Method::POST => Some((400, "validation_failed")),
                 RECOVERY => Some((409, "mutation_recovery_unavailable")),
                 SETUP | GUEST_SETUP => Some((503, "source-unavailable")),

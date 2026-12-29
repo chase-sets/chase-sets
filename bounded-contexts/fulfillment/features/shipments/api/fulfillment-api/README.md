@@ -1,12 +1,12 @@
 # Fulfillment API
 
 Fourteen reads of the shipments an account is sent and sends, of how it ships, of what comes back to a
-facility, and of what an operator asks about a seller, and thirteen changes: nine of a shipment, three of
-how one ships, and what an operator lets a seller do, under `/api/marketplace`, for the
+facility, and of what an operator asks about a seller, and fifteen changes: nine of a shipment, three of
+how one ships, what an operator lets a seller do, and two of what a facility took in, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `fulfillment`. Both read the same
 tables and write the same events, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT`
-hands routes back: `fulfillment:writes` all thirteen changes, or a single one by its name, such as
+hands routes back: `fulfillment:writes` all fifteen changes, or a single one by its name, such as
 `POST /api/marketplace/account/sales/shipments/{id}/cancel`.
 
 Nothing here sends a file, asks a carrier, or buys, prices or voids postage. Where the TypeScript API
@@ -52,6 +52,8 @@ The other changes are these.
 | `PUT /account/seller-shipping-setup` | Where the account ships from, and how it makes labels | `setup.rs` |
 | `PUT /guest/seller-shipping-setup` | The same for the list a guest sells from | `setup.rs` |
 | `POST /operations/seller-shipping-support` | Which labels an operator lets a seller make | `setup.rs`, `operator.rs` |
+| `POST /operations/return-intake/{id}/corrections` | What was written down wrong about a parcel that was taken in | `intake.rs` |
+| `POST /operations/return-intake/unidentified/{id}/reconcile` | Which return a parcel without a name belongs to | `intake.rs` |
 
 The host relays the rest: the other changes, the carrier's webhook, and these reads.
 
@@ -77,7 +79,7 @@ A test names every route that is relayed, and fails when the TypeScript gains on
    guest's is told for the list `X-Checkout-Anonymous-Sell-List-Id` names.
 7. What comes back to a facility is told to who holds `return-intake.view`, which no role of a seller or a
    buyer has. They read all of a return: both addresses, the label, its cost, and who took the parcel in.
-   A return is found only at the facility it is expected at.
+   A return is found only at the facility it is expected at. The two changes need `return-intake.manage`.
 
 8. An operator is a platform administrator with a session of their own. For what a seller may do with
    labels, Identity's own events of the membership must say so too: the role a session has is a copy. An
@@ -126,6 +128,10 @@ stored it.
    advisory locks as the TypeScript: of the operation, where there is one, and of the owner's stream.
 5. An active account that saves a setup before anybody turned shipping on or off for it gets shipping turned on
    in the same transaction.
+6. A return is corrected at the version the caller names, or at the one there is when they name none. A
+   correction sent again is another correction, or 409 `stale_intake` with the version it named before.
+7. A parcel without a name belongs to one return of its own facility. The same return again is told the
+   version there is, and another one is refused.
 
 ## Database access
 
@@ -219,6 +225,10 @@ Of the others:
    is 500.
 5. JSON with half of a surrogate pair, or a number too large for a double, is refused as no JSON. The TypeScript
    refuses it too, except for half of a pair in an address or a reason, which PostgreSQL cannot store.
+6. For the two changes of a facility, a body that is no JSON, or `null`, is 500, and so is what the last point
+   names. A return nobody expects at the facility is 404 for a correction, and 409 `reconciliation_conflict`
+   for a parcel without a name. A correction the return does not allow is 400 `correction_failed`. A change
+   that another writer went before is 409 `stale_intake` for both.
 
 ## Proof
 
