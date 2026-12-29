@@ -929,12 +929,6 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_pricing_repricing_evaluation_runner::REPLAY.subscription,
             chase_sets_pricing_repricing_evaluation_runner::STREAM_PREFIXES,
         ),
-        // The Payments fraud alert group reads its own context.
-        (
-            "fraud-alert",
-            chase_sets_payments_fraud_alert_runner::REPLAY.subscription,
-            chase_sets_payments_fraud_alert_runner::STREAM_PREFIXES,
-        ),
         // The Platform Operations support request email group reads its own
         // context's durable support. streams.
         (

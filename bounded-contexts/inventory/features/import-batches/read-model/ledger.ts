@@ -31,6 +31,16 @@ function reject(reason = "part-conflict", part?: number, records?: string[]): ne
   throw new LedgerConflict(reason, part, records);
 }
 
+/**
+ * The stored revision of member `m`, looked up by its whole key. As a plain join PostgreSQL chooses how to match the
+ * two tables, and right after a large file it still expects the few records it last counted: it then compares every
+ * member with every revision. OFFSET 0 keeps this lookup from being turned back into that join.
+ */
+export const memberRevision = `CROSS JOIN LATERAL (
+   SELECT digest,facts FROM inventory_switch_revisions
+   WHERE account_id=m.account_id AND source=m.source AND kind=m.kind AND record_id=m.record_id AND revision=m.revision
+   OFFSET 0) r`;
+
 // The existing import maintenance pass bounds expired exports, then removes
 // unused payloads. Never prune the seller's latest completed comparison.
 export async function pruneLedgers(db: PgQueryable, completedBefore: Date, abandonedBefore: Date) {
@@ -260,8 +270,7 @@ export async function ledgerSummary(
     };
   const rows = (
     await db.query<{ facts: LedgerRow }>(
-      `SELECT r.facts FROM inventory_switch_members m JOIN inventory_switch_revisions r
- USING(account_id,source,kind,record_id,revision)
+      `SELECT r.facts FROM inventory_switch_members m ${memberRevision}
  WHERE m.account_id=$1 AND m.run_id=$2 AND m.kind='stock' ORDER BY m.record_id`,
       [account, run.run_id],
     )
@@ -281,7 +290,7 @@ export async function ledgerSummary(
     count(*) FILTER (WHERE m.kind='order')::int AS orders,
     count(*) FILTER (WHERE r.facts#>>'{cost,kind}'='unknown')::int AS "unknownCost",
     coalesce(sum((r.facts->>'quantity')::bigint) FILTER (WHERE m.kind='pending'),0) AS pending
-    FROM inventory_switch_members m JOIN inventory_switch_revisions r USING(account_id,source,kind,record_id,revision)
+    FROM inventory_switch_members m ${memberRevision}
     WHERE m.account_id=$1 AND m.run_id=$2 AND m.kind<>'stock'`,
       [account, run.run_id],
     )
