@@ -141,6 +141,7 @@ mod reference;
 mod retry;
 pub mod row;
 pub(crate) mod source;
+mod statements;
 pub mod steps;
 pub mod sweeps;
 pub(crate) mod target;

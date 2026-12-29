@@ -13,6 +13,7 @@ chase-sets-ordering-offer-acceptance-runner = { path = "../../integrations/offer
 chase-sets-ordering-order-page-runner = { path = "../../read-model/order-page-runner" }
 chase-sets-ordering-review-opportunity-runner = { path = "../../integrations/reputation/review-opportunity-runner" }
 chase-sets-ordering-support-cancellation-runner = { path = "../../integrations/support-cancellation/support-cancellation-runner" }
+chase-sets-policy-documents = { path = "../../../../../../infrastructure/platform-policy/native-policy-documents" }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 http = "1"
 serde = { version = "1", features = ["derive"] }

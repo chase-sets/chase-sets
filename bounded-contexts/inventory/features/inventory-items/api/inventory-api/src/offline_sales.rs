@@ -239,13 +239,10 @@ pub async fn record(
     {
         return Ok(refusal);
     }
-    let reduction = Reduction {
-        account: &caller.account_id,
-        item,
-        reason: REASON,
-        quantity: sale.quantity,
-        mode: sale.mode,
-        role,
+    let whose = [caller.account_id.as_str(), item];
+    let reduction = match Reduction::new(whose, REASON, sale.quantity, sale.mode, role) {
+        Ok(reduction) => reduction,
+        Err(stop) => return Ok(answered(Err(stop))),
     };
     let since = Instant::now();
     let mut making = Making::new(dbs, &caller, call.trace, None, &call.commits, 2);

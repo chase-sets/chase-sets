@@ -26,6 +26,12 @@ Rescue requires the parent `DISCOVERY_SEARCH_EMBEDDINGS` control and an API-side
 
 Query embeddings use an in-process LRU with a 1,000-entry hard bound and 15-minute TTL by default. Keys are SHA-256 hashes of `(model, normalized query)`; concurrent misses share one provider request, failures are evicted, and hits refresh LRU order. `DISCOVERY_QUERY_EMBEDDING_CACHE_MAX_ENTRIES` and `DISCOVERY_QUERY_EMBEDDING_CACHE_TTL_MS` tune the bounds. No query-cache table is created, so the `BcRetentionSweep` table convention does not apply and horizontally scaled API replicas remain independent.
 
+### Query embedding limit
+
+Each API process asks the provider for at most 60 query embeddings a minute, counted in fixed one-minute windows, and at most 8 at once, for all callers together: pages, the API, MCP and UCP. A search over the limit does not wait. It returns its text results, as it does when the provider fails, and is counted with the embedding outcome `over-limit`. Cached embeddings and searches that join a request already under way do not count.
+
+At 60 a minute a full cache lifetime of 15 minutes loads at most 900 embeddings, fewer than the 1,000 entries the cache holds, so a run of different searches cannot push out the ones people repeat. The limit also leaves most of the provider account's request allowance to enrichment, which uses the same account. `CHASE_SETS_RATE_LIMIT_DISCOVERY_SEARCH_QUERY_EMBEDDING_MAX` and `_WINDOW_MS` change the limit per minute; raise the cache's entries with it. Replicas count separately, so the total grows with their number. There is no limit per caller: the marketplace's own pages read search without naming the visitor, so such a limit would treat all of their visitors as one.
+
 ### Query embedding deadline
 
 Live Rescue uses one embedding attempt and `DISCOVERY_QUERY_EMBEDDING_TIMEOUT_MS` (800 ms by default), independently of batch `VOYAGE_EMBEDDING_TIMEOUT_MS` (15,000 ms) and `VOYAGE_EMBEDDING_MAX_ATTEMPTS` (four). The cache passes this online policy on every provider invocation, including injected providers. Fetch and response-body parsing are abortable; online rate limits never sleep or retry. Enrichment and backfill retain their batch policy. When the provider asks for a longer wait than the

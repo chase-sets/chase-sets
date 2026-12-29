@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { identifyingCertificate } from "./condition";
 import { EbaySetupError } from "./setup-material";
+import type { EbayOfferBlocker } from "./offer-details";
 import { ebaySku, ebayVariation } from "./sku";
 import type { ChannelExistingOffer } from "../../listing-composition/domain/contracts";
 import { deriveChannelListingId } from "../../listing-composition/domain/canonical";
@@ -30,6 +31,10 @@ export type EbayOffer = Readonly<{
   soldOut?: boolean;
   /** eBay says the listing is over. Absent while it is up, or when eBay does not say. */
   ended?: boolean;
+  /** The Inventory API gave no card details, or a grader and grade without the certificate. */
+  undescribed?: boolean;
+  /** Why the listing can't be managed, first reason first. Absent on checks saved before it was kept. */
+  blockers?: readonly EbayOfferBlocker[];
 }>;
 
 export type ListingCheckpoint = {
@@ -169,8 +174,19 @@ export function matchEbayListings(
   command: Command,
   census: LegacyCensus,
 ) {
-  // Selling changes these on its own, so they never undo what the seller reviewed or dismissed.
-  const offers = observed.map(({ sold: _sold, soldOut: _soldOut, ended: _ended, ...offer }): EbayOffer => offer);
+  // Selling changes some of these on its own and the rest only explain the others, so they never
+  // undo what the seller reviewed or dismissed.
+  const offers = observed.map(
+    ({
+      sold: _sold,
+      soldOut: _soldOut,
+      ended: _ended,
+      undescribed: _undescribed,
+      blockers: _blockers,
+      ...offer
+    }): EbayOffer => offer,
+  );
+  const blocked = new Map(observed.map((offer) => [offer.offerId, offer.blockers?.[0]]));
   const soldOut = new Set(observed.filter((offer) => offer.soldOut).map((offer) => offer.offerId));
   const over = new Set(observed.filter((offer) => offer.ended).map((offer) => offer.offerId));
   const prior = previous?.bindingId === scope.bindingId ? previous : null;
@@ -308,7 +324,8 @@ export function matchEbayListings(
     }
     if (!scope.writable || duplicate || !offer.supported || (previousLink && !matched)) {
       hold();
-      return display(duplicate ? "duplicate" : "unsupported");
+      const blocker = scope.writable && !duplicate && !offer.supported && blocked.get(offer.offerId);
+      return { ...display(duplicate ? "duplicate" : "unsupported"), ...(blocker ? { blocker } : {}) };
     }
     if (!previousLink && prior?.dismissed.includes(dismissal)) {
       dismissed.push(dismissal);

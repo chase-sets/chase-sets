@@ -130,6 +130,9 @@ export async function assertNoRetainedRestockStock(
       )
         continue;
       requireHistory(event.payload.itemId === state.itemId);
+      // Sellers could once choose this reason for a change of their own, which was stored with no source. A decision
+      // has always stored the order and reservation its stock came from.
+      if (event.payload.sourceRef === null) continue;
       const source = object(event.payload.sourceRef, ["orderId", "reservationRequestId"]);
       text(source.orderId);
       text(source.reservationRequestId);

@@ -573,6 +573,7 @@ describe("managed Postgres Rust client recognition", () => {
     "src/postgres/lane.rs",
     "src/postgres/group.rs",
     "src/postgres/group_recovery.rs",
+    "src/postgres/statements.rs",
     "examples/durable_job_lane_runner_parity.rs",
     "examples/pass_deadline_runner_parity.rs",
   ];

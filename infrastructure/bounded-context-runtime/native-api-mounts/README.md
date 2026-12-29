@@ -45,8 +45,7 @@ calls with the caller's membership, role and own session. For every other contex
 
 Also here, because handlers of several contexts need them: `Query` reads a query string as Hono
 does, and `Query::raw` is the text for a route that reads it otherwise; `coerce` holds JavaScript's
-conversions, `money` counts in whole cents, `instant` reads the texts of times a change may name, and
-`Limiter` is the policy-backed rate limiter.
+conversions, `money` counts in whole cents, and `Limiter` is the policy-backed rate limiter.
 
 About the wait:
 

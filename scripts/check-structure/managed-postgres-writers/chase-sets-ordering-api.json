@@ -1,13 +1,14 @@
 {
   "dir": "bounded-contexts/ordering/features/orders/api/ordering-api",
   "holds": "The native Ordering routes hold the append of the orders of a checkout, with the claims that keep a checkout, a purchase limit and a seller's open orders, the append of an order that its buyer or seller cancels, with the purchase limits it gives back, and of a postage policy that is made, changed, activated or retired, and read what a checkout can be bought from, purchases, sales, accepted offers, the orders of a checkout, order capacity, postage policies and review outcomes.",
-  "manifest": "68a6a7d0e7ee8c2d3e89aab409ac22989cb2ce9ed5e1f63cba8a57a06202adb9",
+  "manifest": "1e5d0ccf0f16bdba34fcc3942f37306cc5aa34aa7fe3a8d8e19bce2830d3c5ed",
   "through": [
     "chase-sets-api-mounts",
     "chase-sets-event-store",
     "chase-sets-ordering-offer-acceptance-runner",
     "chase-sets-ordering-review-opportunity-runner",
     "chase-sets-ordering-support-cancellation-runner",
+    "chase-sets-policy-documents",
     "chase-sets-projection-runner"
   ],
   "consumers": {
@@ -28,7 +29,7 @@
     "src/lib.rs": "979b0b1c3c7f8fe3dc9e6d2bffdc4db1304d847f0f6eb4a57972772368f79bbe",
     "src/orders.rs": "f45949196338809e4d7dd3eb65b8f963154aed77f427475d60450e843d13fa56",
     "src/postage.rs": "9b0cf7b21d7b219783eec7fd7f419c6cd4e9b83d407030e281a9ebd5a4b6bbb3",
-    "src/postage_changes.rs": "016afd9d781a06e4f66f7163876e3ea726115dedb98e2e5c0cfa5a5575af2e86",
+    "src/postage_changes.rs": "1ef3d18f305eb2e428793c47f2f0b22513d2c0fe312fafc41065426b65e81153",
     "src/review.rs": "748b76f2f04500068300575a7b79209932ad3bd9d821fac77107d197eac7b6d2",
     "src/routes.rs": "a343570972f7959c46718a900c60afb59e3e5d6c5a7a83b42e7b2031626985e1"
   }

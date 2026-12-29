@@ -478,7 +478,7 @@
         "set": "set",
         "expansion": "set",
         "rarity": "rarity",
-        "cardVariant": "card-variant",
+        "cardVariant": "sealed-product-form",
         "cardIllustrator": "card-illustrator",
         "releaseYear": "release-year",
         "packCount": "pack-count"
@@ -663,7 +663,7 @@
         "cardName": "card-name",
         "expansion": "expansion",
         "rarity": "rarity",
-        "cardVariant": "card-variant",
+        "cardVariant": "sealed-product-form",
         "cardIllustrator": "card-illustrator",
         "releaseYear": "release-year",
         "packCount": "pack-count"

@@ -319,8 +319,12 @@ impl Seen {
             let (Some(from), Some(to)) = (was.position, now.position) else {
                 return Confirmed::Refused;
             };
+            // Another worker's pass that ended between the read and this one's lease.
+            let theirs = now.token.is_some_and(|token| {
+                token < ran.token && was.token.is_none_or(|before| token > before)
+            });
             let Some(pass) = &ran.members[i] else {
-                if to != from {
+                if to != from && !theirs {
                     return Confirmed::Refused;
                 }
                 continue;
@@ -330,7 +334,8 @@ impl Seen {
             if pass.checkpoint != to
                 || !most.is_ok_and(|most| pass.processed <= most)
                 || (to > from
-                    && (now.owner.as_deref() != Some(&ran.owner) || now.token != Some(ran.token)))
+                    && (now.owner.as_deref() != Some(&ran.owner) || now.token != Some(ran.token))
+                    && !(theirs && pass.processed == 0))
             {
                 return Confirmed::Refused;
             }
