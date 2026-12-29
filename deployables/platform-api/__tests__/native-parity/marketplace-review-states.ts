@@ -327,7 +327,7 @@ export async function damaged(bench: Bench) {
     await broken(bench, "marketplace.review.submitted", set, () => again(name, unconfirmed));
   await again("one with nothing wrong", null);
 
-  // An event no command writes is a failure here, and there a reason the caller is told.
+  // An event no command writes is a failure of the host.
   const one = await reviewOf(bench, [revealed]);
   const move = (from: number, to: number) =>
     everywhere(

@@ -103,7 +103,7 @@ export async function reported(bench: Bench) {
       );
     const long = "Report details must be 1000 characters or fewer.";
     await unread(bench, "a report that is null", report(bench, one, "null")("native"), 400);
-    // It counts a dragon once where it reads the report, and twice where it stores it.
+    // A dragon is two of the units that are counted.
     const dragons = report(bench, one, complaint({ details: "\u{1f409}".repeat(501) }))("native");
     await unread(bench, "a report of too many dragons", dragons, 500, long);
     for (const [name, reason, more] of [
