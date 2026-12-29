@@ -75,6 +75,7 @@ them. A test compares both with the TypeScript text they follow.
    values.
 6. A change that waits 5 seconds for another one, or finds that another was first, is 409 `conflict` and
    can be sent again.
+7. Where the answer to the commit is lost it is 500, and the same attempt says what became of it.
 
 ## Database access
 
@@ -135,7 +136,8 @@ For its changes it also needs `INSERT` and `UPDATE` on `inventory_mutation_attem
 11. A change that waited 5 seconds for an event stream is told that another was first. The TypeScript
     says that it took too long. Both are 409 `conflict`.
 12. A change that gets no connection in 5 seconds is 500 here and 409 in the TypeScript. A body with half
-    a character is 400 here. A place with more than 10,000 events is 500 here.
+    a character, a number no double holds or more than 128 levels of nesting is 400 here. A place with
+    more than 10,000 events is 500 here.
 
 ## Proof
 
