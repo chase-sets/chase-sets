@@ -33,7 +33,7 @@
     "src/incumbent_tests.rs": "f12b6d99bdb964826477b8ef293d42d2e4fa1fcec49376059f66473332b11037",
     "src/lib.rs": "b92952ca9444bf36a563b969913217d4c55b583cfdce1236651aca46eaf412e8",
     "src/main.rs": "68cf7260f78e34dc4d4eedea2dd6cb572490e9de3f26da40f1d733c1190963d3",
-    "src/native.rs": "1d3b6ee3b1a4e4a6bd6f14a4038d174534e9e03ab9a48057fa3ec4b05a9cc083",
+    "src/native.rs": "9bc3990a79f867c18b163c740283d1aae87ff44a5d56c9f71f56a6b200574723",
     "src/observe.rs": "a45c03a4800dd9e57ebcba306ff2c0ec61f83bff8aff24170bdac083777d8cef",
     "src/ownership.rs": "0c98ebe4c12293fc01a88c45752e509b3ce00d964753f88a89ff99e0b155cc1c",
     "src/relay.rs": "6f5dcb8d2ad794fd1f5e6d6e9fe7ef2125393eb347c9d28b4cd75f5e20733977",
