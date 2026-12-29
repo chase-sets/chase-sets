@@ -1,3 +1,4 @@
+import { isIsoInstant } from "@chase-sets/primitives/iso-utc-timestamp";
 import { FulfillmentDomainError, assert, assertNever, isFulfillmentRefusal } from "../../shipments/domain/common";
 
 export { FulfillmentDomainError, assert, assertNever, isFulfillmentRefusal };
@@ -170,6 +171,6 @@ export function normalizeOptionalText(value?: string | null): string | null {
 
 export function ensureIsoTimestamp(value: string, message: string): string {
   const normalized = normalizeRequiredText(value, message);
-  assert(!Number.isNaN(Date.parse(normalized)), message);
+  assert(isIsoInstant(normalized), message);
   return normalized;
 }

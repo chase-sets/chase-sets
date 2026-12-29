@@ -6730,6 +6730,7 @@ export const englishTranslations = {
   "experience.api.authentication.context.missing.3": "Authenticated context is missing.",
   "experience.api.authentication.context.missing.4": "Authenticated context is missing.",
   "experience.api.authentication.required": "Sign in to share platform feedback.",
+  "experience.api.calendar.days.invalid": "from and to must be real dates written as YYYY-MM-DD, for example 2026-12-28.",
   "experience.api.csat.export.forbidden": "You don't have permission to export customer feedback.",
   "experience.api.csat.forbidden": "You don't have access to CSAT operations.",
   "experience.api.forbidden": "You do not have access to platform feedback.",

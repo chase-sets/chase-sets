@@ -143,6 +143,21 @@ describe("identity invitation MCP handlers", () => {
     );
   });
 
+  it.each(["2026-02-30T00:00:00Z", "2026", "next week"])(
+    "refuses to resend an invitation until %s",
+    async (expiresAt) => {
+      const f = services();
+      const handlers = createInvitationMcpHandlers(f.services, f.accounts as never).toolHandlers;
+      for (const tool of ["identity.resend-invitation", "identity.resend-and-send-invitation"]) {
+        await expect(handlers[tool]!(request({ invitationId: "ivt_1", expiresAt }))).rejects.toThrow(
+          "expiresAt must be a valid timestamp.",
+        );
+      }
+      expect(f.commandHandler).not.toHaveBeenCalled();
+      expect(requestInvitationAcceptanceLink).not.toHaveBeenCalled();
+    },
+  );
+
   it("MCP source-call contract coverage: invitations map reads and send contracts", async () => {
     const f = services();
     const listInvitations = vi.fn(async () => ({ items: [invitation], total: 1 }));
