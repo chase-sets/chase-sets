@@ -252,9 +252,14 @@ impl Policy {
         }
     }
 
+    /// What `listingEvidencePolicyHash` is of: the part of a stored value that this reads.
+    pub fn hashed(&self) -> Value {
+        json!({ "schemaVersion": self.schema_version, "rules": self.rules })
+    }
+
     /// `listingEvidencePolicyHash`.
     pub fn hash(&self) -> Result<String, Stop> {
-        hash(&json!({ "schemaVersion": self.schema_version, "rules": self.rules }))
+        hash(&self.hashed())
     }
 
     /// `resolveListingEvidenceRequirements`: what the rules that match ask for

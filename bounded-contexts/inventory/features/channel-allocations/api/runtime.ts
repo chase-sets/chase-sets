@@ -1,3 +1,5 @@
+import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
+import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { EventStoreError } from "@chase-sets/event-core/event-store";
 import type { InventoryChannelStockAllocationSetPayload } from "@chase-sets/event-core/public-event-payloads/inventory";
@@ -6,6 +8,12 @@ import type { EventStoreContext, StoredEvent } from "@chase-sets/event-core/stor
 import type { IsoUtcTimestamp } from "@chase-sets/primitives/iso-utc-timestamp";
 import type { InventoryRuntimeDeps } from "../../../support/runtime-support";
 import { InventoryDomainError } from "../../../support/runtime-support/common";
+import {
+  decideInventoryItem,
+  evolveInventoryItem,
+  initialInventoryItemState,
+  type InventoryItemEvent,
+} from "../../inventory-items/domain/domain";
 import {
   absentChannelStockAllocation,
   CHANNEL_STOCK_ALLOCATION_EVENT_TYPE,
@@ -37,7 +45,7 @@ export type InventoryChannelStockAllocationServices = Readonly<{
 }>;
 
 type Rehydration =
-  | Readonly<{ kind: "valid"; allocation: ChannelStockAllocation }>
+  | Readonly<{ kind: "valid"; allocation: ChannelStockAllocation; streamVersion: number }>
   | Readonly<{ kind: "invalid"; failure: ChannelStockAllocationHistoryFailure }>;
 
 export function createInventoryChannelStockAllocationRuntime(
@@ -45,6 +53,13 @@ export function createInventoryChannelStockAllocationRuntime(
   options: Readonly<{ now?: () => Date }> = {},
 ): InventoryChannelStockAllocationServices {
   const now = options.now ?? (() => new Date());
+  const { repository: items } = createAggregateCommandHandler({
+    eventStore: deps.eventStore,
+    codec: createPassthroughDomainEventCodec<InventoryItemEvent>(),
+    initialState: () => initialInventoryItemState,
+    evolve: evolveInventoryItem,
+    decide: decideInventoryItem,
+  });
 
   async function readAuthoritative(
     input: Readonly<{ accountId: string; inventoryItemId: string }>,
@@ -70,6 +85,11 @@ export function createInventoryChannelStockAllocationRuntime(
       throw new InventoryDomainError("Channel Stock Allocation context must match the command account.");
     }
 
+    const { state: item } = await items.load(`inventory.item-${command.inventoryItemId}`);
+    if (item.id !== command.inventoryItemId || item.accountId !== command.accountId) {
+      throw new InventoryDomainError("Inventory item not found.");
+    }
+
     const initial = await rehydrate(deps, command.accountId, command.inventoryItemId);
     if (initial.kind === "invalid") return initial.failure;
     if (initial.allocation.revision !== command.expectedRevision) {
@@ -92,7 +112,7 @@ export function createInventoryChannelStockAllocationRuntime(
     try {
       const stored = await deps.eventStore.appendToStream({
         streamId: channelStockAllocationStreamId(command.inventoryItemId),
-        expectedVersion: command.expectedRevision,
+        expectedVersion: initial.streamVersion,
         wakeSourceContextName: "inventory",
         events: [{ ...encoded, occurredAt: setAt as IsoUtcTimestamp }],
         context,
@@ -127,6 +147,10 @@ export function createInventoryChannelStockAllocationRuntime(
   };
 }
 
+/**
+ * The item's allocation as its account last set it. Entries before the first one of the item's account that name
+ * another account say nothing about this item's stock, so they are passed over.
+ */
 async function rehydrate(deps: InventoryRuntimeDeps, accountId: string, inventoryItemId: string): Promise<Rehydration> {
   const streamId = channelStockAllocationStreamId(inventoryItemId);
   let events: readonly StoredEvent[];
@@ -160,20 +184,20 @@ async function rehydrate(deps: InventoryRuntimeDeps, accountId: string, inventor
     } catch {
       return invalid(index === events.length - 1 && events.length > 1 ? "invalid-tail" : "inconsistent-history", index);
     }
+    const passedOver = state.revision === 0 && event.data.accountId !== accountId;
     if (
-      event.data.accountId !== accountId ||
+      (event.data.accountId !== accountId && !passedOver) ||
       event.data.inventoryItemId !== inventoryItemId ||
-      stored.forAccountId !== accountId ||
+      stored.forAccountId !== event.data.accountId ||
       stored.occurredAt !== event.data.setAt ||
       stored.streamId !== streamId ||
-      state.accountId !== event.data.accountId ||
       state.inventoryItemId !== event.data.inventoryItemId
     ) {
       return invalid(index === events.length - 1 && events.length > 1 ? "invalid-tail" : "inconsistent-history", index);
     }
-    state = evolveChannelStockAllocation(state, event.data, stored.streamVersion);
+    if (!passedOver) state = evolveChannelStockAllocation(state, event.data, stored.streamVersion);
   }
-  return { kind: "valid", allocation: state };
+  return { kind: "valid", allocation: state, streamVersion: events.length };
 }
 
 function invalid(reason: ChannelStockAllocationHistoryFailureReason, eventIndex: number | null): Rehydration {
