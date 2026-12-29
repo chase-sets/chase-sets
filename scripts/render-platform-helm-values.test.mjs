@@ -865,25 +865,18 @@ describe("render platform Helm values", () => {
         "BOOTSTRAP_DATABASE_URL_PLATFORM_OPERATIONS",
         "BOOTSTRAP_DATABASE_URL_AUTHENTICITY",
         "BOOTSTRAP_DATABASE_URL_PRICING",
+        "BOOTSTRAP_DATABASE_URL_CHANNELS",
+        "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE",
       ].map((name) => ({ name, secret: true, secretKey: name })),
     ]);
     expect(new Set(doksProductionNativeProjectionGroups).size).toBe(doksProductionNativeProjectionGroups.length);
-    // Staging lists production's groups first, in the same order, with the payment page still in its place among
-    // them, then its own three steps.
-    const stagingShared = doksStagingNativeProjectionGroups.filter((group) => group !== "payment-page");
-    expect(doksProductionNativeProjectionGroups).not.toContain("payment-page");
-    expect(doksStagingNativeProjectionGroups[doksStagingNativeProjectionGroups.indexOf("policy-payments") - 1]).toBe(
-      "payment-page",
-    );
+    // Staging lists production's groups first, in the same order, then its own step.
     expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
-    expect(stagingShared.slice(0, doksProductionNativeProjectionGroups.length)).toEqual(
+    expect(doksStagingNativeProjectionGroups.slice(0, doksProductionNativeProjectionGroups.length)).toEqual(
       doksProductionNativeProjectionGroups,
     );
-    expect(stagingShared.slice(doksProductionNativeProjectionGroups.length).join(",")).toBe(
-      "item-facts,channel-connect,sync-run,policy-channels,waitlist,policy-presence," +
-        "wallets,cart-picture,listing-picture,policy-terms,seller-evidence," +
-        "channel-catalog,channel-stock,channel-listing,channel-state,support-return," +
-        "fraud-alert,order-email,payout-email,payment-email,refund-email," +
+    expect(doksStagingNativeProjectionGroups.slice(doksProductionNativeProjectionGroups.length).join(",")).toBe(
+      "fraud-alert,order-email,payout-email,payment-email,refund-email," +
         "shipment-email,support-email,waitlist-email,alert-notify," +
         "hold-reaction,scoring-reaction,moderate-review,moderate-listing," +
         "moderate-profile,founder-number,founders-window,payout-hold",
@@ -893,14 +886,9 @@ describe("render platform Helm values", () => {
       name: "WORKER_NATIVE_PROJECTION_GROUPS",
       value: doksStagingNativeProjectionGroups.join(","),
     });
-    // Those steps need two databases that production's groups do not.
+    // That step needs no database that production's groups do not.
     expect(stagingBindings).toEqual([
       ...doksProductionWorkerNativeGroupsEnv.slice(1),
-      ...["BOOTSTRAP_DATABASE_URL_CHANNELS", "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE"].map((name) => ({
-        name,
-        secret: true,
-        secretKey: name,
-      })),
       { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
       { name: "WORKER_NATIVE_IDLE_CHECK", value: "native" },
     ]);
