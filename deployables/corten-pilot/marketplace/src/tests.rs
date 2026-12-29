@@ -35524,10 +35524,13 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             })
             .chain([json!({"title":"Listing older","quantity":1,"priceUsd":null,"status":"unsupported","choices":[]})])
             .collect();
-        return Some(Json(json!({
-            "found":rows.len(),"needsAccess":false,"linked":0,"pending":0,"proof":"snapshot","quantityChanges":0,
-            "priceChanges":0,"unknown":0,"held":true,"canReview":true,"needsReview":0,"untouched":0,"rows":rows
-        })).into_response());
+        return Some(
+            Json(json!({
+                "found":rows.len(),"needsAccess":false,"linked":0,"pending":0,"proof":"snapshot","quantityChanges":0,
+                "priceChanges":0,"unknown":0,"held":true,"canReview":true,"needsReview":0,"untouched":0,"rows":rows
+            }))
+            .into_response(),
+        );
     }
     if rest == "connections/conn_active/listing-matches" {
         if body.contains("stale") {
