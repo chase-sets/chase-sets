@@ -4,7 +4,7 @@
 use super::{Error, Handler, batch, column, commit::Undone, execute, query, whole};
 use crate::{
     input::setting,
-    plan::{Entry, Plan, Setting, Target, on_hand, plan},
+    plan::{Entry, Plan, Setting, Target, current, plan},
     selection::{Schema, read_choices},
 };
 use chase_sets_projection_runner::js;
@@ -156,15 +156,14 @@ pub(super) async fn locked(
             Err(Error::Handler) => return Err(Undone::Unreadable),
             history => history?,
         };
-        let total = on_hand(&history, &item, account).ok_or(Undone::Unreadable)?;
+        let now = current(&history, &item, account).ok_or(Undone::Unreadable)?;
         match listed.iter_mut().find(|entry| entry.item == item) {
-            Some(entry) => (entry.total, entry.held) = (total, 0),
-            // An import keeps no certificate number, so what it made names no card.
+            Some(entry) => (entry.total, entry.held) = (now.total, 0),
             None => listed.push(Entry {
                 item,
-                total,
+                total: now.total,
                 held: 0,
-                card: false,
+                card: now.card,
             }),
         }
     }

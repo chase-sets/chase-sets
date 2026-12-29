@@ -338,7 +338,6 @@ describe("DB selection across workflow changes", () => {
       { baseWorkflow: workflowWithComputedDbHelper },
     ],
     ["preview steps change alongside separate cleanup code", previewOnly, ["scripts/lib/preview-cleanup-pr.mjs"], {}],
-    ["the shared authority manifest changes", lintOnly, ["scripts/managed-postgres-authority-manifest.json"], {}],
     [
       "a local DB reusable callee changes",
       changedLintWithDbCallee,

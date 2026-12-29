@@ -165,6 +165,7 @@ dependencies = [
  "chase-sets-platform-public-rate-limit-window",
  "chase-sets-platform-support-deadline-window",
  "chase-sets-projection-runner",
+ "chase-sets-reported-content-facts",
  "chase-sets-support-request-page-runner",
  "http",
  "serde_json",
@@ -209,6 +210,13 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-postgres",
+]
+
+[[package]]
+name = "chase-sets-reported-content-facts"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

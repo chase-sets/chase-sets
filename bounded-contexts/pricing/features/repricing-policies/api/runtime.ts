@@ -98,6 +98,8 @@ export type RepricingPolicyServices = Readonly<{
       requestKey?: string;
       requestFingerprint?: string;
       expectedPolicyVersion?: number;
+      /** The installed revision that the seller's read told, as `getPolicyConfigurationStatus` counts it. */
+      expectedInstalledRevision?: number;
       requireReleasedHalt?: boolean;
     }>,
   ) => Promise<RepricingPolicyReceipt | null>;
@@ -206,6 +208,7 @@ export function createRepricingPolicyRuntime(deps: RepricingPolicyRuntimeDeps): 
       requestKey,
       requestFingerprint,
       expectedPolicyVersion,
+      expectedInstalledRevision,
       requireReleasedHalt,
     }) => {
       const {
@@ -228,10 +231,14 @@ export function createRepricingPolicyRuntime(deps: RepricingPolicyRuntimeDeps): 
         fingerprint: requestFingerprint ?? canonicalJson(semantic),
         parseState: parseRepricingPolicyState,
         installationGuard: requireReleasedHalt ? requireHaltReleased(accountId) : undefined,
-        prepare: async (client) => {
+        prepare: async (client, current) => {
           const loaded = await loadOwnedRepricingPolicy(policyId, accountId, client);
           if (!loaded) return null;
-          if (expectedPolicyVersion !== undefined && loaded.version !== expectedPolicyVersion)
+          const installedRevision = current?.installed_revision ?? loaded.version;
+          if (
+            (expectedPolicyVersion !== undefined && loaded.version !== expectedPolicyVersion) ||
+            (expectedInstalledRevision !== undefined && installedRevision !== expectedInstalledRevision)
+          )
             throw new RepricingConfigurationConflict("Installed policy changed before request acceptance.");
           let events: readonly RepricingPolicyEvent[];
           try {

@@ -6,6 +6,7 @@ import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { AppendToStreamInput, StoredEvent } from "@chase-sets/event-core/storage";
 import {
   createPostgresConfigurationEpochStore,
+  EVENT_STORE_MAX_PAYLOAD_BYTES,
   enrollOwnerPredicateWriteInTransaction,
   ownerPredicateKey,
   withConfigurationEpochTransaction,
@@ -44,6 +45,9 @@ export class RepricingConfigurationConflict extends Error {
   readonly code = "concurrency_conflict";
 }
 
+/** The event store would refuse this change, so it is refused before anything is recorded. */
+export class UnstorableRepricingChange extends Error {}
+
 export type PreparedRepricingConfiguration<State> = Readonly<{ append: AppendToStreamInput; state: State }>;
 type InstallationGuard = Readonly<{
   key: string;
@@ -55,7 +59,8 @@ type RepricingConfigurationRequest<State> = Readonly<{
   requestKey?: string;
   fingerprint: string;
   parseState: (value: unknown) => State;
-  prepare: (client: PgPoolClient) => Promise<PreparedRepricingConfiguration<State> | null>;
+  /** `current` holds the revisions of an earlier request for this key; without one the stream alone tells them. */
+  prepare: (client: PgPoolClient, current?: Head) => Promise<PreparedRepricingConfiguration<State> | null>;
   installationGuard?: InstallationGuard | undefined;
 }>;
 export type RepricingConfigurationWriter = Readonly<{
@@ -101,6 +106,35 @@ type RequestRow = Readonly<{
   committed_events: readonly StoredEvent[];
 }>;
 type Head = Readonly<{ creation_revision: number; requested_revision: number; installed_revision: number }>;
+
+/** The fingerprint of a request that only replaces one whose event never fits the store. */
+const CLEARS_UNSTORABLE = JSON.stringify({ clears: "unstorable" });
+const activationKeyPrefix = "pricing.repricing-activation:";
+
+/**
+ * Why the event store would refuse this change. Installing it stores the event, the receipt and the state as
+ * jsonb, so PostgreSQL is asked to read them as that. A refusal ends the transaction it is asked in.
+ */
+async function storageRefusal(db: PgQueryable, encoded: string): Promise<string | null> {
+  const prepared: PreparedRepricingConfiguration<unknown> = JSON.parse(encoded);
+  const tooLarge = "This change is too large to save. Shorten its texts or use fewer listings, categories or rules.";
+  if (
+    prepared.append.events.some(
+      ({ payload }) => Buffer.byteLength(JSON.stringify(payload), "utf8") > EVENT_STORE_MAX_PAYLOAD_BYTES,
+    )
+  )
+    return tooLarge;
+  try {
+    await db.query("SELECT $1::jsonb IS NOT NULL AS storable", [encoded]);
+    return null;
+  } catch (error) {
+    const code = error instanceof Error && "code" in error ? String(error.code) : "";
+    if (code === "22P05" || code === "22P02")
+      return "This change has a character that can't be saved. Check its texts and ids.";
+    if (code.startsWith("54")) return tooLarge;
+    throw error;
+  }
+}
 
 export const repricingPolicyConfigurationKey = (accountId: string, policyId: string) =>
   `pricing.repricing-policy:${accountId}:${policyId}`;
@@ -296,32 +330,19 @@ export function createRepricingConfigurationWriter(
     );
     if (origins.rows.length > 1000 || heads.rows.length > 1000)
       throw new Error("Pricing account authority is too large to capture.");
-    const policyCodec = createPassthroughDomainEventCodec<RepricingPolicyEvent>();
     const haltCodec = createPassthroughDomainEventCodec<RepricingHaltEvent>();
-    const store = {
-      readStream: (input: Parameters<PostgresEventStore["readStream"]>[0]) => {
-        if (!deps.eventStore.readStreamInTransaction) throw new Error("Pricing policy history is unavailable.");
-        return deps.eventStore.readStreamInTransaction(client, input);
-      },
-    };
     const policies = new Map<string, { state: RepricingPolicyState; version: number }>();
     const installedKeys = new Map<string, RepricingPolicyState | RepricingHaltState>();
     const installedProofs = new Set<string>();
     for (const { stream_id } of origins.rows) {
-      const events = await readCompleteStream(store, { streamId: stream_id, maxEvents: 10000 });
-      const state = parseRepricingPolicyState(
-        events.reduce(
-          (prior, event) => evolveRepricingPolicy(prior, policyCodec.decode(event)),
-          initialRepricingPolicyState,
-        ),
-      );
+      const { state, version } = await installedPolicy(client, stream_id);
       if (!state.policyId || state.accountId !== accountId || repricingPolicyStreamId(state.policyId) !== stream_id)
         throw new Error("Foreign Pricing policy history.");
-      policies.set(state.policyId, { state, version: events.length });
+      policies.set(state.policyId, { state, version });
       installedKeys.set(repricingPolicyConfigurationKey(accountId, state.policyId), state);
     }
     const haltKey = repricingHaltConfigurationKey(accountId);
-    const haltEvents = await readCompleteStream(store, {
+    const haltEvents = await readCompleteStream(transactionalStore(client), {
       streamId: repricingHaltStreamId(accountId),
       maxEvents: 10000,
     });
@@ -366,7 +387,7 @@ export function createRepricingConfigurationWriter(
           !state.policyId ||
           state.accountId !== accountId ||
           (key !== repricingPolicyConfigurationKey(accountId, state.policyId) &&
-            !key.startsWith(`pricing.repricing-activation:${accountId}:`))
+            !key.startsWith(`${activationKeyPrefix}${accountId}:`))
         )
           throw new Error("Foreign Pricing configuration receipt.");
         if (value.status === "applied") {
@@ -375,7 +396,7 @@ export function createRepricingConfigurationWriter(
           // The original activation receipt remains valid after a later revision.
           if (
             !baseline ||
-            (!key.startsWith("pricing.repricing-activation:") && canonicalJson(baseline) !== canonicalJson(value.state))
+            (!key.startsWith(activationKeyPrefix) && canonicalJson(baseline) !== canonicalJson(value.state))
           )
             throw new Error("Installed policy receipt disagrees with its stream.");
           if (canonicalJson(baseline) === canonicalJson(value.state)) installedProofs.add(policyKey);
@@ -391,6 +412,113 @@ export function createRepricingConfigurationWriter(
       throw new Error("Pricing configuration has no installed receipt.");
     return { policies: [...policies.values()], halt };
   }
+  /** The key's newest request while it still waits to be installed. */
+  async function waitingRequest(client: PgQueryable, key: string) {
+    await lock(client, key);
+    const current = await head(client, key);
+    if (!current || current.installed_revision === current.requested_revision) return null;
+    const row = (
+      await client.query<RequestRow>(
+        "SELECT key, requested_revision, request_key, fingerprint, prepared, prepared_hash, receipt, committed_events FROM pricing_repricing_configuration_requests WHERE key = $1 AND requested_revision = $2",
+        [key, current.requested_revision],
+      )
+    ).rows[0];
+    if (!row || receipt(row, current, parseRepricingPolicyState).status !== "accepted-pending")
+      throw new Error("Partial Pricing configuration history.");
+    return row;
+  }
+  /** Reopen the account once none of its requests waits any more. */
+  async function reopenStanding(
+    client: PgQueryable,
+    accountId: string,
+    standing: Awaited<ReturnType<RepricingStanding["source"]>>,
+  ) {
+    const pending = await client.query(
+      "SELECT 1 FROM pricing_repricing_configuration_heads WHERE seller_account_id = $1 AND requested_revision <> installed_revision LIMIT 1",
+      [accountId],
+    );
+    if (pending.rows.length) return;
+    const accountKey = repricingStandingKey(accountId);
+    const opened = await standing.epochs.installClosureInTransaction(client, accountKey);
+    if (opened.status !== "OPEN") throw new ConfigurationEpochError("Pricing standing did not reopen");
+    await client.query("UPDATE pricing_repricing_standing SET epoch = $2 WHERE key = $1", [accountKey, opened.epoch]);
+  }
+  /**
+   * An earlier release recorded changes the event store then refused. Such a request can never be installed, and
+   * while it waits the whole account stays closed. The account's next request clears it: a policy goes on with what
+   * is installed, and a policy that was never created is forgotten.
+   */
+  async function clearUnstorable(
+    asked: Pick<RepricingConfigurationRequest<unknown>, "accountId" | "key" | "requestKey">,
+    request: (input: RepricingConfigurationRequest<RepricingPolicyState>) => Promise<unknown>,
+  ) {
+    const { accountId } = asked;
+    const keys: string[] = [];
+    for (let page = 100; page === 100; ) {
+      const { rows } = await deps.pool.query<{ key: string }>(
+        `SELECT key FROM pricing_repricing_configuration_heads
+         WHERE seller_account_id = $1 AND installed_revision < requested_revision AND key > $2 ORDER BY key LIMIT 100`,
+        [accountId, keys.at(-1) ?? ""],
+      );
+      keys.push(...rows.map(({ key }) => key));
+      page = rows.length;
+    }
+    for (const key of keys) {
+      // A halt holds nothing a seller wrote.
+      if (key === repricingHaltConfigurationKey(accountId)) continue;
+      try {
+        const waiting = await transaction((client) => waitingRequest(client, key));
+        // A new change to the same policy replaces the waiting one by itself.
+        if (!waiting || (key === asked.key && waiting.request_key !== asked.requestKey)) continue;
+        if (waiting.fingerprint !== CLEARS_UNSTORABLE && !(await storageRefusal(deps.pool, waiting.prepared))) continue;
+        if (key.startsWith(activationKeyPrefix)) await forgetActivation(accountId, waiting);
+        else
+          await request({
+            key,
+            accountId,
+            fingerprint: CLEARS_UNSTORABLE,
+            parseState: parseRepricingPolicyState,
+            prepare: async (client) => {
+              if ((await waitingRequest(client, key))?.request_key !== waiting.request_key) return null;
+              const { append }: PreparedRepricingConfiguration<unknown> = JSON.parse(waiting.prepared);
+              const { state, version } = await installedPolicy(client, append.streamId);
+              return { append: { ...append, expectedVersion: version, events: [] }, state };
+            },
+          });
+      } catch (error) {
+        // The request that was asked for matters more, a halt above all.
+        const { name, code } = (error ?? {}) as { name?: unknown; code?: unknown };
+        console.warn("pricing.repricing-configuration.clear-failed", { name, code });
+      }
+    }
+  }
+  async function forgetActivation(accountId: string, waiting: RequestRow) {
+    const standing = await deps.standing?.source();
+    const accountKey = repricingStandingKey(accountId);
+    if (standing && (await standing.epochs.driveClosure(accountKey)).pendingConsumers.length) return;
+    await write(async (client) => {
+      if ((await waitingRequest(client, waiting.key))?.request_key !== waiting.request_key) return;
+      await enrollOwnerPredicateWriteInTransaction(client, [ownerPredicateKey("repricing-account", accountId)]);
+      if (standing) await lockRepricingStanding(client, accountKey, standing.incarnation);
+      await client.query("DELETE FROM pricing_repricing_configuration_requests WHERE key = $1", [waiting.key]);
+      await client.query("DELETE FROM pricing_repricing_configuration_heads WHERE key = $1", [waiting.key]);
+      if (standing) await reopenStanding(client, accountId, standing);
+    });
+  }
+  async function installedPolicy(client: PgQueryable, streamId: string) {
+    const events = await readCompleteStream(transactionalStore(client), { streamId, maxEvents: 10000 });
+    const codec = createPassthroughDomainEventCodec<RepricingPolicyEvent>();
+    const state = parseRepricingPolicyState(
+      events.reduce((prior, event) => evolveRepricingPolicy(prior, codec.decode(event)), initialRepricingPolicyState),
+    );
+    return { state, version: events.length };
+  }
+  const transactionalStore = (client: PgQueryable) => ({
+    readStream: (input: Parameters<PostgresEventStore["readStream"]>[0]) => {
+      if (!deps.eventStore.readStreamInTransaction) throw new Error("Pricing policy history is unavailable.");
+      return deps.eventStore.readStreamInTransaction(client, input);
+    },
+  });
   return {
     captureAccount,
     async list(accountId) {
@@ -429,6 +557,7 @@ export function createRepricingConfigurationWriter(
       });
     },
     async request<State>(input: RepricingConfigurationRequest<State>) {
+      if (input.fingerprint !== CLEARS_UNSTORABLE) await clearUnstorable(input, (clearing) => this.request(clearing));
       const requestKey = input.requestKey ?? randomUUID();
       if (!requestKey.length || requestKey.length > 200)
         throw new RepricingConfigurationConflict("Invalid request key.");
@@ -452,8 +581,11 @@ export function createRepricingConfigurationWriter(
           const current = receipt(original, currentHead, input.parseState);
           return { receipt: current, events: current.status === "applied" ? original.committed_events : [] };
         }
-        const prepared = await input.prepare(client);
+        const prepared = await input.prepare(client, await head(client, input.key));
         if (!prepared) return null;
+        const encoded = JSON.stringify(prepared);
+        const refusal = await storageRefusal(client, encoded);
+        if (refusal) throw new UnstorableRepricingChange(refusal);
         await enrollOwnerPredicateWriteInTransaction(client, accountPredicate);
         if (standing) {
           await lockRepricingStanding(client, accountKey, standing.incarnation);
@@ -494,7 +626,6 @@ export function createRepricingConfigurationWriter(
           requestedRevision,
           status: "accepted-pending",
         };
-        const encoded = JSON.stringify(prepared);
         await client.query(
           `UPDATE pricing_repricing_configuration_requests SET receipt = jsonb_build_object('requestKey', request_key,
             'requestedRevision', requested_revision, 'status', 'superseded-by-revision', 'replacingRevision', $2::integer)
@@ -589,20 +720,7 @@ export function createRepricingConfigurationWriter(
           input.key,
           current.requestedRevision,
         ]);
-        if (standing) {
-          const pending = await client.query(
-            "SELECT 1 FROM pricing_repricing_configuration_heads WHERE seller_account_id = $1 AND requested_revision <> installed_revision LIMIT 1",
-            [input.accountId],
-          );
-          if (!pending.rows.length) {
-            const opened = await standing.epochs.installClosureInTransaction(client, accountKey);
-            if (opened.status !== "OPEN") throw new ConfigurationEpochError("Pricing standing did not reopen");
-            await client.query("UPDATE pricing_repricing_standing SET epoch = $2 WHERE key = $1", [
-              accountKey,
-              opened.epoch,
-            ]);
-          }
-        }
+        if (standing) await reopenStanding(client, input.accountId, standing);
         return { receipt: applied, events };
       }).catch(recoverPending);
       recordCommittedEvents(installed.events, "pricing");

@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { EbayImportConflict } from "../domain/ebay-import-conflicts";
-import { prepareInventoryImportLegacySnapshot, prepareInventoryImportSnapshot } from "./safe-snapshot";
+import { inventoryMutationFingerprint } from "../../../support/runtime-support/mutation-intent";
+import { gradingCompanyKey } from "../../inventory-items/domain/grading-company";
+import { EbayImportConflict, rowSlab } from "../domain/ebay-import-conflicts";
+import {
+  isInventoryImportSafeRawRow,
+  prepareInventoryImportLegacySnapshot,
+  prepareInventoryImportSnapshot,
+  readInventoryImportSnapshotRow,
+} from "./safe-snapshot";
 
 const input = { accountId: "acc_example", sourceKey: "ebay-csv" } as const;
 const header = "Item ID,Variation ID,Professional Grader,Certification Number,Available quantity";
@@ -185,6 +192,33 @@ describe("eBay inventory import preflight", () => {
       undefined,
       undefined,
     ]);
+  });
+
+  it.each([
+    ["CGC", "CGC Cards"],
+    ["CGC", "certified  guaranty company (CGC)"],
+    ["BGS", "Beckett Grading Services (BGS)"],
+    ["BGS", "BGS/Beckett"],
+    ["ACE", "Ace Grading"],
+    ["TAG", "Technical Authentication & Grading"],
+    ["PSA", " psa "],
+  ])("knows %s written as %s for one grading company", (company, written) => {
+    expect(gradingCompanyKey(written)).toBe(company);
+    const csvText = [header, `101,,${company},00123456,1`, `102,,${written},# 00123456,1`].join("\n");
+    expect(() => prepareInventoryImportSnapshot({ ...input, csvText })).toThrow(
+      expect.objectContaining({ conflicts: [{ kind: "slab", first: 2, second: 3 }] }),
+    );
+  });
+
+  it("reads a stored row that kept its grader and certificate number, as a later release writes it", () => {
+    const [row] = prepareInventoryImportSnapshot({ ...input, csvText: header + "\n101,,PSA,00123456,1" }).rows;
+    const values = { ...row!.values, ebayGrader: "PSA", ebayCertificate: "00123456" };
+    const { rowFingerprint: _old, ...intent } = { ...row!, values, rawRow: values };
+    const stored = { ...intent, rowFingerprint: inventoryMutationFingerprint(intent) };
+    expect(readInventoryImportSnapshotRow(stored)).toEqual(stored);
+    expect(isInventoryImportSafeRawRow(values)).toBe(true);
+    expect(rowSlab(values)).toEqual({ gradingCompany: "PSA", certificationNumber: "00123456" });
+    expect(rowSlab(row!.values)).toBeNull();
   });
 
   it("doesn't let a file say that its rows name one card", () => {

@@ -8,6 +8,9 @@ use serde_json::Value;
 
 const CHANNEL: &str = "durable_job_events";
 const NOTIFY: &str = "SELECT pg_notify($1, $2)";
+/// What a job's caller, and whoever follows it, is told of it.
+pub const TOLD: &str = "job_id, job_kind, status, progress, result, error_message, created_at, started_at, \
+    completed_at, updated_at";
 
 /// Where the jobs of one kind of work are, and what became of each.
 pub struct Queue {
@@ -31,8 +34,7 @@ impl Queue {
         format!(
             "INSERT INTO {} (job_id, job_kind, status, payload, progress, event_context, created_at, updated_at) \
              VALUES ($1, $2, 'queued', $3::jsonb, $4::jsonb, $5::jsonb, now(), now()) \
-             RETURNING job_id, job_kind, status, progress, result, error_message, created_at, started_at, \
-                 completed_at, updated_at",
+             RETURNING {TOLD}",
             self.jobs
         )
     }
@@ -46,8 +48,7 @@ impl Queue {
         )
     }
 
-    /// Adds a job and says so to whoever follows it, in its caller's transaction. It answers the job as
-    /// its caller sees it.
+    /// Adds a job, in its caller's transaction. It answers the job as its caller sees it.
     pub async fn add(&self, session: &mut Session, job: Job<'_>) -> Result<Value, DbError> {
         let texts = [job.payload, job.progress, job.context].map(js::stringify);
         let of: [Param<'_>; 5] = [
@@ -58,15 +59,26 @@ impl Queue {
             (&texts[2], Type::TEXT),
         ];
         let rows = session.query(&self.insert(), &of).await?;
+        self.tell(session, job.id, job.shown, &rows).await
+    }
+
+    /// Says what became of a job to whoever follows it, given the row that a statement left.
+    pub async fn tell(
+        &self,
+        session: &mut Session,
+        id: &str,
+        shown: &str,
+        rows: &[tokio_postgres::Row],
+    ) -> Result<Value, DbError> {
         let row = node_row(rows.first().ok_or(DbError::Column)?);
         let mut row: Row = row.map_err(|_| DbError::Column)?;
-        row.insert("job_kind".into(), job.shown.into());
+        row.insert("job_kind".into(), shown.into());
         let told = snapshot(&row);
         let text = js::stringify(&told);
-        let of: [Param<'_>; 2] = [(&job.id, Type::TEXT), (&text, Type::TEXT)];
+        let of: [Param<'_>; 2] = [(&id, Type::TEXT), (&text, Type::TEXT)];
         let rows = session.query(&self.append(), &of).await?;
         let sequence: i32 = column(rows.first().ok_or(DbError::Column)?, 0)?;
-        let notice = durable_job_event_notice("durable-job-store", job.id, sequence, &now());
+        let notice = durable_job_event_notice("durable-job-store", id, sequence, &now());
         let notice = notice.ok_or(DbError::Column)?;
         let of: [Param<'_>; 2] = [(&CHANNEL, Type::TEXT), (&notice, Type::TEXT)];
         session.query(NOTIFY, &of).await?;
