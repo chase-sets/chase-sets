@@ -140,6 +140,7 @@ import {
   listSupportRequestsPastSellerResponseDeadline,
   listSupportRequestsReadyForAutoClose,
   listSupportRequestsReadyForReturnRefundRelease,
+  listSupportRequestsWithDeliveredReturn,
 } from "../read-model/queries";
 import { getOrderDelivery } from "../read-model/order-delivery";
 
@@ -479,7 +480,8 @@ export type SupportRequestServices = Readonly<{
    * The scheduled deadline sweep: auto-resolves seller-silence cases to
    * their flow default, escalates contested/overdue cases and
    * silence cases whose default cannot be safely applied, emits SLA reminder
-   * events, auto-closes resolved cases after 7 days, and releases
+   * events, auto-closes resolved cases after 7 days, starts the return
+   * inspection window of a return the carrier has delivered, and releases
    * `return-for-refund` refunds once the 5-day return-inspection window
    * elapses without a seller condition dispute. Every state change
    * is a domain event with a system actor (`resolvedByRole`/`escalatedByRole`
@@ -663,8 +665,14 @@ export type SupportRequestDeadlineSweepResult = Readonly<{
   autoClosed: number;
   responseRemindersEmitted: number;
   reviewRemindersEmitted: number;
+  returnDeliveriesRecorded: number;
   returnRefundsReleased: number;
 }>;
+
+/** Whether a page's time is the event's: the page has it as PostgreSQL writes a timestamp, the event in ISO 8601. */
+function isSameInstant(onPage: string | null, ofEvent: string): boolean {
+  return onPage !== null && Date.parse(onPage) === Date.parse(ofEvent);
+}
 
 /**
  * A point `fraction` of the way from `fromIso` to `toIso`. Used to derive
@@ -1227,7 +1235,7 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
         const event = createPassthroughDomainEventCodec<SupportRequestEvent>().decode(fact);
         switch (event.type) {
           case "support.support-request.opened":
-            return row.opened_at === event.data.openedAt && row.order_id === event.data.orderId;
+            return isSameInstant(row.opened_at, event.data.openedAt) && row.order_id === event.data.orderId;
           case "support.support-request.evidence-submitted":
             return row.evidence.some((entry) => entry.evidenceId === event.data.evidence.evidenceId);
           case "support.support-request.response-recorded":
@@ -1241,17 +1249,17 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
               (entry) => entry.offerId === event.data.offer.offerId && entry.status === "declined",
             );
           case "support.support-request.escalated":
-            return row.escalated_at === event.data.escalatedAt;
+            return isSameInstant(row.escalated_at, event.data.escalatedAt);
           case "support.support-request.cancelled":
             return row.status === "cancelled" && row.cancellation_reason === event.data.reason;
           case "support.support-request.closed":
-            return row.closed_at === event.data.closedAt;
+            return isSameInstant(row.closed_at, event.data.closedAt);
           case "support.support-request.resolved":
             return row.resolution?.resolvedAt === event.data.resolution.resolvedAt;
           case "support.support-request.affected-line-items-recorded":
             return true;
           case "support.support-request.return-condition-disputed":
-            return row.return_condition_disputed_at === event.data.disputedAt;
+            return isSameInstant(row.return_condition_disputed_at, event.data.disputedAt);
           case "platform-operations.csat-outcome-fact.v1":
             return event.data.subject.entityId === row.support_request_id;
           default:
@@ -2033,6 +2041,7 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
       let autoClosed = 0;
       let responseRemindersEmitted = 0;
       let reviewRemindersEmitted = 0;
+      let returnDeliveriesRecorded = 0;
       let returnRefundsReleased = 0;
 
       // 1. Seller-silence candidates: auto-resolve to the flow default when
@@ -2231,7 +2240,36 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
         }
       }
 
-      // 6. Return-for-refund cases whose returned item was delivered back
+      // 6. Return-for-refund cases whose return shipment the carrier has
+      // delivered start their inspection window. The delivery is read from the
+      // return's label row and not taken from the event, so one that is known
+      // before the case waits for it still counts.
+      const deliveredReturnCandidates = await listSupportRequestsWithDeliveredReturn(deps.db, { now, limit });
+      for (const candidate of deliveredReturnCandidates) {
+        try {
+          const result = await commandHandler({
+            streamId: `support.support-request-${candidate.support_request_id}`,
+            command: {
+              type: "RecordCarrierReturnDelivery",
+              deliveredAt: candidate.delivered_at.toISOString(),
+              recordedAt: now,
+            },
+            context,
+          });
+          if (result.newEvents.length > 0) {
+            returnDeliveriesRecorded += 1;
+          }
+        } catch (error) {
+          if (!(error instanceof SupportDomainError)) {
+            throw error;
+          }
+          // Support recorded the delivery itself or proposed a remedy, or a
+          // concurrent runner was first, between the read-model query and this
+          // command.
+        }
+      }
+
+      // 7. Return-for-refund cases whose returned item was delivered back
       // and whose 5-day inspection window has elapsed release automatically
       // (system actor, `releasedByRole: null`), letting the payments
       // support-refund-effect projection actually issue the refund. A case
@@ -2271,6 +2309,7 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
         autoClosed,
         responseRemindersEmitted,
         reviewRemindersEmitted,
+        returnDeliveriesRecorded,
         returnRefundsReleased,
       };
     },

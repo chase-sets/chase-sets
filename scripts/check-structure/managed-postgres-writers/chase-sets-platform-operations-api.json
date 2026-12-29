@@ -1,7 +1,7 @@
 {
   "dir": "bounded-contexts/platform-operations/support/runtime-support/platform-operations-api",
   "holds": "The native Platform Operations routes hold the append of what people say of the site, of what staff make of it, and of what they do about something that was reported, and read what was reported, accounts whose activity stands out, what people say of the site, fees that change soon, how far sales and bookings are apart, the rate limits and support deadlines in force with their history, and support requests as operators, buyers and sellers read them.",
-  "manifest": "d37076974de29edf9ca299528d3a1711f5c357d09d56908f786a9bbc261bb711",
+  "manifest": "bf31eaff55ec9fa014b7bede21e36b1b41f38e9520fe130e1ce0ca02b738d056",
   "through": [
     "chase-sets-api-mounts",
     "chase-sets-event-store",
@@ -16,7 +16,7 @@
     "src/endings.rs": "3a1f01917cca6609f4ffb6f0fda6e5ce4b5c770597867a9922e945581e04e997",
     "src/feedback.rs": "1e19f694eb98b77902890eaece99add601d843627a5a0e5deb0867ddf9723e4f",
     "src/flows.rs": "ccb6d5677fe4f74caf202854f328960b16e0a29a12068b2f5b8a9e6ade75262a",
-    "src/incumbent_tests.rs": "7e4f43365d48c7caf7e7fd41b5042c9770110e5753894a3836e73f9a2e9efc83",
+    "src/incumbent_tests.rs": "ba750422bcb33f236ad9c226694608050d217d2e0e20eea28591e5715d519a08",
     "src/lib.rs": "5ca7bb5a901ee64b85e7bcd4f929823772dd77448ee3e6704d04e6917fd81a8b",
     "src/list.rs": "2eafbdd310ecd3f3807167f5908ac24d5d982e7708e6cbf7ae7bea7fab024597",
     "src/moderation.rs": "57bcb2c497e7b0b517622ea9118e7c41cd2f0c3c52e056e1bdb006a748cf8c2c",
@@ -25,6 +25,6 @@
     "src/queue.rs": "0b6f5269e149a039e457f94352124299c7b89e34f5be6bea41451a904d801abf",
     "src/reported.rs": "f51022c44403cf1e919be29230f33438fed0d10e1f8224fd42e03dcf82c9dcf4",
     "src/routes.rs": "c910af529e27f051e441f58decead0ee9180e6cac09bd64663b6b22824c1e414",
-    "src/saying.rs": "f3c412b99e4c6aee5adc7d9c521db3d18d62f6a991d2ae574c8b978bc737d97f"
+    "src/saying.rs": "c7b707ce77c5d22539d98265f7ba3f791dcafee341faf149d737d4e527e0a15b"
   }
 }

@@ -71,6 +71,7 @@ export function createPlatformOperationsSupportRequestDeadlineSweepRunners({
             result.autoClosed +
             result.responseRemindersEmitted +
             result.reviewRemindersEmitted +
+            result.returnDeliveriesRecorded +
             result.returnRefundsReleased
           );
         },

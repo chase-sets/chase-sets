@@ -25,6 +25,10 @@ describe("encodePolicyValue", () => {
   it("drops keys with undefined values, matching JSON semantics", () => {
     expect(encodePolicyValue({ holdDays: 2, note: undefined })).toEqual({ holdDays: 2 });
   });
+
+  it.each([NaN, Infinity])("refuses %s, which JSON would store as null", (holdDays) => {
+    expect(() => encodePolicyValue({ holds: { holdDays } })).toThrow("Policy value 'holdDays' must be a number.");
+  });
 });
 
 describe("definePolicy", () => {

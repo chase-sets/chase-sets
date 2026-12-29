@@ -535,9 +535,8 @@ then keeps its old price on eBay.
 ### Graded cards from a seller's eBay listings
 
 `EBAY_LISTING_STOCK_ENABLED` lets sellers add the graded cards they already sell on eBay to their
-inventory. No environment has it on: production set it to `"false"` again on 2026-12-29, because the
-trial below failed at step 5. Turn it on again only for a new trial, once drafts made this way can be
-matched to their eBay listing. The API and the worker each have their own, beside
+inventory. Production sets it to `"true"` for the second trial below; staging and previews don't. If that
+trial fails too, turn it off again. The API and the worker each have their own, beside
 `EBAY_PRODUCTION_CONNECTION_ENABLED` and set in the same way:
 
 - The API's switch shows sellers the page and adds what they confirm.
@@ -598,8 +597,8 @@ nothing twice. Finding listings again drops the ones that were not added yet.
 #### The trial on one graded card
 
 It ran once, on 2026-12-29, and failed at step 5: the draft had no certificate number, so the listing
-was not matched to the new item. Do it again with one seller who agreed to it, before a second one
-uses it:
+was not matched to the new item. Drafts carry the number since then. Do the trial again with one
+seller who agreed to it, before a second one uses it:
 
 1. Check the seller's eBay listings and wait until the check has finished.
 2. On the **eBay listings** page, open **Add graded cards from eBay** and find the graded cards.

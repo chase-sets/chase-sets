@@ -102,6 +102,9 @@ async function run(
     platform?: RawSale[];
     emptySupply?: boolean;
     captureCurrency?: string | null;
+    newest?: Readonly<{ listings_status: string; listings_coverage: string | null }>;
+    olderUsable?: boolean;
+    reads?: unknown[][];
     askCoverage?: string;
     configure?: (closer: ReturnType<typeof createDemandCurveCloser>) => void;
     passes?: number;
@@ -186,7 +189,14 @@ async function run(
             coverage: options.askCoverage ?? "complete",
           })),
         );
-      if (statement.includes("FROM pricing_external_market_captures"))
+      if (statement.includes("capture_started_at::text, capture_completed_at::text")) {
+        options.reads?.push([...(parameters ?? [])]);
+        // The newest answer has no asks of its own to compete with; the older one is the fixture's.
+        if (options.newest && !parameters?.[3])
+          return result([
+            { capture_id: "synthetic-newest", currency: "usd", capture_started_at: now, ...options.newest },
+          ]);
+        if (parameters?.[3] && !options.olderUsable) return result([]);
         return result(
           observedSupply
             ? [
@@ -202,6 +212,8 @@ async function run(
               ]
             : [],
         );
+      }
+      if (statement.includes("SELECT listings_coverage")) return result([]);
       throw new Error(`Unrouted SQL: ${statement.slice(0, 100)}`);
     },
   };
@@ -287,6 +299,40 @@ describe("demand-curve closer production boundary", () => {
       expect(actual.qualifyingSaleCount).toBe(expected.qualifyingSaleCount);
     }
     expect(output.selected).toEqual(expectedSelection(rows));
+  });
+
+  it.each([
+    { listings_status: "observed", listings_coverage: "inconsistent" },
+    { listings_status: "observed", listings_coverage: "unknown" },
+    { listings_status: "unavailable", listings_coverage: "unknown" },
+  ])(
+    "competes with the asks of the newest good answer when the newest is $listings_status $listings_coverage",
+    async (newest) => {
+      const reads: unknown[][] = [];
+      const good = await run(fixtureRows(), true);
+      const output = await run(fixtureRows(), true, { newest, olderUsable: true, reads });
+      expect(output.written.supplyStatus).toBe("observed");
+      expect(output.written.points).toEqual(good.written.points);
+      // Only as old as the policy lets a price be.
+      expect(reads.map((parameters) => parameters[3] ?? null)).toEqual([
+        null,
+        new Date(Date.parse(now) - curvePolicy.freshForHours * 3_600_000).toISOString(),
+      ]);
+    },
+  );
+
+  it("knows no competitors when no good answer is fresh, and looks for none when listings are off", async () => {
+    const contradictory = await run(fixtureRows(), true, {
+      newest: { listings_status: "observed", listings_coverage: "inconsistent" },
+    });
+    expect(contradictory.written.supplyStatus).not.toBe("observed");
+    expect(contradictory.written.points.every((point) => point.competingSellerCount === null)).toBe(true);
+    for (const newest of [undefined, { listings_status: "disabled", listings_coverage: null }]) {
+      const reads: unknown[][] = [];
+      const output = await run(fixtureRows(), true, { newest, reads });
+      expect(output.written.supplyStatus).toBe(newest ? "disabled" : "observed");
+      expect(reads).toHaveLength(1);
+    }
   });
 
   it.each(["mixed", "none", "missing"])(
@@ -421,7 +467,7 @@ describe("demand-curve closer production boundary", () => {
         ...row,
         capture_id: "synthetic-second-capture",
         observed_occurrence_count: 1,
-        sales_coverage: "unknown",
+        sales_coverage: "request-cap-truncated",
       })),
       ...syntheticRows(3).map((row, index) => ({
         ...row,
