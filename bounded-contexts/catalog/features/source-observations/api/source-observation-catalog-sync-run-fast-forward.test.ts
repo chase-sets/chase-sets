@@ -1,5 +1,10 @@
-import { describe, expect, it } from "vitest";
-import { createCatalogScopeSyncStateRuntime } from "./source-observation-catalog-sync-run-runtime";
+import { describe, expect, it, vi } from "vitest";
+import {
+  CatalogSyncCreditLimitRequiredError,
+  createCatalogScopeSyncStateRuntime,
+  createCatalogSyncRunFanoutRuntime,
+} from "./source-observation-catalog-sync-run-runtime";
+import { catalogSyncUnitScopeKeys } from "./source-observation-settled-sync-units";
 import { catalogSyncRunIdempotencyKey, selectedCatalogSyncRunUnits } from "./source-observation-job-serialization";
 import type { CatalogSyncProviderParticipationPreview } from "./providers/catalog-sync-scope-planner";
 import type {
@@ -62,7 +67,9 @@ function runtime(storedChildExecutionScope: Record<string, string>) {
     profileVersions: {} as never,
     rolloutControlPolicy: {} as never,
     providerAdapterRegistry: {} as never,
-    integrationJobStore: { get: async (jobId: string) => ({ jobId, status: "completed" }) } as never,
+    integrationJobStore: {
+      get: async (jobId: string) => ({ jobId, status: "completed", createdAt: "2026-12-20T00:00:00.000Z" }),
+    } as never,
     catalogSyncRunStore: {
       get: async (jobId: string) => ({
         jobId,
@@ -78,7 +85,7 @@ describe("Catalog scope sync fast-forward across profile content corrections", (
   it("fast-forwards a settled unit planned with the same profile content", async () => {
     const { scopeSyncState } = runtime({ ...childExecutionScope, profileContentDigest: "corrected" });
 
-    await expect(scopeSyncState.resolveCatalogScopeSyncFastForwardJobId("scope", unit(), false)).resolves.toBe(
+    await expect(scopeSyncState.resolveCatalogScopeSyncFastForwardJobId(["scope"], unit(), false)).resolves.toBe(
       "job_prior",
     );
   });
@@ -86,13 +93,13 @@ describe("Catalog scope sync fast-forward across profile content corrections", (
   it("re-imports a settled unit whose profile was corrected in place under the same version", async () => {
     const { scopeSyncState } = runtime({ ...childExecutionScope, profileContentDigest: "original" });
 
-    await expect(scopeSyncState.resolveCatalogScopeSyncFastForwardJobId("scope", unit(), false)).resolves.toBeNull();
+    await expect(scopeSyncState.resolveCatalogScopeSyncFastForwardJobId(["scope"], unit(), false)).resolves.toBeNull();
   });
 
   it("re-imports a free provider's row settled before the digest was recorded", async () => {
     const { scopeSyncState } = runtime(childExecutionScope);
 
-    await expect(scopeSyncState.resolveCatalogScopeSyncFastForwardJobId("scope", unit(), false)).resolves.toBeNull();
+    await expect(scopeSyncState.resolveCatalogScopeSyncFastForwardJobId(["scope"], unit(), false)).resolves.toBeNull();
   });
 
   it("keeps fast-forwarding a credit-consuming provider's row settled before the digest was recorded", async () => {
@@ -101,7 +108,7 @@ describe("Catalog scope sync fast-forward across profile content corrections", (
 
     await expect(
       scopeSyncState.resolveCatalogScopeSyncFastForwardJobId(
-        "scope",
+        ["scope"],
         unit({ providerKey: "scrydex", childExecutionScope: scrydexScope }),
         false,
       ),
@@ -114,7 +121,7 @@ describe("Catalog scope sync fast-forward across profile content corrections", (
 
     await expect(
       scopeSyncState.resolveCatalogScopeSyncFastForwardJobId(
-        "scope",
+        ["scope"],
         unit({
           providerKey: "tcgplayer",
           unitKey: "tcgplayer:one-piece:single-card:source-observation-import",
@@ -128,7 +135,7 @@ describe("Catalog scope sync fast-forward across profile content corrections", (
   it("asks a free provider again while the scope holds blocked candidates", async () => {
     const { scopeSyncState } = runtime({ ...childExecutionScope, profileContentDigest: "corrected" });
 
-    await expect(scopeSyncState.resolveCatalogScopeSyncFastForwardJobId("scope", unit(), true)).resolves.toBeNull();
+    await expect(scopeSyncState.resolveCatalogScopeSyncFastForwardJobId(["scope"], unit(), true)).resolves.toBeNull();
   });
 
   it.each([
@@ -144,11 +151,81 @@ describe("Catalog scope sync fast-forward across profile content corrections", (
 
     await expect(
       scopeSyncState.resolveCatalogScopeSyncFastForwardJobId(
-        "scope",
+        ["scope"],
         unit({ ...keys, childExecutionScope: settledScope }),
         true,
       ),
     ).resolves.toBe("job_prior");
+  });
+
+  it.each([
+    ["a free provider", {}, childExecutionScope],
+    ["a provider that spends credits", { providerKey: "scrydex" }, { ...childExecutionScope, provider: "scrydex" }],
+  ])("asks %s again when the operator chose to import a settled set again", async (_provider, keys, execution) => {
+    const { scopeSyncState } = runtime({ ...execution, profileContentDigest: "corrected" });
+    const settled = unit({ ...keys, childExecutionScope: execution });
+
+    await expect(
+      scopeSyncState.resolveCatalogScopeSyncFastForwardJobId(["scope"], settled, false, "2026-12-20T00:00:01.000Z"),
+    ).resolves.toBeNull();
+  });
+
+  it("does not ask twice for one choice to import again", async () => {
+    const { scopeSyncState } = runtime({ ...childExecutionScope, profileContentDigest: "corrected" });
+
+    // The prior job started after the operator's choice, so it already answers it.
+    await expect(
+      scopeSyncState.resolveCatalogScopeSyncFastForwardJobId(["scope"], unit(), false, "2026-12-19T23:59:59.000Z"),
+    ).resolves.toBe("job_prior");
+  });
+
+  describe("importing again without a batch's credit limit", () => {
+    const start = async (providerKey: string, choice: { importAgainSince?: string; creditLimitApplied?: true }) => {
+      const reached = new Error("reached the run");
+      const enqueueIntegrationJob = vi.fn();
+      const { services } = createCatalogSyncRunFanoutRuntime({
+        catalogSyncRunStore: {} as never,
+        enqueueIntegrationJob,
+        scopeSyncState: {
+          previewCatalogSyncScope: async () => ({
+            scope,
+            startAllowed: true,
+            blockers: [],
+            units: [{ ...unit({ providerKey }), eligibility: "eligible", selected: true }],
+          }),
+          findReusableCatalogSyncRun: async () => {
+            throw reached;
+          },
+        } as never,
+      });
+      const error = await services
+        .enqueueCatalogSyncRun({ scope, context: { tenantId: "tenant" } as never, ...choice })
+        .catch((caught: unknown) => caught);
+      expect(enqueueIntegrationJob).not.toHaveBeenCalled();
+      return error === reached ? "started" : error;
+    };
+    const importAgainSince = "2026-12-28T10:00:00.000Z";
+
+    it("refuses a provider that spends credits", async () => {
+      await expect(start("scrydex", { importAgainSince })).resolves.toBeInstanceOf(CatalogSyncCreditLimitRequiredError);
+    });
+
+    it.each([
+      ["a batch that applied its limit", "scrydex", { importAgainSince, creditLimitApplied: true as const }],
+      ["a free provider", "tcgdex", { importAgainSince }],
+      ["an ordinary sync, which skips what is imported", "scrydex", {}],
+    ])("starts for %s", async (_case, providerKey, choice) => {
+      await expect(start(providerKey, choice)).resolves.toBe("started");
+    });
+  });
+
+  it("finds what was settled under a unit's own product form when the scope names none", () => {
+    const unitKey = "scrydex:lorcana:set:reference-data";
+    const [exact] = catalogSyncUnitScopeKeys({ ...scope, productForm: null }, unitKey);
+    const settledAsSet = catalogSyncUnitScopeKeys({ ...scope, productForm: "set" }, unitKey);
+
+    expect(settledAsSet).toHaveLength(1);
+    expect(catalogSyncUnitScopeKeys({ ...scope, productForm: null }, unitKey)).toEqual([exact, ...settledAsSet]);
   });
 
   it("records the planned profile content digest when a child job settles", async () => {

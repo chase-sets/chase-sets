@@ -7,7 +7,7 @@ A native Rust port of Payments' fraud alert projection
 in Payments' Postgres notification outbox: the message `fraudAlertMessage`
 builds, the outbox's upsert statement and its delivery id. The worker's native
 host runs it as group `fraud-alert` when `WORKER_NATIVE_PROJECTION_GROUPS`
-lists it; nothing does by default, so the TypeScript incumbent keeps running.
+lists it; only staging does, so the TypeScript incumbent keeps running elsewhere.
 
 The pass, its replay-only recovery and the operator's blocked-stream retry go
 through the shared projection runner with the incumbent's subscription,
