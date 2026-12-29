@@ -61,16 +61,18 @@ function listingSources() {
 describe("Git listing buffer contract", () => {
   it("states a limit for every listing of the repository", () => {
     const sources = listingSources();
-    // Both a script and a workspace test, so a search that stops finding either one fails here.
+    // One of each kind of file, so a search that stops finding scripts, workspace tests or components fails here.
     expect(sources).toContain("scripts/check-structure/run.mjs");
     expect(sources).toContain("bounded-contexts/channels/features/publication-port/tests/source-evidence.ts");
+    expect(sources).toContain("packages/design-system/src/__tests__/surface-hierarchy.test.tsx");
 
     const unlimited = sources.flatMap((file) =>
       listingsWithoutLimit(readFileSync(path.join(repoRoot, file), "utf8")).map((line) => ({ file, line })),
     );
     expect(
       unlimited.filter(({ file }) => !Object.hasOwn(exceptions, file)),
-      "Pass gitListingOptions() from scripts/lib/git-listing.mjs, or maxBuffer: 8 * 1024 * 1024 outside scripts.",
+      "Pass gitListingOptions() from scripts/lib/git-listing.mjs, or maxBuffer: 8 * 1024 * 1024 outside scripts. " +
+        "If the file only answers for Git, add it to the exceptions with the reason.",
     ).toEqual([]);
     expect(
       Object.keys(exceptions).filter((file) => !unlimited.some((listing) => listing.file === file)),
@@ -82,6 +84,7 @@ describe("Git listing buffer contract", () => {
     ["no options", 'execFileSync("git", ["ls-files", "-z"]);'],
     ["options without a limit", 'execFileSync("git", ["ls-tree", "-r", "HEAD"], { encoding: "utf8" });'],
     ["a limit that is too small", 'execFileSync("git", ["ls-files"], { maxBuffer: 1024 * 1024 });'],
+    ["a limit divided afterwards", 'execFileSync("git", ["ls-files"], { maxBuffer: 8 * 1024 * 1024 / 16 });'],
     ["a limit the rule cannot read", 'execFileSync("git", ["ls-files"], { maxBuffer: capacity });'],
     ["a caller's own limit first", 'spawnSync("git", ["ls-files"], { maxBuffer: own ?? GIT_LISTING_MAX_BUFFER });'],
     ["a helper without a limit", 'const git = (args) => execFileSync("git", args);\ngit(["ls-files"]);', 2],
