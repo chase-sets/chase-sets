@@ -97,7 +97,7 @@ impl Handler<'_> {
             session.read_only().await?;
             read(&Reader(session)).await
         };
-        let value = tokio::time::timeout(LIMIT, work)
+        let value = tokio::time::timeout(self.wait(LIMIT), work)
             .await
             .map_err(|_| Error::Source)?
             .map_err(|_| Error::Source)?;

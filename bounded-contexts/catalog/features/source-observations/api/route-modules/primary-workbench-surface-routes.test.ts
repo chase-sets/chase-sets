@@ -1169,6 +1169,77 @@ describe("Catalog primary workbench surface routes", () => {
     expect(services.listSourceObservations).not.toHaveBeenCalled();
   });
 
+  it.each<[string, () => Promise<readonly string[]>, readonly (readonly [string, boolean, boolean])[]]>([
+    [
+      "leaves out a Scrydex unit the sync would be refused for",
+      async () => ["scrydex:pokemon:single-card:import"],
+      [
+        [TCGDEX_UNIT, true, false],
+        ["scrydex:pokemon:single-card:import", false, true],
+      ],
+    ],
+    [
+      "keeps a Scrydex unit that is already imported",
+      async () => [],
+      [
+        [TCGDEX_UNIT, true, false],
+        ["scrydex:pokemon:single-card:import", true, false],
+      ],
+    ],
+    [
+      "leaves out every Scrydex unit when it cannot tell",
+      async () => {
+        throw new Error("Synthetic unavailable sync state");
+      },
+      [
+        [TCGDEX_UNIT, true, false],
+        ["scrydex:pokemon:single-card:import", false, true],
+      ],
+    ],
+  ])("%s", async (_case, listCatalogSyncUnitsNeedingCreditLimit, boxes) => {
+    const preview = {
+      scope: { reference: { kind: "expansion", scopeRecordId: "ref_set" } },
+      status: "ready",
+      startAllowed: true,
+      explanation: "Ready.",
+      blockers: [],
+      estimate: { totalEstimatedRequestCount: 2, estimateReason: null, creditConsumingProviders: [] },
+      units: [TCGDEX_UNIT, "scrydex:pokemon:single-card:import"].map((unitKey) => ({
+        providerKey: unitKey.split(":")[0],
+        unitKey,
+        displayName: unitKey,
+        role: "primary-source-observation",
+        requirement: "optional",
+        selected: true,
+        eligibility: "eligible",
+        childExecutionScope: {},
+        estimate: { estimateState: "estimated", estimatedRequestCount: 1, estimateReason: null },
+        blockers: [],
+      })),
+    };
+    const list = vi.fn(listCatalogSyncUnitsNeedingCreditLimit);
+    const services = surfaceServices({
+      previewCatalogSyncScope: vi.fn(async () => preview),
+      listCatalogSyncUnitsNeedingCreditLimit: list,
+    });
+    const body = await getJson(
+      buildApp(services, mutableProfileStore()),
+      surfacePath(
+        "daily",
+        `/catalog/integrations?providerKey=tcgdex&unitKey=${TCGDEX_UNIT}&languageCode=en&expansionId=ref_set`,
+      ),
+    );
+
+    expect(list).toHaveBeenCalledWith(preview);
+    expect(
+      body.readModel.catalogSync.preview.units.map((entry: CatalogSyncUnit) => [
+        entry.unitKey,
+        entry.selected,
+        entry.needsCreditLimit,
+      ]),
+    ).toEqual(boxes);
+  });
+
   it("carries the current promotion preview's validation and evidence fingerprint into the daily surface", async () => {
     const validation = {
       promoteAsDraft: false,

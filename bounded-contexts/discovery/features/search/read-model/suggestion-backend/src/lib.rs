@@ -113,9 +113,7 @@ pub trait SuggestionRead {
     ) -> impl Future<Output = Result<Vec<SuggestionRow>, Self::Error>> + Send;
 }
 
-/// The existing GET route prefers literal `q` and `limit` names over aliases.
-/// The host supplies the active policy. Blank bounded queries don't read it;
-/// nonblank queries read it once, before either projection operation.
+/// `get_suggestions_of` for the query of a URI.
 pub async fn get_suggestions<R, V, F>(
     read: &mut R,
     uri: &http::Uri,
@@ -126,7 +124,27 @@ where
     V: Borrow<Vocabulary>,
     F: Future<Output = Result<V, R::Error>>,
 {
-    let raw_query = uri.query().unwrap_or_default();
+    get_suggestions_of(read, uri.query().unwrap_or_default(), resolve_vocabulary).await
+}
+
+/// A parameter as the routes beside this one read it too.
+pub fn query_parameter(raw_query: &str, name: &str) -> Option<String> {
+    request_query::parameter(raw_query, name).map(Into::into)
+}
+
+/// The existing GET route prefers literal `q` and `limit` names over aliases.
+/// The host supplies the active policy. Blank bounded queries don't read it;
+/// nonblank queries read it once, before either projection operation.
+pub async fn get_suggestions_of<R, V, F>(
+    read: &mut R,
+    raw_query: &str,
+    resolve_vocabulary: impl FnOnce() -> F,
+) -> Result<Suggestions, R::Error>
+where
+    R: SuggestionRead,
+    V: Borrow<Vocabulary>,
+    F: Future<Output = Result<V, R::Error>>,
+{
     let query = request_query::parameter(raw_query, "q");
     let limit = request_query::parameter(raw_query, "limit");
     let query = SuggestionQuery::parse(query.as_deref().unwrap_or_default(), limit.as_deref());

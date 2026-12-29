@@ -8,7 +8,9 @@ use serde_json::Value;
 
 use crate::{
     Binding, DimensionFilter, js_whitespace,
-    lexical::{LexicalPlan, LexicalRequest, PlanError, SearchTerms, Statement},
+    lexical::{
+        LexicalPlan, LexicalRankTransport, LexicalRequest, PlanError, SearchTerms, Statement,
+    },
 };
 
 const PREVIEW_LIMIT: usize = 250;
@@ -18,12 +20,13 @@ const PREVIEW_LIMIT: usize = 250;
 pub fn plan_search(
     request: &mut LexicalRequest,
     terms: Option<&SearchTerms>,
+    rank_transport: LexicalRankTransport,
 ) -> Result<LexicalPlan, PlanError> {
     request.paging.limit = Some((PREVIEW_LIMIT + 1) as f64);
     request.paging.offset = Some(0.0);
     request.paging.cursor = None;
     request.paging.include_total = true;
-    LexicalPlan::compile(request, terms, None, false)
+    LexicalPlan::compile_for_rank_transport(request, terms, None, false, rank_transport)
 }
 
 #[derive(Debug, Deserialize, Serialize)]

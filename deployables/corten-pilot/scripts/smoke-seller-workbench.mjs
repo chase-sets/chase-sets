@@ -8,6 +8,7 @@ import { looseFolds } from "./closed-folds.mjs";
 import { fixturePicture } from "./fixture-pictures.mjs";
 import { axeRules, paintedContrast, unmarkedChoices } from "./forced-colors.mjs";
 import { unreadableWhenHovered } from "./hovered-buttons.mjs";
+import { printsAsInLight } from "./printed-light.mjs";
 import { readerZone, timesAreTheReaders, zoneIsKnown } from "./reader-zone.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
@@ -30,6 +31,7 @@ const batch = imports + "/imb_1";
 const unlisted = "/account/inventory/unlisted";
 const item = "/account/inventory/items/inv_1";
 const sales = "/account/sales/shipments";
+const printedSlip = sales + "/packing-slips?shipmentIds=shp_prints&format=";
 const create = "/account/listings/new?inventoryItemId=";
 
 // The fields that share one drawn box with their unit.
@@ -1042,7 +1044,7 @@ async function afterSale(width, theme) {
   );
   const page = await context.newPage();
   const review = "/checkout/sell/session/chk_one?readinessSnapshotId=srs_1&readinessSourceRevision=rev_7";
-  for (const [name, session, path, checked] of [
+  for (const [name, session, path, checked, words] of [
     ["sale-review", "trader", review, true],
     ["sale-confirmed", "trader", "/checkout/sell/session/chk_done/confirmation", true],
     ["sale-confirmed-listed", "trader", "/checkout/sell/session/chk_listed/confirmation", true],
@@ -1050,6 +1052,15 @@ async function afterSale(width, theme) {
     ["desk-offers", "trader", "/account/desk/offers", true],
     ["offer-matches", "trader", "/account/offers/matches"],
     ["offer-match", "trader", "/account/offers/matches/off_ready"],
+    ["desk-offers-limit", "trader_full", "/account/desk/offers", true],
+    ["sell-list-limit", "trader_full", "/account/sell-list", true],
+    ["offer-matches-limit", "trader_full", "/account/offers/matches", true],
+    ["offer-match-limit", "trader_full", "/account/offers/matches/off_ready", true],
+    ["item-cheapest-full", "shopper", "/items/cheapest-full", true, "Best available listing"],
+    ["item-all-full", "shopper", "/items/all-full", true, "Buy this product"],
+    ["repricing-reasons", "pricer", "/account/desk/repricing/pol_7", true, "Price kept: no starting price"],
+    // Channels has the change and its read does not yet, so the page reads itself again until it does.
+    ["sync-saved", "channeler", "/account/channels/publication/conn_active?version=4&until=99999999999"],
     ["turnaround", "seller", "/account/desk/turnaround"],
   ]) {
     await context.addCookies([
@@ -1059,6 +1070,10 @@ async function afterSale(width, theme) {
     await visit(page, path);
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
     if (checked) await audit(page, page.locator("main"), theme);
+    if (words) {
+      const said = page.getByText(words, { exact: true }).locator("visible=true").first();
+      await said.evaluate((node) => node.scrollIntoView({ block: "center", behavior: "instant" }));
+    }
     await capture(page, name, theme);
   }
   await context.close();
@@ -1821,7 +1836,8 @@ async function savedNotShown(width, theme, js) {
   await context.close();
 }
 
-// Cards that differ only in their printing are told apart in stock, and where one is chosen to stock or sell.
+// Cards that differ only in their printing are told apart in stock, where one is chosen to stock or sell, and once
+// sold: on the order, the shipment, the packing list and the slip in the package.
 async function printings(width, theme, js) {
   const longest = "Premium Parallel Set - Master Ball";
   const context = await browser.newContext({
@@ -1860,6 +1876,13 @@ async function printings(width, theme, js) {
     ["match", "trader", "/account/offers/matches/off_ready", longest],
     ["listings", "lister", "/account/listings", longest, "Open: Charizard, " + longest, 2],
     ["listing", "lister", "/account/listings/lst_active", longest],
+    ["purchase", "shopper", "/account/purchases/ord_prints", longest],
+    ["sale", "merchant", "/account/sales/ord_prints", longest],
+    ["shipment-bought", "shipper", "/account/shipments/shp_prints", longest],
+    ["shipment-sold", "shipper", sales + "/shp_prints", longest],
+    ["packing", "shipper", sales + "/shp_prints/packing", longest, "Packed 1 x Pikachu, " + longest],
+    ["slip-letter", "shipper", printedSlip + "letter", longest],
+    ["slip-thermal", "shipper", printedSlip + "thermal-4x6", longest],
   ]) {
     await context.addCookies([
       { name: "chase_sets_session", value: session, url: origin },
@@ -1871,6 +1894,9 @@ async function printings(width, theme, js) {
     const said = shown.first();
     await expect(said).toBeVisible();
     if (control) await expect(main.getByLabel(control, { exact: true }).first()).toBeVisible();
+    if (name === "purchase") {
+      await expect(main.getByAltText("Acidic Slime, Foil evidence", { exact: true }).first()).toBeVisible();
+    }
     const fits = await said.evaluate((el) => {
       const words = document.createRange();
       words.selectNodeContents(el);
@@ -1892,12 +1918,16 @@ async function printedSlips() {
   const page = await context.newPage();
   const labels = sales + "/postage/documents?batch=123e4567-e89b-42d3-a456-426614174000";
   const shipments = sales + "/packing-slips?shipmentIds=shp_done,shp_two";
-  // Each prints two slips. The first label's cards do not fit on one 4x6 sheet, so it goes on to a second.
+  const long = sales + "/packing-slips?shipmentIds=shp_prints,shp_done";
+  // Each prints two slips. The first label's cards do not fit on one 4x6 sheet, so it goes on to a second, and so
+  // do the first shipment's when each says its printing.
   for (const [session, path, format, paper, sheets] of [
     ["stock_shipper", labels, "letter", "612x792", 2],
     ["stock_shipper", labels, "thermal-4x6", "288x432", 3],
     ["shipper", shipments, "letter", "612x792", 2],
     ["shipper", shipments, "thermal-4x6", "288x432", 2],
+    ["shipper", long, "letter", "612x792", 2],
+    ["shipper", long, "thermal-4x6", "288x432", 3],
   ]) {
     await context.addCookies([{ name: "chase_sets_session", value: session, url: origin }]);
     await visit(page, `${path}&format=${format}`);
@@ -1910,10 +1940,86 @@ async function printedSlips() {
     );
     assert.deepEqual(pages, Array(sheets).fill(paper), `${path} prints only its slips as ${format}`);
   }
+  // On paper too, each card says which printing goes in the package, inside its sheet. The 4x6 slip takes two pages.
+  await page.emulateMedia({ media: "print" });
+  for (const [format, width, height] of [
+    ["letter", 816, 1056],
+    ["thermal-4x6", 384, 2 * 576],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await visit(page, printedSlip + format);
+    const slip = page.locator("[data-packing-slip-page]");
+    await expect(slip).toHaveCount(1);
+    for (const printing of ["Nonfoil", "Foil", "Premium Parallel Set - Master Ball"]) {
+      await expect(slip.getByText(printing, { exact: true })).toBeInViewport({ ratio: 1 });
+    }
+    const cut = await slip.evaluate((sheet) => sheet.scrollHeight - sheet.clientHeight);
+    assert.ok(cut <= 1, `Nothing on the ${format} slip is cut off, but ${cut} px are`);
+    const theme = await page.evaluate(() => document.documentElement.dataset.theme ?? "light");
+    await capture(page, "printing-slip-paper-" + format, theme);
+  }
+  await page.emulateMedia({ media: "screen" });
+  // A slip is paper on screen too, so in dark mode, chosen here or by the device, every word, line and fill of its
+  // sheet is what light mode gives it.
+  for (const [name, session, path] of [
+    ["packing", "shipper", printedSlip + "letter"],
+    ["packing-thermal", "shipper", printedSlip + "thermal-4x6"],
+    ["label", "stock_shipper", labels + "&format=letter"],
+  ]) {
+    const drawn = [];
+    for (const [mode, device] of [
+      ["light", "light"],
+      ["dark", "light"],
+      ["system", "dark"],
+    ]) {
+      await context.addCookies([
+        { name: "chase_sets_session", value: session, url: origin },
+        { name: "chase_sets_color_mode", value: mode, url: origin },
+      ]);
+      await page.emulateMedia({ colorScheme: device });
+      await page.setViewportSize({ width: 816, height: 1056 });
+      await visit(page, path);
+      const scheme = await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme);
+      assert.equal(scheme, mode === "light" ? "light" : "dark", `${path} is drawn in ${mode} mode`);
+      const sheet = page.locator("main [data-format] > article, main [data-format] > article *");
+      drawn.push(
+        await sheet.evaluateAll((parts) =>
+          parts.map((el) => {
+            const { color, backgroundColor, borderBottomColor } = getComputedStyle(el);
+            return `${el.localName}.${el.className}: ${color} on ${backgroundColor}, ${borderBottomColor}`;
+          }),
+        ),
+      );
+      if (mode === "dark") await capture(page, "slip-sheet-" + name, "dark");
+    }
+    const [light, dark, system] = drawn;
+    assert.match(light[0], /^article.* on rgb\(255, 255, 255\)/);
+    assert.deepEqual(dark, light, `${path} in dark mode`);
+    assert.deepEqual(system, light, `${path} on a dark device`);
+    await printsAsInLight(browser, origin, name + "-slip", session, (paper) => visit(paper, path));
+  }
   await context.close();
 }
+
+// The pick list stays dark on screen and is pulled from on paper: the list being counted, and its print view.
+async function printedPickList() {
+  const button = (page, name) => page.locator("main").getByRole("button", { name, exact: true });
+  const counting = async (page) => {
+    await visit(page, sales + "/pick-list");
+    await button(page, "Start picking").click();
+    await expect(page.locator("main progress")).toBeVisible();
+  };
+  await printsAsInLight(browser, origin, "pick-list-counting", "shipper", counting);
+  await printsAsInLight(browser, origin, "pick-list", "shipper", async (page) => {
+    await counting(page);
+    await button(page, "Print view").click();
+    await expect(button(page, "Print pick list")).toBeVisible();
+  });
+}
+
 try {
   await printedSlips();
+  await printedPickList();
   await searchStock(390, "light", false);
   for (const width of [320, 390, 1280]) {
     for (const theme of ["dark", "light"]) await searchStock(width, theme, true);

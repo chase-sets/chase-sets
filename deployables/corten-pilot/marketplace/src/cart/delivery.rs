@@ -134,7 +134,7 @@ pub(crate) async fn delivered(
                 if !same {
                     return action.patch(html! { <views::ChangedSummary t={req.t()} /> });
                 }
-                action.patch(html! { <views::OrderSummary t={req.t()} screen={screen} document={false} /> })
+                action.patch(html! { <views::OrderSummary t={req.t()} screen={screen} paused={false} document={false} /> })
             }
         },
         || async {

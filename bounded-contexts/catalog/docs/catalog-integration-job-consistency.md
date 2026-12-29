@@ -16,6 +16,8 @@ Catalog owns consistency for provider profile lifecycle work, integration jobs, 
 ## Retry And Resume
 
 - Worker turns are bounded. Each successful turn persists progress and mixed outcomes before releasing the claim.
+- An import over several sets takes one set per turn and each set once per job. It ends when every requested set has an outcome; a failed set stays in the result, so the job ends as `partial`.
+- A turn that records a new outcome resets the job's attempts in the statement that saves the outcome. The attempt limit therefore ends a job after ten turns in a row without progress, however many sets or observations it covers.
 - Retrying an import requeues the same durable job id, preserves the snapshotted profile, keeps successful expansion or target outcomes, and prunes failed outcomes so only failed provider work runs again.
 - Resuming an import requeues the same durable job only when it is queued or the running claim is stale. A live running claim returns the current job snapshot instead of creating duplicate provider work.
 - Cancelling an import marks the durable job as failed with operator status `cancelled`, clears live claims, records a status event, and leaves successful mixed outcomes visible for audit. Completed jobs and unsupported actions fail closed.

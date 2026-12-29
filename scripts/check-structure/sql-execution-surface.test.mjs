@@ -4,12 +4,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import ts from "@chase-sets/typescript-compiler-api";
 import { afterEach, describe, expect, it } from "vitest";
-import { formatSqlPartition, sqlPartitionPath } from "./sql-execution-surface-partition-format.mjs";
 import {
   SANCTIONED_SQL_RECEIVER_RESOLUTION,
   classifySqlExecutionSurface,
   deriveChangedSqlExecutionFiles,
-  exceptionalSqlPartition,
   listNonTestTypeScriptModules,
   runSqlExecutionSurfaceGuard,
 } from "./sql-execution-surface.mjs";
@@ -31,10 +29,13 @@ function classify(files, root = repoRoot) {
 }
 
 function partitionFromFiles(root, files) {
-  const result = classifySqlExecutionSurface({ repoRoot: root, files });
+  const { modules, unresolvedMemberRoots } = classify(files, root);
+  const withOutcome = (outcome) => modules.filter((module) => module.outcome === outcome).map((module) => module.file);
   return {
-    ...exceptionalSqlPartition(files, result),
-    notSql: result.modules.filter((module) => module.outcome === "not-sql").map((module) => module.file),
+    sqlExecuting: withOutcome("sql-executing"),
+    unprovableForm: withOutcome("unprovable-form"),
+    notSql: withOutcome("not-sql"),
+    unresolvedMemberRoots,
   };
 }
 
@@ -741,7 +742,7 @@ describe("SQL execution diff scope fail-closed controls", () => {
       "bounded-contexts/payments/tests/account-payment-route.test.tsx",
       ...surviving,
       "packages/design-system/src/theme/retired-adapter.ts",
-      "scripts/check-structure/sql-execution-surface-partition.json",
+      "scripts/check-structure/retired-inventory.json",
     ];
     const result = runSqlExecutionSurfaceGuard({ repoRoot: root, changedFilesJson: JSON.stringify(changedFiles) });
     expect(result.modules.map((module) => module.file)).toEqual(surviving);
@@ -933,57 +934,12 @@ describe("repository-wide SQL execution partition", () => {
     expect(classified.modules.map((module) => module.file)).toEqual(inventory);
     expect(classified.modules.find((module) => module.file === harmless)?.outcome).toBe("not-sql");
     expect(classified.modules.find((module) => module.file === executor)?.outcome).toBe("unprovable-form");
-    expect(exceptionalSqlPartition(inventory, classified).unprovableForm).toEqual([executor]);
     expect(() => classify([...files, "packages/missing.ts"], root)).toThrowError(
       expect.objectContaining({ code: "SQL_INVENTORY_MISSING" }),
     );
     expect(() => classify([...files, harmless], root)).toThrowError(
       expect.objectContaining({ code: "SQL_INVENTORY_DUPLICATE" }),
     );
-  });
-
-  it("rejects incomplete, unknown, and drifted exceptional projections", () => {
-    const files = ["packages/a.ts", "packages/b.ts"];
-    const modules = files.map((file) => ({ file, outcome: "not-sql", calls: [] }));
-    const result = { modules, unresolvedMemberRoots: { count: 0, fileList: [], fileCounts: {} } };
-    const baseline = JSON.stringify(exceptionalSqlPartition(files, result));
-    expect(
-      JSON.stringify(
-        exceptionalSqlPartition([...files, "packages/c.ts"], {
-          ...result,
-          modules: [...modules, { file: "packages/c.ts", outcome: "not-sql", calls: [] }],
-        }),
-      ),
-    ).toBe(baseline);
-    for (const outcome of ["sql-executing", "unprovable-form"]) {
-      const changed = { ...result, modules: [{ ...modules[0], outcome }, modules[1]] };
-      expect(JSON.stringify(exceptionalSqlPartition(files, changed))).not.toBe(baseline);
-    }
-    expect(() => exceptionalSqlPartition(files, { ...result, modules: modules.slice(1) })).toThrow();
-    expect(() => exceptionalSqlPartition(files, { ...result, modules: [...modules, modules[0]] })).toThrow();
-    expect(() =>
-      exceptionalSqlPartition(files, { ...result, modules: [{ ...modules[0], outcome: "unknown" }, modules[1]] }),
-    ).toThrow();
-    const unresolved = {
-      ...result,
-      unresolvedMemberRoots: { count: 2, fileList: [files[0]], fileCounts: { [files[0]]: 2 } },
-    };
-    expect(JSON.stringify(exceptionalSqlPartition(files, unresolved))).not.toBe(baseline);
-    expect(() =>
-      exceptionalSqlPartition(files, {
-        ...unresolved,
-        unresolvedMemberRoots: { ...unresolved.unresolvedMemberRoots, count: 3 },
-      }),
-    ).toThrow();
-    for (const mutant of [
-      { ...exceptionalSqlPartition(files, result), sqlExecuting: [files[0]] },
-      { ...exceptionalSqlPartition(files, result), unprovableForm: ["packages/stale.ts"] },
-      {
-        ...exceptionalSqlPartition(files, unresolved),
-        unresolvedMemberRoots: { count: 1, fileCounts: { [files[0]]: 1 } },
-      },
-    ])
-      expect(JSON.stringify(mutant)).not.toBe(baseline);
   });
 
   it("measures the exact three-module and enforcement-neutral partition transition", () => {
@@ -1057,12 +1013,30 @@ describe("repository-wide SQL execution partition", () => {
     );
   }, 120_000);
 
-  it("keeps the committed partition equal to fresh tracked-inventory classification", async () => {
-    const files = listNonTestTypeScriptModules(repoRoot);
-    const result = classify(files);
-    expect(result.modules.map((module) => module.file)).toEqual(files);
-    const actual = exceptionalSqlPartition(files, result);
-    const expected = readFileSync(sqlPartitionPath, "utf8");
-    expect(await formatSqlPartition(actual)).toBe(expected);
+  it("finds no violation in any tracked module", () => {
+    const result = runSqlExecutionSurfaceGuard({ repoRoot });
+    expect(result.modules.map((module) => module.file)).toEqual(listNonTestTypeScriptModules(repoRoot));
+    expect(result.modules.some((module) => module.outcome === "sql-executing")).toBe(true);
+    expect(result.violations).toEqual([]);
   }, 120_000);
+
+  it("reports a violation in a tracked module that the changed-file list does not name", () => {
+    const root = createContractRepo();
+    const planted = "packages/opaque/unchanged.ts";
+    mkdirSync(path.dirname(path.join(root, planted)), { recursive: true });
+    writeFileSync(path.join(root, planted), 'export async function run(db) { await db.query("select 1"); }\n');
+    execFileSync("git", ["init", "--quiet"], { cwd: root, stdio: "pipe" });
+    execFileSync("git", ["add", planted], { cwd: root, stdio: "pipe" });
+
+    const previous = process.env.CHANGED_FILES_JSON;
+    process.env.CHANGED_FILES_JSON = JSON.stringify(["README.md"]);
+    try {
+      expect(runSqlExecutionSurfaceGuard({ repoRoot: root }).violations).toEqual([
+        expect.stringContaining(`${planted}:1`),
+      ]);
+    } finally {
+      if (previous === undefined) delete process.env.CHANGED_FILES_JSON;
+      else process.env.CHANGED_FILES_JSON = previous;
+    }
+  });
 });

@@ -1161,13 +1161,17 @@ export type IntegrationJobServices = Readonly<{
     includeOperationalGates?: boolean;
     acceptedScopeMappings?: readonly CatalogSyncAcceptedScopeMapping[];
   }) => Promise<CatalogSyncProviderParticipationPreview>;
+  /** The preview's selected units that `enqueueCatalogSyncRun` refuses unless a batch applied its credit limit. */
+  listCatalogSyncUnitsNeedingCreditLimit: (
+    preview: CatalogSyncProviderParticipationPreview,
+  ) => Promise<readonly string[]>;
   enqueueCatalogSyncRun: (input: {
     scope: CatalogSyncScope;
     context: EventStoreContext;
     dispatchKey?: string;
     /** The operator chose to import again at this time: nothing a unit settled before it is reused. */
     importAgainSince?: string;
-    /** Set by a batch, whose confirmed plan held the credits against its limit. Without it, importing again refuses providers that spend them. */
+    /** Set by a batch, whose confirmed plan held the credits against its limit. Without it, a sync that would spend them is refused. */
     creditLimitApplied?: true;
   }) => Promise<CatalogSyncRun>;
   getCatalogSyncRun: (input: { syncRunId: string; context: EventStoreContext }) => Promise<CatalogSyncRun | null>;

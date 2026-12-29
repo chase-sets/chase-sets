@@ -10,18 +10,30 @@ struct Pair {
 
 /// The first value of a name counts. A name with no `=` has the empty text.
 #[derive(Debug, Default, Eq, PartialEq)]
-pub struct Query(Vec<Pair>);
+pub struct Query {
+    raw: String,
+    pairs: Vec<Pair>,
+}
 
 impl Query {
     pub fn parse(raw: Option<&str>) -> Self {
-        let pairs = raw.unwrap_or_default().split('&').filter_map(|pair| {
+        let raw = raw.unwrap_or_default();
+        let pairs = raw.split('&').filter_map(|pair| {
             let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
             (!name.is_empty()).then(|| Pair {
                 name: decoded(name),
                 value: decoded(value),
             })
         });
-        Self(pairs.collect())
+        Self {
+            raw: raw.to_owned(),
+            pairs: pairs.collect(),
+        }
+    }
+
+    /// The query as it was sent, for a route that does not read it as Hono does.
+    pub fn raw(&self) -> &str {
+        &self.raw
     }
 
     /// `c.req.query(name)`: the first one, by the decoded name alone.
@@ -31,7 +43,7 @@ impl Query {
 
     /// `c.req.queries(name)`: every value of a name, by the decoded name alone.
     pub fn all(&self, name: &str) -> impl Iterator<Item = &str> {
-        let named = self.0.iter().filter(move |pair| pair.name == name);
+        let named = self.pairs.iter().filter(move |pair| pair.name == name);
         named.map(|pair| pair.value.as_str())
     }
 
@@ -109,6 +121,7 @@ mod tests {
             assert_eq!(Query::parse(Some(raw)).get("a"), value, "{raw}");
         }
         assert_eq!(Query::parse(None).get("a"), None);
+        assert_eq!(Query::parse(Some("a=%41+&&b")).raw(), "a=%41+&&b");
         // And `c.req.query().a`.
         let both = Query::parse(Some("%61=1&a=2"));
         assert_eq!((both.get("a"), both.decoded("a")), (Some("1"), Some("1")));
