@@ -72,5 +72,5 @@ it("maps every theme key back to the token it reads", () => {
     return token !== undefined && values.has(token) && values.get(token) !== value;
   });
   expect(crossed).toEqual([]);
-  expect(values.get("--chase-logo-start")).toBe(chaseLogoVar("start"));
+  for (const stop of chaseLogoStops) expect(values.get(chaseLogoProperty(stop))).toBe(chaseLogoVar(stop));
 });
