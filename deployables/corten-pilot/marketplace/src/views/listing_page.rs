@@ -256,7 +256,7 @@ fn listing_kept_parts(t: ListingMsg, p: Pilot, listing: &PublicListing) -> Vec<S
 }
 
 /// Keep the inspected header independent of the purchase form's fresh submit key.
-pub(crate) fn listing_live_parts(t: ListingMsg, p: Pilot, listing: &PublicListing) -> MarketParts {
+pub fn listing_live_parts(t: ListingMsg, p: Pilot, listing: &PublicListing) -> MarketParts {
     let fresh = html! { <Buy t={t} p={p} listing={listing} /> }.to_html();
     MarketParts { kept: listing_kept_parts(t, p, listing), fresh }
 }

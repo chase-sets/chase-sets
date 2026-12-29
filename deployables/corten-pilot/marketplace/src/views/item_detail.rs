@@ -525,7 +525,7 @@ pub fn ItemDetail<'a>(
 
 /// The parts of the page `<corten-live>` draws again on a change to the item: the market
 /// summary, market book, mobile dock and selected seller evidence. Don't replace purchase drafts.
-pub(crate) fn item_live_parts(clock: Clock, t: ItemMsg, screen: &ItemScreen, address: &Address, slug: &str) -> MarketParts {
+pub fn item_live_parts(clock: Clock, t: ItemMsg, screen: &ItemScreen, address: &Address, slug: &str) -> MarketParts {
     let mut kept = vec![
         html! { <MarketSummary t={t} screen={screen} /> }.to_html(),
         html! { <MarketBook t={t} clock={clock} screen={screen} address={address} slug={slug} /> }.to_html(),

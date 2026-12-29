@@ -1343,7 +1343,7 @@ impl Viewing {
 
 /// What a page's live stream draws again.
 #[derive(Default)]
-pub(crate) struct MarketParts {
+pub struct MarketParts {
     /// Each part that is sent only when it differs from the one sent before it, always in the same order.
     pub kept: Vec<String>,
     /// Sent each time: a form with its own submit key, which never reads the same twice.
