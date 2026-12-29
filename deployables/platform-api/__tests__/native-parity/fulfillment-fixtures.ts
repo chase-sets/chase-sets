@@ -53,7 +53,7 @@ const shipment = (of: string, n: number, change: Row = {}) => ({
   updated_at: ago(day + Math.floor(n / 2) * hour),
   ...change,
 });
-const numbered = (n: number, change: Row = {}) => shipment(id("shp", n), n, change);
+export const numbered = (n: number, change: Row = {}) => shipment(id("shp", n), n, change);
 
 const label = {
   shipping_method: "expedited",

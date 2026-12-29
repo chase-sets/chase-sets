@@ -4,7 +4,7 @@ import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/
 import { accounts, id, insert } from "./callers";
 import { ago, day, hour, minute } from "./times";
 
-type Data = Readonly<Record<string, unknown>>;
+export type Data = Readonly<Record<string, unknown>>;
 export type Stored = readonly [type: string, payload: Data];
 /** What is stored at the end of a stream, by whom. */
 export type Appended = Readonly<{ stream: string; events: readonly Stored[]; tenant?: string; account?: string }>;
@@ -19,7 +19,7 @@ const digest = (n: number, seller: string) =>
     .update(`shipment-mutation-key/v1\n${tenant}\n${seller}\n${key(n)}`)
     .digest("hex");
 
-const created = (shipment: string, change: Data = {}): Stored => [
+export const created = (shipment: string, change: Data = {}): Stored => [
   "fulfillment.shipment.created",
   {
     shipmentId: shipment,
@@ -46,7 +46,7 @@ const created = (shipment: string, change: Data = {}): Stored => [
     ...change,
   },
 ];
-const did = (step: string, data: Data = {}): Stored => [`fulfillment.shipment.${step}`, data];
+export const did = (step: string, data: Data = {}): Stored => [`fulfillment.shipment.${step}`, data];
 
 /** Each step leaves a shipment in another status. */
 const steps = [
@@ -85,7 +85,7 @@ export const withHistory = told.map(([shipment]) => shipment);
 export const notTheirs = { tenant: 121, tenants: 122, seller: 123, sellerNow: 124, none: 125 } as const;
 /** Shipments with something stored that nobody writes. */
 export const unreadable = { type: 131, lines: 132, another: 133 } as const;
-const ofStream = (shipment: number | string) => `fulfillment.shipment-${named(shipment)}`;
+export const ofStream = (shipment: number | string) => `fulfillment.shipment-${named(shipment)}`;
 const shipments: readonly Appended[] = [
   ...told.map(([shipment, events]) => ({
     stream: ofStream(shipment),

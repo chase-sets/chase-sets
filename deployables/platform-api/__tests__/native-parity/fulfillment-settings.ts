@@ -257,7 +257,7 @@ export async function afterChanges(bench: Bench) {
   const packing = at(`${bySide.sold}/${id("shp", 101)}/packing/start`, "owner", { method: "POST", headers, body: {} });
   const ask = at(recovery(101), "owner", { headers });
   await compare.same("before packing", 200, ask);
-  await compare.same("packing", 200, packing, relay);
+  await compare.same("packing", 200, packing);
   const { native } = await compare.same("after packing", 200, ask);
   const { status, shipmentStatus } = native.json<Told>();
   compare.note("after packing", status === "succeeded" && shipmentStatus === "packing" ? null : `is ${String(status)}`);

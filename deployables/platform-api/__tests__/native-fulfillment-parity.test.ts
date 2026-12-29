@@ -3,6 +3,7 @@ import { describeParity } from "./native-parity/spec";
 const reads = () => import("./native-parity/fulfillment-reads");
 const changes = () => import("./native-parity/fulfillment-changes");
 const returns = () => import("./native-parity/fulfillment-returns");
+const packing = () => import("./native-parity/fulfillment-packing");
 const settings = () => import("./native-parity/fulfillment-settings");
 
 describeParity(
@@ -27,7 +28,15 @@ describeParity(
     "reads that wait for handled events alone": async () => (await changes()).handledEvents,
     "reads after what the TypeScript API writes": async () => (await settings()).afterChanges,
     "a return after a correction": async () => (await returns()).corrected,
+    "every change of a shipment in every state": async () => (await packing()).everyState,
+    "shipments from the first line to the end": async () => (await packing()).courses,
+    "what a change may say": async () => (await packing()).bodies,
+    "every caller on every change": async () => (await packing()).callers,
+    "shipments and keys nobody may use": async () => (await packing()).histories,
+    "changes that somebody holds up": async () => (await packing()).heldUp,
+    "hosts that die and callers who leave": async () => (await packing()).failures,
     "relayed requests": async () => (await changes()).relayed,
     "everything stored": async () => (await changes()).stored,
+    "many at once": async () => (await packing()).races,
   },
 );

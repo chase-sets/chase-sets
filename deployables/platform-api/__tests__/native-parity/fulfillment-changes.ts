@@ -165,6 +165,7 @@ export async function relayed(bench: Bench) {
     ["a picture of a return", 401, at("/operations/return-intake/evidence/evidence-1", "nobody")],
     ["a return that is taken in", 401, at(`/operations/return-intake/${id("rsh", 1)}/complete`, "nobody", post)],
     ["a label that is bought", 400, at(`${sent(101)}/label/purchase`, "nobody", post)],
+    ["a label that is given back", 400, at(`${sent(101)}/label/void`, "nobody", post)],
     ["a path with a slash at its end", 404, at(`${bySide.bought}/`, "owner")],
     // Nobody escapes a hyphen, so the native host leaves the path to the TypeScript API.
     ["an odd path", 404, at(`${bySide.bought}/no%2Dshipment`, "owner")],
@@ -175,10 +176,16 @@ export async function relayed(bench: Bench) {
   await bench.restart({ PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/account/sales/shipments/command-center" });
   await compare.same("handed back", 200, at(commandCenter, "owner"), relay);
   await compare.same("not handed back", 200, at(sent(101), "owner"));
+  // What one host did under a key, the other finds.
+  const packing = at(`${sent(102)}/packing/start`, "owner", { ...post, headers: { "idempotency-key": key(901) } });
+  await compare.same("a change", 200, packing);
+  await bench.restart({ PLATFORM_API_NATIVE_EXCEPT: "fulfillment:writes" });
+  await compare.same("a change, handed back", 200, packing, relay);
+  await compare.same("a read beside it", 200, at(sent(102), "owner"));
   await bench.restart();
 }
 
-/** Nothing has been written, and nothing private is in what the native host tells others. */
+/** Everything stored is the same on both sides, and nothing private is in what the native host tells others. */
 export async function stored({ compare, databases, fixture, hosts }: Bench) {
   for (const [table, key] of [
     ["fulfillment_shipment_pages", "shipment_id"],
@@ -190,6 +197,7 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["fulfillment_postage_label_operations", "operation_key"],
     ["fulfillment_postage_provider_events", "provider_event_id"],
     ["fulfillment_shipment_tenant_resolutions", "shipment_id"],
+    ["fulfillment_payment_fraud_review_holds", "provider_review_id"],
     ["fulfillment_return_shipment_operator_pages", "return_shipment_id"],
     ["fulfillment_unidentified_return_package_pages", "unidentified_package_id"],
     ["event_store_streams", "stream_id"],
