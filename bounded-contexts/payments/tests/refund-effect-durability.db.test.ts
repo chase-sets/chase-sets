@@ -1584,53 +1584,142 @@ describe("refund reservations survive a processor that fails or does not answer 
     expect(await errors(supportKey)).toEqual(noneHeld);
   });
 
+  const remedyReleased = (remedyId: string, request: string) => ({
+    eventType: "support.support-request.refund-released.v1",
+    payload: {
+      factSchemaVersion: 1,
+      supportRequestId: request,
+      remedyId,
+      idempotencyKey: `release-${remedyId}`,
+      causationId: "fct_trigger",
+      policyVersion: "policy_1",
+      occurredAt: now,
+      coverageId: "cov_1",
+      refundAmount: "10.00",
+      currencyCode: "usd",
+      allocation: {
+        sellerFundedAmount: "4.00",
+        platformFundedAmount: "6.00",
+        currencyCode: "usd",
+        fundingKind: "split",
+      },
+      refundTrigger: "immediate",
+    },
+  });
+  const resolvedForReturn = (request: string, order: string) => ({
+    eventType: "support.support-request.resolved",
+    payload: {
+      supportRequestId: request,
+      orderId: order,
+      resolution: {
+        resolutionType: "return-for-refund",
+        refundAmount: null,
+        summary: "Synthetic return",
+        resolvedAt: now,
+      },
+    },
+  });
+  const remedyAttention = async () => {
+    const result = await pools.payments.query(
+      `SELECT reconciliation_run_id, attention_count, status, summary
+       FROM payments_reconciliation_runs
+       WHERE kind = 'support-remedy-refund-not-made'`,
+    );
+    return result.rows;
+  };
+  const returnRefundReleased = (supportRequestId: string, orderId: string) => [
+    {
+      eventType: "support.support-request.return-delivered",
+      payload: { supportRequestId, orderId, deliveredAt: now, returnRefundReleaseDueAt: now },
+    },
+    {
+      eventType: "support.support-request.return-refund-released",
+      payload: { supportRequestId, orderId, releasedAt: now, releasedByAccountId: null, releasedByRole: "support" },
+    },
+  ];
+
+  it.each(["the return's", "the remedy's own"] as const)(
+    "leaves %s parked refund alone when the remedy is released during a dispute and told again after it",
+    async (parked) => {
+      const orderId = "ord_synthetic_remedy_parked";
+      const supportRequestId = "sup_synthetic_remedy_parked";
+      const stream = "support.support-request-synthetic_remedy_parked";
+      const release = remedyReleased("rmd_synthetic_parked", supportRequestId);
+      const ofReturn = parked === "the return's";
+      const refundId = ofReturn ? refundIdForSupportRequest(supportRequestId) : "rfd_synthetic_parked";
+      const paymentStatus = (status: string) =>
+        pools.payments.query("UPDATE payments_payment_pages SET status = $2 WHERE payment_id = $1", [
+          paymentIdFor(orderId),
+          status,
+        ]);
+      await prepareOrder(orderId, "10.00");
+      const { runner, services } = mount();
+      const tell = async (...events: Parameters<typeof append>[2][number][]) => {
+        await append("platform-operations", stream, events);
+        await drainSubscriptionRunners([runner(supportKey)]);
+      };
+      answer = refuse;
+      await tell(
+        resolvedForReturn(supportRequestId, orderId),
+        ...(ofReturn ? returnRefundReleased(supportRequestId, orderId) : [release]),
+      );
+      await reconcile(services, refundId);
+      const before = await supportEffect(orderId);
+      expect(before).toMatchObject({ refund_id: refundId, status: "manual-review" });
+
+      await paymentStatus("disputed");
+      await tell(release);
+      await paymentStatus("captured");
+      await tell(release);
+
+      expect(await errors(supportKey)).toEqual({ poison: [], blocked: [] });
+      expect(await supportEffect(orderId)).toEqual(before);
+      expect((await remedyAttention()).map(({ summary }) => summary)).toEqual(
+        ofReturn
+          ? [
+              expect.objectContaining({
+                refund_id: refundId,
+                effect_status: "manual-review",
+                reason: "The remedy's refund was not made, because its support request's refund had already ended.",
+              }),
+            ]
+          : [],
+      );
+    },
+  );
+
+  // A release before this rule could leave the return's refund on a failed effect.
+  it("does not take a failed effect that holds another refund for a remedy", async () => {
+    const orderId = "ord_synthetic_remedy_failed";
+    const supportRequestId = "sup_synthetic_remedy_failed";
+    const stream = "support.support-request-synthetic_remedy_failed";
+    await prepareOrder(orderId, "10.00");
+    const { runner } = mount();
+    await append("platform-operations", stream, [
+      resolvedForReturn(supportRequestId, orderId),
+      ...returnRefundReleased(supportRequestId, orderId),
+    ]);
+    await drainSubscriptionRunners([runner(supportKey)]);
+    await pools.payments.query(
+      "UPDATE payments_support_refund_effects SET status = 'failed' WHERE support_request_id = $1",
+      [supportRequestId],
+    );
+    await append("platform-operations", stream, [remedyReleased("rmd_synthetic_failed", supportRequestId)]);
+    await drainSubscriptionRunners([runner(supportKey)]);
+
+    expect(await errors(supportKey)).toEqual({ poison: [], blocked: [] });
+    expect(await supportEffect(orderId)).toMatchObject({
+      refund_id: refundIdForSupportRequest(supportRequestId),
+      status: "failed",
+    });
+    expect(await remedyAttention()).toHaveLength(1);
+    expect(sends).toHaveLength(1);
+  });
+
   it("asks for attention when a remedy is released after another refund took its case", async () => {
     const orderId = "ord_synthetic_remedy_taken";
     const supportRequestId = "sup_synthetic_remedy_taken";
     const stream = `support.support-request-${supportRequestId.replace(/^sup_/, "")}`;
-    const remedyReleased = (remedyId: string, request = supportRequestId) => ({
-      eventType: "support.support-request.refund-released.v1",
-      payload: {
-        factSchemaVersion: 1,
-        supportRequestId: request,
-        remedyId,
-        idempotencyKey: `release-${remedyId}`,
-        causationId: "fct_trigger",
-        policyVersion: "policy_1",
-        occurredAt: now,
-        coverageId: "cov_1",
-        refundAmount: "10.00",
-        currencyCode: "usd",
-        allocation: {
-          sellerFundedAmount: "4.00",
-          platformFundedAmount: "6.00",
-          currencyCode: "usd",
-          fundingKind: "split",
-        },
-        refundTrigger: "immediate",
-      },
-    });
-    const resolvedForReturn = (request: string, order: string) => ({
-      eventType: "support.support-request.resolved",
-      payload: {
-        supportRequestId: request,
-        orderId: order,
-        resolution: {
-          resolutionType: "return-for-refund",
-          refundAmount: null,
-          summary: "Synthetic return",
-          resolvedAt: now,
-        },
-      },
-    });
-    const attention = async () => {
-      const result = await pools.payments.query(
-        `SELECT reconciliation_run_id, attention_count, status, summary
-         FROM payments_reconciliation_runs
-         WHERE kind = 'support-remedy-refund-not-made'`,
-      );
-      return result.rows;
-    };
     await prepareOrder(orderId, "10.00");
     const { runner } = mount();
     await append("platform-operations", stream, [
@@ -1650,11 +1739,11 @@ describe("refund reservations survive a processor that fails or does not answer 
 
     // Told twice, it is one matter for an operator. The refund that was made stays as it is.
     await append("platform-operations", stream, [
-      remedyReleased("rmd_synthetic_late"),
-      remedyReleased("rmd_synthetic_late"),
+      remedyReleased("rmd_synthetic_late", supportRequestId),
+      remedyReleased("rmd_synthetic_late", supportRequestId),
     ]);
     await drainSubscriptionRunners([runner(supportKey)]);
-    expect(await attention()).toEqual([
+    expect(await remedyAttention()).toEqual([
       {
         reconciliation_run_id: "rec_remedy_synthetic_late",
         attention_count: 1,
@@ -1692,7 +1781,7 @@ describe("refund reservations survive a processor that fails or does not answer 
       status: "refund-requested",
     });
     expect(sends).toHaveLength(2);
-    expect(await attention()).toHaveLength(1);
+    expect(await remedyAttention()).toHaveLength(1);
   });
 
   it("ends a support refund for an order with no captured payment, and goes on to the next request", async () => {
