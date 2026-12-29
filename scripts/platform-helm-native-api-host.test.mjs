@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -194,7 +194,10 @@ describe("the platform API's native host in its pod", () => {
       "deployables/platform-api/native/src/wakes.rs",
       "infrastructure/observability/native/src/lib.rs",
       "bounded-contexts/marketplace/features/listings/domain/native-public-gallery/src/lib.rs",
-      ...Object.keys(nativeApiContexts).map((context) => `${crates[context]}/src/routes.rs`),
+      // Wherever its crate names one.
+      ...Object.keys(nativeApiContexts).flatMap((context) =>
+        globSync(`${crates[context]}/src/**/*.rs`).filter((file) => !file.endsWith("tests.rs")),
+      ),
     ].map((file) => readFileSync(file, "utf8").split("#[cfg(test)]\nmod tests")[0]);
     const read = new Set(
       sources.flatMap((source) => [...source.matchAll(/"([A-Z][A-Z0-9_]+)"/gu)].map(([, name]) => name)),
@@ -210,6 +213,7 @@ describe("the platform API's native host in its pod", () => {
           "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS",
           "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED",
           "CATALOG_ASSET_PUBLIC_BASE_URL",
+          "DISCOVERY_SEARCH_EMBEDDINGS",
           "STRIPE_PUBLISHABLE_KEY",
         ]),
       );
