@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { vi } from "vitest";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { EventStore } from "@chase-sets/event-core/event-store";
+import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { ZERO_GLOBAL_POSITION, type EventStoreContext } from "@chase-sets/event-core/storage";
 import type { ResolvedActor } from "@chase-sets/auth-context";
 import { canonicalParticipantRequest, type ParticipantAction } from "../domain/participant-attempt";
@@ -148,7 +149,7 @@ export function actorContext(actor: ResolvedActor): EventStoreContext {
     audit: { forAccountId: actor.accountId as never, performedByUserId: actor.userId as never },
   };
 }
-export function participantFixture(store?: EventStore) {
+export function participantFixture(store?: EventStore, database?: PgQueryable) {
   const memory = createInMemoryEventStore();
   const eventStore = store ?? memory.eventStore;
   let actor: ResolvedActor | null = buyer;
@@ -175,12 +176,14 @@ export function participantFixture(store?: EventStore) {
               ],
             },
           ]
-        : [],
+        : sql.includes("AS delivery_unknown")
+          ? [{ last_delivered_at: null, delivery_unknown: false }]
+          : [],
     })),
   };
   const runtime = createSupportRequestRuntime({
     eventStore,
-    db: db as never,
+    db: database ?? (db as never),
     attachmentStorage: storage,
     now: () => "2026-10-12T12:00:00.000Z",
     checkpointStore: { loadCheckpoint: async () => ZERO_GLOBAL_POSITION, saveCheckpoint: async () => {} },
@@ -210,6 +213,16 @@ export function participantFixture(store?: EventStore) {
       },
       actorContext(asActor),
     );
+  const requestOpen = (body: unknown, key = attemptId) =>
+    app.request("/support-requests", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "Idempotency-Key": key,
+        "X-Support-Request-Hash": requestHash("open-support-request", body),
+      },
+      body: JSON.stringify(body),
+    });
   const lookup = (actionKind: ParticipantAction, body: unknown, targetId?: string, key = attemptId, asActor = buyer) =>
     runtime.getParticipantAttempt({
       actionKind,
@@ -224,6 +237,7 @@ export function participantFixture(store?: EventStore) {
     runtime,
     app,
     executeParticipant,
+    requestOpen,
     lookup,
     storage,
     db,
