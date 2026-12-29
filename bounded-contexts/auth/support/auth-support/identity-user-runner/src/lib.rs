@@ -116,14 +116,12 @@ pub const LINK_OWNER_SQL: &str = r#"SELECT user_id FROM auth_identity_user_socia
 /// Suspended and reactivated, as `transitionStatus` renders them.
 pub const STATUS_SQL: &str =
     r#"UPDATE auth_identity_users SET status = $1, updated_at = $2 WHERE user_id = $3"#;
-/// `syncUserEmailLookups`: the user's email lookups are cleared first.
-pub const EMAIL_DELETE_SQL: &str = r#"DELETE FROM auth_identity_user_emails WHERE user_id = $1"#;
-/// `syncUserPhoneLookups`: the user's phone lookups are cleared first.
-pub const PHONE_DELETE_SQL: &str = r#"DELETE FROM auth_identity_user_phones WHERE user_id = $1"#;
 /// `syncUserEmailLookups`'s upsert as the incumbent renders it for one row.
 /// It sends every row in one statement; this port sends the same rows one
 /// statement each, in the same order, as the shared handler prepares only
 /// fixed text. The rows have distinct keys, so the rows written are the same.
+/// A row another user holds moves only when this user verified it and that one
+/// did not.
 pub const EMAIL_SQL: &str = r#"INSERT INTO auth_identity_user_emails (
        email,
        user_id,
@@ -136,7 +134,9 @@ pub const EMAIL_SQL: &str = r#"INSERT INTO auth_identity_user_emails (
      SET user_id = EXCLUDED.user_id,
          contact_method_id = EXCLUDED.contact_method_id,
          is_verified = EXCLUDED.is_verified,
-         updated_at = EXCLUDED.updated_at"#;
+         updated_at = EXCLUDED.updated_at
+     WHERE auth_identity_user_emails.user_id = EXCLUDED.user_id
+        OR (EXCLUDED.is_verified AND NOT auth_identity_user_emails.is_verified)"#;
 /// `syncUserPhoneLookups`'s upsert for one row, sent as the email rows are.
 pub const PHONE_SQL: &str = r#"INSERT INTO auth_identity_user_phones (
        phone,
@@ -150,7 +150,9 @@ pub const PHONE_SQL: &str = r#"INSERT INTO auth_identity_user_phones (
      SET user_id = EXCLUDED.user_id,
          contact_method_id = EXCLUDED.contact_method_id,
          is_verified = EXCLUDED.is_verified,
-         updated_at = EXCLUDED.updated_at"#;
+         updated_at = EXCLUDED.updated_at
+     WHERE auth_identity_user_phones.user_id = EXCLUDED.user_id
+        OR (EXCLUDED.is_verified AND NOT auth_identity_user_phones.is_verified)"#;
 
 /// One statement and its binds: `None` is SQL NULL, otherwise the text
 /// node-postgres sends for the incumbent's value.
@@ -283,11 +285,11 @@ struct LookupRow<'a> {
     method: &'a Map<String, Value>,
 }
 
-/// A lookup's method type, its delete, its upsert and its normalizer.
-type Lookup = (&'static str, &'static str, &'static str, fn(&str) -> String);
+/// A lookup's method type, its upsert and its normalizer.
+type Lookup = (&'static str, &'static str, fn(&str) -> String);
 
-/// `syncContactMethodLookups`: clear the user's email lookups and upsert one
-/// row per normalized email, then the same for phones.
+/// `syncContactMethodLookups`: upsert one row per normalized email, then the
+/// same for phones.
 /// `buildContactMethodLookupRows` keeps the last method for each value, in
 /// the order of that last method. Every method's `type` is read, so a null
 /// method throws; a method of the type whose `value` is not a string throws
@@ -299,11 +301,11 @@ pub fn lookup_writes(
     recorded_at: &str,
 ) -> Result<Vec<Statement>, Stop> {
     let lookups: [Lookup; 2] = [
-        ("email", EMAIL_DELETE_SQL, EMAIL_SQL, normalize_email),
-        ("phone", PHONE_DELETE_SQL, PHONE_SQL, normalize_phone),
+        ("email", EMAIL_SQL, normalize_email),
+        ("phone", PHONE_SQL, normalize_phone),
     ];
     let mut built = Vec::new();
-    for (kind, delete, upsert, normalize) in lookups {
+    for (kind, upsert, normalize) in lookups {
         let mut rows: Vec<LookupRow<'_>> = Vec::new();
         for method in methods {
             let fields = match method {
@@ -325,11 +327,10 @@ pub fn lookup_writes(
                 method: fields,
             });
         }
-        built.push((delete, upsert, rows));
+        built.push((upsert, rows));
     }
     let mut out = Vec::new();
-    for (delete, upsert, rows) in built {
-        out.push(Statement::new(delete, vec![Some(user_id.to_owned())]));
+    for (upsert, rows) in built {
         for row in rows {
             out.push(Statement::new(
                 upsert,

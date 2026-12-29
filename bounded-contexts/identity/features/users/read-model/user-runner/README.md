@@ -27,10 +27,12 @@ text with JavaScript's numbers.
   methods, append the new one (absent members left out, as `JSON.stringify`
   drops undefined) or set `verifiedAt` on the object method with that id (and
   remove it when the payload has none), and write them back.
-- Created and both contact handlers then sync the lookups: they delete the
-  user's email rows and upsert one per object method whose `type` is
+- Created and both contact handlers then sync the lookups: they upsert one
+  email row per object method whose `type` is
   `"email"`, keyed by `normalizeEmail(value)`, then the same for phones with
-  `normalizePhoneNumber`, verified unless `verifiedAt` is null.
+  `normalizePhoneNumber`, verified unless `verifiedAt` is null. A row belongs
+  to one user: it moves to another only when that user has verified the value
+  and the holder has not.
 - `auth-method-enabled` and `passkey-registered` add a value to the stored
   list as a unique set; `auth-method-disabled` filters it. Each list is then
   sorted with `localeCompare`.
@@ -89,7 +91,7 @@ incumbent on separate schemas of one disposable database over the same
 stored facts. It compares all four tables, the checkpoint, the ledger and
 quarantine through creation with a primary email, a primary contact method
 and neither, profile updates, contact methods added and verified (with and
-without `verifiedAt`), email and phone lookups that move between users, auth
+without `verifiedAt`), an email and a phone two users add and verify in every order, auth
 methods and passkeys sorted with mixed case and punctuation, password
 credentials, suspension and reactivation, social links replaced and sorted,
 a conflicting link that keeps the first user's view row, an unknown user,

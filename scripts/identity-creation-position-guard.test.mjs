@@ -78,7 +78,7 @@ describe("identity creation position guard real discovery", () => {
     expect(result.report).not.toHaveProperty("excluded");
     expect(result.report.tokens).toEqual([
       { command: "CreateAccount", anchorId: "C1", hitCount: 27, registeredCount: 27, violationCount: 0 },
-      { command: "CreateUser", anchorId: "C2", hitCount: 21, registeredCount: 21, violationCount: 0 },
+      { command: "CreateUser", anchorId: "C2", hitCount: 22, registeredCount: 22, violationCount: 0 },
       {
         command: "GrantMembership",
         anchorId: "C3",
