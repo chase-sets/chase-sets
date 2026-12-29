@@ -7,10 +7,13 @@ mod authored;
 mod authoring;
 mod budget;
 mod bulk;
+mod cancel;
 mod categories;
 mod configuration;
+mod drafts;
 mod dry_runs;
 mod economics;
+mod form;
 mod health;
 mod history;
 #[cfg(test)]
@@ -29,6 +32,7 @@ mod routes;
 mod rules;
 mod shipping_terms;
 mod suggestion;
+mod upload;
 
 pub use routes::CONTEXT;
 

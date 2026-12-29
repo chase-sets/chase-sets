@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { discoverEbayOffers } from "../api/listing-discovery";
+import { EbayAnswerRefused } from "../api/provider-answers";
 import type { ListingCheckpoint as Checkpoint } from "../domain/listing-matches";
 import { matchEbayListings, parseMatchCommand, type Scan, type EbayOffer, type Stock } from "../domain/listing-matches";
 import type { LegacyCensus } from "../domain/legacy-listings";
@@ -678,6 +679,134 @@ describe("Sandbox inventory and offer observations", () => {
     expect(read).toHaveBeenCalledTimes(103);
     expect(read.mock.calls[1]![0]).toMatch(/inventory_item\?limit=100&offset=100$/);
     expect(read.mock.calls.every(([url]) => url.startsWith("https://api.sandbox.ebay.com/"))).toBe(true);
+  });
+  it("reads page numbers and either meaning of a page's size, as eBay documents and as it answers", async () => {
+    const all = Array.from({ length: 101 }, (_, i) => ({ sku: String(i) }));
+    for (const size of [(rows: number) => rows, () => 2]) {
+      const read = vi.fn(async (url: string) => {
+        if (url.includes("offer?")) return { total: 0 };
+        const page = Number(new URL(url).searchParams.get("offset"));
+        const inventoryItems = all.slice(page * 100, page * 100 + 100);
+        return {
+          href: `/sell/inventory/v1/inventory_item?limit=100&offset=${page}`,
+          limit: 100,
+          size: size(inventoryItems.length),
+          total: 101,
+          ...(page ? {} : { next: "/sell/inventory/v1/inventory_item?limit=100&offset=1" }),
+          inventoryItems,
+        };
+      });
+      expect(await discoverEbayOffers(read, grant("fake"), AbortSignal.timeout(3000))).toEqual([]);
+      expect(read.mock.calls[1]![0]).toMatch(/inventory_item\?limit=100&offset=1$/u);
+      expect(read).toHaveBeenCalledTimes(103);
+    }
+    await expect(discover({ ...items, size: 2 }, offers)).rejects.toThrow("incomplete");
+  });
+  it("shows a listing whose condition eBay left partly out, holds its stock and never links it", async () => {
+    const stated = (...descriptors: object[]) => ({
+      ...items,
+      inventoryItems: [
+        {
+          ...inventory,
+          conditionDescriptors: [
+            { name: "27501", values: ["275010"] },
+            { name: "27502", values: ["275020"] },
+            ...descriptors,
+          ],
+        },
+      ],
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      for (const [answer, part] of [
+        [stated({ name: "27503" }), "27503"],
+        [stated({ name: "27503", additionalInfo: "" }), "27503"],
+        [stated({ name: "27503", values: ["SECRET-1"] }), "27503"],
+        [stated({ name: "40009", values: [] }), "40009"],
+        [stated({ name: "40009", values: ["1", "2"] }), "40009"],
+      ] as const) {
+        warn.mockClear();
+        const [seen] = await discover(answer, offers);
+        expect(seen).toMatchObject({ listingId: "123", certificate: null, supported: false });
+        const copy = { ...item, graded: true, certificate: "777", condition: seen!.condition };
+        expect(scan([seen!], [copy])).toMatchObject({ scan: { heldItems: ["item"], assigned: [] } });
+        expect(warn.mock.calls).toEqual([
+          ["[channels] a condition on eBay could not be read", expect.objectContaining({ items: 1, part })],
+        ]);
+        expect(JSON.stringify(warn.mock.calls)).not.toContain("SECRET");
+      }
+    } finally {
+      warn.mockRestore();
+    }
+  });
+  it("takes eBay's word that a SKU has no offer, except for one that is linked", async () => {
+    const refused = (status: number, ...errorIds: number[]) =>
+      new EbayAnswerRefused("provider-unavailable", status, errorIds);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const run = (error: Error, prior: Scan["assigned"] = []) =>
+        discoverEbayOffers(
+          async (url) => {
+            if (url.includes("inventory_item")) return items;
+            throw error;
+          },
+          grant("fake"),
+          AbortSignal.timeout(2000),
+          { save: async () => {}, prior, skus: {}, previousSkus: {} },
+        );
+      expect(await run(refused(404, 25713))).toEqual([]);
+      expect(warn).not.toHaveBeenCalled();
+      const [seen] = await discover(items, offers);
+      const { assigned } = scan([seen!], [item]).scan;
+      for (const [error, prior, says] of [
+        [refused(404, 25713), assigned, { status: 404, errorIds: "25713" }],
+        [refused(404), [], { status: 404, errorIds: "" }],
+        [refused(500, 25001), [], { status: 500, errorIds: "25001" }],
+        [new TypeError("fetch failed"), [], { reason: "TypeError" }],
+      ] as const) {
+        warn.mockClear();
+        await expect(run(error, [...prior])).rejects.toBe(error);
+        expect(warn.mock.calls).toEqual([
+          [
+            "[channels] a seller's eBay offers could not be read",
+            expect.objectContaining({ part: "offers", received: 0, ...says }),
+          ],
+        ]);
+      }
+    } finally {
+      warn.mockRestore();
+    }
+  });
+  it("accepts numbers for eBay's identifiers and a lot size that says there is no lot", async () => {
+    for (const lotSize of [undefined, null, 0, 1])
+      expect(
+        await discover(items, {
+          total: 1,
+          offers: [{ ...published, offerId: 900, listing: { ...published.listing, listingId: 123 }, lotSize }],
+        }),
+      ).toMatchObject([{ offerId: "900", listingId: "123", supported: true }]);
+  });
+  it("names the part of an answer that stopped it, never a value", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const changed = (change: object) => ({ total: 1, offers: [{ ...published, ...change }] });
+      for (const [answer, part, found] of [
+        [{ offers: [published] }, "offers.total", "undefined"],
+        [{ total: 1, offers: [] }, "offers.next", "0 of 1, without another page"],
+        [{ total: 1, offers: null }, "offers", "total number, offers null"],
+        [{ ...offers, size: 0 }, "offers.size", "number, not 1"],
+        [changed({ sku: "SECRET" }), "offers.sku", "string, not the one asked for"],
+        [changed({ listing: undefined, "SECRET SKU": 1 }), "offers.listing", expect.stringContaining("offerId string")],
+        [changed({ listing: { listingStatus: "ACTIVE" } }), "offers.listing.listingId", "listingStatus string"],
+      ] as const) {
+        warn.mockClear();
+        await expect(discover(items, answer)).rejects.toThrow("incomplete");
+        expect(warn.mock.calls).toEqual([["[channels] a seller's eBay offers could not be read", { part, found }]]);
+        expect(JSON.stringify(warn.mock.calls)).not.toContain("SECRET");
+      }
+    } finally {
+      warn.mockRestore();
+    }
   });
   it("refuses incomplete or mixed pages and does not follow provider links", async () => {
     for (const [first, second] of [
