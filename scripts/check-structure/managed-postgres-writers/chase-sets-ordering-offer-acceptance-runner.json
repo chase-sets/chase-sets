@@ -4,14 +4,14 @@
   "manifest": "d8d3912c4f08bde9fd2090cbc8573978335158d843772ab9c05ca7ab2062f682",
   "consumers": {
     "examples/ordering_offer_acceptance_runner_parity.rs": "5e89ba62669e696e41da3c5de1e7651b184ac0dc876c7c9a53b91a48a02caf0c",
-    "src/address.rs": "f070a5a683e44f1d8b69edb898211508580e1e756b12cf1d585bf1a6213e096f",
+    "src/address.rs": "f26e69681ee44ed848d639928e131b8978b90716c416d7c630247022cbac7d4e",
     "src/ended.rs": "002aecccfc8e31d5ba3155a6a416c4ac7833b1160b76ffac8c8dd575bd93c8a9",
     "src/lib.rs": "ff589f8b46340b614fccf9b66a98c4e94ef1f6202907df889dff2d9d81fa8279",
-    "src/money.rs": "deef492a2388de040381ac96c48d25bfcbbd1c108726ff04cfd2d6829c7a0f7b",
-    "src/order.rs": "a27e87e14637710db5264aa2aa344b59de0920d6c8cebda5513519c8bfbbe2c6",
-    "src/plan.rs": "8ec88bf1009c55701a0f9ec88d8dd03c39dd6b85191b9fdd443afeb736f0337a",
-    "src/postgres.rs": "169aacddf369e7c4c694e652724517a059ccbad759b2ce50a47893a1ff1dcdbe",
-    "src/rates.rs": "5a875770e3e2c722a7052ba2b20941084acd0b010329341d3f3e844467a44112",
-    "src/tests.rs": "0b4611525ef9b1ea22c78c8ab623ee1e6d53cdf7e23f7a51dd5ad732aa175625"
+    "src/money.rs": "ec912ee7bab7b998e63ffb1ce7b3ff90a0d9dcb8e1da97a3b8dd9583096000f4",
+    "src/order.rs": "0542063959a52c4ac0082ac330f8543414e6c1450c9108ed4130fab14d30c996",
+    "src/plan.rs": "dc52a1442f195e0b8fa9ea56d2390b086b3e593dce307c714b51c704ea52b739",
+    "src/postgres.rs": "642d67682474ece6536f5e4d7a324b6576b6bd716ec7e15f52c3d7db5ae8c6d7",
+    "src/rates.rs": "1e08bcf200072d678b74f961c07cd10baf9ad87db5c14f6c407b035cc1302f54",
+    "src/tests.rs": "aa9bb2def74f9bbfa101bdc0106b18261a43cde93dcf8793bfd3b3374208e9c1"
   }
 }

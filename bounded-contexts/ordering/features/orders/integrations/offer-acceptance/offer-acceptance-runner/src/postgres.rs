@@ -4,7 +4,7 @@ use crate::{
     OfferBatch, REPLAY, SOURCE_TYPE, Stop, Supply, Turn, accept, batch_size,
     ended::{END_SQL, End, RECORDED_SQL, Recorded, ends},
     ended_key, explain,
-    order::{Group as Shared, Ids, Terms, events, groups},
+    order::{Group as Shared, Ids, Reservation, Terms, events, groups},
     plan::{Listing, Offer, Usage, price, trimmed},
     present,
     rates::{self, Rates},
@@ -564,7 +564,10 @@ async fn create(
     let terms = Terms {
         policy: Policy::stored(policy.as_ref()).map_err(|stop| stopped(stop.into()))?,
         rates: Rates::stored(first(&rates)?).map_err(stopped)?,
+        source_type: SOURCE_TYPE,
         source,
+        option: "standard",
+        authenticity: None,
         now,
         card_variants: card_variants(handler, offers).await?,
     };
@@ -590,11 +593,21 @@ async fn create(
         let mut minted = Vec::with_capacity(group.drafts.len());
         for draft in &group.drafts {
             let order = handler.mint("ord").await?;
-            let mut parts = Vec::with_capacity(draft.lines.len());
-            for _ in &draft.lines {
-                parts.push((handler.mint("oli").await?, handler.mint("rsv").await?));
+            let (mut lines, mut reservations) = (Vec::new(), Vec::new());
+            for line in &draft.lines {
+                lines.push(handler.mint("oli").await?);
+                reservations.push(Reservation {
+                    id: handler.mint("rsv").await?,
+                    item: line.item.clone(),
+                    quantity: line.quantity,
+                    hold: None,
+                });
             }
-            minted.push(Ids { order, parts });
+            minted.push(Ids {
+                order,
+                lines,
+                reservations,
+            });
         }
         claim(handler, &group, &minted, &terms.source).await?;
         for (draft, ids) in group.drafts.iter().zip(&minted) {
