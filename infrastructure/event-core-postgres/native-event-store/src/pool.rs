@@ -6,7 +6,7 @@
 //! closed, which rolls the transaction back. The server first works on a statement it was sent to its
 //! end, so such a connection counts among the pool's until it has ended.
 
-use crate::room::{Counted, Rows, Weight, give_up};
+use crate::room::{self, Counted, Rows, Weight, give_up};
 use chase_sets_managed_postgres::{ManagedClient, PeerLoss, connect_noticing};
 use futures_core::Stream;
 use std::{
@@ -162,6 +162,7 @@ impl Pool {
     /// A connection for one use, kept until it is dropped.
     pub async fn session(&self) -> Result<Session, DbError> {
         let shared = &self.shared;
+        let mut has_slot = false;
         let open = async {
             let slot = shared
                 .slots
@@ -169,6 +170,7 @@ impl Pool {
                 .acquire_owned()
                 .await
                 .map_err(|_| DbError::Unavailable)?;
+            has_slot = true;
             let connection = match shared.spare() {
                 Some(connection) => connection,
                 None => Connection::open(&shared.target).await?,
@@ -180,9 +182,13 @@ impl Pool {
                 state: State::Clear,
             })
         };
-        tokio::time::timeout(shared.limits.wait, open)
-            .await
-            .map_err(|_| DbError::Unavailable)?
+        let opened = tokio::time::timeout(shared.limits.wait, open).await;
+        opened.unwrap_or_else(|_| {
+            if !has_slot {
+                room::finds_no_connection();
+            }
+            Err(DbError::Unavailable)
+        })
     }
 
     /// Whether the database answers a statement now.
@@ -240,6 +246,14 @@ impl Session {
         connection.client.client()
     }
 
+    /// Notes a statement that is stored as soon as it has run. One that begins with `SELECT` stores
+    /// nothing here, and one in a transaction only with its commit.
+    fn sends(&self, sql: &str) {
+        if self.state == State::Clear && !sql.trim_start().starts_with("SELECT") {
+            room::sends();
+        }
+    }
+
     /// Runs one exchange, leaving the session `Busy` if its caller gives up before the answer.
     async fn exchange<T>(
         &mut self,
@@ -270,6 +284,7 @@ impl Session {
         params: &[Param<'_>],
         weight: Weight,
     ) -> Result<Vec<Row>, DbError> {
+        self.sends(sql);
         let then = self.state;
         let ask = async |client: &tokio_postgres::Client| {
             let given = params.iter().map(|(value, ty)| (*value, ty.clone()));
@@ -298,6 +313,7 @@ impl Session {
 
     /// The number of rows the statement wrote.
     pub async fn execute(&mut self, sql: &str, params: &[Param<'_>]) -> Result<u64, DbError> {
+        self.sends(sql);
         let then = self.state;
         self.exchange(async |client| client.execute_typed(sql, params).await, then)
             .await
@@ -307,6 +323,8 @@ impl Session {
     /// returns their rows as text. A `SET LOCAL` in it ends with it. It takes no parameters, so
     /// `sql` may hold constants and numbers and never a text from a request or a row.
     pub async fn batch(&mut self, sql: &str) -> Result<Vec<SimpleQueryRow>, DbError> {
+        // It may hold several, of any kind.
+        room::sends();
         let then = self.state;
         let answers = self
             .exchange(async |client| client.simple_query(sql).await, then)
@@ -349,6 +367,7 @@ impl Session {
             // PostgreSQL answers a COMMIT of a failed transaction by rolling back without an error.
             return Err(DbError::Refused("25P02".into()));
         }
+        room::sends();
         let answer = self
             .exchange(
                 async |client| client.batch_execute("COMMIT").await,

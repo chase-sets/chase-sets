@@ -10,8 +10,8 @@ use crate::{
     ownership::Ownership,
 };
 use corten::http::{
-    Body, HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode, Uri, header,
-    uri,
+    Body, Bytes, HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode, Uri,
+    header, uri,
 };
 use hyper_util::{
     client::legacy::{Client, connect::HttpConnector},
@@ -26,11 +26,14 @@ use std::{
     task::{Context, Poll},
     time::Duration,
 };
+use tokio::sync::{OwnedSemaphorePermit, oneshot};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Node closes a connection that has been idle for five seconds. Letting go of it first keeps a
 /// request from being written to one that is about to close.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(4);
+/// How long an answer keeps its turn from others when its caller does not take it.
+const TURN_LIMIT: Duration = Duration::from_secs(30);
 
 /// What Kubernetes asks of this process itself, and where Corten answers it. Corten's own paths are
 /// the TypeScript API's too, and callers mean that one, so they are relayed.
@@ -146,18 +149,49 @@ impl Relay {
     }
 }
 
-/// A read as it came, for a handler that leaves it to the TypeScript API. Its body is left out: the
-/// first request has it, and nothing there reads one.
-fn again(request: &Request) -> Option<Request> {
-    if !matches!(*request.method(), Method::GET | Method::HEAD) {
-        return None;
-    }
+/// A request as it came, for a handler that leaves it to the TypeScript API. The first request has its
+/// body: nothing reads that of a read, and that of a write comes back with [`HandedOver`].
+fn again(request: &Request) -> Request {
     let mut again = Request::new(Body::empty());
     *again.method_mut() = request.method().clone();
     *again.uri_mut() = request.uri().clone();
     *again.headers_mut() = request.headers().clone();
     again.headers_mut().remove(header::CONTENT_LENGTH);
-    Some(again)
+    again
+}
+
+/// The response with a body that keeps the turn until it has ended or was dropped.
+fn during(turn: Arc<OwnedSemaphorePermit>, response: Response) -> Response {
+    struct InTurn {
+        body: Body,
+        #[expect(dead_code, reason = "held for its drop")]
+        until_ended: oneshot::Sender<()>,
+    }
+    impl http_body::Body for InTurn {
+        type Data = Bytes;
+        type Error = <Body as http_body::Body>::Error;
+
+        fn poll_frame(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+        ) -> Poll<Option<Result<http_body::Frame<Bytes>, Self::Error>>> {
+            Pin::new(&mut self.body).poll_frame(cx)
+        }
+
+        fn is_end_stream(&self) -> bool {
+            self.body.is_end_stream()
+        }
+
+        fn size_hint(&self) -> http_body::SizeHint {
+            self.body.size_hint()
+        }
+    }
+    let (until_ended, ended) = oneshot::channel();
+    tokio::spawn(async move {
+        let _ = tokio::time::timeout(TURN_LIMIT, ended).await;
+        drop(turn);
+    });
+    response.map(|body| Body::new(InTurn { body, until_ended }))
 }
 
 /// The TypeScript API did not answer. A request that was already written may still have taken
@@ -233,16 +267,21 @@ where
         {
             let relay = self.relay.clone();
             let native = relay.0.native.clone();
-            let again = again(&request);
+            let mut again = again(&request);
             request.extensions_mut().insert(Matched { native, owned });
             let answering = self.inner.call(request);
             return Box::pin(async move {
-                let response = answering.await?;
-                let is_handed_over = response.extensions().get::<HandedOver>().is_some();
-                Ok(match again {
-                    _ if !is_handed_over => response,
-                    Some(request) => relay.forward(request).await,
-                    None => errors::internal(),
+                let mut response = answering.await?;
+                let Some(HandedOver { body, turn }) = response.extensions_mut().remove() else {
+                    return Ok(response);
+                };
+                if let Some(body) = body {
+                    *again.body_mut() = body.into();
+                }
+                let response = relay.forward(again).await;
+                Ok(match turn {
+                    Some(turn) => during(turn, response),
+                    None => response,
                 })
             });
         }

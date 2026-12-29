@@ -11,7 +11,7 @@
 //! What a request made of its rows cannot be seen here, so they count until it is answered. Only a
 //! statement that is sent again counts once: a command that lost a race reads its stream anew.
 
-use crate::pool::Param;
+use crate::pool::{DbError, Param};
 use std::{
     collections::HashMap,
     convert::Infallible,
@@ -20,7 +20,7 @@ use std::{
     pin::pin,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     task::Poll,
     time::Duration,
@@ -194,6 +194,7 @@ impl Room {
             taken: Mutex::new(Taken { small: None, large }),
             read: Mutex::default(),
             short: Notify::new(),
+            course: Course::default(),
         })
     }
 }
@@ -232,6 +233,39 @@ struct Share {
     read: Mutex<HashMap<u64, usize>>,
     /// Told when a read has to give up.
     short: Notify,
+    course: Course,
+}
+
+/// What happened to a request at its databases, as far as it decides who else may answer it.
+#[derive(Debug, Default)]
+struct Course {
+    /// Its handler says that it changes nothing outside them.
+    is_only_there: AtomicBool,
+    /// Something was sent that may have been stored.
+    is_sent: AtomicBool,
+    /// There was no room for rows it needs.
+    has_no_room: AtomicBool,
+    /// Every connection of a pool stayed in use for as long as one waits.
+    has_no_connection: AtomicBool,
+}
+
+fn note(of: impl FnOnce(&Course) -> &AtomicBool) {
+    let _ = SHARE.try_with(|share| of(&share.course).store(true, Ordering::Relaxed));
+}
+
+/// Something is about to be sent that may be stored, whatever its sender hears of it.
+pub(crate) fn sends() {
+    note(|course| &course.is_sent);
+}
+
+pub(crate) fn finds_no_connection() {
+    note(|course| &course.has_no_connection);
+}
+
+/// Says that the write being answered changes nothing but its own databases, and that no task of its
+/// own does that. As long as it has sent nothing there, another host may then answer it instead.
+pub fn changes_only_databases() {
+    note(|course| &course.is_only_there);
 }
 
 tokio::task_local! {
@@ -292,7 +326,16 @@ impl Share {
         true
     }
 
-    /// The same for a write, which waits once, for as much as a read may hold.
+    /// The same for a write, which is ended without it.
+    async fn needs(&self, bytes: usize) -> bool {
+        let has_room = self.waits(bytes).await;
+        if !has_room {
+            self.course.has_no_room.store(true, Ordering::Relaxed);
+        }
+        has_room
+    }
+
+    /// A write waits once, for as much as a read may hold.
     async fn waits(&self, bytes: usize) -> bool {
         if self.takes(bytes) {
             return true;
@@ -393,7 +436,7 @@ impl<'a> Counted<'a> {
         let owed = std::mem::take(&mut self.owed);
         self.cost += owed;
         if !share.is_read {
-            return share.waits(owed).await;
+            return share.needs(owed).await;
         }
         if self.is_short {
             share.used.fetch_add(owed, Ordering::Relaxed);
@@ -433,6 +476,21 @@ pub(crate) async fn give_up() -> Infallible {
     }
 }
 
+/// Counts what a request is about to make by itself, where that can be much larger than the rows it is
+/// made of. A read without room for it does not come back, as from a statement without any.
+pub async fn makes(bytes: usize) -> Result<(), DbError> {
+    let Ok(share) = SHARE.try_with(Arc::clone) else {
+        return Ok(());
+    };
+    if share.is_read {
+        if !share.takes(bytes) {
+            share.give_up().await;
+        }
+        return Ok(());
+    }
+    share.needs(bytes).await.then_some(()).ok_or(DbError::Lost)
+}
+
 /// Takes room for a request's body of `bytes`, before it is read. False is a body for which there was
 /// no room in time, or never is. Outside a [`Room`] there always is.
 pub async fn takes_in(bytes: usize) -> bool {
@@ -453,6 +511,26 @@ pub async fn takes_in(bytes: usize) -> bool {
 pub struct Held(Arc<Share>);
 
 impl Held {
+    /// Whether the request may be asked again, because nothing it asked for can have happened.
+    pub fn left_nothing(&self) -> bool {
+        let Course {
+            is_only_there,
+            is_sent,
+            ..
+        } = &self.0.course;
+        self.0.is_read || is_only_there.load(Ordering::Relaxed) && !is_sent.load(Ordering::Relaxed)
+    }
+
+    /// Whether a write was ended because there was no room for what it needs.
+    pub fn had_no_room(&self) -> bool {
+        self.0.course.has_no_room.load(Ordering::Relaxed)
+    }
+
+    /// Whether a connection was waited for in vain.
+    pub fn had_no_connection(&self) -> bool {
+        self.0.course.has_no_connection.load(Ordering::Relaxed)
+    }
+
     /// Keeps the room an answer of `bytes` needs until it is dropped, and gives the rest back.
     pub fn keep(self, bytes: usize) -> Kept {
         // An answer without rows was not counted. It is there now, so it goes out either way.
@@ -475,7 +553,6 @@ pub struct Kept(#[expect(dead_code, reason = "held for its drop")] Taken);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::AtomicBool;
 
     const SMALL: Sizes = Sizes {
         small: 8 * PIECE,
@@ -684,6 +761,47 @@ mod tests {
         assert!(stored);
         drop(second);
         assert_eq!(free(&room), (8, 16));
+    }
+
+    #[tokio::test]
+    async fn only_a_write_that_sent_nothing_and_says_so_may_be_asked_again() {
+        let room = room();
+        for (says_so, sends_it, may) in [
+            (true, false, true),
+            (false, false, false),
+            (true, true, false),
+        ] {
+            let work = async {
+                if says_so {
+                    changes_only_databases();
+                }
+                if sends_it {
+                    sends();
+                }
+                rows(&[17]).await
+            };
+            let (stored, held) = room.write(work).await;
+            assert!(!stored && held.had_no_room() && !held.had_no_connection());
+            assert_eq!(held.left_nothing(), may);
+        }
+        let (_, held) = room.write(rows(&[3])).await;
+        assert!(!held.had_no_room());
+        let begin = || async { finds_no_connection() };
+        let (_, held) = room.read(begin, || true).await.unwrap();
+        assert!(held.left_nothing() && held.had_no_connection());
+    }
+
+    #[tokio::test]
+    async fn what_a_request_makes_by_itself_counts_as_its_rows_do() {
+        let room = room();
+        makes(usize::MAX).await.unwrap();
+        let (made, held) = room.read(|| makes(7 * PIECE), || true).await.unwrap();
+        assert_eq!((made, free(&room)), (Ok(()), (8, 8)));
+        drop(held);
+        assert!(room.read(|| makes(9 * PIECE), || true).await.is_none());
+        let (made, held) = room.write(makes(17 * PIECE)).await;
+        assert_eq!(made, Err(DbError::Lost));
+        assert!(held.had_no_room());
     }
 
     #[tokio::test]

@@ -913,6 +913,7 @@ dependencies = [
  "chase-sets-public-presence-api",
  "chase-sets-settlement-api",
  "corten-run",
+ "http-body",
  "hyper-util",
  "opentelemetry",
  "rustix",

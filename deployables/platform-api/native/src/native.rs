@@ -8,7 +8,7 @@ use crate::{
 };
 use chase_sets_api_mounts::{
     self as mounts, Access, Acting, Answers, Call, Caller, Commits, Context, Failed, Hosted,
-    Limits, Patience, Query, Unfresh, Unread, wait,
+    Limits, Patience, Query, Rule, Unfresh, Unread, wait,
 };
 use chase_sets_auth_request_actor::{Actors, Credentials, Provenance};
 use chase_sets_event_store::{
@@ -24,8 +24,19 @@ use corten::{
         header,
     },
 };
-use std::{collections::HashMap, fmt, sync::Arc, time::Instant};
+use std::{
+    collections::HashMap,
+    fmt,
+    sync::{Arc, OnceLock},
+    time::{Duration, Instant},
+};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tracing::Instrument;
+
+/// How many answers too large for this host the TypeScript API makes for it at once. It holds each of
+/// them whole.
+const TURNS: usize = 4;
+const TURN_WAIT: Duration = Duration::from_secs(5);
 
 struct Shared {
     /// Each context's handlers, by the name of its mount.
@@ -35,12 +46,18 @@ struct Shared {
     actors: Option<Actors>,
     patience: Patience,
     room: Room,
+    turns: Arc<Semaphore>,
 }
 
 /// On a response whose request the TypeScript API is to answer. The relay sends that request on in
 /// place of the response, which says nothing and is no failure to those that see it before.
-#[derive(Clone, Copy, Debug)]
-pub struct HandedOver;
+#[derive(Clone, Debug, Default)]
+pub struct HandedOver {
+    /// The body of a write, which was read here.
+    pub body: Option<Bytes>,
+    /// Of a request that is too large for this host, until its answer has been taken.
+    pub turn: Option<Arc<OwnedSemaphorePermit>>,
+}
 
 /// The enabled contexts' handlers, and what decides who reaches them.
 #[derive(Clone)]
@@ -68,7 +85,30 @@ impl Native {
             actors,
             patience: config.patience,
             room: Room::new(SIZES, config.databases.limits.wait),
+            turns: Arc::new(Semaphore::new(TURNS)),
         }))
+    }
+
+    /// Leaves a request that needs more than it may have here to the TypeScript API, when it is its
+    /// turn there.
+    async fn too_large(&self, rule: &Rule, body: Option<Bytes>) -> Response {
+        let turn = self.0.turns.clone().acquire_owned();
+        let turn = tokio::time::timeout(TURN_WAIT, turn).await;
+        let has_turn = matches!(turn, Ok(Ok(_)));
+        tracing::warn!(
+            r#type = "platform-api.native.no-room",
+            method = %rule.method,
+            route = rule.path,
+            has_turn,
+            "Native API request is too large to answer here."
+        );
+        match turn {
+            Ok(Ok(turn)) => handed_over(HandedOver {
+                body,
+                turn: Some(Arc::new(turn)),
+            }),
+            _ => errors::response(mounts::Answer::busy()),
+        }
     }
 
     async fn answer(&self, owned: Owned, signal: Signal, request: Request) -> Response {
@@ -177,34 +217,50 @@ impl Native {
                 None if has_stored() => {
                     return failed("room", &"a read that stored something needs more");
                 }
-                None => {
-                    tracing::warn!(
-                        r#type = "platform-api.native.no-room",
-                        route = rule.path,
-                        "Native API read was left to the TypeScript API for its size."
-                    );
-                    return handed_over();
-                }
+                None => return self.too_large(rule, None).await,
             }
         } else {
             let size = size(&parts.headers);
-            let body = mounts::Body::up_to(move |most| read(body, size, most));
+            let sent = Arc::new(OnceLock::new());
+            let keeps = sent.clone();
+            let body = mounts::Body::up_to(async move |most| {
+                let body = read(body, size, most).await?;
+                Ok(keeps.get_or_init(|| body).clone())
+            });
             // What a write has begun it also ends, so its caller's leaving never leaves it between
             // two commits.
             let answering = begin(body, parts.headers).instrument(tracing::Span::current());
             let room = shared.room.clone();
-            signal
+            let (answered, held) = signal
                 .finish(|_| async move { room.write(answering).await })
-                .await
+                .await;
+            if held.had_no_room()
+                && held.left_nothing()
+                && !has_stored()
+                && let Some(body) = sent.get()
+            {
+                drop((answered, held));
+                return self.too_large(rule, Some(body.clone())).await;
+            }
+            (answered, held)
         };
         let mut response = match answered {
             Ok(answer) if answer.is_relayed() => {
                 if rule.method == Method::GET && !has_stored() {
-                    return handed_over();
+                    return handed_over(HandedOver::default());
                 }
                 failed("handler", &"only a read that stored nothing is relayed")
             }
             Ok(answer) => errors::response_of(answer, |text| kept(text, held)),
+            Err(_) if held.had_no_connection() && held.left_nothing() && !has_stored() => {
+                tracing::warn!(
+                    r#type = "platform-api.native.no-connection",
+                    method = %rule.method,
+                    route = rule.path,
+                    "Native API request found every database connection in use."
+                );
+                errors::response(mounts::Answer::busy())
+            }
             Err(Failed(why)) => failed("handler", &why),
         };
         for (name, value) in commits.headers() {
@@ -242,9 +298,9 @@ fn pools(config: &Config) -> HashMap<&'static str, Pool> {
 }
 
 /// Says nothing but [`HandedOver`].
-fn handed_over() -> Response {
+fn handed_over(how: HandedOver) -> Response {
     let mut response = Response::new(Body::empty());
-    response.extensions_mut().insert(HandedOver);
+    response.extensions_mut().insert(how);
     response
 }
 
