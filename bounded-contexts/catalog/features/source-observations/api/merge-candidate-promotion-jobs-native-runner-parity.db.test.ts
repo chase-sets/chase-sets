@@ -1330,7 +1330,9 @@ it.skipIf(!config)(
               ["catalog.item-" + itemOf(label), JSON.stringify(value)],
             )
           )[0]!.id as FieldId;
-        for (const label of Object.keys(phyrexian) as Phyrexian[]) await onItem(label, { type: "PublishCatalogItem" });
+        // A field that a published Item needs cannot be cleared.
+        for (const label of Object.keys(phyrexian) as Phyrexian[])
+          if (label !== "incomplete") await onItem(label, { type: "PublishCatalogItem" });
         // These two were shown by their template before, and one of them has lost a word of it since.
         await inc.query(
           `UPDATE catalog_item_display_identity_recompute_work
@@ -1341,7 +1343,6 @@ it.skipIf(!config)(
         await onItem("incomplete", {
           type: "ClearCatalogItemFieldValue",
           fieldId: await fieldOf("incomplete", phyrexian.incomplete),
-          requiredFieldIds: [],
         });
         const mine = english("Phyrexian card");
         await onItem("retitled", { type: "ReviseCatalogItemMetadata", title: mine });
