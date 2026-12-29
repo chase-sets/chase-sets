@@ -1,8 +1,13 @@
 import { t } from "@chase-sets/localization";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
 import type { PlatformFeedbackServices } from "./runtime";
-import { normalizeTopic, normalizeWorkflow, type PlatformFeedbackRelatedEntity } from "../domain/common";
+import {
+  ExperienceDomainError,
+  normalizeTopic,
+  normalizeWorkflow,
+  type PlatformFeedbackRelatedEntity,
+} from "../domain/common";
 import { createReportedContentRoutes } from "../../reported-content/api/http";
 import type { ReportedContentServices } from "../../reported-content/api/runtime";
 import { createRiskAlertRoutes } from "../../risk-alerts/api/http";
@@ -61,6 +66,18 @@ export const PLATFORM_FEEDBACK_ROUTE_SURFACES: readonly PlatformFeedbackRouteSur
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : t("experience.api.request.failed");
+}
+
+/** Feedback's own refusals name what is wrong. Any other fault goes to the host, which answers without its text. */
+function changeRefused(c: Context<ExperienceApiEnv>, error: unknown) {
+  if (error instanceof ExperienceDomainError) {
+    return c.json({ error: { code: "validation_failed", message: error.message } }, 400);
+  }
+  throw error;
+}
+
+function bodyRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 }
 
 function authenticationRequired() {
@@ -216,7 +233,7 @@ export function registerCustomerFeedbackRoutes(app: Hono<ExperienceApiEnv>, serv
         401,
       );
     }
-    const body = await c.req.json();
+    const body = bodyRecord(await c.req.json());
 
     try {
       // No cross-account replay: identity is session-derived, never body-supplied.
@@ -240,7 +257,7 @@ export function registerCustomerFeedbackRoutes(app: Hono<ExperienceApiEnv>, serv
       if (error instanceof CustomerIdentityOverrideError) {
         return c.json({ error: { code: "authorization_forbidden", message: error.message } }, 403);
       }
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+      return changeRefused(c, error);
     }
   });
 
@@ -256,7 +273,7 @@ export function registerCustomerFeedbackRoutes(app: Hono<ExperienceApiEnv>, serv
         401,
       );
     }
-    const body = await c.req.json();
+    const body = bodyRecord(await c.req.json());
 
     try {
       assertNoCustomerIdentityOverride(body);
@@ -275,7 +292,7 @@ export function registerCustomerFeedbackRoutes(app: Hono<ExperienceApiEnv>, serv
       if (error instanceof CustomerIdentityOverrideError) {
         return c.json({ error: { code: "authorization_forbidden", message: error.message } }, 403);
       }
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+      return changeRefused(c, error);
     }
   });
 }
@@ -384,7 +401,7 @@ export function registerPlatformFeedbackOperatorRoutes(
         items: result.items.map((item) => ({ id: item.feedbackId, version: item.version, status: "reviewed" })),
       });
     } catch (error) {
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+      return changeRefused(c, error);
     }
   });
 
@@ -411,7 +428,7 @@ export function registerPlatformFeedbackOperatorRoutes(
         items: result.items.map((item) => ({ id: item.feedbackId, version: item.version, status: "archived" })),
       });
     } catch (error) {
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+      return changeRefused(c, error);
     }
   });
 
@@ -454,7 +471,7 @@ export function registerPlatformFeedbackOperatorRoutes(
       );
       return c.json({ id: result.feedbackId, version: result.version, noteId: result.noteId });
     } catch (error) {
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+      return changeRefused(c, error);
     }
   });
 
@@ -475,7 +492,7 @@ export function registerPlatformFeedbackOperatorRoutes(
       const result = await services.markReviewed(c.req.param("id"), access.actor.userId, context);
       return c.json({ id: result.feedbackId, version: result.version, status: "reviewed" });
     } catch (error) {
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+      return changeRefused(c, error);
     }
   });
 
@@ -496,7 +513,7 @@ export function registerPlatformFeedbackOperatorRoutes(
       const result = await services.archive(c.req.param("id"), access.actor.userId, context);
       return c.json({ id: result.feedbackId, version: result.version, status: "archived" });
     } catch (error) {
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+      return changeRefused(c, error);
     }
   });
 }
