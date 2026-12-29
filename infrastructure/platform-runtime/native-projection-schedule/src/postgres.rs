@@ -1,0 +1,807 @@
+//! What a schedule reads and writes, over connections that may go through a transaction
+//! pooler: every statement names its parameters' types instead of being prepared, and
+//! nothing is set on a session. A pass itself needs direct sessions and opens its own.
+use crate::admission::Leases;
+use crate::decide::{Group, Stored, StoredMember};
+use crate::schedule::Store;
+use crate::status::runner_state;
+use crate::{Cause, Failure};
+use chase_sets_managed_postgres::{ConnectionError, ManagedClient, connect};
+use chase_sets_platform_runtime::{
+    CheckpointReadyBinding, CheckpointReadyErrorCause as At, CheckpointReadyRow,
+    CheckpointReadyTransaction, PollCheckpoint, WorkerLease, WorkerLeaseAcquireError,
+    WorkerLeaseRequest, WorkerLeaseRow, record_poll_checkpoint_ready,
+};
+use serde_json::{Map, Value};
+use std::time::Duration;
+use time::OffsetDateTime;
+use tokio::sync::Mutex;
+use tokio::task::JoinHandle;
+use tokio::time::timeout;
+use tokio_postgres::types::{FromSql, ToSql, Type};
+use tokio_postgres::{Client, Row};
+
+/// What the read of a whole context may take, with the wait for its connection.
+const TICK_LIMIT: Duration = Duration::from_secs(5);
+/// The same for one step of a turn.
+const STEP_LIMIT: Duration = Duration::from_secs(10);
+/// What publishing a blocked rebuild may keep the group's lease for.
+const BLOCKED_LEASE_MS: u64 = 30_000;
+
+/// One database behind its pooler, and who it must answer as.
+#[derive(Debug, Clone, Copy)]
+pub struct Address<'a> {
+    pub url: &'a str,
+    pub database: &'a str,
+    pub role: &'a str,
+    pub schema: &'a str,
+}
+
+struct Connection {
+    db: ManagedClient,
+    driver: JoinHandle<()>,
+}
+impl Drop for Connection {
+    fn drop(&mut self) {
+        self.driver.abort();
+    }
+}
+
+/// One connection, kept between uses. One caller at a time: a transaction and another
+/// caller's statement must never share it.
+struct Pooled<'a> {
+    address: Address<'a>,
+    kept: Mutex<Option<Connection>>,
+}
+
+impl<'a> Pooled<'a> {
+    fn new(address: Address<'a>) -> Self {
+        Self {
+            address,
+            kept: Mutex::new(None),
+        }
+    }
+
+    /// `limit` includes the wait for another caller. Whatever fails or is cut off costs the
+    /// connection, which nothing else may use then.
+    async fn with<T>(
+        &self,
+        limit: Duration,
+        work: impl AsyncFnOnce(&Client) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        timeout(limit, async {
+            let mut kept = self.kept.lock().await;
+            let connection = match kept.take().filter(|kept| !kept.driver.is_finished()) {
+                Some(connection) => connection,
+                None => self.open().await?,
+            };
+            let done = work(connection.db.client()).await?;
+            *kept = Some(connection);
+            Ok(done)
+        })
+        .await
+        .unwrap_or(Err(Cause::Deadline.into()))
+    }
+
+    async fn open(&self) -> Result<Connection, Failure> {
+        let opened = connect(self.address.url).await;
+        let (db, driver) = opened.map_err(|error| Failure::from(cause(&error)))?;
+        let connection = Connection {
+            db,
+            driver: tokio::spawn(async move {
+                let _ = driver.await;
+            }),
+        };
+        let here = query(
+            connection.db.client(),
+            "SELECT current_database()::text = $1 AND current_user::text = $2",
+            &[
+                (&self.address.database, Type::TEXT),
+                (&self.address.role, Type::TEXT),
+            ],
+        )
+        .await?;
+        match here.first().map(|row| cell(row, 0)) {
+            Some(Ok(true)) => Ok(connection),
+            _ => Err(Cause::Refused.into()),
+        }
+    }
+}
+
+/// A database that cannot be reached may answer later. One that the bindings do not fit
+/// never does.
+fn cause(error: &ConnectionError) -> Cause {
+    match error {
+        ConnectionError::ConnectionFailed => Cause::Connect,
+        _ => Cause::Refused,
+    }
+}
+
+/// Why a database let nobody in a moment ago, as `cause` tells the two apart.
+pub async fn why_unreachable(url: &str) -> Cause {
+    match connect(url).await {
+        Ok(_) => Cause::Connect,
+        Err(error) => cause(&error),
+    }
+}
+
+type Param<'a> = (&'a (dyn ToSql + Sync), Type);
+
+fn failure(error: tokio_postgres::Error) -> Failure {
+    match error.code() {
+        Some(state) => Failure {
+            cause: Cause::Database,
+            code: Some(state.code().into()),
+        },
+        None => Cause::Connect.into(),
+    }
+}
+
+async fn query(client: &Client, sql: &str, params: &[Param<'_>]) -> Result<Vec<Row>, Failure> {
+    client.query_typed(sql, params).await.map_err(failure)
+}
+
+fn cell<'r, T: FromSql<'r>>(row: &'r Row, i: usize) -> Result<T, Failure> {
+    row.try_get(i).map_err(|_| Cause::Refused.into())
+}
+
+/// What one read of a context found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextRows {
+    /// The last position an append has taken. It can be ahead of what a pass may read,
+    /// never behind.
+    pub taken: i64,
+    /// In the order asked.
+    pub groups: Vec<Stored>,
+}
+
+/// One context's own tables.
+pub struct Context<'a> {
+    pub name: &'static str,
+    pooled: Pooled<'a>,
+    statement: String,
+    events: String,
+    restore: String,
+}
+
+impl<'a> Context<'a> {
+    /// None when the schema cannot be written into a statement.
+    pub fn new(name: &'static str, address: Address<'a>) -> Option<Self> {
+        let schema = address.schema;
+        let plain = !schema.is_empty()
+            && schema
+                .bytes()
+                .all(|b| b == b'_' || b.is_ascii_lowercase() || b.is_ascii_digit());
+        plain.then(|| Self {
+            name,
+            statement: rows_statement(schema),
+            events: format!("\"{schema}\".event_store_events"),
+            restore: RESTORE
+                .replace("INTO event_", &format!("INTO \"{schema}\".event_"))
+                .replace("FROM event_", &format!("FROM \"{schema}\".event_")),
+            pooled: Pooled::new(address),
+        })
+    }
+
+    /// Everything stored of these groups, for the look at a whole context once a second.
+    pub async fn tick(&self, groups: &[&Group]) -> Result<ContextRows, Failure> {
+        self.rows(TICK_LIMIT, groups).await
+    }
+
+    /// The same of one group, before and after its pass.
+    pub async fn stored(&self, group: &Group) -> Result<Stored, Failure> {
+        let mut rows = self.rows(STEP_LIMIT, &[group]).await?;
+        rows.groups.pop().ok_or_else(|| Cause::Refused.into())
+    }
+
+    async fn rows(&self, limit: Duration, groups: &[&Group]) -> Result<ContextRows, Failure> {
+        let projections: Vec<&str> = groups.iter().map(|group| group.projection).collect();
+        let checkpoints: Vec<&str> = groups
+            .iter()
+            .flat_map(|group| group.members.iter().map(|member| member.checkpoint))
+            .collect();
+        let rows = self
+            .pooled
+            .with(limit, async |client| {
+                query(
+                    client,
+                    &self.statement,
+                    &[
+                        (&self.name, Type::TEXT),
+                        (&projections, Type::TEXT_ARRAY),
+                        (&checkpoints, Type::TEXT_ARRAY),
+                    ],
+                )
+                .await
+            })
+            .await?;
+        let cells = rows
+            .iter()
+            .map(|row| Ok((cell(row, 0)?, cell(row, 1)?, cell(row, 2)?)))
+            .collect::<Result<Vec<_>, Failure>>()?;
+        parsed(&cells, groups).ok_or_else(|| Cause::Refused.into())
+    }
+
+    /// Where the context's events end once every append under way has settled: what a pass
+    /// may read up to. None when one of them takes longer than `patience`. Behind a pool of
+    /// one that wait keeps every other client of the pool waiting, the API's too.
+    pub async fn head(&self, patience: Duration) -> Result<Option<i64>, Failure> {
+        let fenced = async |client: &Client| self.fenced(client, patience).await;
+        self.pooled.with(patience + TICK_LIMIT, fenced).await
+    }
+
+    async fn fenced(&self, client: &Client, patience: Duration) -> Result<Option<i64>, Failure> {
+        let patience = format!("{}ms", patience.as_millis());
+        let params: [Param<'_>; 3] = [
+            (&APPEND_FENCE, Type::TEXT),
+            (&self.events, Type::TEXT),
+            (&patience, Type::TEXT),
+        ];
+        let rows = match query(client, HEAD, &params).await {
+            Err(failure) if failure.code.as_deref() == Some(LOCK_NOT_AVAILABLE) => return Ok(None),
+            rows => rows?,
+        };
+        let row = rows.first().ok_or(Failure::from(Cause::Refused))?;
+        let head: String = cell(row, 0)?;
+        head.parse().map(Some).map_err(|_| Cause::Refused.into())
+    }
+
+    /// Writes back the marker a crash truncated from a checkpoint still at 0.
+    pub async fn restore_zero_marker(&self, checkpoint: &str) -> Result<(), Failure> {
+        self.pooled
+            .with(STEP_LIMIT, async |client| {
+                query(client, &self.restore, &[(&checkpoint, Type::TEXT)])
+                    .await
+                    .map(drop)
+            })
+            .await
+    }
+}
+
+/// A row's kind, whose it is, and its columns as text.
+type Cells = (String, String, Vec<Option<String>>);
+
+fn parsed(rows: &[Cells], groups: &[&Group]) -> Option<ContextRows> {
+    let find = |kind: &str, name: &str| {
+        let mut found = rows
+            .iter()
+            .filter(|(k, n, _)| k == kind && n == name)
+            .map(|(.., cells)| cells.as_slice());
+        // Two would mean two groups under one name.
+        found.next().filter(|_| found.next().is_none())
+    };
+    let number = |cell: &Option<String>| match cell {
+        None => Some(None),
+        Some(text) => text.parse::<i64>().ok().map(Some),
+    };
+    let taken = match find("head", "")? {
+        [taken] => number(taken)??,
+        _ => return None,
+    };
+    let groups = groups
+        .iter()
+        .map(|group| {
+            let [revision, state, active, rebuilding, target, started_at] =
+                find("group", group.projection)?
+            else {
+                return None;
+            };
+            let members = group
+                .members
+                .iter()
+                .map(|member| {
+                    let [position, marker, owner, token, blocked, poison] =
+                        find("member", member.checkpoint)?
+                    else {
+                        return None;
+                    };
+                    Some(StoredMember {
+                        position: number(position)?,
+                        marker: number(marker)?,
+                        owner: owner.clone(),
+                        token: number(token)?,
+                        blocked: number(blocked)??,
+                        poison: number(poison)??,
+                    })
+                })
+                .collect::<Option<Vec<_>>>()?;
+            Some(Stored {
+                revision: number(revision)?,
+                state: state.clone(),
+                active: number(active)?,
+                rebuilding: number(rebuilding)?,
+                target_revision: number(target)?,
+                started_at: started_at.clone(),
+                members,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(ContextRows { taken, groups })
+}
+
+/// One read of a context: the idle check's (`native-projection-runner`), with what a
+/// rebuild and a pass's receipt need besides. Every table is named with its schema, since
+/// the session has no search path of its own.
+fn rows_statement(schema: &str) -> String {
+    format!(
+        "SELECT 'head' AS kind, '' AS name, ARRAY[COALESCE(pg_sequence_last_value(pg_get_serial_sequence('\"{schema}\".event_store_events', 'global_position')::regclass), 0)::text] AS cells \
+         UNION ALL \
+         SELECT 'group', named.projection, ARRAY[revision.projection_revision::text, generation.state::text, generation.active_generation::text, generation.rebuilding_generation::text, generation.target_projection_revision::text, generation.started_at::text] \
+         FROM unnest($2) AS named(projection) \
+         LEFT JOIN \"{schema}\".event_projection_group_revisions AS revision ON revision.target_context_name = $1 AND revision.projection_name = named.projection \
+         LEFT JOIN \"{schema}\".event_projection_group_generations AS generation ON generation.target_context_name = $1 AND generation.projection_name = named.projection \
+         UNION ALL \
+         SELECT 'member', named.checkpoint, ARRAY[checkpoint.last_global_position::text, recovery.last_global_position::text, checkpoint.lease_owner_id::text, checkpoint.lease_fencing_token::text, \
+         (SELECT count(*) FROM \"{schema}\".event_projection_blocked_streams WHERE projection_key = named.checkpoint AND state IN ('blocked', 'retrying'))::text, \
+         (SELECT count(*) FROM \"{schema}\".event_projection_poison_events WHERE projection_key = named.checkpoint AND state IN ('blocked', 'retrying'))::text] \
+         FROM unnest($3) AS named(checkpoint) \
+         LEFT JOIN \"{schema}\".event_subscription_checkpoints AS checkpoint ON checkpoint.checkpoint_key = named.checkpoint \
+         LEFT JOIN \"{schema}\".event_projection_recovery_markers AS recovery ON recovery.projection_kind = 'subscription' AND recovery.projection_key = named.checkpoint"
+    )
+}
+
+const APPEND_FENCE: &str = "-8041932795057830931";
+const LOCK_NOT_AVAILABLE: &str = "55P03";
+/// The fence is held for the statement alone, and so is the limit of the wait for it.
+const HEAD: &str = "WITH patience AS MATERIALIZED (SELECT set_config('lock_timeout', $3, true)), append_fence AS MATERIALIZED (
+       SELECT pg_advisory_xact_lock($1::bigint) FROM patience
+     )
+     SELECT COALESCE(
+              pg_sequence_last_value(pg_get_serial_sequence($2, 'global_position')::regclass),
+              0
+            )::text AS head
+     FROM append_fence";
+/// It only ever inserts, and only at 0, so a caller without the group's lease cannot vouch
+/// for a checkpoint that has moved.
+const RESTORE: &str = "INSERT INTO event_projection_recovery_markers (
+       projection_kind, projection_key, last_global_position, updated_at
+     )
+     SELECT 'subscription', checkpoint_key, last_global_position, now()
+     FROM event_subscription_checkpoints
+     WHERE checkpoint_key = $1 AND last_global_position = 0
+     FOR UPDATE
+     ON CONFLICT (projection_kind, projection_key) DO NOTHING";
+
+const PUBLISH: &str = "WITH current_fence AS (
+         SELECT fencing_token FROM platform_control_lease_fencing_tokens
+         WHERE lease_name = 'projection-group:' || $1 AND fencing_token = $3::bigint
+         FOR UPDATE
+       ), recorded AS (
+         INSERT INTO platform_runner_statuses
+           (runner_name, runner_kind, owner_id, fencing_token, state, last_processed, last_error, last_ran_at, updated_at)
+         SELECT $1, 'projection-group', $2, fencing_token, $4, $5, $6, now(), now() FROM current_fence
+         ON CONFLICT (runner_name) DO UPDATE SET
+           runner_kind=EXCLUDED.runner_kind, owner_id=EXCLUDED.owner_id, fencing_token=EXCLUDED.fencing_token,
+           state=EXCLUDED.state, last_processed=EXCLUDED.last_processed, last_error=EXCLUDED.last_error,
+           last_ran_at=now(), updated_at=now()
+         WHERE platform_runner_statuses.fencing_token IS NULL
+            OR platform_runner_statuses.fencing_token < EXCLUDED.fencing_token
+         RETURNING fencing_token
+       )
+       INSERT INTO platform_projection_status_snapshots
+         (projection_key, target_context_name, projection_name, runner_name, owner_id, fencing_token, status, updated_at)
+       SELECT $1, $7, $8, $1, $2, fencing_token, $9::jsonb, now() FROM recorded
+       ON CONFLICT (projection_key) DO UPDATE SET
+         owner_id=EXCLUDED.owner_id, fencing_token=EXCLUDED.fencing_token, status=EXCLUDED.status, updated_at=now()
+       WHERE platform_projection_status_snapshots.fencing_token IS NULL
+          OR platform_projection_status_snapshots.fencing_token < EXCLUDED.fencing_token
+       RETURNING fencing_token";
+const LEASE_HELD: &str = "SELECT 1 FROM platform_control_leases
+       WHERE lease_name = 'projection-group:' || $1 AND expires_at > now()";
+const HELD_BY_OTHER: &str = "SELECT 1 FROM platform_control_leases
+       WHERE lease_name = $1 AND owner_id <> $2 AND expires_at > now()";
+const CLEAR_READINESS: &str = "DELETE FROM platform_projection_checkpoint_readiness
+        WHERE checkpoint_key = ANY($1::text[])";
+
+/// Who passed, under which lease number, and what it left.
+pub struct Receipt<'a> {
+    pub group: &'a Group,
+    pub owner: &'a str,
+    pub token: i64,
+    pub processed: u64,
+    pub stored: &'a Stored,
+    pub status: &'a Value,
+}
+
+/// The control plane's leases, status rows and readiness.
+pub struct Control<'a> {
+    pooled: Pooled<'a>,
+}
+
+impl<'a> Control<'a> {
+    pub fn new(address: Address<'a>) -> Self {
+        Self {
+            pooled: Pooled::new(address),
+        }
+    }
+
+    /// Publishes a confirmed pass; false when its lease number is no longer the newest.
+    pub async fn publish(&self, receipt: &Receipt<'_>) -> Result<bool, Failure> {
+        let runner = receipt.group.runner_name();
+        let status = receipt.status.to_string();
+        let (state, error) = runner_state(receipt.stored, receipt.processed);
+        let processed = i32::try_from(receipt.processed).unwrap_or(i32::MAX);
+        self.any(
+            PUBLISH,
+            &[
+                (&runner, Type::TEXT),
+                (&receipt.owner, Type::TEXT),
+                (&receipt.token, Type::INT8),
+                (&state, Type::TEXT),
+                (&processed, Type::INT4),
+                (&error, Type::TEXT),
+                (&receipt.group.context, Type::TEXT),
+                (&receipt.group.projection, Type::TEXT),
+                (&status, Type::TEXT),
+            ],
+        )
+        .await
+    }
+
+    /// The status of a rebuild that only a blocked stream holds open. No pass publishes it,
+    /// so this does, under the group's own lease; a held one leaves it as it is.
+    pub async fn publish_held_open(
+        &self,
+        group: &Group,
+        owner: &str,
+        stored: &Stored,
+        status: &Value,
+    ) -> Result<(), Failure> {
+        let name = format!("projection-group:{}", group.runner_name());
+        let lease = self
+            .take(&name, owner, BLOCKED_LEASE_MS, "native-blocked-rebuild")
+            .await?;
+        let Some(lease) = lease else {
+            return Ok(());
+        };
+        let published = self
+            .publish(&Receipt {
+                group,
+                owner,
+                token: lease.receipt().fencing_token,
+                processed: 0,
+                stored,
+                status,
+            })
+            .await;
+        self.release(lease).await?;
+        published.map(drop)
+    }
+
+    /// Whether any unexpired owner holds the group's lease.
+    pub async fn lease_held(&self, group: &Group) -> Result<bool, Failure> {
+        let runner = group.runner_name();
+        self.any(LEASE_HELD, &[(&runner, Type::TEXT)]).await
+    }
+
+    /// Records that the member has reached this position and frees who waits for it.
+    pub async fn record_ready(
+        &self,
+        group: &Group,
+        member: usize,
+        position: i64,
+    ) -> Result<(), Failure> {
+        let member = &group.members[member];
+        let checkpoint = PollCheckpoint {
+            key: member.checkpoint,
+            source: member.source,
+            target: group.context,
+            projection: group.projection,
+            position,
+        };
+        self.pooled
+            .with(STEP_LIMIT, async |client| {
+                let mut transaction = Transaction {
+                    client,
+                    open: false,
+                };
+                record_poll_checkpoint_ready(&mut transaction, checkpoint, now_ms, || true)
+                    .await
+                    .map(drop)
+                    .map_err(|error| match error.cause {
+                        At::Begin(e)
+                        | At::Upsert(e)
+                        | At::SatisfyWaiters(e)
+                        | At::Notify(e)
+                        | At::CommitUnconfirmed(e) => e,
+                        _ => Cause::Refused.into(),
+                    })
+            })
+            .await
+    }
+
+    /// The rows start over, so nothing recorded of them holds any more.
+    pub async fn clear_ready(&self, group: &Group) -> Result<(), Failure> {
+        let keys: Vec<&str> = group.members.iter().map(|m| m.checkpoint).collect();
+        self.any(CLEAR_READINESS, &[(&keys, Type::TEXT_ARRAY)])
+            .await
+            .map(drop)
+    }
+
+    /// Whether the statement returned a row.
+    async fn any(&self, sql: &str, params: &[Param<'_>]) -> Result<bool, Failure> {
+        self.pooled
+            .with(STEP_LIMIT, async |client| {
+                Ok(!query(client, sql, params).await?.is_empty())
+            })
+            .await
+    }
+
+    async fn take(
+        &self,
+        name: &str,
+        owner: &str,
+        ttl_ms: u64,
+        origin: &str,
+    ) -> Result<Option<WorkerLease>, Failure> {
+        let request = WorkerLeaseRequest {
+            lease_name: name,
+            owner_id: owner,
+            ttl_ms,
+            metadata: Some(Map::from_iter([("origin".into(), origin.into())])),
+        };
+        WorkerLease::acquire(request, async |sql, [name, owner, ttl], metadata| {
+            let metadata = metadata.to_string();
+            self.pooled
+                .with(STEP_LIMIT, async |client| {
+                    let rows = query(
+                        client,
+                        sql,
+                        &[
+                            (&name, Type::TEXT),
+                            (&owner, Type::TEXT),
+                            (&ttl, Type::TEXT),
+                            (&metadata, Type::TEXT),
+                        ],
+                    )
+                    .await?;
+                    let Some(row) = rows.first() else {
+                        return Ok(None);
+                    };
+                    Ok(Some(WorkerLeaseRow {
+                        lease_name: cell(row, 0)?,
+                        owner_id: cell(row, 1)?,
+                        fencing_token: cell(row, 2)?,
+                        // Only the database decides whether it has expired.
+                        expires_at_ms: 0,
+                    }))
+                })
+                .await
+        })
+        .await
+        .map_err(|error| match error {
+            WorkerLeaseAcquireError::Transport(failure) => failure,
+            WorkerLeaseAcquireError::InvalidReceipt => Cause::Refused.into(),
+        })
+    }
+}
+
+impl Leases for Control<'_> {
+    type Held = WorkerLease;
+    type Error = Failure;
+
+    async fn acquire(
+        &self,
+        name: &str,
+        owner: &str,
+        ttl_ms: u64,
+    ) -> Result<Option<WorkerLease>, Failure> {
+        self.take(name, owner, ttl_ms, "native-host").await
+    }
+
+    async fn renew(&self, held: &WorkerLease, ttl_ms: u64) -> Result<bool, Failure> {
+        held.renew(ttl_ms, async |sql, [name, owner], token, ttl| {
+            self.pooled
+                .with(STEP_LIMIT, async |client| {
+                    client
+                        .execute_typed(
+                            sql,
+                            &[
+                                (&name, Type::TEXT),
+                                (&owner, Type::TEXT),
+                                (&token, Type::INT8),
+                                (&ttl, Type::TEXT),
+                            ],
+                        )
+                        .await
+                        .map_err(failure)
+                })
+                .await
+        })
+        .await
+    }
+
+    async fn release(&self, held: WorkerLease) -> Result<(), Failure> {
+        held.release(async |sql, [name, owner], token| {
+            self.any(
+                sql,
+                &[
+                    (&name, Type::TEXT),
+                    (&owner, Type::TEXT),
+                    (&token, Type::INT8),
+                ],
+            )
+            .await
+            .map(drop)
+        })
+        .await
+    }
+
+    async fn held_by_other(&self, name: &str, owner: &str) -> Result<bool, Failure> {
+        self.any(HELD_BY_OTHER, &[(&name, Type::TEXT), (&owner, Type::TEXT)])
+            .await
+    }
+}
+
+/// Every database a schedule uses.
+pub struct Databases<'a> {
+    pub contexts: Vec<Context<'a>>,
+    pub control: &'a Control<'a>,
+    /// Who publishes the status of a rebuild that a blocked stream holds open.
+    pub owner: &'a str,
+}
+
+impl Databases<'_> {
+    fn of(&self, name: &str) -> Result<&Context<'_>, Failure> {
+        let found = self.contexts.iter().find(|context| context.name == name);
+        found.ok_or_else(|| Cause::Refused.into())
+    }
+}
+
+impl Store for Databases<'_> {
+    async fn tick(&self, context: &str, groups: &[&Group]) -> Result<ContextRows, Failure> {
+        self.of(context)?.tick(groups).await
+    }
+
+    async fn stored(&self, group: &Group) -> Result<Stored, Failure> {
+        self.of(group.context)?.stored(group).await
+    }
+
+    async fn head(&self, source: &str, patience: Duration) -> Result<Option<i64>, Failure> {
+        self.of(source)?.head(patience).await
+    }
+
+    async fn restore_zero_marker(&self, group: &Group, member: usize) -> Result<(), Failure> {
+        let context = self.of(group.context)?;
+        context
+            .restore_zero_marker(group.members[member].checkpoint)
+            .await
+    }
+
+    async fn lease_held(&self, group: &Group) -> Result<bool, Failure> {
+        self.control.lease_held(group).await
+    }
+
+    async fn publish(&self, receipt: &Receipt<'_>) -> Result<bool, Failure> {
+        self.control.publish(receipt).await
+    }
+
+    async fn publish_held_open(
+        &self,
+        group: &Group,
+        stored: &Stored,
+        status: &Value,
+    ) -> Result<(), Failure> {
+        self.control
+            .publish_held_open(group, self.owner, stored, status)
+            .await
+    }
+
+    async fn record_ready(
+        &self,
+        group: &Group,
+        member: usize,
+        position: i64,
+    ) -> Result<(), Failure> {
+        self.control.record_ready(group, member, position).await
+    }
+
+    async fn clear_ready(&self, group: &Group) -> Result<(), Failure> {
+        self.control.clear_ready(group).await
+    }
+}
+
+fn now_ms() -> i64 {
+    i64::try_from(OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000).unwrap_or(i64::MAX)
+}
+
+/// One readiness write. Any failure costs the connection, and with it the transaction.
+struct Transaction<'c> {
+    client: &'c Client,
+    open: bool,
+}
+
+impl Transaction<'_> {
+    async fn run(
+        &self,
+        sql: &str,
+        bindings: &[CheckpointReadyBinding<'_>],
+    ) -> Result<Vec<Row>, Failure> {
+        let times: Vec<Option<String>> = bindings
+            .iter()
+            .map(|binding| match binding {
+                CheckpointReadyBinding::Timestamp(at) => Some(crate::status::iso(*at)),
+                _ => None,
+            })
+            .collect();
+        let null: &Option<&str> = &None;
+        let params: Vec<Param<'_>> = bindings
+            .iter()
+            .zip(&times)
+            .map(|(binding, time)| -> Param<'_> {
+                match binding {
+                    CheckpointReadyBinding::Text(text) | CheckpointReadyBinding::Json(text) => {
+                        (text, Type::TEXT)
+                    }
+                    CheckpointReadyBinding::NullText => (null, Type::TEXT),
+                    CheckpointReadyBinding::Position(position) => (position, Type::INT8),
+                    CheckpointReadyBinding::Version(version) => (version, Type::INT4),
+                    CheckpointReadyBinding::Timestamp(_) => (time, Type::TEXT),
+                }
+            })
+            .collect();
+        query(self.client, sql, &params).await
+    }
+
+    async fn end(&mut self, sql: &str) -> Result<(), Failure> {
+        self.client.batch_execute(sql).await.map_err(failure)?;
+        self.open = false;
+        Ok(())
+    }
+}
+
+impl CheckpointReadyTransaction for Transaction<'_> {
+    type Error = Failure;
+
+    fn checkpoint_ready_drained(&self) -> bool {
+        !self.open
+    }
+
+    async fn begin(&mut self) -> Result<(), Failure> {
+        self.open = true;
+        self.client.batch_execute("BEGIN").await.map_err(failure)
+    }
+
+    async fn upsert(
+        &mut self,
+        statement: &'static str,
+        bindings: [CheckpointReadyBinding<'_>; 12],
+    ) -> Result<Vec<CheckpointReadyRow>, Failure> {
+        self.run(statement, &bindings)
+            .await?
+            .iter()
+            .map(|row| {
+                Ok(CheckpointReadyRow {
+                    key: cell(row, 0)?,
+                    source: cell(row, 1)?,
+                    target: cell(row, 2)?,
+                    projection: cell(row, 3)?,
+                    position: cell(row, 4)?,
+                    cursor: cell(row, 5)?,
+                    correlation_id: cell(row, 8)?,
+                })
+            })
+            .collect()
+    }
+
+    async fn execute(
+        &mut self,
+        statement: &'static str,
+        bindings: &[CheckpointReadyBinding<'_>],
+    ) -> Result<(), Failure> {
+        self.run(statement, bindings).await.map(drop)
+    }
+
+    /// Every statement before it succeeded, so PostgreSQL has no reason to answer ROLLBACK.
+    async fn commit(&mut self) -> Result<(), Failure> {
+        self.end("COMMIT").await
+    }
+
+    async fn rollback(&mut self) -> Result<(), Failure> {
+        self.end("ROLLBACK").await
+    }
+}
+
+#[cfg(test)]
+#[path = "postgres_tests.rs"]
+mod tests;

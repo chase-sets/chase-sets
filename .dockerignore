@@ -853,6 +853,9 @@ infrastructure/**/target
 !infrastructure/platform-runtime/native/**/*.rs
 !infrastructure/platform-runtime/native/**/Cargo.toml
 !infrastructure/platform-runtime/native/**/Cargo.lock
+!infrastructure/platform-runtime/native-projection-schedule/**/*.rs
+!infrastructure/platform-runtime/native-projection-schedule/**/Cargo.toml
+!infrastructure/platform-runtime/native-projection-schedule/**/Cargo.lock
 !infrastructure/ses-email/native/**/*.rs
 !infrastructure/ses-email/native/**/Cargo.toml
 !infrastructure/ses-email/native/**/Cargo.lock
@@ -1135,6 +1138,7 @@ infrastructure/object-storage/native/**/target
 infrastructure/platform-policy/native-fresh-window/**/target
 infrastructure/platform-policy/native-projection-runner/**/target
 infrastructure/platform-runtime/native/**/target
+infrastructure/platform-runtime/native-projection-schedule/**/target
 infrastructure/ses-email/native/**/target
 infrastructure/stripe-connect/native/**/target
 deployables/platform-worker/native/**/target
