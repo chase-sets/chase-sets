@@ -13,7 +13,8 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { parseTypedId } from "@chase-sets/primitives/typed-ids";
 import { module as identityModule } from "../../../index";
 import { listApiKeys } from "../../api-keys/read-model/queries";
-import { ACCOUNT_ACCESS_HUB_PAGE_SIZE, getAccountAccessHub } from "./queries";
+import { listMemberships } from "../../memberships/read-model/queries";
+import { ACCOUNT_ACCESS_HUB_PAGE_SIZE, getAccessHome, getAccountAccessHub } from "./queries";
 
 const base = process.env.TEST_DATABASE_URL;
 if (!base && process.env.CI) throw new Error("TEST_DATABASE_URL is required for database-backed tests in CI.");
@@ -181,6 +182,52 @@ const context: EventStoreContext = {
       primary_email: "member7@example.test",
     });
     expect(all?.users.map((user) => user.user_id)).toContain("usr_hubzz");
+  });
+
+  it("lists memberships as far as the reader may see them", async () => {
+    const viewer = { userId: "usr_hub07", people: false, formerMembers: false };
+    const list = (reader: typeof viewer, status?: string) =>
+      listMemberships(pool, { accountId, reader, status, limit: 100 });
+    const emails = (read: unknown) => JSON.stringify(read).match(/[a-z0-9]+@example\.test/g) ?? [];
+
+    const seen = await list(viewer);
+    expect(seen).toMatchObject({ total: 60, withheld: ["member_contacts", "former_members"] });
+    expect(seen.items).toHaveLength(60);
+    expect(emails(seen)).toEqual(["member7@example.test"]);
+    expect(seen.items.every((row) => row.user_display_name)).toBe(true);
+    await expect(list(viewer, "revoked")).resolves.toMatchObject({ items: [], total: 0 });
+
+    const manager = await list({ ...viewer, people: true });
+    expect(manager).toMatchObject({ total: 61, withheld: ["former_members"] });
+    expect(emails(manager)).toHaveLength(60);
+    expect(manager.items.find((row) => row.membership_id === "mbr_hubzz")).toMatchObject({
+      user_display_name: "Zz Far",
+      user_primary_email: null,
+      status: "revoked",
+    });
+
+    const all = await list({ ...viewer, people: true, formerMembers: true });
+    expect(all).toMatchObject({ total: 61, withheld: [] });
+    expect(emails(all)).toContain("far@example.test");
+  });
+
+  it("names who awaits review on Access's home, with contact details for whoever manages the team", async () => {
+    await pool.query(
+      `UPDATE identity_memberships SET status = 'pending-review' WHERE membership_id IN ('mbr_hub07', 'mbr_hub08')`,
+    );
+    const awaiting = async (people: boolean) => {
+      const reader = { userId: "usr_hub07", people, formerMembers: false };
+      const home = await getAccessHome(pool, { scopeAccountId: accountId, reader });
+      return home.attention.memberships_awaiting_review.map((row) => [row.user_display_name, row.user_primary_email]);
+    };
+    expect(await awaiting(false)).toEqual([
+      ["Member 07", "member7@example.test"],
+      ["Member 08", null],
+    ]);
+    expect(await awaiting(true)).toEqual([
+      ["Member 07", "member7@example.test"],
+      ["Member 08", "member8@example.test"],
+    ]);
   });
 
   it("lists the API keys of one account's members", async () => {

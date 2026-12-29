@@ -82,7 +82,11 @@ describe("access hub routes", () => {
     );
     await app.request("/access-hub");
     expect(getHome).toHaveBeenCalledWith(
-      expect.objectContaining({ includeInvitations: people, includeApiKeys: apiKeys }),
+      expect.objectContaining({
+        includeInvitations: people,
+        includeApiKeys: apiKeys,
+        reader: { userId: "usr_platform_admin", people, apiKeys, formerMembers },
+      }),
     );
   });
 

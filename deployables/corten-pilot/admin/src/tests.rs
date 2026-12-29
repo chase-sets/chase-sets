@@ -624,6 +624,10 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
         if rest == "access-hub/accounts/acc_big" {
             return big_account_hub(uri.query());
         }
+        if rest == "memberships" && uri.query().is_some_and(|q| q.contains("status=revoked")) {
+            return Json(json!({ "items": [], "total": 0, "count": 0, "withheld": ["member_contacts", "former_members"] }))
+                .into_response();
+        }
         if rest == "access-hub/accounts/acc_held" {
             return held_account_hub();
         }
@@ -8234,6 +8238,18 @@ async fn a_workspace_says_which_lists_the_viewer_may_not_see() {
     assert!(html.contains("You need permission to manage members to see invitations."), "{html}");
     assert!(html.contains("You need permission to manage security to see API keys."), "{html}");
     assert!(!html.contains("No invitations yet") && !html.contains("No API keys yet"), "{html}");
+}
+
+/// A list of memberships without the people who were removed says so, instead of that there are none.
+#[tokio::test]
+async fn the_memberships_say_when_removed_people_are_left_out() {
+    const LEFT_OUT: &str = "You need permission to manage members to see people who were removed.";
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/access/memberships?status=revoked", Some("access-staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(LEFT_OUT), "{html}");
+    let (_, _, html) = pilot.send(get("/access/memberships", Some("access-admin"))).await;
+    assert!(html.contains("dana@example.test") && !html.contains(LEFT_OUT), "{html}");
 }
 
 /// A membership beyond the first page that the address names is read and drawn with its forms.

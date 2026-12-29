@@ -3414,6 +3414,7 @@
     "team_send": "Send invitation",
     "team_roles": "What each role can do",
     "team_people": "People",
+    "team_left_out": "Only owners and managers see other people's email addresses, invitations and people who were removed.",
     "team_removed": "Removed",
     "team_change_role": "Change role",
     "team_save_role": "Save role",

@@ -30,6 +30,7 @@ export function accessHubRoutes(services: AccessHubServices) {
         includeMemberships: hasPermission(actor, "memberships.view"),
         includeInvitations: hasPermission(actor, "memberships.manage"),
         includeApiKeys: hasPermission(actor, "security.manage"),
+        reader: accountAccessHubReader(actor),
       }),
     );
   });
