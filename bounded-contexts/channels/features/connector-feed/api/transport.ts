@@ -35,6 +35,7 @@ import {
 import { admitSellerMarketEvidence, claimSellerMarketEvidence } from "../read-model/seller-market-evidence";
 import { assertHistoryResult } from "../../tcgplayer-orders/domain/history";
 import { claimHistory, settleHistory } from "../../tcgplayer-orders/read-model/history";
+import { salesReadBeforeChanges } from "../../tcgplayer-orders/read-model/sales-before-changes";
 import { readTcgplayerSellerBinding } from "../../tcgplayer-orders/read-model/seller-binding";
 import { assertClosedRecord } from "../../connections/domain/validation";
 import {
@@ -283,6 +284,17 @@ export function createConnectorTransport(
       // Only the server knows the active lease. Do not reserve work beyond the presented token's lifetime.
       const maxLeaseExpiresAtMs = admission.accessExpiresAtMs - 30_000;
       const insufficient = () => maxLeaseExpiresAtMs <= now().getTime() + resolved.leaseMs;
+      // A connector that reads new orders reads the due ones first, so a change never puts a copy sold on
+      // TCGplayer back on sale. Taking a listing off sale never waits.
+      const salesFirst =
+        dispatchWindows &&
+        !admission.paused &&
+        value.history === "granted" &&
+        value.newOrders === true &&
+        (await salesReadBeforeChanges(deps.db, input.connectionId, now()));
+      const capabilities = (value.capabilities ?? []).filter(
+        (kind) => !salesFirst || (kind !== "publish" && kind !== "update"),
+      );
       const reservation =
         !dispatchWindows || admission.paused || value.maxOperations === 0 || insufficient()
           ? null
@@ -297,7 +309,7 @@ export function createConnectorTransport(
               ),
               leaseMs: resolved.leaseMs,
               maxLeaseExpiresAtMs,
-              capabilities: value.capabilities ?? [],
+              capabilities,
               letterMessages: value.letterMessages === true,
             });
       // Lets a connector confirm, between provider reads, that the server still authorizes them.
@@ -357,6 +369,7 @@ export function createConnectorTransport(
       // Whichever is claimed first closes the connection's window to the other.
       const skusFirst =
         !reservation &&
+        !salesFirst &&
         permission === "granted" &&
         value.skuReads === "granted" &&
         (await historyReadLast(deps.db, input.connectionId));

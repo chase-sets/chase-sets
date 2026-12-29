@@ -65,7 +65,12 @@ keeps it closed for ten seconds or longer. The connector's request budget spaces
 requests to each TCGplayer host either way. Every five minutes one order read
 lists only the orders waiting to ship, and their details are read before the
 rest, so a sale waits for neither a long first import nor the hourly pass. A
-connector that does not say `newOrders` keeps listing every order. TCGplayer lists
+connector that does not say `newOrders` keeps listing every order. While automatic
+sales are on, a due list, the orders on it and the sales they record come before the
+next listing publish or update, because an upload adds to what TCGplayer shows and
+would put a copy sold there back on sale. Delists never wait. An order read that
+TCGplayer refuses waits five minutes and changes go on meanwhile, and a sale still
+unrecorded after ten minutes holds nothing. TCGplayer lists
 three months of orders. One that sold here, left that list and was not cancelled,
 delivered or completed is read by its number once a day, at most 25 in a pass,
 until 120 days after its sale. While automatic
