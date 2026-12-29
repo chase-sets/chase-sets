@@ -2630,6 +2630,26 @@ fn items_api(method: Method, rest: &str, body: &str) -> Response {
         (Method::GET, "") => {
             Json(json!({ "items": [item("cat_a", "draft"), item("cat_b", "active")], "total": 75, "count": 2 })).into_response()
         }
+        (Method::POST, "/bulk-publish/preview") if body.contains(r#""tag":"live""#) || body.contains(r#""tag":"mixed""#) => {
+            let past = |id: &str, status: &str| {
+                let mut item = publish_candidate(id, "blocked", false);
+                item["status"] = json!(status);
+                item["reason"] = json!("Only draft Catalog Items can be bulk published.");
+                item
+            };
+            let mixed = body.contains(r#""tag":"mixed""#);
+            let candidates = if mixed {
+                let drafts = [publish_candidate("cat_a", "ready", false), publish_candidate("cat_b", "blocked", true)];
+                drafts.into_iter().chain([past("cat_c", "active"), past("cat_d", "retired")]).collect()
+            } else {
+                vec![past("cat_c", "active"), past("cat_e", "active")]
+            };
+            let (total, ready) = (candidates.len(), usize::from(mixed));
+            let ids: Vec<&Value> = candidates.iter().map(|c| &c["catalog_item_id"]).collect();
+            Json(json!({ "mode": "filter", "item_ids": ids, "total": total, "ready_count": ready,
+                         "blocked_count": total - ready, "candidates": candidates }))
+            .into_response()
+        }
         (Method::POST, "/bulk-publish/preview") => {
             let candidates = [publish_candidate("cat_a", "ready", false), publish_candidate("cat_b", "blocked", true)];
             Json(json!({ "mode": "ids", "item_ids": ["cat_a", "cat_b"], "total": 2, "ready_count": 1, "blocked_count": 1, "candidates": candidates }))
@@ -4895,11 +4915,16 @@ async fn staff_who_may_change_the_records_get_the_bulk_bar_and_a_box_on_each_row
     );
     assert!(
         html.contains(
-            r#"connect:bulk_rows.drawn({form:@form,count:@count,preview:@preview,clear:@clear},{matching:"Matching Dimensions: 120",entity:"Dimensions",selected:%["Selected ","entityName",": ","count",""]})"#
+            r#"connect:bulk_rows.drawn({form:@form,count:@count,clear:@clear},{matching:"Matching Dimensions: 120",entity:"Dimensions",selected:%["Selected ","entityName",": ","count",""],preview:"Preview selected",previewing:%["Preview ","count"," selected"],drafts:"Remove drafts from selected",removing:%["Remove drafts from ","count"," selected"]})"#
         ),
-        "the count's text is the catalog's message, sent unfilled: {html}"
+        "the words for checked rows are the catalog's messages, sent unfilled: {html}"
     );
-    assert!(html.contains(r#"name="mode" value="ids">Preview</button>"#) && html.contains(r#"type="reset""#), "{html}");
+    assert!(
+        html.contains(r#"name="mode" value="ids" data-checked="preview">Preview selected</button>"#)
+            && html.contains(r#"type="reset""#),
+        "{html}"
+    );
+    assert!(html.contains(r#"name="mode" value="filter">Preview all 120 matching</button>"#), "what the filters match: {html}");
     assert!(html.contains(r#"<dialog id="catalog-bulk-preview"></dialog>"#), "the preview's place: {html}");
 
     // catalog.view only: the rows, without the bar or the boxes (its posts need catalog.manage).
@@ -4911,6 +4936,22 @@ async fn staff_who_may_change_the_records_get_the_bulk_bar_and_a_box_on_each_row
     assert_eq!(status, StatusCode::FORBIDDEN, "a preview needs catalog.manage");
     let (_, rows) = pilot.events("/catalog/fields/live", "catalog-viewer", 1).await.remove(0);
     assert!(rows.starts_with(r#"<div id="catalog-rows">"#) && !rows.contains("catalog-bulk"), "{rows}");
+}
+
+/// The button that takes every match says how many that is, on each list that has it.
+#[test]
+fn the_button_for_every_match_says_how_many_the_filters_match() {
+    use crate::catalog::views::{Bar, BulkRows};
+    use corten::Render;
+    for (total, words) in [(0, "Preview matching"), (1, "Preview 1 matching"), (2, "Preview all 2 matching")] {
+        let action = crate::catalog::url::DimensionsBulk { query: Default::default() };
+        let bar = Bar { entity: "Dimensions", action: &action, total, actions: &[("activate", "Activate")] };
+        let html = corten::prelude::html! {
+            <BulkRows t={Default::default()} p={Default::default()} bar={bar.into()} fields={()} more={()}></BulkRows>
+        }
+        .to_html();
+        assert!(html.contains(&format!(r#"value="filter">{words}</button>"#)), "{total}: {html}");
+    }
 }
 
 #[tokio::test]
@@ -5108,7 +5149,7 @@ async fn the_items_list_asks_the_api_with_admin_webs_filters_and_draws_its_colum
     assert!(html.contains(r#"href="/catalog/catalog-items/cat_a""#), "the item's page is the pilot's: {html}");
     assert!(html.contains(r#"<details class="fold__fold-line" open>"#), "a folded filter that is set opens them: {html}");
     assert!(html.contains(r#"value="missing" selected"#), "{html}");
-    assert!(html.contains(r#"formaction="/catalog/catalog-items/drafts?status=draft&amp;language=ja&amp;blueprintState=missing&amp;hasImages=false&amp;page=2" data-checked"#), "{html}");
+    assert!(html.contains(r#"formaction="/catalog/catalog-items/drafts?status=draft&amp;language=ja&amp;blueprintState=missing&amp;hasImages=false&amp;page=2" data-checked="drafts">Remove drafts from selected</button>"#), "{html}");
     assert!(html.contains(r#"<option value="mergeTags">Merge Tags</option>"#) && html.contains(r#"name="tags""#), "{html}");
     assert!(
         html.contains(r#"<corten-live data-scope="live-status" id="catalog-live" src="/catalog/catalog-items/live?status=draft&amp;language=ja&amp;blueprintState=missing&amp;hasImages=false&amp;page=2" data-on='"#),
@@ -5482,7 +5523,7 @@ async fn each_bulk_operation_previews_through_its_own_api_route() {
     let (status, _, html) =
         pilot.send(form_get("/catalog/catalog-items/bulk?status=draft&tag=foil", "action=publish&mode=filter", true)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains("Bulk Publish Preview") && html.contains("Matching drafts: 1 ready, 1 need attention."), "{html}");
+    assert!(html.contains("Bulk Publish Preview") && html.contains("Matching items: 1 ready, 1 need attention.<"), "{html}");
     assert!(html.contains("Display identity is not resolved yet."), "{html}");
     assert!(html.contains(r#"action="/catalog/catalog-items/bulk/confirm?status=draft&amp;tag=foil""#), "{html}");
     assert!(
@@ -5496,6 +5537,21 @@ async fn each_bulk_operation_previews_through_its_own_api_route() {
         sent_json(&sent),
         json!({ "action": "publish", "selection": { "mode": "filter", "query": { "status": "draft", "tag": "foil" } } })
     );
+
+    // Items that are past being a draft are not counted as needing attention: each is said to be what it is.
+    for (tag, words) in [
+        ("live", "Matching items: 0 ready, 0 need attention. 2 are already published and stay as they are.<"),
+        (
+            "mixed",
+            "Matching items: 1 ready, 1 need attention. 1 is already published and stays as it is. \
+             1 is retired or archived, so it can&#39;t be published.<",
+        ),
+    ] {
+        let at = format!("/catalog/catalog-items/bulk?tag={tag}");
+        let (_, _, html) = pilot.send(form_get(&at, "action=publish&mode=filter", true)).await;
+        assert!(html.contains(words), "{words}: {html}");
+        assert_eq!(html.contains("disabled"), tag == "live", "nothing to publish: {html}");
+    }
 
     // An edit of the checked rows, its tags as admin-web reads them.
     let pilot = Pilot::new().await;
@@ -6971,6 +7027,28 @@ async fn the_proposed_sets_are_listed_by_filter_and_page_with_fields_for_missing
     assert!(html.contains("Alliances"), "past the last page is the last one: {html}");
     let (status, _, _) = pilot.send(get("/catalog/scopes/proposed?search=down", Some("staff"))).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
+}
+
+/// The bar's script rewrites only the buttons whose markup names the words to put there. Create is marked
+/// as waiting for a checked row and names none, so it says what it does however many rows are checked.
+#[tokio::test]
+async fn the_button_that_creates_sets_gives_the_script_no_other_words_for_itself() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get("/catalog/scopes/proposed", Some("staff"))).await;
+    assert!(html.contains(r#"data-checked>Create chosen sets</button>"#), "{html}");
+    assert!(!html.contains("data-checked=") && !html.contains("preview:@"), "{html}");
+}
+
+/// The same button in a browser, with the script and without it, from the first row checked to the answer.
+#[tokio::test]
+#[ignore = "requires Playwright Chromium; run explicitly for changes to the proposed sets or the bulk bar"]
+async fn proposed_sets() {
+    let calls = exercise_browser("../scripts/smoke-proposed-sets.mjs", "create").await;
+    let calls = calls.lock().unwrap();
+    let sent: Vec<Value> =
+        calls.iter().filter(|c| c.method != Method::GET).map(|c| serde_json::from_str(&c.body).unwrap()).collect();
+    let known = json!({ "proposals": [{ "proposalId": "prp_known" }] });
+    assert_eq!(sent, [known.clone(), known.clone(), known], "one creation per window and mode, of the set checked");
 }
 
 #[tokio::test]

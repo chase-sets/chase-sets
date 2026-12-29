@@ -364,7 +364,7 @@ pub fn item_rows<'a>(
 fn DraftsButton<'a>(t: Cat, action: &'a str) -> impl Render {
     let f = ItemBulkInput::FIELDS;
     html! {
-        <button type="submit" class={small::outline()} name={f.mode} value="ids" formaction={action} data-checked>
+        <button type="submit" class={small::outline()} name={f.mode} value="ids" formaction={action} data-checked="drafts">
             {t.item_list_remove_drafts_from_selected()}
         </button>
     }
@@ -467,14 +467,21 @@ pub fn ItemPreviewDialog<'a>(
     let publish = input.action == "publish";
     let (title, description, note) = match preview {
         Some(ItemPreview::Publish(v)) => {
-            let taken = if input.mode == "filter" { t.item_list_matching_drafts() } else { t.item_list_selected_items() };
-            let description = t
+            let taken = if input.mode == "filter" { t.item_list_matching_scope() } else { t.item_list_selected_items() };
+            let (published, closed) = v.past_draft();
+            let mut description = t
                 .item_list_bulk_preview_description(crate::text::cat::ItemListBulkPreviewDescription {
                     scope: taken,
                     ready: v.ready_count,
-                    blocked: v.blocked_count,
+                    blocked: v.blocked_count.saturating_sub(published + closed),
                 })
                 .to_string();
+            if published > 0 {
+                description = format!("{description} {}", t.item_list_bulk_publish_already(published));
+            }
+            if closed > 0 {
+                description = format!("{description} {}", t.item_list_bulk_publish_closed(closed));
+            }
             (t.item_list_bulk_publish_preview().to_owned(), Some(description), Some(t.item_list_bulk_partial_success_note()))
         }
         Some(ItemPreview::Edit(v)) => {

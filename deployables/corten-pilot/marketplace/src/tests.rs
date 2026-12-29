@@ -10181,6 +10181,18 @@ async fn what_is_done_with_a_row_names_its_printing() {
     }
 }
 
+#[tokio::test]
+async fn a_sellers_listing_says_its_printing_under_its_title_and_set_and_above_its_badges() {
+    let pilot = Pilot::printed(Printings::Known).await;
+    for (page, words) in [
+        (LISTINGS, format!("Charizard Base Set {LONGEST} Active English")),
+        ("/account/listings?search=Luna", "Luna plush Foil Active English".to_owned()),
+    ] {
+        let (_, _, html) = pilot.send(get(page, Some("lister"))).await;
+        assert!(text(&html).contains(&words), "{words}: {}", text(&html));
+    }
+}
+
 /// An order, and a checkout that made one, says what it was placed with, so neither asks what the
 /// item's printing is today. Nor does a write send it.
 #[tokio::test]
@@ -18391,6 +18403,18 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
             }))
             .into_response()
         }
+        // A plush, whose set is not known and whose printing is short.
+        ("GET", "/listings") if uri.query().is_some_and(|q| q.split('&').any(|p| p == "search=Luna")) => {
+            let mut plush = row("lst_luna", "active", true);
+            plush["catalog_catalog_item_id"] = json!("cat_luna");
+            plush["item_title"] = json!("Luna plush");
+            plush["item_subtitle"] = Value::Null;
+            Json(json!({
+                "items": [plush], "total": 1, "count": 1, "limit": 100, "offset": 0,
+                "statusCounts": { "active": 1, "draft": 0, "paused": 0, "withdrawn": 0 },
+            }))
+            .into_response()
+        }
         ("GET", "/listings") => Json(json!({
             // The first shows its seller's photo; the second can show only the catalog's picture.
             "items": [({
@@ -19590,8 +19614,8 @@ async fn the_sellers_listings_show_the_settings_counts_reliability_rows_and_fee_
         "Active 2 Visible to buyers Draft 1 Not visible yet Paused 1 Hidden from buyers until resumed Withdrawn 0 No longer for sale",
         "Seller reliability The last 90 days. Only you can see this.",
         "On-time shipment rate 94.7% Shipments sent: 38 Cancellation rate 2.5% Only cancellations you caused. Orders: 40",
-        "Charizard Active English",
-        "Charizard Draft English Shipping size missing",
+        "Charizard Base Set Active English",
+        "Charizard Base Set Draft English Shipping size missing",
         "Raw Near Mint",
         "1 photo",
         "$399.99 You get $359.99 each For sale",

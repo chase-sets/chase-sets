@@ -125,7 +125,7 @@ const nativeProof = {
         "../search-paging/src/lexical/execute.rs": "357ec4d76f95c064cfd4f61de867e325644e3dc931aea7803c3b56fafc1cacf4",
         "../search-paging/src/lexical/facet_groups.rs":
           "3113bb5283da5d375540837de657cd78a0f91c8f00f4c798db7475374c57a021",
-        "../search-paging/src/lexical/facets.rs": "ef77b737debe15e310b35d391b66806189f38351d27b6fbede02ef56a1e19415",
+        "../search-paging/src/lexical/facets.rs": "f57563ee65ed2ff3d379068c0498e233d34b7ef02b8f988fcef89037d4988466",
         "../search-paging/src/lexical/filters.rs": "f127f06e680c8fde94651a2824e9c40e9ebefcf566352b9ce9baa74faae64be4",
         "../search-paging/src/lexical/interpretation.rs":
           "88326425481c0dceb38727e3fcba12448e584ab2a2faa3c06c74407cf7cbd8f7",

@@ -42,37 +42,61 @@ pub fn compile_facet_summary(
          FROM (
            SELECT
              'field'::text AS kind,
-             facet.value->>'fieldId' AS id,
-             MAX(facet.value->>'label') AS label,
-             COUNT(DISTINCT item.catalog_item_id)::integer AS coverage,
-             COUNT(DISTINCT facet.value->>'value')::integer AS distinct_count
-           FROM {from}
-           CROSS JOIN LATERAL jsonb_array_elements(item.field_filter_values) AS facet(value)
-           WHERE {conditions}
-             AND COALESCE(facet.value->>'valueType', '') <> 'reference'
-           GROUP BY facet.value->>'fieldId'
+             id,
+             MAX(label) AS label,
+             SUM(items)::integer AS coverage,
+             COUNT(value)::integer AS distinct_count
+           FROM (
+             SELECT facet.id, facet.value, MAX(facet.label) AS label, COUNT(*) FILTER (WHERE facet.counts_item) AS items
+             FROM {from}
+             CROSS JOIN LATERAL (
+               SELECT element->>'fieldId' AS id, element->>'value' AS value, element->>'label' AS label,
+                 ROW_NUMBER() OVER (PARTITION BY element->>'fieldId') = 1 AS counts_item
+               FROM jsonb_array_elements(item.field_filter_values) AS elements(element)
+               WHERE COALESCE(element->>'valueType', '') <> 'reference'
+             ) AS facet
+             WHERE {conditions}
+             GROUP BY facet.id, facet.value
+           ) AS field_values
+           GROUP BY id
            UNION ALL
            SELECT
              'reference'::text AS kind,
-             facet.value->>'typeKey' AS id,
-             MAX(facet.value->>'label') AS label,
-             COUNT(DISTINCT item.catalog_item_id)::integer AS coverage,
-             COUNT(DISTINCT facet.value->>'referenceId')::integer AS distinct_count
-           FROM {from}
-           CROSS JOIN LATERAL jsonb_array_elements(item.reference_filter_values) AS facet(value)
-           WHERE {conditions}
-           GROUP BY facet.value->>'typeKey'
+             id,
+             MAX(label) AS label,
+             SUM(items)::integer AS coverage,
+             COUNT(value)::integer AS distinct_count
+           FROM (
+             SELECT facet.id, facet.value, MAX(facet.label) AS label, COUNT(*) FILTER (WHERE facet.counts_item) AS items
+             FROM {from}
+             CROSS JOIN LATERAL (
+               SELECT element->>'typeKey' AS id, element->>'referenceId' AS value, element->>'label' AS label,
+                 ROW_NUMBER() OVER (PARTITION BY element->>'typeKey') = 1 AS counts_item
+               FROM jsonb_array_elements(item.reference_filter_values) AS elements(element)
+             ) AS facet
+             WHERE {conditions}
+             GROUP BY facet.id, facet.value
+           ) AS reference_values
+           GROUP BY id
            UNION ALL
            SELECT
              'dimension'::text AS kind,
-             facet.value->>'dimensionId' AS id,
-             MAX(facet.value->>'label') AS label,
-             COUNT(DISTINCT item.catalog_item_id)::integer AS coverage,
-             COUNT(DISTINCT facet.value->>'optionId')::integer AS distinct_count
-           FROM {dimension_from}
-           CROSS JOIN LATERAL jsonb_array_elements(item.dimension_filter_values) AS facet(value)
-           WHERE {dimension_conditions}
-           GROUP BY facet.value->>'dimensionId'
+             id,
+             MAX(label) AS label,
+             SUM(items)::integer AS coverage,
+             COUNT(value)::integer AS distinct_count
+           FROM (
+             SELECT facet.id, facet.value, MAX(facet.label) AS label, COUNT(*) FILTER (WHERE facet.counts_item) AS items
+             FROM {dimension_from}
+             CROSS JOIN LATERAL (
+               SELECT element->>'dimensionId' AS id, element->>'optionId' AS value, element->>'label' AS label,
+                 ROW_NUMBER() OVER (PARTITION BY element->>'dimensionId') = 1 AS counts_item
+               FROM jsonb_array_elements(item.dimension_filter_values) AS elements(element)
+             ) AS facet
+             WHERE {dimension_conditions}
+             GROUP BY facet.id, facet.value
+           ) AS dimension_values
+           GROUP BY id
          ) AS summaries
          WHERE id IS NOT NULL
            AND label IS NOT NULL
@@ -197,12 +221,15 @@ pub fn compile_facet_values(
                SELECT
                  facet.value->>'{option}' AS {column},
                  MAX(facet.value->>'{label}') AS label,
-                 COUNT(DISTINCT item.catalog_item_id)::integer AS count,{sort_fields},
+                 COUNT(*) FILTER (WHERE facet.counts_item)::integer AS count,{sort_fields},
                  BOOL_OR(facet.value->>'{option}' = ANY(${selected_slot}::text[])) AS selected
                FROM {}
-               CROSS JOIN LATERAL jsonb_array_elements(item.{body}_filter_values) AS facet(value)
+               CROSS JOIN LATERAL (
+                 SELECT element AS value, ROW_NUMBER() OVER (PARTITION BY element->>'{option}') = 1 AS counts_item
+                 FROM jsonb_array_elements(item.{body}_filter_values) AS elements(element)
+                 WHERE element->>'{key}' = ${group_slot}
+               ) AS facet
                WHERE {}
-                 AND facet.value->>'{key}' = ${group_slot}
                GROUP BY facet.value->>'{option}'
              ),
              ranked AS (

@@ -1,0 +1,250 @@
+# Catalog bulk review jobs
+
+The opt-in `native-postgres` feature runs one leased pass of Catalog's durable job lane
+`catalog.source-observation-bulk-jobs`, on the shared runner's `postgres::lane`. An
+operator queues a job for the many Source Observations or Catalog Merge Candidates they
+chose, and each record is one work unit of it.
+
+It serves these kinds:
+
+- `reject` and `defer`: the observation is rejected or deferred, for the job's reason.
+- `merge-candidate-defer`: a candidate that is stale or has conflicts is deferred.
+- `promote`: one observation by itself becomes a Catalog Item or a set, or joins the Item that is
+  already its card. See [One observation by itself](#one-observation-by-itself).
+- `reapply`: what a promoted observation became is made what a version of its profile makes of it.
+- `merge-candidate-promote-application-v1`: an approved candidate becomes a Catalog Item, or
+  joins the one that is already its card. See [Promotion](#promotion).
+- `merge-candidate-promote`, which nobody can queue any more: each unit fails and asks for
+  a new scope promotion job.
+
+These are all the kinds of the lane. This crate selects nothing, and no host knows it: the lane's
+type is private until one registers it. It takes the incumbent's lease, so the two
+never work at once. The lane's name is `job:catalog.source-observation-bulk-jobs.lane-1`, and
+the worker leases a runner under `job:` and its name, so the lease is
+`job:job:catalog.source-observation-bulk-jobs.lane-1`. It stands in for the first lane alone: with
+`SOURCE_OBSERVATION_BULK_JOB_LANE_COUNT` above 1 the others stay on TypeScript. It works on one unit
+at a time whatever `SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS` and
+`SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB` say.
+
+## One pass
+
+A pass takes the lease, claims the lane's row in `platform_scheduled_runners` and then
+works for up to five seconds, on one unit after another. Units of observations go before
+units of candidates. A claim lasts 120 seconds, as the incumbent's does.
+
+- A reviewed record's event, its unit and its job's progress are one transaction, which renews
+  the claim before it writes. A promotion takes several, and the last one ends its unit.
+- Each unit that ends adds one to what its job counts. Only the one that leaves no other open
+  reads them all, and writes what became of every record as the job's result. Until then the job
+  has none.
+- What a job's readers are told while it runs leaves out the observations it was asked for. The
+  first and the last they are told, and the job itself, have them.
+- If a stream moved after it was read or a database error may pass, a review ends its attempt, as
+  the incumbent's does.
+- A job that no unit is left to end is ended by a pass that finds nothing to claim. One
+  whose units all ended completes, and says what became of them. One that has fewer units
+  than it was asked to review fails with "Source Observation bulk job is missing enumerated
+  work units." or "Catalog Merge Candidate bulk job is missing enumerated work units." once
+  it is five minutes old.
+- A candidate that was worked on while an operator cancelled its job still counts in what
+  the cancelled job says of itself.
+- Where provider send windows may be armed (`CATALOG_PROVIDER_SEND_WINDOW_ENABLED`),
+  `run_bulk_reviews` answers `Error::Identity`: a promotion asks providers for pictures, and
+  this lane does not count them against a window. In the fixture, a unit whose job is not bound
+  to the window it was asked in fails with "Catalog provider-send window stopped
+  (stale-binding)."
+
+A pass counts the claims it took, those it was done with and those that wrote, and names
+the jobs whose claim failed. Logs hold ids and fixed codes only.
+
+## Behavior
+
+Of its records:
+
+- A record whose stream moved while it was reviewed is decided again on the next attempt, on what
+  the stream says then. A stream whose head is not at its last event counts as one that moved.
+- A candidate that the same job deferred before counts as deferred, and no second event is
+  stored.
+- A stream with a gap, an event this port does not know and one too large to store fail
+  their record with "Rejection failed.", "Deferral failed." or "Catalog Merge Candidate bulk
+  review failed."
+- The parts of a large observation are counted and checked against their header. What they
+  hold is not read.
+
+Of its jobs:
+
+- A worker that is told to stop gives its unit back with the attempt counted. One that finds its
+  lease or its claim gone writes nothing more. Until it finds the lease gone, which it learns when
+  it renews it, the claim on its unit still keeps others away from that unit.
+- A database error that passes puts the unit back for a while: a second at first, and a
+  minute at most. The rest of its job waits for it meanwhile, and other jobs do not. An
+  observation to reject or defer that is still in the way on its fifteenth attempt, nine minutes
+  after the first, fails. A candidate fails on its fifth, and so does an observation to promote or
+  bring up to date. Then the job goes on.
+  A database that is away, as during a restart, spends no attempts: no unit can be
+  claimed then.
+- Such a unit, and at once one with an error that does not pass, fails with "Rejection failed.",
+  "Deferral failed." or "Catalog Merge Candidate bulk review failed.", and a promotion of one
+  observation with "Bulk review job failed."
+- A unit fails with the same words once its claim was lost ten times in a row, as when its
+  work ends the worker each time.
+- A deferral of candidates that carries the version of a promotion fails its units, which
+  say that the job is malformed. The jobs behind it go on.
+
+## Promotion
+
+`src/promotion` decides and `src/postgres/promotion.rs` reads and writes. One unit goes through
+these steps:
+
+1. The types, records and links that its plan needs of reference data are created, each in a
+   transaction after which the unit begins once more. A set or an expansion gets a key no other
+   has, under the lease that every creation of one takes
+   ([set keys](../../../reference-data/api/set-keys-native/README.md)).
+2. If the Item needs a picture, it is fetched, cut and stored while nothing is locked.
+3. The approval, the plan, the Item's events, the candidate's application and the end of the unit
+   are one transaction.
+
+A candidate that already has a plan, as from the incumbent, goes on with that one: the Item's
+events that are still missing are stored together, or none. A unit that ended early, as when its
+worker died, is taken up by the next claim, which finds what is stored and does the rest. A unit
+that has gone on for 30 seconds is given back once a step has stored all it did. A step that leaves
+something to the next one, as before a picture, is followed by it in the same pass, unless the
+worker is stopping. A picture may take 45 seconds, and a pass 70. A pass that ends before its unit
+does, as in a picture after a very slow first step, leaves the claim to run out. The next claim
+begins the unit once more, and the tenth that ends like this fails it.
+
+### One observation by itself
+
+A `promote` job goes through the same steps for each observation. `src/promotion/single.rs` says
+what its Item gets and `src/promotion/apply/alone.rs` how it comes to it:
+
+1. A record that is not of a card or a sealed product becomes a set, or is refused.
+2. The Item is the one the observation was promoted to before, or one that has its references, or one
+   whose fields are the same card, or a new one. An Item that was made before promotions said what
+   they bind is taken up only when all it holds is what an observation made of it.
+3. The other names that the observation found for the card and its set are proposed, accepted or
+   taken back, as they were reviewed.
+4. The Item's events, the names, the observation's own events and the end of the unit are one
+   transaction.
+
+An observation that someone else promoted while its unit was at work counts as promoted.
+
+A `reapply` job goes through the same steps for each observation that is promoted, and skips the
+others. Three things differ:
+
+- Its job says which version of the profile it goes by: the one that promotes such a record now, the
+  one that did when the job was asked for, or the one that the record was read with. The last two
+  need not be active any more. The version has to be as it was when the unit writes.
+- The Item is the one the observation became. No other one is looked for by its fields.
+- The observation keeps its promotion, and a plan is recorded with it each time.
+
+### Pictures
+
+A process of its own, `chase-sets-catalog-picture-maker` in
+[`seeding/picture-maker`](../seeding/picture-maker), makes a picture's sizes with the libvips that
+sharp ships with, so the bytes and their names are those the incumbent stores. A picture that ends
+the process or exhausts its memory is one that could not be made, and the worker goes on. The host names the program, the
+library and an S3 bucket in `StudioSettings`. Without them a card that needs a picture fails with
+the incumbent's "Catalog asset storage is required to promote source observation image assets."
+
+Only the hosts in [`picture-hosts.ts`](../providers/picture-hosts.ts) are asked for a picture, each
+for its own provider's records, and TCGplayer has none. Every address is looked at before it is
+asked, also those that a host sends the worker on to, which are three at most. A card whose picture
+is refused is promoted without one, and an Item that has one keeps it. The log then has the code
+`picture-host-refused`.
+
+### Differences
+
+- A review appends its event before it ends its unit. The incumbent does so after, in the one
+  transaction too.
+- A job whose unit waits for its next attempt stays `running`. The incumbent's is `queued` meanwhile.
+- Errors of Zod, the database, the network and the storage SDK are told in fixed words.
+- The incumbent stores an approval, a plan, the creation and the publication of a type or a record,
+  the Item's events and the application each on their own. Here a type or a record is created and
+  published in one append, and the rest is one transaction. The events and their order are the same.
+- A correction of an Item's value is an append of its own in that transaction.
+- A category that a repricing request still has reserved, and a set lease that a TypeScript worker
+  holds for over 30 seconds, end the attempt, and the next one comes after a growing pause. The
+  fifth one fails the unit and keeps nothing of its plan or its approval. A native holder has the
+  lease row locked until its transaction ends, and a wait for that ends the attempt after five
+  seconds.
+- A database error while reference data is written ends the attempt too, and it counts.
+- The set lease is held within the one transaction that creates the set. Before it looks for who
+  has the key, that transaction waits for every append in progress, and so does each later look for
+  a set that is not projected yet. It does so before it locks or writes a stream, and a step that
+  created a type or a record ends first, so it holds no stream that such an append may wait for.
+  After five seconds the wait ends the attempt, which counts.
+- A stored profile version without an ingestion unit, in its column and in its contract, is
+  refused.
+- Reasons for a refusal that no application can come to are left out.
+- A promotion or an update of one observation whose own stream or that of a name moved meanwhile, or
+  that met a database error that passes, is tried again.
+- A record without a member that its kind always has, such as an option of a product that names no
+  dimension, is refused with "The command of a plan cannot be read."
+- A name whose source is of no known category never counts as official.
+- An Item with contents to promote is refused before anything is written. No import records any.
+- A picture is asked for over HTTPS only and as `ChaseSets/1.0`. For every provider it may take 15
+  seconds and have 10 MiB. A call to the bucket ends within 10 seconds, its repeats included. A
+  picture that takes over 45 seconds or 1 GiB to make fails. In a comparison of 114 pictures in
+  four shapes each, the only one that differed was of 49 megapixels and made to exhaust memory.
+
+## Evidence and cutover
+
+`../merge-candidate-promotion-jobs-native-runner-parity.db.test.ts` does for promotions of
+candidates what the last spec here does for the rest, with loopback stand-ins for the providers and the bucket. Its cases
+include Items that Catalog has and has not, candidates that cannot be promoted, plans that the
+incumbent began, histories that a plan does not go on from, stopped promotions, workers that die,
+stop or lose their lease, two at once, candidates and profiles that others change, reserved
+categories, provider send windows, jobs that end early, pictures that can and cannot be made or
+kept, and sets whose keys others hold. `src/promotion/text.rs` pins the TypeScript that all this
+follows.
+
+`../observation-promotion-jobs-native-runner-parity.db.test.ts` does so for `promote` and
+`reapply`, over the checked-in record of every provider's profile. Its cases also include Items of
+the time before promotions said what they bind, promotions that the incumbent left at any of their
+steps, other names that are found, reviewed, revoked and found again, and each version of a profile
+that a `reapply` job can go by.
+
+`../bulk-review-jobs-native-runner-parity.db.test.ts` runs the example binary and the
+worker's own runner on two copies of the deployed Catalog schema, for PostgreSQL 18 and 16.
+It compares the events with their contexts, the stream heads, the jobs, their units, what
+their readers were told, the commit wakes and every row of every other table. Its cases
+include each kind of record in each status, every refusal, malformed jobs, provider send
+windows, jobs out of attempts, units whose claims were all lost, jobs without units left to
+do, streams that move meanwhile, a cancelled job, a stop, a worker that dies, a claim and a
+lease taken over, database errors that pass and that do not, two lanes at once and a job
+handed over in each direction. Where the two differ on purpose it pins what each stored.
+
+The Catalog role needs:
+
+- SELECT on `catalog_source_observations`, `catalog_provider_send_job_bindings`,
+  `catalog_scope_records`, `event_subscription_checkpoints`,
+  `event_projection_recovery_markers`, `event_projection_group_generations`,
+  `event_projection_blocked_streams`, `catalog_dimensions`, `catalog_fields`,
+  `catalog_components`, `catalog_blueprints`, `catalog_categories`,
+  `catalog_admin_category_list_pages`, `catalog_reference_types`,
+  `catalog_reference_records`, `catalog_reference_record_aliases`, `catalog_items`,
+  `catalog_item_aliases`, `catalog_admin_catalog_item_list_pages`,
+  `catalog_admin_catalog_item_detail_pages`, `catalog_external_product_references`,
+  `catalog_external_catalog_item_references` and `catalog_display_templates`
+- SELECT and UPDATE on `catalog_provider_integration_profile_versions` and
+  `event_owner_stream_reservations`
+- SELECT, INSERT and UPDATE on `event_owner_stream_invalidations`
+- SELECT, INSERT, UPDATE and DELETE on `catalog_sync_fanout_leases` and
+  `catalog_source_observation_alias_candidates`
+- SELECT and UPDATE on `catalog_source_observation_bulk_review_jobs` and
+  `catalog_source_observation_bulk_review_work_units`
+- SELECT and INSERT on `catalog_source_observation_bulk_review_job_events` and
+  `event_store_events`, and USAGE on the sequence of the events' position
+- SELECT, INSERT and UPDATE on `event_store_streams`
+
+The control role needs SELECT, INSERT, UPDATE and DELETE on `platform_control_leases` and
+`platform_control_lease_fencing_tokens`, and SELECT, INSERT and UPDATE on
+`platform_scheduled_runners`. The Marketplace role needs SELECT on
+`event_configuration_store_identity` and SELECT and UPDATE on `event_request_terminals`.
+
+Before the cutover:
+
+- Give the lane to a host.
+- Name Catalog among the contexts the host wakes readers for.
+- Put the picture maker and sharp's libvips in the host's image, and give the host the bucket.

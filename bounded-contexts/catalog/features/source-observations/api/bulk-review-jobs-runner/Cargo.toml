@@ -1,0 +1,45 @@
+[package]
+name = "chase-sets-catalog-bulk-review-jobs-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = [
+  "chase-sets-catalog-admin-item-runner/native-postgres",
+  "chase-sets-projection-runner/native-postgres",
+  "dep:chase-sets-object-storage",
+  "dep:reqwest",
+  "dep:tokio",
+  "dep:tokio-postgres",
+]
+
+[dependencies]
+chase-sets-catalog-admin-item-runner = { path = "../../../catalog-items/read-model/admin-catalog-item-runner" }
+chase-sets-catalog-api = { path = "../../../../support/authoring-support/catalog-api" }
+chase-sets-catalog-product-selection = { path = "../../../../support/request-support/product-selection" }
+chase-sets-catalog-set-keys = { path = "../../../reference-data/api/set-keys-native" }
+chase-sets-catalog-source-observation-runner = { path = "../../read-model/source-observation-runner" }
+chase-sets-object-storage = { path = "../../../../../../infrastructure/object-storage/native", optional = true }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+# JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
+# A plan is hashed as it is written, so its members keep their order.
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+indexmap = "2"
+# Bundled roots and ring, as the host's PostgreSQL connections use: nothing to install in the image.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"], optional = true }
+sha2 = "0.11"
+tokio = { version = "1", features = ["rt", "macros", "time", "process", "io-util"], optional = true }
+tokio-postgres = { version = "0.7", optional = true }
+url = "2"
+
+[[example]]
+name = "catalog_bulk_review_jobs_runner_parity"
+required-features = ["native-postgres"]
+
+# As the native worker: a password sign-in hashes 4,096 rounds.
+[profile.dev.package.postgres-protocol]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
