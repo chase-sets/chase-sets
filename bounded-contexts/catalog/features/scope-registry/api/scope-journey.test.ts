@@ -4,6 +4,7 @@ import type {
   CatalogAliasReviewReadModel,
 } from "../../alias-equivalence/api/alias-review-admin-contracts";
 import type {
+  CatalogScopeCandidateCounts,
   CatalogScopeJourneyStageKey,
   CatalogScopeJourneyStageStatus,
   CatalogScopeLanguageEditionReviewReadModel,
@@ -208,6 +209,10 @@ const linkedReview = review([
   edition({ languageCode: "ja", linkState: "linked" }),
 ]);
 
+function counts(overrides: Partial<CatalogScopeCandidateCounts> = {}): CatalogScopeCandidateCounts {
+  return { total: 0, ready: 0, blocked: 0, stale: 0, promoted: 0, ...overrides };
+}
+
 function stageStatus(
   stages: readonly { key: CatalogScopeJourneyStageKey; status: CatalogScopeJourneyStageStatus }[],
   key: CatalogScopeJourneyStageKey,
@@ -221,6 +226,7 @@ describe("buildCatalogScopeJourneyOverviewReadModel", () => {
       scope: scope(),
       languageEditionReview: linkedReview,
       languageEditionReviewFailed: false,
+      cards: counts({ total: 4, promoted: 4 }),
     });
 
     expect(model.condition).toBe("ready");
@@ -248,6 +254,7 @@ describe("buildCatalogScopeJourneyOverviewReadModel", () => {
         }),
       ]),
       languageEditionReviewFailed: false,
+      cards: counts({ total: 4, promoted: 4 }),
     });
 
     expect(model.condition).toBe("conflict");
@@ -260,6 +267,7 @@ describe("buildCatalogScopeJourneyOverviewReadModel", () => {
       scope: scope({ updatedAt: "2026-01-01T00:00:00.000Z", syncFreshness: "stale" }),
       languageEditionReview: linkedReview,
       languageEditionReviewFailed: false,
+      cards: counts(),
     });
 
     expect(model.condition).toBe("projection-lag");
@@ -274,6 +282,7 @@ describe("buildCatalogScopeJourneyOverviewReadModel", () => {
         scope: scope({ lifecycleStatus, promotionReadiness: lifecycleStatus }),
         languageEditionReview: linkedReview,
         languageEditionReviewFailed: false,
+        cards: counts({ total: 4, promoted: 4 }),
       });
 
       expect(model.condition).toBe("blocked");
@@ -281,11 +290,65 @@ describe("buildCatalogScopeJourneyOverviewReadModel", () => {
     }
   });
 
+  function finishedReview(
+    cards: CatalogScopeCandidateCounts,
+    scopeOverrides: Partial<CatalogScopeRecordDetail> = {},
+    languageEditionReviewFailed = false,
+  ) {
+    return buildCatalogScopeJourneyOverviewReadModel({
+      scope: scope(scopeOverrides),
+      languageEditionReview: linkedReview,
+      languageEditionReviewFailed,
+      cards,
+    });
+  }
+
+  it.each([
+    // Waiting cards, then the condition, candidate step, promotion step and completeness.
+    [counts({ total: 1547, promoted: 1545, ready: 2 }), "ready", "current", "current", false],
+    [counts({ total: 1547, promoted: 1147, blocked: 400 }), "conflict", "current", "upcoming", false],
+    [counts({ total: 1547, promoted: 1545, stale: 2 }), "conflict", "current", "upcoming", false],
+    [counts({ total: 1547, promoted: 1100, ready: 47, blocked: 400 }), "conflict", "current", "current", false],
+    [counts({ total: 1547, promoted: 1547 }), "ready", "complete", "complete", true],
+    // Someone rejected or deferred the other two, so nothing waits.
+    [counts({ total: 1547, promoted: 1545 }), "ready", "complete", "complete", true],
+    [counts(), "ready", "upcoming", "upcoming", false],
+  ] as const)("reads %o as %s", (cards, condition, candidates, promotion, complete) => {
+    const model = finishedReview(cards);
+
+    expect(model.cards).toEqual(cards);
+    expect(model.condition).toBe(condition);
+    expect(stageStatus(model.stages, "candidates")).toBe(candidates);
+    expect(stageStatus(model.stages, "promotion")).toBe(promotion);
+    expect(model.complete).toBe(complete);
+  });
+
+  it("does not ask a finished scope for another sync", () => {
+    const stale = { syncFreshness: "stale" } as const;
+
+    expect(finishedReview(counts({ total: 4, promoted: 4 }), stale)).toMatchObject({
+      condition: "ready",
+      complete: true,
+    });
+    expect(finishedReview(counts({ total: 4, promoted: 3, ready: 1 }), stale)).toMatchObject({
+      condition: "projection-lag",
+      complete: false,
+    });
+  });
+
+  it("is not complete while the alias review could not be read", () => {
+    expect(finishedReview(counts({ total: 4, promoted: 4 }), {}, true)).toMatchObject({
+      condition: "partial-failure",
+      complete: false,
+    });
+  });
+
   it("marks promotion upcoming for an unpublished draft scope", () => {
     const model = buildCatalogScopeJourneyOverviewReadModel({
       scope: scope({ lifecycleStatus: "draft", promotionReadiness: "unpublished" }),
       languageEditionReview: linkedReview,
       languageEditionReviewFailed: false,
+      cards: counts(),
     });
 
     expect(model.promotionReadiness).toBe("unpublished");
@@ -297,6 +360,7 @@ describe("buildCatalogScopeJourneyOverviewReadModel", () => {
       scope: scope({ updatedAt: "2026-01-01T00:00:00.000Z", syncFreshness: "stale" }),
       languageEditionReview: linkedReview,
       languageEditionReviewFailed: true,
+      cards: counts({ total: 4, promoted: 4 }),
     });
 
     expect(model.condition).toBe("partial-failure");
@@ -307,6 +371,7 @@ describe("buildCatalogScopeJourneyOverviewReadModel", () => {
       scope: scope({ languageEditions: ["en"] }),
       languageEditionReview: null,
       languageEditionReviewFailed: false,
+      cards: counts({ total: 4, promoted: 4 }),
     });
 
     expect(model.condition).toBe("ready");
@@ -320,6 +385,7 @@ describe("buildCatalogScopeJourneyOverviewReadModel", () => {
       scope: scope({ languageEditions: [] }),
       languageEditionReview: null,
       languageEditionReviewFailed: false,
+      cards: counts({ total: 4, promoted: 4 }),
     });
 
     expect(model.condition).toBe("empty");
@@ -329,6 +395,7 @@ describe("buildCatalogScopeJourneyOverviewReadModel", () => {
 
 describe("readCatalogScopeJourney", () => {
   const generatedAt = "2026-07-14T12:00:00.000Z";
+  const countCandidates = async () => counts({ total: 4, promoted: 4 });
 
   function aliasReview(candidates: readonly CatalogAliasReviewCandidateSummary[]): CatalogAliasReviewReadModel {
     return { candidates } as unknown as CatalogAliasReviewReadModel;
@@ -336,7 +403,7 @@ describe("readCatalogScopeJourney", () => {
 
   it("reads the alias review of the scope's Reference Record and composes the editions and journey", async () => {
     const getAliasReview = vi.fn().mockResolvedValue(aliasReview([candidate()]));
-    const result = await readCatalogScopeJourney({ scope: scope(), generatedAt, getAliasReview });
+    const result = await readCatalogScopeJourney({ scope: scope(), generatedAt, countCandidates, getAliasReview });
 
     expect(getAliasReview).toHaveBeenCalledExactlyOnceWith({
       generatedAt,
@@ -356,7 +423,7 @@ describe("readCatalogScopeJourney", () => {
   it("reports a failed alias review as a partial failure with editions but no candidates", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const getAliasReview = vi.fn().mockRejectedValue(new Error("alias review down"));
-    const result = await readCatalogScopeJourney({ scope: scope(), generatedAt, getAliasReview });
+    const result = await readCatalogScopeJourney({ scope: scope(), generatedAt, countCandidates, getAliasReview });
 
     expect(warn).toHaveBeenCalledExactlyOnceWith("[catalog] scope journey could not read the alias review", {
       scopeRecordId: "scope_expansion_paldean_fates",
@@ -374,7 +441,12 @@ describe("readCatalogScopeJourney", () => {
 
   it("reports a missing alias review reader as a partial failure", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const result = await readCatalogScopeJourney({ scope: scope(), generatedAt, getAliasReview: undefined });
+    const result = await readCatalogScopeJourney({
+      scope: scope(),
+      generatedAt,
+      countCandidates,
+      getAliasReview: undefined,
+    });
 
     expect(warn).toHaveBeenCalledExactlyOnceWith(
       "[catalog] scope journey could not read the alias review",
@@ -393,6 +465,7 @@ describe("readCatalogScopeJourney", () => {
     const result = await readCatalogScopeJourney({
       scope: scope({ languageEditions: ["en"] }),
       generatedAt,
+      countCandidates,
       getAliasReview,
     });
 
