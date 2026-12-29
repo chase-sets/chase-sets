@@ -885,11 +885,10 @@ describe("render platform Helm values", () => {
       ].map((name) => ({ name, secret: true, secretKey: name })),
     ]);
     expect(new Set(doksProductionNativeProjectionGroups).size).toBe(doksProductionNativeProjectionGroups.length);
-    // Staging lists production's groups in the same order, with two of its own among them.
-    const own = ["fraud-alert", "collision-case"];
+    // Staging lists production's groups in the same order, with one of its own among them.
     expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
-    expect(doksStagingNativeProjectionGroups.filter((group) => own.includes(group))).toEqual(own);
-    expect(doksStagingNativeProjectionGroups.filter((group) => !own.includes(group))).toEqual(
+    expect(doksStagingNativeProjectionGroups).toContain("collision-case");
+    expect(doksStagingNativeProjectionGroups.filter((group) => group !== "collision-case")).toEqual(
       doksProductionNativeProjectionGroups,
     );
     const [stagingList, ...stagingBindings] = doksStagingWorkerNativeGroupsEnv;
@@ -968,6 +967,7 @@ describe("render platform Helm values", () => {
       "settlement.seller-funds-release",
       "settlement.account-linkage-closer",
       "pricing.market-rollups-closer",
+      "job:pricing.repricing-dry-run-jobs.lane-1",
     ]);
     expect(baselineWorker.env.some((entry) => entry.name === platformWorkSignalScalerDatabaseUrlKey)).toBe(false);
     expect(JSON.stringify(buildPlatformHelmProductionValues())).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
