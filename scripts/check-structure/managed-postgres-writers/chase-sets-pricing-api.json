@@ -1,0 +1,41 @@
+{
+  "dir": "bounded-contexts/pricing/features/repricing-policies/api/pricing-api",
+  "holds": "The native Pricing routes read uploads of prices, what a seller's repricing needs from them, how many prices a day has changed, a seller's policies and what one can be made of, their dry runs, what a seller is recommended, what their policies and stock come to, what a product is sold and asked for, and the platform policies these follow.",
+  "manifest": "24b7a1b353347078fbecc91a74f7d9690649e7bf0f500b35f1238d45a30530ee",
+  "through": [
+    "chase-sets-api-mounts",
+    "chase-sets-event-store",
+    "chase-sets-pricing-economics-resolver",
+    "chase-sets-pricing-repricing-round-inputs",
+    "chase-sets-projection-runner"
+  ],
+  "consumers": {
+    "src/activity.rs": "b069bc5a03cb9c4b3cb87feca74242caedc5229b8d0aa612c90a2b3b4dd9a4b5",
+    "src/attention.rs": "839e59fe63b13cd028d2c0a2ff5eb3f264a4997c7d1b0e0c47a63497bda08b87",
+    "src/authoring.rs": "d52b3e851440714f1744536bcbb59b56ae7f2743d2973fdd282fa8dfb628ed8f",
+    "src/budget.rs": "d0b7975d2d969a79a9e3bbb0283e7593574400c6b29eb77d53e6277f0132cad3",
+    "src/bulk.rs": "aa4529d7554662650ee189f82f9cdcb981488897db554c0179b6b9ff643c43f5",
+    "src/categories.rs": "22941aca99c2975acbb8d0ad444959a40a247afbee32cad38cad6482c2314642",
+    "src/configuration.rs": "c76e652db12fd422855494ec14c9602b1d9abe8e43213dc48ceddb0d0289e2df",
+    "src/dry_runs.rs": "cca1cad65f11c7fa5315561eb91e480d56112e9b09bd78ca4e45fd7d2877003a",
+    "src/economics.rs": "8ab6e888ba550bf4bdeb174d24f1fe4290b02fa1a87126aef209fe5daac93ccc",
+    "src/health.rs": "256981376dfbb7c2f6e84615cbd82bdddcc184ce9af0f8a2fad6a2ac89796281",
+    "src/health/advice.rs": "eb334f2ee17f62823b28a0b4c054d0df2aa36f8ff975168cb5a85ac1163f36e7",
+    "src/health/goals.rs": "8f95cfe93853f6fd0c3921a7c8ee013cc6322ec9db0c2d9a751adca4daf9d33d",
+    "src/health/grades.rs": "d168aaa8dbbf4d28b2a0ba57deec755663084ff54ab69fc7f8157695c8a5b5c0",
+    "src/health/runs.rs": "7f910a66f2f972f59748cde0f4657336cc7f806a114060018169eb8e0983f859",
+    "src/health/what_if.rs": "ca2dcfc43b720f173995c60d09203a1213aa580e6035624aac22a193e11a7625",
+    "src/history.rs": "f8a40deec8dc7fe012b3f43530a679cb521b952e6da5be58e764bde955ec07d2",
+    "src/incumbent_tests.rs": "bd57fc1e25613e283917c2985a47f8e2be939aa7868e2b0e55e1b150ad88c193",
+    "src/lib.rs": "9accc73ad2e58462133b54225937df8eb4799459c135631a7df268d25ec7de48",
+    "src/market.rs": "8b7f62862711ada2f33baaa0d26e72890c7c96c184da4ad0d9380c3fda13c370",
+    "src/market_pages.rs": "ee0f04cdea7943caa5a8e0d097a463bf1d6341098b54f6f83214c1cb171be2dd",
+    "src/policies.rs": "cb39bfde47e572c194faee58add41648cd0287423123435fce79491cbe1459df",
+    "src/policy.rs": "c85e9c473f08af33084012bc28de9a4bb7091426de41b44ca79a0940016a2a69",
+    "src/recommendations.rs": "d77c9130ba36583ef68eabc516de28453440dae5fae8d09866fe7625b66cc59e",
+    "src/routes.rs": "93f03b30cae91bb8d9abfef53c78a413ba546a6915e5c24ec1e7edae7a7cab2e",
+    "src/rules.rs": "9120baf9ce4bb05fa45a24c5e82a75e47ab173c71c21b665d287ca102fc7746d",
+    "src/shipping_terms.rs": "1b7436329c5408c5a00bfaddd6ed2498b8ce2d7a83c469c9eb61ce1cacf8b7f2",
+    "src/suggestion.rs": "e5ba1866835a4ba7a29a59872450101b87eba6bb137eb3a077cbb98828b894ed"
+  }
+}

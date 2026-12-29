@@ -1293,6 +1293,7 @@ async fn host() -> Result<(), ()> {
     let merchant = config.merchant.take();
     let ebay = config.ebay.take();
     let catalog_providers = config.catalog_providers.take();
+    let catalog_reviews = config.catalog_reviews.take();
     let ses = config.ses.take();
     let evidence = config.evidence.take();
     let path = Path::new(&config.socket);
@@ -1582,8 +1583,19 @@ async fn host() -> Result<(), ()> {
     if ebay.is_some_and(|custody| !chase_sets_channels_ebay::keep(custody)) {
         return Err(());
     }
+    if config
+        .listing_labels
+        .is_some_and(|on| !jobs::listing_labels(on))
+    {
+        return Err(());
+    }
     if catalog_providers.is_some_and(|settings| {
         !chase_sets_catalog_provider_scope_refresh_runner::postgres::keep(settings)
+    }) {
+        return Err(());
+    }
+    if catalog_reviews.is_some_and(|settings| {
+        !chase_sets_catalog_bulk_review_jobs_runner::postgres::keep(settings)
     }) {
         return Err(());
     }

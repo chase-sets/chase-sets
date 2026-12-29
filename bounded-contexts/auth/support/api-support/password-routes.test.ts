@@ -24,7 +24,8 @@ const {
   mockUpgradePasswordCredentialHash: vi.fn(),
 }));
 
-vi.mock("../auth-support/store", () => ({
+vi.mock("../auth-support/store", async () => ({
+  ...(await import("../auth-support/test-support")).signInEvidenceFake,
   consumeAccountSelectionToken: mockConsumeAccountSelectionToken,
   getPasswordCredentialByUserId: mockGetPasswordCredentialByUserId,
   upgradePasswordCredentialHash: mockUpgradePasswordCredentialHash,

@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
-import { createPostgresEventStore, createPgPool, type PgPoolClient } from "@chase-sets/event-core-postgres";
+import { createPgPool, type PgPoolClient } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { demoIdentitySeedIds } from "@chase-sets/identity-seed";
 import { createEventStoreWakeNotificationConfigForSourceContext } from "@chase-sets/platform-runtime/source-context-wake-registry";
+import { createChannelsEventStore } from "../../features/connections/api/owner-epochs";
 import { manualSyncScenarioSeed } from "../../features/manual-sync/api/seed";
 import {
   createChannelListingCompositionRuntime,
@@ -76,7 +77,7 @@ export async function createChannelPublicationBrowserSupport(
     connectionTimeoutMillis: 3_000,
     idleInTransactionSessionTimeoutMillis: 28_000,
   });
-  const eventStore = createPostgresEventStore({
+  const eventStore = createChannelsEventStore({
     pool,
     wakeNotifications: createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName: "channels" }),
   });

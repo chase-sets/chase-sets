@@ -1,12 +1,13 @@
 import { CHASE_SETS_READ_TARGET_CONTEXT_HEADER } from "@chase-sets/http/responses";
 import type { Bench } from "./bench";
-import { accounts, id, insert } from "./callers";
+import { accounts, id, insert, type CallerName } from "./callers";
 import type { Ask } from "./compare";
 import { sides, type Side } from "./databases";
 import { noted } from "./discovery-fixtures";
 import { alerts, item, overlay, recent } from "./discovery-reads";
 import { alike, pikachu, preview, printings, suggest } from "./discovery-search";
 import { searched } from "./discovery-search-fixtures";
+import { diagnostics, operator, syncJob } from "./discovery-shopping";
 import * as fresh from "./freshness";
 import type { Subscribed } from "./freshness";
 import { ago, day } from "./times";
@@ -140,8 +141,13 @@ export async function readAfterWrite(bench: Bench) {
   const applied = (source: string, position: number, projections: readonly Subscribed[]) =>
     fresh.applied(bench, "discovery", source, position, projections);
   /** Eight contexts share the prefix, and the apps name the one they read. */
-  const after = (path: string, sources: Readonly<Record<string, number>>, reads = "discovery"): Ask => {
-    const ask = fresh.after(bench, path, sources);
+  const after = (
+    path: string,
+    sources: Readonly<Record<string, number>>,
+    reads = "discovery",
+    caller?: CallerName,
+  ): Ask => {
+    const ask = fresh.after(bench, path, sources, caller);
     return { ...ask, headers: { ...ask.headers, [CHASE_SETS_READ_TARGET_CONTEXT_HEADER]: reads } };
   };
   const [aPage, aListing, categories] = [item(1), "/listings/listing-1", "/categories"];
@@ -164,7 +170,14 @@ export async function readAfterWrite(bench: Bench) {
     ...[typed, like, set],
   ])
     await compare.same(`${path} waits for the rest`, 503, after(path, { catalog: noted.catalog }));
+  for (const path of [diagnostics(), syncJob("nothing")])
+    await compare.same(`${path} waits too`, 503, after(path, { catalog: noted.catalog }, "discovery", operator));
   await applied("catalog", noted.catalog, restOfCatalog);
+  for (const [path, status] of [
+    [diagnostics(), 200],
+    [syncJob("nothing"), 404],
+  ] as const)
+    await compare.same(`${path} is there`, status, after(path, { catalog: noted.catalog }, "discovery", operator));
   for (const path of [
     ...[aListing, categories, "/categories/pokemon", "/sitemap-entities/sets/1", alerts],
     ...[typed, like, set],
@@ -218,7 +231,8 @@ export async function relayed(bench: Bench) {
   for (const [name, status, ask] of [
     // Without words, which another service would be asked about.
     ["a search", 200, at("/items?tag=mouse&includeTotal=true", "nobody")],
-    ["what operators run", 401, at("/google-shopping/feed-rows", "nobody")],
+    ["what a job does as it does it", 404, at(`${syncJob("nothing")}/events`, operator)],
+    ["a job that is asked for", 401, at("/google-shopping/sync-jobs", "nobody", { method: "POST", body: {} })],
     ["an alert that is paused", 401, at("/account/product-alerts/alr_1/pause", "nobody", { method: "POST", body: {} })],
     ["a path with a slash at its end", 404, at("/items/charizard/", "nobody")],
     ["no such path", 404, at("/nothing", "nobody")],
@@ -251,6 +265,8 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["discovery_product_alert_pages", "alert_id"],
     ["discovery_search_items", "catalog_item_id"],
     ["discovery_search_catalog_reference_records", "reference_record_id"],
+    ["discovery_google_shopping_feed_rows", "row_id"],
+    ["discovery_google_shopping_sync_jobs", "job_id"],
   ] as const) {
     const on = (side: Side) => databases.on(side, "discovery");
     const rows = await compare.rows(table, on, `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${key}`);

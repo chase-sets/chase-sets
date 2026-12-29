@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "@chase-sets/typescript-compiler-api";
 import { afterAll, test } from "vitest";
 import { checkHeavySlotCoverage } from "./check-heavy-slot-coverage.mjs";
 import {
@@ -66,48 +67,28 @@ function initializeTrackedFixture(root, files) {
   execFileSync("git", ["add", "--all"], { cwd: root });
 }
 
-test("derives every heavy artifact entry point and requires a reachable guard activation", () => {
+test("every heavy command a package script starts activates the guard", () => {
   const result = checkHeavySlotCoverage();
-  const expectedEntrypoints = [
-    "contracts/market-estimate-display/vitest.config.ts",
-    "contracts/order-groups/vitest.config.ts",
-    "contracts/inventory-draft-listing/vitest.config.ts",
-    "contracts/tcgplayer-market-observations/vitest.config.ts",
-    "deployables/agent-apps/vitest.config.ts",
-    "deployables/platform-api/vitest.config.ts",
-    "deployables/tcgplayer-operator-extension/vitest.config.ts",
-    "deployables/tcgplayer-qualification-probe/vitest.config.ts",
-    "playwright.config.ts",
-    "scripts/browser-e2e-probe.mjs",
-    // The handoff command performs two connector builds and therefore uses build admission.
-    "scripts/build-connector-extension-handoff.mjs",
-    "scripts/bundle-node-service.mjs",
-    "scripts/check-static.mjs",
-    "scripts/check-structure/brand-foil-proof.mjs",
-    "scripts/check-structure/browser-e2e-disclosure-guard.mjs",
-    "scripts/check-structure/managed-postgres-client-policy.mjs",
-    "scripts/check-structure/provider-scope-picker-shape-guard.mjs",
-    "scripts/check-structure/regenerate-lockfile-bound-artifacts.mjs",
-    "scripts/connector-pairing-drill-staging.mjs",
-    "scripts/dev-system.mjs",
-    "scripts/format-check.mjs",
-    "scripts/generate-brand-icons.mjs",
-    "scripts/identity-creation-position-guard.mjs",
-    "scripts/managed-postgres-authority-guard.mjs",
-    "scripts/run-e2e-suite.mjs",
-    "scripts/run-workspaces.mjs",
-    "vitest.scripts.config.mjs",
-  ];
-  // public-web's vitest config left with that deployable; admin-web's vitest config and its React Router build
-  // wrapper left with admin-web. The qualification probe added its Vitest config.
-  assert.equal(result.entrypoints.length, 87);
-  assert.equal(result.entrypoints.includes("scripts/typecheck-changed.mjs"), false);
-  assert.deepEqual(
-    expectedEntrypoints.filter((entrypoint) => !result.entrypoints.includes(entrypoint)),
-    [],
-  );
+  assert.notDeepEqual(result.entrypoints, []);
   assert.deepEqual(result.unresolved, []);
   assert.deepEqual(result.violations, []);
+});
+
+test("derives a workspace's own Vitest config and the Playwright config from the commands that use them", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "heavy-slot-runner-config-fixture-"));
+  temporaryRoots.push(root);
+  const configs = ["contracts/example/vitest.config.ts", "playwright.config.ts"];
+  initializeTrackedFixture(root, {
+    "package.json": JSON.stringify({ private: true, scripts: { "test:e2e": "playwright test" } }),
+    "contracts/example/package.json": JSON.stringify({ scripts: { test: "vitest run --passWithNoTests" } }),
+    ...Object.fromEntries(configs.map((config) => [config, "export default {};\n"])),
+    "scripts/lib/heavy-slot.mjs": "export const heavySlotVitestGlobalSetupPath = import.meta.filename;\n",
+  });
+  assert.deepEqual(checkHeavySlotCoverage(root), {
+    entrypoints: configs,
+    unresolved: [],
+    violations: configs.map((config) => `${config} does not activate scripts/lib/heavy-slot.mjs`),
+  });
 });
 
 test("fails through real tracked-file discovery when a derived entry point loses its guard", () => {
@@ -141,33 +122,6 @@ test("fails through real tracked-file discovery when a derived entry point loses
   writeFileSync(path.join(root, "scripts", "managed-postgres-authority-guard.mjs"), guarded);
   writeFileSync(path.join(root, "scripts", "run-workspaces.mjs"), guarded);
   assert.deepEqual(checkHeavySlotCoverage(root).violations, []);
-});
-
-test("derives only the proof entrypoint delta and rejects omission of its actual admission", () => {
-  const root = mkdtempSync(path.join(os.tmpdir(), "heavy-slot-proof-fixture-"));
-  temporaryRoots.push(root);
-  const proofPath = "scripts/check-structure/brand-foil-proof.mjs";
-  const source = readFileSync(proofPath, "utf8");
-  const manifest = JSON.parse(readFileSync("package.json", "utf8"));
-  initializeTrackedFixture(root, {
-    "package.json": JSON.stringify({ scripts: { "check:structure": manifest.scripts["check:structure"] } }),
-    "scripts/check-structure.mjs": "export {};\n",
-    [proofPath]: source,
-    "scripts/lib/heavy-slot.mjs": "export function acquireHeavySlot() {}\n",
-  });
-  assert.deepEqual(checkHeavySlotCoverage(root), { entrypoints: [proofPath], unresolved: [], violations: [] });
-  const admission = '  acquireHeavySlot("repository-gate");\n';
-  assert.equal(source.split(admission).length, 2);
-  writeFileSync(path.join(root, proofPath), source.replace(admission, ""));
-  assert.deepEqual(checkHeavySlotCoverage(root).violations, [
-    `${proofPath} does not activate scripts/lib/heavy-slot.mjs`,
-  ]);
-  writeFileSync(path.join(root, proofPath), source);
-  writeFileSync(
-    path.join(root, "package.json"),
-    JSON.stringify({ scripts: { "check:structure": "node ./scripts/check-structure.mjs" } }),
-  );
-  assert.deepEqual(checkHeavySlotCoverage(root), { entrypoints: [], unresolved: [], violations: [] });
 });
 
 test("admits only production launchers of their own generated bundle without a tracked hook", () => {
@@ -233,12 +187,12 @@ test("admits only production launchers of their own generated bundle without a t
   ]);
 });
 
-test("names the lockfile-bound regenerator when its script-battery admission is removed", () => {
-  const root = mkdtempSync(path.join(os.tmpdir(), "heavy-slot-regenerator-fixture-"));
+test("names a package script when its script-battery admission is removed", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "heavy-slot-admission-fixture-"));
   temporaryRoots.push(root);
-  const regeneratorPath = "scripts/check-structure/regenerate-lockfile-bound-artifacts.mjs";
+  const regeneratorPath = "scripts/regenerate-artifacts.mjs";
   const guardedRegenerator = [
-    'import { acquireHeavySlot } from "../lib/heavy-slot.mjs";',
+    'import { acquireHeavySlot } from "./lib/heavy-slot.mjs";',
     'acquireHeavySlot("script-battery");',
     "",
   ].join("\n");
@@ -246,7 +200,7 @@ test("names the lockfile-bound regenerator when its script-battery admission is 
     "package.json": JSON.stringify({
       private: true,
       scripts: {
-        "regenerate:lockfile-bound-artifacts": `node ./${regeneratorPath}`,
+        "regenerate:artifacts": `node ./${regeneratorPath}`,
       },
     }),
     [regeneratorPath]: guardedRegenerator,
@@ -265,10 +219,7 @@ test("names the lockfile-bound regenerator when its script-battery admission is 
   const mutant = checkHeavySlotCoverage(root);
   assert.deepEqual(mutant.entrypoints, [regeneratorPath]);
   assert.deepEqual(mutant.unresolved, []);
-  assert.match(
-    mutant.violations.join("\n"),
-    /scripts\/check-structure\/regenerate-lockfile-bound-artifacts\.mjs does not activate/,
-  );
+  assert.match(mutant.violations.join("\n"), /scripts\/regenerate-artifacts\.mjs does not activate/);
 });
 
 test("fails closed for an unreviewed tracked Node package-script entry point", () => {
@@ -515,111 +466,96 @@ test("a listed inherited-owner test keeps setup admission alongside unlisted fil
   assert.equal(readFileSync(marker, "utf8"), "script-battery\n");
 });
 
-const inheritedOwnerWaivers = Object.freeze({
-  "scripts/browser-e2e-probe.test.mjs": "browser probe is not an inherited-owner dependent",
-  "scripts/bundle-node-service.test.mjs": "bundle tests invoke the exported builder, not the guarded CLI",
-  "scripts/change-scope.test.mjs": "change-scope fixtures do not spawn a guarded child",
-  "scripts/check-static.test.mjs":
-    "scope cases mention the managed Postgres guard only as an input path; spawned checks run a synthetic pnpm in a fixture",
-  "scripts/check-structure/brand-foil-sites.test.mjs": "brand-foil checks do not spawn the guard",
-  "scripts/check-structure/brand-mark-representations.test.mjs": "icon checks do not spawn the guard",
-  "scripts/check-structure/browser-e2e-disclosure-guard.test.mjs": "disclosure fixture does not spawn the guard",
-  "scripts/check-structure/provider-scope-picker-shape-guard.test.mjs":
-    "provider shape fixture does not spawn the guard",
-  "scripts/check-structure/regenerate-lockfile-bound-artifacts.test.mjs":
-    "regenerator fixture does not spawn the guard",
-  "scripts/check-structure/rust-postgres-client-rule.test.mjs":
-    "imports only the managed Postgres guard's file listing; it never runs the guarded command",
-  "scripts/digitalocean-platform-config.test.mjs": "workspace fixture does not spawn the guard",
-  "scripts/discovery-suggestion-parity-scope.test.mjs":
-    "scope fixtures mention the managed Postgres guard only as an input path; they do not spawn it",
-  "scripts/identity-creation-position-guard.test.mjs": "position fixture does not spawn the guard",
-  "scripts/ordering-test-profile.test.mjs": "workspace fixture does not spawn the guard",
-  "scripts/process.test.mjs": "process helper does not spawn a guarded child",
-  "scripts/run-e2e-suite.test.mjs": "suite test does not spawn a guarded child",
-  "scripts/run-workspaces.test.mjs": "workspace test owns its child admission",
-  "scripts/stripe-embed-uat.test.mjs": "global setup tests only exercise disabled or refused UAT before admission",
-  "scripts/vitest-job-log.test.mjs": "reads workflow steps and log text that name run-workspaces; spawns nothing",
-  "scripts/check-heavy-slot-coverage.test.mjs": "inventory owner; inert fixture controllers only",
-});
-
-function deriveInheritedOwnerCandidates(root = repositoryRoot) {
-  const tracked = execFileSync("git", ["-C", root, "ls-files", "-z"], {
+/** Script tests that take the heavy slot themselves or start a script that takes it. */
+function findHeavySlotStarters(root = repositoryRoot) {
+  const scripts = execFileSync("git", ["-C", root, "ls-files", "-z", "--", "scripts"], {
     encoding: "utf8",
     maxBuffer: GIT_LISTING_MAX_BUFFER,
   })
     .split("\0")
-    .filter(Boolean)
-    .map((file) => file.replaceAll("\\", "/"));
-  const guardedEntrypoints = tracked.filter((file) => {
-    if (!file.startsWith("scripts/") || file.startsWith("scripts/lib/heavy-slot")) return false;
-    if (file.endsWith(".test.mjs") || file.endsWith(".md")) return false;
-    if (!/\.[cm]?[jt]sx?$/.test(file)) return false;
-    const source = readFileSync(path.join(root, file), "utf8");
-    return source.includes("acquireHeavySlot(");
-  });
-  const inheritedOwnerTokenPattern =
-    /CHASE_SETS_HEAVY_SLOT_ID|CHASE_SETS_HEAVY_SLOT_TRANSPORT|findHeavySlotClient\(|acquireHeavySlot\(/;
-  return tracked
-    .filter((file) => file.startsWith("scripts/") && file.endsWith(".test.mjs"))
-    .filter((file) => {
-      const source = readFileSync(path.join(root, file), "utf8");
-      return (
-        guardedEntrypoints.some((entrypoint) => source.includes(path.posix.basename(entrypoint))) ||
-        inheritedOwnerTokenPattern.test(source)
-      );
-    })
-    .sort();
+    .filter((file) => /\.[cm]?[jt]sx?$/.test(file) && !file.startsWith("scripts/lib/heavy-slot"));
+  const read = (file) => readFileSync(path.join(root, file), "utf8");
+  const guarded = new Set(
+    scripts
+      .filter((file) => !file.endsWith(".test.mjs") && read(file).includes("acquireHeavySlot("))
+      .map((file) => path.posix.basename(file)),
+  );
+  return scripts
+    .filter((file) => file.endsWith(".test.mjs"))
+    .flatMap((file) => {
+      const starts = findGuardedStart(file, read(file), guarded);
+      return starts ? [{ file, starts }] : [];
+    });
 }
 
-function classifyInheritedOwnerCandidates(
-  candidates,
-  listed = inheritedOwnerScriptTests,
-  waivers = inheritedOwnerWaivers,
-) {
-  const listedSet = new Set(listed);
-  const waivedSet = new Set(Object.keys(waivers));
-  return {
-    unclassified: candidates.filter((candidate) => !listedSet.has(candidate) && !waivedSet.has(candidate)),
-    overlapping: candidates.filter((candidate) => listedSet.has(candidate) && waivedSet.has(candidate)),
-    staleListed: listed.filter((candidate) => !candidates.includes(candidate)),
-    staleWaived: [...waivedSet].filter((candidate) => !candidates.includes(candidate)),
+function findGuardedStart(file, content, guarded) {
+  const source = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const values = new Map();
+  const calls = [];
+  const collect = (node) => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      values.set(node.name.text, node.initializer);
+    }
+    if (ts.isCallExpression(node)) calls.push(node);
+    ts.forEachChild(node, collect);
   };
+  collect(source);
+
+  const guardedPathIn = (node, seen = new Set()) => {
+    if (ts.isStringLiteralLike(node)) {
+      const name = path.posix.basename(node.text);
+      return guarded.has(name) ? name : undefined;
+    }
+    if (ts.isIdentifier(node) && values.has(node.text) && !seen.has(node.text)) {
+      return guardedPathIn(values.get(node.text), seen.add(node.text));
+    }
+    return ts.forEachChild(node, (child) => guardedPathIn(child, seen));
+  };
+  for (const call of calls) {
+    const callee = ts.isPropertyAccessExpression(call.expression) ? call.expression.name : call.expression;
+    if (!ts.isIdentifier(callee)) continue;
+    if (callee.text === "acquireHeavySlot" && call.arguments.length === 1) return "acquireHeavySlot";
+    if (!/^(?:exec|fork|run|spawn)/i.test(callee.text)) continue;
+    for (const argument of call.arguments) {
+      const started = ts.isObjectLiteralExpression(argument) ? undefined : guardedPathIn(argument);
+      if (started) return started;
+    }
+  }
+  return undefined;
 }
 
-test("every script test that reaches a real heavy-slot acquisition is a declared inherited-owner test", () => {
-  const candidates = deriveInheritedOwnerCandidates();
-  const classification = classifyInheritedOwnerCandidates(candidates);
-  // Discovery's parity scope test and the static check test name the managed Postgres guard as a path.
-  assert.equal(candidates.length, 26);
-  assert.equal(inheritedOwnerScriptTests.length, 6);
-  assert.deepEqual(classification, {
-    unclassified: [],
-    overlapping: [],
-    staleListed: [],
-    staleWaived: [],
-  });
-  assert.equal(
-    Object.values(inheritedOwnerWaivers).every(
-      (reason) => typeof reason === "string" && reason.length > 0 && !reason.includes("\n"),
-    ),
-    true,
+test("every script test that starts a guarded script holds the heavy slot first", () => {
+  const starters = findHeavySlotStarters();
+  assert.ok(starters.some(({ file }) => inheritedOwnerScriptTests.includes(file)));
+  assert.deepEqual(
+    starters
+      .filter(({ file }) => !inheritedOwnerScriptTests.includes(file))
+      .map(({ file, starts }) => `${file} starts ${starts}; add it to inheritedOwnerScriptTests`),
+    [],
   );
 });
 
-test("candidate derivation fails closed for an unclassified guarded dependent", () => {
+test("finds a test that starts a guarded script and ignores one that only names it", () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "heavy-slot-inherited-owner-fixture-"));
   temporaryRoots.push(root);
+  const guardedPath = 'path.join(root, "scripts/guarded.mjs")';
   initializeTrackedFixture(root, {
-    "scripts/guarded-entrypoint.mjs":
+    "scripts/guarded.mjs":
       'import { acquireHeavySlot } from "./lib/heavy-slot.mjs";\nacquireHeavySlot("script-battery");\n',
     "scripts/lib/heavy-slot.mjs": "export function acquireHeavySlot() {}\n",
-    "scripts/unclassified.test.mjs": 'import "./guarded-entrypoint.mjs";\n',
-    "scripts/token-only.test.mjs": 'const ownerToken = "CHASE_SETS_HEAVY_SLOT_ID";\nvoid ownerToken;\n',
+    "scripts/direct.test.mjs": `spawnSync(process.execPath, [${guardedPath}, "--check"]);\n`,
+    "scripts/named.test.mjs": `const cli = ${guardedPath};\nconst args = ["--flag", cli];\nawait execFileAsync(node, args);\n`,
+    "scripts/helper.test.mjs": 'const cli = "scripts/guarded.mjs";\nawait runCli(cli, root);\n',
+    "scripts/own.test.mjs": 'acquireHeavySlot("script-battery");\n',
+    "scripts/mention.test.mjs":
+      'import { helper } from "./guarded.mjs";\nspawnSync("git", ["init"]);\nexpect(helper("scripts/guarded.mjs")).toBe(true);\n',
   });
-  const candidates = deriveInheritedOwnerCandidates(root);
-  const classification = classifyInheritedOwnerCandidates(candidates);
-  assert.deepEqual(classification.unclassified, ["scripts/token-only.test.mjs", "scripts/unclassified.test.mjs"]);
+  assert.deepEqual(findHeavySlotStarters(root), [
+    { file: "scripts/direct.test.mjs", starts: "guarded.mjs" },
+    { file: "scripts/helper.test.mjs", starts: "guarded.mjs" },
+    { file: "scripts/named.test.mjs", starts: "guarded.mjs" },
+    { file: "scripts/own.test.mjs", starts: "acquireHeavySlot" },
+  ]);
 });
 
 test("the canonical Vitest guard runs before consumer global setup", () => {

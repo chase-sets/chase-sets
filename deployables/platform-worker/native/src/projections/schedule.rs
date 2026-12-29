@@ -91,9 +91,11 @@ impl<'a> Hosted<'a> {
                     .map(|replay| Member {
                         checkpoint: replay.checkpoint,
                         source: replay.source,
+                        event_types: replay.event_types,
                         cascade_budget: 0,
                     })
                     .collect(),
+                awaits: awaits(name),
             },
             uses: sources.chain([first.target]).chain(further).collect(),
         })
@@ -101,6 +103,34 @@ impl<'a> Hosted<'a> {
 
     pub fn runner_name(&self) -> String {
         self.group.runner_name()
+    }
+}
+
+/// The checkpoints a group's handlers ask for before they apply an event: until those are
+/// past it the event is retried, so their groups have their turns first.
+pub fn awaits(group: &str) -> &'static [&'static str] {
+    match group {
+        "admin-blueprint" => &[
+            "catalog-blueprint-projection:catalog:v1",
+            "catalog-component-projection:catalog:v1",
+            "catalog-dimension-projection:catalog:v1",
+            "catalog-field-projection:catalog:v1",
+        ],
+        "admin-category" => &[chase_sets_catalog_admin_category_runner::SOURCE_PROJECTION_KEY],
+        "admin-component" => &[
+            "catalog-component-projection:catalog:v1",
+            "catalog-dimension-projection:catalog:v1",
+            "catalog-field-projection:catalog:v1",
+        ],
+        "founders-window" => {
+            &[chase_sets_commercial_terms_founders_window_runner::ACCOUNTS_CHECKPOINT]
+        }
+        "listing-photo" => {
+            &[chase_sets_discovery_listing_photo_runner::MARKETPLACE_LISTING_PHOTOS_KEY]
+        }
+        "listing-stock" => &[chase_sets_marketplace_listing_stock_runner::SUPPLY_KEY],
+        "measure-publish" => &[chase_sets_catalog_measure_resolution_runner::ITEM_PROJECTION_KEY],
+        _ => &[],
     }
 }
 

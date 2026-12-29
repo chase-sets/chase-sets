@@ -23,6 +23,16 @@ Payments is the source of truth for processor fraud signals.
 - 3DS requests are risk-based. Payments records the requested 3DS mode, reason codes, and processor liability-shift outcome. Liability-shift facts inform payment risk and dispute posture; they do not bypass Settlement payout-release holds.
 - The reason `account-risk-incomplete` means Payments' account risk source had not finished its first replay, or was being rebuilt, when the payment was created, so a fraud flag, open review or hold could be missing. Every card payment requests 3DS until that replay finishes. If the reason keeps appearing, find what stops `payments-account-risk-source-projection` from completing (usually a blocked stream, see the [projection operations runbook](projection-operations.md)).
 
+Where staff see them: Operations Attention in admin (`/platform/operations-attention`) lists each signal once as `Fraud signal`, with its payment and orders. Open goes to reference lookup for the first order. The queue is a page staff open; nothing is emailed.
+
+- A fraud warning stays for 14 days and is critical for the first 3.
+- An opened review stays until it closes, for at most 90 days. The closed review then takes its place for 14 days.
+- The queue reads Payments' own events, so a repeated processor event or a projection replay does not add an item.
+- A signal whose event cannot be read still shows, with only its event reference. Give the reference to engineering and check the processor's dashboard meanwhile.
+- The queue reads the newest 200 warnings, 200 opened reviews and 200 closed reviews. When that leaves out signals from the times above, an item says that older ones may be missing.
+- An item has no way to mark it done. Record what you decided in the support case.
+- It never shows the processor's text, the card or the buyer. Look up the payment in the processor's dashboard for those.
+
 Operator response:
 
 - Review the Payment timeline first. Confirm whether the processor signal is an early fraud warning, an open fraud review, a closed review, or a formal dispute.

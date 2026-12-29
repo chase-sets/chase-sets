@@ -79,6 +79,7 @@ export {
   MARKETPLACE_OFFER_LIFECYCLE_EVENT_TYPES,
   type MarketplaceOfferLifecycleAdmission,
 } from "./features/offers/api/lifecycle-admission";
+export type { OfferOrderAdmissionCapability } from "./features/offers/domain/order-admission";
 
 export {
   createMarketplaceReviewOpportunityPublicationRunners,

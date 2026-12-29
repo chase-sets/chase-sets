@@ -1,6 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
-import { resolveRolePermissions, type ResolvedActor } from "@chase-sets/auth-context";
+import {
+  EMAIL_VERIFICATION_RESTRICTED_PERMISSIONS,
+  resolveRolePermissions,
+  type ResolvedActor,
+} from "@chase-sets/auth-context";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
@@ -52,6 +56,8 @@ const { upstream, verifyRegistration, verifyAuthentication } = vi.hoisted(() => 
   upstream: {
     createPersonalIdentity: vi.fn(),
     resolveRegistrationConsent: vi.fn(async () => ({ synthetic: true })),
+    verifyPhoneContactMethod: vi.fn(async () => ({ ok: true })),
+    readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
     verifyEmailContactMethod: vi.fn(async () => ({ ok: true })),
     enablePasswordCredential: vi.fn(async () => ({ ok: true })),
     enableSmsCode: vi.fn(async () => ({ ok: true })),
@@ -189,7 +195,12 @@ describeDb("Account lifecycle at Auth authorization boundaries", () => {
 
   it("default start chooses the remaining active Account and new starts resume after reactivation", async () => {
     await lifecycle("suspended");
-    const result = await startInteractiveAuth(services, { userId: USER, authenticationMethod: "password", context });
+    const result = await startInteractiveAuth(services, {
+      evidence: { since: null },
+      userId: USER,
+      authenticationMethod: "password",
+      context,
+    });
     expect(result).toMatchObject({ type: "session-started", session: { account_id: OTHER } });
     await lifecycle("active");
     expect(await start(ACCOUNT)).toMatchObject({ type: "session-started", session: { account_id: ACCOUNT } });
@@ -202,10 +213,17 @@ describeDb("Account lifecycle at Auth authorization boundaries", () => {
       await setAccountStatus(status);
       const before = await writeCounts();
       await expect(
-        startInteractiveAuth(services, { userId: USER, accountId: ACCOUNT, authenticationMethod: "password", context }),
+        startInteractiveAuth(services, {
+          evidence: { since: null },
+          userId: USER,
+          accountId: ACCOUNT,
+          authenticationMethod: "password",
+          context,
+        }),
       ).rejects.toThrow("Selected account is not available");
       await expect(
         startInteractiveAuth(services, {
+          evidence: { since: null },
           userId: USER,
           accountId: ACCOUNT,
           authenticationMethod: "password",
@@ -215,10 +233,16 @@ describeDb("Account lifecycle at Auth authorization boundaries", () => {
       ).rejects.toThrow("Selected account is not available");
       await pool.query("DELETE FROM auth_identity_user_memberships WHERE account_id = $1", [OTHER]);
       await expect(
-        startInteractiveAuth(services, { userId: USER, authenticationMethod: "password", context }),
+        startInteractiveAuth(services, {
+          evidence: { since: null },
+          userId: USER,
+          authenticationMethod: "password",
+          context,
+        }),
       ).rejects.toThrow("no active memberships");
       await expect(
         startInteractiveAuth(services, {
+          evidence: { since: null },
           userId: USER,
           authenticationMethod: "password",
           context,
@@ -269,7 +293,13 @@ describeDb("Account lifecycle at Auth authorization boundaries", () => {
               accountId: ACCOUNT,
               membershipId: MEMBERSHIP,
               roleKey: "owner",
-              agentGrant: { rolePermissions: resolveRolePermissions("owner") },
+              // This User has not verified their email, and an agent reaches no further than its person.
+              agentGrant: {
+                rolePermissions: resolveRolePermissions("owner").filter(
+                  (permission) =>
+                    !(EMAIL_VERIFICATION_RESTRICTED_PERMISSIONS as readonly string[]).includes(permission),
+                ),
+              },
             });
             expect(linkedActor?.permissions).toEqual(["inventory.view"]);
             expect(linkedActor?.permissions).not.toContain("catalog.view");
@@ -559,6 +589,7 @@ describeDb("Account lifecycle at Auth authorization boundaries", () => {
       expect(await actors(current)).toEqual([null, null, null, null]);
       await expect(
         startInteractiveAuth(current, {
+          evidence: { since: null },
           userId: USER,
           accountId: ACCOUNT,
           authenticationMethod: "password",
@@ -856,6 +887,7 @@ describeDb("Account lifecycle at Auth authorization boundaries", () => {
   }
   async function start(accountId: string) {
     const result = await startInteractiveAuth(services, {
+      evidence: { since: null },
       userId: USER,
       accountId,
       authenticationMethod: "password",

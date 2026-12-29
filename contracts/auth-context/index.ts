@@ -460,12 +460,13 @@ export function resolveRolePermissions(roleKey: string): readonly PermissionKey[
 }
 
 /**
- * Commerce permissions Auth withholds from a session whose primary email is not
- * verified. Verifying that email (consuming a magic link does) lifts the
+ * Permissions Auth withholds from a session whose primary email is not verified:
+ * the commerce ones, and letting other people into the account. Verifying that email (consuming a magic link does) lifts the
  * restriction on the next actor resolution; nothing else grants them.
  */
 export const EMAIL_VERIFICATION_RESTRICTED_PERMISSIONS = [
   "listings.manage",
+  "memberships.manage",
   "offers.manage",
   "orders.manage",
   "pricing.manage",

@@ -885,7 +885,7 @@ describe("render platform Helm values", () => {
       ].map((name) => ({ name, secret: true, secretKey: name })),
     ]);
     expect(new Set(doksProductionNativeProjectionGroups).size).toBe(doksProductionNativeProjectionGroups.length);
-    // Staging lists production's groups first, in the same order, then its own step.
+    // Staging lists production's groups first, in the same order, then its own steps.
     expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
     expect(doksStagingNativeProjectionGroups.slice(0, doksProductionNativeProjectionGroups.length)).toEqual(
       doksProductionNativeProjectionGroups,
@@ -894,18 +894,24 @@ describe("render platform Helm values", () => {
       "fraud-alert,order-email,payout-email,payment-email,refund-email," +
         "shipment-email,support-email,waitlist-email,alert-notify," +
         "hold-reaction,scoring-reaction,moderate-review,moderate-listing," +
-        "moderate-profile,founder-number,founders-window,payout-hold",
+        "moderate-profile,founder-number,founders-window,payout-hold," +
+        "order-page,ship-cancel,listing-supply,support-cancel,reserve-outcome,payment-capture," +
+        "review-orders,review-ships,review-support,review-notice," +
+        "case-opening,hold-facts,evidence-erasure,ebay-setup," +
+        "order-source,fraud-hold,group-admission,shipment-source,collision-case,returned-stock,recovered-intake," +
+        "channel-order,channel-shipped,shipped-outcome,balance-pause,buyer-instrument,instrument-check,offer-work",
     );
     const [stagingList, ...stagingBindings] = doksStagingWorkerNativeGroupsEnv;
     expect(stagingList).toEqual({
       name: "WORKER_NATIVE_PROJECTION_GROUPS",
       value: doksStagingNativeProjectionGroups.join(","),
     });
-    // That step needs no database that production's groups do not.
+    // Those steps need no database that production's groups do not.
     expect(stagingBindings).toEqual([
       ...doksProductionWorkerNativeGroupsEnv.slice(1),
       { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
       { name: "WORKER_NATIVE_IDLE_CHECK", value: "native" },
+      { name: "WORKER_NATIVE_SCHEDULER", value: "native" },
     ]);
     expect(baselineWorker.env.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
     // Staging and production hand the Saved List picker to the host, binding Collections directly.
@@ -933,6 +939,8 @@ describe("render platform Helm values", () => {
     const productionEbayEnv = [
       { name: "EBAY_OAUTH_RUNAME", secret: true, secretKey: "EBAY_PRODUCTION_RUNAME" },
       { name: "EBAY_PRODUCTION_CONNECTION_ENABLED", value: "true" },
+      { name: "EBAY_LISTING_LABELS_ENABLED", value: "true" },
+      { name: "EBAY_LISTING_STOCK_ENABLED", value: "false" },
     ];
     expect(productionWorker.env).toEqual([
       ...baselineWorker.env,
@@ -940,6 +948,8 @@ describe("render platform Helm values", () => {
       ...doksWorkerSearchHostEnv,
       ...doksWorkerPickerHostEnv,
       ...doksProductionWorkerNativeGroupsEnv,
+      // As in staging, caught-up groups rest on the host's idle check.
+      { name: "WORKER_NATIVE_IDLE_CHECK", value: "native" },
       ...productionEbayEnv,
     ]);
     expect(productionApi.env).toEqual([
@@ -950,12 +960,12 @@ describe("render platform Helm values", () => {
     const previewWorkerEnv = buildPlatformHelmPreviewValues().components["platform-worker"].env;
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_DISCOVERY_PICKER_HOST")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
+    expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_IDLE_CHECK")).toBe(false);
     // Only staging hands the host scheduled jobs, and none of them asks a provider or sends anything. Only staging
-    // rests caught-up groups on the host's idle check.
+    // lets the host schedule its groups.
+    const stagingOnly = ["WORKER_NATIVE_JOBS", "WORKER_NATIVE_SCHEDULER"];
     for (const env of [previewWorkerEnv, productionWorker.env])
-      expect(env.filter(({ name }) => name === "WORKER_NATIVE_JOBS" || name === "WORKER_NATIVE_IDLE_CHECK")).toEqual(
-        [],
-      );
+      expect(env.filter(({ name }) => stagingOnly.includes(name))).toEqual([]);
     expect(doksStagingNativeJobs).toEqual([
       "marketplace.seller-availability-restore-sweep",
       "marketplace.seller-away-window-start-sweep",
@@ -1002,6 +1012,11 @@ describe("render platform Helm values", () => {
     // The idle check reads the same contexts through the pooled URLs; one missing would refuse it at boot.
     for (const name of required.map((binding) => binding.replace("BOOTSTRAP_", "")))
       expect(env.find((entry) => entry.name === name)).toEqual({ name, secret: true, secretKey: name });
+    // The host's own schedule publishes through the pooled control plane, and a worker with it refuses to start
+    // without the idle check.
+    const control = "PLATFORM_CONTROL_DATABASE_URL";
+    expect(env.find((entry) => entry.name === control)).toEqual({ name: control, secret: true, secretKey: control });
+    expect([value("WORKER_NATIVE_SCHEDULER"), value("WORKER_NATIVE_IDLE_CHECK")]).not.toEqual(["native", undefined]);
   });
 
   it("renders a staging-only DOKS worker overlay with representative wake headroom", () => {

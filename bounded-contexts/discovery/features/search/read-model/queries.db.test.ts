@@ -1601,6 +1601,149 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
     }
   }
 
+  it("lists the first page's filter values as a read of each group would, in one statement", async () => {
+    const elements = (n: number) => {
+      const year = String(1950 + (n % 60));
+      const era = n % 2 === 0 ? { id: "early", date: "1999-01-09" } : { id: "late", date: "2024-11-08" };
+      return {
+        fields: [
+          { fieldId: "release_year", value: year, valueLabel: year, label: "Release Year", sortKind: "number-desc" },
+          // The label repeats, so the value decides between equal counts.
+          { fieldId: "finish", value: `finish_${n % 7}`, valueLabel: `Finish ${n % 2}`, label: "Finish" },
+          // One item can hold a value twice, a value without a label, and a reference as a field.
+          { fieldId: "finish", value: `finish_${n % 7}`, valueLabel: `Finish ${n % 2}`, label: "Finish" },
+          { fieldId: "finish", value: "plain", label: "Finish" },
+          { fieldId: "expansion_field", value: era.id, valueType: "reference", label: "Expansion" },
+        ].map((element) => (element.sortKind ? { ...element, sortValue: element.value } : element)),
+        references: [
+          {
+            typeKey: "expansion",
+            referenceId: era.id,
+            referenceLabel: era.id,
+            label: "Expansion",
+            sortKind: "date-desc",
+            sortValue: era.date,
+          },
+          // Reference types without an order of their own count most items first.
+          ...["rare", "common"].slice(n % 3 === 0 ? 0 : 1).map((id) => ({
+            typeKey: "rarity",
+            referenceId: id,
+            referenceLabel: id,
+            label: "Rarity",
+          })),
+        ],
+        dimensions: [
+          ...[9, 10, 9.5].map((grade, displayOrder) => ({
+            dimensionId: "grade",
+            optionId: `grade_${grade}`,
+            optionLabel: String(grade),
+            label: "Grade",
+            valueKind: "numeric",
+            numericValue: grade,
+            displayOrder,
+          })),
+          ...["near_mint", "damaged", "played"].map((condition, index) => ({
+            dimensionId: "condition",
+            optionId: condition,
+            optionLabel: condition,
+            label: "Condition",
+            valueKind: "ordered",
+            displayOrder: [0, 6, 3][index],
+          })),
+          ...(n % 4 === 0 ? ["foil", "normal"] : ["normal"]).map((variant) => ({
+            dimensionId: "variant",
+            optionId: variant,
+            optionLabel: variant,
+            label: "Variant",
+            valueKind: "unordered",
+          })),
+        ],
+      };
+    };
+    const reader = await filterPool.connect();
+    try {
+      await reader.query("BEGIN");
+      await reader.query("DELETE FROM discovery_search_items");
+      for (let n = 0; n < 120; n += 1) {
+        const { fields, references, dimensions } = elements(n);
+        await reader.query(
+          `INSERT INTO discovery_search_items
+             (catalog_item_id, slug, title, status, field_filter_values, reference_filter_values,
+              dimension_filter_values, search_text, search_text_simple)
+           VALUES ($1, $1, $1, 'active', $2::jsonb, $3::jsonb, $4::jsonb,
+                   to_tsvector('english', 'facet'), to_tsvector('simple', 'facet'))`,
+          [`listed_${n}`, JSON.stringify(fields), JSON.stringify(references), JSON.stringify(dimensions)],
+        );
+      }
+      const statements: string[] = [];
+      const recording = {
+        query: (sql: string, values?: readonly unknown[]) => {
+          statements.push(sql);
+          return reader.query(sql, values as unknown[]);
+        },
+      } as PgQueryable;
+      const options = { queryVocabulary, loadMarketSummaries: false };
+      const { facets } = await searchDiscoveryItems(recording, {}, options);
+
+      expect(statements.filter((sql) => sql.includes("facet_rank"))).toHaveLength(1);
+      const listed = Object.fromEntries(
+        facets.map(({ id, values }) => [id, values.map((value) => [value.id, value.count])]),
+      );
+      expect(Object.keys(listed).sort()).toEqual([
+        "condition",
+        "expansion",
+        "finish",
+        "grade",
+        "rarity",
+        "release_year",
+        "variant",
+      ]);
+      expect(listed.release_year).toEqual(Array.from({ length: 50 }, (_, index) => [String(2009 - index), 2]));
+      expect(listed.expansion).toEqual([
+        ["late", 60],
+        ["early", 60],
+      ]);
+      expect(listed.rarity).toEqual([
+        ["common", 120],
+        ["rare", 40],
+      ]);
+      expect(listed.grade).toEqual([
+        ["grade_10", 120],
+        ["grade_9.5", 120],
+        ["grade_9", 120],
+      ]);
+      expect(listed.condition).toEqual([
+        ["near_mint", 120],
+        ["played", 120],
+        ["damaged", 120],
+      ]);
+      expect(listed.variant).toEqual([
+        ["normal", 120],
+        ["foil", 30],
+      ]);
+
+      // A group with a selection is read on its own, with that selection left out of its
+      // counts and the selected value first. Selecting the first value changes nothing else.
+      for (const group of facets) {
+        const first = group.values[0]!.id;
+        const selection: DiscoverySearchParams =
+          group.kind === "field"
+            ? { fieldFilters: [{ fieldId: group.id, value: first }] }
+            : group.kind === "reference"
+              ? { referenceFilters: [{ typeKey: group.id, referenceId: first }] }
+              : { dimensionFilters: [{ dimensionId: group.id, optionId: first }] };
+        const selected = await searchDiscoveryItems(recording, selection, options);
+        const read = selected.facets.find(({ kind, id }) => kind === group.kind && id === group.id);
+        expect(read?.values, group.id).toEqual(
+          group.values.map((value, index) => ({ ...value, selected: index === 0 })),
+        );
+      }
+    } finally {
+      await reader.query("ROLLBACK");
+      reader.release();
+    }
+  }, 60_000);
+
   const SMALL_FILLER = `INSERT INTO discovery_search_items (catalog_item_id, slug, title, status, search_text, search_text_simple)
      SELECT 'filler_' || n, 'filler_' || n, 'Filler ' || n, 'active',
             to_tsvector('english', 'filler'), to_tsvector('simple', 'filler')
@@ -1726,7 +1869,7 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
     }
   }, 120_000);
 
-  // Runs last: it rebuilds the indexes the tests above rely on.
+  // Runs after the tests that rely on the indexes, because it rebuilds them.
   it("answers the same without the indexes, during a build and after an interrupted one, and keeps them once built", async () => {
     // The selections of one value repeat field, reference, dimension: a step that shares no
     // factor with that pattern samples all three.
@@ -1839,6 +1982,46 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
     expect(restored.map(({ name }) => name).sort()).toEqual([...FACET_TOKEN_INDEXES].sort());
     expect(await analyzedIndexes()).toEqual([...FACET_TOKEN_INDEXES].sort());
   }, 300_000);
+
+  it("keeps one index of each kind through rebuilds and boots", async () => {
+    const definitions = async () =>
+      (
+        await filterPool.query<{ definition: string }>(
+          `SELECT substring(pg_get_indexdef(indexrelid) FROM ' USING (.*)$') AS definition
+           FROM pg_index WHERE indrelid = 'discovery_search_items'::regclass ORDER BY 1`,
+        )
+      ).rows.map(({ definition }) => definition);
+    const once = await definitions();
+    expect(once).toEqual([...new Set(once)]);
+    expect(once).toEqual(
+      expect.arrayContaining([
+        "btree (blueprint_id)",
+        "btree (status)",
+        "gin (category_names)",
+        "gin (category_slugs)",
+        "gin (search_text)",
+        "gin (search_text_simple)",
+        "gin (tags)",
+      ]),
+    );
+
+    // The second rebuild drops the first table, and with it the names the migration used.
+    for (let round = 0; round < 2; round++) {
+      await withPgTransaction(filterPool, (db) => rebuildDiscoverySearchIndex(db));
+      await bootstrapContextDatabase(discoveryModule, filterPool);
+      expect(await definitions()).toEqual(once);
+    }
+
+    // A database from an earlier release has copies, and the indexes no query can use.
+    for (const spare of ["(status)", "(status)", "USING gin (search_text)", "USING gin (field_filter_values)"]) {
+      await filterPool.query(`CREATE INDEX ON discovery_search_items ${spare}`);
+    }
+    await filterPool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [
+      "20261229_discovery_search_index_copies",
+    ]);
+    await bootstrapContextDatabase(discoveryModule, filterPool);
+    expect(await definitions()).toEqual(once);
+  }, 120_000);
 });
 
 describe("the printing of items that share a title and a subtitle", () => {

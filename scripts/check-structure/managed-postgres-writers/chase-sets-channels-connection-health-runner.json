@@ -10,6 +10,6 @@
     "src/liveness.rs": "e0a4a514107218debbd5066f6b4bce6a1b0378fb8a7d4115739843c60a2439ae",
     "src/postgres.rs": "2aadc3b2681a6ca6486cf37d543afefe26ff47d21f1541ebe20bed10247452fc",
     "src/postgres/drift.rs": "b9c00f8880e6a7fea637ea0a41770cc016bf31162ca08745a78fbc87bc0b4e1a",
-    "src/tests.rs": "479e9a22245f9fc2ae39beb9d4f3091b14f2358a3ad79982b8c575be100b7868"
+    "src/tests.rs": "08fd4211aa560570ecc7fd8fa5859f2dd571937f92fccbbbbaa4edc83904d575"
   }
 }

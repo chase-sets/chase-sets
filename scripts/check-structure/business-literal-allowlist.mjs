@@ -62,6 +62,14 @@ export const businessLiteralAllowlist = [
     ref: "#8691",
   },
   {
+    file: "bounded-contexts/marketplace/features/offers/api/runtime.ts",
+    pattern: "MARKETPLACE_ACCEPTANCE_BATCH_OFFER_LIMIT",
+    reason:
+      "Request-size bound on the list of Offers a Sell List line names with its first acceptance. The list only sizes the request for order places; the seller's own open order limit decides whether the sale fits.",
+    owner: "marketplace",
+    ref: "#14358",
+  },
+  {
     file: "bounded-contexts/discovery/features/search/domain/relevance-evaluation.ts",
     pattern: "RELEVANCE_RESULT_LIMIT",
     reason:
@@ -97,7 +105,7 @@ export const businessLiteralAllowlist = [
     file: "bounded-contexts/channels/features/ebay-listing-stock/read-model/store.ts",
     pattern: "interval '90 days'",
     reason:
-      "How long Channels keeps what became of an eBay listing the seller confirmed for inventory, in one retention sweep. No item, listing or money changes when it passes: Inventory keeps the item, and its certificate keeps the listing from being added again.",
+      "How long Channels keeps what became of an eBay listing the seller confirmed for inventory, in one retention sweep. No item, listing or money changes when it passes: Inventory keeps the item, its certificate keeps the listing from being added again while the item is in stock, and after that the listing still comes to the same item.",
     owner: "channels",
     ref: "#14261",
   },

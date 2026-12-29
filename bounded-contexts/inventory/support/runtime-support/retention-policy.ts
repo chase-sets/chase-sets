@@ -19,6 +19,12 @@ export const inventoryRetentionExemptions: readonly BcRetentionExemption[] = [
       "Immutable first-result receipts and audit are retained; deleting a receipt must never authorize replaying its accepted effect.",
   },
   {
+    tableName: "inventory_certificate_holders",
+    owner: "inventory",
+    reason:
+      "One row for each certification number an account ever had in stock. It is replaced when the card comes back, and is what refuses a second item before the stock list shows the first.",
+  },
+  {
     tableName: "inventory_holds",
     owner: "inventory",
     reason: "Hold rows are mutable event projections that may receive later release, consume, or extension events.",

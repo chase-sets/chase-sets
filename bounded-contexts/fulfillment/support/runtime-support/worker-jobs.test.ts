@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { FulfillmentDomainError } from "../../features/shipments/domain/common";
 import {
+  createFulfillmentCarrierEventRetryRunners,
   createFulfillmentChannelLabelPurchaseReconciliationRunners,
   createFulfillmentPostageLabelVoidReconciliationRunners,
   createFulfillmentPostageOperationReconciliationRunners,
@@ -89,6 +90,35 @@ describe("channel label purchase reconciliation", () => {
         logger: { warn: vi.fn(), info: vi.fn() },
       } as unknown as Input),
     ).toEqual([]);
+  });
+});
+
+describe("carrier event retry", () => {
+  it("names each event that needs attention and reports the rest as counts", async () => {
+    const problem = {
+      providerEventId: "evt_1",
+      eventKind: "tracking-status",
+      lastTry: true,
+      problem: "no-subject-found",
+    };
+    const counts = { checked: 3, settled: 1, waiting: 1, givenUp: 1, failed: 0 };
+    const retryUnmatchedCarrierEvents = vi.fn(async () => ({ ...counts, problems: [problem] }));
+    const warn = vi.fn();
+    const info = vi.fn();
+    const [runner] = createFulfillmentCarrierEventRetryRunners({
+      services: { fulfillment: { shipments: { retryUnmatchedCarrierEvents } } },
+      controlPlane: {
+        claimScheduledRunner: async () => true,
+        recordScheduledRunnerCompleted: async () => undefined,
+      },
+      logger: { warn, info },
+    } as unknown as Input);
+    const type = "fulfillment.carrier-event-retry";
+    expect(runner!.name).toBe(type);
+    expect(await runner!.runOnce()).toMatchObject({ processed: 3 });
+    expect(retryUnmatchedCarrierEvents).toHaveBeenCalledOnce();
+    expect(warn.mock.calls).toEqual([["A carrier event needs attention.", { type, ...problem }]]);
+    expect(info.mock.calls).toEqual([["Carrier events without a shipment tried again.", { type, result: counts }]]);
   });
 });
 

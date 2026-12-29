@@ -17,8 +17,8 @@ It serves these kinds:
 - `merge-candidate-promote`, which nobody can queue any more: each unit fails and asks for
   a new scope promotion job.
 
-These are all the kinds of the lane. This crate selects nothing, and no host knows it: the lane's
-type is private until one registers it. It takes the incumbent's lease, so the two
+These are all the kinds of the lane. This crate selects nothing. The platform worker's native host
+knows the lane, and no environment lists it. It takes the incumbent's lease, so the two
 never work at once. The lane's name is `job:catalog.source-observation-bulk-jobs.lane-1`, and
 the worker leases a runner under `job:` and its name, so the lease is
 `job:job:catalog.source-observation-bulk-jobs.lane-1`. It stands in for the first lane alone: with
@@ -49,10 +49,14 @@ units of candidates. A claim lasts 120 seconds, as the incumbent's does.
 - A candidate that was worked on while an operator cancelled its job still counts in what
   the cancelled job says of itself.
 - Where provider send windows may be armed (`CATALOG_PROVIDER_SEND_WINDOW_ENABLED`),
-  `run_bulk_reviews` answers `Error::Identity`: a promotion asks providers for pictures, and
+  `postgres::keep` refuses the settings: a promotion asks providers for pictures, and
   this lane does not count them against a window. In the fixture, a unit whose job is not bound
   to the window it was asked in fails with "Catalog provider-send window stopped
   (stale-binding)."
+
+What a pass may promote and where it keeps pictures is told once per process, with `postgres::keep`,
+before the first one. The stops are read then and not again, so changing one takes a restart. Without
+that call a pass answers `Error::Session`.
 
 A pass counts the claims it took, those it was done with and those that wrote, and names
 the jobs whose claim failed. Logs hold ids and fixed codes only.
@@ -109,9 +113,19 @@ events that are still missing are stored together, or none. A unit that ended ea
 worker died, is taken up by the next claim, which finds what is stored and does the rest. A unit
 that has gone on for 30 seconds is given back once a step has stored all it did. A step that leaves
 something to the next one, as before a picture, is followed by it in the same pass, unless the
-worker is stopping. A picture may take 45 seconds, and a pass 70. A pass that ends before its unit
-does, as in a picture after a very slow first step, leaves the claim to run out. The next claim
-begins the unit once more, and the tenth that ends like this fails it.
+worker is stopping. A picture may take 45 seconds, and a pass 70. So a unit that waited for others
+to create their sets is given back before a picture, or another such wait, that might outlast the
+pass. That does not count, and the next pass finds the sets. A pass that ends before its unit does,
+as in a picture after a very slow first step, leaves the claim to run out. The next claim begins the
+unit once more, and the tenth that ends like this fails it.
+
+A candidate that is applied already gets what its Item still lacks, as a picture or a card's
+variant, and the facts that its records state differently now, unless somebody set or reviewed them.
+A Magic card whose title and name are both still a printed name that Scryfall's record has since
+set aside as unreadable gets the name the record has now. The other corrections come first, then the
+title, the name and what readers are shown, all in one append. An Item that never had a display
+identity is shown by its own words. One that had gets its template's, and keeps its old name while
+that template lacks something.
 
 ### One observation by itself
 
@@ -196,8 +210,8 @@ include Items that Catalog has and has not, candidates that cannot be promoted, 
 incumbent began, histories that a plan does not go on from, stopped promotions, workers that die,
 stop or lose their lease, two at once, candidates and profiles that others change, reserved
 categories, provider send windows, jobs that end early, pictures that can and cannot be made or
-kept, and sets whose keys others hold. `src/promotion/text.rs` pins the TypeScript that all this
-follows.
+kept, sets whose keys others hold, and published cards whose printed names nobody can read.
+`src/promotion/text.rs` pins the TypeScript that all this follows.
 
 `../observation-promotion-jobs-native-runner-parity.db.test.ts` does so for `promote` and
 `reapply`, over the checked-in record of every provider's profile. Its cases also include Items of
@@ -245,6 +259,5 @@ The control role needs SELECT, INSERT, UPDATE and DELETE on `platform_control_le
 
 Before the cutover:
 
-- Give the lane to a host.
-- Name Catalog among the contexts the host wakes readers for.
-- Put the picture maker and sharp's libvips in the host's image, and give the host the bucket.
+- Raise the memory limit of production's worker, which is 1 GiB, before the lane is listed there. A
+  picture of a card takes about 70 MB, and the picture maker may take up to 1 GiB before it ends.

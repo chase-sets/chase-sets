@@ -318,6 +318,23 @@ impl<'a> Graph<'a> {
     }
 }
 
+/// `catalogItemOwnDisplayIdentity`: an item by its own title and subtitle. No
+/// template was looked for, so none is missing.
+pub fn own(item: &Item, collation: Collation) -> Result<Identity, Stop> {
+    let subtitle = item.subtitle.as_deref().map(js::trim);
+    let mut identity = Identity {
+        language: language(item.language.as_deref())?,
+        title: item.title.clone(),
+        subtitle: subtitle.filter(|text| !text.is_empty()).map(str::to_owned),
+        template: None,
+        hash: String::new(),
+        status: "degraded",
+        missing: Vec::new(),
+    };
+    identity.hash = hash(&snapshot(&identity, item, None, collation));
+    Ok(identity)
+}
+
 /// What a refresh loads for all of its items.
 pub struct Resolver<'a> {
     /// Each field's key.

@@ -12,6 +12,7 @@ import type { MarketplaceGradedCardDetails } from "../../features/listings/domai
 import type { ListingPhotoDelivery } from "../../features/listings/domain/listing-photo-urls";
 import type { ManagedOfferPricing } from "../../features/offers/api/managed-authority";
 import type { MarketplaceOfferLifecycleAdmission } from "../../features/offers/api/lifecycle-admission";
+import type { OfferOrderAdmissionCapability } from "../../features/offers/domain/order-admission";
 import type { ListingTargetAuthority } from "../../features/listings/api/target-contracts";
 
 export type ListingPhotoStorage = Readonly<{
@@ -84,4 +85,6 @@ export type MarketplaceRuntimeDeps = Readonly<{
   managedOfferPricing?: ManagedOfferPricing;
   /** Absent keeps Pause, Resume and Withdraw closed. */
   offerLifecycleAdmission?: MarketplaceOfferLifecycleAdmission;
+  /** Absent refuses every acceptance, like `not-mounted`. Only the API host binds it: the worker accepts no Offers. */
+  offerOrderAdmission?: OfferOrderAdmissionCapability;
 }>;

@@ -144,7 +144,7 @@ const policyRows: readonly Row[] = [
   document(policies.published, keys.published, publishedValue),
 ];
 
-const accountRows: readonly Row[] = [
+export const accountRows: readonly Row[] = [
   [accounts.owner, "Zoë's Cards", "personal", "active"],
   [accounts.stranger, "ångström", "business", "active"],
   [accounts.platform, "Zoe's Cards", "enterprise", "active"],

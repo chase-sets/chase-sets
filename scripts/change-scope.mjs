@@ -13,11 +13,10 @@ import {
 } from "./e2e-suites.mjs";
 import { listWorkspacePackages, normalizePath, repoRoot } from "./lib/repo.mjs";
 import { classifyIntegrationRisk } from "./lib/risk-policy-v1.mjs";
-import { resolveRequiredProofPaths, unavailableChangeSetSelectionMode } from "./lib/context-proof-sets.mjs";
 import { touchesDiscoverySuggestionParity } from "./lib/discovery-suggestion-parity-scope.mjs";
 import {
-  onlySelectedBrowserStepsChanged,
   platformPrChangeDoesNotAffectDb,
+  platformPrChangeDoesNotAffectPreview,
   platformPrWorkflow,
   setupPnpmAction,
 } from "./lib/platform-pr-db-scope.mjs";
@@ -292,10 +291,14 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/catalog/features/product-measures/read-model/measures-runner",
   "bounded-contexts/catalog/features/provider-scope-discovery/api/provider-scope-refresh-runner",
   "bounded-contexts/catalog/features/provider-scope-mapping/read-model/provider-scope-mapping-runner",
+  "bounded-contexts/catalog/features/reference-data/api/set-keys-native",
   "bounded-contexts/catalog/features/reference-data/read-model/reference-data-runner",
   "bounded-contexts/catalog/features/scope-registry/read-model/scope-registry-runner",
+  "bounded-contexts/catalog/features/source-observations/api/bulk-review-jobs-runner",
   "bounded-contexts/catalog/features/source-observations/read-model/source-observation-runner",
   "bounded-contexts/catalog/support/authoring-support/bulk-authoring-jobs-runner",
+  "bounded-contexts/catalog/support/authoring-support/catalog-api",
+  "bounded-contexts/catalog/support/request-support/product-selection",
   "bounded-contexts/channels/features/account-closure/integrations/account-closure-runner",
   "bounded-contexts/channels/features/connection-health/api/connection-health-runner",
   "bounded-contexts/channels/features/connections/read-model/connection-runner",
@@ -307,6 +310,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/channels/features/ebay-connection/api/listing-check-runner",
   "bounded-contexts/channels/features/ebay-connection/api/setup-check-runner",
   "bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner",
+  "bounded-contexts/channels/features/ebay-listing-labels/api/listing-label-runner",
   "bounded-contexts/channels/features/ebay-orders/api/orders-runner",
   "bounded-contexts/channels/features/listing-composition/integrations/desired-state-runner",
   "bounded-contexts/channels/features/listing-composition/read-model/publication-facts-runner",
@@ -440,6 +444,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/marketplace/features/reviews/read-model/review-hold-runner",
   "bounded-contexts/marketplace/features/reviews/read-model/review-runner",
   "bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner",
+  "bounded-contexts/marketplace/features/unlisted-stock/api/unlisted-stock-runner",
   "bounded-contexts/notifications/features/notification-center/integrations/dispatch-runner",
   "bounded-contexts/notifications/features/notification-center/integrations/source-events/source-facts-runner",
   "bounded-contexts/ordering/features/orders/api/payment-deadline-runner",
@@ -485,6 +490,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/platform-operations/features/support-requests/integrations/source/return-label-runner",
   "bounded-contexts/platform-operations/features/support-requests/integrations/transactional-email/support-email-runner",
   "bounded-contexts/platform-operations/features/support-requests/read-model/support-request-page-runner",
+  "bounded-contexts/pricing/features/bulk-reprice-ingestion/api/bulk-reprice-jobs-runner",
   "bounded-contexts/pricing/features/economics/api/economics-resolver-native",
   "bounded-contexts/pricing/features/economics/read-model/economics-override-runner",
   "bounded-contexts/pricing/features/forecast-ledger/read-model/forecast-ledger-runner",
@@ -500,6 +506,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/pricing/features/recommendations/integrations/source/market-input-runner",
   "bounded-contexts/pricing/features/recommendations/integrations/source/order-input-runner",
   "bounded-contexts/pricing/features/recommendations/read-model/recommendation-runner",
+  "bounded-contexts/pricing/features/repricing-engine/api/dry-run-jobs-runner",
   "bounded-contexts/pricing/features/repricing-engine/api/evaluation-jobs-runner",
   "bounded-contexts/pricing/features/repricing-engine/domain/round-planner-native",
   "bounded-contexts/pricing/features/repricing-engine/integrations/signal-reaction-runner",
@@ -527,10 +534,12 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/settlement/features/wallets/read-model/clearance-window-backend",
   "bounded-contexts/settlement/features/wallets/read-model/wallet-runner",
   "infrastructure/bounded-context-runtime/native",
+  "infrastructure/bounded-context-runtime/native-api-mounts",
   "infrastructure/bounded-context-runtime/native-projection-runner",
   "infrastructure/easypost-postage/native",
   "infrastructure/event-core-postgres/native",
   "infrastructure/event-core-postgres/native-catalog-mirror",
+  "infrastructure/event-core-postgres/native-event-store",
   "infrastructure/event-core-postgres/native-read-model",
   "infrastructure/event-core-postgres/native-reported-content",
   "infrastructure/event-core-postgres/native-review-scoring",
@@ -548,9 +557,7 @@ export const categoryHostImageCrates = Object.freeze([
 // closure adds to the ones above.
 export const apiHostImageCrates = Object.freeze([
   "bounded-contexts/auth/support/auth-support/request-actor",
-  "bounded-contexts/catalog/features/reference-data/api/set-keys-native",
-  "bounded-contexts/catalog/support/authoring-support/catalog-api",
-  "bounded-contexts/catalog/support/request-support/product-selection",
+  "bounded-contexts/channels/features/connections/api/channels-api",
   "bounded-contexts/checkout/features/sessions/api/checkout-api",
   "bounded-contexts/collections/features/saved-lists/api/collections-api",
   "bounded-contexts/commercial-terms/features/home/api/commercial-terms-api",
@@ -558,6 +565,8 @@ export const apiHostImageCrates = Object.freeze([
   "bounded-contexts/customer-feedback/features/csat/api/customer-feedback-api",
   "bounded-contexts/discovery/features/browse/read-model/set-browse-backend",
   "bounded-contexts/discovery/features/categories/read-model/category-list-backend",
+  "bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-rows-backend",
+  "bounded-contexts/discovery/features/google-shopping-operations/read-model/sync-job-status-backend",
   "bounded-contexts/discovery/features/item-detail/api/discovery-api",
   "bounded-contexts/discovery/features/item-detail/api/seller-overlay-backend",
   "bounded-contexts/discovery/features/item-detail/read-model/item-page-backend",
@@ -568,21 +577,29 @@ export const apiHostImageCrates = Object.freeze([
   "bounded-contexts/discovery/support/market-support/account-detail-backend",
   "bounded-contexts/discovery/support/market-support/listing-detail-backend",
   "bounded-contexts/discovery/support/market-support/sitemap-backend",
+  "bounded-contexts/fulfillment/features/shipments/api/fulfillment-api",
+  "bounded-contexts/identity/features/accounts/api/identity-api",
   "bounded-contexts/inventory/features/inventory-items/api/inventory-api",
   "bounded-contexts/marketplace/features/listings/api/marketplace-api",
   "bounded-contexts/marketplace/features/listings/domain/native-public-gallery",
   "bounded-contexts/notifications/features/notification-center/api/notifications-api",
   "bounded-contexts/ordering/features/orders/api/ordering-api",
   "bounded-contexts/payments/features/payments/api/payments-api",
+  "bounded-contexts/platform-operations/features/rate-limit-policy/read-model/native-rate-limit-window",
+  "bounded-contexts/platform-operations/features/support-requests/read-model/native-deadline-window",
+  "bounded-contexts/platform-operations/support/runtime-support/platform-operations-api",
+  "bounded-contexts/pricing/features/repricing-policies/api/pricing-api",
+  "bounded-contexts/public-presence/support/runtime-support/public-presence-api",
   "bounded-contexts/settlement/features/payouts/api/settlement-api",
   "bounded-contexts/settlement/features/payouts/read-model/native-payout-policy-windows",
   "deployables/platform-api/native",
-  "infrastructure/bounded-context-runtime/native-api-mounts",
-  "infrastructure/event-core-postgres/native-event-store",
   "infrastructure/observability/native",
 ]);
+// The picture-maker stage builds the program the worker's host runs for each picture. No host links it, so it
+// is in neither closure.
+export const pictureMakerImageCrate = "bounded-contexts/catalog/features/source-observations/api/seeding/picture-maker";
 // Any file in those crates except build output under a target directory.
-const nativeHostImagePatterns = [...categoryHostImageCrates, ...apiHostImageCrates].map(
+const nativeHostImagePatterns = [...categoryHostImageCrates, ...apiHostImageCrates, pictureMakerImageCrate].map(
   (dir) => new RegExp("^" + dir.replaceAll("/", "\\/") + "\\/(?!(?:[^/]+\\/)*target\\/)"),
 );
 // Keep the workspace exclusions in sync with the root .dockerignore, not the Corten image contexts.
@@ -656,27 +673,10 @@ const clusterPreviewScriptPatterns = [
   /^scripts\/render-platform-helm-values\.mjs$/,
   /^scripts\/stripe-money-smoke-test/,
   /^scripts\/apply-digitalocean-database-grant\.mjs$/,
+  /^scripts\/(?:deployment-configuration|managed-registry-readiness)\.mjs$/,
+  /^scripts\/use-staging-cluster\.sh$/,
 ];
 const clusterPreviewWorkflowPatterns = [/^\.github\/workflows\/platform-pr\.yml$/];
-// The native-crate test job is CI-only. Keep its selector and tests out of the
-// disposable cluster-preview lane, while leaving every other platform-pr edit
-// on the conservative preview path. Requiring the selector or its test makes a
-// classifier-only edit unable to opt itself out accidentally.
-const nativeCrateCiOnlyFiles = new Set([
-  ".github/workflows/platform-pr.yml",
-  "scripts/lib/native-crate-test-scope.mjs",
-  "scripts/native-crate-test-scope.test.mjs",
-  "scripts/change-scope.mjs",
-  "scripts/change-scope.test.mjs",
-]);
-const nativeCrateCiSelectorFiles = new Set([
-  "scripts/lib/native-crate-test-scope.mjs",
-  "scripts/native-crate-test-scope.test.mjs",
-]);
-const nativeCrateSourcePatterns = [
-  /^bounded-contexts\/(?:.+\/)?(?:native|[^/]+-native)(?:\/|$)/,
-  /^infrastructure\/(?:.+\/)?native(?:\/|$)/,
-];
 const exposurePosturePatterns = {
   "public-marketplace-launch": [
     /^scripts\/marketplace-(?:launch|production|promotion|public-presence)/,
@@ -868,14 +868,6 @@ export function classifyChanges({
     (workspace) => workspace.root === "bounded-contexts" && workspace.dirName === "public-presence",
   )?.name;
 
-  const nativeCrateCiOnly =
-    normalizedFiles.includes(".github/workflows/platform-pr.yml") &&
-    normalizedFiles.some((filePath) => nativeCrateCiSelectorFiles.has(filePath)) &&
-    normalizedFiles.every(
-      (filePath) =>
-        nativeCrateCiOnlyFiles.has(filePath) || nativeCrateSourcePatterns.some((pattern) => pattern.test(filePath)),
-    );
-
   for (const filePath of normalizedFiles) {
     catalogUatSyntheticChanged ||= matchesAny(filePath, catalogUatSyntheticPatterns);
     cortenMarketplaceBrowserChanged ||=
@@ -956,7 +948,7 @@ export function classifyChanges({
     schedulerOwnedArtifactChanged ||= schedulerOwnedArtifacts.has(filePath);
     deploymentScriptChanged ||= matchesAny(filePath, deploymentScriptPatterns);
     clusterPreviewScriptChanged ||= matchesAny(filePath, clusterPreviewScriptPatterns);
-    clusterPreviewWorkflowChanged ||= matchesAny(filePath, clusterPreviewWorkflowPatterns) && !nativeCrateCiOnly;
+    clusterPreviewWorkflowChanged ||= matchesAny(filePath, clusterPreviewWorkflowPatterns);
     workflowChanged ||= matchesAny(filePath, workflowLintScriptPatterns);
     scriptOrConfigChanged ||=
       filePath.startsWith("scripts/") || rootRuntimeChanged || rootTestTypecheckChanged || rootTestConfigChanged;
@@ -1118,7 +1110,6 @@ export function classifyChanges({
     composeSmokeRequired,
     exposurePostureChanged: exposurePostureCategories.size > 0,
     exposurePostureCategories: [...exposurePostureCategories].sort(),
-    requiredProofPaths: resolveRequiredProofPaths({ changedFiles: normalizedFiles, baseDir }),
     catalogUatSyntheticRequired: catalogUatSyntheticChanged,
     cortenMarketplaceBrowserRequired: cortenMarketplaceBrowserChanged,
     cortenAdminBrowserRequired: cortenAdminBrowserChanged,
@@ -1231,7 +1222,7 @@ class ScopeDerivationError extends Error {
   }
 }
 
-function fullScopeForUnavailableChangeSet(workspaces, reason, baseDir) {
+function fullScopeForUnavailableChangeSet(workspaces, reason) {
   const workspaceNames = workspaces.map((workspace) => workspace.name).sort();
   return {
     changedFiles: [],
@@ -1258,12 +1249,6 @@ function fullScopeForUnavailableChangeSet(workspaces, reason, baseDir) {
     composeSmokeRequired: true,
     exposurePostureChanged: true,
     exposurePostureCategories: Object.keys(exposurePosturePatterns).sort(),
-    requiredProofPaths: resolveRequiredProofPaths({
-      changedFiles: [],
-      selectionMode: unavailableChangeSetSelectionMode,
-      baseDir,
-    }),
-    requiredProofSelectionMode: unavailableChangeSetSelectionMode,
     catalogUatSyntheticRequired: true,
     cortenMarketplaceBrowserRequired: true,
     cortenAdminBrowserRequired: true,
@@ -1294,29 +1279,19 @@ export function resolveChangeScope(base, head, options = {}) {
   } catch (error) {
     const reason = error instanceof ScopeDerivationError ? error.reason : "scope-derivation-failed";
     return {
-      scope: fullScopeForUnavailableChangeSet(workspaces, reason, baseDir),
+      scope: fullScopeForUnavailableChangeSet(workspaces, reason),
       fallbackReason: reason,
     };
   }
   const platformPrChange = readPlatformPrChange(comparisonBase, head, options, changedFiles);
   const input = { changedFiles, workspaces, baseDir };
   const scope = classifyChanges(input);
-  // Selected browser steps run in their own jobs. Let the remaining paths
-  // select cluster, Compose or neither, without changing any other gate.
-  if (
-    inventoryComplete &&
-    checkPlatformPrChange(platformPrChange, (before, after) => onlySelectedBrowserStepsChanged(before, after, scope))
-  ) {
+  // A workflow edit outside the preview's own setup leaves the choice of cluster, Compose or neither to the other files.
+  let selectSmoke = (selected) => selected;
+  if (inventoryComplete && checkPlatformPrChange(platformPrChange, platformPrChangeDoesNotAffectPreview)) {
     const otherFiles = changedFiles.filter((file) => file !== platformPrWorkflow);
-    const other = classifyChanges({ ...input, changedFiles: otherFiles });
-    return {
-      scope: {
-        ...scope,
-        clusterPreviewRequired: other.clusterPreviewRequired,
-        composeSmokeRequired: other.composeSmokeRequired,
-      },
-      fallbackReason: null,
-    };
+    const { clusterPreviewRequired, composeSmokeRequired } = classifyChanges({ ...input, changedFiles: otherFiles });
+    selectSmoke = (selected) => ({ ...selected, clusterPreviewRequired, composeSmokeRequired });
   }
   const hasDbCapability = (name) =>
     workspaces.some(
@@ -1337,10 +1312,10 @@ export function resolveChangeScope(base, head, options = {}) {
     const withoutWorkflowDbTrigger = classifyChanges({ ...input, unrelatedPlatformPrChange: true });
     // Preserve the entire existing DB profile when any other input selects it.
     if (!withoutWorkflowDbTrigger.dbTestsRequired) {
-      return { scope: withoutWorkflowDbTrigger, fallbackReason: null };
+      return { scope: selectSmoke(withoutWorkflowDbTrigger), fallbackReason: null };
     }
   }
-  return { scope, fallbackReason: null };
+  return { scope: selectSmoke(scope), fallbackReason: null };
 }
 
 function parseArgs(argv) {
@@ -1425,7 +1400,6 @@ export function toOutputMap(scope) {
     exposure_posture_changed: String(scope.exposurePostureChanged),
     exposure_posture_categories: scope.exposurePostureCategories.join(","),
     exposure_posture_categories_json: JSON.stringify(scope.exposurePostureCategories),
-    required_proof_paths_json: JSON.stringify(scope.requiredProofPaths),
   };
 }
 

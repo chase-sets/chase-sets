@@ -42,6 +42,11 @@ const channelLabelPurchaseRunner = {
   lease: "job:fulfillment.channel-label-purchase-reconciliation",
   intervalMs: 300_000,
 };
+const carrierEventRetryRunner = {
+  name: "fulfillment.carrier-event-retry",
+  lease: "job:fulfillment.carrier-event-retry",
+  intervalMs: 300_000,
+};
 const pricingMaintenanceRunners = [
   "pricing.market-estimates-closer",
   "pricing.demand-curve-closer",
@@ -63,6 +68,11 @@ const checkoutHoldExpiryRunner = {
   name: "inventory.checkout-hold-expiry",
   lease: "job:inventory.checkout-hold-expiry",
   intervalMs: 60_000,
+};
+const certificateRecordRunner = {
+  name: "inventory.certificate-records",
+  lease: "job:inventory.certificate-records",
+  intervalMs: 3_600_000,
 };
 // The one-time repair of Products on legacy rejected import rows finished, so it left the registry.
 const retiredRunners = new Set([
@@ -107,7 +117,7 @@ function expectedCensus(profile: "landing" | "proof" | "public", enabled = true)
     const voidsPredecessor = expected.scheduled.findIndex(
       ({ name }) => name === "fulfillment.postage-label-void-reconciliation",
     );
-    expected.scheduled.splice(voidsPredecessor + 1, 0, channelLabelPurchaseRunner);
+    expected.scheduled.splice(voidsPredecessor + 1, 0, channelLabelPurchaseRunner, carrierEventRetryRunner);
     const afterRollups = expected.scheduled.findIndex(({ name }) => name === "pricing.market-rollups-closer") + 1;
     if (afterRollups) expected.scheduled.splice(afterRollups, 0, ...pricingMaintenanceRunners, recoveryRunner);
     else {
@@ -119,7 +129,13 @@ function expectedCensus(profile: "landing" | "proof" | "public", enabled = true)
     const catalogJobs = expected.scheduled.findIndex(({ name }) => name === catalogPredecessor) + 1;
     expected.scheduled.splice(catalogJobs, 0, ...(enabled ? [displayIdentityRunner] : []), productMeasureSweepRunner);
     const embedding = expected.scheduled.findIndex(({ name }) => name === "discovery.search-embedding-enrichment");
-    expected.scheduled.splice(embedding, 0, checkoutHoldExpiryRunner);
+    expected.scheduled.splice(
+      embedding,
+      1,
+      checkoutHoldExpiryRunner,
+      expected.scheduled[embedding]!,
+      certificateRecordRunner,
+    );
   }
   return expected;
 }
@@ -135,9 +151,11 @@ async function census(input: ReturnType<typeof censusInput>, entries: Registry =
   expectedIntervals.add(ebayOrdersRunner.name);
   expectedIntervals.add(supportReturnLabelRunner.name);
   expectedIntervals.add(channelLabelPurchaseRunner.name);
+  expectedIntervals.add(carrierEventRetryRunner.name);
   expectedIntervals.add(displayIdentityRunner.name);
   expectedIntervals.add(productMeasureSweepRunner.name);
   expectedIntervals.add(checkoutHoldExpiryRunner.name);
+  expectedIntervals.add(certificateRecordRunner.name);
   for (const { name } of pricingMaintenanceRunners) expectedIntervals.add(name);
   for (const runner of groups.scheduled) if (expectedIntervals.has(runner.name)) await runner.runOnce();
   const schedules = new Map(input.claims.map((claim) => [claim.runnerName, claim.intervalMs]));

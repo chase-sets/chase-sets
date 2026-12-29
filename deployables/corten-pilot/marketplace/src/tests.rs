@@ -792,6 +792,24 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // An account that may change its shipping addresses (`watcher` may only read them).
             // `addresser_new` has saved none yet.
             "addresser" | "addresser_new" => actor(&["accounts.view", "accounts.manage"]),
+            // Somebody whose sign-in was the first proof of an account set up earlier: as its owner, and in
+            // an account where they may only look around.
+            "prover" => Json(json!({ "actor": {
+                "userId": "usr_seller", "accountId": "acc_seller", "roleKey": "owner", "sessionId": "ses_here",
+                "permissions": ["accounts.view", "accounts.manage", "security.manage", "memberships.view", "memberships.manage"],
+            } }))
+            .into_response(),
+            "prover_viewer" => Json(json!({ "actor": {
+                "userId": "usr_seller", "accountId": "acc_seller", "roleKey": "viewer", "sessionId": "ses_here",
+                "permissions": ["listings.view"],
+            } }))
+            .into_response(),
+            // The same, where they may also see the team.
+            "prover_reader" => Json(json!({ "actor": {
+                "userId": "usr_seller", "accountId": "acc_seller", "roleKey": "viewer", "sessionId": "ses_here",
+                "permissions": ["listings.view", "memberships.view"],
+            } }))
+            .into_response(),
             // A user on its security page: its password, passkeys, names and API keys. `guard_email` has no password
             // and one passkey, `guard_none` has no passkey, and Auth cannot list the passkeys of `guard_down`.
             // `guard_keys` signs in with passkeys only, and `guard_old`'s Auth does not say how else it may.
@@ -948,7 +966,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         let zone = if session == "lister" { "America/New_York" } else { "UTC" };
         return Json(json!({ "userId": "usr_1", "locale": "en", "timeZone": zone })).into_response();
     }
-    if let Some(answer) = team_api(&method, &uri, &headers, &body) {
+    if let Some(answer) = team_api(session, &method, &uri, &headers, &body) {
         return answer;
     }
     if let Some(answer) = terms_api(session, &method, &uri) {
@@ -1005,6 +1023,10 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     }
     if let Some(answer) = guest_claims(&method, uri.path(), &headers, &body) {
         return answer;
+    }
+    if method == Method::GET && uri.path() == "/api/auth/password" {
+        let status = if session.starts_with("prover") { "needs-confirmation" } else { "active" };
+        return Json(json!({ "status": status })).into_response();
     }
     if let Some(answer) = auth(&method, uri.path(), &body) {
         return answer;
@@ -1170,7 +1192,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         let sent: Value = serde_json::from_str(&body).unwrap();
         assert!(sent.get("detail").is_none(), "the API draws every allocation: {sent}");
         // The second order names the case: `stale`, `down`, `legacy`, `plain` (an item with no SKU,
-        // condition or printing), `unlinked` (a card known only by its channel listing), `shared` (in another saved list),
+        // condition or printing), `ebay` (an item with no SKU), `unlinked` (a card known only by its channel listing), `shared` (in another saved list),
         // `by-name` (this person last sorted by name) or `max` (the largest list, 50,000 rows).
         let case = sent["recordIds"][1].as_str().unwrap_or_default().to_owned();
         assert!(sent.get("sort").is_none_or(|sort| sort == "set" || sort == "name"), "{sent}");
@@ -1215,7 +1237,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             }))
             .into_response();
         }
-        if !matches!(case.as_str(), "legacy" | "plain" | "shared" | "unlinked" | "by-name") {
+        if !matches!(case.as_str(), "legacy" | "plain" | "ebay" | "shared" | "unlinked" | "by-name") {
             assert_eq!(sent["recordIds"], json!(["first", "second"]));
         }
         let picked = sent["counts"][0]["pickedQuantity"].as_u64().unwrap_or_default();
@@ -1250,6 +1272,10 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             for blank in ["printing", "language"] {
                 row[blank] = json!("");
             }
+        }
+        if case == "ebay" {
+            row["sku"] = json!("");
+            row["printing"] = json!("Parallel Set - Reverse Foil");
         }
         if case == "plain" {
             for blank in ["sku", "condition", "printing"] {
@@ -3942,8 +3968,14 @@ fn auth(method: &Method, path: &str, body: &str) -> Option<Response> {
             }))
             .into_response(),
             ("limited@example.test", _) => refusal(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "Slow down."),
+            ("unconfirmed@example.test", _) => refusal(StatusCode::FORBIDDEN, "password_needs_confirmation", "Confirm it."),
             ("broken@example.test", _) => refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Boom."),
             _ => unknown(),
+        },
+        "/api/auth/password/confirm" => match text("password").as_str() {
+            "right" => Json(json!({ "status": "active" })).into_response(),
+            "often" => refusal(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "Slow down."),
+            _ => refusal(StatusCode::FORBIDDEN, "current_password_incorrect", "No."),
         },
         "/api/auth/password" => match (text("currentPassword").as_str(), text("newPassword").as_str()) {
             ("wrong", _) => refusal(StatusCode::FORBIDDEN, "current_password_incorrect", "No."),
@@ -4051,6 +4083,15 @@ fn auth(method: &Method, path: &str, body: &str) -> Option<Response> {
         "/api/auth/magic-link/request" => Json(json!({ "tokenId": "ml_1", "expiresAt": later })).into_response(),
         "/api/auth/magic-link/consume" => match text("token").as_str() {
             "good" => started("tok_magic"),
+            // The first proof of an account set up earlier, and one by somebody with two accounts.
+            "first" => Json(json!({
+                "type": "session-started", "sessionToken": "tok_first", "session": { "expires_at": later }, "firstProof": true,
+            }))
+            .into_response(),
+            "first_of_two" => Json(json!({
+                "type": "account-selection-required", "selectionToken": "sel_1", "selectionExpiresAt": later, "firstProof": true,
+            }))
+            .into_response(),
             // A link that made the account or verified its email: Auth's read of the session waits
             // for that write (Identity's position 92).
             "fresh" => {
@@ -13649,6 +13690,8 @@ const LONG_ITEM: &str = "Monkey D. Luffy (Alternate Art) (Manga) - Awakening of 
 fn command_center(session: &str, method: &Method, path: &str, headers: &HeaderMap, body: &str) -> Option<Response> {
     let rest = path.strip_prefix(SELLER_SHIPMENTS)?;
     let item = |id: &str, status: &str| {
+        // Only one was sold since orders keep their cards' printings.
+        let printing = (id == "shp_ex").then_some("Holofoil");
         let (title, lines, created) = match id {
             "shp_ex" => ("Charizard ex", 2, "2026-11-02"),
             "shp_rtd" => ("Monkey D. Luffy (Alternate Art)", 1, "2026-11-01"),
@@ -13660,7 +13703,7 @@ fn command_center(session: &str, method: &Method, path: &str, headers: &HeaderMa
             "shipmentId": id, "orderId": "ord_1", "displayReference": format!("SHP-{}", id.to_uppercase()),
             "status": status, "labelStatus": "none", "trackingIdentifier": null, "carrierName": null,
             "buyerDisplayName": "Collector Zero", "currentExceptionType": null, "currentExceptionNotes": null,
-            "firstItemTitle": title, "lineCount": lines, "totalQuantity": 3, "bucket": "", "severity": "normal",
+            "firstItemTitle": title, "firstItemCardVariant": printing, "lineCount": lines, "totalQuantity": 3, "bucket": "", "severity": "normal",
             "observedAt": format!("{created}T10:00:00.000Z"),
             "conflicts": [], "plan": sale_plan(id), "attention": {},
         })
@@ -14169,6 +14212,10 @@ async fn pick_list_keeps_counts_through_search_pictures_and_shows_where_each_cop
     assert_eq!(status, StatusCode::OK);
     assert!(plain.contains("<span>English</span>") && plain.contains(r#"aria-label="Picked for Monkey D. Luffy""#), "{plain}");
     assert!(!plain.contains(">SKU "), "{plain}");
+    // Without a SKU its printing tells its fields from another printing's.
+    let (status, _, ebay) = pilot.send(post(uri, "shipper", "order=first&order=ebay", false)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(ebay.contains(r#"aria-label="Picked for Monkey D. Luffy, Parallel Set - Reverse Foil""#), "{ebay}");
     assert!(by_order.contains("Monkey D. Luffy") && !by_order.contains("No items match"));
     // A save keeps the rows of the search and view last asked for: what is still being typed or
     // chosen changes them only when the picker asks for it (Update list).
@@ -14302,7 +14349,7 @@ async fn the_command_center_draws_the_apis_buckets_in_order_each_shipments_next_
     // Each is named by what is in it; the day it was paid and its reference are under that.
     assert!(
         shown.contains(
-            "Charizard ex +1 more Problem Collector Zero · 3 items Paid Nov 2, 2026 · Shipment SHP-SHP_EX Carrier delay"
+            "Charizard ex, Holofoil +1 more Problem Collector Zero · 3 items Paid Nov 2, 2026 · Shipment SHP-SHP_EX Carrier delay"
         ),
         "{shown}"
     );
@@ -15502,7 +15549,11 @@ fn identity_security(method: &Method, uri: &Uri, headers: &HeaderMap, attempt: &
                     if without_password { json!(["magic-link"]) } else { json!(["password", "passkey", "hardware-token"]) };
                 Json(json!({
                     "user_id": "usr_seller", "display_name": "Synthetic Seller", "given_name": "Syn", "family_name": "Seller",
-                    "primary_email": "seller@chasesets.test", "status": "active", "contact_methods": [],
+                    "primary_email": "seller@chasesets.test", "status": "active",
+                    "contact_methods": [
+                        { "contactMethodId": "ctm_1", "type": "email", "value": "seller@chasesets.test", "verifiedAt": "2026-10-24T03:53:46.180Z" },
+                        { "contactMethodId": "ctm_2", "type": "phone", "value": "+15550100", "verifiedAt": null },
+                    ],
                     "auth_methods": methods, "updated_at": "2026-10-24T03:53:46.180Z",
                 }))
                 .into_response()
@@ -26949,7 +27000,9 @@ fn cookies_set(headers: &HeaderMap) -> HashMap<String, String> {
 }
 
 fn auth_calls(pilot: &Pilot, path: &str) -> Vec<Call> {
-    pilot.stand.calls.lock().unwrap().iter().filter(|c| c.path == path).cloned().collect()
+    // The security page also reads whether the password works, at the address that sets it.
+    let sent = |c: &&Call| c.path == path && (c.method != Method::GET || path != "/api/auth/password");
+    pilot.stand.calls.lock().unwrap().iter().filter(sent).cloned().collect()
 }
 
 #[tokio::test]
@@ -27175,6 +27228,94 @@ async fn a_magic_link_signs_in_or_says_why_it_could_not() {
     assert!(html.contains("We sent a sign-in link to collector@example.test.") && html.contains("Send another link"), "{html}");
     let sent: Value = serde_json::from_str(&auth_calls(&pilot, "/api/auth/magic-link/request")[0].body).unwrap();
     assert_eq!(sent, json!({ "email": "collector@example.test", "landingPath": "/sign-in/magic", "returnTo": "/search" }));
+}
+
+#[tokio::test]
+async fn a_first_proof_of_an_email_goes_by_the_page_that_checks_the_details() {
+    let pilot = Pilot::new().await;
+    let (status, headers, _) = pilot.send(get("/sign-in/magic?token=first&returnTo=%2Fsearch", None)).await;
+    assert_eq!(
+        (status, headers[header::LOCATION].to_str().unwrap()),
+        (StatusCode::SEE_OTHER, "/account/check-details?returnTo=%2Fsearch")
+    );
+    assert!(cookies_set(&headers)["chase_sets_session"].starts_with("chase_sets_session=tok_first;"));
+    let (_, headers, _) = pilot.send(get("/sign-in/magic?token=first_of_two&returnTo=%2Fsearch", None)).await;
+    assert_eq!(headers[header::LOCATION], "/account/select?returnTo=%2Faccount%2Fcheck-details%3FreturnTo%3D%252Fsearch");
+
+    let (status, headers, _) = pilot.send(get("/account/check-details?returnTo=%2Fsearch", None)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], "/sign-in?returnTo=%2Faccount%2Fcheck-details%3FreturnTo%3D%252Fsearch");
+}
+
+#[tokio::test]
+async fn the_details_page_asks_for_the_password_and_shows_what_was_entered_before() {
+    const DETAILS: &str = "/account/check-details?returnTo=%2Fsearch";
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(DETAILS, Some("prover"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let shown = text(&html);
+    for detail in ["Synthetic Seller", "seller@chasesets.test, +15550100", "Synthetic Manager", "Confirm your password"] {
+        assert!(shown.contains(detail), "{detail}: {shown}");
+    }
+    assert!(!shown.contains("Synthetic Packer"), "somebody who left the account: {shown}");
+    for to in ["/account/security", "/account/shipping-addresses", "/account/team", "/search"] {
+        assert!(main_of(&html).contains(&format!(r#"href="{to}""#)), "{to}: {html}");
+    }
+
+    // Typed wrong, the page says so and never draws it; typed right, or replaced, the page is read again.
+    let (status, _, html) = pilot.send(post(DETAILS, "prover", "intent=confirm-password&password=typed-wrong", false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("the password from before. Try again") && !html.contains("typed-wrong"), "{html}");
+    let (status, _, html) = pilot.send(post(DETAILS, "prover", "intent=confirm-password&password=often", false)).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(html.contains("Too many wrong passwords"), "{html}");
+
+    // The rule for a new password is said beforehand, and so is why one was refused.
+    let (_, _, html) = pilot.send(get(DETAILS, Some("prover"))).await;
+    assert!(text(&html).contains("At least 12 characters."), "{}", text(&html));
+    for (password, why) in [
+        ("typed-short", "Use at least 12 characters for your password."),
+        ("typed-common", "That password is too easy to guess."),
+    ] {
+        let body = format!("intent=replace-password&new_password={password}");
+        let (status, _, html) = pilot.send(post(DETAILS, "prover", &body, false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(text(&html).contains(why) && !html.contains(password), "{why}: {}", text(&html));
+    }
+    let refused = auth_calls(&pilot, "/api/auth/password").len();
+    for body in ["intent=confirm-password&password=right", "intent=replace-password&new_password=typed-new"] {
+        let (status, headers, _) = pilot.send(post(DETAILS, "prover", body, false)).await;
+        assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, DETAILS), "{body}");
+    }
+    let sent: Value = serde_json::from_str(&auth_calls(&pilot, "/api/auth/password")[refused].body).unwrap();
+    assert_eq!(sent, json!({ "currentPassword": "", "newPassword": "typed-new" }));
+
+    // Whatever the role, the person may answer for their password; the account's pages are for who may open them.
+    let (status, _, html) = pilot.send(get(DETAILS, Some("prover_viewer"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"value="confirm-password""#), "{html}");
+    assert!(!main_of(&html).contains("/account/team") && !main_of(&html).contains("/account/shipping-addresses"), "{html}");
+
+    let (status, _, html) = pilot.send(get(DETAILS, Some("prover_reader"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(text(&html).contains("Synthetic Manager"), "who may see the team sees who is on it: {}", text(&html));
+
+    // Once it is answered the page only shows the details, and Security offers it until then.
+    let (_, _, html) = pilot.send(get(DETAILS, Some("account_owner"))).await;
+    assert!(html.contains("Your password is ready to use.") && !html.contains(r#"value="confirm-password""#), "{html}");
+    let (_, _, html) = pilot.send(get("/account/security", Some("prover"))).await;
+    assert!(html.contains(r#"href="/account/check-details?returnTo=%2Faccount%2Fsecurity""#), "{html}");
+    assert!(!html.contains(r#"value="set-password""#), "{html}");
+}
+
+#[tokio::test]
+async fn a_password_from_before_the_first_proof_says_how_to_confirm_it() {
+    let pilot = Pilot::new().await;
+    let body = "intent=password&email=unconfirmed%40example.test&password=right";
+    let (status, headers, html) = pilot.send(sign_in_post("/sign-in", None, body)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(headers.get(header::SET_COOKIE).is_none());
+    assert!(html.contains("Confirm this password before you use it."), "{html}");
 }
 
 /// What the sign-in read of the session `token` it started, before it answered: the commit
@@ -30487,18 +30628,23 @@ async fn a_report_is_received_once_and_a_refused_one_reopens_its_dialog() {
 }
 
 const TEAM: &str = "/account/team";
+const ONLY_MANAGERS_SEE: &str =
+    "Only owners and managers see other people&#39;s email addresses, invitations and people who were removed.";
 const LINK_API: &str = "/api/auth/invitations/acceptance-link/request";
 /// An attempt the API had recorded before: its create answers `newlyCommitted: false`.
 const REPLAYED: &str = "55555555-5555-4555-8555-555555555555";
 
-/// The account `acc_seller`'s team, as Identity lists it to a member: its owner, a revoked packer
-/// with no display name, a manager, and a pending and a cancelled invitation. A read that waits for 45 is still catching up. A write's attempt decides an answer as
+/// The account `acc_seller`'s team, as Identity lists it to who may manage it: its owner, a removed packer
+/// by name, a manager, and a pending and a cancelled invitation. `team_reader` and `prover_reader`, who may only
+/// see the team, read the owner (themselves) and the manager by name, and no invitations. A read that waits for
+/// 45 is still catching up. A write's attempt decides an answer as
 /// a security write's does (`NO_RECORD`, `APPLIED_BEFORE`, `CHECK_DOWN` are `indeterminate`;
 /// `REPLAYED` was recorded before). An invite to `taken@` is a conflict, to `bad@` is refused; a
 /// role change of the owner to `viewer` is refused as the last owner. The acceptance link answers
 /// 503 for `ivt_linkdown`.
-fn team_api(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Option<Response> {
+fn team_api(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Option<Response> {
     let path = uri.path();
+    let manages = !matches!(session, "team_reader" | "prover_reader");
     let attempt = headers.get("idempotency-key").and_then(|v| v.to_str().ok()).unwrap_or_default();
     let sent: Value = serde_json::from_str(body).unwrap_or_default();
     let indeterminate = || {
@@ -30542,7 +30688,7 @@ fn team_api(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Opti
             _ => Json(json!({ "outcome": "not-recorded", "code": "not-recorded" })).into_response(),
         });
     }
-    let member = |id: &str, user: &str, name: Option<&str>, email: &str, account: &str, role: &str, status: &str| {
+    let member = |id: &str, user: &str, name: &str, email: Option<&str>, account: &str, role: &str, status: &str| {
         json!({ "membership_id": id, "user_id": user, "user_display_name": name, "user_primary_email": email,
                 "account_id": account, "account_display_name": "Synthetic Shop", "account_name": "synthetic-shop",
                 "role_key": role, "role_permissions": [], "status": status, "updated_at": "2026-10-24T03:53:46.180Z" })
@@ -30555,28 +30701,42 @@ fn team_api(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Opti
         return Some(match (method.as_str(), rest) {
             ("GET", "") if waits_for(headers).as_deref() == Some("45") => catching_up(),
             ("GET", "") => {
-                let items = [
+                let mut items = vec![
                     member(
                         "mbr_owner",
                         "usr_seller",
-                        Some("Synthetic Seller"),
-                        "seller@chasesets.test",
+                        "Synthetic Seller",
+                        Some("seller@chasesets.test"),
                         "acc_seller",
                         "owner",
                         "active",
                     ),
-                    member("mbr_packer", "usr_packer", None, "packer@chasesets.test", "acc_seller", "fulfillment", "revoked"),
                     member(
                         "mbr_manager",
                         "usr_manager",
-                        Some("Synthetic Manager"),
-                        "manager@chasesets.test",
+                        "Synthetic Manager",
+                        manages.then_some("manager@chasesets.test"),
                         "acc_seller",
                         "manager",
                         "active",
                     ),
                 ];
-                Json(json!({ "items": items, "total": 3, "count": 3 })).into_response()
+                let mut withheld = vec!["former_members"];
+                if manages {
+                    items.push(member(
+                        "mbr_packer",
+                        "usr_packer",
+                        "Synthetic Packer",
+                        None,
+                        "acc_seller",
+                        "fulfillment",
+                        "revoked",
+                    ));
+                } else {
+                    withheld.insert(0, "member_contacts");
+                }
+                let total = items.len();
+                Json(json!({ "items": items, "total": total, "count": total, "withheld": withheld })).into_response()
             }
             _ if matches!(attempt, NO_RECORD | APPLIED_BEFORE | CHECK_DOWN) => indeterminate(),
             ("PUT", "/mbr_owner/role") if sent["roleKey"] == "viewer" => {
@@ -30590,6 +30750,7 @@ fn team_api(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Opti
     }
     let rest = path.strip_prefix("/api/identity/invitations")?;
     Some(match (method.as_str(), rest) {
+        _ if !manages => refusal(StatusCode::FORBIDDEN, "authorization_forbidden", "You are not allowed to do that."),
         ("GET", "") => {
             let items = [
                 invitation("ivt_pending", "new@chasesets.test", "acc_seller", "viewer", "pending", "2099-11-04T00:00:00.000Z"),
@@ -30673,7 +30834,8 @@ async fn the_team_page_shows_the_people_their_roles_and_the_invitations() {
     let shown = text(&html);
     assert!(shown.contains("Synthetic Seller Owner You seller@chasesets.test Can do everything"), "{shown}");
     assert!(shown.contains("Synthetic Manager Manager manager@chasesets.test Runs the shop"), "{shown}");
-    assert!(shown.contains("packer@chasesets.test Fulfillment Add back"), "removed, with no name: the email: {shown}");
+    assert!(shown.contains("Synthetic Packer Fulfillment Add back"), "removed: by name: {shown}");
+    assert!(!shown.contains(ONLY_MANAGERS_SEE), "nothing is left out that they would miss: {shown}");
     assert!(shown.contains("new@chasesets.test Viewer Invited The link works until Nov 4, 2099."), "{shown}");
     assert!(shown.contains("old@chasesets.test Cancelled"), "{shown}");
     // Recorded pending but past its expiry: shown as expired. Identity refuses to send
@@ -30708,9 +30870,22 @@ async fn the_team_page_shows_the_people_their_roles_and_the_invitations() {
     assert_eq!(body["data"]["memberships"].as_array().map(Vec::len), Some(3), "{body}");
     assert_eq!(body["data"]["invitations"].as_array().map(Vec::len), Some(3), "{body}");
     assert_eq!(body["data"]["invitations"][2]["lapsed"], json!(true), "{body}");
+}
 
-    let (_, _, html) = pilot.send(get(TEAM, Some("team_reader"))).await;
-    assert!(html.contains("Synthetic Manager") && !html.contains(r#"action="/account/team""#), "who may only read it: {html}");
+/// Who may only see the team sees who is on it, and is told what the page leaves out for them.
+#[tokio::test]
+async fn who_may_not_manage_the_team_sees_who_is_on_it_and_what_is_left_out() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(TEAM, Some("team_reader"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let shown = text(&html);
+    assert!(shown.contains("Synthetic Seller Owner You seller@chasesets.test Can do everything"), "their own email: {shown}");
+    assert!(shown.contains("Synthetic Manager Manager Runs the shop"), "{shown}");
+    assert!(shown.contains(ONLY_MANAGERS_SEE), "{shown}");
+    assert!(!shown.contains("Invitations") && !shown.contains("Removed"), "{shown}");
+    assert!(!html.contains(r#"action="/account/team""#), "nothing to change: {html}");
+    let calls = pilot.stand.calls.lock().unwrap();
+    assert!(!calls.iter().any(|c| c.path.starts_with("/api/identity/invitations")), "not asked for what Identity refuses");
 }
 
 #[tokio::test]
@@ -31267,6 +31442,8 @@ async fn a_lost_answer_is_looked_up_once_and_check_status_never_sends_it_again()
 const SUPPORT_LIST: &str = "/account/support";
 const SUPPORT_REVIEW: &str = "/account/support?orderId=ord_two&flow=product-damaged&step=review&line=ln_1";
 const BATCH: &str = "sao_01J9Z00000000000000000000B";
+/// An open under this attempt is refused until the order's deliveries are known.
+const DELIVERY_UNKNOWN: &str = "77777777-7777-4777-8777-777777777777";
 
 /// Platform Operations' reads for the support page and its intake's writes, for the parties
 /// (`case_buyer`, `case_seller`). The buyer's case `sup_2` has a platform-funded refund whose return
@@ -31292,6 +31469,9 @@ fn support_list_api(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
                 "validation_failed",
                 "Add the required evidence photos before opening this case.",
             ));
+        }
+        if attempt == DELIVERY_UNKNOWN {
+            return Some(refusal(StatusCode::SERVICE_UNAVAILABLE, "order-delivery-unknown", "order-delivery-unknown"));
         }
         return Some(if [APPLIED_BEFORE, NO_RECORD, CHECK_DOWN].contains(&attempt) {
             StatusCode::BAD_GATEWAY.into_response()
@@ -31829,6 +32009,22 @@ async fn a_staging_that_loses_its_answer_is_not_sent_again() {
     assert!(headers[header::LOCATION].to_str().unwrap().starts_with("/account/support/sup_new"));
     assert_eq!((opens(&pilot), stagings(&pilot)), (1, 2));
     assert!(intake_calls(&pilot).iter().any(|(p, _)| *p == staged_at(fresh)));
+}
+
+#[tokio::test]
+async fn an_open_refused_until_the_delivery_is_known_keeps_the_form_for_another_try() {
+    let pilot = Pilot::new().await;
+    let photo = [("attachments", "a.png", "image/png", PNG)];
+    let (status, _, html) = pilot.send(open_post(SUPPORT_REVIEW, &[("attempt", DELIVERY_UNKNOWN)], &photo)).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{html}");
+    assert!(plain_text(&html).contains("Try again in a few minutes."), "{html}");
+    assert!(!html.contains(r#"name="check_attempt""#), "nothing to check: {html}");
+    assert!(!html.contains(r#"<fieldset class="support-list-page__plain" disabled>"#), "the form is on: {html}");
+    assert!(html.contains(&format!(r#"name="attempt" value="{DELIVERY_UNKNOWN}""#)), "the same attempt: {html}");
+    assert!(html.contains(r#"name="refs" value="support-attachment:v1:sea_1:"#), "the staged photos are kept: {html}");
+    let looked_up =
+        pilot.stand.calls.lock().unwrap().iter().any(|c| c.method == Method::GET && c.path.contains(DELIVERY_UNKNOWN));
+    assert!(!looked_up, "the answer already says nothing was opened");
 }
 
 #[tokio::test]
@@ -37758,7 +37954,10 @@ fn ebay_stock(id: &str, body: &str) -> Response {
             };
             view["stage"] = json!("ready");
             view["list"] = json!({"proof":"shown","total":0,"choices":[],"skipped":[]});
+            let mut sold_out = result("6", json!("sold-out"));
+            sold_out["itemId"] = json!("inv_old");
             view["results"] = json!([
+                sold_out,
                 result("1", Value::Null),
                 result("2", json!("certificate")),
                 result("3", json!("location")),
@@ -37960,13 +38159,15 @@ async fn ebay_stock_says_where_it_stands_and_what_became_of_each_listing() {
                 "That storage location can’t be used.",
                 "Choose another card.",
                 "Your last eBay check didn’t see it for sale.",
+                "This card is already an item in your inventory, with none in stock.",
                 "No graded card can be added right now",
             ] {
                 assert!(words.contains(expected), "{expected}: {words}");
             }
             // Marketplace makes the draft later and can refuse it, so nothing here says or links to one that exists.
             assert!(words.contains("Added") && !html.contains("lst_1"), "{html}");
-            assert_eq!(hrefs(&html, "Open in inventory"), ["/account/inventory/items/inv_1"]);
+            assert_eq!(words.matches("Not added").count(), 5, "{words}");
+            assert_eq!(hrefs(&html, "Open in inventory"), ["/account/inventory/items/inv_old", "/account/inventory/items/inv_1"]);
         }
     }
     let (status, _, html) = pilot.send(get("/account/channels/ebay/ebay_down/stock", Some("slab_lister"))).await;

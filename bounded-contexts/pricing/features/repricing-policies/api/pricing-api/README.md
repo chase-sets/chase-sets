@@ -1,0 +1,194 @@
+# Pricing API
+
+Twenty-two reads under `/api/marketplace`: a seller's repricing with its policies, what they would do
+and what became of the prices, what a seller is recommended, what their policies and stock come to, and what a product is sold and
+asked for, which anybody may read. They are for the
+[native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
+routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `pricing`. Both read the same
+tables, so requests may be split between them. Nothing here writes or changes a price.
+
+| Route | Handler |
+| --- | --- |
+| `GET /account/bulk-reprice` | `bulk.rs` |
+| `GET /account/bulk-reprice/jobs/{jobId}` | `bulk.rs` |
+| `GET /account/repricing-policies` | `policies.rs` |
+| `GET /account/repricing-policies/{policyId}` | `policies.rs` |
+| `GET /account/repricing-policies/halt` | `policies.rs` |
+| `GET /account/repricing-policies/configuration-requests` | `policies.rs` |
+| `GET /account/repricing-policies/attention-summary` | `attention.rs` |
+| `GET /account/repricing-policies/budget` | `budget.rs` |
+| `GET /account/repricing-policies/{policyId}/activity` | `activity.rs` |
+| `GET /account/repricing-policies/categories` | `categories.rs` |
+| `GET /account/repricing-policies/authoring-prerequisites` | `authoring.rs` |
+| `GET /account/repricing-policies/dry-runs` | `dry_runs.rs` |
+| `GET /account/repricing-policies/dry-runs/{dryRunId}` | `dry_runs.rs` |
+| `GET /account/repricing-policies/dry-runs/{dryRunId}/traces` | `dry_runs.rs` |
+| `GET /account/pricing-health` | `health.rs` |
+| `GET /account/recommendations` | `recommendations.rs` |
+| `GET /account/recommendations/{id}` | `recommendations.rs` |
+| `GET /account/recommendation-jobs/{jobId}` | `recommendations.rs` |
+| `GET /market-rollups/{catalogItemId}/{productId}/series` | `market.rs` |
+| `GET /market-rollups/{catalogItemId}/{productId}/stats` | `market.rs` |
+| `GET /public/market-pages` | `market_pages.rs` |
+| `GET /public/market-pages/{slug}` | `market_pages.rs` |
+
+The host relays the rest:
+
+1. Every write.
+2. The files: `GET /account/bulk-reprice/template.csv` and
+   `GET /account/bulk-reprice/jobs/{jobId}/results.csv`.
+3. The streams of events of an upload, of a dry run and of a recommendation job.
+
+A test reads the TypeScript routes and fails when one of their reads is neither here nor named as
+relayed.
+Marketplace and other contexts share the prefix, so a rule matches whole paths only.
+
+`policy.rs` finds the platform policies these reads follow: whether bulk prices are on, for how many
+days a listing has to be held at its floor before its seller is told, of how many days the orders say
+what shipping costs, how many trades a median needs, how the market of a product is shown, and how
+forecasts are graded.
+
+A policy and the halt are told from four parts:
+
+1. `history.rs` replays their streams.
+2. `configuration.rs` finds the last request for each and what of it is in force. Until a request is
+   installed, the stream says what is in force.
+3. `rules.rs` checks an installed policy as the TypeScript does before it tells it.
+4. `shipping_terms.rs` and `suggestion.rs` say what each rule of one policy makes of shipping, beside
+   what the seller's own orders cost to ship.
+
+Pricing Health is told from these parts:
+
+1. `health/goals.rs` has the goals a policy can aim for, with the parameters a caller asks for, and what
+   the first listing of the policy says of its Economics.
+2. `health/runs.rs` finds the last run of the policy as it is and of each goal, and whether what they
+   were made of still holds.
+3. `health/advice.rs` says what to do next.
+4. `health/grades.rs` tells how well the forecasts of its goals have held.
+5. `health/what_if.rs` prices the whole stock for longer waits and higher hurdles. The mathematics are
+   the [round planner's](../../../repricing-engine/domain/round-planner-native/README.md), and the
+   Economics those of the [resolver](../../../economics/api/economics-resolver-native/README.md).
+
+## Who may read what
+
+1. Everything about repricing needs `pricing.view`, and an upload needs `listings.manage`. Whether
+   bulk prices are on is told to every caller with a session or a grant.
+2. All of it is of the caller's account. Another account's upload or policy is not found.
+3. While bulk prices are off, both of their addresses are 404, whoever asks.
+4. Recommendations, what became of a request about them, and Pricing Health need `pricing.view`, and are
+   of the caller's account.
+5. Market rollups and public market pages are told to everybody, and no answer holds an account.
+
+## Database access
+
+The host reads `DATABASE_URL_PRICING`, besides what every context needs. Its login needs `SELECT` on:
+
+1. `platform_policy_documents`.
+2. `pricing_bulk_reprice_jobs` and `pricing_bulk_reprice_rows`.
+3. `pricing_repricing_policies`, `pricing_repricing_halts`, `pricing_repricing_listing_outcomes`,
+   `pricing_repricing_policy_listing_pauses` and `pricing_repricing_daily_change_budgets`.
+4. `pricing_repricing_configuration_heads`, `pricing_repricing_configuration_requests` and
+   `event_store_events`, for what a policy and the halt are.
+5. `pricing_market_listing_inputs`, `pricing_market_trades` and `pricing_shipping_evidence`, for what
+   shipping cost and what a shipping threshold brought.
+6. `pricing_catalog_category_inputs`, `pricing_catalog_item_inputs` and
+   `pricing_inventory_item_inputs`, for what a policy can be made of.
+7. `pricing_repricing_dry_runs`, `pricing_repricing_dry_run_jobs` and
+   `pricing_repricing_dry_run_traces`.
+8. `pricing_recommendation_feed`, a view, with `pricing_recommendation_pages` and
+   `pricing_recommendation_jobs`.
+9. `pricing_daily_product_rollups`, `pricing_market_state_snapshots`,
+   `pricing_product_market_aggregates` and `pricing_inventory_hold_inputs`, for the market of a product.
+10. `pricing_forecast_grades`, `pricing_demand_curve_versions`, `pricing_demand_curve_points` and
+   `pricing_inventory_acquisition_lots`, for Pricing Health.
+11. `event_projection_blocked_streams`, `event_projection_poison_events`,
+   `event_projection_recovery_markers` and `event_subscription_checkpoints`.
+
+It also reads three databases of other contexts:
+
+1. `DATABASE_URL_MARKETPLACE`, where its login needs `SELECT` on `marketplace_listing_pages`: the names
+   of the listings in an activity are Marketplace's own.
+2. `DATABASE_URL_CATALOG`, where its login needs `SELECT` on `catalog_categories`: what is above a
+   category is Catalog's own.
+3. `DATABASE_URL_COMMERCIAL_TERMS`, where its login needs `SELECT` on `commercial_terms_account_pages` and
+   `platform_policy_documents`: what a seller is charged is Commercial Terms' own.
+
+## What it refuses and what it keeps
+
+1. `attention-summary` is of the whole account. A request with any query is 400 `validation_failed`.
+2. `budget` takes one day of the calendar as `YYYY-MM-DD`, or today in UTC. Any other text is 400
+   `validation_failed`. A day without a change is told as 0.
+3. `activity` takes `filter`, `after` and `limit`, which is 1 to 50 and 25 when left out. Anything else in
+   the query, or a filter it does not know, is 400 `validation_failed`. A policy that is not the
+   caller's is 404 before its query is looked at.
+4. Each listing of an activity is `found`, with its names, or `missing` when Marketplace has none for it.
+   When Marketplace cannot be asked, every one is `unavailable`, the rest of the answer is whole, and the
+   host logs `pricing.repricing-activity.listing-names-read-failed`.
+5. The counts of an upload that has ended follow its rows, so they include a result that came after its
+   end. Once nothing is left to find out, the warning it ended with gives way to
+   "Every price now has a result."
+6. Without bulk prices the answer is `{"error":{"code":"not_found"}}`. The TypeScript route answers the
+   text `404 Not Found`.
+7. A platform policy is read for each request. The TypeScript keeps what it read for a second, and goes
+   on with it when the next read fails; here that request is 500.
+8. A platform policy in force that cannot be read is 500, whichever of its fields is wrong, but for the
+   one that 12 names. So is an upload whose progress is no object, which the TypeScript route tells
+   without it. Nothing writes either.
+9. What was asked of a policy or of the halt is read in one statement, which sees one moment. The
+   TypeScript reads it in several under the lock its writer takes, so it may wait for a writer; this
+   does not.
+10. A request whose history has a gap, whose text is not what was accepted, or whose installed state is
+    not what was prepared is 500, and so is the stream of a policy with an event nobody knows. A list is
+    refused whole. In the stream of the halt, every event but one that engages it releases it. The
+    TypeScript does the same in each. One policy is also 500 when a rule in its stream is none the domain
+    writes.
+11. A policy is listed by its row and told by its stream. One whose stream is empty or another
+    account's is left out of the list, and is 404 by its id. A deleted one is told by its id alone.
+12. When a seller's orders cannot be read, or the platform policy for their days cannot, a policy is
+    told without them and the host logs `pricing.shipping-evidence.read-failed`. An order with a fact
+    this port does not know counts as one that is not known well enough.
+13. No two categories of a list have the same label. When Catalog cannot be asked, or has not answered
+    after two seconds, every category keeps its bare name with `path` null, and the host logs
+    `pricing.repricing-categories.ancestry-read-failed`.
+14. `authoring-prerequisites` is of the whole account. A request with any query is 400
+    `validation_failed`. The TypeScript route also refuses a value without a name, as in `?=1`; here
+    that is no query.
+15. Every goal is in its first version, which can be chosen without a grade, so
+    `authoring-prerequisites` reads no grade and no platform policy. The TypeScript route reads the
+    policy for grades all the same, and is 500 when it cannot. A test fails once a goal has another
+    version.
+16. `dry-runs` and `traces` take `limit`, which is 1 to 100, and 25 and 100 when left out. `traces` also
+    takes `outcome` and `after`. A limit or an outcome it does not know is 400 `validation_failed`; other
+    names in the query are passed over.
+17. A dry run whose job has failed is told as failed. One without a job of its seller is not found.
+18. `recommendations` takes `limit`, held between 1 and 250 and 50 when left out, and `offset`. Where
+    either is no whole number the answer is 400 `invalid_query`; the TypeScript route is 500 there.
+19. The series of a product takes a currency, two days and `daily`, `weekly` or `monthly`. What it cannot
+    read is 400 `invalid_request`, and a day the calendar does not have is 500, as in the TypeScript. A
+    median of fewer trades than the platform policy asks for is null.
+20. A public page is found by the address of its card or by the card's id, and only while the card is
+    published and has an address. It tells of the product that is traded most, or else listed most.
+21. The list of public pages takes `limit`, up to 50,000 and 5,000 when left out or no number above 0. A
+    part of a page is 400 `invalid_query`; the TypeScript route is 500 there.
+22. The market reads carry the `Cache-Control` of the TypeScript routes. For how long a shared cache may
+    keep a public page is the platform policy's.
+23. A read that names the writes it must see waits for the projections in `routes.rs`. Every address one
+    step below the policies waits for the policies alone, and every other read for all of them. The
+    TypeScript API waits for the same ones, unless
+    `Chase-Sets-Read-Target-Context` names another context: then it waits for that context's.
+24. `pricing-health` takes `policyId` and `goals`, a JSON list of goals with parameters. Any other name in
+    the query is 400 `validation_failed`. So are goals that cannot be followed, with a message for each in
+    `details`. A number in `goals` that no double holds, or half of a surrogate pair, is no JSON here and
+    is 400 without `details`.
+25. Without a `policyId` it is of the seller's one active policy. With several, or none, it only lists them.
+26. When curves cannot be read, `whatIf` is `unavailable`, the rest of the answer is whole, and the host
+    logs `pricing.pricing-health.what-if-failed`. When Commercial Terms cannot be read, Economics are
+    `unavailable` and it logs `pricing.economics.terms-read-failed`.
+
+## Proof
+
+`deployables/platform-api/__tests__/native-pricing-parity.test.ts` sends the same requests to the
+TypeScript API and to this host in front of a second one, on two copies of the same databases. It
+compares the status, headers and body of each answer. It is run like the one for
+[Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
+on a cluster of its own.

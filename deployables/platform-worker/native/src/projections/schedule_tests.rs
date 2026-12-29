@@ -49,6 +49,55 @@ fn named(hosted: &Hosted<'_>) -> String {
     format!("{line}\n")
 }
 
+/// A group of this build whose handlers ask for a checkpoint that no group here keeps, or
+/// for one that is not named, would only have its turns in the wrong order.
+#[test]
+fn every_awaited_checkpoint_is_one_that_a_group_of_this_build_keeps() {
+    use crate::shared;
+    use chase_sets_catalog_admin_blueprint_runner as blueprint;
+    use chase_sets_catalog_admin_component_runner as component;
+    let singles = shared::GROUPS
+        .iter()
+        .map(|group| (group.name, group.replay));
+    let multiples = shared::MULTI_GROUPS.iter();
+    let multiples = multiples.flat_map(|g| g.members.iter().map(|m| (g.name, m.replay)));
+    let kept: Vec<_> = singles.chain(multiples).collect();
+    let mut awaiting = Vec::new();
+    for (name, _) in &kept {
+        for awaited in awaits(name) {
+            let by = kept.iter().find(|(_, other)| other.checkpoint == *awaited);
+            let (by, other) = by.unwrap_or_else(|| panic!("{name} awaits {awaited}"));
+            // Both handle events of one source, which one of its subscriptions reads.
+            let mut own = kept.iter().filter(|(group, _)| group == name);
+            let reads = own.any(|(_, replay)| replay.source == other.source);
+            assert!(by != name && reads, "{name}");
+        }
+        if !awaits(name).is_empty() {
+            awaiting.push(*name);
+        }
+    }
+    awaiting.sort_unstable();
+    awaiting.dedup();
+    let expected = [
+        "admin-blueprint",
+        "admin-category",
+        "admin-component",
+        "founders-window",
+        "listing-photo",
+        "listing-stock",
+        "measure-publish",
+    ];
+    assert_eq!(awaiting, expected);
+    for kind in blueprint::EVENT_TYPES {
+        let source = blueprint::source_projection_key(kind).unwrap();
+        assert!(awaits("admin-blueprint").contains(&source), "{kind}");
+    }
+    for kind in component::EVENT_TYPES {
+        let source = component::source_projection_key(kind).unwrap();
+        assert!(awaits("admin-component").contains(&source), "{kind}");
+    }
+}
+
 const RUN: &str = "schedule.run fingerprint fixture\n";
 const START: &str = "{\"start\":{\"pollMs\":1000}}\n";
 

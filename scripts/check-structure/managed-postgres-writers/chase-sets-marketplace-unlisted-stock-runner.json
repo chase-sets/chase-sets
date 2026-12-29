@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/marketplace/features/unlisted-stock/api/unlisted-stock-runner",
+  "holds": "Runs Marketplace's scheduled work on the reviews of unlisted stock on the shared runner's steps: it stores what Pricing would open a seller's unlisted items at and, for a review its seller has confirmed, lists each item as a draft and puts it on sale through the listing command runner, with what the review records of the item in the same transaction. Of the other contexts it only reads.",
+  "manifest": "e7660bc2e975f4dd67047ec2fa7a16ee13e6a12982fb80a9d990d8e9bba1a265",
+  "consumers": {
+    "examples/marketplace_unlisted_stock_runner_parity.rs": "a14f4008373003ca6a29f196c9dba41eb003e949757df808576dadaac16ce9f0",
+    "src/lib.rs": "e158c669a7baa7bd9a6de59e4fe59c18faa74424960cbfa7d1af290098c67967",
+    "src/postgres.rs": "ce38fc4c6d547439faf920842c29c0112dd8e106c11572317b07ba59ef652f6e",
+    "src/tests.rs": "0b8efb86dcc40c93ce6b1fa486c60fb90d2613174cdced59bae1512c7243e494"
+  }
+}

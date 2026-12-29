@@ -109,6 +109,7 @@ import {
   lookupOrderBySupportId,
   lookupOrderBySupportReference,
   createOrderingPolicyConsoleSource,
+  createOfferOrderAdmission,
   listOrdersPastPaymentDeadline,
 } from "@chase-sets/ordering/server";
 import {
@@ -128,6 +129,7 @@ import {
 import {
   createPaymentsPolicyConsoleSource,
   createPaymentsUcpPublicHandoff,
+  listPaymentFraudSignals,
   preflightPaymentStart,
   type PaymentsServices,
   type PrepaidBalanceSwitch,
@@ -269,6 +271,7 @@ import {
   readSellerListingNames,
   readSellerListingPhotos,
   type ListingPhotoDelivery,
+  type OfferOrderAdmissionCapability,
 } from "@chase-sets/marketplace/server";
 
 export type BuildPlatformApiOptions = Readonly<{
@@ -592,6 +595,12 @@ export function createPlatformApiHost(
               listOrdersPastPaymentDeadline(orderingPool, params),
           }
         : {}),
+      ...(paymentsPool
+        ? {
+            listPaymentFraudSignals: (params: Parameters<typeof listPaymentFraudSignals>[1]) =>
+              listPaymentFraudSignals(paymentsPool, params),
+          }
+        : {}),
       ...(pricingPool ? { managedOfferPricing: createBuyerOfferPricing(pricingPool) } : {}),
       ...(pricingPool
         ? {
@@ -730,6 +739,9 @@ export function createPlatformApiHost(
       marketplaceChannelInboundClamp: createMarketplaceChannelInboundClampCapability(Boolean(marketplacePool), () =>
         readMarketplaceChannelInboundClampSource(runtime?.services.marketplace),
       ),
+      offerOrderAdmission: (orderingPool
+        ? { kind: "available", port: createOfferOrderAdmission(orderingPool) }
+        : { kind: "not-mounted" }) satisfies OfferOrderAdmissionCapability,
       connectorOAuth: createMountedConnectorOAuthService(() => runtime?.services.auth, {
         connectorRedirectUris: [TCGPLAYER_CONNECTOR_REDIRECT_URI, TCGPLAYER_OPERATOR_CONNECTOR_REDIRECT_URI],
       }),

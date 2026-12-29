@@ -13,17 +13,24 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 use std::{
     cell::{Cell, RefCell},
+    future::poll_fn,
     num::NonZeroU32,
+    pin::pin,
+    task::Poll,
     time::Duration,
 };
-use tokio::{sync::Mutex, time::Instant};
+use tokio::{
+    sync::Mutex,
+    time::{Instant, sleep_until},
+};
 use tokio_postgres::{Row, types::FromSql};
 
+pub mod budget;
 pub(crate) mod check;
 pub(crate) mod listings;
 pub(crate) mod sales;
-pub(crate) mod state;
-pub(crate) mod stock;
+pub mod state;
+pub mod stock;
 
 /// The database a pass reads beside Channels' own, for the hold of a seller who is
 /// switching over.
@@ -61,14 +68,7 @@ pub async fn run_listing_checks(
         return Ok(JobPass::NotDue.into());
     };
     let work = async |steps: &mut Steps<'_>| {
-        let pass = Pass {
-            custody,
-            ebay,
-            began: Instant::now(),
-            steps: Mutex::new(&mut *steps),
-            ended: Cell::new(None),
-            settled: RefCell::default(),
-        };
+        let pass = Pass::new(custody, ebay, steps);
         // A check first: new listings are only sent when what eBay has is known.
         if !check::run(&pass).await? {
             listings::run(&pass).await?;
@@ -85,7 +85,7 @@ pub async fn run_listing_checks(
 
 /// Why something was not done.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Stop {
+pub enum Stop {
     /// For a reason the seller may be told.
     Refused(Refusal),
     Failed(Error),
@@ -103,8 +103,9 @@ impl From<Refusal> for Stop {
     }
 }
 
-/// What the parts of a pass share.
-pub(crate) struct Pass<'a, 'b> {
+/// What the parts of a pass share, here and in the other job that reads what a seller has
+/// on eBay.
+pub struct Pass<'a, 'b> {
     pub custody: &'a Custody,
     pub ebay: &'a Ebay,
     began: Instant,
@@ -115,7 +116,19 @@ pub(crate) struct Pass<'a, 'b> {
     settled: RefCell<Vec<(String, Result<bool, Error>)>>,
 }
 
-impl Pass<'_, '_> {
+impl<'a, 'b> Pass<'a, 'b> {
+    /// One that begins now.
+    pub fn new(custody: &'a Custody, ebay: &'a Ebay, steps: &'a mut Steps<'b>) -> Self {
+        Self {
+            custody,
+            ebay,
+            began: Instant::now(),
+            steps: Mutex::new(steps),
+            ended: Cell::new(None),
+            settled: RefCell::default(),
+        }
+    }
+
     /// The moment the pass is this old.
     pub fn at(&self, age: Duration) -> Instant {
         self.began + age
@@ -175,7 +188,8 @@ impl Pass<'_, '_> {
         self.settled.borrow_mut().push((item, came));
     }
 
-    fn done(self) -> Result<Done, Error> {
+    /// What came of the pass, or why it must end.
+    pub fn done(self) -> Result<Done, Error> {
         if let Some(error) = self.ended.get() {
             return Err(error);
         }
@@ -186,6 +200,26 @@ impl Pass<'_, '_> {
         }
         Ok(tally.into())
     }
+}
+
+/// What `reading` comes to by `until`. It is not left while it has a transaction open.
+pub async fn by<T>(
+    until: Instant,
+    open: &Cell<bool>,
+    reading: impl Future<Output = T>,
+) -> Option<T> {
+    let mut reading = pin!(reading);
+    let mut end = pin!(sleep_until(until));
+    poll_fn(|cx| {
+        if let Poll::Ready(read) = reading.as_mut().poll(cx) {
+            return Poll::Ready(Some(read));
+        }
+        if end.as_mut().poll(cx).is_ready() && !open.get() {
+            return Poll::Ready(None);
+        }
+        Poll::Pending
+    })
+    .await
 }
 
 /// `work` with its refusal kept aside, so that its transaction rolls back.

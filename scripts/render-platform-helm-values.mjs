@@ -427,7 +427,7 @@ export const doksProductionWorkerNativeGroupsEnv = [
   ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
-// Staging hands the host the same groups, then the first groups that queue notifications or append events. It listed 147
+// Staging hands the host the same groups, then groups that queue notifications or append events. It listed 147
 // groups at once, with ten scheduled jobs, for part of 2026-12-24, while a large Catalog import ran, but its worker then
 // ran out of CPU and a release waited too long for search. The cutover runbook says what must hold before each step.
 export const doksStagingNativeProjectionGroups = [
@@ -451,6 +451,40 @@ export const doksStagingNativeProjectionGroups = [
   "founder-number",
   "founders-window",
   "payout-hold",
+  // Order pages, the stock Ordering counts, and the reactions that move an order along.
+  "order-page",
+  "ship-cancel",
+  "listing-supply",
+  "support-cancel",
+  "reserve-outcome",
+  "payment-capture",
+  // Who may review an order, and the notices of it. The first three rewrite the same rows and are listed together.
+  "review-orders",
+  "review-ships",
+  "review-support",
+  "review-notice",
+  // Support and feedback cases, what a closed account leaves in Channels, and when an eBay setup is checked again.
+  "case-opening",
+  "hold-facts",
+  "evidence-erasure",
+  "ebay-setup",
+  // Shipments of orders, and what a shipment changes in a support case or in stock.
+  "order-source",
+  "fraud-hold",
+  "group-admission",
+  "shipment-source",
+  "collision-case",
+  "returned-stock",
+  "recovered-intake",
+  // Orders of other channels, and what those channels are told about them.
+  "channel-order",
+  "channel-shipped",
+  "shipped-outcome",
+  // Sellers who owe money, buyers' saved payment methods and the offers that need one, and managed offers.
+  "balance-pause",
+  "buyer-instrument",
+  "instrument-check",
+  "offer-work",
 ];
 // Staging also hands the host the scheduled jobs of Marketplace, Settlement and Pricing that ask nobody outside the
 // databases and need no binding beyond those of the groups above.
@@ -466,6 +500,8 @@ export const doksStagingNativeJobs = [
   "settlement.account-linkage-closer",
   "pricing.market-rollups-closer",
 ];
+// Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
+export const doksWorkerNativeIdleCheckEnv = [{ name: "WORKER_NATIVE_IDLE_CHECK", value: "native" }];
 export const doksStagingWorkerNativeGroupsEnv = [
   ...doksProductionWorkerNativeGroupsEnv.map((entry) =>
     entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
@@ -473,8 +509,9 @@ export const doksStagingWorkerNativeGroupsEnv = [
       : entry,
   ),
   { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
-  // Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
-  { name: "WORKER_NATIVE_IDLE_CHECK", value: "native" },
+  ...doksWorkerNativeIdleCheckEnv,
+  // The host polls, admits and recovers those groups itself over the same reads. It needs the idle check above.
+  { name: "WORKER_NATIVE_SCHEDULER", value: "native" },
 ];
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump
@@ -788,12 +825,12 @@ export function buildPlatformHelmValues(options = {}) {
   );
   if (options.deploymentEnvironment === "production" || options.deploymentEnvironment === "preview") {
     // Preview releases run category and search only; production also hands the host the picker and
-    // its shared groups, as staging does.
+    // its shared groups and lets them rest on the host's idle check, as staging does.
     const hostEnv = [
       ...doksWorkerCategoryHostEnv,
       ...doksWorkerSearchHostEnv,
       ...(options.deploymentEnvironment === "production"
-        ? [...doksWorkerPickerHostEnv, ...doksProductionWorkerNativeGroupsEnv]
+        ? [...doksWorkerPickerHostEnv, ...doksProductionWorkerNativeGroupsEnv, ...doksWorkerNativeIdleCheckEnv]
         : []),
     ];
     components["platform-worker"] = {

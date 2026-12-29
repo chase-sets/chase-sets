@@ -1,9 +1,11 @@
 # Identity account state
 
 The Rust port of `evolveAccount` in `../domain.ts`, for the native reactions
-that decide over an account's stream: the profile redaction and the founder
-claim. `fold` keeps only the members those commands read, and makes every check
-the incumbent's fold throws on.
+that decide over an account's stream, the profile redaction and the founder
+claim, and for the native API, which tells of an account whose row is not there
+yet. `fold` keeps only the members those read, and makes every check the
+incumbent's fold throws on. Badges are in the order of their bytes, which is
+`localeCompare`'s for the three there are.
 
 A history the incumbent's fold throws on is `Refused::Throws`, which each
 runner turns into its own quarantine. A badge that is not text is

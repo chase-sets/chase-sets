@@ -37,4 +37,6 @@ export {
   createOrderPaymentDeadlineWorkerPorts,
   createPaymentsWalletFundingReconciliationRunners,
 } from "./support/runtime-support/worker-jobs";
+/** Fraud signals for staff, for Platform Operations' `listPaymentFraudSignals` host port. */
+export { listPaymentFraudSignals } from "./features/payments/read-model/fraud-signals";
 export { createPaymentsPolicyConsoleSource } from "./support/runtime-support/policy-console-source";

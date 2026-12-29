@@ -20,6 +20,7 @@ function shipment(
     current_exception_type: null,
     current_exception_notes: null,
     first_item_title: "Charizard ex",
+    first_item_card_variant: null,
     line_count: 1,
     total_quantity: 1,
     created_at: "2026-07-10T00:00:00.000Z",
@@ -102,12 +103,18 @@ describe("fulfillment command center", () => {
 
   it("names each shipment's first line beside how many lines it has", () => {
     const center = buildFulfillmentCommandCenter([
-      shipment({ shipment_id: "1", status: "awaiting-package", first_item_title: "Pikachu", line_count: 2 }),
+      shipment({
+        shipment_id: "1",
+        status: "awaiting-package",
+        first_item_title: "Pikachu",
+        first_item_card_variant: "Reverse Holofoil",
+        line_count: 2,
+      }),
       shipment({ shipment_id: "2", status: "awaiting-package", first_item_title: null, line_count: 0 }),
     ]);
-    expect(center.queue.map((item) => [item.firstItemTitle, item.lineCount])).toEqual([
-      ["Pikachu", 2],
-      [null, 0],
+    expect(center.queue.map((item) => [item.firstItemTitle, item.firstItemCardVariant, item.lineCount])).toEqual([
+      ["Pikachu", "Reverse Holofoil", 2],
+      [null, null, 0],
     ]);
   });
 

@@ -5,7 +5,12 @@ import { mkdtemp, readFile, rm, stat, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DiscoveryLocalHost } from "./config";
-import { nativeCatalogProviderEnvironment } from "./native-catalog-jobs";
+import {
+  nativeCatalogPromotionEnvironment,
+  nativeCatalogProviderEnvironment,
+  validNativeCatalogPictures,
+  type NativeCatalogPictures,
+} from "./native-catalog-jobs";
 import {
   isNativeJobName,
   isNativeJobReason,
@@ -24,7 +29,9 @@ import {
   nativeJobAsksVoyage,
   nativeJobFurtherContexts,
   nativeJobQueuesForGoogle,
+  nativeJobPromotesCatalog,
   nativeJobSends,
+  nativeJobReadsLabelsSetting,
   nativeJobReadsPrepaidSetting,
   nativeJobUsesEbay,
   nativeJobWarning,
@@ -655,12 +662,13 @@ export type CommitWakes = (contextName: string) => boolean;
  * on), the Stripe, EasyPost or Voyage account a selected job asks, what one that queues
  * work for Google queues, the merchant account of one that asks Google and how far it may
  * go, how one that sends notifications sends email, what the operator set about asking
- * Catalog's providers for the job that does, what allows one to delete evidence files and
+ * Catalog's providers for the job that does, what stops the lane that promotes their records and
+ * where it keeps their pictures, what allows one to delete evidence files and
  * the bucket they are in, the application at eBay and the keyring of one that works with
  * sellers' eBay accounts, whether this worker holds added funds as Prepaid Balance for the
- * job that settles wallet fundings, the idle check's socket and pooled bindings, the schedule's
- * socket, owner, apart jobs and pooled control plane, its bindings and the CA selectors,
- * nothing else.
+ * job that settles wallet fundings, whether sellers may ask for custom labels for the job
+ * that gives them, the idle check's socket and pooled bindings, the schedule's socket, owner,
+ * apart jobs and pooled control plane, its bindings and the CA selectors, nothing else.
  */
 export function categoryHostEnvironment(
   socket: string,
@@ -682,8 +690,10 @@ export function categoryHostEnvironment(
   evidence?: NativeEvidence,
   ebay?: NativeEbay,
   prepaidBalance?: boolean,
+  ebayListingLabels?: boolean,
   idle?: Readonly<{ socket: string; pools: HostPools }>,
   schedule?: Readonly<{ socket: string; ownerId: string; apart: readonly string[]; controlUrl: string }>,
+  catalogPictures?: NativeCatalogPictures,
 ) {
   const env: Record<string, string> = { DISCOVERY_CATEGORY_SOCKET: socket };
   if (search) {
@@ -747,6 +757,11 @@ export function categoryHostEnvironment(
   // What this worker's operator set about asking Catalog's providers, with the job that asks them.
   if (jobs.some(({ name }) => nativeJobAsksCatalogProviders(name)))
     Object.assign(env, nativeCatalogProviderEnvironment(inherited));
+  // And what they set about promoting the providers' records, with where their pictures go.
+  if (jobs.some(({ name }) => nativeJobPromotesCatalog(name))) {
+    if (!catalogPictures || !validNativeCatalogPictures(catalogPictures)) refused();
+    Object.assign(env, nativeCatalogPromotionEnvironment(catalogPictures, inherited));
+  }
   // And how to send email, with a job that sends notifications.
   if (jobs.some(({ name }) => nativeJobSends(name))) {
     if (!email || !validNativeEmail(email)) refused();
@@ -768,6 +783,11 @@ export function categoryHostEnvironment(
   if (jobs.some(({ name }) => nativeJobReadsPrepaidSetting(name)) || groups.some(sharedGroupReadsPrepaidSetting)) {
     if (prepaidBalance === undefined) refused();
     env.NATIVE_PREPAID_BALANCE = prepaidBalance ? "on" : "off";
+  }
+  // Whether sellers may ask for custom labels on their eBay listings, with the job that gives them.
+  if (jobs.some(({ name }) => nativeJobReadsLabelsSetting(name))) {
+    if (ebayListingLabels === undefined) refused();
+    env.NATIVE_EBAY_LISTING_LABELS = ebayListingLabels ? "on" : "off";
   }
   // The host serves each service only with both its socket and its bindings, and
   // refuses a binding no selected service reads or writes.
@@ -863,12 +883,16 @@ export type DiscoveryCategoryHostOptions = Readonly<{
   googleMerchant?: NativeGoogleMerchant;
   /** How the worker sends email; required when a selected job sends notifications. */
   email?: NativeEmail;
+  /** Where the worker keeps Catalog's pictures; required when a selected job promotes the providers' records. */
+  catalogPictures?: NativeCatalogPictures;
   /** What allows the worker to delete evidence files, and their bucket; required when a selected job deletes them. */
   evidence?: NativeEvidence;
   /** The worker's application at eBay and its keyring, as far as it has them; required when a selected job uses them. */
   ebay?: NativeEbay;
   /** Whether the worker holds added funds as Prepaid Balance; required when a selected job works by it. */
   prepaidBalance?: boolean;
+  /** Whether sellers may ask for custom labels on their eBay listings; required when a selected job gives them. */
+  ebayListingLabels?: boolean;
   /** Also serve the idle check, which reads the projections' contexts through these pooled URLs. */
   idle?: DiscoveryCategoryHostUrls;
   /** Also serve the schedule of its own groups, which reads through the idle check's URLs. */
@@ -963,7 +987,8 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   const indexing = options.indexing;
   if (indexing === undefined && shared.some(sharedGroupReadsIndexing)) refused();
   if (!options.commitWakes && (jobs.length > 0 || shared.some(sharedGroupAppends))) refused();
-  const { stripe, easyPost, voyage, googleShopping, googleMerchant, email, evidence, ebay, prepaidBalance } = options;
+  const { stripe, easyPost, voyage, googleShopping, googleMerchant, email, evidence, ebay } = options;
+  const { prepaidBalance, ebayListingLabels, catalogPictures } = options;
   if (jobs.some(({ name }) => nativeJobAsksStripe(name)) && !(stripe && validNativeStripeAccount(stripe))) refused();
   if (jobs.some(({ name }) => nativeJobAsksEasyPost(name)) && !(easyPost && validNativeEasyPostAccount(easyPost)))
     refused();
@@ -979,6 +1004,11 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   )
     refused();
   if (jobs.some(({ name }) => nativeJobSends(name)) && !(email && validNativeEmail(email))) refused();
+  if (
+    jobs.some(({ name }) => nativeJobPromotesCatalog(name)) &&
+    !(catalogPictures && validNativeCatalogPictures(catalogPictures))
+  )
+    refused();
   if (jobs.some(({ name }) => nativeJobDeletesEvidence(name)) && !(evidence && validNativeEvidence(evidence)))
     refused();
   if (jobs.some(({ name }) => nativeJobUsesEbay(name)) && !(ebay && validNativeEbay(ebay))) refused();
@@ -987,6 +1017,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
     (jobs.some(({ name }) => nativeJobReadsPrepaidSetting(name)) || shared.some(sharedGroupReadsPrepaidSetting))
   )
     refused();
+  if (ebayListingLabels === undefined && jobs.some(({ name }) => nativeJobReadsLabelsSetting(name))) refused();
   // What each indexing group's host attests, so its dispatcher never trusts a pass
   // computed under another decision.
   const setting = (name: NativeSharedGroupName): GroupHostSetting | undefined =>
@@ -1024,8 +1055,10 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
       evidence,
       ebay,
       prepaidBalance,
+      ebayListingLabels,
       pools ? { socket: names.idleSocket, pools } : undefined,
       schedule ? { ...schedule, socket: names.scheduleSocket } : undefined,
+      catalogPictures,
     );
   // Every socket this host binds, in its bind order.
   const sockets = () => [
@@ -2336,12 +2369,16 @@ export async function startDiscoveryCategoryNative(
     googleMerchant?: NativeGoogleMerchant;
     /** How this worker sends email, for the host of a job that sends notifications; absent when the host cannot do the same. */
     email?: NativeEmail;
+    /** Where this worker keeps Catalog's pictures, for the host of the lane that promotes the providers' records; absent when the host cannot do the same. */
+    catalogPictures?: NativeCatalogPictures;
     /** What allows this worker to delete evidence files, and their bucket, for the host of the job that does; absent when nothing does or the host cannot. */
     evidence?: NativeEvidence;
     /** This worker's application at eBay and its keyring, as far as it has them, for the host of a job that uses them. */
     ebay?: NativeEbay;
     /** Whether this worker holds added funds as Prepaid Balance, for the host of the job and the group that work by it. */
     prepaidBalance?: boolean;
+    /** Whether sellers may ask for custom labels on their eBay listings, for the host of the job that gives them. */
+    ebayListingLabels?: boolean;
     /**
      * Also let caught-up groups rest on the host's idle check, which reads their contexts
      * through these pooled URLs.
@@ -2465,6 +2502,12 @@ export async function startDiscoveryCategoryNative(
     for (const { name } of jobs.filter((job) => nativeJobSends(job.name))) refuseJob(name, "host", "email");
     jobs = jobs.filter((job) => !nativeJobSends(job.name));
   }
+  // The lane that promotes the providers' records, only where the host keeps their pictures as this worker does.
+  if (!input.catalogPictures || !validNativeCatalogPictures(input.catalogPictures)) {
+    for (const { name } of jobs.filter((job) => nativeJobPromotesCatalog(job.name)))
+      refuseJob(name, "host", "catalog-pictures");
+    jobs = jobs.filter((job) => !nativeJobPromotesCatalog(job.name));
+  }
   // The one that deletes evidence files, only while this worker may and in a bucket the host takes.
   if (!input.evidence || !validNativeEvidence(input.evidence)) {
     for (const { name } of jobs.filter((job) => nativeJobDeletesEvidence(job.name)))
@@ -2481,6 +2524,12 @@ export async function startDiscoveryCategoryNative(
     for (const { name } of jobs.filter((job) => nativeJobReadsPrepaidSetting(job.name)))
       refuseJob(name, "host", "prepaid-balance");
     jobs = jobs.filter((job) => !nativeJobReadsPrepaidSetting(job.name));
+  }
+  // Likewise the one that gives eBay listings custom labels, only once it is known whether sellers may ask for them.
+  if (input.ebayListingLabels === undefined) {
+    for (const { name } of jobs.filter((job) => nativeJobReadsLabelsSetting(job.name)))
+      refuseJob(name, "host", "listing-labels");
+    jobs = jobs.filter((job) => !nativeJobReadsLabelsSetting(job.name));
   }
   if ((picker || shared.length > 0 || jobs.length > 0) && !input.local) {
     const accepted = (
@@ -2588,9 +2637,11 @@ export async function startDiscoveryCategoryNative(
       ...(input.googleShopping ? { googleShopping: input.googleShopping } : {}),
       ...(input.googleMerchant ? { googleMerchant: input.googleMerchant } : {}),
       ...(input.email ? { email: input.email } : {}),
+      ...(input.catalogPictures ? { catalogPictures: input.catalogPictures } : {}),
       ...(input.evidence ? { evidence: input.evidence } : {}),
       ...(input.ebay ? { ebay: input.ebay } : {}),
       ...(input.prepaidBalance === undefined ? {} : { prepaidBalance: input.prepaidBalance }),
+      ...(input.ebayListingLabels === undefined ? {} : { ebayListingLabels: input.ebayListingLabels }),
       ...(idle ? { idle } : {}),
       ...(input.local ? { local: input.local } : {}),
     };
@@ -2742,6 +2793,8 @@ export async function startDiscoveryCategoryNative(
         ...(target ? { target } : {}),
         // A search text waits while it has no vector of the model this worker embeds with.
         ...(input.voyage && nativeJobAsksVoyage(name) ? { pendingParameters: [input.voyage.model] } : {}),
+        // While sellers may not ask for labels, only files and labels already sent are followed.
+        ...(nativeJobReadsLabelsSetting(name) ? { pendingParameters: [String(input.ebayListingLabels === true)] } : {}),
         control: input.control,
         admission: nativeJobRunsApart(name) ? dispatchAdmission : passing("category").admission,
         logger: input.logger,

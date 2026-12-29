@@ -311,6 +311,14 @@
     {
       "name": "EBAY_PRODUCTION_CONNECTION_ENABLED",
       "value": "true"
+    },
+    {
+      "name": "EBAY_LISTING_LABELS_ENABLED",
+      "value": "true"
+    },
+    {
+      "name": "EBAY_LISTING_STOCK_ENABLED",
+      "value": "false"
     }
   ],
   "productionEnvOverrides": {

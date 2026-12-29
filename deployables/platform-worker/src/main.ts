@@ -185,6 +185,7 @@ import { workerContextRegistry } from "./context-registry";
 import { createGoogleShoppingMerchantClient } from "@chase-sets/google-merchant";
 import { createPlatformWorkerJobComposition } from "./worker-job-composition";
 import { collectDurableWorkflowStatuses } from "./scheduled-runners";
+import { nativeCatalogPictures } from "./native-catalog-jobs";
 import { nativeGoogleMerchant, nativeGoogleShopping, nativeVoyageAccount } from "./native-discovery-jobs";
 import { readsFirst } from "./native-group-order";
 import {
@@ -539,6 +540,7 @@ const nativeJobEmail = nativeEmail(config.notificationEmail, config.mobileMessag
 const nativeJobVoyage = nativeVoyageAccount(config.discoverySearchEmbeddings);
 const nativeJobGoogleShopping = nativeGoogleShopping(config);
 const nativeJobGoogleMerchant = nativeGoogleMerchant(config.googleMerchant, (secretName) => process.env[secretName]);
+const nativeJobCatalogPictures = nativeCatalogPictures(config.catalogAssetStorage, process.env);
 const nativeJobEvidence = nativeEvidence(
   supportEvidenceCleanupHostPort.supportEvidenceCleanup,
   config.supportEvidenceStorage,
@@ -686,6 +688,9 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // How this worker sends email; the host is told only with a job that sends
   // notifications. Without it such a job stays here.
   ...(nativeJobEmail ? { email: nativeJobEmail } : {}),
+  // The bucket this worker keeps Catalog's pictures in; the host is told only with the lane that
+  // promotes the providers' records. Without it that lane stays here.
+  ...(nativeJobCatalogPictures ? { catalogPictures: nativeJobCatalogPictures } : {}),
   // The binding this worker's own evidence cleanup runs under and the bucket it deletes from; the
   // host is told only with the job that takes its place. Without them that job stays here.
   ...(nativeJobEvidence ? { evidence: nativeJobEvidence } : {}),
@@ -695,6 +700,9 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // Whether this worker's own Settlement holds added funds as Prepaid Balance; the host is told
   // only with the job that settles wallet fundings.
   prepaidBalance: createSettlementPrepaidBalanceSwitch().acceptsFunding(),
+  // Whether sellers may ask for custom labels on their eBay listings, as this worker's own Channels
+  // is told; the host is told only with the job that gives them.
+  ebayListingLabels: config.ebayListingLabelsEnabled,
   // While this worker refuses the zero-tax quote, so must whoever turns accepted
   // offers into orders: a group whose runner knows only that quote stays here.
   zeroTaxOrders: taxQuoteHostPort.taxQuoteResolver === undefined,

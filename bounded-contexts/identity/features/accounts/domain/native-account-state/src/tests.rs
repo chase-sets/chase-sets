@@ -70,6 +70,80 @@ fn the_rules_are_the_incumbent_text() {
     assert!(changed.is_empty(), "{changed:#?}");
 }
 
+/// What a read tells of an account whose row is not there yet.
+#[test]
+fn what_an_account_shows_folds_as_the_incumbents() {
+    let created = event(
+        "created",
+        json!({ "accountId": "acc_1", "name": "Seller", "accountType": "personal", "displayName": "Shop" }),
+    );
+    let assigned = |key: &str| event("badge-assigned", json!({ "badgeKey": key }));
+    let founder = event(
+        "badge-assigned",
+        json!({ "badgeKey": FOUNDING, "founderNumber": 7 }),
+    );
+    let window = event(
+        "founders-window-opened",
+        json!({ "betaAccessStartedAt": "1", "foundersWindowEndsAt": "2" }),
+    );
+    let renamed = event(
+        "profile-updated",
+        json!({ "name": "Seller Two", "displayName": "Shop Two" }),
+    );
+    let mut history = vec![
+        created,
+        assigned("trusted-seller"),
+        founder,
+        assigned("trusted-seller"),
+        // Without a number the one that is there stays.
+        assigned(FOUNDING),
+        window,
+        renamed,
+    ];
+    let removed = event("badge-removed", json!({ "badgeKey": FOUNDING }));
+    let told = |history: &[(String, Value)]| {
+        let account = fold(history.iter().map(|(kind, data)| (kind.as_str(), data))).unwrap();
+        json!([
+            account.name,
+            account.account_type,
+            account.display_name,
+            account.badges,
+            account.founder_number,
+            account
+                .window
+                .map(|window| [window.started_at, window.ends_at]),
+        ])
+    };
+    assert_eq!(
+        told(&history),
+        json!([
+            "Seller Two",
+            "personal",
+            "Shop Two",
+            [FOUNDING, "trusted-seller"],
+            7,
+            ["1", "2"]
+        ])
+    );
+    history.push(removed);
+    assert_eq!(
+        told(&history),
+        json!([
+            "Seller Two",
+            "personal",
+            "Shop Two",
+            ["trusted-seller"],
+            null,
+            ["1", "2"]
+        ])
+    );
+    history.push(history[0].clone());
+    assert_eq!(
+        told(&history),
+        json!(["Seller", "personal", "Shop", [], null, null])
+    );
+}
+
 /// The profile redaction runner's tests cover the rest of the enforcement records.
 #[test]
 fn an_enforcement_may_name_any_support_request() {

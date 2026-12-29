@@ -122,10 +122,10 @@ const nativeProof = {
         "../search-paging/src/lexical.rs": "bd1cbbf18c7ec1175b29e50b9f3e78e48b1d1974f1f35fb90dfebf152d21262c",
         "../search-paging/src/lexical/correction.rs":
           "ebdd11abeb9defcea5bdb726ea7b4d5aad6d595e656c27527f45f9ccf1f0d42b",
-        "../search-paging/src/lexical/execute.rs": "357ec4d76f95c064cfd4f61de867e325644e3dc931aea7803c3b56fafc1cacf4",
+        "../search-paging/src/lexical/execute.rs": "270be91c206b8139e525e576556aa9b9f4d7873223238ab700c1ea83e650c500",
         "../search-paging/src/lexical/facet_groups.rs":
-          "3113bb5283da5d375540837de657cd78a0f91c8f00f4c798db7475374c57a021",
-        "../search-paging/src/lexical/facets.rs": "f57563ee65ed2ff3d379068c0498e233d34b7ef02b8f988fcef89037d4988466",
+          "26eca612259c1b9c53e40b1f25e2b002603d1698b5b9e8e5893bbc04cd7b9604",
+        "../search-paging/src/lexical/facets.rs": "41ff37a75ac6cd46bfb39567c28f42178810d932cb7fbc65f7dbf7acdd5bb2d4",
         "../search-paging/src/lexical/filters.rs": "f127f06e680c8fde94651a2824e9c40e9ebefcf566352b9ce9baa74faae64be4",
         "../search-paging/src/lexical/interpretation.rs":
           "88326425481c0dceb38727e3fcba12448e584ab2a2faa3c06c74407cf7cbd8f7",
@@ -143,7 +143,7 @@ const nativeProof = {
         "../search-postgres-parameters/src/read_port.rs":
           "dc9e4380540fe3ab02c1e0b255ca26dacd1f76c1b27b8fade26817f940292149",
         "../search-postgres-parameters/src/hydration.rs":
-          "b056234363396f638c5dae95a4ab051ccbd5004731217bc76e4f8d23017175b7",
+          "2387855609f94240d663bac2906ff4807aface9bc1b6fad6c9a1703e311f9358",
         "../search-postgres-parameters/src/items.rs":
           "5d37d437918b54c8de2bb46e8de4b03c85c09ad0b70af48f4b780b519560f557",
         "../search-postgres-parameters/src/rows.rs": "d2ef2aeae02b940840d6e9557b284f631245c52072084ca0b0218808610d7781",
@@ -356,17 +356,17 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "2baa766fcb38e90e81166c336534ce2043675c0ddce307632f51486dc3fa03e2",
+  manifest: "85f77b01f9aa7aea60fe66e88b0ddfbeffafb30e72000c300280fb66a894e3b0",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "6b51147b660c79f5dbedb3d5552424599a9fb8d96b382c43b3be59b84c342ea6",
-    "src/bin/discovery-projections.rs": "2cf0d19292194705a54b20ec38063364e257a856d09034c2ed79e0564d32de46",
-    "src/projections/config.rs": "15501673184aa699a87b6944c6e0aa4172223a1790bc509aee636c0630e9e427",
+    "src/bin/discovery-projections.rs": "eb3faf4969223f8deda386d8a7d55ba1a52a04d8ade691f9da8b9db1dde2136c",
+    "src/projections/config.rs": "1596cd10052948a1e60f4ddf6d36591eab8dafa58c0c681762c326fa91453fbc",
     // Which groups and checkpoints the idle check reads in each context.
     "src/projections/idle.rs": "9bdcccb9cf34b4a9598cf40356795f0b2b3297eecfeba2e9ecc93aa51883271c",
     // The socket through which the worker hands the host its groups' schedule.
-    "src/projections/schedule.rs": "cf25c3f70ba452e18577710c80713eed2d2fd9dc28d2e5842648a40f6a34e393",
-    "src/projections/schedule_tests.rs": "5bf977c950771390cb4307e8cfb9e40a4dbec31f86f900f190ea974038d6bee6",
+    "src/projections/schedule.rs": "34d98e86ac5fce70576296614e27dfe03d4f30535a93b03ff77c7432eba11688",
+    "src/projections/schedule_tests.rs": "dd6ec79c64f7f34be31d1a1d58e58bf7c6e754a10c3171b0e3cac7daf766596a",
     // What a host with a schedule puts before each pass: the admission, and databases that answer.
     "src/projections/guard.rs": "eb82b67b96938bfcbe6efb995a0920872eddfb3001aa9b1bf0cd21767f3275a5",
     "src/projections/guard_tests.rs": "409b3a5b6d322f8ade4532d915aa59cf463342a42685b9eccf3bcaa913c66800",
@@ -375,9 +375,9 @@ const categoryHost = {
     // The registry of groups served through the shared runner's endpoints.
     "src/projections/shared.rs": "1d4421351f87ced674cfc90c27eea7e080e5933aa76367678f969667d250830d",
     // The registry of scheduled jobs served through the shared runner's job pass.
-    "src/projections/jobs.rs": "055971861e17dd0ce54bf56d63ff42074b5670ecb6031b66018ed3306b76eb1c",
+    "src/projections/jobs.rs": "f51b19cfde74e8524a6530b5bef266d718b9d8eebe1e5565edecf929806b9b4f",
     // Every retention sweep, run by the one job that crosses contexts.
-    "src/projections/retention.rs": "a5576b0993e68385b1930ee3360ab512e7b580861521b1cf33e1f0d766affd4e",
+    "src/projections/retention.rs": "a1d39bce192707f215fca24139e1f2a67a4a2a2fe4ae7ef714503a6cdb11c8f7",
     // Runs the retention job against the parity test's databases.
     "examples/retention_sweeps_runner_parity.rs": "1faa5144736ab1c82e08c8cab636f9f1e1d719c355402791440f671f931e5f6d",
     // Every context's ended durable jobs, deleted by the one job that crosses contexts.
@@ -393,7 +393,7 @@ const categoryHost = {
     "src/projections/work_signals.rs": "69c370f1c129532e20eb13140f6117a9163ba308bbc93df121411678d5d3bf91",
     // Runs the work signal cleanup against the parity test's databases.
     "examples/work_signal_cleanup_runner_parity.rs": "27ac405cf996c7fef9dadfa472536fe0ff90bafbd069bfde47679bc00e692a8e",
-    "src/projections/tests.rs": "1e71997d913146a9087d84b2603fdbc9a0741f7a6e7bc8a5b816638c17550012",
+    "src/projections/tests.rs": "f5ea7c0f45ce00c55465b2f08250c452e82442b991d011f8000bc66e360c1249",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "bbcc786b21bfe0dc08651aff27fedf961c5527a7824e2afdfba6f4ea776fb9f4",
   },

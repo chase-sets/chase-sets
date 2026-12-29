@@ -177,16 +177,22 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
         names,
         [
             "catalog",
+            "channels",
             "checkout",
             "collections",
             "commercial-terms",
             "customer-feedback",
             "discovery",
+            "fulfillment",
+            "identity",
             "inventory",
             "marketplace",
             "notifications",
             "ordering",
             "payments",
+            "platform-operations",
+            "pricing",
+            "public-presence",
             "settlement"
         ]
     );

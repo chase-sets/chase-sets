@@ -40,8 +40,8 @@ use serde::Serialize;
 use crate::{
     addresses::Said,
     api::{
-        AccountAction, AccountAnswer, ApiError, ApiKey, KeySecret, Passkeys, SecurityCalls as _, SecurityUser, UNRECORDED,
-        UserCommand,
+        AccountAction, AccountAnswer, ApiError, ApiKey, KeySecret, Passkeys, PasswordStatus, SecurityCalls as _, SecurityUser,
+        UNRECORDED, UserCommand,
     },
     app::{Shared, read_failed, sign_in, url},
     auth::{SecurityOwner, Viewer},
@@ -158,6 +158,9 @@ pub struct SecurityScreen {
     pub keys: Vec<ApiKey>,
     /// `None` when Auth could not list them.
     pub passkeys: Option<Passkeys>,
+    /// The password waits to be confirmed, which its own page does (`check_details`).
+    #[serde(skip)]
+    pub unconfirmed: bool,
     pub pending: bool,
     pub said: Said,
     pub done: Option<Done>,
@@ -294,7 +297,9 @@ async fn render(
     let receipt = Receipt::from_param(after_write);
     let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
     let id = viewer.actor.user_id.as_str();
-    let ((user, keys, passkeys), pending) = match read(&caller, id).await {
+    let (found, password) = tokio::join!(read(&caller, id), caller.password_status());
+    let unconfirmed = matches!(password, Ok(PasswordStatus::NeedsConfirmation));
+    let ((user, keys, passkeys), pending) = match found {
         Ok(read) => (read, false),
         // The write's projection is not readable yet: the page as it was, marked as updating.
         Err(error) if receipt.is_some() && error.catching_up() => {
@@ -312,6 +317,7 @@ async fn render(
         user,
         keys,
         passkeys,
+        unconfirmed,
         pending,
         said,
         done,

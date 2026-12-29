@@ -21,6 +21,23 @@ const AUTHENTICITY_ROUTES: &str = include_str!("../../../../authenticity-fee/api
 const AUTHENTICITY: &str = include_str!("../../../../authenticity-fee/domain/policy.ts");
 const PUBLISHED_ROUTES: &str = include_str!("../../../../marketplace-sales-fee/api/route.ts");
 const PUBLISHED: &str = include_str!("../../../../marketplace-sales-fee/domain/policy.ts");
+const SCHEDULE_CHANGES: &str = include_str!("../../../../schedules/api/runtime.ts");
+const AGREEMENT_CHANGES: &str = include_str!("../../../../agreements/api/runtime.ts");
+const AGREEMENT_ACCOUNT: &str = include_str!("../../../../agreements/api/account-id.ts");
+const RESOLUTIONS: &str = include_str!("../../../../resolutions/api/runtime.ts");
+const RESOLVED: &str = include_str!("../../../../resolutions/read-model/resolve.ts");
+const RUNTIME: &str = include_str!("../../../../../support/runtime-support/policy-runtime.ts");
+const WINDOWS: &str = include_str!("../../../../../support/runtime-support/policy-window.ts");
+const EARLIER: &str =
+    include_str!("../../../../../support/runtime-support/legacy-policy-events.ts");
+const DEFINITION: &str =
+    include_str!("../../../../../../../infrastructure/platform-policy/define-policy.ts");
+const DOCUMENTS: &str =
+    include_str!("../../../../../../../infrastructure/platform-policy/domain.ts");
+const COMMANDS: &str =
+    include_str!("../../../../../../../infrastructure/platform-policy/commands.ts");
+const INSTANTS: &str =
+    include_str!("../../../../../../../contracts/primitives/iso-utc-timestamp.ts");
 const COMMON: &str = include_str!("../../../../../support/runtime-support/common.ts");
 const TERMS: &str = include_str!("../../../../../support/runtime-support/terms-policy.ts");
 const RESOLVER: &str =
@@ -54,6 +71,10 @@ fn hash(text: &str) -> u64 {
 const LIST: &str = "app.get(\"/\", async (c) => {";
 const ONE: &str = "app.get(\"/:id\", async (c) => {";
 const ACCESS: &str = "function requireAccess(";
+const MAKE: &str = "app.post(\"/\", async (c) => {";
+const CHANGE: &str = "app.put(\"/:id\", async (c) => {";
+const VALUE: &str = "function policyValueFromBody(";
+const COMMAND: &str = "function documentCommandBody(";
 const ROUTE: &str = "\n  });\n";
 const FUNCTION: &str = "\n}\n";
 
@@ -173,6 +194,210 @@ fn the_typescript_is_the_one_this_follows() {
             "\nexport async function findOverlappingActivePolicyDocument(",
             0xcd8d_81ca_2b76_bb78,
         ),
+        (
+            SCHEDULE_ROUTES,
+            "function scheduleCommandBody(",
+            FUNCTION,
+            0x5b94_3743_ac12_6cdc,
+        ),
+        (SCHEDULE_ROUTES, MAKE, ROUTE, 0x57e7_ed53_6c58_7fca),
+        (SCHEDULE_ROUTES, CHANGE, ROUTE, 0xbd99_70f4_8f53_b055),
+        (
+            SCHEDULE_CHANGES,
+            "    async createSchedule(",
+            "    listSchedules: (params)",
+            0x134e_f8f7_2fca_7347,
+        ),
+        (
+            AGREEMENT_ROUTES,
+            "function statedShippingAllowance(",
+            FUNCTION,
+            0x4bef_5685_113e_6d9b,
+        ),
+        (
+            AGREEMENT_ROUTES,
+            "function agreementCommandBody(",
+            FUNCTION,
+            0x0b48_62e3_cd7a_754d,
+        ),
+        (AGREEMENT_ROUTES, MAKE, ROUTE, 0xe6ae_96bf_6f9c_8e15),
+        (AGREEMENT_ROUTES, CHANGE, ROUTE, 0xc5c9_69d6_75cc_7cf6),
+        (
+            AGREEMENT_CHANGES,
+            "function statedShippingAllowance(",
+            FUNCTION,
+            0x9f84_9724_d991_9eb3,
+        ),
+        (
+            AGREEMENT_CHANGES,
+            "  async function assertAccountExists(",
+            "    listAccountAgreements: (params)",
+            0x8d5d_ef7d_713d_0243,
+        ),
+        (
+            AGREEMENT_ACCOUNT,
+            "export function normalizeAgreementAccountIdText(",
+            FUNCTION,
+            0x1306_b0b7_6dca_6ba8,
+        ),
+        (
+            AGREEMENTS,
+            "export async function getCommercialTermsAccountReference(",
+            FUNCTION,
+            0x2afb_a0af_d80c_a543,
+        ),
+        (CHECKOUT_ROUTES, VALUE, FUNCTION, 0xf2b1_1cd7_fcd4_c2c5),
+        (CHECKOUT_ROUTES, COMMAND, FUNCTION, 0xe607_4390_3598_2e71),
+        (CHECKOUT_ROUTES, MAKE, ROUTE, 0xc363_5e24_2b6c_77c0),
+        (CHECKOUT_ROUTES, CHANGE, ROUTE, 0x5ec6_9686_3a30_31eb),
+        (AUTHENTICITY_ROUTES, VALUE, FUNCTION, 0x313a_3a10_0128_54a1),
+        (
+            AUTHENTICITY_ROUTES,
+            COMMAND,
+            FUNCTION,
+            0xe607_4390_3598_2e71,
+        ),
+        (AUTHENTICITY_ROUTES, MAKE, ROUTE, 0x5242_df93_cb76_29dc),
+        (AUTHENTICITY_ROUTES, CHANGE, ROUTE, 0x893f_9c54_1a3b_7a6b),
+        (RESOLUTION_ROUTES, ACCESS, FUNCTION, 0xcc00_9b4d_4a47_5862),
+        (
+            RESOLUTION_ROUTES,
+            "app.post(\"/preview\"",
+            ROUTE,
+            0x7c8d_f499_b52e_f31d,
+        ),
+        (
+            RESOLUTIONS,
+            "export function createResolutionRuntime(",
+            "",
+            0x2fe4_c151_46ca_16c2,
+        ),
+        (
+            RESOLVED,
+            "async function getProjectedAccount(",
+            FUNCTION,
+            0xcb01_1383_124a_c235,
+        ),
+        (
+            RESOLVED,
+            "async function getActiveSchedule(",
+            "\n/**",
+            0x5721_c709_2049_b968,
+        ),
+        (
+            RESOLVED,
+            "async function resolveListingTermsBasis(",
+            "\nasync function openListingTermsSession(",
+            0x1b4b_d857_f835_b4d5,
+        ),
+        (
+            PUBLISHED,
+            "export function quoteMarketplaceSalesFee(",
+            FUNCTION,
+            0x0491_cd51_8487_33fa,
+        ),
+        (
+            COMMON,
+            "export function ensureIsoTimestamp(",
+            "\nexport function normalizeLabel(",
+            0x8080_f115_4c9c_8ad8,
+        ),
+        (
+            COMMON,
+            "export function normalizeCommercialAccountType(",
+            "\nexport function numberToMoneyAmount(",
+            0x30bd_f5b0_7ac1_2c1b,
+        ),
+        (
+            COMMON,
+            "export function applyFeeFormula(",
+            "\nfunction numberToCents(",
+            0x7114_df2a_8123_3033,
+        ),
+        (
+            TERMS,
+            "const SCHEDULE_SCHEMA_SUMMARY =",
+            "\n/** Schema-declared",
+            0x0143_a3f9_9c5a_73d9,
+        ),
+        (
+            TERMS,
+            "export function commercialTermsSchedulePolicy(",
+            "",
+            0x8814_7ce3_1232_21a6,
+        ),
+        (
+            RUNTIME,
+            "const POLICY_DOCUMENT_STREAM_PREFIX =",
+            "\nexport type ",
+            0x7776_f0e4_3cf9_3559,
+        ),
+        (
+            RUNTIME,
+            "export const evolveCommercialTermsPolicyDocument:",
+            "\n};\n",
+            0xe3fb_06c0_32dd_3e7c,
+        ),
+        (
+            RUNTIME,
+            "async function assertNoActiveOverlap(",
+            FUNCTION,
+            0xf909_a85f_e158_f1e1,
+        ),
+        (
+            RUNTIME,
+            "  function isConcurrencyConflict(",
+            "    resolvePolicy: resolver",
+            0x0b9f_4ab9_ba8c_7602,
+        ),
+        (
+            WINDOWS,
+            "function parseEffectiveBound(",
+            "",
+            0x1568_dc1d_6a6a_e8fe,
+        ),
+        (
+            EARLIER,
+            "export function upcastLegacyScheduleCreated(",
+            "",
+            0xf012_94be_b390_cc75,
+        ),
+        (
+            DEFINITION,
+            "export function definePolicy",
+            FUNCTION,
+            0x0940_d21d_519f_c856,
+        ),
+        (
+            DOCUMENTS,
+            "export function normalizePolicyEffectiveWindow(",
+            "",
+            0x8aec_c06c_8eec_a02d,
+        ),
+        (
+            COMMANDS,
+            "export function buildCreatePolicyDocumentCommand",
+            "",
+            0xc726_8372_a401_7968,
+        ),
+        (
+            POLICIES,
+            "export async function findOverlappingActivePolicyDocument(",
+            FUNCTION,
+            0xa215_4187_277c_37c8,
+        ),
+        (
+            INSTANTS,
+            "const ISO_INSTANT_RE =",
+            FUNCTION,
+            0xaa84_3158_dd6d_2ab0,
+        ),
+        (
+            INSTANTS,
+            "export function isIsoInstant(",
+            FUNCTION,
+            0x1936_ec3c_c8f7_8f1d,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -201,11 +426,13 @@ const PARTS: [(&str, &str); 7] = [
     ),
 ];
 
-/// The paths a function registers a `GET` for, with its parameters as a rule writes them.
-fn reads(under: &str, code: &str) -> Vec<String> {
-    let registered = code.split("app.get(").skip(1);
+/// What a function registers, each with its method, and with its parameters as a rule writes them.
+fn routes(under: &str, code: &str) -> Vec<String> {
+    let registered = code.split("\n  app.").skip(1);
     registered
         .map(|rest| {
+            let (method, rest) = rest.split_once('(').unwrap();
+            let method = method.to_uppercase();
             let path = rest.split('"').nth(1).unwrap();
             let segments = path
                 .split('/')
@@ -214,14 +441,14 @@ fn reads(under: &str, code: &str) -> Vec<String> {
                     None => segment.to_owned(),
                 });
             let path = segments.collect::<Vec<_>>().join("/");
-            format!("{under}{}", path.trim_end_matches('/'))
+            format!("{method} {under}{}", path.trim_end_matches('/'))
         })
         .collect()
 }
 
-/// A read the TypeScript gains must be moved here, or be left to it on purpose. None is left.
+/// A route the TypeScript gains must be moved here, or be left to it on purpose. None is left.
 #[test]
-fn every_read_is_here() {
+fn every_route_is_here() {
     let mut offered = Vec::new();
     let mut mounted = Vec::new();
     for (builder, base) in [
@@ -239,18 +466,15 @@ fn every_read_is_here() {
                 .unwrap_or_else(|| panic!("{function} is not known here"));
             let code = part(source, &format!("export function {function}("), FUNCTION);
             let under = format!("{base}{}", under.trim_end_matches('/'));
-            offered.extend(reads(&under, &code));
+            offered.extend(routes(&under, &code));
             mounted.push(function.to_owned());
         }
     }
     assert_eq!(mounted, PARTS.map(|(name, _)| name));
     offered.sort_unstable();
     let rules = CONTEXT.mount.rules.iter();
-    let mut here: Vec<&str> = rules
-        .map(|rule| {
-            assert_eq!(rule.method, Method::GET);
-            rule.path
-        })
+    let mut here: Vec<String> = rules
+        .map(|rule| format!("{} {}", rule.method, rule.path))
         .collect();
     here.sort_unstable();
     assert_eq!(here, offered);
@@ -330,6 +554,10 @@ fn a_read_waits_for_what_the_context_names() {
     };
     let mut named = Vec::new();
     for rule in CONTEXT.mount.rules {
+        if rule.method != Method::GET {
+            assert_eq!(rule.waits, Waits::None, "{}", rule.path);
+            continue;
+        }
         let is_open = rule.access == Access::Open;
         let mount = &mounts[usize::from(is_open)];
         let base = mount["mountPath"].as_str().unwrap();
@@ -405,6 +633,7 @@ fn a_caller_reads_the_same_words() {
                 "agreements",
                 "checkoutProcessingFee",
                 "authenticityFee",
+                "resolutions",
             ] {
                 said.extend(told.map(|told| (format!("{part}.api.route.{key}"), told)));
             }

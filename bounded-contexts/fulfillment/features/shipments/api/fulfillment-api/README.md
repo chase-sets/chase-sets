@@ -1,0 +1,111 @@
+# Fulfillment API
+
+Twelve reads of the shipments an account is sent and sends, of how it ships, and of what comes back to
+a facility, under `/api/marketplace`, for the
+[native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
+routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `fulfillment`. Both read the same
+tables, so requests may be split between them. Nothing here writes, sends a file or asks a carrier.
+
+| Route | Handler |
+| --- | --- |
+| `GET /account/shipments` | `shipments.rs` |
+| `GET /account/shipments/{id}` | `shipments.rs` |
+| `GET /account/sales/shipments` | `shipments.rs` |
+| `GET /account/sales/shipments/command-center` | `command_center.rs`, `actions.rs` |
+| `GET /account/sales/shipments/packing-slips` | `shipments.rs` |
+| `GET /account/sales/shipments/{id}` | `shipments.rs`, `actions.rs` |
+| `GET /account/sales/shipments/{id}/mutation-recovery` | `recovery.rs` |
+| `GET /account/sales/channel-shipping-preferences` | `preferences.rs` |
+| `GET /account/seller-shipping-setup` | `setup.rs` |
+| `GET /guest/seller-shipping-setup` | `setup.rs` |
+| `GET /operations/return-intake` | `returns.rs` |
+| `GET /operations/return-intake/resolve` | `returns.rs` |
+
+The host relays the rest: every write, the carrier's webhook, and these reads.
+
+1. `GET /account/sales/channel-picks/ready`.
+2. `GET /operations/return-intake/evidence/{attachmentId}`, which sends a picture.
+3. `GET /operations/accounts/{accountId}/unshipped-orders` and
+   `GET /operations/accounts/{accountId}/seller-shipping-support`.
+
+A test names them and fails when the TypeScript gains a read that is in neither list.
+
+## Who may read what
+
+1. Every route but the two setups and the two of a facility needs `fulfillment.view` and reads only what
+   the session's account bought, sold or saved. Another account's shipment is not found, and is left out of
+   the packing slips.
+2. A buyer is not told what belongs to the seller. The place a parcel starts from, the label, the
+   postage and its cost, errors and refunds of the label are null. Conflicts, corrected addresses and
+   work on labels are empty. Of the carrier's messages a buyer reads the scans: status, detail and time.
+3. Of the plan, a buyer is not told the postage policy, which products lack a measure, or why it cannot
+   be a letter.
+4. Both sides read the address a parcel goes to. No address, and nothing else of a shipment, is logged.
+5. What became of a change is told to the shipment's seller, for the `Idempotency-Key` the change was sent
+   with. A shipment of another seller or tenant, and one that does not exist, are refused in the same words.
+6. An account's shipping setup is told to any session of the account but that of a guest who buys. A
+   guest's is told for the list `X-Checkout-Anonymous-Sell-List-Id` names.
+7. What comes back to a facility is told to who holds `return-intake.view`, which no role of a seller or a
+   buyer has. They read all of a return: both addresses, the label, its cost, and who took the parcel in.
+   A return is found only at the facility it is expected at.
+
+A test compares the columns kept from a buyer with those the TypeScript names.
+
+## Database access
+
+The host reads `DATABASE_URL_FULFILLMENT` and `DATABASE_URL_ORDERING`, besides what every context needs.
+In Ordering's database its login needs `SELECT` on `ordering_postage_policy_pages`. In Fulfillment's it
+needs `SELECT` on:
+
+1. `fulfillment_shipment_pages`, `fulfillment_shipment_line_pages`,
+   `fulfillment_shipment_exception_pages`, `fulfillment_shipment_conflict_pages`,
+   `fulfillment_order_source_lines` and `fulfillment_account_pages`.
+2. `fulfillment_label_address_override_audit_pages`, `fulfillment_postage_label_operations`,
+   `fulfillment_postage_provider_events` and `fulfillment_shipment_tenant_resolutions`.
+3. `fulfillment_return_shipment_operator_pages` and `fulfillment_unidentified_return_package_pages`.
+4. `event_projection_blocked_streams`, `event_projection_group_generations`,
+   `event_projection_group_revisions`, `event_projection_poison_events`,
+   `event_projection_recovery_markers`, `event_store_events`, `event_store_streams` and
+   `event_subscription_checkpoints`.
+
+## What it refuses and what it keeps
+
+1. A list has 1 to 250 rows, 50 unless asked, and a limit or an offset out of range is held within it.
+   One that is no whole number is 400 `invalid_query`.
+2. Packing slips are asked for 1 to 100 shipments at a time, each counted once, and otherwise it is 400
+   `validation_failed`. They come in the order asked, read four at a time.
+3. One shipment tells its last 25 pieces of work on labels and its last 25 messages of the carrier.
+4. The command center has every shipment that needs its seller, without pages: the critical ones first,
+   then the oldest. Shipments of the same millisecond are in the order of their ids, by the collation
+   of the API's Node release, whose tables `Cargo.toml` pins.
+5. A stored plan that is no object is told to a buyer as an empty one. Nothing writes such a plan.
+6. A database that fails is 500, and so is a time that is stored as `infinity`, which nothing writes.
+7. What became of a change is 400 `invalid_idempotency_key` without a key that is a lower-case UUIDv4,
+   before anybody asks who the caller is. Otherwise it is told, or 409 `mutation_recovery_unavailable`.
+   A history or a database this host cannot read is told as a failure on our side, without its cause.
+8. The preferences are those saved last, or the standard ones of the postage policy in force. A policy that
+   cannot be read, or lacks a rule, which nothing writes, is 503 `sources_unavailable`. Saved preferences
+   that cannot be read are 500.
+9. A setup is asked for without a query, and otherwise it is 400 `invalid-input`. One that cannot be read,
+   or that what was asked does not explain, is 503 `source-unavailable`.
+10. No answer about preferences or a setup may be kept. The 500 above is the host's own: it says nothing of
+    the account, and is `private, no-cache` like every other, where the TypeScript API says `no-store`.
+11. A facility's queue and what a parcel is are asked for with `facilityId`, and the second with `identifier`
+    too, without the spaces around them. Otherwise it is 400 `validation_failed`. An identifier is the id
+    or the tracking number of a return. One nobody expects there is 404, and one that stands for two is
+    409, each with its `outcome` alone.
+12. The version of a return is the length of its history, which its next change must name. A history with
+    a gap, or with something this host does not know, is 500 and has no version. Nothing writes one.
+13. A read that names the writes it must see waits for the projections in `routes.rs`, which are all
+    Fulfillment's. One sale, what became of a change to it, the command center and the packing slips wait
+    for the shipments alone. The TypeScript API waits for the same ones where
+    `Chase-Sets-Read-Target-Context` names Fulfillment, and otherwise for those of the context it names, or
+    of others under the prefix.
+
+## Proof
+
+`deployables/platform-api/__tests__/native-fulfillment-parity.test.ts` sends the same requests to the
+TypeScript API and to this host in front of a second one, on two copies of the same databases. It
+compares the status, headers and body of each answer. It is run like the one for
+[Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
+on a cluster of its own.

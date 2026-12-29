@@ -5030,6 +5030,8 @@ pub struct CommandCenterItem {
     pub current_exception_notes: Option<String>,
     /// The title of its first line, of `line_count`.
     pub first_item_title: Option<String>,
+    /// The printing its order keeps for that line.
+    pub first_item_card_variant: Option<String>,
     pub line_count: u64,
     pub total_quantity: u64,
     /// When the shipment was created, which is when its order was paid.
@@ -5805,7 +5807,32 @@ pub struct SecurityUser {
     pub family_name: String,
     pub primary_email: Option<String>,
     pub auth_methods: Vec<String>,
+    /// Every email and phone they have, which only the page after a first proof shows.
+    #[serde(skip_serializing)]
+    pub contact_methods: Vec<ContactMethod>,
     pub updated_at: String,
+}
+
+/// An email or a phone of a user.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct ContactMethod {
+    pub value: String,
+}
+
+/// Whether the signed-in user's password signs them in (Auth's `GET /api/auth/password`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PasswordStatus {
+    None,
+    Active,
+    /// Set before the user proved an email or phone: it signs nobody in until they confirm it.
+    NeedsConfirmation,
+}
+
+#[derive(Deserialize)]
+struct PasswordState {
+    status: PasswordStatus,
 }
 
 /// The signed-in user's passkeys (Auth's `GET /api/auth/passkeys`), newest first. `other_ways` is how else
@@ -5911,9 +5938,10 @@ struct CommittedOwner {
 /// The account's team (Identity's `memberships` and `invitations`), as the signed-in member. Each
 /// write is an account-management attempt, as the address book's are.
 pub trait TeamCalls {
-    /// The signed-in account's members and invitations: Identity lists only the caller's account
-    /// to a member.
-    async fn team(&self) -> Result<(Vec<Membership>, Vec<Invitation>), ApiError>;
+    /// The signed-in account's members, as far as Identity shows them to the caller, and its
+    /// invitations when `invitations`: Identity lists only the caller's account to a member, and
+    /// refuses its invitations to who may not manage it.
+    async fn team(&self, invitations: bool) -> Result<(Vec<Membership>, Vec<Invitation>), ApiError>;
     /// Send `action` on `target` as `attempt` with `body` (a create's fields, or a role); with
     /// the invitation a committed create recorded.
     async fn write_team(
@@ -5929,12 +5957,15 @@ pub trait TeamCalls {
 }
 
 impl TeamCalls for Caller<'_> {
-    async fn team(&self) -> Result<(Vec<Membership>, Vec<Invitation>), ApiError> {
-        let (members, invitations) = tokio::join!(
-            self.read::<TeamList<Membership>>("/api/identity/memberships", IDENTITY),
-            self.read::<TeamList<Invitation>>("/api/identity/invitations", IDENTITY),
-        );
-        Ok((members?.items, invitations?.items))
+    async fn team(&self, invitations: bool) -> Result<(Vec<Membership>, Vec<Invitation>), ApiError> {
+        let invited = async {
+            if !invitations {
+                return Ok(Vec::new());
+            }
+            self.read::<TeamList<Invitation>>("/api/identity/invitations", IDENTITY).await.map(|list| list.items)
+        };
+        let (members, invited) = tokio::join!(self.read::<TeamList<Membership>>("/api/identity/memberships", IDENTITY), invited);
+        Ok((members?.items, invited?))
     }
 
     async fn write_team(
@@ -6348,6 +6379,10 @@ pub trait SecurityCalls {
     /// Set the signed-in user's password to `new`, with their `current` one or none, for the browser
     /// that sent `headers`. The write's receipt when there is one.
     async fn set_password(&self, headers: &HeaderMap, current: &str, new: &str) -> Result<Option<Receipt>, ApiError>;
+    /// Whether the signed-in user's password signs them in.
+    async fn password_status(&self) -> Result<PasswordStatus, ApiError>;
+    /// Put the password that waits for confirmation back in use, for the browser that sent `headers`.
+    async fn confirm_password(&self, headers: &HeaderMap, password: &str) -> Result<(), ApiError>;
     /// Add the passkey `credential` is of to the signed-in user, for the browser that sent `headers`. The
     /// write's receipt when there is one.
     async fn add_passkey(&self, headers: &HeaderMap, credential: &Credential<'_>) -> Result<Option<Receipt>, ApiError>;
@@ -6363,6 +6398,16 @@ impl SecurityCalls for Caller<'_> {
         let body = serde_json::json!({ "currentPassword": current, "newPassword": new });
         let req = as_posted(self.request(Method::POST, "/api/auth/password", AUTH), headers).json(&body);
         self.write::<serde_json::Value>(req).await.map(|(_, receipt)| receipt)
+    }
+
+    async fn password_status(&self) -> Result<PasswordStatus, ApiError> {
+        self.read::<PasswordState>("/api/auth/password", AUTH).await.map(|state| state.status)
+    }
+
+    async fn confirm_password(&self, headers: &HeaderMap, password: &str) -> Result<(), ApiError> {
+        let body = serde_json::json!({ "password": password });
+        let req = as_posted(self.request(Method::POST, "/api/auth/password/confirm", AUTH), headers).json(&body);
+        self.write::<serde_json::Value>(req).await.map(|_| ())
     }
 
     async fn add_passkey(&self, headers: &HeaderMap, credential: &Credential<'_>) -> Result<Option<Receipt>, ApiError> {

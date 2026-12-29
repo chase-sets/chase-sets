@@ -1,5 +1,12 @@
 use crate::jobs::{self, HostedJob, JOBS};
 use crate::shared::{self, GROUPS, Group, MULTI_GROUPS, MultiGroup, Sources};
+use chase_sets_catalog_bulk_review_jobs_runner::{
+    postgres::{
+        self as catalog_reviews,
+        pictures::{Studio, StudioSettings},
+    },
+    promotion::rollout::{ENVIRONMENT, Rollout, Work},
+};
 use chase_sets_catalog_provider_scope_refresh_runner::postgres as provider_scopes;
 use chase_sets_channels_ebay::{Custody, Ebay, Environment, Keyring};
 use chase_sets_discovery_category_runner::postgres::{Endpoint, Endpoints, Error};
@@ -23,7 +30,7 @@ use chase_sets_stripe::Stripe;
 use chase_sets_support_evidence_cleanup_runner::{Binding, Scope};
 #[cfg(unix)]
 use std::path::{Component, Path, PathBuf};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 use tokio::time::{sleep, timeout};
 use url::Url;
 
@@ -184,8 +191,13 @@ pub struct Config {
     /// The eBay application and the keyring of the jobs that work with sellers' eBay
     /// accounts, as far as the worker has them: present exactly with one of them.
     pub ebay: Option<Custody>,
+    /// Whether sellers may ask for custom labels: present exactly with the job that sends them.
+    pub listing_labels: Option<bool>,
     /// How the job that asks Catalog's providers may ask them: present exactly with it.
     pub catalog_providers: Option<provider_scopes::Settings>,
+    /// What the lane that promotes the providers' records may promote and where it keeps their
+    /// pictures: present exactly with it.
+    pub catalog_reviews: Option<catalog_reviews::Settings>,
     /// The account the jobs that send notifications email with. None with one of
     /// them is a worker that sends no email.
     pub ses: Option<Ses>,
@@ -428,6 +440,74 @@ fn ebay_custody(asked: bool, get: impl Fn(&str) -> Option<String>) -> Option<Opt
     Some(Some(Custody { ebay, keyring }))
 }
 
+/// What the lane that promotes the providers' records goes by, if it is hosted. The worker keeps
+/// it to itself where a provider send window may be armed.
+fn catalog_reviews(
+    asked: bool,
+    get: impl Fn(&str) -> Option<String>,
+) -> Option<Option<catalog_reviews::Settings>> {
+    let production = get(jobs::PROMOTES_IN_PRODUCTION);
+    let pictures = jobs::PICTURES.map(&get);
+    let endpoint = get(jobs::PICTURES_ENDPOINT);
+    // Each stop is given, set or not: one that is missing may have stopped a promotion.
+    if jobs::promotion_stops().any(|name| get(name).is_some() != asked) {
+        return None;
+    }
+    if !asked {
+        let alone = [&production, &endpoint].into_iter().chain(&pictures);
+        return alone.into_iter().all(Option::is_none).then_some(None);
+    }
+    let environment = match production?.as_str() {
+        "on" => "production",
+        "off" => "other",
+        _ => return None,
+    };
+    let stops = |work| {
+        let setting = |name: &str| match name {
+            ENVIRONMENT => Some(environment.into()),
+            name => get(name),
+        };
+        Rollout::read(work, setting).ok()
+    };
+    let [
+        Some(maker),
+        Some(library),
+        Some(public_url),
+        Some(bucket),
+        Some(region),
+        Some(access_key_id),
+        Some(secret_access_key),
+        Some(path_style),
+    ] = pictures
+    else {
+        return None;
+    };
+    let studio = Studio::new(StudioSettings {
+        maker: maker.into(),
+        library: library.into(),
+        bucket: BucketSettings {
+            bucket: &bucket,
+            region: &region,
+            endpoint: endpoint.as_deref(),
+            access_key_id: &access_key_id,
+            secret_access_key: &secret_access_key,
+            path_style: match path_style.as_str() {
+                "on" => true,
+                "off" => false,
+                _ => return None,
+            },
+        },
+        public_url: &public_url,
+        stand_in: None,
+    })?;
+    Some(Some(catalog_reviews::Settings {
+        windows: false,
+        promotions: stops(Work::Promotion)?,
+        reapplies: stops(Work::Reapply)?,
+        pictures: Some(Arc::new(studio)),
+    }))
+}
+
 impl Config {
     pub fn load(get: impl Fn(&str) -> Option<String>) -> Option<Self> {
         let socket = get("DISCOVERY_CATEGORY_SOCKET")?;
@@ -633,11 +713,20 @@ impl Config {
         } else {
             None
         };
+        let promotes = jobs.iter().any(|j| j.job.name() == jobs::PROMOTING);
+        let catalog_reviews = catalog_reviews(promotes, &get)?;
         let sends = jobs.iter().any(|j| jobs::sends(j.job.name()));
         let asks = |job: &Scheduled| jobs::MERCHANDISING.contains(&job.job.name());
         let merchant = merchant_account(jobs.iter().any(asks), &get)?;
         let sells = jobs.iter().any(|j| jobs::SELLING.contains(&j.job.name()));
         let ebay = ebay_custody(sells, &get)?;
+        let labelling = jobs.iter().any(|j| j.job.name() == jobs::LABELLING);
+        let listing_labels = match get(jobs::LISTING_LABELS).as_deref() {
+            Some("on") if labelling => Some(true),
+            Some("off") if labelling => Some(false),
+            None if !labelling => None,
+            _ => return None,
+        };
         let ses = match (get(jobs::EMAIL_PROVIDER).as_deref(), jobs::SES.map(&get)) {
             (None, settings) if !sends && settings.iter().all(Option::is_none) => None,
             (Some("noop"), settings) if sends && settings.iter().all(Option::is_none) => None,
@@ -859,7 +948,9 @@ impl Config {
             google_shopping,
             merchant,
             ebay,
+            listing_labels,
             catalog_providers,
+            catalog_reviews,
             ses,
             evidence,
             targets,

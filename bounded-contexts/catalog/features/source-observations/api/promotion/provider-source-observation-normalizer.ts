@@ -144,6 +144,9 @@ export function normalizeCatalogProviderSourceObservation(input: {
     // Neither provider hashes rarity, so without this an existing item would never look changed.
     hashMaterial.push({ rarity: publisherRarity });
   }
+  const unreadableName = unreadableScryfallName(input.payload);
+  // The hash holds only the English name, so a card first recorded by such a name would never look changed.
+  if (unreadableName !== null) hashMaterial.push({ unreadableName });
 
   return {
     observation: {
@@ -167,6 +170,12 @@ export function normalizeCatalogProviderSourceObservation(input: {
     },
     diagnostics,
   };
+}
+
+/** The printed name the Scryfall adapter set aside because it is not text a collector can read. */
+export function unreadableScryfallName(payload: JsonValue): string | null {
+  const card = (payload as { card?: { unreadable_printed_name?: JsonValue } } | null)?.card;
+  return typeof card?.unreadable_printed_name === "string" ? card.unreadable_printed_name : null;
 }
 
 function validateNormalizedObservationContract(
