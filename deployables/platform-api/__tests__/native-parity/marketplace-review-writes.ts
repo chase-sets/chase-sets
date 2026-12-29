@@ -159,9 +159,7 @@ async function reviewsOfAnOrder(bench: Bench, [here, there]: readonly [Door, Doo
   const said = " Fast, and \u00e9\u{1f409} \u201cpacked\u201d.\r\n\u00a0";
   const body = praise(order, { rating: "4", feedback: said });
   const name = `a review, ${here}`;
-  const first = await storing(bench, name, 2, () =>
-    compare.same(name, 201, submit(bench, body), { door: here }),
-  );
+  const first = await storing(bench, name, 2, () => compare.same(name, 201, submit(bench, body), { door: here }));
   says(bench, name, first, { version: 1, status: "submitted" });
   const ids = idsOf(first);
   const isFirst = (name: string, { typescript, native }: Answers) => {

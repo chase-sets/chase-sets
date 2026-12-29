@@ -66,10 +66,16 @@ export async function reported(bench: Bench) {
         compare.note(`${name}, again, ${door}`, again.native.text === first.native.text ? null : "is another one");
         for (const more of [{ details: "Other." }, { reason: n === 4 ? "spam-or-manipulation" : "other" }]) {
           const other = report(bench, one, { ...body, ...more });
-          await refused(bench, `the name of ${name}, with ${JSON.stringify(more)}, ${door}`, "attempt_conflict", other, {
-            door,
-            status: 409,
-          });
+          await refused(
+            bench,
+            `the name of ${name}, with ${JSON.stringify(more)}, ${door}`,
+            "attempt_conflict",
+            other,
+            {
+              door,
+              status: 409,
+            },
+          );
         }
         const second = report(bench, one, { ...body, attemptId: attempt() });
         await refused(bench, `a second report for ${reason}, ${door}`, twice, second, { door, status: 409 });
@@ -119,9 +125,15 @@ export async function reported(bench: Bench) {
   await tell(bench, `marketplace.report-review-${one}-account:${owner}`, [
     ["marketplace.report.submitted", { reportId: "rpt_1", targetId: one }],
   ]);
-  await refused(bench, "one more after an old report", twice, report(bench, one, complaint({ details: "a".repeat(1_001) })), {
-    status: 409,
-  });
+  await refused(
+    bench,
+    "one more after an old report",
+    twice,
+    report(bench, one, complaint({ details: "a".repeat(1_001) })),
+    {
+      status: 409,
+    },
+  );
   // Another account's report is another one.
   await compare.same("another's after an old report", 201, report(bench, one, complaint(), "recovery"));
   // It is told as it was, whatever became of the review.
@@ -171,7 +183,10 @@ export async function damaged(bench: Bench) {
         const again = report(bench, one, body);
         await refused(bench, `a report that ${name}, ${door}`, "history_incomplete", again, { door, status: 503 });
         const status = second === twice ? 409 : 503;
-        await refused(bench, `a second to one that ${name}, ${door}`, second, report(bench, one, later), { door, status });
+        await refused(bench, `a second to one that ${name}, ${door}`, second, report(bench, one, later), {
+          door,
+          status,
+        });
       }
     });
   await compare.same("a report with nothing wrong", 201, report(bench, one, body));

@@ -268,12 +268,7 @@ export async function histories(bench: Bench) {
 }
 
 /** Changes what is stored of the last event of a kind on each side while `during` runs. */
-export async function broken(
-  { databases }: Bench,
-  kind: string,
-  set: string,
-  during: () => Promise<void>,
-) {
+export async function broken({ databases }: Bench, kind: string, set: string, during: () => Promise<void>) {
   const back: (() => Promise<unknown>)[] = [];
   for (const side of sides) {
     const db = databases.on(side, context);
@@ -331,11 +326,11 @@ export async function damaged(bench: Bench) {
   // An event no command writes is a failure here, and there a reason the caller is told.
   const one = await reviewOf(bench, [revealed]);
   const move = (from: number, to: number) =>
-    everywhere(bench, "UPDATE event_store_events SET stream_version = $3 WHERE stream_id = $1 AND stream_version = $2", [
-      `marketplace.review-${one}`,
-      from,
-      to,
-    ]);
+    everywhere(
+      bench,
+      "UPDATE event_store_events SET stream_version = $3 WHERE stream_id = $1 AND stream_version = $2",
+      [`marketplace.review-${one}`, from, to],
+    );
   const caller: CallerName = "owner";
   const reply = change(bench, both(one), "reply", caller, answer());
   await move(2, 3);

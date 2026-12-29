@@ -41,7 +41,10 @@ export async function limited(bench: Bench) {
       "reviews",
       submit(bench, {}, "recovery"),
       most.authored,
-      [submit(bench, "{", "recovery"), ...(["update", "reply"] as const).map((step) => change(bench, nothing, step, "recovery"))],
+      [
+        submit(bench, "{", "recovery"),
+        ...(["update", "reply"] as const).map((step) => change(bench, nothing, step, "recovery")),
+      ],
     ],
     ["reports", change(bench, nothing, "report", "recovery", {}), most.reported, []],
   ] as const satisfies readonly (readonly [string, AskOf, number, readonly AskOf[]])[]) {
@@ -56,7 +59,12 @@ export async function limited(bench: Bench) {
       await compare.same(`one of too many ${name}, ${n}`, 429, other, { told: soon });
   }
   // Taking one back is not limited, and neither is anybody else.
-  await refused(bench, "one taken back after that", "Review not found.", change(bench, nothing, "withdraw", "recovery"));
+  await refused(
+    bench,
+    "one taken back after that",
+    "Review not found.",
+    change(bench, nothing, "withdraw", "recovery"),
+  );
   await refused(bench, "one of another account", "Order is required.", submit(bench, {}));
   await compare.same("one who may not write", 403, submit(bench, {}, "viewer"));
 }
@@ -80,7 +88,9 @@ export async function heldUp(bench: Bench) {
           expectedVersion: isShown ? 2 : 1,
           context: contextOf(accounts.stranger),
           events: [{ eventType: `marketplace.review.${revealed[0]}`, payload: { reviewId: one, ...revealed[1] } }],
-        } as unknown as Parameters<ReturnType<typeof createPostgresEventStore>["appendToStreamsInTransaction"]>[1][number],
+        } as unknown as Parameters<
+          ReturnType<typeof createPostgresEventStore>["appendToStreamsInTransaction"]
+        >[1][number],
       ]);
     const row = (client: PgPoolClient) =>
       client.query("SELECT FROM event_store_streams WHERE stream_id = $1 FOR UPDATE", [streamId]);
@@ -177,19 +187,42 @@ export async function races(bench: Bench) {
   };
   for (let round = 0; round < 3; round += 1) {
     const order = await ordered(bench);
-    await crowd("one review many times", [201], () => submit(bench, praise(order)), () => 2, true);
+    await crowd(
+      "one review many times",
+      [201],
+      () => submit(bench, praise(order)),
+      () => 2,
+      true,
+    );
     const mine = both(await reviewOf(bench, []));
     const theirs = both(await shown(bench));
     const update = () => change(bench, mine, "update", "stranger", { rating: 2 });
     await crowd("many updates", [200, 400], update, (done) => done);
-    await crowd("one taken back many times", [200, 400], () => change(bench, mine, "withdraw", "stranger"), () => 1);
+    await crowd(
+      "one taken back many times",
+      [200, 400],
+      () => change(bench, mine, "withdraw", "stranger"),
+      () => 1,
+    );
     const reply = () => change(bench, theirs, "reply", "owner", answer());
     const other = both(await shown(bench));
-    await crowd("one reply many times", [201], () => change(bench, other, "reply", "owner", answer()), () => 2, true);
+    await crowd(
+      "one reply many times",
+      [201],
+      () => change(bench, other, "reply", "owner", answer()),
+      () => 2,
+      true,
+    );
     await crowd("many replies", [201, 400], reply, (done) => (done === 1 ? 2 : -1));
     const report = (body = complaint()) => change(bench, theirs, "report", "owner", body);
     await crowd("many reports", [201, 409], report, (done) => (done === 1 ? 2 : -1));
-    await crowd("one report many times", [201], () => change(bench, other, "report", "owner", complaint()), () => 2, true);
+    await crowd(
+      "one report many times",
+      [201],
+      () => change(bench, other, "report", "owner", complaint()),
+      () => 2,
+      true,
+    );
   }
   // Both write at once: nobody has seen the other's, and the worker shows both.
   const order = await ordered(bench);
@@ -197,7 +230,10 @@ export async function races(bench: Bench) {
     compare.alone("the buyer's", "native", submit(bench, praise(order)), "front", 201),
     compare.alone("the seller's", "native", submit(bench, thanks(order), "owner"), "back", 201),
   ]);
-  compare.note("both at once", idsOf({ typescript: one, native: two }).native.startsWith("rev_") ? null : "are not both");
+  compare.note(
+    "both at once",
+    idsOf({ typescript: one, native: two }).native.startsWith("rev_") ? null : "are not both",
+  );
   await strikes.gaps(bench, context);
   await bench.sync();
 }
