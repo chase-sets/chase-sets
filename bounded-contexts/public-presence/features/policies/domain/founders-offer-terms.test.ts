@@ -478,18 +478,18 @@ const citationRules: readonly (readonly [assertionStart: string, citations: read
     [
       [
         `${listingDomain}:1048-1079`,
-        /resizeMarketplaceListingFeeLocks\(state.feeLocks, quantityCap, command.addedUnitsFeeLock\)/,
+        /resizeMarketplaceListingFeeLocks\(\s*soldOut \? \[\] : state.feeLocks,\s*quantityCap,\s*command.addedUnitsFeeLock,\s*\)/,
       ],
       [
         `${feeLock}:143-187`,
         /quantityCap > currentUnitCount/,
         /normalized.unitCount === quantityCap - currentUnitCount/,
         /return \[\.\.\.current, normalized\]/,
-        /const latest = resized.pop\(\)/,
+        /const latest = remaining.pop\(\)/,
       ],
       [
         `${listingRuntime}:3164-3239`,
-        /addedUnitCount = Math.max\(0, quantityCap - listing.quantityCap\)/,
+        /addedUnitCount = Math.max\(0, quantityCap - \(soldOut \? 0 : listing.quantityCap\)\)/,
         /addedUnitCount > 0 \? await quoteListingTerms\(params.accountId, listing.priceAmount\) : null/,
         /assertConfirmedFeeQuote\(params.feeQuoteFingerprint, quote\)/,
         /addedUnitsFeeLock: quote \? feeLockFromMarketplaceTermsQuote\(addedUnitCount, quote\) : null/,
@@ -516,7 +516,7 @@ const citationRules: readonly (readonly [assertionStart: string, citations: read
     [
       [
         `${listingDomain}:550-571`,
-        /^export type MarketplaceListingCommand =\s*\| CreateListingCommand\s*\| AcceptListingTargetPriceCommand\s*\| ActivateListingForChannelCommand\s*\| UpdateListingPriceCommand\s*\| UpdateListingQuantityCapCommand\s*\| UpdateListingPurchaseLimitsCommand\s*\| SetListingCertificationNumberCommand\s*\| AddListingPhotosCommand\s*\| ClassifyListingPhotoCommand\s*\| ReplaceListingPhotoCommand\s*\| RemoveListingPhotoCommand\s*\| ReorderListingPhotosCommand\s*\| RefreshListingEvidenceRequirementsCommand\s*\| PublishListingCommand\s*\| PauseListingCommand\s*\| AutoUnlistListingCommand\s*\| OperatorUnlistListingCommand\s*\| WithdrawListingCommand;$/,
+        /^export type MarketplaceListingCommand =\s*\| CreateListingCommand\s*\| AcceptListingTargetPriceCommand\s*\| ActivateListingForChannelCommand\s*\| UpdateListingPriceCommand\s*\| UpdateListingQuantityCapCommand\s*\| SellListingQuantityCommand\s*\| ReturnListingQuantityCommand\s*\| EndChannelInboundDarkCommand\s*\| UpdateListingPurchaseLimitsCommand\s*\| SetListingCertificationNumberCommand\s*\| AddListingPhotosCommand\s*\| ClassifyListingPhotoCommand\s*\| ReplaceListingPhotoCommand\s*\| RemoveListingPhotoCommand\s*\| ReorderListingPhotosCommand\s*\| RefreshListingEvidenceRequirementsCommand\s*\| PublishListingCommand\s*\| PauseListingCommand\s*\| AutoUnlistListingCommand\s*\| OperatorUnlistListingCommand\s*\| WithdrawListingCommand;$/,
       ],
       ...creationChain,
       changedSchedule,
