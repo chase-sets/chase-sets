@@ -9883,10 +9883,10 @@ async fn a_change_to_the_item_draws_its_market_parts_again_and_a_reconnect_resum
     );
     let mut first = get("/items/cat_charizard/live?market=sell&book=sales", None);
     first.extensions_mut().insert(corten::PeerAddr("203.0.113.7:40000".parse().unwrap()));
-    let events = pilot.events(first, 1).await;
-    assert_eq!(events.len(), 1, "one change, one redraw: {events:?}");
-    let (event, cursor, data) = &events[0];
-    assert_eq!((event.as_str(), cursor.as_str()), ("patch", "c2"));
+    let events = pilot.events(first, 2).await;
+    // One read as the stream opens, for a change since the page was drawn, and one for the change.
+    assert_eq!(events.iter().map(|(e, c, _)| (e.as_str(), c.as_str())).collect::<Vec<_>>(), [("patch", "c1"), ("patch", "c2")]);
+    let (_, _, data) = &events[1];
     // The summary, the book (on the Sales tab, its history read again) and the dock, by their ids;
     // not the rail or the options.
     for id in [r#"id="market-summary""#, r#"id="market-book-section""#, r#"id="item-dock""#] {
@@ -9901,13 +9901,14 @@ async fn a_change_to_the_item_draws_its_market_parts_again_and_a_reconnect_resum
     assert_eq!(streams[0].headers["x-forwarded-for"], "203.0.113.7", "the visitor's address, for the API's limit");
     assert!(calls.iter().any(|c| c.path == "/api/marketplace/items/cat_charizard"), "the item is read again");
     // The Sales tab's history is read again with the redraw (so nothing needs marketplace-web's
-    // `/items/{id}/market-history`): the market stats, by the page and again by the change.
+    // `/items/{id}/market-history`): the market stats, by the page, as the stream opens and by the change.
     let stats = calls.iter().filter(|c| c.path.starts_with(ROLLUPS) && c.path.ends_with("/stats")).count();
-    assert_eq!(stats, 2, "{calls:?}");
+    assert_eq!(stats, 3, "{calls:?}");
     // A reconnect goes on from the last cursor.
     let mut again = get("/items/cat_charizard/live?market=sell&book=sales", None);
     again.headers_mut().insert("last-event-id", "c2".parse().unwrap());
-    pilot.events(again, 1).await;
+    let resumed = pilot.events(again, 1).await;
+    assert_eq!(resumed[0].1, "c2", "the change, not the open: {resumed:?}");
     let streams: Vec<_> = pilot
         .stand
         .calls
@@ -11473,10 +11474,9 @@ async fn a_change_to_a_listing_draws_its_header_purchase_and_seller_again_and_no
     let pilot = Pilot::new().await;
     let (_, _, html) = pilot.send(get("/listings/psa-8", None)).await;
     assert!(html.contains(r#"<corten-live src="/listings/psa-8/live/lst_psa_8"></corten-live>"#), "{html}");
-    let events = pilot.events(get("/listings/psa-8/live/lst_psa_8", None), 1).await;
-    assert_eq!(events.len(), 1, "one change, one redraw: {events:?}");
-    let (event, cursor, data) = &events[0];
-    assert_eq!((event.as_str(), cursor.as_str()), ("patch", "c2"));
+    let events = pilot.events(get("/listings/psa-8/live/lst_psa_8", None), 2).await;
+    assert_eq!(events.iter().map(|(e, c, _)| (e.as_str(), c.as_str())).collect::<Vec<_>>(), [("patch", "c1"), ("patch", "c2")]);
+    let (_, _, data) = &events[0];
     for id in [r#"id="listing-head""#, r#"id="listing-buy""#, r#"id="listing-seller""#] {
         assert!(data.contains(id), "{id}: {data}");
     }
@@ -11485,7 +11485,29 @@ async fn a_change_to_a_listing_draws_its_header_purchase_and_seller_again_and_no
     let calls = pilot.stand.calls.lock().unwrap().clone();
     assert!(calls.iter().any(|c| c.path == "/api/realtime/public/events?topic=listing%3Alst_psa_8"), "the listing's topic only");
     let reads = calls.iter().filter(|c| c.path == "/api/marketplace/listings/psa-8").count();
-    assert_eq!(reads, 2, "the page's read and the change's: {calls:?}");
+    assert_eq!(reads, 3, "the page's read, the opening's and the change's: {calls:?}");
+}
+
+/// A change that lands after a page was read and before its stream opens is in neither. So each page that
+/// follows one record or one account reads again as its stream opens, and a reconnect does not.
+#[tokio::test]
+async fn a_page_reads_again_as_its_stream_opens_and_a_reconnect_waits_for_a_change() {
+    let pilot = Pilot::new().await;
+    for (live, session) in [
+        ("/items/cat_charizard/live?market=sell", None),
+        ("/listings/psa-8/live/lst_psa_8", None),
+        ("/accounts/acc_chase/live?role=seller&count=2", None),
+        ("/account/listings/live?clock=UTC", Some("lister")),
+        ("/account/offers/matches/live?clock=UTC", Some("trader")),
+        ("/account/offers/submitted/live?clock=UTC", Some("trader")),
+    ] {
+        let events = pilot.events(get(live, session), 1).await;
+        assert_eq!((events[0].0.as_str(), events[0].1.as_str()), ("patch", "c1"), "{live}: as the stream opens");
+        let mut again = get(live, session);
+        again.headers_mut().insert("last-event-id", "c1".parse().unwrap());
+        let events = pilot.events(again, 1).await;
+        assert_eq!((events[0].0.as_str(), events[0].1.as_str()), ("patch", "c2"), "{live}: only what changed since");
+    }
 }
 
 #[tokio::test]
@@ -11753,8 +11775,8 @@ async fn a_change_to_an_account_draws_its_standing_and_listings_again_and_not_it
         ),
         "{html}"
     );
-    let events = pilot.events(get("/accounts/acc_chase/live?role=seller&page=2&count=2", None), 1).await;
-    let (event, cursor, data) = &events[0];
+    let events = pilot.events(get("/accounts/acc_chase/live?role=seller&page=2&count=2", None), 2).await;
+    let (event, cursor, data) = &events[1];
     assert_eq!((event.as_str(), cursor.as_str()), ("patch", "c2"));
     assert!(data.contains(r#"id="account-head""#) && data.contains(r#"id="account-listings""#), "{data}");
     assert!(data.contains(r#"href="/listings/psa-8" aria-label="View listing: "#), "{data}");
