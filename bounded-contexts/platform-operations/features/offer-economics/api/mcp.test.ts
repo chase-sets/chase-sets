@@ -52,6 +52,46 @@ describe("offer-economics MCP handlers (#4075)", () => {
     expect(result).toEqual({ snapshot: sampleSnapshot });
   });
 
+  it.each([
+    [{ to: "2026-12-28" }, { from: "2026-10-30", to: "2026-12-28" }],
+    [
+      { from: "2028-02-29", to: "2028-03-01" },
+      { from: "2028-02-29", to: "2028-03-01" },
+    ],
+  ])("reads the days %j", async (args, days) => {
+    const fakeServices = services();
+    const handlers = createOfferEconomicsMcpHandlers(fakeServices);
+
+    await handlers.toolHandlers["platform-operations.get-offer-economics-summary"]!({
+      actor: viewerActor,
+      arguments: args,
+    } as never);
+
+    expect(fakeServices.getOfferEconomicsSnapshot).toHaveBeenCalledWith(expect.objectContaining(days));
+  });
+
+  it.each([
+    ["to", { to: "not-a-date" }],
+    ["to", { to: "2026-02-30" }],
+    ["to", { to: "2026-13-01" }],
+    ["to", { to: "2026" }],
+    ["to", { from: "2026-12-01", to: "tomorrow" }],
+    ["to", { to: "0000-01-01" }],
+    ["from", { from: "last week", to: "2026-12-28" }],
+    ["from", { from: "2026-12-01T00:00:00Z" }],
+  ])("says how to write %s in %j and reads nothing", async (key, args) => {
+    const fakeServices = services();
+    const handlers = createOfferEconomicsMcpHandlers(fakeServices);
+
+    await expect(
+      handlers.toolHandlers["platform-operations.get-offer-economics-summary"]!({
+        actor: viewerActor,
+        arguments: args,
+      } as never),
+    ).rejects.toThrow(`${key} must be a real date written as YYYY-MM-DD, for example 2026-12-28.`);
+    expect(fakeServices.getOfferEconomicsSnapshot).not.toHaveBeenCalled();
+  });
+
   it("returns the same summary via the resource URI", async () => {
     const fakeServices = services();
     const handlers = createOfferEconomicsMcpHandlers(fakeServices);
