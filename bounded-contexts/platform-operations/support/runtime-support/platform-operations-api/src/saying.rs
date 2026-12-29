@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 const STATUS: &str = "SELECT status FROM experience_platform_feedback_pages WHERE feedback_id = $1";
 /// More events than one stream will ever have.
-const MOST: usize = 100_000;
+pub const MOST: usize = 100_000;
 
 const SUBMITTED: &str = "experience.platform-feedback.submitted";
 const DISMISSED: &str = "experience.platform-feedback.prompt-dismissed";
@@ -108,8 +108,8 @@ fn answered(told: Result<Answer, Stop>) -> Result<Answer, Failed> {
 
 /// Who changes something, when, and where it is told what was stored.
 pub struct Maker {
-    context: Context,
-    commits: Commits,
+    pub context: Context,
+    pub commits: Commits,
     at: String,
 }
 
@@ -128,6 +128,11 @@ impl Maker {
         }
     }
 
+    /// Whoever acts, as the session names them.
+    pub fn operator(&self) -> &str {
+        &self.context.performed_by_user_id
+    }
+
     fn user(&self) -> &str {
         js::trim(&self.context.performed_by_user_id)
     }
@@ -137,7 +142,7 @@ impl Maker {
     }
 }
 
-fn event(kind: &'static str, payload: Value) -> NewEvent {
+pub fn event(kind: &'static str, payload: Value) -> NewEvent {
     NewEvent {
         kind,
         payload,

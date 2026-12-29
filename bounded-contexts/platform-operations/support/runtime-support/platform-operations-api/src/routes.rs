@@ -3,6 +3,7 @@
 
 use crate::{
     NAME, alerts, attention, comparisons, feedback,
+    moderation::{self, Target},
     parties::{self, Party},
     policies::{self, Policy},
     queue, reported,
@@ -20,6 +21,8 @@ use std::sync::Arc;
 const REPORTED: &str = "/api/experience/reported-content";
 const REPORTED_METRICS: &str = "/api/experience/reported-content/metrics";
 const REPORTED_ONE: &str = "/api/experience/reported-content/{targetType}/{targetId}";
+const ACT: &str = "/api/experience/reported-content/{targetType}/{targetId}/actions";
+const TAKE: &str = "/api/experience/reported-content/{targetType}/{targetId}/acknowledge";
 const ALERTS: &str = "/api/experience/risk-alerts";
 const ALERT_METRICS: &str = "/api/experience/risk-alerts/metrics";
 const ALERT: &str = "/api/experience/risk-alerts/{alertId}";
@@ -69,10 +72,11 @@ const OF_REPORTS: Refusals = experience("You don't have access to reported conte
 const OF_ALERTS: Refusals = experience("You don't have access to risk alerts.");
 const OF_DASHBOARD: Refusals = experience("You don't have access to the ops dashboard.");
 
+const REPORTS_VIEW: Access = Access::Permission("reported-content.view");
+
 /// What names nothing it waits for waits for everything the context projects.
 const fn of_reports(path: &'static str, refusals: Refusals, waits: Waits) -> Rule {
-    let access = Access::Permission("reported-content.view");
-    read(path, access, refusals, waits)
+    read(path, REPORTS_VIEW, refusals, waits)
 }
 
 const FOR_REPORTS: Waits = Waits::On(&["reported-content-queue-projection"]);
@@ -83,15 +87,19 @@ const fn of_feedback(path: &'static str, access: Access) -> Rule {
     read(path, access, EXPERIENCE, waits)
 }
 
-/// A change of the feedback looks at what is there, and waits for nothing.
-const fn change(path: &'static str, access: Access) -> Rule {
+/// A change looks at what is there, and waits for nothing.
+const fn post(path: &'static str, access: Access, refusals: Refusals) -> Rule {
     Rule {
         method: Method::POST,
         path,
         access,
-        refusals: EXPERIENCE,
+        refusals,
         waits: Waits::None,
     }
+}
+
+const fn change(path: &'static str, access: Access) -> Rule {
+    post(path, access, EXPERIENCE)
 }
 
 const fn of_limits(path: &'static str) -> Rule {
@@ -131,6 +139,8 @@ pub static CONTEXT: Context = Context {
             of_reports(REPORTED, OF_REPORTS, Waits::All),
             of_reports(REPORTED_METRICS, OF_REPORTS, Waits::All),
             of_reports(REPORTED_ONE, OF_REPORTS, FOR_REPORTS),
+            post(ACT, REPORTS_VIEW, OF_REPORTS),
+            post(TAKE, REPORTS_VIEW, OF_REPORTS),
             of_reports(ALERTS, OF_ALERTS, Waits::All),
             of_reports(ALERT_METRICS, OF_ALERTS, FOR_ALERTS),
             of_reports(ALERT, OF_ALERTS, FOR_ALERTS),
@@ -402,16 +412,26 @@ impl Routes {
         let db = &self.db;
         let maker = Maker::new(call.signed_in()?, call.trace.clone(), call.commits.clone());
         let id = call.params.get("id");
+        let target = Target {
+            kind: call.params.get("targetType"),
+            id: call.params.get("targetId"),
+        };
         match rule.path {
+            TAKE => return moderation::acknowledge(db, target, &maker).await,
             REVIEW => return saying::step(db, Step::Review, id, &maker).await,
             ARCHIVE => return saying::step(db, Step::Archive, id, &maker).await,
             _ => {}
         }
+        let (key, shown) = (call.header("idempotency-key"), call.header("if-match"));
         let body = match call.body.read().await {
             Ok(body) => body,
             Err(refused) => return Ok(refused),
         };
         // What staff send may be no JSON, and then says nothing, as in the TypeScript.
+        if rule.path == ACT {
+            let body = coerce::parse(&body);
+            return moderation::act(db, target, body.as_ref(), key, shown.as_deref(), &maker).await;
+        }
         let is_of_staff = !matches!(rule.path, FEEDBACK | DISMISS);
         let or_nothing = || (is_of_staff && !holds_half(&body)).then(|| json!({}));
         let body = coerce::parse(&body).or_else(or_nothing);
@@ -447,10 +467,14 @@ mod tests {
 
     /// What a route answers over a database that never does.
     async fn answered(rule: &'static Rule, query: &str) -> Result<Answer, Failed> {
-        asked(rule, query, SAID).await
+        let body = match rule.path {
+            ACT => r#"{"action":"dismiss"}"#,
+            _ => SAID,
+        };
+        asked(rule, query, body).await
     }
 
-    /// Enough for every change that has a body.
+    /// Enough for every other change that has a body.
     const SAID: &str = r#"{"rating":1,"topic":"other","workflow":"offer-submit","sourceRoutePath":"/",
         "body":"One.","feedbackIds":["pfb_1"]}"#;
 
@@ -473,9 +497,10 @@ mod tests {
             account_id: "acc_1".into(),
             permissions: Vec::new(),
         };
+        let path = rule.path.replace("{targetType}", "listing");
         let call = Call {
             caller: Some(caller),
-            params: rule.params(rule.path),
+            params: rule.params(&path),
             query: Query::parse(Some(query)),
             headers: HeaderMap::new(),
             body: Body::new(async move { Ok(body.into()) }),
@@ -517,7 +542,7 @@ mod tests {
     #[tokio::test]
     async fn a_body_nobody_can_read_changes_nothing() {
         for rule in CONTEXT.mount.rules {
-            if rule.method != Method::POST || matches!(rule.path, REVIEW | ARCHIVE) {
+            if rule.method != Method::POST || matches!(rule.path, REVIEW | ARCHIVE | TAKE) {
                 continue;
             }
             for body in ["", "{", r#"{"feedbackIds":["\uD83d"],"body":"\ud83d"}"#] {

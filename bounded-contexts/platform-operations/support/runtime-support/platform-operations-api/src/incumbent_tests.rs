@@ -3,7 +3,7 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, flows, parties,
+    CONTEXT, flows, moderation, parties,
     policies::{self, Policy},
     queue, reported, saying,
 };
@@ -41,6 +41,10 @@ const FEEDBACK_WORDS: &str = feature!("platform-feedback/domain/common.ts");
 const FEEDBACK_RULES: &str = feature!("platform-feedback/domain/domain.ts");
 const FEEDBACK_ROWS: &str = feature!("platform-feedback/read-model/queries.ts");
 const REPORTED: &str = feature!("reported-content/api/http.ts");
+const REPORT_SERVICES: &str = feature!("reported-content/api/runtime.ts");
+const REPORT_ACTIONS: &str = feature!("reported-content/api/contracts.ts");
+const REPORTS_TAKEN: &str = feature!("reported-content/api/acknowledgement.ts");
+const ACTIONS: &str = include_str!("../../operator-action.ts");
 const REPORTED_ROWS: &str = feature!("reported-content/read-model/queries.ts");
 const ALERTS: &str = feature!("risk-alerts/api/http.ts");
 const ALERT_ROWS: &str = feature!("risk-alerts/read-model/queries.ts");
@@ -294,6 +298,54 @@ fn the_typescript_is_the_one_this_follows() {
             "app.get(\"/:targetType/:targetId\", async (c) => {",
             ROUTE,
             0xe1f0_1556_054e_0a64,
+        ),
+        (
+            REPORTED,
+            "const actionBodyKeys:",
+            FUNCTION,
+            0xa6ef_397c_02db_c7c6,
+        ),
+        (
+            REPORTED,
+            "function rejected(",
+            FUNCTION,
+            0x577a_d0ed_8caa_e781,
+        ),
+        (
+            REPORTED,
+            "app.post(\"/:targetType/:targetId/actions\", async (c) => {",
+            ROUTE,
+            0x4692_31e2_1cba_b54e,
+        ),
+        (
+            REPORTED,
+            "app.post(\"/:targetType/:targetId/acknowledge\", async (c) => {",
+            ROUTE,
+            0x5aa6_9c78_0cd3_1846,
+        ),
+        (
+            REPORT_SERVICES,
+            "function hasUnseenModerationAction(",
+            "",
+            0x534e_933e_1d34_c1f2,
+        ),
+        (
+            REPORTS_TAKEN,
+            "export function parseReportedContentAcknowledgement(",
+            "",
+            0xcadf_7d3f_6927_336d,
+        ),
+        (
+            REPORT_ACTIONS,
+            "export function parseReportedContentModerationCommand(",
+            "\n/** Minimum reporter evidence",
+            0xa066_53db_daf0_1a0c,
+        ),
+        (
+            ACTIONS,
+            "/** The header in which a page sends the id",
+            "",
+            0xd2f0_ba5a_b83f_d8d1,
         ),
         (
             REPORTED_ROWS,
@@ -841,6 +893,37 @@ fn what_is_said_is_refused_with_the_same_words() {
     );
     let identity = names(EXPERIENCE, "CUSTOMER_IDENTITY_OVERRIDE_FIELDS");
     assert_eq!(identity, saying::IDENTITY);
+}
+
+/// An action is refused for the same reasons, in the same words, and asks for the same.
+#[test]
+fn an_action_is_refused_with_the_same_words() {
+    const CONTRACT: &str = include_str!(
+        "../../../../../../contracts/event-core/public-event-payloads/platform-operations.ts"
+    );
+    let names = |source, list: &str| {
+        let list = part(source, &format!("const {list} = ["), "] as const");
+        quoted(&list).map(str::to_owned).collect::<Vec<_>>()
+    };
+    let told = moderation::REFUSALS.map(|refusal| refusal.told());
+    let codes = names(REPORT_ACTIONS, "reportedContentActionRejectionCodes");
+    assert_eq!(codes, told.map(|(code, _)| code));
+    for (code, sentence) in told {
+        let words = code.split('-').enumerate().map(|(n, word)| match n {
+            0 => word.to_owned(),
+            _ => word[..1].to_uppercase() + &word[1..],
+        });
+        let key = words.collect::<String>();
+        let key = format!("\"experience.api.reported.content.action.rejected.{key}\":");
+        let (_, text) = WORDS.split_once(&key).unwrap();
+        assert_eq!(quoted(text).next(), Some(sentence), "{code}");
+    }
+    let noted = "platformOperationsReportedContentActionsRequiringNote";
+    assert_eq!(names(CONTRACT, noted), moderation::NOTED);
+    let table = "const platformOperationsReportedContentActionsByTargetType = {";
+    let table = part(CONTRACT, table, "\n} as const").replace('"', "");
+    let targets = table.lines().skip(1).filter_map(|line| line.split_once(": ["));
+    assert!(targets.map(|(target, _)| target.trim()).eq(moderation::TARGETS));
 }
 
 fn json(text: &str) -> Value {

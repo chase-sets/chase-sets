@@ -1,6 +1,6 @@
-//! What Platform Operations tells operators of the work that waits for them, and what people say of the
-//! site and staff make of it, for the platform API's native host. README.md lists the routes, those left to the TypeScript, and the database access they
-//! need.
+//! What Platform Operations tells operators of the work that waits for them, what they do about it, and what
+//! people say of the site, for the platform API's native host. README.md lists the routes, those left to
+//! the TypeScript, and the database access they need.
 
 mod alerts;
 mod attention;
@@ -12,6 +12,7 @@ mod flows;
 #[cfg(test)]
 mod incumbent_tests;
 mod list;
+mod moderation;
 mod parties;
 mod policies;
 mod queue;
