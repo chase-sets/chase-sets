@@ -47,9 +47,24 @@ impl Query {
         named.map(|pair| pair.value.as_str())
     }
 
+    /// Whether `c.req.query()` has no name at all.
+    pub fn is_empty(&self) -> bool {
+        self.pairs.is_empty()
+    }
+
     /// As a route sees it that takes the whole query at once. Hono reads both alike.
     pub fn decoded(&self, name: &str) -> Option<&str> {
         self.get(name)
+    }
+
+    /// The names such a route finds in it, for one that takes no name it does not know.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.pairs.iter().map(|pair| pair.name.as_str())
+    }
+
+    /// Whether it has a value without a name, which only `new URL(c.req.url).searchParams` tells.
+    pub fn has_nameless(&self) -> bool {
+        self.raw.split('&').any(|pair| pair.starts_with('='))
     }
 }
 
@@ -129,5 +144,32 @@ mod tests {
         // And `c.req.queries("a")`, which is undefined where nothing is found.
         assert_eq!(both.all("a").collect::<Vec<_>>(), ["1", "2"]);
         assert_eq!(both.all("b").count(), 0);
+        // And `Object.keys(c.req.query())`, where a name is once.
+        let names = Query::parse(Some("%61=1&&b&=2&c+d=%"));
+        assert_eq!(names.names().collect::<Vec<_>>(), ["a", "b", "c d"]);
+        // And whether `Object.keys(c.req.query())` has any.
+        for (raw, empty) in [
+            ("", true),
+            ("&", true),
+            ("=1", true),
+            ("a", false),
+            ("%=", false),
+        ] {
+            assert_eq!(Query::parse(Some(raw)).is_empty(), empty, "{raw}");
+        }
+        assert!(Query::parse(None).is_empty());
+    }
+
+    #[test]
+    fn a_value_without_a_name_is_told() {
+        for (raw, told) in [
+            ("", false),
+            ("&&", false),
+            ("a=", false),
+            ("a=1&=2", true),
+            ("=", true),
+        ] {
+            assert_eq!(Query::parse(Some(raw)).has_nameless(), told, "{raw}");
+        }
     }
 }

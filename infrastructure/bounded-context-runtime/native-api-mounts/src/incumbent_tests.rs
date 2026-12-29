@@ -6,6 +6,7 @@ const HANDLED: &str = include_str!("../../handled-event-waits.ts");
 const EVENT_STORE: &str = include_str!("../../../event-core-postgres/event-store.ts");
 const SUBSCRIPTIONS: &str = include_str!("../../subscription-store.ts");
 const RESPONSES: &str = include_str!("../../../../contracts/http/responses.ts");
+const AUTH_CONTEXT: &str = include_str!("../../../../contracts/auth-context/index.ts");
 const RATE_LIMIT: &str = include_str!("../../../../contracts/http/rate-limit.ts");
 const RATE_LIMIT_POLICY: &str = include_str!(
     "../../../../bounded-contexts/platform-operations/features/rate-limit-policy/domain/rate-limit-policy.ts"
@@ -33,6 +34,15 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        // `Acting::is_platform_admin`
+        (
+            part(
+                AUTH_CONTEXT,
+                "export function actsAsPlatformAdmin(",
+                "\n}\n",
+            ),
+            0x8824_1289_cd6f_9ee2,
+        ),
         (
             part(
                 API_MOUNTS,

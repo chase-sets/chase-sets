@@ -61,16 +61,22 @@ const withApi = (values, change) => ({
 });
 
 const crates = {
+  channels: "bounded-contexts/channels/features/connections/api/channels-api",
   checkout: "bounded-contexts/checkout/features/sessions/api/checkout-api",
   collections: "bounded-contexts/collections/features/saved-lists/api/collections-api",
   "commercial-terms": "bounded-contexts/commercial-terms/features/home/api/commercial-terms-api",
   "customer-feedback": "bounded-contexts/customer-feedback/features/csat/api/customer-feedback-api",
   discovery: "bounded-contexts/discovery/features/item-detail/api/discovery-api",
+  fulfillment: "bounded-contexts/fulfillment/features/shipments/api/fulfillment-api",
+  identity: "bounded-contexts/identity/features/accounts/api/identity-api",
   inventory: "bounded-contexts/inventory/features/inventory-items/api/inventory-api",
   marketplace: "bounded-contexts/marketplace/features/listings/api/marketplace-api",
   notifications: "bounded-contexts/notifications/features/notification-center/api/notifications-api",
   ordering: "bounded-contexts/ordering/features/orders/api/ordering-api",
   payments: "bounded-contexts/payments/features/payments/api/payments-api",
+  "platform-operations": "bounded-contexts/platform-operations/support/runtime-support/platform-operations-api",
+  pricing: "bounded-contexts/pricing/features/repricing-policies/api/pricing-api",
+  "public-presence": "bounded-contexts/public-presence/support/runtime-support/public-presence-api",
   settlement: "bounded-contexts/settlement/features/payouts/api/settlement-api",
 };
 const settings = (container) => Object.fromEntries(container.env.map(({ name, ...from }) => [name, from]));

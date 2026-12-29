@@ -1,0 +1,103 @@
+//! These reads ask nobody but the databases. What reaches further has to be let in here first.
+
+use std::{fs, path::Path};
+
+const MANIFEST: &str = include_str!("../Cargo.toml");
+const LOCK: &str = include_str!("../Cargo.lock");
+
+/// The sources by name, each without its tests.
+fn sources(directory: &Path, found: &mut Vec<(String, String)>) {
+    for entry in fs::read_dir(directory).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+        if path.is_dir() {
+            sources(&path, found);
+        } else if !name.ends_with("tests.rs") {
+            let source = fs::read_to_string(&path).unwrap().replace('\r', "");
+            let code = source.split("\n#[cfg(test)]\nmod tests {").next().unwrap();
+            found.push((name, code.to_owned()));
+        }
+    }
+}
+
+#[test]
+fn nothing_it_is_built_from_speaks_http() {
+    let (_, rest) = MANIFEST.split_once("[dependencies]").unwrap();
+    let (own, _) = rest.split_once("[dev-dependencies]").unwrap();
+    let own = own.lines().filter_map(|line| line.split_once(" = "));
+    assert_eq!(
+        own.map(|(name, _)| name).collect::<Vec<_>>(),
+        [
+            "base64",
+            "chase-sets-api-mounts",
+            "chase-sets-channels-connection-health-runner",
+            "chase-sets-channels-connection-runner",
+            "chase-sets-event-store",
+            "chase-sets-projection-runner",
+            // The names of headers and statuses alone.
+            "http",
+            "serde_json",
+            "sha2",
+        ]
+    );
+    let locked: Vec<_> = LOCK
+        .lines()
+        .filter_map(|line| line.strip_prefix("name = \"")?.strip_suffix('"'))
+        .collect();
+    assert!(locked.contains(&"tokio-postgres"));
+    for client in [
+        "attohttpc",
+        "awc",
+        "curl",
+        "h2",
+        "h3",
+        "hyper",
+        "hyper-util",
+        "isahc",
+        "minreq",
+        "native-tls",
+        "quinn",
+        "reqwest",
+        "surf",
+        "tungstenite",
+        "ureq",
+    ] {
+        assert!(!locked.contains(&client), "{client}");
+    }
+}
+
+#[test]
+fn no_read_opens_a_connection_or_starts_a_program() {
+    let mut found = Vec::new();
+    sources(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut found,
+    );
+    assert!(found.iter().any(|(name, _)| name == "routes.rs"));
+    assert!(found.iter().any(|(name, _)| name == "postage.rs"));
+    let mut addresses = Vec::new();
+    for (name, source) in &found {
+        for word in [
+            "::net",
+            "net::",
+            "TcpStream",
+            "UdpSocket",
+            "UnixStream",
+            "process::",
+            "unsafe",
+            // Every database it reads is one the host opened.
+            "Pool::",
+            "postgres",
+        ] {
+            assert!(!source.contains(word), "{word} in {name}");
+        }
+        for scheme in ["http://", "https://", "ws://", "wss://"] {
+            addresses.extend(source.matches(scheme).map(|_| name.as_str()));
+        }
+    }
+    // The link to the seller's own portal, which an answer tells.
+    assert_eq!(addresses, ["sales.rs"]);
+    let (_, sales) = found.iter().find(|(name, _)| name == "sales.rs").unwrap();
+    assert_eq!(sales.matches("PORTAL").count(), 2);
+    assert_eq!(sales.matches("then_some(PORTAL)").count(), 1);
+}
