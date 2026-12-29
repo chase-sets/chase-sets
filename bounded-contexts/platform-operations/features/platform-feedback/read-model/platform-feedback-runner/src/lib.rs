@@ -63,6 +63,7 @@ pub const REPLAY: Replay = Replay {
     interrupted: "platform feedback transaction interrupted",
 };
 
+/// One feedback about a thing in a workflow of an account is shown, the first. Another writes no row.
 pub const SUBMITTED_SQL: &str = r#"INSERT INTO experience_platform_feedback_pages (
            feedback_id,
            user_id,
@@ -78,8 +79,16 @@ pub const SUBMITTED_SQL: &str = r#"INSERT INTO experience_platform_feedback_page
            status,
            submitted_at,
            updated_at
-         ) VALUES (
-           $1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, 'new', $12, $12
+         )
+         SELECT $1::text, $2::text, $3::text, $4::integer, $5::text, $6::text, $7::boolean, $8::text, $9::text,
+           $10::jsonb, $11::text, 'new', $12::timestamptz, $12::timestamptz
+         WHERE NOT EXISTS (
+           SELECT 1
+           FROM experience_platform_feedback_pages AS earlier
+           WHERE earlier.account_id = $3::text
+             AND earlier.workflow = $8::text
+             AND earlier.related_entity_key = $11::text
+             AND earlier.feedback_id <> $1::text
          )
          ON CONFLICT (feedback_id) DO UPDATE
          SET rating = EXCLUDED.rating,

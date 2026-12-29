@@ -868,6 +868,34 @@ export async function listSupportRequestsReadyForAutoClose(
   return result.rows;
 }
 
+/** The refund of a case with a remedy, or with one that support is still deciding on, goes with the remedy. */
+const refundWaitsForNoRemedySql = `remedy IS NULL
+       AND COALESCE(remedy_approval->>'status', '') NOT IN ('reservation-pending', 'approval-pending', 'approved')`;
+
+/**
+ * `return-for-refund` cases still waiting for a return shipment the carrier has
+ * delivered. The label row of a return keeps the delivery and its time, for as
+ * long as it takes the case to wait for it.
+ */
+export async function listSupportRequestsWithDeliveredReturn(
+  db: PgQueryable,
+  params: Readonly<{ now: string; limit?: number }>,
+): Promise<readonly Readonly<{ support_request_id: string; delivered_at: Date }>[]> {
+  const result = await db.query<{ support_request_id: string; delivered_at: Date }>(
+    `SELECT page.support_request_id, source.updated_at AS delivered_at
+     FROM support_request_pages page
+     JOIN support_return_label_sources source ON source.support_request_id = page.support_request_id
+     WHERE page.return_refund_gate_status = 'awaiting-return-delivery'
+       AND ${refundWaitsForNoRemedySql}
+       AND source.status = 'delivered'
+       AND source.updated_at <= $1::timestamptz
+     ORDER BY source.updated_at ASC, page.support_request_id ASC
+     LIMIT $2`,
+    [params.now, normalizeSweepLimit(params.limit)],
+  );
+  return result.rows;
+}
+
 /**
  * `return-for-refund` cases whose returned item was delivered back and whose
  * 5-day inspection window has elapsed with no seller condition dispute: the
@@ -883,6 +911,7 @@ export async function listSupportRequestsReadyForReturnRefundRelease(
      WHERE return_refund_gate_status = 'awaiting-return-inspection'
        AND return_refund_release_due_at IS NOT NULL
        AND return_refund_release_due_at <= $1::timestamptz
+       AND ${refundWaitsForNoRemedySql}
      ORDER BY return_refund_release_due_at ASC, support_request_id ASC
      LIMIT $2`,
     [params.now, normalizeSweepLimit(params.limit)],
@@ -891,7 +920,7 @@ export async function listSupportRequestsReadyForReturnRefundRelease(
 }
 
 /**
- * `return-for-refund` cases whose returned item has never been recorded as
+ * `return-for-refund` cases whose returned item has not been recorded as
  * delivered back. There is no deadline for this state (the issue does not
  * specify a never-arrives fallback), so this query is the operator-visible
  * surface support tooling uses to find and manually follow up on them.

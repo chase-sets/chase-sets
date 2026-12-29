@@ -372,13 +372,13 @@ fn the_typescript_is_the_one_this_follows() {
             DOCUMENTS,
             "export function normalizePolicyEffectiveWindow(",
             "",
-            0x8aec_c06c_8eec_a02d,
+            0x15ed_e592_6a56_0e7f,
         ),
         (
             COMMANDS,
             "export function buildCreatePolicyDocumentCommand",
             "",
-            0xc726_8372_a401_7968,
+            0x7b14_f6e2_588c_5a1f,
         ),
         (
             POLICIES,
