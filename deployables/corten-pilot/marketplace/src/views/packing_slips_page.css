@@ -3,7 +3,7 @@
    addresses and the header stack, and each item row stacks with its quantity labelled. Printed,
    only the slips are left (the top bar hides itself), each a page of its own size: US letter or a
    4x6 thermal label. The sheet's colors are the paper's, not the theme's, so they print the same: its
-   `data-theme="light"` gives it the light palette, and style.css prints the page around it white. */
+   `data-theme="light"` gives it the light palette on screen too. */
 .page {
   display: grid;
   gap: var(--space-4);
