@@ -418,8 +418,9 @@ fn unhandled() -> Failed {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chase_sets_api_mounts::{Body, Caller, Commits, Limits, Query};
+    use chase_sets_api_mounts::{Body, Commits, Limits, PLATFORM_ADMIN, Query};
     use http::{HeaderMap, HeaderValue};
+    use serde_json::json;
     use std::{collections::HashMap, time::Duration};
 
     const KEY: &str = "3f0c2a5e-1b7d-4c9a-8e21-0a1b2c3d4e5f";
@@ -433,12 +434,43 @@ mod tests {
         }
     }
 
-    /// What a route answers over a database that never does.
+    fn acting(role: &str) -> Acting {
+        Acting {
+            membership_id: "mbr_1".into(),
+            role_key: role.into(),
+            session_id: Some("ses_1".into()),
+        }
+    }
+
+    /// A body that a route reads as a whole request.
+    fn body(path: &str) -> String {
+        let origin = json!({
+            "name": "Seller", "line1": "1 Main St", "city": "Austin", "state": "TX", "postalCode": "78701",
+            "country": "US",
+        });
+        let body = match path {
+            PREFERENCES => json!({
+                "version": 0,
+                "preferences": {
+                    "maxLetterCards": 8, "envelopeWeightOunces": 0.4, "parcelPackingWeightOunces": 2,
+                    "expeditedService": "Priority",
+                },
+            }),
+            SETUP | GUEST_SETUP => json!({ "origin": origin, "labelPreference": "prepaid-label" }),
+            _ => json!({}),
+        };
+        body.to_string()
+    }
+
+    /// What a route answers over a database that never does, to a caller who may do everything.
     async fn answered(rule: &'static Rule, query: &str) -> Result<Answer, Failed> {
         let headers = [("idempotency-key", KEY), (GUEST_LIST, "anon_1")];
         let mut caller = caller("fulfillment.view");
-        caller.permissions.push("fulfillment.manage");
-        answered_to(rule, query, Some(caller), &headers).await
+        caller
+            .permissions
+            .extend(["fulfillment.manage", CLOSES_ACCOUNTS]);
+        let role = Some(acting(PLATFORM_ADMIN));
+        asked(rule, query, Some(caller), role, &headers, body(rule.path)).await
     }
 
     async fn answered_to(
@@ -446,6 +478,18 @@ mod tests {
         query: &str,
         caller: Option<Caller>,
         headers: &[(&'static str, &'static str)],
+    ) -> Result<Answer, Failed> {
+        let role = caller.is_some().then(|| acting("owner"));
+        asked(rule, query, caller, role, headers, "{}".into()).await
+    }
+
+    async fn asked(
+        rule: &'static Rule,
+        query: &str,
+        caller: Option<Caller>,
+        acting: Option<Acting>,
+        headers: &[(&'static str, &'static str)],
+        body: String,
     ) -> Result<Answer, Failed> {
         let limits = chase_sets_event_store::Limits {
             connections: 1,
@@ -455,7 +499,9 @@ mod tests {
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         let hosted = Hosted::new(
-            HashMap::from([(NAME, pool.clone()), (ORDERING, pool.clone())]),
+            [NAME, ORDERING, IDENTITY, CHANNELS]
+                .map(|name| (name, pool.clone()))
+                .into(),
             HashMap::new(),
             Arc::new(Limits::new(pool)),
         );
@@ -468,16 +514,24 @@ mod tests {
             params: rule.params(&rule.path.replace("{id}", "shp_1")),
             query: Query::parse(Some(query)),
             headers: given,
-            body: Body::new(async { Ok("{}".into()) }),
+            body: Body::new(async { Ok(body.into()) }),
             trace: None,
             commits: Commits::default(),
         };
-        (CONTEXT.answers)(&hosted).answer(rule, call).await
+        (CONTEXT.answers)(&hosted)
+            .answer_acting(rule, call, acting)
+            .await
     }
 
     fn rule_of(path: &str) -> &'static Rule {
+        ruled(&Method::GET, path)
+    }
+
+    fn ruled(method: &Method, path: &str) -> &'static Rule {
         let mut rules = CONTEXT.mount.rules.iter();
-        rules.find(|rule| rule.path == path).unwrap()
+        rules
+            .find(|rule| rule.path == path && rule.method == method)
+            .unwrap()
     }
 
     #[tokio::test]
@@ -492,6 +546,7 @@ mod tests {
             assert_ne!(told, Err(unhandled()), "{}", rule.path);
             // Some have words of their own for it.
             let code = match rule.path {
+                SUPPORT | SUPPORT_OF => Some((503, "authority-unavailable")),
                 _ if rule.method == Method::POST => Some((400, "validation_failed")),
                 RECOVERY => Some((409, "mutation_recovery_unavailable")),
                 SETUP | GUEST_SETUP => Some((503, "source-unavailable")),
@@ -654,7 +709,9 @@ mod tests {
     #[tokio::test]
     async fn a_change_refuses_in_order() {
         let changes = CONTEXT.mount.rules.iter();
-        let changes = changes.filter(|rule| rule.method == Method::POST);
+        let changes =
+            changes.filter(|rule| rule.path.starts_with(ONE_SOLD) && rule.path != RECOVERY);
+        let changes = changes.filter(|rule| rule.method != Method::GET);
         assert_eq!(changes.clone().count(), 9);
         for rule in changes {
             for (caller, key, status, code) in [
@@ -672,6 +729,114 @@ mod tests {
                 assert_eq!(told.status.as_u16(), status, "{}", rule.path);
                 assert_eq!(told.body["error"]["code"], code, "{}", rule.path);
             }
+        }
+    }
+
+    /// The others ask for no key, and tell every caller that nothing keeps the answer.
+    #[tokio::test]
+    async fn a_seller_s_choices_and_an_operator_s_are_refused_in_order() {
+        let signed_out = || (None, None);
+        let who = |permissions: &[&'static str], role: &str| {
+            let mut caller = caller("fulfillment.view");
+            caller.permissions = permissions.to_vec();
+            (Some(caller), Some(acting(role)))
+        };
+        let seller = || {
+            who(
+                &["fulfillment.view", "fulfillment.manage", CLOSES_ACCOUNTS],
+                "owner",
+            )
+        };
+        let operator = || who(&[CLOSES_ACCOUNTS], PLATFORM_ADMIN);
+        let (put, post, get) = (Method::PUT, Method::POST, Method::GET);
+        let (unknown, forbidden) = (
+            (401, "authentication_required"),
+            (403, "authorization_forbidden"),
+        );
+        for (method, path, query, (caller, role), body, told) in [
+            (&put, PREFERENCES, "", signed_out(), "{}", unknown),
+            (
+                &put,
+                PREFERENCES,
+                "",
+                who(&["fulfillment.view"], "owner"),
+                "{}",
+                forbidden,
+            ),
+            (
+                &put,
+                PREFERENCES,
+                "",
+                who(&["fulfillment.manage"], "owner"),
+                "{}",
+                forbidden,
+            ),
+            (
+                &put,
+                PREFERENCES,
+                "",
+                seller(),
+                "{",
+                (400, "validation_failed"),
+            ),
+            (
+                &put,
+                SETUP,
+                "a=1",
+                signed_out(),
+                "{}",
+                (400, "invalid-input"),
+            ),
+            (&put, SETUP, "", signed_out(), "{}", (403, "forbidden")),
+            (
+                &put,
+                SETUP,
+                "",
+                who(&[GUEST], "guest-buyer"),
+                "{}",
+                (403, "forbidden"),
+            ),
+            (&put, SETUP, "", seller(), "{}", (400, "invalid-input")),
+            (
+                &put,
+                GUEST_SETUP,
+                "",
+                signed_out(),
+                "{}",
+                (400, "invalid-input"),
+            ),
+            (&post, SUPPORT, "", signed_out(), "{", (403, "forbidden")),
+            (&post, SUPPORT, "", seller(), "{", (400, "invalid-input")),
+            (&post, SUPPORT, "", seller(), "{}", (403, "forbidden")),
+            (
+                &post,
+                SUPPORT,
+                "",
+                operator(),
+                "{}",
+                (503, "authority-unavailable"),
+            ),
+            (&get, SUPPORT_OF, "", signed_out(), "", (403, "forbidden")),
+            (&get, SUPPORT_OF, "", seller(), "", (403, "forbidden")),
+            (&get, UNSHIPPED, "", signed_out(), "", unknown),
+            (&get, UNSHIPPED, "", seller(), "", forbidden),
+            (&get, UNSHIPPED, "", who(&[], PLATFORM_ADMIN), "", forbidden),
+        ] {
+            let rule = ruled(method, path);
+            let answer = asked(rule, query, caller, role, &[], body.into()).await;
+            let answer = answer.unwrap();
+            let code = answer.body["error"]["code"].as_str().unwrap();
+            assert_eq!(
+                (answer.status.as_u16(), code),
+                told,
+                "{method} {path} {body}"
+            );
+            let kept = match path {
+                PREFERENCES | UNSHIPPED => "private, no-store",
+                _ => "no-store",
+            };
+            assert_eq!(answer.headers.len(), 1, "{method} {path}");
+            assert_eq!(answer.headers[0].1, kept, "{method} {path}");
         }
     }
 

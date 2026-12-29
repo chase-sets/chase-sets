@@ -42,6 +42,19 @@ const POLICY_RUNTIME: &str =
     include_str!("../../../../../../ordering/features/postage-policies/api/runtime.ts");
 const UNSHIPPED: &str =
     include_str!("../../../../channel-fulfillment/api/unshipped-orders-route.ts");
+const UNSHIPPED_ORDERS: &str =
+    include_str!("../../../../channel-fulfillment/read-model/unshipped-orders.ts");
+const RECORD: &str = include_str!("../../../../channel-fulfillment/domain/record.ts");
+const CHANNEL_ORDERS: &str = include_str!(
+    "../../../../../../channels/features/order-fulfillment-observations/read-model/pick-sales.ts"
+);
+const CHANNEL_ORDER_TABLES: &str = include_str!(
+    "../../../../../../channels/features/order-fulfillment-observations/read-model/schema.ts"
+);
+const OPERATORS: &str =
+    include_str!("../../../../../../identity/features/memberships/api/operator-authority.ts");
+const MEMBERSHIPS: &str =
+    include_str!("../../../../../../identity/features/memberships/domain/domain.ts");
 const RETURNS: &str = include_str!("../../../../return-shipments/api/route.ts");
 const RETURN_RUNTIME: &str = include_str!("../../../../return-shipments/api/runtime.ts");
 const RETURN_QUERIES: &str = include_str!("../../../../return-shipments/read-model/queries.ts");
@@ -621,6 +634,120 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0x6e6e_d8cc_e6ef_1248,
         ),
+        (
+            PREFERENCES,
+            "const refusals = {",
+            "\n/** How a seller packs",
+            0x8dd7_8ead_5780_d02b,
+        ),
+        (
+            PREFERENCES,
+            "  app.put(\"/\"",
+            "\n  });\n",
+            0x0376_e2c3_7abb_8052,
+        ),
+        (
+            SAVED_PREFERENCES,
+            "    /**\n     * Saves the whole set",
+            "\nexport type ChannelShippingPreferencesService",
+            0xdd71_bf2c_f848_ae7e,
+        ),
+        (
+            PREFERENCE_RULES,
+            "/** The first preference the limits",
+            "\n/**\n",
+            0x8974_d407_d048_5cc1,
+        ),
+        (
+            SETUP,
+            "  function save(",
+            "\n  return app;",
+            0xb367_c6d7_9fb1_df70,
+        ),
+        (
+            SETUP_RUNTIME,
+            "  async function platformAdmin(",
+            "\n  /** Turns shipping on",
+            0x105d_33dc_9617_b8cf,
+        ),
+        (
+            SETUP_RUNTIME,
+            "  async function startShipping(",
+            "\n  }\n",
+            0x8314_d245_2aeb_be6a,
+        ),
+        (
+            SETUP_RUNTIME,
+            "  async function mutate(",
+            "\n    async readSetup(",
+            0xc6f1_7006_a57e_bb5b,
+        ),
+        (
+            SETUP_RUNTIME,
+            "    async saveSetup(",
+            "\n    async resolveOrigin(",
+            0x3b88_056d_5a22_d2e5,
+        ),
+        (
+            SETUP_RULES,
+            "export const launchedShippingSupport",
+            "\n};\n",
+            0x36e5_5f1c_d7f9_7791,
+        ),
+        (
+            SETUP_RULES,
+            "export function sameShippingOrigin(",
+            "",
+            0x52ca_eec1_239b_9d60,
+        ),
+        (
+            UNSHIPPED,
+            "export function createUnshippedOrderRoutes(",
+            "",
+            0x46e4_15ce_a204_1264,
+        ),
+        (
+            UNSHIPPED_ORDERS,
+            "export async function readUnshippedOrders(",
+            "",
+            0xd443_613d_dec8_8c61,
+        ),
+        (
+            RECORD,
+            "export function channelFulfillmentRecordId(",
+            "\n}\n",
+            0xad56_5e03_0496_c7b1,
+        ),
+        (
+            CHANNEL_ORDERS,
+            "export const acceptedReadyToShipSql",
+            "\n\n",
+            0x7d24_c325_e3e2_b35b,
+        ),
+        (
+            CHANNEL_ORDERS,
+            "export async function listUnshippedChannelOrders(",
+            "\n}\n",
+            0x5e90_140f_fea0_4b27,
+        ),
+        (
+            CHANNEL_ORDER_TABLES,
+            "export const openEbayOrderSql",
+            ";\n",
+            0xdb1c_8338_0aaa_bbcd,
+        ),
+        (
+            OPERATORS,
+            "export function createIdentityOperatorAuthority(",
+            "\n}\n",
+            0x223a_037c_adfc_0265,
+        ),
+        (
+            MEMBERSHIPS,
+            "export const evolveMembership:",
+            "\n};\n",
+            0x7674_9314_1304_b6d9,
+        ),
     ];
     let changed: Vec<String> = pins
         .iter()
@@ -707,10 +834,8 @@ const BASE: &str = "/api/marketplace";
 
 /// What the TypeScript still answers. It buys, prices and gives back postage, keeps files, and does all
 /// that also reads or locks another context's data.
-const LEFT: [&str; 37] = [
+const LEFT: [&str; 31] = [
     "GET /api/marketplace/account/sales/channel-picks/ready",
-    "GET /api/marketplace/operations/accounts/{accountId}/seller-shipping-support",
-    "GET /api/marketplace/operations/accounts/{accountId}/unshipped-orders",
     "GET /api/marketplace/operations/return-intake/evidence/{attachmentId}",
     "POST /api/marketplace/account/sales/channel-picks/preview",
     "POST /api/marketplace/account/sales/channel-picks/session",
@@ -741,10 +866,6 @@ const LEFT: [&str; 37] = [
     "POST /api/marketplace/operations/return-intake/unidentified/{unidentifiedPackageId}/reconcile",
     "POST /api/marketplace/operations/return-intake/{returnShipmentId}/complete",
     "POST /api/marketplace/operations/return-intake/{returnShipmentId}/corrections",
-    "POST /api/marketplace/operations/seller-shipping-support",
-    "PUT /api/marketplace/account/sales/channel-shipping-preferences",
-    "PUT /api/marketplace/account/seller-shipping-setup",
-    "PUT /api/marketplace/guest/seller-shipping-setup",
 ];
 /// The function that registers the routes of each part, and the file that has it.
 const PARTS: [(&str, &str); 9] = [
@@ -952,13 +1073,17 @@ fn a_caller_reads_the_same_words() {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    for (key, told) in [
+    for (key, (_, _, message, next)) in [
+        ("invalid", preferences::INVALID),
+        ("overLimit", preferences::OVER_LIMIT),
+        ("changed", preferences::CHANGED),
         ("unavailable", preferences::UNAVAILABLE),
-        ("unavailableAction", preferences::NEXT),
     ] {
-        let key = format!("fulfillment.features.channelFulfillment.shippingPreferences.{key}");
-        let line = format!("\"{key}\": \"{told}\",");
-        assert_eq!(words.matches(&line).count(), 1, "{key}");
+        for (key, told) in [(key.to_owned(), message), (format!("{key}Action"), next)] {
+            let key = format!("fulfillment.features.channelFulfillment.shippingPreferences.{key}");
+            let line = format!("\"{key}\": \"{told}\",");
+            assert_eq!(words.matches(&line).count(), 1, "{key}");
+        }
     }
     said("shipment.not.found", shipments::NOT_FOUND);
     said("shipment.not.found.2", shipments::NOT_FOUND);
