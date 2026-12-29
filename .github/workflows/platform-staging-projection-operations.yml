@@ -133,6 +133,8 @@ jobs:
 
       - name: Summarize staging projection operations
         if: always()
+        env:
+          STAGING_PROJECTION_OPERATIONS_TARGETS: ${{ inputs.targets || 'none' }}
         run: |
           set -euo pipefail
           record="${STAGING_PROJECTION_OPERATIONS_OUT_DIR}/staging-projection-operations.json"
@@ -141,7 +143,7 @@ jobs:
             echo
             echo "- Operator reference: ${STAGING_PROJECTION_OPERATIONS_OPERATOR_REFERENCE}"
             echo "- Mode: ${{ inputs.mode }}"
-            echo "- Targets: ${{ inputs.targets || 'none' }}"
+            echo "- Targets: ${STAGING_PROJECTION_OPERATIONS_TARGETS}"
           } >> "$GITHUB_STEP_SUMMARY"
           if [ ! -f "$record" ]; then
             echo "- Result: operation record missing" >> "$GITHUB_STEP_SUMMARY"

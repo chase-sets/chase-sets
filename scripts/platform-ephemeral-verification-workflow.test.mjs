@@ -101,6 +101,21 @@ function handoffDisposition({ artifactCount, producerStatus, waitExpired = false
 }
 
 describe("platform ephemeral verification workflow", () => {
+  it("runs a selected release only when it is a commit on main", () => {
+    const { steps } = parse(verification).jobs["verify-release"];
+    const resolveStep = steps.find(({ id }) => id === "release");
+    const compare = resolveStep.run.indexOf(
+      'if ! git merge-base --is-ancestor "$release_commit" refs/remotes/origin/main; then\n',
+    );
+    expect(compare).toBeGreaterThan(resolveStep.run.indexOf('release_commit="$(git rev-parse HEAD)"\nfi\n'));
+    expect(resolveStep.run.indexOf('git checkout --detach "$release_commit"')).toBeGreaterThan(compare);
+    const before = steps.slice(0, steps.indexOf(resolveStep));
+    expect(before.filter(({ uses }) => uses?.startsWith("./"))).toEqual([]);
+    expect(steps.find(({ name }) => name === "Capture verification deploy diagnostics").if).toBe(
+      "failure() && steps.namespace.outcome != 'skipped'",
+    );
+  });
+
   it("Source mutants: async, bypass, alternate caller, unbound input and W-success cleanup gates reject", () => {
     expectCensusSource(verification);
     const w = step(verification, "Certify census terminal before namespace deletion");
@@ -327,8 +342,8 @@ describe("platform ephemeral verification workflow", () => {
     expect(download).toContain("run-id: ${{ inputs.producer_run_id }}");
     expect(download).toContain("continue-on-error: true");
     expect(handoff).toContain("promoted-release.mjs validate");
-    expect(handoff).toContain('--expected-producer-run-id "${{ inputs.producer_run_id }}"');
-    expect(handoff).toContain('--expected-producer-run-attempt "${{ inputs.producer_run_attempt }}"');
+    expect(handoff).toContain('--expected-producer-run-id "$PRODUCER_RUN_ID"');
+    expect(handoff).toContain('--expected-producer-run-attempt "$PRODUCER_RUN_ATTEMPT"');
     expect(handoff).toContain("--expected-environment production");
 
     const regressed = verification.replace("run-id: ${{ inputs.producer_run_id }}", "merge-multiple: true");

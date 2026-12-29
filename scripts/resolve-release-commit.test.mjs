@@ -12,7 +12,12 @@ import {
 } from "./resolve-release-commit.mjs";
 
 const commit = "a".repeat(40);
+const mainCommit = "c".repeat(40);
 const digest = `sha256:${"d".repeat(64)}`;
+const readsMain = [
+  ["fetch", "origin", "+refs/heads/main:refs/remotes/origin/main"],
+  ["rev-parse", "--verify", "refs/remotes/origin/main^{commit}"],
+];
 
 function execRecorder(responses = {}) {
   const calls = [];
@@ -21,7 +26,7 @@ function execRecorder(responses = {}) {
     execFile: async (command, args) => {
       calls.push({ command, args });
       const key = args.join(" ");
-      const response = responses[key];
+      const response = key === readsMain[1].join(" ") ? `${mainCommit}\n` : responses[key];
       if (response instanceof Error) {
         response.code ??= 1;
         throw response;
@@ -51,8 +56,8 @@ describe("resolve release commit", () => {
 
     expect(result.releaseCommit).toBe(commit);
     expect(exec.calls.map((call) => call.args)).toEqual([
-      ["fetch", "origin", "main"],
-      ["merge-base", "--is-ancestor", commit, "origin/main"],
+      ...readsMain,
+      ["merge-base", "--is-ancestor", commit, mainCommit],
     ]);
     expect(appended).toEqual([{ path: "github-output.txt", value: `release_commit=${commit}\n` }]);
   });
@@ -79,11 +84,11 @@ describe("resolve release commit", () => {
     );
 
     expect(exec.calls.map((call) => call.args)).toEqual([
-      ["fetch", "origin", "main"],
+      ...readsMain,
       ["fetch", "origin", "release-1"],
       ["rev-parse", "--verify", "--quiet", "release-1^{commit}"],
       ["rev-parse", "release-1^{commit}"],
-      ["merge-base", "--is-ancestor", commit, "origin/main"],
+      ["merge-base", "--is-ancestor", commit, mainCommit],
       ["checkout", "--detach", commit],
     ]);
     expect(appended).toEqual([{ path: "github.env", value: `release_commit=${commit}\n` }]);
@@ -131,6 +136,49 @@ describe("resolve release commit", () => {
         },
       ),
     ).rejects.toThrow("Release ref 'nope' does not resolve to a commit.");
+  });
+
+  it("compares a release with the main branch the remote has", async () => {
+    const root = mkdtempSync(resolve(tmpdir(), "release-main-"));
+    const remote = resolve(root, "remote");
+    const clone = resolve(root, "clone");
+    const git = (cwd, ...args) =>
+      execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.com", ...args], {
+        cwd,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      }).trim();
+    const commitFile = (message) => {
+      git(remote, "commit", "--quiet", "--allow-empty", "-m", message);
+      return git(remote, "rev-parse", "HEAD");
+    };
+    const resolveRef = (releaseRef) =>
+      resolveReleaseCommit(
+        { releaseRef, gitPath: "git" },
+        { execFile: async (_, args) => ({ stdout: git(clone, ...args), stderr: "" }), log: () => {} },
+      );
+    try {
+      git(root, "init", "--quiet", "--initial-branch=main", remote);
+      const first = commitFile("first");
+      git(remote, "tag", "v1");
+      const tip = commitFile("tip");
+      git(remote, "checkout", "--quiet", "-b", "feature", first);
+      const unmerged = commitFile("not on main");
+      // A tag that shares the remote branch's short name.
+      git(remote, "tag", "origin/main");
+      git(remote, "checkout", "--quiet", "main");
+      git(root, "clone", "--quiet", remote, clone);
+
+      await expect(resolveRef("main")).resolves.toEqual({ releaseCommit: tip });
+      await expect(resolveRef("v1")).resolves.toEqual({ releaseCommit: first });
+      await expect(resolveRef(first)).resolves.toEqual({ releaseCommit: first });
+      for (const refused of [unmerged, "feature", "origin/main"]) await expect(resolveRef(refused)).rejects.toThrow();
+      for (const refspec of ["feature:refs/remotes/origin/main", "+feature", "--upload-pack=true"]) {
+        await expect(resolveRef(refspec)).rejects.toThrow("must name a branch, a tag or a commit");
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+    }
   });
 
   it("parses options from CLI flags and environment", () => {
@@ -187,14 +235,22 @@ describe("resolve release commit", () => {
     }
   });
 
-  it("hands a release ref to a step through its environment", () => {
+  it("hands free text inputs to a step through its environment", () => {
     const files = readdirSync(resolve(".github/workflows")).filter((file) => file.endsWith(".yml"));
-    const pasted = files.flatMap((file) =>
-      Object.values(parse(readFileSync(resolve(".github/workflows", file), "utf8")).jobs ?? {})
+    const pasted = files.flatMap((file) => {
+      const { on, jobs } = parse(readFileSync(resolve(".github/workflows", file), "utf8"));
+      const text = Object.entries({ ...on?.workflow_dispatch?.inputs, ...on?.workflow_call?.inputs })
+        .filter(([, input]) => (input?.type ?? "string") === "string")
+        .map(([name]) => name);
+      return Object.values(jobs ?? {})
         .flatMap((job) => job.steps ?? [])
-        .filter((step) => /\$\{\{[^}]*\binputs\.release_ref\b/.test(step.run ?? ""))
-        .map((step) => `${file}: ${step.name}`),
-    );
+        .flatMap((step) =>
+          [...`${step.run ?? ""}\n${step.with?.script ?? ""}`.matchAll(/\$\{\{.*?\}\}/gs)]
+            .flatMap(([expression]) => [...expression.matchAll(/\binputs\.([\w-]+)/g)])
+            .filter(([, name]) => text.includes(name))
+            .map(([, name]) => `${file}: ${step.name}: ${name}`),
+        );
+    });
     expect(pasted).toEqual([]);
   });
 
