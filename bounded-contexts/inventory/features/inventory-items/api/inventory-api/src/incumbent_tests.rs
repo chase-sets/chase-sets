@@ -633,8 +633,18 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0x8842_f620_42b7_e62b,
         ),
-        (COSTS, "export function parseReceiptCost(", "", 0x36f3_904c_e2de_c678),
-        (DATES, "export function acquisitionDateRefusal(", "", 0xb3da_68e3_0ed3_d57b),
+        (
+            COSTS,
+            "export function parseReceiptCost(",
+            "",
+            0x36f3_904c_e2de_c678,
+        ),
+        (
+            DATES,
+            "export function acquisitionDateRefusal(",
+            "",
+            0xb3da_68e3_0ed3_d57b,
+        ),
         (
             ITEMS,
             "    case \"AdjustInventoryItemQuantity\":",
@@ -659,7 +669,12 @@ fn the_typescript_is_the_one_this_follows() {
             "\n    },\n",
             0xd276_1c85_17b9_285c,
         ),
-        (COLLISIONS, "async function loadActiveHolds(", "\n}\n", 0x316b_417b_9bc5_ac1d),
+        (
+            COLLISIONS,
+            "async function loadActiveHolds(",
+            "\n}\n",
+            0x316b_417b_9bc5_ac1d,
+        ),
         (
             COLLISION,
             "export function planInventoryHoldCollision(",
@@ -723,9 +738,24 @@ fn the_typescript_is_the_one_this_follows() {
             0x05b4_ca8b_1f8b_d281,
         ),
         (BOUNDARY, "  adjust: [", "\n  ],\n", 0xac65_def6_bdcc_fae6),
-        (INTENTS, "function integer(", "\nfunction options(", 0x4919_48ab_ec3f_da85),
-        (INTENTS, "    case \"item-adjust\":", "\n    }\n", 0x8461_726b_a846_a04d),
-        (INTENTS, "    case \"hold-release\":", "\n    }\n", 0xebb0_54fd_a327_5257),
+        (
+            INTENTS,
+            "function integer(",
+            "\nfunction options(",
+            0x4919_48ab_ec3f_da85,
+        ),
+        (
+            INTENTS,
+            "    case \"item-adjust\":",
+            "\n    }\n",
+            0x8461_726b_a846_a04d,
+        ),
+        (
+            INTENTS,
+            "    case \"hold-release\":",
+            "\n    }\n",
+            0xebb0_54fd_a327_5257,
+        ),
         (
             RECOVERY,
             "export function recoverInventoryReductions(",
