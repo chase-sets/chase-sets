@@ -40,7 +40,7 @@
     "arrived_about": "The carrier’s report normally does this within minutes. Use this only when the item is back and the carrier didn’t report it.",
     "arrived_on": "Day it came back",
     "arrived_hint": "Leave it empty for today. The seller’s five days to check the item start on this day, so a day more than five days ago releases the refund soon after you save.",
-    "arrived_remedy_about": "Use this only when the item is back and the carrier didn’t report it. This refund goes with its remedy, so this doesn’t send it.",
+    "arrived_remedy_about": "This starts the seller’s time to check the item. The refund goes with its remedy, so this doesn’t send it. Follow it under Remedy lifecycle.",
     "arrived_remedy_hint": "Leave it empty for today. The seller’s five days to check the item start on this day.",
     "arrived_submit": "Record the return",
     "arrived": "The return is recorded. The seller’s time to check the item has started.",
