@@ -2,6 +2,7 @@
 //! have to wait for, and the handlers behind them. It names no web framework, so a context's routes
 //! can be tested without one. README.md says what a request has passed when a handler runs.
 
+mod applied;
 pub mod coerce;
 mod commits;
 mod freshness;

@@ -1,20 +1,28 @@
-//! The routes themselves: who may call each, and the read behind it. The route files of the Sell List,
-//! of sessions and of command attempts.
+//! The routes themselves: who may call each, and the read behind it. The route files of the cart, of
+//! the Sell List, of sessions and of command attempts.
 
 use crate::{
     NAME,
     attempts::{self, ANONYMOUS, ENTRY, SELL_LIST},
-    offer_match, payments, sell_list,
+    cart, offer_match, payments,
+    readiness::Decisions,
+    sell_list,
+    signals::{Actor, Signals},
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
-    Rule, Setting, Subscription, Waits,
+    Access, Acting, Answer, Answering, Answers, Body, Call, Context, Failed, Hosted, Mount,
+    Projection, Refusals, Rule, Setting, Subscription, Waits, coerce,
 };
 use chase_sets_event_store::Pool;
 use chase_sets_projection_runner::js;
 use http::{Method, StatusCode};
+use serde_json::json;
 use std::sync::Arc;
 
+const CART: &str = "/api/marketplace/account/cart";
+const CART_READINESS: &str = "/api/marketplace/account/cart/readiness";
+const GUEST_CART: &str = "/api/marketplace/guest/cart";
+const GUEST_CART_READINESS: &str = "/api/marketplace/guest/cart/readiness";
 const LIST: &str = "/api/marketplace/account/sell-list";
 const READINESS: &str = "/api/marketplace/account/sell-list/payout-readiness";
 const ADDRESSES: &str = "/api/marketplace/account/sell-list/ship-from-addresses";
@@ -34,6 +42,8 @@ pub(crate) const NOT_A_SELLER: &str = "Sell List review requires a seller accoun
 pub(crate) const FORBIDDEN: &str = "Forbidden.";
 /// What a buyer without an account may do, who has a session all the same.
 pub(crate) const GUEST: &str = "guest-checkout.manage";
+/// The role of a buyer without an account.
+pub(crate) const GUEST_BUYER: &str = "guest-buyer";
 
 pub(crate) const LIST_OWNER: &str = "x-checkout-anonymous-sell-list-id";
 pub(crate) const CART_OWNER: &str = "x-checkout-anonymous-cart-id";
@@ -66,6 +76,23 @@ const fn guest(path: &'static str, waits: Waits) -> Rule {
     }
 }
 
+/// What a cart shows and is judged by.
+const OF_CART: Waits = Waits::On(&[
+    "checkout.cart-projection",
+    "checkout-marketplace-listing-options-projection",
+    "checkout-inventory-supply-projection",
+    "checkout-seller-accounts-projection",
+]);
+
+/// The same rule for a request that asks with a body. It changes nothing, and waits for nothing.
+const fn asked(rule: Rule) -> Rule {
+    Rule {
+        method: Method::POST,
+        waits: Waits::None,
+        ..rule
+    }
+}
+
 /// Each source a projection reads, with the version its checkpoint carries.
 macro_rules! projections {
     ($($name:literal: $($source:literal $version:literal),+;)+) => {
@@ -84,6 +111,10 @@ pub static CONTEXT: Context = Context {
     mount: &Mount {
         name: NAME,
         rules: &[
+            signed_in(CART, OF_CART),
+            asked(signed_in(CART_READINESS, Waits::None)),
+            guest(GUEST_CART, OF_CART),
+            asked(guest(GUEST_CART_READINESS, Waits::None)),
             signed_in(
                 LIST,
                 Waits::On(&[
@@ -130,6 +161,7 @@ pub static CONTEXT: Context = Context {
 struct Routes {
     db: Pool,
     publishable_key: Option<String>,
+    signals: Signals,
 }
 
 impl Routes {
@@ -137,25 +169,46 @@ impl Routes {
         Self {
             db: hosted.database(NAME),
             publishable_key: hosted.setting(PUBLISHABLE_KEY).map(str::to_owned),
+            signals: Signals::for_service(),
         }
     }
 }
 
 impl Answers for Routes {
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
-        Box::pin(async move { self.handle(rule, call).await })
+        self.answer_acting(rule, call, None)
+    }
+
+    fn answer_acting(
+        self: Arc<Self>,
+        rule: &'static Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Answering {
+        Box::pin(async move { self.handle(rule, call, acting).await })
     }
 }
 
 impl Routes {
-    async fn handle(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+    async fn handle(
+        &self,
+        rule: &Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Result<Answer, Failed> {
         let db = &self.db;
         match rule.path {
+            GUEST_CART => return cart::guest(db, owner(&call, CART_OWNER)).await,
+            GUEST_CART_READINESS => {
+                let Some(owner) = owner(&call, CART_OWNER) else {
+                    return Ok(unnamed());
+                };
+                return self.judged(&owner, None, Actor::Guest, call.body).await;
+            }
             GUEST_LIST => return sell_list::guest(db, owner(&call, LIST_OWNER).as_deref()).await,
             GUEST_ATTEMPT => {
                 let Some(owner) = attempt_owner(&call) else {
-                    let code = "anonymous_cart_required";
-                    return Ok(Answer::error(StatusCode::BAD_REQUEST, code, SIGNED_OUT));
+                    return Ok(unnamed());
                 };
                 let attempt = call.params.get("attemptId");
                 return attempts::lookup(db, &owner, attempt, &call.query).await;
@@ -172,6 +225,17 @@ impl Routes {
         let account = &caller.account_id;
         let named = |name| call.params.get(name);
         match rule.path {
+            CART => cart::account(db, account, owner(&call, CART_OWNER)).await,
+            CART_READINESS => {
+                let is_guest = acting.is_some_and(|acting| acting.role_key == GUEST_BUYER);
+                let actor = if is_guest {
+                    Actor::Guest
+                } else {
+                    Actor::SignedIn
+                };
+                let (account, presented) = (account.clone(), owner(&call, CART_OWNER));
+                self.judged(&account, presented, actor, call.body).await
+            }
             LIST => sell_list::account(db, account).await,
             READINESS => sell_list::payout_readiness(db, account).await,
             ADDRESSES => sell_list::ship_from_addresses(db, account).await,
@@ -186,6 +250,31 @@ impl Routes {
             _ => Err(unhandled()),
         }
     }
+
+    /// Whether a cart can be checked out as its buyer has decided. A body nobody can read decides
+    /// nothing.
+    async fn judged(
+        &self,
+        cart: &str,
+        presented: Option<String>,
+        actor: Actor,
+        body: Body,
+    ) -> Result<Answer, Failed> {
+        let body = match body.read().await {
+            Ok(body) => coerce::parse(&body),
+            Err(refused) => return Ok(refused),
+        };
+        let decisions = Decisions::told(body.as_ref());
+        let snapshot = cart::readiness(&self.db, cart, presented, &decisions).await?;
+        self.signals.judged(&snapshot, actor);
+        Ok(Answer::ok(json!({ "readiness": snapshot.body })))
+    }
+}
+
+/// What somebody without an account is told who does not say whose cart or list it is.
+fn unnamed() -> Answer {
+    let code = "anonymous_cart_required";
+    Answer::error(StatusCode::BAD_REQUEST, code, SIGNED_OUT)
 }
 
 /// What a guest is told on a route that is not for guests. One may look up the entry it sent itself.
@@ -274,6 +363,8 @@ mod tests {
     #[tokio::test]
     async fn every_rule_has_a_handler_that_asks_the_database() {
         for rule in CONTEXT.mount.rules {
+            // Whether a cart was claimed cannot be told either, which leaves it nothing to show, but its
+            // lines are asked for all the same.
             let header = if rule.path == GUEST_LIST {
                 LIST_OWNER
             } else {
@@ -295,6 +386,8 @@ mod tests {
             (SUMMARY, "", None),
             (CONFIRMATION, "", None),
             (SAVED, "", None),
+            (CART, "", None),
+            (CART_READINESS, "", None),
             (ATTEMPT, "cart.commands", Some(FORBIDDEN)),
             (ATTEMPT, ENTRY, None),
         ] {
@@ -304,6 +397,27 @@ mod tests {
                 told.body["error"]["message"].clone()
             });
             assert_eq!(refused, message.map(Into::into), "{path} {kind}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cart_without_an_owner_is_empty_and_is_not_judged() {
+        for owner in [
+            None,
+            Some((CART_OWNER, "acc_1")),
+            Some((LIST_OWNER, "anon_1")),
+        ] {
+            let told = answered(rule(GUEST_CART), &[], "", owner).await.unwrap();
+            assert_eq!(
+                (&told.body["items"], &told.body["count"]),
+                (&json!([]), &json!(0))
+            );
+            assert_eq!(told.body["readiness"]["loaded"]["status"], "blocked");
+            assert!(told.headers.is_empty());
+            let told = answered(rule(GUEST_CART_READINESS), &[], "", owner)
+                .await
+                .unwrap();
+            assert_eq!(told, unnamed());
         }
     }
 

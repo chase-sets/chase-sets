@@ -1,0 +1,117 @@
+//! What is counted of a cart that was asked whether it can be checked out: that it had lines nobody can
+//! send yet, and what its buyer decided about a cheaper Listing. `cart-readiness-observability.ts`.
+//! No label says whose cart it was or what is in it.
+
+use crate::readiness::{CONTRACT, Snapshot};
+use opentelemetry::{KeyValue, global, metrics::Counter};
+
+/// Whose cart it is, as `cartReadinessActorMode` says.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Actor {
+    Guest,
+    SignedIn,
+}
+
+type Labels = [(&'static str, &'static str); 21];
+
+#[derive(Clone)]
+pub struct Signals(Counter<u64>);
+
+impl Signals {
+    pub fn for_service() -> Self {
+        let meter = global::meter("@chase-sets/observability");
+        let events = meter.u64_counter("chase_sets_checkout_observability_events_total");
+        Self(events.build())
+    }
+
+    /// `recordCartReadinessObservability`
+    pub fn judged(&self, snapshot: &Snapshot, actor: Actor) {
+        for labels in events(snapshot, actor) {
+            let labels = labels.map(|(name, value)| KeyValue::new(name, value));
+            self.0.add(1, &labels);
+        }
+    }
+}
+
+fn events(snapshot: &Snapshot, actor: Actor) -> Vec<Labels> {
+    let is_blocked = snapshot.status == "blocked";
+    let unassigned = snapshot.has_unassigned.then(|| {
+        let (scenario, visible) = if is_blocked {
+            ("blocked", "cart-readiness-blocked-visible")
+        } else {
+            ("unassigned-fulfillment", "cart-readiness-recovery-visible")
+        };
+        let event = Event {
+            name: "checkout.readiness.unassigned_fulfillment",
+            alert: "support-alert",
+            needs_operator: "true",
+            scenario,
+            visible,
+            capability: "blocked",
+        };
+        event.labels(snapshot, actor)
+    });
+    let decided = match snapshot.decision {
+        "accepted" => Some("optimization-accepted"),
+        "declined" => Some("optimization-declined"),
+        _ => None,
+    };
+    let decided = decided.map(|scenario| {
+        let event = Event {
+            name: "checkout.readiness.optimization_decision",
+            alert: "event-only",
+            needs_operator: "false",
+            scenario,
+            visible: "cart-readiness-optimization-visible",
+            capability: "enabled",
+        };
+        event.labels(snapshot, actor)
+    });
+    unassigned.into_iter().chain(decided).collect()
+}
+
+/// What `checkoutObservabilityProfiles` says of an event, and what is particular to one.
+struct Event {
+    name: &'static str,
+    alert: &'static str,
+    needs_operator: &'static str,
+    scenario: &'static str,
+    visible: &'static str,
+    capability: &'static str,
+}
+
+impl Event {
+    /// `checkoutObservabilityEventAttributes`
+    fn labels(&self, snapshot: &Snapshot, actor: Actor) -> Labels {
+        let actor = match actor {
+            Actor::Guest => "guest",
+            Actor::SignedIn => "signed-in",
+        };
+        [
+            ("context", "checkout"),
+            ("event_name", self.name),
+            ("telemetry_class", "readiness"),
+            ("alert_class", self.alert),
+            ("entry_source", "buy-cart-readiness"),
+            ("actor_mode", actor),
+            ("scenario_state", self.scenario),
+            ("visible_state", self.visible),
+            ("side_effect_status", "not-attempted"),
+            ("operator_signal_required", self.needs_operator),
+            ("readiness_contract", CONTRACT),
+            ("readiness_snapshot_state", snapshot.status),
+            ("source_revision_state", "current"),
+            ("fresh_write_receipt_presence", "not-provided"),
+            (
+                "support_reference_present",
+                if snapshot.has_groups { "true" } else { "false" },
+            ),
+            ("performance_budget_id", "buy-cart-readiness-evaluation"),
+            ("provider_category", "fulfillment"),
+            ("risk_category", "none"),
+            ("downstream_status", "not-started"),
+            ("capability_decision", self.capability),
+            ("fresh_state_scan_result", "not-applicable"),
+        ]
+    }
+}
