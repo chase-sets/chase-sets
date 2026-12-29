@@ -55,6 +55,11 @@ ORDER BY stream_id, stream_version";
 const CREATED: &str = "fulfillment.channel-fulfillment-record.created";
 const PART: &str = "fulfillment.channel-fulfillment-record.snapshot-part";
 const LABELED: &str = "fulfillment.channel-fulfillment-record.label-attached";
+pub const DISPATCHED: &str = "fulfillment.channel-fulfillment-record.dispatched";
+/// What may have happened to a record that can still be picked.
+const UNSENT: [&str; 3] = [PART, CREATED, LABELED];
+/// What may have happened to one that was, or was not, sent off.
+pub const SENT: [&str; 4] = [PART, CREATED, LABELED, DISPATCHED];
 
 const REFUSED: &str = "There was not enough stock when this order was recorded.";
 const INVENTORY: &str = "Check the stock for the affected orders.";
@@ -526,12 +531,16 @@ fn snapshot(events: &[Row]) -> Option<Value> {
         .then_some(snapshot)
 }
 
-/// `readRecordEntry`: a record that can be picked, or none. Its stream was written under the tenant of the
+/// `readRecordEntry`: a record with only the events that are `known` to leave it as it was, or none. Its stream was written under the tenant of the
 /// worker that accepted the order, which the seller's session need not have.
-fn record(seller: &str, tenant: &Value, id: &str, events: &[Row]) -> Option<Value> {
-    let is_known = |event: &Row| {
-        said(event, "event_type").is_ok_and(|kind| [PART, CREATED, LABELED].contains(&kind))
-    };
+pub fn record(
+    seller: &str,
+    tenant: &Value,
+    id: &str,
+    events: &[Row],
+    known: &[&str],
+) -> Option<Value> {
+    let is_known = |event: &Row| said(event, "event_type").is_ok_and(|kind| known.contains(&kind));
     if events.first()?.get("tenant_id") != Some(tenant) || !events.iter().all(is_known) {
         return None;
     }
@@ -715,6 +724,17 @@ async fn resolve(
     Ok(resolved)
 }
 
+/// The events of each of the streams that has any.
+pub async fn histories(db: &Pool, streams: &[String]) -> Result<HashMap<String, Vec<Row>>, Failed> {
+    let streams: Vec<&str> = streams.iter().map(String::as_str).collect();
+    let mut histories: HashMap<String, Vec<Row>> = HashMap::new();
+    for event in all(db, HISTORIES, &[Bind::Texts(&streams)]).await? {
+        let stream = text(&event, "stream_id")?.to_owned();
+        histories.entry(stream).or_default().push(event);
+    }
+    Ok(histories)
+}
+
 /// `select`: the list of the chosen orders with what was picked of them.
 pub async fn select(
     db: &Pool,
@@ -730,12 +750,7 @@ pub async fn select(
         return Err(Stop::Unavailable);
     }
     let streams: Vec<String> = ids.iter().map(|id| record_stream(id)).collect();
-    let streams: Vec<&str> = streams.iter().map(String::as_str).collect();
-    let mut histories: HashMap<String, Vec<Row>> = HashMap::new();
-    for event in all(db, HISTORIES, &[Bind::Texts(&streams)]).await? {
-        let stream = text(&event, "stream_id")?.to_owned();
-        histories.entry(stream).or_default().push(event);
-    }
+    let mut histories = histories(db, &streams).await?;
     let mut records = Vec::with_capacity(chosen.len());
     for row in &chosen {
         let id = text(row, "id")?;
@@ -744,7 +759,7 @@ pub async fn select(
             return Err(unread().into());
         }
         let tenant = row.get("tenant_id").unwrap_or(&Value::Null);
-        records.push(record(seller, tenant, id, &events).ok_or(Stop::Unavailable)?);
+        records.push(record(seller, tenant, id, &events, &UNSENT).ok_or(Stop::Unavailable)?);
     }
     let orders = resolve(sources, seller, &records).await?;
     consolidate(&orders, sort, counts)
@@ -984,7 +999,7 @@ mod tests {
 
     fn readable(seller: &str, events: &[Row]) -> bool {
         let id = record_id("con_1", "tcgplayer", "A-1");
-        record(seller, &json!("tnt_worker"), &id, events).is_some()
+        record(seller, &json!("tnt_worker"), &id, events, &UNSENT).is_some()
     }
 
     #[test]

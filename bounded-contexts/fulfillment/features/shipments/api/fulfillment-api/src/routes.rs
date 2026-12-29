@@ -4,7 +4,7 @@
 use crate::{
     NAME,
     changes::{self, Step},
-    command_center, intake, operator, pick_session,
+    command_center, intake, operator, packages, pick_session,
     pick_sources::Sources,
     preferences, recovery, returns,
     setup::{self, Owner},
@@ -38,6 +38,10 @@ const RETURN: &str = "/api/marketplace/account/sales/shipments/{id}/return";
 const PICKS_READY: &str = "/api/marketplace/account/sales/channel-picks/ready";
 const PICKS_SESSION: &str = "/api/marketplace/account/sales/channel-picks/session";
 const PICKS_PREVIEW: &str = "/api/marketplace/account/sales/channel-picks/preview";
+const PACK_PACKAGE: &str =
+    "/api/marketplace/account/sales/channel-postage/packages/{packageId}/pack";
+const SHIP_PACKAGES: &str = "/api/marketplace/account/sales/channel-postage/packages/ship";
+const RETRY_TRACKING: &str = "/api/marketplace/account/sales/channel-postage/packages/{packageId}/write-back/{recordId}/retry";
 const PREFERENCES: &str = "/api/marketplace/account/sales/channel-shipping-preferences";
 const SETUP: &str = "/api/marketplace/account/seller-shipping-setup";
 const GUEST_SETUP: &str = "/api/marketplace/guest/seller-shipping-setup";
@@ -187,6 +191,9 @@ pub static CONTEXT: Context = Context {
             refusing(PICKS_READY, Waits::All),
             post(PICKS_SESSION),
             post(PICKS_PREVIEW),
+            post(PACK_PACKAGE),
+            post(SHIP_PACKAGES),
+            post(RETRY_TRACKING),
             refusing(PREFERENCES, Waits::All),
             change(Method::PUT, PREFERENCES),
             refusing(SETUP, Waits::All),
@@ -284,6 +291,10 @@ impl Routes {
                     preferences::private(answer)
                 });
             }
+            PACK_PACKAGE | SHIP_PACKAGES | RETRY_TRACKING => {
+                let answer = self.packages(rule, call).await;
+                return answer.map(preferences::private);
+            }
             PREFERENCES => {
                 let answer = self.preferences(is_read, call).await;
                 return answer.map(preferences::private);
@@ -375,6 +386,21 @@ impl Routes {
             PICKS_PREVIEW => pick_session::preview(db, sources, call).await,
             _ => Err(unhandled()),
         }
+    }
+
+    /// Packs or sends off packages that have a label.
+    async fn packages(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+        let caller = call.caller.as_ref();
+        if let Some(refused) = PREFERS.refuse(caller).or_else(|| CHOOSES.refuse(caller)) {
+            return Ok(refused);
+        }
+        let step = match rule.path {
+            PACK_PACKAGE => packages::Step::Pack,
+            SHIP_PACKAGES => packages::Step::Ship,
+            RETRY_TRACKING => packages::Step::Retry,
+            _ => return Err(unhandled()),
+        };
+        packages::make(&self.db, call, step).await
     }
 
     async fn preferences(&self, is_read: bool, call: Call) -> Result<Answer, Failed> {
