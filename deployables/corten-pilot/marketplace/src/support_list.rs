@@ -576,6 +576,10 @@ pub(crate) async fn write(
                 let status = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST);
                 again!(batch, Said::error(message), status);
             }
+            // Refused before anything was applied: whether the order was delivered is not known yet.
+            Some(503) if error.code() == Some("order-delivery-unknown") => {
+                again!(batch, Said::error(p.support_delivery_unknown()), StatusCode::SERVICE_UNAVAILABLE)
+            }
             // No answer that says what happened: one lookup; absence is never permission for a
             // second open.
             _ => {

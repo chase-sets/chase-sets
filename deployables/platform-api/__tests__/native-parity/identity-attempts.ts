@@ -99,9 +99,13 @@ export const isOld = { outcome: "committed", newlyCommitted: false };
 export const conflict = (code: string) => ({ outcome: "conflict", code });
 
 /** How many events the native side has. */
-export const events = async ({ databases }: Bench, side: Side = "native") =>
+export const events = async (
+  { databases }: Bench,
+  side: Side = "native",
+  context: PlatformApiContextName = "identity",
+) =>
   Number(
-    (await databases.on(side, "identity").query<{ count: string }>("SELECT count(*) FROM event_store_events")).rows[0]!
+    (await databases.on(side, context).query<{ count: string }>("SELECT count(*) FROM event_store_events")).rows[0]!
       .count,
   );
 
@@ -409,16 +413,16 @@ export const waiting = ({ databases }: Bench, context: PlatformApiContextName = 
  * Gives the next event the same position on both sides. The TypeScript API takes one for its receipt
  * before it finds the name held, and the native host finds that out first; one that nobody uses means nothing.
  */
-export async function align({ databases }: Bench) {
+export async function align({ databases }: Bench, context: PlatformApiContextName = "identity") {
   const next = await Promise.all(
     sides.map(async (side) => {
       const sql = "SELECT nextval('event_store_events_global_position_seq')::text AS next";
-      return Number((await databases.on(side, "identity").query<{ next: string }>(sql)).rows[0]!.next);
+      return Number((await databases.on(side, context).query<{ next: string }>(sql)).rows[0]!.next);
     }),
   );
   for (const side of sides)
     await databases
-      .on(side, "identity")
+      .on(side, context)
       .query("SELECT setval('event_store_events_global_position_seq', $1)", [Math.max(...next)]);
 }
 

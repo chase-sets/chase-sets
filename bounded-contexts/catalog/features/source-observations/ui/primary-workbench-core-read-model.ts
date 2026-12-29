@@ -18,6 +18,7 @@ import {
   providerTransportFor,
   sum,
 } from "./primary-workbench-read-model-support";
+import { rolloutStopBlocker, selectionRolloutStops } from "./primary-workbench-rollout-stops";
 import { catalogPrimaryWorkbenchSupportingHref } from "./primary-workbench-route-context";
 import {
   resolveCatalogPrimaryWorkbenchRouteSelection,
@@ -67,7 +68,7 @@ export type CatalogPrimaryWorkbenchDerived = Readonly<{
   selectedProfile: CatalogProviderProfileVersionReview | null;
   requestedProfileVersion: string | null;
   readinessBlockers: readonly CatalogPrimaryWorkbenchBlockerCategory[];
-  rolloutEnabled: boolean;
+  rolloutStops: ReturnType<typeof selectionRolloutStops>;
   activeJobCount: number;
   failedJobCount: number;
   importJobRows: CatalogPrimaryWorkbenchReadModel["importJobs"]["jobs"];
@@ -81,7 +82,8 @@ export type CatalogPrimaryWorkbenchDerived = Readonly<{
 // job-activity inputs.
 function selectionWithSourceOptions(input: CatalogPrimaryWorkbenchInput) {
   const selection = resolveCatalogPrimaryWorkbenchRouteSelection(input);
-  const readinessBlockers = readinessBlockersFor(input, selection.providerKey, selection.activeProfile);
+  const rolloutStops = selectionRolloutStops(input.controlPlaneOverview, selection, input.profileReviews.items);
+  const readinessBlockers = readinessBlockersFor(input, selection.providerKey, selection.activeProfile, rolloutStops);
   const generatedAt = input.controlPlaneOverview?.generatedAt ?? new Date().toISOString();
   const sourceOptions = buildCatalogPrimaryWorkbenchSourceOptions({
     activeProfile: selection.activeProfile,
@@ -94,7 +96,7 @@ function selectionWithSourceOptions(input: CatalogPrimaryWorkbenchInput) {
     sourceOptionPages: input.sourceOptionPages ?? null,
   });
 
-  return { selection, readinessBlockers, generatedAt, sourceOptions };
+  return { selection, rolloutStops, readinessBlockers, generatedAt, sourceOptions };
 }
 
 export function buildCatalogPrimaryWorkbenchCoreSourceOptions(
@@ -110,7 +112,7 @@ export function buildCatalogPrimaryWorkbenchCoreSourceOptions(
 export function buildCatalogPrimaryWorkbenchCore(
   input: CatalogPrimaryWorkbenchInput,
 ): Readonly<{ core: CatalogPrimaryWorkbenchCore; derived: CatalogPrimaryWorkbenchDerived }> {
-  const { selection, readinessBlockers, generatedAt, sourceOptions } = selectionWithSourceOptions(input);
+  const { selection, rolloutStops, readinessBlockers, generatedAt, sourceOptions } = selectionWithSourceOptions(input);
   const { routeContext, providerKey, unitKey, importScope, routeScope, explicitStructuredScope, activeProfile } =
     selection;
   const canManage = input.canManageCatalog;
@@ -136,9 +138,7 @@ export function buildCatalogPrimaryWorkbenchCore(
   const rejected = sum(scopeRows, (scope) => scope.rejected_observations);
   const eligible = Math.max(observed + changed, 0);
   const providerTransport = providerTransportFor(input.controlPlaneOverview, providerKey);
-  const rolloutEnabled =
-    input.controlPlaneOverview?.readiness.rolloutControls.controls.every((control) => control.status !== "blocked") ??
-    true;
+  const rolloutEnabled = rolloutStops.length === 0;
   const importJobRows = importJobsFor(input.controlPlaneOverview, routeContext, input.scopes.items);
   const activeJobCount = importJobRows.filter((job) => job.state === "queued" || job.state === "running").length;
   const failedJobCount = importJobRows.filter((job) => job.state === "failed").length;
@@ -202,7 +202,6 @@ export function buildCatalogPrimaryWorkbenchCore(
       jobs: importJobRows,
     },
     profiles: input.profileReviews.items,
-    readinessBlockers,
     routeContext,
     scopes: input.scopes.items,
     sourceOptions,
@@ -213,6 +212,7 @@ export function buildCatalogPrimaryWorkbenchCore(
     catalogSyncPreview: input.catalogSyncPreview ?? null,
     creditLimitUnitKeys: input.creditLimitUnitKeys,
     readinessBlockers,
+    rolloutControls: input.controlPlaneOverview?.readiness.rolloutControls.controls,
     routeContext,
     sourceScopeWorkset,
   });
@@ -268,7 +268,7 @@ export function buildCatalogPrimaryWorkbenchCore(
       selectedProfile: selection.selectedProfile,
       requestedProfileVersion: selection.requestedProfileVersion,
       readinessBlockers,
-      rolloutEnabled,
+      rolloutStops,
       activeJobCount,
       failedJobCount,
       importJobRows,
@@ -281,6 +281,7 @@ function readinessBlockersFor(
   input: CatalogPrimaryWorkbenchInput,
   providerKey: string | null,
   activeProfile: CatalogProviderProfileVersionReview | null,
+  rolloutStops: ReturnType<typeof selectionRolloutStops>,
 ): readonly CatalogPrimaryWorkbenchBlockerCategory[] {
   const blockers = new Set<CatalogPrimaryWorkbenchBlockerCategory>();
   if (!input.canManageCatalog) {
@@ -292,12 +293,8 @@ function readinessBlockersFor(
   if (!activeProfile) {
     blockers.add("missing-active-profile");
   }
-  for (const control of input.controlPlaneOverview?.readiness.rolloutControls.controls ?? []) {
-    const appliesToProvider =
-      !providerKey || control.providerKeys.length === 0 || control.providerKeys.includes(providerKey);
-    if (appliesToProvider && control.status === "blocked") {
-      blockers.add(control.defaultState === "quarantined" ? "kill-switch-active" : "rollout-disabled");
-    }
+  for (const stop of rolloutStops) {
+    blockers.add(rolloutStopBlocker(stop));
   }
   for (const unit of input.controlPlaneOverview?.readiness.units ?? []) {
     if (providerKey && unit.providerKey !== providerKey) {
