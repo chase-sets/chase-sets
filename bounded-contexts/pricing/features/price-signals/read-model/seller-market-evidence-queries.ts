@@ -1,4 +1,5 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { setsPriceSql } from "../domain/answer-coverage";
 
 // Issue: https://github.com/chase-sets/chase-sets/issues/12496
 // Every read here takes the seller it is for. There is deliberately no cross-seller read.
@@ -25,7 +26,7 @@ export type SellerMarketEvidence = Readonly<{
   sales: readonly SellerMarketSale[];
   /** Market sales left out because they are the seller's own recorded TCGplayer sales. */
   ownSalesExcluded: number;
-  /** Competing asks from the seller's latest observed read, never including the seller's own. */
+  /** Competing asks from the seller's latest read of good listings, never including the seller's own. */
   supply: Readonly<{ capturedAt: string; coverage: string; asks: readonly SellerMarketAsk[] }> | null;
 }>;
 
@@ -77,7 +78,8 @@ export function matchOwnSales(
  * One seller's private market evidence for one Catalog item. ADR 0028 keeps the
  * seller's own sales out of market evidence: TCGplayer lists them among recent sales
  * without saying whose they are, so recorded own sales are matched to market sales by
- * the heuristic in matchOwnSales and the matched market sales are left out.
+ * the heuristic in matchOwnSales and the matched market sales are left out. Sales and
+ * listings are judged apart: a read whose listings contradict themselves can still have good sales.
  */
 export async function readSellerMarketEvidence(
   db: PgQueryable,
@@ -111,7 +113,7 @@ export async function readSellerMarketEvidence(
        FROM pricing_seller_market_sales AS sale
        JOIN pricing_seller_market_captures AS capture USING (request_id, provider_product_id)
        WHERE sale.seller_account_id=$1 AND sale.catalog_item_id=$2 AND capture.seller_account_id=$1
-         AND capture.currency_code=$3 AND capture.captured_at <= $5
+         AND capture.currency_code=$3 AND capture.captured_at <= $5 AND capture.sales_coverage ${setsPriceSql}
          AND sale.sold_at >= $4 AND sale.sold_at <= $5
        GROUP BY sale.request_id, sale.provider_condition, sale.provider_variant, sale.provider_language,
                 sale.listing_type, sale.quantity, sale.unit_price_amount, sale.shipping_amount, sale.sold_at
@@ -162,7 +164,7 @@ export async function readSellerMarketEvidence(
       `SELECT capture.request_id, capture.provider_product_id, capture.captured_at, capture.listings_coverage
        FROM pricing_seller_market_captures AS capture
        WHERE capture.seller_account_id=$1 AND capture.catalog_item_id=$2 AND capture.currency_code=$3
-         AND capture.listings_status='observed' AND capture.captured_at <= $4
+         AND capture.listings_status='observed' AND capture.listings_coverage ${setsPriceSql} AND capture.captured_at <= $4
        ORDER BY capture.captured_at DESC, capture.request_id DESC, capture.provider_product_id DESC LIMIT 1`,
       [...scope, input.asOf],
     )
