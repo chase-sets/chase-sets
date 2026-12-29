@@ -365,7 +365,8 @@ async fn a_large_inventory_is_read_by_offset_and_never_by_ebays_links() {
 async fn pages_are_counted_as_ebay_counts_them_and_their_size_has_either_meaning() {
     let stock = numbered(0, 201);
     // How a link writes the next page's place, and which one is asked for after it.
-    let links: [(fn(usize) -> String, usize); 6] = [
+    type Link = fn(usize) -> String;
+    let links: [(Link, usize); 6] = [
         (|n| format!("/items?limit=100&offset={n}"), 1),
         (|n| format!("/items?offset={n}&limit=100"), 1),
         (|n| format!("/items?offset=x&offset={n}"), 1),

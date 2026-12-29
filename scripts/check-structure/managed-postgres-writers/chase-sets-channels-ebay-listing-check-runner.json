@@ -21,7 +21,7 @@
     "src/postgres/stock.rs": "d98923eb1214d2c915327bea351ecaa3d2f7dc67ccbceb3b596f659a4a7ac796",
     "src/tests.rs": "ea52f08f1eed33da3ff100a1af6d9ea19de7388d00a311d3db3f32125f83612a",
     "src/tests/conditions.rs": "67c44673392a3741f3de5d2e4f151646c2926a0b0eb5b03069e21aaa5a9b0284",
-    "src/tests/inventory.rs": "729716dfd818584651ffb42e4cc30ded3ae72c76dcf5537c057e47a6526c17ee",
+    "src/tests/inventory.rs": "931287ad3408150ab04074d895bbd30105c8771f25bf2673ba64908025ff64e1",
     "src/tests/job.rs": "bc8d336fd1fd04b528efc055b6491df9960e9c889e4b98caa097c25677f92411",
     "src/tests/judging.rs": "593dc3c8d4fb0fe97f80e37854a6a09f1cf666827b265c3a2c6580fb19d59246",
     "src/tests/links.rs": "9eab4e800a2191aab74b0389dc3972d2bdf8bd50095d82ce8e0502c9aad175b5",
