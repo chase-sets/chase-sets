@@ -11,6 +11,7 @@ import {
   getRequiredContext,
   isFromOwnOrigin,
   jsonWithMutationReceipts,
+  marketplacePageOrigin,
   userUnavailable,
   type AuthApiApp,
 } from "./support";
@@ -153,6 +154,7 @@ export function registerPasswordRoutes(app: AuthApiApp, services: AuthServices) 
       actor,
       currentPassword: typeof body?.currentPassword === "string" && body.currentPassword ? body.currentPassword : null,
       newPassword: typeof body?.newPassword === "string" ? body.newPassword : "",
+      pageOrigin: marketplacePageOrigin(c.req.raw),
       context: getRequiredContext(c),
       identity: createIdentityMutations(c),
     });

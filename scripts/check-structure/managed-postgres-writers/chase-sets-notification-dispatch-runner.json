@@ -6,7 +6,7 @@
     "examples/notification_dispatch_runner_parity.rs": "56f942b829951d13ec292b4262eefeb542622ded8ddc16f77ef9d98b529fdfd5",
     "src/lib.rs": "7e2ce598559292490bb2105f34722d653488df2136bc0d26dc8953a1abe79833",
     "src/postgres.rs": "d8959dae7dbc364e16fb0904f250ceeb38efee96c299270f41b2d8dffb337b67",
-    "src/template.rs": "4242002b5f14244873098ab5527541b1adcefdb6395d8223c0a4199dabbfe649",
-    "src/tests.rs": "8d93a8aad3e7459dce572620be6ed1dfe89613084e25e678d6f4a06d490247c8"
+    "src/template.rs": "4b95bbd5a4930f9a05428466c6cd2f15feb47e0ceee7f1983454a4f5735f5196",
+    "src/tests.rs": "3553e5f6bc319b6cc70a18c37a3e108e5357fd464599299423afd9ebb9e5c070"
   }
 }

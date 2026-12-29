@@ -16,8 +16,10 @@ import { qualifiesForFoundersWindow } from "../../../support/api-support/registr
 import {
   resolveUnaffirmedRegistrationConsent,
   createOwnedUserDisplayName,
+  marketplacePageOrigin,
   type IdentityAuthMutationClient,
 } from "../../../support/api-support/support";
+import { enqueueSignInMethodChanged } from "../../sign-in/api/sign-in-method-notice";
 import { ATTEMPT_STAGES, InvitationAttemptError, type AttemptState } from "../domain/attempt";
 import { beginAttempt, checkpoint, readAttempt, withInvitationAttemptLock } from "./attempt-store";
 import { readInvitationAttemptId } from "./attempt-request";
@@ -269,6 +271,15 @@ export async function acceptInvitationAttempt(
                   label: input.label ?? "",
                 });
               }
+              // Somebody who could sign in already is told of the new way. Whoever this attempt registered
+              // has neither a method nor a confirmed email yet.
+              if (authority.user && (authority.user.emailVerified || authority.user.authMethods.length > 0))
+                await enqueueSignInMethodChanged(db, {
+                  userId: binding.userId,
+                  change: kind === "password" ? "password-set" : "passkey-added",
+                  pageOrigin: marketplacePageOrigin(request),
+                  context,
+                });
             });
           if (kind === "password") {
             const credential = await getPasswordCredentialByUserId(services.db, binding.userId);

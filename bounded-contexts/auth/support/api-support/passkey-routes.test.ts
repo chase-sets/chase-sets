@@ -17,7 +17,7 @@ import {
   type SourceCommitPosition,
 } from "@chase-sets/http/responses";
 import { ROLE_PERMISSIONS, type ResolvedActor } from "@chase-sets/auth-context";
-import { createAuthServicesFake } from "../auth-support/test-support";
+import { createAuthServicesFake, queuedEmails } from "../auth-support/test-support";
 import type { AuthServices } from "../runtime-support/services";
 import { passkeyMatchesChallengeUser, registerPasskeyRoutes, resolvePasskeyRegistrationUserId } from "./passkey-routes";
 import type { AuthApiEnv } from "./support";
@@ -425,6 +425,8 @@ describe("passkey route security", () => {
       expect.stringContaining("INSERT INTO identity_passkey_lookup"),
       expect.arrayContaining(["external_credential", "usr_new", "Passkey"]),
     );
+    expect(dbQuery).not.toHaveBeenCalledWith(expect.stringContaining("auth_identity_user_emails"), expect.anything());
+    expect(queuedEmails(dbQuery.mock.calls)).toEqual([]);
     expect(services.sessions.commandHandler).toHaveBeenCalledWith(
       expect.objectContaining({
         command: expect.objectContaining({
@@ -480,7 +482,11 @@ describe("passkey route security", () => {
         expires_at: new Date(Date.now() + 60_000).toISOString(),
         consumed_at: new Date().toISOString(),
       };
-      vi.mocked(services.db.query).mockResolvedValueOnce({ rows: challenged ? [challenge] : [] });
+      vi.mocked(services.db.query)
+        .mockResolvedValueOnce({ rows: challenged ? [challenge] : [] })
+        .mockImplementation(async (sql) => ({
+          rows: sql.includes("FROM auth_identity_user_emails") ? [{ email: "owner@chasesets.test" }] : [],
+        }));
       if (verified) mockVerifiedRegistration();
       mockRegisterPasskeyCredential.mockResolvedValue({ ok: true });
       mockCreateIdentityAuthRequestClient.mockReturnValue({
@@ -535,6 +541,9 @@ describe("passkey route security", () => {
         credentialId: expect.stringMatching(/^crd_/),
       });
       expect(services.sessions.commandHandler).not.toHaveBeenCalled();
+      expect(queuedEmails(vi.mocked(services.db.query).mock.calls)).toEqual([
+        "owner@chasesets.test: A passkey was added to your Chase Sets account",
+      ]);
     });
 
     it.each<{ name: string; actor: Partial<ResolvedActor>; headers?: Record<string, string>; code: string }>([
