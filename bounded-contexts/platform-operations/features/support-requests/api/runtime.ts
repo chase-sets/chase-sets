@@ -564,6 +564,8 @@ async function getOrderSource(db: PgQueryable, orderId: string): Promise<Support
   return row ? { ...row, affected_line_amounts: row.affected_line_amounts ?? [] } : null;
 }
 
+const supportRequestIdPattern = /^sup_[A-Za-z0-9_-]{1,80}$/;
+
 function assertParticipantRole(order: SupportOrderSource, accountId: string, role: SupportRequesterRole) {
   if (role === "buyer") {
     if (order.buyer_account_id !== accountId) {
@@ -632,8 +634,6 @@ function selectAffectedLineItems(
     return lineItem;
   });
 }
-
-const supportRequestIdPattern = /^sup_[A-Za-z0-9_-]{1,80}$/;
 
 async function requireAccountSupportRequest(db: PgQueryable, supportRequestId: string, accountId: string) {
   const supportRequest = await findAccountSupportRequestRecord(db, supportRequestId, accountId);
