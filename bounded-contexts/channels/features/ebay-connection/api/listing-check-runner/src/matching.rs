@@ -6,7 +6,7 @@ use crate::{
     Refusal,
     census::{Census, Graded, Item, Listing},
     condition,
-    offers::{Observed, Offer},
+    offers::{Blocker, Observed, Offer},
     sha256, sku,
 };
 use chase_sets_channels_desired_state_runner::compose::channel_listing;
@@ -61,7 +61,7 @@ pub struct Link {
 }
 
 impl Link {
-    fn names(&self, offer: &Offer) -> bool {
+    pub(crate) fn names(&self, offer: &Offer) -> bool {
         self.external_listing_id == offer.listing_id
             && self.external_offer_id == offer.offer_id
             && self.variation == offer.variation
@@ -169,6 +169,9 @@ pub struct Row {
     pub status: &'static str,
     pub choices: Vec<Choice>,
     pub leave_key: Option<String>,
+    /// Why it can't be managed, where the listing itself is the reason.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocker: Option<Blocker>,
 }
 
 /// One listing made outside the Inventory API, as the seller sees it.
@@ -459,6 +462,7 @@ impl<'a> Work<'a> {
             status,
             choices: Vec::new(),
             leave_key: None,
+            blocker: None,
         };
         let writable = self.scope.writable;
         let nothing = offer.product.is_none() && row.identity.is_empty() && row.previous.is_none();
@@ -491,7 +495,13 @@ impl<'a> Work<'a> {
             } else {
                 "unsupported"
             };
-            return Ok(shown(status));
+            let blocker = (writable && !row.duplicate && !offer.supported)
+                .then(|| row.observed.blockers.first().copied())
+                .flatten();
+            return Ok(Row {
+                blocker,
+                ..shown(status)
+            });
         }
         if row.previous.is_none() && self.dismissed(&row.dismissal) {
             self.dismissed.push(row.dismissal.clone());
