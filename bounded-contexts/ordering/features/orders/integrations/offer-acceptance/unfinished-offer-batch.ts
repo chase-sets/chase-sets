@@ -99,7 +99,8 @@ export function buildUnfinishedOfferBatchReactionHandlers(
           `SELECT offer_id, acceptance_batch_size, price_currency_code = 'USD' AS orderable
            FROM ordering_offer_acceptance_inputs
            WHERE acceptance_batch_id = $1
-             AND seller_account_id = $2`,
+             AND seller_account_id = $2
+           ORDER BY offer_id ASC`,
           [acceptanceBatchId, sellerAccountId],
         );
         // Ordering only orders Offers in US dollars, so it must not count or wait for any other.
