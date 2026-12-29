@@ -302,6 +302,7 @@ fn the_rules_are_the_incumbent_text() {
                 1,
             ),
             ("value.length > 2048) return false;\n", 1),
+            ("  if (row.version === 2) assertShippedMessage(row);\n", 1),
             (
                 &format!(
                     "      url.protocol === \"https:\" && !url.username && !url.password && !url.port && url.hostname === \"{TRACKING_HOST}\"\n"

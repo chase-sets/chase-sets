@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -620,7 +620,20 @@ it.skipIf(!config)(
         // A lost recovery marker makes the native step replay over the kept
         // rows (replay-only clears no table) and settle revision 1, as the
         // incumbent's own sync does on its target. It puts back a missing row
-        // and leaves each claim and outcome alone.
+        // and leaves each claim and outcome alone, and a letter queued as
+        // version 1, before letters had a link and a message.
+        const old = await native.query<{ operation_id: string; payload: Record<string, unknown> }>(
+          "SELECT operation_id,payload FROM channel_tracking_writeback_operations WHERE payload->>'attemptKey'='l7'",
+        );
+        const { publicUrl: _, ...first } = { ...old.rows[0]!.payload, version: 1 } as Record<string, unknown>;
+        const digest = createHash("sha256")
+          .update(JSON.stringify(first, Object.keys(first).sort()))
+          .digest("hex");
+        await both(
+          "UPDATE channel_tracking_writeback_operations SET payload=$2,payload_digest=$3 WHERE operation_id=$1",
+          [old.rows[0]!.operation_id, JSON.stringify(first), digest],
+        );
+        expect(await letters(native)).toContain("l7|1|no link");
         const whole = await rows(native);
         await both("DELETE FROM channels_ebay_shipments WHERE attempt_key='c2'");
         await both("DELETE FROM channel_tracking_writeback_operations WHERE payload->>'attemptKey'='c3'");

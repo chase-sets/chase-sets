@@ -52,8 +52,8 @@ removed row again, here as in the incumbent.
   tracking number or one of its ids, an array, object or text as a packed
   quantity, and an array as a line id stall the group without writing. The
   incumbent would pass them on as JavaScript coerces them, or quarantine the
-  package if a later order in it throws. Fulfillment's contract types none of
-  them so.
+  package if this or a later order in it throws. Fulfillment's contract types
+  none of them so.
 - An eBay line id is read with `serde_json`, which refuses a few texts that
   `JSON.parse` accepts, such as an unpaired surrogate escape or a number too
   large for a double. Such a line counts as unnamed. The ids Channels writes
@@ -72,8 +72,8 @@ two insert-time clocks, the checkpoint, the ledger and quarantine through:
   repeated try
 - handback in both directions
 - a coerced member, which stalls the native pass alone
-- replay in place over claimed rows with one of each removed, and operator
-  rebuild
+- replay in place over claimed rows and a letter queued as version 1, with one
+  of each kind removed, and operator rebuild
 - throws and a table refusal with their retries, and a replay that stops on
   blocked streams
 

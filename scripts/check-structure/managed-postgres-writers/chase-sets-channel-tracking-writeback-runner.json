@@ -6,6 +6,6 @@
     "examples/channel_tracking_writeback_runner_parity.rs": "f10005efcb3ac2e085578a2ea8c60f4ee48cc851b42fcbd58233ea629bafe4cc",
     "src/lib.rs": "7bec94ecbb10e45291fce6b693cfcfe337b6127283ad2d6fd53a5fd12d63526e",
     "src/postgres.rs": "eded12876602ae8c36245131a367f77aff2ff1eaca4cc2db10a7c8dc83830599",
-    "src/tests.rs": "548fdf56377359dffcd90472490a7694ebdaff6f8813285500bfebe2395b4e9b"
+    "src/tests.rs": "20146c200cdcbeac12cf5311ffef242bd198031d2a5fe81b2faae7dfff51d38a"
   }
 }
