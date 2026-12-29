@@ -105,7 +105,8 @@ describeDb("stock changes that could not be read or shown afterwards", () => {
                 (SELECT count(*) FROM inventory_storage_locations) AS locations`,
       )
     ).rows[0];
-  const total = (itemId: string) => services.items.readCurrentTotal({ accountId: "acc_seller" as never, itemId });
+  const total = async (itemId: string) =>
+    (await services.items.readCurrentStock({ accountId: "acc_seller" as never, itemId })).totalQuantity;
   /** What an earlier release stored for a change or a hold without a reason. */
   const forgetReason = (eventType: string, reason: string) =>
     pools.inventory.query(
