@@ -1030,6 +1030,8 @@ components:
         value: "marketplace.seller-availability-restore-sweep,marketplace.seller-away-window-start-sweep,marketplace.review-window-sweep,marketplace.review-opportunity-reminder-sweep,marketplace.review-opportunity-publication,marketplace.review-opportunity-backfill,settlement.spend-hold-sweep,settlement.seller-funds-release,settlement.account-linkage-closer,pricing.market-rollups-closer"
       - name: "WORKER_NATIVE_IDLE_CHECK"
         value: "native"
+      - name: "WORKER_NATIVE_SCHEDULER"
+        value: "native"
     envOverrides:
       DATABASE_POOL_MAX: "12"
       WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS: "4"
