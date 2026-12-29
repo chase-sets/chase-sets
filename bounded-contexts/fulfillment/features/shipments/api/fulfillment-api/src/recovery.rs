@@ -199,14 +199,14 @@ fn folded(events: &[Row]) -> Result<Shipment, Said> {
 
 /// `fulfillmentMutationKeyDigest` of a shipment's change.
 fn digest(tenant: &str, seller: &str, key: &str) -> String {
-    hex(&format!(
+    hex(format!(
         "shipment-mutation-key/v1\n{tenant}\n{seller}\n{key}"
     ))
 }
 
-/// The SHA-256 of a text.
-pub(crate) fn hex(text: &str) -> String {
-    let digest = Sha256::digest(text);
+/// The SHA-256 of a text or of bytes.
+pub(crate) fn hex(of: impl AsRef<[u8]>) -> String {
+    let digest = Sha256::digest(of);
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 

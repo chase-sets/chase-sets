@@ -2,7 +2,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresEventStore, type PgPoolClient } from "@chase-sets/event-core-postgres";
 import { atOnce, type Bench } from "./bench";
 import { accounts, id, refusal, type Caller, type CallerName } from "./callers";
-import { holding, trap, until } from "./collections-failures";
+import { holding, trap, until, type Caught } from "./collections-failures";
 import { send, type Ask } from "./compare";
 import { sides, type Side } from "./databases";
 import { admin, memberships } from "./fulfillment-operated";
@@ -18,7 +18,7 @@ const unshippedOf = (account: string) => `/operations/accounts/${account}/unship
 export const operatorReads = [supportOf(accounts.owner), unshippedOf(accounts.owner)];
 
 const stored = (bench: Bench) => held.events(bench, "native", context);
-const everywhere = async ({ databases }: Bench, sql: string, values: readonly unknown[] = []) => {
+export const everywhere = async ({ databases }: Bench, sql: string, values: readonly unknown[] = []) => {
   for (const side of sides) await databases.on(side, context).query(sql, [...values]);
 };
 const put = ({ at }: Bench, path: string, body: unknown, caller: CallerName = "owner", list?: string): Ask =>
@@ -33,7 +33,7 @@ type Told = Readonly<Record<string, unknown>>;
 type Refused = Readonly<{ error: Readonly<{ code: string; field?: string }> }>;
 
 /** Compares an answer, and looks at the code the native side refuses with. */
-async function refused(bench: Bench, name: string, status: number, code: string, ask: Ask, field?: string) {
+export async function refused(bench: Bench, name: string, status: number, code: string, ask: Ask, field?: string) {
   const { native } = await bench.compare.same(name, status, ask);
   if (native.status !== status) return;
   const { error } = native.json<Refused>();
@@ -54,7 +54,7 @@ async function nobodyElse(bench: Bench, path: string, body: unknown, refuses: (c
 }
 
 /** What is no object, and what only one host reads as JSON: half of a surrogate pair, and a number no double holds. */
-const noObject = ["", "{", "null", "[]", '"x"', "7", "[1,]", '{"later":"\\ud800"}', '{"later":1e999}'];
+export const noObject = ["", "{", "null", "[]", '"x"', "7", "[1,]", '{"later":"\\ud800"}', '{"later":1e999}'];
 
 /** How an account's channel orders are to ship. */
 export async function choices(bench: Bench) {
@@ -567,8 +567,6 @@ export async function choicesHeldUp(bench: Bench) {
 
 /** The host dies before or while a choice is stored. */
 export async function choicesCut(bench: Bench) {
-  const { compare, databases } = bench;
-  const native = databases.on("native", context);
   const place = (list: string) => put(bench, setup.guest, prepaid, "nobody", list);
   const begin = (n: number) =>
     operating(bench, {
@@ -584,31 +582,37 @@ export async function choicesCut(bench: Bench) {
     ["a support", begin(1), held.inserted(allowed), 503],
     ["the commit of a place", place("anon_commit"), held.committing(placed), 200],
     ["the commit of a support", begin(2), held.committing(allowed), 200],
-  ] as const) {
-    const isStored = other === 200;
-    const undo = [await trap(native, !isStored, write)];
-    if (!isStored) undo.push(await trap(databases.on("typescript", context), true, write));
-    await compare.alone(`the other side at ${name}`, "typescript", request, "front", other);
-    await holding(native, async (caught) => {
-      const answer = send(bench.native().port, request).then(
-        ({ status }) => `answered ${status}`,
-        () => null,
-      );
-      await caught();
-      await bench.native().stop("SIGKILL");
-      compare.note(`the caller of the host that died at ${name}`, await answer);
-    });
-    await until("the end of the write", async () => {
-      const busy = await native.query<{ busy: boolean }>(
-        "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE usename = 'platform_api_native' AND datname = current_database() AND state <> 'idle') AS busy",
-      );
-      return busy.rows[0]?.busy === false;
-    });
-    for (const drop of undo) await drop();
-    await bench.restart();
-    await held.align(bench, context);
-    for (const door of ["front", "back"] as const) await compare.same(`${name} again, ${door}`, 200, request, { door });
-  }
+  ] as const)
+    await cut(bench, name, request, write, other);
+}
+
+/** The native host dies at a write. The other side answers `other` to the same: 200 if both store it. */
+export async function cut(bench: Bench, name: string, request: Ask, write: Caught, other: number) {
+  const { compare, databases } = bench;
+  const native = databases.on("native", context);
+  const isStored = other === 200;
+  const undo = [await trap(native, !isStored, write)];
+  if (!isStored) undo.push(await trap(databases.on("typescript", context), true, write));
+  await compare.alone(`the other side at ${name}`, "typescript", request, "front", other);
+  await holding(native, async (caught) => {
+    const answer = send(bench.native().port, request).then(
+      ({ status }) => `answered ${status}`,
+      () => null,
+    );
+    await caught();
+    await bench.native().stop("SIGKILL");
+    compare.note(`the caller of the host that died at ${name}`, await answer);
+  });
+  await until("the end of the write", async () => {
+    const busy = await native.query<{ busy: boolean }>(
+      "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE usename = 'platform_api_native' AND datname = current_database() AND state <> 'idle') AS busy",
+    );
+    return busy.rows[0]?.busy === false;
+  });
+  for (const drop of undo) await drop();
+  await bench.restart();
+  await held.align(bench, context);
+  for (const door of ["front", "back"] as const) await compare.same(`${name} again, ${door}`, 200, request, { door });
 }
 
 const crowded = 12;

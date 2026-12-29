@@ -580,7 +580,7 @@ export const nativeApiContexts = {
 export const nativeApiStagingContexts = {
   ...nativeApiContexts,
   channels: ["fulfillment", "inventory", "ordering", "settlement"],
-  fulfillment: ["channels", "identity", "ordering"],
+  fulfillment: ["catalog", "channels", "identity", "inventory", "ordering"],
   "platform-operations": [],
   pricing: ["catalog", "marketplace", "commercial-terms"],
   "public-presence": [],

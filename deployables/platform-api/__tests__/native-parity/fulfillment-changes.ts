@@ -9,6 +9,7 @@ import type { Seen, Subscribed } from "./freshness";
 import { operatorReads } from "./fulfillment-choices";
 import { noted, parcels, sellerWords } from "./fulfillment-fixtures";
 import { key } from "./fulfillment-histories";
+import { readyPicks } from "./fulfillment-picks";
 import { bySide, commandCenter, packingSlips, received, sent } from "./fulfillment-reads";
 import { intakeReads } from "./fulfillment-returns";
 import { channelPreferences, listHeader, recovery, setup } from "./fulfillment-settings";
@@ -92,7 +93,7 @@ const reading =
 /** Reads that wait for the shipments alone, and those that wait for all Fulfillment follows. */
 const exact = [sent(101), commandCenter, packingSlips(id("shp", 101)), recovery(101)];
 const whole = [
-  ...[bySide.bought, received(1), bySide.sold, channelPreferences, setup.account, setup.guest],
+  ...[bySide.bought, received(1), bySide.sold, readyPicks, channelPreferences, setup.account, setup.guest],
   ...intakeReads,
   ...operatorReads,
 ];
@@ -163,7 +164,7 @@ export async function relayed(bench: Bench) {
   const relay = { relayed: true };
   const post = { method: "POST", body: {} };
   for (const [name, status, ask] of [
-    ["what is to be picked", 401, at("/account/sales/channel-picks/ready", "nobody")],
+    ["a package that is sent", 401, at("/account/sales/channel-postage/packages/ship", "nobody", post)],
     ["a picture of a return", 401, at("/operations/return-intake/evidence/evidence-1", "nobody")],
     ["a return that is taken in", 401, at(`/operations/return-intake/${id("rsh", 1)}/complete`, "nobody", post)],
     ["a label that is bought", 400, at(`${sent(101)}/label/purchase`, "nobody", post)],
@@ -200,6 +201,7 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["fulfillment_postage_provider_events", "provider_event_id"],
     ["fulfillment_shipment_tenant_resolutions", "shipment_id"],
     ["fulfillment_payment_fraud_review_holds", "provider_review_id"],
+    ["fulfillment_channel_fulfillment_record_tenant_resolutions", "channel_fulfillment_record_id"],
     ["fulfillment_return_shipment_operator_pages", "return_shipment_id"],
     ["fulfillment_unidentified_return_package_pages", "unidentified_package_id"],
     ["event_store_streams", "stream_id"],

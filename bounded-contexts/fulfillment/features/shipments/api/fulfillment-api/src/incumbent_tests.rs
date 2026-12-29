@@ -5,7 +5,7 @@
 use crate::{
     CONTEXT, changes, command_center, intake,
     packing::{self, Command},
-    preferences, recovery, returns,
+    pick_list, pick_queue, pick_session, pick_sources, preferences, recovery, returns,
     routes::{MANAGES, RECOVERS, TAKE_IN, TAKES_IN},
     shipments,
 };
@@ -25,6 +25,30 @@ const SHIPMENT: &str = include_str!("../../../domain/domain.ts");
 const RULES: &str = include_str!("../../../domain/common.ts");
 const LABEL_WORK: &str = include_str!("../../../read-model/postage-operation-authority.ts");
 const PICKS: &str = include_str!("../../../../channel-fulfillment/api/pick-route.ts");
+const PICK_SESSION: &str = include_str!("../../../../channel-fulfillment/api/pick-session.ts");
+const PICK_CONTRACT: &str = include_str!("../../../../channel-fulfillment/api/pick-contract.ts");
+const PICK_QUEUE: &str = include_str!("../../../../channel-fulfillment/read-model/pick-queue.ts");
+const PICK_SUMMARY: &str =
+    include_str!("../../../../channel-fulfillment/read-model/pick-projection.ts");
+const PICK_ORDERS: &str = include_str!("../../../../channel-fulfillment/read-model/pick-orders.ts");
+const PICK_LIST: &str = include_str!("../../../../channel-fulfillment/read-model/pick-list.ts");
+const CARDS: &str = include_str!("../../../../channel-fulfillment/read-model/card-details.ts");
+const SNAPSHOT: &str = include_str!("../../../../channel-fulfillment/integrations/snapshot.ts");
+const PRODUCTS: &str =
+    include_str!("../../../../../../catalog/features/product-measures/read-model/pick-products.ts");
+const ALIASES: &str = include_str!(
+    "../../../../../../catalog/features/catalog-items/read-model/display-alias-policy.ts"
+);
+const ALIAS_STATES: &str =
+    include_str!("../../../../../../catalog/features/alias-equivalence/domain/alias.ts");
+const SKU_WORDS: &str = include_str!(
+    "../../../../../../../contracts/tcgplayer-market-observations/option-vocabulary.ts"
+);
+const SEED: &str = include_str!("../../../../../../../contracts/catalog-seed/ids.ts");
+const SKU_LINKS: &str =
+    include_str!("../../../../../../inventory/features/channel-sku-links/read-model/store.ts");
+const LOCATIONS: &str =
+    include_str!("../../../../../../inventory/features/storage-locations/read-model/queries.ts");
 const POSTAGE: &str = include_str!("../../../../channel-fulfillment/api/postage-route.ts");
 const PACKAGES: &str = include_str!("../../../../channel-fulfillment/api/package-route.ts");
 const PREFERENCES: &str =
@@ -858,6 +882,105 @@ fn the_typescript_is_the_one_this_follows() {
             "\n};\n",
             0x7674_9314_1304_b6d9,
         ),
+        (PICKS, "function isSelection(", "", 0x98a3_071b_182d_3ed8),
+        (PICK_SESSION, "const prefix =", "", 0x7d46_ea02_fdae_c805),
+        (
+            PICK_CONTRACT,
+            "export const pickSorts",
+            "\n",
+            0x1338_20bd_723c_f358,
+        ),
+        (PICK_QUEUE, "const pageSize =", "", 0xf7fb_5392_fba9_d049),
+        (
+            PICK_SUMMARY,
+            "export const pickRepairDue",
+            "\n// Build only",
+            0x2c68_dcd8_39f3_41aa,
+        ),
+        (
+            PICK_ORDERS,
+            "async function readRecordEntry(",
+            "\n/**\n * Which of these records",
+            0xa0dc_b737_4b47_38ec,
+        ),
+        (
+            PICK_ORDERS,
+            "export async function readChannelRecords(",
+            "\n}\n",
+            0xf023_dc89_dd95_1820,
+        ),
+        (
+            PICK_ORDERS,
+            "async function resolveOrders(",
+            "",
+            0xfba4_4679_0dea_3597,
+        ),
+        (
+            PICK_LIST,
+            "export function productKey(",
+            "",
+            0x5b26_aff4_8f1b_5cc1,
+        ),
+        (
+            CARDS,
+            "export function listedCard(",
+            "\n}\n",
+            0x8d89_bb0c_4840_93e1,
+        ),
+        (
+            SNAPSHOT,
+            "export function readChannelRecordSnapshot(",
+            "",
+            0xaeae_c506_6ed4_a7f4,
+        ),
+        (
+            CHANNEL_ORDERS,
+            "export async function listReadyChannelPickOrders(",
+            "\nexport async function listUnshippedChannelOrders(",
+            0xc8ed_bc1a_ba04_1b8e,
+        ),
+        (
+            CHANNEL_ORDERS,
+            "function acceptedSku(",
+            "",
+            0xef04_8386_52dd_88d5,
+        ),
+        (
+            PRODUCTS,
+            "const conditionCodes =",
+            "",
+            0x0cb1_1bd6_3e42_b9f8,
+        ),
+        (
+            ALIASES,
+            "const ENGLISH_LANGUAGE_PREFIX",
+            "\nexport async function loadCatalogItemDisplayAlias(",
+            0xaf00_56c0_06bd_5946,
+        ),
+        (
+            ALIAS_STATES,
+            "export const CATALOG_ALIAS_PUBLISHABLE_REVIEW_STATES",
+            ";\n",
+            0x5a15_eca8_fceb_822c,
+        ),
+        (
+            SKU_WORDS,
+            "export const tcgplayerConditionSynonyms",
+            "];\n",
+            0x115f_b5c9_de70_5442,
+        ),
+        (
+            SKU_LINKS,
+            "export async function readChannelSkuLabels(",
+            "\n}\n",
+            0xfd3b_bdf2_1fa7_d857,
+        ),
+        (
+            LOCATIONS,
+            "export async function getStorageLocation(",
+            "\n}\n",
+            0x01b2_1a92_f916_9f38,
+        ),
     ];
     let changed: Vec<String> = pins
         .iter()
@@ -942,13 +1065,10 @@ fn what_can_happen_to_a_return_is_named() {
 
 const BASE: &str = "/api/marketplace";
 
-/// What the TypeScript still answers. It buys, prices and gives back postage, keeps files, and does all
-/// that also reads or locks another context's data.
-const LEFT: [&str; 29] = [
-    "GET /api/marketplace/account/sales/channel-picks/ready",
+/// What the TypeScript still answers. It buys, prices and gives back postage, sends off the packages of
+/// channel orders and keeps files.
+const LEFT: [&str; 26] = [
     "GET /api/marketplace/operations/return-intake/evidence/{attachmentId}",
-    "POST /api/marketplace/account/sales/channel-picks/preview",
-    "POST /api/marketplace/account/sales/channel-picks/session",
     "POST /api/marketplace/account/sales/channel-postage/batch",
     "POST /api/marketplace/account/sales/channel-postage/buy",
     "POST /api/marketplace/account/sales/channel-postage/check",
@@ -1214,6 +1334,15 @@ fn a_caller_reads_the_same_words() {
             assert_eq!(words.matches(&line).count(), 1, "{key}");
         }
     }
+    let picks = [
+        &pick_list::WORDS[..],
+        &pick_queue::WORDS,
+        &pick_session::WORDS,
+    ];
+    for (key, told) in picks.into_iter().flatten() {
+        let line = format!("\"fulfillment.features.channelFulfillment.picks.{key}\": \"{told}\",");
+        assert_eq!(words.matches(&line).count(), 1, "{key}");
+    }
     said("shipment.not.found", shipments::NOT_FOUND);
     said("shipment.not.found.2", shipments::NOT_FOUND);
     said("packing.slips.require.shipments", shipments::NO_SLIPS);
@@ -1259,5 +1388,28 @@ fn a_change_is_called_the_same() {
             let of = format!("{field}: params.{field}");
             assert!(made.contains(&of), "{kind} {field}");
         }
+    }
+}
+
+/// What TCGplayer calls each condition, and the fields of a card that Catalog's own seed names.
+#[test]
+fn a_card_is_known_by_the_same_words() {
+    let groups = part(SKU_WORDS, "export const tcgplayerConditionSynonyms", "];\n");
+    let mut told = BTreeSet::new();
+    for group in groups.split("optionKey: ").skip(1) {
+        let mut words = group.split('"').skip(1).step_by(2);
+        let code = words.next().unwrap();
+        told.extend(words.map(|word| (word.to_lowercase(), code)));
+    }
+    let known = pick_sources::CONDITIONS.map(|(word, code)| (word.to_owned(), code));
+    assert_eq!(BTreeSet::from(known), told);
+    for (name, id) in [
+        ("cardNumber", "fld_seed_card_number"),
+        ("set", "fld_seed_set"),
+        ("expansion", "fld_seed_expansion"),
+        ("cardVariant", "fld_seed_card_variant"),
+    ] {
+        let line = format!(" {name}: \"{id}\" as SeedFieldId,");
+        assert_eq!(SEED.matches(&line).count(), 1, "{name}");
     }
 }

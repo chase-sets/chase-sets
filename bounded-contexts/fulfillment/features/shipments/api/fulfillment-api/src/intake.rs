@@ -225,7 +225,7 @@ pub async fn correct(db: &Pool, call: Call) -> Result<Answer, Failed> {
     };
     let body = body.ok_or_else(thrown)?;
     let facility = said_of(&body, "facilityId")?;
-    let mut found = returns::named(db, call.params.get("id"), &facility).await?;
+    let mut found = returns::named(db, call.params.get("returnShipmentId"), &facility).await?;
     if found.len() != 1 {
         let status = StatusCode::NOT_FOUND;
         return Ok(Answer::error(status, "not_found", NO_RETURN));
@@ -324,7 +324,7 @@ pub async fn reconcile(db: &Pool, call: Call) -> Result<Answer, Failed> {
         Ok(body) => coerce::parse(&body).ok_or_else(thrown)?,
         Err(refused) => return Ok(refused),
     };
-    let package = call.params.get("id");
+    let package = call.params.get("unidentifiedPackageId");
     let pages = all(db, PACKAGE, &[Bind::Text(package)]).await?;
     let Some(page) = pages.first() else {
         let status = StatusCode::NOT_FOUND;

@@ -6,6 +6,7 @@ import type { ContextUrls } from "./databases";
 import { noteEvents } from "./freshness";
 import { addressWords, historied, seedHistories } from "./fulfillment-histories";
 import { channelRecords, seedChannelOrders, seedOperator } from "./fulfillment-operated";
+import { pickEvents, seedPicks } from "./fulfillment-picked";
 import { returnEvents, returnSecrets, seedReturns } from "./fulfillment-returns";
 import { composeTypeScriptApi } from "./hosts";
 import { ago, day, hour, minute } from "./times";
@@ -24,7 +25,7 @@ export const agentToken = `ucp_at_${randomBytes(24).toString("base64url")}`;
 const unknown = id("acc", 999);
 
 /** How many of those events say something. */
-const told = { fulfillment: historied + returnEvents + channelRecords, identity: 1 };
+const told = { fulfillment: historied + returnEvents + channelRecords + pickEvents, identity: 1 };
 /** How many events each context has that Fulfillment follows. */
 export const noted = {
   identity: 2,
@@ -365,6 +366,7 @@ export async function seedFulfillment(urls: ContextUrls): Promise<Fixture> {
     await seedHistories(api.pools.fulfillment);
     await seedReturns(api.pools.fulfillment);
     await seedChannelOrders(api.pools.channels, api.pools.fulfillment);
+    await seedPicks(api.pools);
     await seedOperator(api.pools.identity);
     for (const source of Object.keys(noted) as (keyof typeof noted)[])
       await noteEvents(

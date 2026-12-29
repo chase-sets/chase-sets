@@ -457,7 +457,10 @@ mod tests {
         let of =
             |version: Value, set: &Value| asked(&json!({ "version": version, "preferences": set }));
         let (version, preferences) = of(json!(4.0), &set).unwrap();
-        assert_eq!((version, preferences.told()), (4.0, set.clone()));
+        assert_eq!(
+            (version, stringify(&preferences.told())),
+            (4.0, stringify(&set))
+        );
         for version in [json!("4"), json!(-1), json!(1.5), json!(1e300), Value::Null] {
             assert_eq!(of(version.clone(), &set), None, "{version}");
         }
