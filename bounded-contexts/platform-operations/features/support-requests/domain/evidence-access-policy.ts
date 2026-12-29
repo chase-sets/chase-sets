@@ -25,6 +25,23 @@ export type EvidenceAccessDecision = Readonly<{
   assignment: ResolvedActorCapabilityAssignment | null;
 }>;
 
+/** Actions only support staff take on a case; everything else a buyer or seller may do too. */
+const STAFF_ACTIONS: ReadonlySet<EvidenceAccessAction> = new Set([
+  "audit-read",
+  "submit-operations",
+  "cleanup-request",
+]);
+
+function isStaff(action: EvidenceAccessAction, actor: ResolvedActor): boolean {
+  const verb = action === "download" || action === "audit-read" ? "view" : "manage";
+  return actor.permissions.includes(`support.platform.${verb}`);
+}
+
+/** Whether a staff action is refused whatever the case says, so that the case need not be read. */
+export function isRefusedForAnyCase(action: EvidenceAccessAction, actor: ResolvedActor | null): boolean {
+  return STAFF_ACTIONS.has(action) && (!actor || !isStaff(action, actor));
+}
+
 export function decideEvidenceAccess(
   action: EvidenceAccessAction,
   actor: ResolvedActor | null,
@@ -55,8 +72,10 @@ export function decideEvidenceAccess(
     assignment,
   });
   if (!actor) return deny("authentication-required", 401);
-  const permission = action === "download" || action === "audit-read" ? "support.view" : "support.manage";
-  if (!actor.permissions.includes(permission)) return deny("base-permission-required", 403);
+  const verb = action === "download" || action === "audit-read" ? "view" : "manage";
+  const staff = isStaff(action, actor);
+  if (STAFF_ACTIONS.has(action) ? !staff : !actor.permissions.includes(`support.${verb}`))
+    return deny("base-permission-required", 403);
   if (!state.supportRequestId) return deny("case-not-found", 404);
   const participant = participation === "buyer" || participation === "seller";
   if (action === "submit-participant") {
@@ -64,7 +83,9 @@ export function decideEvidenceAccess(
       ? { decision: "allowed", reason: "participant", status: 200, participation, assignment }
       : deny("case-not-found", 404);
   }
-  if (assignment) return { decision: "allowed", reason: "any-case-grant", status: 200, participation, assignment };
+  // An any-case assignment widens what support staff may open; it makes nobody staff.
+  if (assignment && staff)
+    return { decision: "allowed", reason: "any-case-grant", status: 200, participation, assignment };
   if (participant && action !== "audit-read" && action !== "submit-operations" && action !== "cleanup-request") {
     return { decision: "allowed", reason: "participant", status: 200, participation, assignment };
   }

@@ -1,4 +1,5 @@
 import type { AggregateDecider, AggregateEvolver, DomainEvent } from "@chase-sets/event-core";
+import { isIsoInstant } from "@chase-sets/primitives/iso-utc-timestamp";
 
 export type PricingRecommendationState = Readonly<{
   recommendationId: string | null;
@@ -90,12 +91,16 @@ export type MarkRecommendationAppliedCommand = Readonly<{
   type: "MarkRecommendationApplied";
   appliedListingId: string;
   appliedAt: string;
+  /** The recommended price that was applied. Nothing is recorded when a newer price has been recommended since. */
+  priceAmount?: number;
 }>;
 
 export type MarkRecommendationFailedCommand = Readonly<{
   type: "MarkRecommendationFailed";
   errorMessage: string;
   failedAt: string;
+  /** The recommended price that was refused. Nothing is recorded when a newer price has been recommended since. */
+  priceAmount?: number;
 }>;
 
 export type DismissRecommendationCommand = Readonly<{
@@ -232,6 +237,10 @@ function positiveQuantity(value: number | null | undefined) {
   return value;
 }
 
+function recommendsAnotherPrice(state: PricingRecommendationState, priceAmount: number | undefined) {
+  return priceAmount !== undefined && state.recommendedListAmount?.toFixed(2) !== priceAmount.toFixed(2);
+}
+
 export const decidePricingRecommendation: AggregateDecider<
   PricingRecommendationState,
   PricingRecommendationCommand,
@@ -258,6 +267,9 @@ export const decidePricingRecommendation: AggregateDecider<
     case "PublishRecommendation":
       if (!state.recommendationId) {
         throw new Error("Cannot publish recommendation before recording a market price snapshot.");
+      }
+      if (!isIsoInstant(command.publishedAt)) {
+        throw new Error("Recommendation publish time must be an ISO timestamp.");
       }
       return [
         {
@@ -318,7 +330,7 @@ export const decidePricingRecommendation: AggregateDecider<
       if (!state.recommendationId) {
         throw new Error("Recommendation must exist before it can be applied.");
       }
-      if (state.status === "applied") {
+      if (state.status === "applied" || recommendsAnotherPrice(state, command.priceAmount)) {
         return [];
       }
       return [
@@ -335,7 +347,11 @@ export const decidePricingRecommendation: AggregateDecider<
       if (!state.recommendationId) {
         throw new Error("Recommendation must exist before failure can be recorded.");
       }
-      if (state.status === "applied" || state.status === "dismissed") {
+      if (
+        state.status === "applied" ||
+        state.status === "dismissed" ||
+        recommendsAnotherPrice(state, command.priceAmount)
+      ) {
         return [];
       }
       return [

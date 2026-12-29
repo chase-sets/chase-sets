@@ -24,7 +24,7 @@ promiseTable:
 ---
 ## Is Chase Sets live yet?
 
-Not yet. Trading is by invitation. You can join the waitlist to request early access, and invitations go out in numbered beta waves. Joining the waitlist does not guarantee an invitation, and no launch or wave dates are promised.
+Not yet. Trading isn't open yet. When it opens, it starts by invitation. You can join the waitlist to request early access, and invitations go out in numbered beta waves. Joining the waitlist does not guarantee an invitation, and no launch or wave dates are promised.
 
 ## Where can sellers review fees?
 
@@ -32,7 +32,7 @@ The current [marketplace sales fee schedule](/sales-fees) explains the standard 
 
 ## How does shipping work?
 
-Checkout shows the shipping method, estimate, items from the same seller, and any earned shipping allowance before payment. Sellers buy USPS labels in-product with tracking attached automatically; [Shipping requirements](/help/selling/shipping-requirements) covers evidence tiers, signature and insurance thresholds, and address handling.
+Checkout shows the shipping method, estimate, items from the same seller, and any earned shipping allowance before payment. Sellers buy USPS labels in-product. Parcels get tracking automatically; low-value cards sent as letter mail have no tracking. [Shipping requirements](/help/selling/shipping-requirements) covers evidence tiers, signature and insurance thresholds, and address handling.
 
 ## When do sellers get paid?
 

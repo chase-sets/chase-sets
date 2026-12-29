@@ -1,14 +1,10 @@
 import type { AggregateDecider, AggregateEvolver, DomainEvent } from "@chase-sets/event-core";
 import { centsToMoneyAmount, tryMoneyToCents } from "@chase-sets/primitives/money";
-
-function assert(condition: unknown, message: string): asserts condition {
-  if (!condition) {
-    throw new Error(message);
-  }
-}
+import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
+import { assertDiscovery } from "../../../support/runtime-support/domain-error";
 
 function assertNever(value: never): never {
-  throw new Error(`Unhandled variant: ${JSON.stringify(value)}`);
+  throw new Error(unhandledVariantMessage(value));
 }
 
 export type ProductAlertMarketSide = "listing" | "offer";
@@ -102,14 +98,14 @@ export const decideProductAlert: AggregateDecider<ProductAlertState, ProductAler
 ) => {
   switch (command.type) {
     case "CreateProductAlert":
-      assert(state.alertId === null, "Product Alert already exists.");
+      assertDiscovery(state.alertId === null, "Product Alert already exists.");
       const thresholdAmount = normalizeOptionalMoney(command.thresholdAmount);
       const thresholdCurrencyCode = normalizeOptionalText(command.thresholdCurrencyCode)?.toUpperCase() ?? null;
-      assert(
+      assertDiscovery(
         (thresholdAmount === null) === (thresholdCurrencyCode === null),
         "Product Alert threshold must include both amount and currency.",
       );
-      assert(
+      assertDiscovery(
         thresholdCurrencyCode === null || /^[A-Z]{3}$/.test(thresholdCurrencyCode),
         "Product Alert threshold currency must be a three-letter ISO-4217 code.",
       );
@@ -142,7 +138,7 @@ export const decideProductAlert: AggregateDecider<ProductAlertState, ProductAler
       }
       return [{ type: "discovery.product-alert.resumed", data: {} }];
     case "DeleteProductAlert":
-      assert(state.alertId !== null, "Product Alert must be created first.");
+      assertDiscovery(state.alertId !== null, "Product Alert must be created first.");
       if (state.status === "deleted") {
         return [];
       }
@@ -183,18 +179,18 @@ export function productAlertStreamId(alertId: string) {
 }
 
 function requireActiveOrPausedAlert(state: ProductAlertState) {
-  assert(state.alertId !== null, "Product Alert must be created first.");
-  assert(state.status !== "deleted", "Deleted Product Alerts cannot be changed.");
+  assertDiscovery(state.alertId !== null, "Product Alert must be created first.");
+  assertDiscovery(state.status !== "deleted", "Deleted Product Alerts cannot be changed.");
 }
 
 function normalizeMarketSide(value: ProductAlertMarketSide) {
-  assert(value === "listing" || value === "offer", "Product Alert market side is invalid.");
+  assertDiscovery(value === "listing" || value === "offer", "Product Alert market side is invalid.");
   return value;
 }
 
 function normalizeRequiredText(value: string, message: string) {
   const normalized = value.trim();
-  assert(normalized.length > 0, message);
+  assertDiscovery(normalized.length > 0, message);
   return normalized;
 }
 
@@ -208,9 +204,9 @@ function normalizeOptionalMoney(value: string | null | undefined) {
   if (normalized === null) {
     return null;
   }
-  assert(/^\d+(\.\d{1,2})?$/.test(normalized), "Price threshold must be a valid decimal.");
+  assertDiscovery(/^\d+(\.\d{1,2})?$/.test(normalized), "Price threshold must be a valid decimal.");
   const cents = tryMoneyToCents(normalized);
-  assert(cents !== null, "Price threshold must be a valid decimal.");
+  assertDiscovery(cents !== null, "Price threshold must be a valid decimal.");
   return centsToMoneyAmount(cents);
 }
 

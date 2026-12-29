@@ -11,32 +11,16 @@ import {
 
 const configuredAdminEmail = process.env.CATALOG_ADMIN_E2E_EMAIL?.trim() ?? "";
 const configuredAdminPassword = process.env.CATALOG_ADMIN_E2E_PASSWORD?.trim() ?? "";
-function resolveBrowserE2ePlatformAdminAccount() {
-  const shard = String(process.env.BROWSER_E2E_ADMIN_SHARD ?? "").trim();
-  if (/^\d+$/.test(shard) && Number(shard) > 0) {
-    const suffix = `s${Number(shard)}`;
-    return {
-      email: `browser-e2e-platform-admin-${suffix}@chasesets.test`,
-      password: `browser-e2e-platform-admin-password-${suffix}`,
-    };
-  }
-  return {
-    email: process.env.PLATFORM_ADMIN_EMAIL || "browser-e2e-platform-admin@chasesets.test",
-    password: process.env.PLATFORM_ADMIN_PASSWORD || "browser-e2e-platform-admin-password",
-  };
-}
 const adminAccount = {
   email: configuredAdminEmail || "demo@chasesets.test",
   password: configuredAdminPassword || "demo1234",
 };
+if (Boolean(configuredAdminEmail) !== Boolean(configuredAdminPassword)) {
+  throw new Error("CATALOG_ADMIN_E2E_EMAIL and CATALOG_ADMIN_E2E_PASSWORD must be configured together.");
+}
 export const platformAdminAccount = {
-  ...(configuredAdminEmail || configuredAdminPassword
-    ? configuredAdminEmail && configuredAdminPassword
-      ? { email: configuredAdminEmail, password: configuredAdminPassword }
-      : (() => {
-          throw new Error("CATALOG_ADMIN_E2E_EMAIL and CATALOG_ADMIN_E2E_PASSWORD must be configured together.");
-        })()
-    : resolveBrowserE2ePlatformAdminAccount()),
+  email: configuredAdminEmail || "browser-e2e-platform-admin@chasesets.test",
+  password: configuredAdminPassword || "browser-e2e-platform-admin-password",
 };
 const authApiTimeoutMs = 90_000;
 const pageReadyTimeoutMs = 90_000;

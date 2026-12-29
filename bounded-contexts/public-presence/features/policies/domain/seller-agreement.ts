@@ -51,7 +51,7 @@ export const sellerAgreementPolicyArtifact: SellerAgreementPolicyArtifact = {
         productTruthRefs: [
           "bounded-contexts/settlement/features/payout-readiness/domain/setup-progress.ts:4-15 (payout-setup requirement groups, including identity-and-business)",
           "bounded-contexts/settlement/features/payout-readiness/domain/setup-progress.ts:83,186 (identity-and-business requirement id)",
-          "bounded-contexts/identity/features/accounts/domain/domain.ts:82-85,220-222 (SuspendAccount command and active-only precondition)",
+          "bounded-contexts/identity/features/accounts/domain/domain.ts:83-86,221-223 (SuspendAccount command and active-only precondition)",
           "bounded-contexts/platform-operations/features/risk-alerts/read-model/projection.ts:113-195,200-283 (partial velocity/threshold signals, per #5685's INFORM findings)",
         ],
         openQuestions: [
@@ -74,7 +74,7 @@ export const sellerAgreementPolicyArtifact: SellerAgreementPolicyArtifact = {
             assertion:
               "An account-level suspend/reactivate capability exists and is available as the mechanism behind any verification-driven suspension.",
             evidenceRef:
-              "bounded-contexts/identity/features/accounts/domain/domain.ts:82-89,220-245 (SuspendAccount/ReactivateAccount commands and preconditions)",
+              "bounded-contexts/identity/features/accounts/domain/domain.ts:83-90,221-246 (SuspendAccount/ReactivateAccount commands and preconditions)",
           },
           {
             assertion:
@@ -97,8 +97,8 @@ export const sellerAgreementPolicyArtifact: SellerAgreementPolicyArtifact = {
         productTruthRefs: [
           "bounded-contexts/marketplace/features/listing-evidence-policy/domain/policy.ts:535-646 (photo requirements for top raw conditions and graded listings; seller-trust price gating)",
           "bounded-contexts/marketplace/features/listings/domain/listing-evidence-readiness.test.ts (publication blocked until evidence/seller-trust requirements are satisfied)",
-          'bounded-contexts/marketplace/features/listings/api/runtime.ts:2109-2112 (start with createListingOnce: missing account-owned Inventory supply raises MarketplaceListingDomainError with code inventory-item-not-found and message "Inventory item not found.")',
-          "bounded-contexts/marketplace/features/listings/api/runtime.ts:1860-1890 (Inventory supply row upsert persists catalog_catalog_item_id from params.catalogItemId)",
+          'bounded-contexts/marketplace/features/listings/api/runtime.ts:2168-2171 (start with createListingOnce: missing account-owned Inventory supply raises MarketplaceListingDomainError with code inventory-item-not-found and message "Inventory item not found.")',
+          "bounded-contexts/marketplace/features/listings/api/runtime.ts:1918-1948 (Inventory supply row upsert persists catalog_catalog_item_id from params.catalogItemId)",
           "bounded-contexts/public-presence/features/help/domain/articles/condition-and-photo-standards.en.md",
         ],
         openQuestions: [],
@@ -106,7 +106,7 @@ export const sellerAgreementPolicyArtifact: SellerAgreementPolicyArtifact = {
           {
             assertion:
               "Listings can only be created against an existing catalog entry; there is no free-text or off-catalog listing path.",
-            evidenceRef: "bounded-contexts/marketplace/features/listings/api/runtime.ts:2109-2112,1860-1890",
+            evidenceRef: "bounded-contexts/marketplace/features/listings/api/runtime.ts:2168-2171,1918-1948",
           },
           {
             assertion:
@@ -161,7 +161,7 @@ export const sellerAgreementPolicyArtifact: SellerAgreementPolicyArtifact = {
           "bounded-contexts/commercial-terms/features/marketplace-sales-fee/domain/policy.ts (commercial-terms.marketplace-sales-fee-schedule)",
           "bounded-contexts/commercial-terms/features/checkout-processing-fee/domain/policy.ts (commercial-terms.checkout-processing-fee)",
           "bounded-contexts/settlement/features/payouts/domain/payout-policy.ts (settlement.payout-fee; quotePayoutFee)",
-          "bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts:883-918 (Settlement net payout and Payout Fee Ledger Entry posting)",
+          "bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts:943-976 (Settlement net payout and Payout Fee Ledger Entry posting)",
           "bounded-contexts/settlement/features/payouts/ui/payout-request-panel.tsx (fee preview before confirmation)",
           "bounded-contexts/marketplace/features/listings/domain/fee-lock.ts:34-52,105-181 (fee-lock snapshot, tranche preservation, resize)",
           "bounded-contexts/public-presence/features/help/domain/articles/sales-fees.en.md",
@@ -203,11 +203,11 @@ export const sellerAgreementPolicyArtifact: SellerAgreementPolicyArtifact = {
         decisionRefs: [],
         productTruthRefs: [
           "bounded-contexts/public-presence/features/help/domain/articles/getting-paid.en.md",
-          "infrastructure/stripe-payments/index.ts:1980-2000",
-          "infrastructure/stripe-connect/index.ts:1100-1160",
+          "infrastructure/stripe-payments/index.ts:1984-2004",
+          "infrastructure/stripe-connect/index.ts:997-1053",
           "bounded-contexts/public-presence/features/help/domain/articles/order-protection.en.md",
-          "bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts:681-694 (payout requests blocked while readiness is not ready)",
-          'bounded-contexts/settlement/features/payouts/api/runtime.test.ts:616 ("blocks payout requests until payout readiness is ready")',
+          "bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts:744-757 (payout requests blocked while readiness is not ready)",
+          'bounded-contexts/settlement/features/payouts/api/runtime.test.ts:1571 ("blocks payout requests until payout readiness is ready")',
           "bounded-contexts/settlement/GLOSSARY.md (Payout Release Hold; Connected Payout Account; Chargeback Clawback)",
           "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts (wallet-nature-custody-interest, adjustment-authority, setoff, negative-balances-and-restrictions, suspension-closure-and-holds subjects — cross-referenced, not restated)",
         ],
@@ -237,7 +237,7 @@ export const sellerAgreementPolicyArtifact: SellerAgreementPolicyArtifact = {
         productTruthRefs: [
           "bounded-contexts/settlement/features/payout-readiness/domain/setup-progress.ts:4-15,63-89,186 (identity-and-business/tax-id requirement group)",
           'bounded-contexts/settlement/features/payout-readiness/domain/domain.test.ts:8-16 (missingRequirements includes "tax-id")',
-          "bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts:681-694 (payout blocked while readiness is not ready)",
+          "bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts:744-757 (payout blocked while readiness is not ready)",
         ],
         openQuestions: [
           "Chase Sets' marketplace-facilitator tax posture by jurisdiction has not been determined and is reserved for counsel.",
@@ -309,7 +309,7 @@ export const sellerAgreementPolicyArtifact: SellerAgreementPolicyArtifact = {
           "Describe the shipped account-suspension/reactivation/closure state machine and the shipped listing-report moderation ladder as platform enforcement capabilities, and state a support-contact reconsideration path while flagging the absence of a structured in-product appeal workflow.",
         decisionRefs: [],
         productTruthRefs: [
-          "bounded-contexts/identity/features/accounts/domain/domain.ts:32-43,82-93,159-161,220-256,345-350,454-492 (Account enforcement commands, events, retained action state, and active/suspended/closed lifecycle)",
+          "bounded-contexts/identity/features/accounts/domain/domain.ts:33-44,83-94,160-162,221-257,346-351,455-493 (Account enforcement commands, events, retained action state, and active/suspended/closed lifecycle)",
           "bounded-contexts/platform-operations/features/reported-content/api/contracts.ts:1-39 (dismiss/contact-seller/unlist/escalate-account-suspension moderation actions)",
           "bounded-contexts/platform-operations/features/reported-content/read-model/projection.ts:141-166 (statusByAction projection)",
           "bounded-contexts/marketplace/GLOSSARY.md (Seller Listing Availability)",
@@ -324,7 +324,7 @@ export const sellerAgreementPolicyArtifact: SellerAgreementPolicyArtifact = {
             assertion:
               "Account suspension, reactivation, and closure are separate event-sourced facts with a closed provenance reason and stable action identity; this recording does not add an appeal workflow or change who may enforce.",
             evidenceRef:
-              "bounded-contexts/identity/features/accounts/domain/domain.ts:82-93,159-161,220-256 (AccountSuspendedEvent/AccountReactivatedEvent/AccountClosedEvent publish AccountEnforcementData)",
+              "bounded-contexts/identity/features/accounts/domain/domain.ts:83-94,160-162,221-257 (AccountSuspendedEvent/AccountReactivatedEvent/AccountClosedEvent publish AccountEnforcementData)",
           },
           {
             assertion:

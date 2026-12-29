@@ -1,4 +1,5 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { centsToMoneyAmount, tryMoneyToCents } from "@chase-sets/primitives/money";
 import type { BuyerMarketPrice } from "../domain/evaluate";
 import { evaluateBuyerOfferTarget, type BuyerOfferTargetInput } from "../domain/evaluate";
 
@@ -17,6 +18,20 @@ export function createBuyerOfferPricing(db: PgQueryable) {
 }
 
 export type BuyerOfferProductKey = Readonly<{ catalogItemId: string; productId: string }>;
+
+/** Each Product's Market Price in US dollars, in order; null when it has none, or none that is still current. */
+export async function loadCurrentMarketAmounts(
+  db: PgQueryable,
+  products: readonly BuyerOfferProductKey[],
+  now: string = new Date().toISOString(),
+): Promise<readonly (string | null)[]> {
+  const prices = await loadBuyerOfferMarketPrices(db, products);
+  return prices.map((price) => {
+    if (price?.currencyCode !== "USD" || Date.parse(price.freshUntil) < Date.parse(now)) return null;
+    const cents = tryMoneyToCents(price.amount) ?? 0n;
+    return cents > 0n ? centsToMoneyAmount(cents) : null;
+  });
+}
 
 /** One indexed, set-based read for the selected Products; absent rows stay null in input order. */
 export async function loadBuyerOfferMarketPrices(

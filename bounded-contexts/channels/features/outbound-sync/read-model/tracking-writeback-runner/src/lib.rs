@@ -130,6 +130,8 @@ pub struct WriteBack {
     pub order: String,
     label: String,
     attempt: String,
+    /// EasyPost's public page for the package, when it gave one.
+    pub url: Option<String>,
     /// `None` for a letter sent without tracking.
     pub tracking: Option<Tracking>,
 }
@@ -138,8 +140,6 @@ pub struct WriteBack {
 pub struct Tracking {
     carrier: &'static str,
     identifier: String,
-    /// The carrier's public tracking page, when EasyPost gave one.
-    pub url: Option<String>,
 }
 
 /// A fact this port does not write.
@@ -280,12 +280,12 @@ fn write_back(
         Some(carrier) => Some(Tracking {
             carrier,
             identifier: text(data.get("trackingIdentifier"))?,
-            url: match data.get("publicTrackingUrl") {
-                None | Some(Value::Null) => None,
-                Some(Value::String(url)) if public_page(url) => Some(url.clone()),
-                Some(_) => return Err(Stop::Poison),
-            },
         }),
+    };
+    let url = match data.get("publicTrackingUrl") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(url)) if public_page(url) => Some(url.clone()),
+        Some(_) => return Err(Stop::Poison),
     };
     Ok(WriteBack {
         connection: text(order.get("connectionId"))?,
@@ -294,6 +294,7 @@ fn write_back(
         order: text(order.get("externalOrderReference"))?,
         label: text(data.get("labelReference"))?,
         attempt: text(order.get("attemptKey"))?,
+        url,
         tracking,
         account: bind(data.get("sellerAccountId"), "sellerAccountId")?,
         at: bind(data.get("occurredAt"), "occurredAt")?,
@@ -301,7 +302,7 @@ fn write_back(
 }
 
 /// `publicTrackingUrl`: an https page on EasyPost's own host.
-fn public_page(value: &str) -> bool {
+pub fn public_page(value: &str) -> bool {
     (1..=2048).contains(&js::length(value))
         && Url::parse(value).is_ok_and(|url| {
             url.scheme() == "https"
@@ -313,7 +314,7 @@ fn public_page(value: &str) -> bool {
 }
 
 impl WriteBack {
-    /// The insert, with the message `shipped_message` rendered for a tracked one.
+    /// The insert, with the message `shipped_message` rendered.
     pub fn statement(&self, tenant: &str, message: Option<&str>) -> Result<Statement, Stop> {
         // The template holds neither, so only the link can bring one in.
         if message.is_some_and(|message| message.contains(['<', '>'])) {
@@ -321,16 +322,14 @@ impl WriteBack {
         }
         let string = |value: &str| Value::from(value);
         let optional = |value: Option<&str>| value.map_or(Value::Null, Value::from);
+        let (kind, version) = match self.tracking {
+            Some(_) => ("tracking-writeback", 1),
+            None => ("ship-without-tracking", 2),
+        };
         // The payload literal's members, in its order.
         let mut payload = vec![
-            (
-                "kind",
-                string(match self.tracking {
-                    Some(_) => "tracking-writeback",
-                    None => "ship-without-tracking",
-                }),
-            ),
-            ("version", Value::from(1)),
+            ("kind", string(kind)),
+            ("version", Value::from(version)),
             ("connectionId", string(&self.connection)),
             ("packageId", string(&self.package)),
             ("recordId", string(&self.record)),
@@ -346,11 +345,9 @@ impl WriteBack {
         payload.extend([
             ("labelReference", string(&self.label)),
             ("attemptKey", string(&self.attempt)),
+            ("publicUrl", optional(self.url.as_deref())),
+            ("shippedMessage", optional(message)),
         ]);
-        if let Some(tracking) = &self.tracking {
-            payload.push(("publicUrl", optional(tracking.url.as_deref())));
-        }
-        payload.push(("shippedMessage", optional(message)));
         let stored = object(&payload);
         // `payloadDigest` hashes the members in code-unit order; they are all ASCII.
         payload.sort_by_key(|(key, _)| *key);

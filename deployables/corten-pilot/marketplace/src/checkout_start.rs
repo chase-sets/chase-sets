@@ -1,7 +1,5 @@
-//! Checkout start (marketplace's `buy-checkout-readiness`, `/checkout/buy/readiness`:
-//! `checkout-start.tsx`, its loader and action in `support/route-support/buy-checkout-readiness`,
-//! and `features/sessions/ui/checkout-start-*`): where a checkout begins for one listing (Buy
-//! now), an offer (a purchase intent) or the cart.
+//! Checkout start (`/checkout/buy/readiness`): where a checkout begins for one listing (Buy now), an
+//! offer (a purchase intent) or the cart.
 //!
 //! The address names the entry (`sourceFromUrl`), and it is the one checkout starts from; a form's
 //! fields are read only when the address names none. The page shows the entry and the checkout's
@@ -44,6 +42,7 @@ use crate::{
     checkout_entry::{self, Opened},
     items::Raw,
     listing_new::first,
+    printing,
     sign_in::GUEST_CHECKOUT_COOKIE,
     text::CheckoutMsg,
     views::{self, Layout},
@@ -89,6 +88,18 @@ pub enum Kind {
 pub struct Source {
     pub kind: Kind,
     pairs: Pairs,
+    /// The card's printing, for the page to show: read from Discovery by the entry's catalog item,
+    /// never taken from the address, and not sent to Checkout.
+    pub card_variant: Option<String>,
+}
+
+impl printing::Row for Source {
+    fn item(&self) -> &str {
+        self.text("catalogItemId")
+    }
+    fn printing(&mut self) -> &mut Option<String> {
+        &mut self.card_variant
+    }
 }
 
 impl Source {
@@ -99,7 +110,7 @@ impl Source {
             Some("offer-intent") => Kind::OfferIntent,
             _ => return None,
         };
-        Some(Source { kind, pairs: pairs.clone() })
+        Some(Source { kind, pairs: pairs.clone(), card_variant: None })
     }
 
     /// The entry's fields, for Continue's form to send again.
@@ -379,16 +390,18 @@ fn new_entry_key() -> String {
 #[allow(clippy::too_many_arguments)]
 async fn draw(
     req: &Req,
+    config: &Shared,
     viewer: Option<&Viewer>,
     uri: &Uri,
     who: Who,
-    source: Option<Source>,
+    mut source: Option<Source>,
     cart: Option<CartState>,
     cart_count: u64,
     said: Option<Said>,
     status: StatusCode,
 ) -> HtmlResult {
     let t: CheckoutMsg = req.t();
+    printing::fill(config, source.as_mut_slice()).await;
     let here = if who == Who::Visitor { without_guest_entry(uri) } else { here(uri) };
     let sign_in = sign_in_back_to(&here).map_or_else(|| "/sign-in".to_owned(), |u| u.to_string());
     let register = format!("/register?returnTo={}", segment(&here));
@@ -434,7 +447,7 @@ pub(crate) async fn page(
     // checkout's cart is not read here, so its count stays unknown.
     let empty = source.is_none() && who != Who::Guest && count == 0;
     let said = empty.then_some(Said::Recovery(Recovery::CartEmpty));
-    draw(&req, viewer, &uri, who, source, cart, count, said, StatusCode::OK).await
+    draw(&req, &config, viewer, &uri, who, source, cart, count, said, StatusCode::OK).await
 }
 
 /// Starts the session with `caller`: the cart's from a fresh readiness snapshot (the guest cart
@@ -620,7 +633,7 @@ async fn start_at(
     let said = |who: Who, said: Said, status: StatusCode| {
         let source = source.clone();
         // A refused start of a cart does not read it, so its count is left out.
-        async move { draw(req, viewer, uri, who, source, None, 0, Some(said), status).await }
+        async move { draw(req, config, viewer, uri, who, source, None, 0, Some(said), status).await }
     };
     let refuse = |who: Who, error: ApiError| async move {
         match Recovery::of(&error, who) {
@@ -667,7 +680,7 @@ async fn start_at(
         match caller.guest_cart_count(anonymous).await {
             Ok(0) => {
                 let said = Some(Said::Recovery(Recovery::CartEmpty));
-                return draw(req, None, uri, who, None, None, 0, said, Recovery::CartEmpty.status()).await;
+                return draw(req, config, None, uri, who, None, None, 0, said, Recovery::CartEmpty.status()).await;
             }
             Ok(_) => {}
             Err(error) => return refuse(who, error).await,

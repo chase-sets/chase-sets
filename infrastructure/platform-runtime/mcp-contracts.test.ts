@@ -189,6 +189,7 @@ describe("MCP service catalog", () => {
     // composition guard.
     const publishedToolNames = [
       "authenticity.get-case-status",
+      "channels.get-sale-earnings",
       "checkout.add-cart-line",
       "checkout.cancel-session",
       "checkout.get-cart",
@@ -201,10 +202,12 @@ describe("MCP service catalog", () => {
       "fulfillment.advance-shipment",
       "fulfillment.cancel-shipment",
       "fulfillment.dispatch-shipment",
+      "fulfillment.get-channel-shipping-preferences",
       "fulfillment.get-tracking",
       "fulfillment.list-shipments",
       "fulfillment.purchase-label",
       "fulfillment.raise-shipment-exception",
+      "fulfillment.update-channel-shipping-preferences",
       "fulfillment.void-label",
       "identity.get-account",
       "inventory.add-stock",
@@ -216,6 +219,7 @@ describe("MCP service catalog", () => {
       "inventory.list-import-sources",
       "inventory.list-intake-cards",
       "inventory.list-items",
+      "inventory.preview-stock-cost",
       "marketplace.accept-offer",
       "marketplace.confirm-unlisted-stock-listings",
       "marketplace.counter-offer",
@@ -331,7 +335,7 @@ describe("MCP service catalog", () => {
     expect(schema?.additionalProperties).toBe(false);
     expect(schema?.properties.reasonCode).toMatchObject({
       type: "string",
-      enum: ["sold-offline", "damaged", "lost", "found", "correction", "intake", "return-restocked"],
+      enum: ["sold-offline", "damaged", "lost", "found", "correction", "intake"],
     });
     expect(schema?.properties.note).toMatchObject({ type: "string" });
     expect(schema?.properties.acquisitionOccurredAt).toMatchObject({ type: "string" });
@@ -348,7 +352,7 @@ describe("MCP service catalog", () => {
     expect(validateObject({ ...required, acquisitionOccurredAt: "2026-09-07T05:00:00Z" }, schema!)).toEqual([]);
     expect(validateObject({ ...required, reasonCode: "correction", note: "Counted twice" }, schema!)).toEqual([]);
     expect(validateObject({ ...required, reasonCode: "other" }, schema!)).toContain(
-      "reasonCode expected one of sold-offline, damaged, lost, found, correction, intake, return-restocked but received other.",
+      "reasonCode expected one of sold-offline, damaged, lost, found, correction, intake but received other.",
     );
     expect(validateObject({ ...required, unexpected: true }, schema!)).toContain("unexpected is not allowed.");
   });
@@ -748,6 +752,24 @@ describe("MCP service catalog", () => {
           unavailable_reason_details: [
             { code: "payout-request-permission-required", message: "Request permission is required." },
           ],
+          paused_until: null,
+        },
+      }),
+    ).toEqual([]);
+    expect(
+      validateOutputSchema(findMcpTool("settlement.list-payouts")?.outputSchema, {
+        accountId: "acct_1",
+        items: [settlementPayout],
+        total: 1,
+        count: 1,
+        completeness: { kind: "complete", total: 1 },
+        next_payout: null,
+        blocked_payouts: [],
+        availability: {
+          can_request: false,
+          unavailable_reasons: ["recent-payout-failure"],
+          unavailable_reason_details: [{ code: "recent-payout-failure", message: "A payout failed recently." }],
+          paused_until: "2026-07-15T00:00:00.000Z",
         },
       }),
     ).toEqual([]);

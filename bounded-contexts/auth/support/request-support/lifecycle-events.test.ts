@@ -31,6 +31,7 @@ async function signIn() {
     sessions,
   });
   const result = await startInteractiveAuth(services, {
+    evidence: { since: null },
     userId: "usr_1",
     sessionId: "ses_1",
     accountId: "acc_1",

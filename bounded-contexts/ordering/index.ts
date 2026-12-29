@@ -26,13 +26,21 @@ import { buildOrderingAccountProjectionHandlers } from "./support/account-suppor
 import { buildOrderingApi } from "./api";
 import { createOrderingOrderMcpHandlers } from "./features/orders/api/mcp";
 import { createOrderingPostagePolicyMcpHandlers } from "./features/postage-policies/api/mcp";
-import { hasOrderForSource } from "./features/orders/read-model/queries";
+import { listOrderedAcceptedOffers } from "./features/orders/read-model/queries";
 import { OrderingDomainError } from "./features/orders/domain/common";
 import {
   buildOrderingInventorySupplyProjectionHandlers,
   buildOrderingMarketplaceSupplyProjectionHandlers,
 } from "./features/orders/integrations/supply/supply-projection";
+import { buildOrderingCatalogCardVariantProjectionHandlers } from "./features/orders/integrations/catalog/card-variant";
 import { buildOrderingFulfillmentCancellationProjectionHandlers } from "./features/orders/integrations/fulfillment/fulfillment-projection";
+import {
+  acceptedOfferBatchSize,
+  buildUnfinishedOfferBatchReactionHandlers,
+  findEndedOfferBatchSize,
+  lockAcceptedOfferBatch,
+  type AcceptedOfferBatch,
+} from "./features/orders/integrations/offer-acceptance/unfinished-offer-batch";
 import { buildOrderingReputationProjectionHandlers } from "./features/orders/integrations/reputation/reputation-projection";
 import { buildOrderingSupportCancellationReactionHandlers } from "./features/orders/integrations/support-cancellation/support-cancellation-reaction";
 import { buildOrderingMoneyTimelineProjectionHandlers } from "./features/orders/integrations/money-timeline/money-timeline-projection";
@@ -72,6 +80,87 @@ async function requireAcceptedOfferSupplyInputs(
   }
 
   throw new OrderingDomainError(`Committed Listing ${listingId} is not available in Ordering.`);
+}
+
+async function listOffersInBatch(db: PgQueryable, batch: AcceptedOfferBatch) {
+  return (await listAcceptedOfferBatchInputs(db, batch.acceptanceBatchId)).filter(
+    (row) =>
+      row.seller_account_id === batch.sellerAccountId &&
+      acceptedOfferBatchSize(row.acceptance_batch_size) === batch.size,
+  );
+}
+
+/** Creates the orders for the accepted Offers recorded for a batch. The caller holds the batch's lock. */
+async function orderAcceptedOfferBatch(
+  orders: OrderingServices["orders"],
+  db: PgQueryable,
+  batch: AcceptedOfferBatch,
+  context: EventStoreContext,
+): Promise<void> {
+  const { acceptanceBatchId } = batch;
+  const recorded = await listOffersInBatch(db, batch);
+  const ordered = await listOrderedAcceptedOffers(
+    db,
+    recorded.map((row) => row.offer_id),
+  );
+  const batchRows = recorded.filter((row) => !ordered.has(row.offer_id));
+  if (batchRows.length === 0) return;
+  let retryableMiss: unknown;
+  for (const row of batchRows) {
+    try {
+      await requireAcceptedOfferSupplyInputs(
+        db,
+        {
+          listingId: row.listing_id,
+          inventoryItemId: row.inventory_item_id,
+          inventoryItemVersion: row.inventory_item_version === null ? undefined : Number(row.inventory_item_version),
+        },
+        row.recorded_at.getTime(),
+      );
+    } catch (error) {
+      if (!isTransientProjectionError(error)) throw error;
+      retryableMiss ??= error;
+    }
+  }
+  if (retryableMiss) throw retryableMiss;
+
+  await orders.createOrdersFromAcceptedOfferBatch(
+    {
+      acceptanceBatchId,
+      offers: batchRows.map((row) => ({
+        offerId: row.offer_id,
+        buyerAccountId: row.buyer_account_id as AccountId,
+        sellerAccountId: row.seller_account_id as AccountId,
+        listingId: row.listing_id,
+        inventoryItemId: row.inventory_item_id,
+        listingVersion: row.listing_version,
+        catalogItemId: row.catalog_catalog_item_id,
+        productId: row.product_id,
+        itemTitle: row.item_title,
+        itemSubtitle: row.item_subtitle,
+        selectedOptions: [...row.selected_options],
+        productSummary: row.product_summary,
+        priceAmount: row.price_amount,
+        marketplaceSalesFeePercentageBps: row.marketplace_sales_fee_percentage_bps,
+        marketplaceSalesFeeFixedAmount: row.marketplace_sales_fee_fixed_amount,
+        marketplaceSalesFeeCapAmount: row.marketplace_sales_fee_cap_amount,
+        marketplaceSalesFeeUnitAmount: row.marketplace_sales_fee_unit_amount,
+        sellerNetUnitAmount: row.seller_net_unit_amount,
+        shippingAllowancePercentageBps: row.shipping_allowance_percentage_bps,
+        shippingDestinationSnapshot: row.shipping_destination_snapshot,
+        termsScheduleId: row.terms_schedule_id,
+        termsAgreementId: row.terms_agreement_id,
+        termsResolvedAt: row.terms_resolved_at,
+        feeQuoteFingerprint: row.fee_quote_fingerprint,
+        listingEvidencePolicyId: row.listing_evidence_policy_id,
+        listingEvidencePolicyVersion: row.listing_evidence_policy_version,
+        listingEvidencePolicyHash: row.listing_evidence_policy_hash,
+        listingEvidenceSnapshot: row.listing_evidence_snapshot,
+        quantityRequested: row.quantity_requested,
+      })),
+    },
+    context,
+  );
 }
 
 function createPaymentCaptureDispatchError(
@@ -161,6 +250,8 @@ const baseModule = defineBoundedContextModule<OrderingServices, PgTransactionalP
           "identity.ordering-account-projection": () => buildOrderingAccountProjectionHandlers(services.db),
           "marketplace.ordering-marketplace-supply-input-projection": () => marketplaceSupplyHandlers,
           "catalog.ordering-marketplace-supply-input-projection": () => marketplaceSupplyHandlers,
+          "catalog.ordering-catalog-card-variant-projection": () =>
+            buildOrderingCatalogCardVariantProjectionHandlers(services.db),
           "inventory.ordering-inventory-supply-input-projection": () =>
             buildOrderingInventorySupplyProjectionHandlers(services.db),
           "fulfillment.ordering-fulfillment-cancellation-inputs": () =>
@@ -236,75 +327,24 @@ const baseModule = defineBoundedContextModule<OrderingServices, PgTransactionalP
             buildOrderingMarketplaceSupplyProjectionHandlers(services.db, {
               onOfferAccepted: async (params, db) => {
                 if (params.acceptanceBatchId) {
-                  const batchRows = await listAcceptedOfferBatchInputs(db, params.acceptanceBatchId);
-                  const expectedSize = params.acceptanceBatchSize ?? batchRows.length;
-                  if (batchRows.length < expectedSize) {
+                  await lockAcceptedOfferBatch(db, params.acceptanceBatchId);
+                  const batch: AcceptedOfferBatch = {
+                    acceptanceBatchId: params.acceptanceBatchId,
+                    sellerAccountId: params.sellerAccountId,
+                    size: acceptedOfferBatchSize(params.acceptanceBatchSize),
+                  };
+                  const accepted = (await listOffersInBatch(db, batch)).length;
+                  const endedSize = await findEndedOfferBatchSize(db, batch);
+                  const orderedWith = Math.min(endedSize ?? batch.size, batch.size);
+                  if (accepted < orderedWith) return;
+                  if (accepted === orderedWith) {
+                    await orderAcceptedOfferBatch(services.orders, db, batch, params.context);
                     return;
                   }
-                  if (await hasOrderForSource(db, "offer-acceptance", params.acceptanceBatchId)) {
-                    return;
-                  }
-                  let retryableMiss: unknown;
-                  for (const row of batchRows) {
-                    try {
-                      await requireAcceptedOfferSupplyInputs(
-                        db,
-                        {
-                          listingId: row.listing_id,
-                          inventoryItemId: row.inventory_item_id,
-                          inventoryItemVersion:
-                            row.inventory_item_version === null ? undefined : Number(row.inventory_item_version),
-                        },
-                        row.recorded_at.getTime(),
-                      );
-                    } catch (error) {
-                      if (!isTransientProjectionError(error)) throw error;
-                      retryableMiss ??= error;
-                    }
-                  }
-                  if (retryableMiss) throw retryableMiss;
-
-                  await services.orders.createOrdersFromAcceptedOfferBatch(
-                    {
-                      acceptanceBatchId: params.acceptanceBatchId,
-                      offers: batchRows.map((row) => ({
-                        offerId: row.offer_id,
-                        buyerAccountId: row.buyer_account_id as AccountId,
-                        sellerAccountId: row.seller_account_id as AccountId,
-                        listingId: row.listing_id,
-                        inventoryItemId: row.inventory_item_id,
-                        listingVersion: row.listing_version,
-                        catalogItemId: row.catalog_catalog_item_id,
-                        productId: row.product_id,
-                        itemTitle: row.item_title,
-                        itemSubtitle: row.item_subtitle,
-                        selectedOptions: [...row.selected_options],
-                        productSummary: row.product_summary,
-                        priceAmount: row.price_amount,
-                        marketplaceSalesFeePercentageBps: row.marketplace_sales_fee_percentage_bps,
-                        marketplaceSalesFeeFixedAmount: row.marketplace_sales_fee_fixed_amount,
-                        marketplaceSalesFeeCapAmount: row.marketplace_sales_fee_cap_amount,
-                        marketplaceSalesFeeUnitAmount: row.marketplace_sales_fee_unit_amount,
-                        sellerNetUnitAmount: row.seller_net_unit_amount,
-                        shippingAllowancePercentageBps: row.shipping_allowance_percentage_bps,
-                        shippingDestinationSnapshot: row.shipping_destination_snapshot,
-                        termsScheduleId: row.terms_schedule_id,
-                        termsAgreementId: row.terms_agreement_id,
-                        termsResolvedAt: row.terms_resolved_at,
-                        feeQuoteFingerprint: row.fee_quote_fingerprint,
-                        listingEvidencePolicyId: row.listing_evidence_policy_id,
-                        listingEvidencePolicyVersion: row.listing_evidence_policy_version,
-                        listingEvidencePolicyHash: row.listing_evidence_policy_hash,
-                        listingEvidenceSnapshot: row.listing_evidence_snapshot,
-                        quantityRequested: row.quantity_requested,
-                      })),
-                    },
-                    params.context,
-                  );
-                  return;
+                  // The batch was already ordered without this Offer, so it gets its own order.
                 }
 
-                if (await hasOrderForSource(db, "offer-acceptance", params.offerId)) {
+                if ((await listOrderedAcceptedOffers(db, [params.offerId])).size > 0) {
                   return;
                 }
                 await requireAcceptedOfferSupplyInputs(db, params, Date.parse(params.recordedAt));
@@ -345,6 +385,10 @@ const baseModule = defineBoundedContextModule<OrderingServices, PgTransactionalP
                 );
               },
             }),
+          "checkout.ordering-unfinished-offer-batch": () =>
+            buildUnfinishedOfferBatchReactionHandlers(services.db, (db, batch, context) =>
+              orderAcceptedOfferBatch(services.orders, db, batch, context),
+            ),
           "payments.ordering-payment-capture": () =>
             defineEventReactionHandlers<ChaseSetsEventPayloads>({
               "payments.payment-created": async (event) => {

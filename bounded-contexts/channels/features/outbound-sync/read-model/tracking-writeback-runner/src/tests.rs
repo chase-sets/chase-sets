@@ -242,7 +242,10 @@ fn the_handlers_are_the_incumbent_text() {
             ("      if (data.providerKey !== \"tcgplayer\") return;\n", 1),
             ("queueEbayShipment(db, {", 2),
             ("enqueueTrackingWriteBack(db, {", 4),
-            ("publicUrl: data.publicTrackingUrl ?? null,", 2),
+            ("publicUrl: data.publicTrackingUrl ?? null,", 4),
+            ("              version: 2,\n", 1),
+            ("            version: 2,\n", 2),
+            ("version: 1 as const,", 2),
             (
                 "        enabled: row?.enabled ?? true,\n        template: row?.template ?? defaultShippedMessageTemplate,\n",
                 1,
@@ -299,6 +302,7 @@ fn the_rules_are_the_incumbent_text() {
                 1,
             ),
             ("value.length > 2048) return false;\n", 1),
+            ("  if (row.version === 2) assertShippedMessage(row);\n", 1),
             (
                 &format!(
                     "      url.protocol === \"https:\" && !url.username && !url.password && !url.port && url.hostname === \"{TRACKING_HOST}\"\n"
@@ -362,14 +366,14 @@ fn the_rules_are_the_incumbent_text() {
     );
 }
 
-/// The id and digest here are the incumbent's own output for this payload.
+/// The id and digest here are the incumbent's own output for this payload, as
+/// are the letter's below.
 #[test]
 fn a_tracked_order_becomes_a_write_back() {
     let Told::Tcgplayer(told) = one(sent(json!([member(json!({}))]), json!({}))) else {
         panic!("not TCGplayer")
     };
-    let url = told.tracking.as_ref().unwrap().url.clone();
-    let message = shipped_message(true, DEFAULT_TEMPLATE, url.as_deref()).unwrap();
+    let message = shipped_message(true, DEFAULT_TEMPLATE, told.url.as_deref()).unwrap();
     assert_eq!(
         message,
         format!("Your order has shipped. Track it here: {PAGE}")
@@ -396,28 +400,62 @@ fn a_tracked_order_becomes_a_write_back() {
 
 #[test]
 fn a_letter_becomes_a_write_back_without_tracking() {
-    // It needs no carrier, tracking number or known page.
-    let letter = json!([member(json!({ "kind": "shipped-no-tracking" }))]);
-    let over =
-        json!({ "carrierName": null, "trackingIdentifier": null, "publicTrackingUrl": "nope" });
-    let Told::Tcgplayer(told) = one(sent(letter, over)) else {
-        panic!("not TCGplayer")
+    // It needs no carrier or tracking number, and its page is optional.
+    let letter = |page: Value| {
+        let mut data = package(
+            json!([member(json!({ "kind": "shipped-no-tracking" }))]),
+            json!({ "carrierName": null, "trackingIdentifier": null }),
+        );
+        data["publicTrackingUrl"] = page;
+        plan(&fact(DISPATCHED, data))
     };
-    assert!(told.tracking.is_none());
-    let statement = told.statement("tnt_1", None).unwrap();
-    assert_eq!(
-        binds(&statement)[7..],
-        [
-            UNTRACKED_KIND,
-            r#"{"kind":"ship-without-tracking","version":1,"connectionId":"con_1","packageId":"pkg_1","recordId":"rec_1","externalOrderReference":"ORD-1","providerKey":"tcgplayer","labelReference":"lbl_1","attemptKey":"try_1","shippedMessage":null}"#,
-            "995549f49ff8e3c8279ffe793f2ca5b376ea2b53e37430276c1a8e2d463d054e",
-            AT,
-        ]
-    );
-    assert_eq!(
-        binds(&statement)[0],
-        "ctw_a3890980359afa020958d8f0b6905945981d4548"
-    );
+    let message = format!("Your order has shipped. Track it here: {PAGE}");
+    for (page, message, end, digest) in [
+        (
+            json!(PAGE),
+            Some(message.as_str()),
+            r#""publicUrl":"https://track.easypost.com/abc","shippedMessage":"Your order has shipped. Track it here: https://track.easypost.com/abc"}"#,
+            "8533abea95c5ba4aa19631f3871cfeb041353285444bef08a77897cdbb2c6796",
+        ),
+        (
+            json!(PAGE),
+            None,
+            r#""publicUrl":"https://track.easypost.com/abc","shippedMessage":null}"#,
+            "4002ef5605a97bb7dc42be82510baa538adba8ad820cf69eddb4f826a34cc5a8",
+        ),
+        (
+            json!(null),
+            None,
+            r#""publicUrl":null,"shippedMessage":null}"#,
+            "9c2bdb5d6d64051f9ca53a1240145aab1830aa0e9438d09189743183a683ad87",
+        ),
+    ] {
+        let Told::Tcgplayer(told) = one(letter(page)) else {
+            panic!("not TCGplayer")
+        };
+        assert!(told.tracking.is_none());
+        let statement = told.statement("tnt_1", message).unwrap();
+        let payload = format!(
+            r#"{{"kind":"ship-without-tracking","version":2,"connectionId":"con_1","packageId":"pkg_1","recordId":"rec_1","externalOrderReference":"ORD-1","providerKey":"tcgplayer","labelReference":"lbl_1","attemptKey":"try_1",{end}"#
+        );
+        assert_eq!(
+            binds(&statement)[7..],
+            [UNTRACKED_KIND, payload.as_str(), digest, AT]
+        );
+        assert_eq!(
+            binds(&statement)[0],
+            "ctw_a3890980359afa020958d8f0b6905945981d4548"
+        );
+    }
+    // A page that is not EasyPost's throws, as a parcel's does.
+    for page in [
+        json!("nope"),
+        json!(""),
+        json!(false),
+        json!("https://example.com/abc"),
+    ] {
+        assert_eq!(letter(page.clone()), Err(Stop::Poison), "{page}");
+    }
 }
 
 #[test]
@@ -724,14 +762,15 @@ fn a_link_with_a_dollar_pattern_is_replaced_as_javascript_does() {
 /// `publicTrackingUrl` admits a raw angle bracket; the message check does not.
 #[test]
 fn a_link_that_brings_an_angle_bracket_throws_only_when_messaged() {
-    let over = json!({ "publicTrackingUrl": format!("{PAGE}?<b>") });
-    let Told::Tcgplayer(told) = one(again(over)) else {
-        panic!("not TCGplayer")
-    };
-    let url = told.tracking.as_ref().unwrap().url.clone();
-    let message = shipped_message(true, DEFAULT_TEMPLATE, url.as_deref()).unwrap();
-    assert_eq!(told.statement("tnt_1", Some(&message)), Err(Stop::Poison));
-    assert!(told.statement("tnt_1", None).is_ok());
+    for kind in ["tracking", "shipped-no-tracking"] {
+        let over = json!({ "publicTrackingUrl": format!("{PAGE}?<b>"), "kind": kind });
+        let Told::Tcgplayer(told) = one(again(over)) else {
+            panic!("not TCGplayer")
+        };
+        let message = shipped_message(true, DEFAULT_TEMPLATE, told.url.as_deref()).unwrap();
+        assert_eq!(told.statement("tnt_1", Some(&message)), Err(Stop::Poison));
+        assert!(told.statement("tnt_1", None).is_ok());
+    }
 }
 
 #[test]

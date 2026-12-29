@@ -11,6 +11,7 @@ import {
   type GroupProjectionPort,
   type HostDatabases,
   type ProjectionBinding,
+  type ScheduleHold,
 } from "./worker";
 import { projectionPassFailure } from "./projection-dispatch";
 import { PROJECTION_HOST_UNAVAILABLE, ProjectionRequestNotRunError } from "./projection-socket";
@@ -233,6 +234,32 @@ describe("multi-source group dispatch", () => {
     } as HostDatabases,
   };
 
+  it("attests the contexts a group's handlers read after its target, and refuses one it cannot name once", () => {
+    const f = fixture();
+    const databases = { ...host.databases, marketplace: database("marketplace") } as HostDatabases;
+    const read = (furtherContextNames: readonly string[], given = databases) =>
+      groupHostFingerprint({ ...host, databases: given, binding: { ...binding, furtherContextNames } });
+    expect(read([])).toBe(f.fingerprint);
+    expect(read(["marketplace"])).toBe(
+      f.fingerprint.replace(" control=", " marketplace=marketplace.public.r@db:5432 control="),
+    );
+    // One that is a member's source is attested once, as that source, whatever is read beside it.
+    expect(read(["ordering"])).toBe(f.fingerprint);
+    expect(read(["payments", "marketplace", "ordering"])).toBe(read(["marketplace"]));
+    // Not the target, one every host binds, one named twice, or one the worker did not configure.
+    for (const names of [
+      ["platform-operations"],
+      ["discovery"],
+      ["control"],
+      ["marketplace", "marketplace"],
+      ["ordering", "ordering"],
+      ["catalog"],
+      ["Marketplace"],
+    ])
+      expect(() => read(names), names.join()).toThrow("unavailable");
+    expect(() => read(["marketplace"], host.databases)).toThrow("unavailable");
+  });
+
   it("attests a group that is a reaction as one, and dispatches it only when the worker's group is one too", () => {
     const f = fixture();
     const reaction: GroupBinding = { ...binding, handlerKind: "reaction" };
@@ -279,7 +306,7 @@ describe("multi-source group dispatch", () => {
   });
 
   // With `budget`, the second member's subscription cascades by it, and so does its binding.
-  function fixture(budget?: number) {
+  function fixture(budget?: number, hold?: ScheduleHold) {
     const bound = budget === undefined ? binding : cascading(budget);
     // `marker` null stands for a checkpoint with no recovery marker; otherwise the marker covers it.
     const state = members.map(() => ({
@@ -289,11 +316,14 @@ describe("multi-source group dispatch", () => {
       token: 1n,
       marker: undefined as null | undefined,
     }));
+    const markerRestores: unknown[] = [];
     const status = (i: number) => ({
       checkpointKey: members[i]!.checkpointKey,
       initialized: true,
       lastGlobalPosition: String(state[i]!.position),
       sourceHeadGlobalPosition: String(state[i]!.head),
+      blockedStreamCount: 0,
+      poisonEventCount: 0,
     });
     const runners = members.map((m, i) => ({
       handlerKind: "projection" as const,
@@ -330,7 +360,21 @@ describe("multi-source group dispatch", () => {
       projectionRevision: 1,
       sourceContextNames: [...sources],
       subscriptionRunners: runners,
-      targetPool: { query },
+      targetPool: {
+        query,
+        // Only restoring a lost zero marker opens a transaction here.
+        connect: async () => ({
+          query: async (sql: string, params?: readonly unknown[]) => {
+            if (sql.startsWith("INSERT INTO event_projection_recovery_markers")) {
+              markerRestores.push(params?.[0]);
+              const s = state[members.findIndex((m) => m.checkpointKey === params?.[0])]!;
+              if (s.position === 0n) s.marker = undefined;
+            }
+            return { rows: [] };
+          },
+          release: () => {},
+        }),
+      },
       refreshStatus: async () => ({ storedProjectionRevision: 1, revisionSyncToken: { activeGeneration: "1" } }),
       getStatus: () => ({ subscriptions: members.map((_, i) => status(i)) }),
     } as unknown as ContextProjectionGroup;
@@ -359,8 +403,15 @@ describe("multi-source group dispatch", () => {
       retry: vi.fn<GroupProjectionPort["retry"]>(async () => ({ kind: "contended" as const })),
     };
     const publish = vi.fn(async () => true);
-    const dispatch = createGroupProjectionDispatch({ projectionGroups: [group], binding: bound, port, publish, host });
-    return { state, group, query, fingerprint, apply, port, publish, dispatch };
+    const dispatch = createGroupProjectionDispatch({
+      projectionGroups: [group],
+      binding: bound,
+      port,
+      publish,
+      host,
+      ...(hold ? { hold } : {}),
+    });
+    return { state, markerRestores, group, query, fingerprint, apply, port, publish, dispatch };
   }
 
   it("attests the group's line and refuses a binding that is not the worker's own", () => {
@@ -402,6 +453,25 @@ describe("multi-source group dispatch", () => {
     await expect(f.dispatch.pass({ checkpointKey: "other:ordering:v1" })).rejects.toThrow("handback");
   });
 
+  it("tells what the host reads of a caught-up group, and for how long it may go without a pass", async () => {
+    const f = fixture();
+    expect(await f.dispatch.pass()).not.toHaveProperty("rest");
+    expect(await f.dispatch.pass()).toMatchObject({
+      kind: "satisfied",
+      rest: {
+        lines: [
+          "group platform-operations support-affected-line-amount-projection 1 active 1 -",
+          "head ordering 9",
+          `member platform-operations ${members[0]!.checkpointKey} 9 9 2 0 0`,
+          "head payments 9",
+          `member platform-operations ${members[1]!.checkpointKey} 9 9 2 0 0`,
+        ],
+      },
+    });
+    // A wake's pass stops at the position it names, past which the group may be behind.
+    expect(await f.dispatch.pass({ requiredPosition: 9n })).not.toHaveProperty("rest");
+  });
+
   it("explains a failed pass by its step and a fixed cause, never the error's text", async () => {
     const database = (code: unknown) => Object.assign(new Error("Key (email)=(a@b.example) exists"), { code });
     for (const [arrange, expected] of [
@@ -422,6 +492,7 @@ describe("multi-source group dispatch", () => {
       // A code that is not one is left out, as its text is.
       [(f) => f.query.mockRejectedValueOnce(database("a@b.example")), { stage: "before", cause: "error" }],
       [(f) => f.port.run.mockResolvedValueOnce({ kind: "failed" }), { stage: "run", cause: "refused" }],
+      [(f) => f.port.run.mockResolvedValueOnce({ kind: "failed", overran: true }), { stage: "run", cause: "overrun" }],
       [(f) => f.port.run.mockRejectedValueOnce(new ProjectionRequestNotRunError()), { stage: "run", cause: "not-run" }],
       [
         (f) =>
@@ -455,6 +526,53 @@ describe("multi-source group dispatch", () => {
       const failed = f.dispatch.pass().catch((failure: unknown) => failure);
       await vi.advanceTimersByTimeAsync(165_000);
       expect(projectionPassFailure(await failed)).toEqual({ stage: "before", cause: "deadline" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the host's schedule off the group for each pass and each exclusive step, and lets go", async () => {
+    const release = vi.fn();
+    const hold = vi.fn<ScheduleHold>(async () => release);
+    const f = fixture(undefined, hold);
+    f.port.run.mockImplementationOnce(async () => {
+      expect(release).not.toHaveBeenCalled();
+      return f.apply([9n, 9n]);
+    });
+    expect((await f.dispatch.pass()).kind).toBe("applied");
+    expect(release).toHaveBeenCalledTimes(1);
+    // A failure lets go too.
+    f.port.run.mockRejectedValueOnce(new Error("lost"));
+    f.state[0]!.head = 10n;
+    await expect(f.dispatch.pass()).rejects.toThrow();
+    expect(release).toHaveBeenCalledTimes(2);
+    // Every step of one operation runs under one hold.
+    await f.dispatch.exclusive(async () => {
+      expect(release).toHaveBeenCalledTimes(2);
+      await f.dispatch.retryStep(new AbortController().signal, "order-1", members[1]!.checkpointKey);
+      await f.dispatch.retryStep(new AbortController().signal, "order-1", members[1]!.checkpointKey);
+    });
+    expect(hold).toHaveBeenCalledTimes(3);
+    expect(release).toHaveBeenCalledTimes(3);
+    // One it cannot have defers whoever asked, and the host is not asked.
+    hold.mockResolvedValue(undefined);
+    f.port.run.mockClear();
+    await expect(f.dispatch.pass()).rejects.toBeInstanceOf(ProjectionDispatchBusyError);
+    await expect(f.dispatch.exclusive(async () => {})).rejects.toBeInstanceOf(ProjectionDispatchBusyError);
+    expect(f.port.run).not.toHaveBeenCalled();
+  });
+
+  it("measures a pass from when the schedule let go of the group", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = fixture(undefined, () => new Promise((resolve) => setTimeout(() => resolve(() => {}), 60_000)));
+      f.query.mockReturnValueOnce(new Promise(() => {}));
+      const failed = vi.fn();
+      void f.dispatch.pass().catch(failed);
+      await vi.advanceTimersByTimeAsync(224_000);
+      expect(failed).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(projectionPassFailure(failed.mock.calls[0]![0])).toEqual({ stage: "before", cause: "deadline" });
     } finally {
       vi.useRealTimers();
     }
@@ -504,10 +622,13 @@ describe("multi-source group dispatch", () => {
     Object.assign(f.state[1]!, { position: 0n, head: 0n, marker: null });
     f.port.run.mockImplementationOnce(async () => f.apply([9n, undefined]));
     await expect(f.dispatch.pass()).resolves.toMatchObject({ kind: "applied", processed: 4 });
+    // Freshness reads join the marker, so the pass restores that member's and no other.
+    expect(f.markerRestores).toEqual([members[1]!.checkpointKey]);
     // Past 0 a member's marker must cover its checkpoint.
-    Object.assign(f.state[1]!, { position: 5n, head: 9n });
+    Object.assign(f.state[1]!, { position: 5n, head: 9n, marker: null });
     await expect(f.dispatch.pass()).rejects.toThrow("handback");
     expect(f.port.run).toHaveBeenCalledTimes(1);
+    expect(f.markerRestores).toHaveLength(1);
   });
 
   it("accepts a member the host did not run only if it has not moved", async () => {

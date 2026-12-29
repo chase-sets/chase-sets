@@ -1,41 +1,20 @@
 /**
- * React-free server contract for Saved List sibling slices.
+ * React-free server surface of the Collections context.
  *
- * Consumers import identity, membership, visibility, line, event, snapshot,
- * command-receipt, Catalog-port, and runtime contracts from this barrel rather
- * than reaching into the Saved List slice.
+ * It names only what other packages import. Saved List slices import each other's files directly.
  */
-export * from "./features/saved-lists/domain";
-export * from "./features/saved-lists/api";
-export * from "./features/saved-lists/integrations/inventory-handoff";
-export * from "./features/saved-list-valuation/domain";
-export * from "./features/saved-list-valuation/api";
-export * from "./features/saved-lists/read-model";
 export { createSavedListAnalyticsRecorder } from "./features/saved-lists/api/analytics-telemetry";
-export type { CollectionsHostPorts } from "./support/runtime-support/services";
-export { createCollectionsRequestApiClient } from "./features/saved-lists/api/request-client";
-export {
-  CollectionsApiError,
-  collectionsApi,
-  createCollectionsApiClient,
-  type CollectionsApiClientOptions,
-} from "./features/saved-lists/api/client";
+export { createSavedListAdditionTokens } from "./features/saved-lists/api/discovery-runtime";
+export { createSavedListRuntime } from "./features/saved-lists/api/runtime";
 export type {
   AddProductToSavedListRequest,
-  AnonymousSavedListClaimPreparation,
-  AnonymousSavedListIntent,
-  CreateAnonymousSavedListIntentRequest,
-  RecentSavedListsResponse,
   SavedListAdditionResponse,
-  SavedListAdditionTokens,
-  SavedListDestination,
-  SavedListDiscoveryAnalyticsLabel,
-  SavedListDiscoverySurface,
 } from "./features/saved-lists/api/discovery-contracts";
-export type { SavedListProductSelection } from "./features/saved-lists/domain/contracts";
-export type { RecentSavedList } from "./features/saved-lists/read-model/picker-queries";
-export {
-  appendAnonymousSavedListCookie,
-  ensureAnonymousSavedListOwnerId,
-  readAnonymousSavedListOwnerId,
-} from "./features/saved-lists/api/anonymous-cookie";
+export type { SavedListLineOperation } from "./features/saved-lists/api/runtime";
+export type {
+  SavedListId,
+  SavedListProductSelection,
+  SavedListVisibility,
+} from "./features/saved-lists/domain/contracts";
+export type { SavedListInventoryImportBatchCreator } from "./features/saved-lists/integrations/inventory-handoff";
+export type { CollectionsHostPorts } from "./support/runtime-support/services";

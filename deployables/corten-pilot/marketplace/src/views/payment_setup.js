@@ -1,6 +1,6 @@
 // @ts-check
-// Add's secure step on the saved payment methods page (marketplace's StripeSetupCard): Stripe's
-// Payment Element mounted with the SetupIntent's secret in Stripe's own appearance, and Save payment
+// Add's secure step on the saved payment methods page: Stripe's Payment Element mounted with the
+// SetupIntent's secret in Stripe's own appearance, and Save payment
 // method, which turns on once the fields are ready. Loading has one deadline over the whole chain,
 // as the payment step's. Save is Stripe's confirmSetup; once Stripe accepts it the browser goes to
 // the page with the setup's reference, which asks Payments what it saved and reads itself again
@@ -99,7 +99,8 @@ export async function mount(target, parts, key, secret, couldNotLoad, signal) {
   } catch (error) {
     clearTimeout(deadline);
     unmount(state);
-    if (!abandoned()) fail(parts, error instanceof Error && error.message ? error.message : couldNotLoad);
+    console.error(error);
+    if (!abandoned()) fail(parts, couldNotLoad);
   }
 }
 
@@ -139,7 +140,9 @@ export async function save(parts, after, couldNotComplete, stillLoading, confirm
     const result = await state.stripe.confirmSetup({ elements: state.elements, redirect: "if_required" });
     if (result?.error) return refused(result.error.message);
   } catch (error) {
-    return refused(error instanceof Error ? error.message : "");
+    // A refusal is returned, not thrown: what is thrown is a script's own words, for us and not the buyer.
+    console.error(error);
+    return refused("");
   }
   state.phase = "processing";
   parts.save.textContent = processing;

@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/ordering/features/orders/api/payment-deadline-runner",
+  "holds": "The payment deadline runner holds the statements that list the orders nobody paid in time, look at one once more and give back what it took of its listings' purchase limits, appends its cancellation, has the payment reconciliation runner find out from Payments and Stripe whether it was paid, and binds the job to the shared runner.",
+  "manifest": "372609c8b610848a90001548d24932b2f61ea94b1def9907e97f1d637a844364",
+  "consumers": {
+    "examples/ordering_payment_deadline_runner_parity.rs": "b5934a6759b9b02ff3f9c97a6484c3749ba66483e804aa043b5e5b953edce8e3",
+    "src/lib.rs": "6961c1bb36f648c942473f2d073e2d878761e4e6ff8e09927e5376f0e09c6cb2",
+    "src/postgres.rs": "8e5cdc52aa91e0704ae2b79c41947db4390887a62feb6bc70f63bd244a0324a5",
+    "src/tests.rs": "a51a71d6c39ecf4736f5e7ae21aac649ae18790d4feee854a0b0de51482769b9"
+  }
+}

@@ -1,3 +1,4 @@
+import { actsAsPlatformAdmin } from "@chase-sets/auth-context";
 import { createActorEventStoreContext, type ResolvedActor } from "@chase-sets/platform-runtime/auth";
 import {
   readMcpStringArgument,
@@ -5,13 +6,13 @@ import {
   type McpResourceHandler,
   type McpToolHandler,
 } from "@chase-sets/platform-runtime/mcp";
+import { isIsoInstant } from "@chase-sets/primitives/iso-utc-timestamp";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { requestInvitationAcceptanceLink } from "../integrations/request-invitation-acceptance-link";
 import {
   canAssignRole,
   parseGrantableRoleKey,
   parseRoleKey,
-  PLATFORM_ADMIN_ROLE_KEY,
   type RoleAssignmentAuthority,
 } from "../../../support/runtime-support/common";
 import type { AccountServices } from "../../accounts/api/runtime";
@@ -49,7 +50,7 @@ function requiredString(args: Readonly<Record<string, unknown>>, key: string) {
 }
 
 function canManageInvitation(actor: ResolvedActor, accountId: string) {
-  return actor.roleKey === PLATFORM_ADMIN_ROLE_KEY || actor.accountId === accountId;
+  return actsAsPlatformAdmin(actor) || actor.accountId === accountId;
 }
 
 function requireInvitationAccess(actor: ResolvedActor, accountId: string) {
@@ -66,7 +67,7 @@ function assignmentAuthority(actor: ResolvedActor): RoleAssignmentAuthority {
 
 function readExpiry(args: Readonly<Record<string, unknown>>) {
   const expiresAt = requiredString(args, "expiresAt");
-  if (Number.isNaN(Date.parse(expiresAt))) throw new Error("expiresAt must be a valid timestamp.");
+  if (!isIsoInstant(expiresAt)) throw new Error("expiresAt must be a valid timestamp.");
   return expiresAt;
 }
 
@@ -179,7 +180,7 @@ export function createInvitationMcpHandlers(
   const listInvitationItems: McpToolHandler = async ({ actor, arguments: args }) => {
     const scopedActor = requireOperator(actor);
     const result = await services.listInvitations({
-      ...(scopedActor.roleKey === PLATFORM_ADMIN_ROLE_KEY
+      ...(actsAsPlatformAdmin(scopedActor)
         ? { search: optionalString(args, "search") }
         : { accountId: scopedActor.accountId }),
       status: optionalString(args, "status"),

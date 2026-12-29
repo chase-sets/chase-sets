@@ -25,7 +25,7 @@ pub const PROJECTION: &str = "marketplace-inventory-supply-projection";
 pub const CHECKPOINT: &str = "marketplace-inventory-supply-projection:inventory:v1";
 pub const LEASE: &str = "projection-group:marketplace.marketplace-inventory-supply-projection";
 /// The subscription's manifest event types, in its order.
-pub const EVENT_TYPES: [&str; 10] = [
+pub const EVENT_TYPES: [&str; 11] = [
     "inventory.storage-location.created",
     "inventory.storage-location.updated",
     "inventory.storage-location.archived",
@@ -36,6 +36,7 @@ pub const EVENT_TYPES: [&str; 10] = [
     "inventory.hold.extended",
     "inventory.hold.released",
     "inventory.hold.expired",
+    "inventory.hold.consumed",
 ];
 /// The group's `ownedTables`. Its reset is `replay-only`: no table is cleared.
 pub const OWNED_TABLES: &[&str] = &[
@@ -172,7 +173,7 @@ pub const HOLD_EXTENDED: &str = "UPDATE marketplace_supply_holds
          WHERE hold_id = $1
            AND last_stream_version < $4";
 
-/// `markMarketplaceSupplyHoldTerminal`, for a released or expired hold.
+/// `markMarketplaceSupplyHoldTerminal`, for a released, expired or consumed hold.
 pub const HOLD_TERMINAL: &str = "UPDATE marketplace_supply_holds
      SET status = $2,
          released_at = $3,
@@ -314,7 +315,12 @@ pub fn plan(
             (
                 ITEM_ADJUSTED,
                 vec![item.clone(), member("quantityDelta")?, recorded, version],
-                Then::Reconcile(item),
+                // Shipped units leave the total here and their hold in the
+                // paired `inventory.hold.consumed`, which reconciles.
+                match data.get("reasonCode").and_then(Value::as_str) {
+                    Some("sale-consumed") => Then::Nothing,
+                    _ => Then::Reconcile(item),
+                },
             )
         }
         "inventory.hold.placed" => {
@@ -373,6 +379,18 @@ pub fn plan(
                 Some("released".to_owned()),
                 member("releasedAt")?,
                 member("releaseReason")?,
+                recorded,
+                version,
+            ],
+            Then::ReconcileReturned,
+        ),
+        "inventory.hold.consumed" => (
+            HOLD_TERMINAL,
+            vec![
+                member("holdId")?,
+                Some("consumed".to_owned()),
+                member("consumedAt")?,
+                None,
                 recorded,
                 version,
             ],

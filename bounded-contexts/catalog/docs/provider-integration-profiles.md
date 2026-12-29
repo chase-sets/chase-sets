@@ -40,7 +40,7 @@ Rollback means activating a prior validated profile version and deprecating the 
 
 Retirement is stricter than deprecation. A profile version can be retired only after no Source Observations reference it as either their source profile version or promotion profile version. Retired versions remain readable for historical review but cannot be activated for new imports. This profile lifecycle state is not permission to retain unlaunched legacy control-plane code, product patterns, route/API/client/read-model behavior, tests, fixtures, seeds, screenshots, documentation, runbooks, release notes, operator instructions, flags, aliases, redirects, support-only routes, compatibility shims, or migration shims; retiring those launch-blocking surfaces means complete removal.
 
-Bootstrap seeds static profile rows only as initial or reconciliation data. It preserves admin-authored rows with migration evidence or authoring audit metadata, then verifies that each seeded active provider still has an active persisted row. If an operator edits or retires the seeded active version without activating a replacement, bootstrap fails loudly instead of letting imports fall back to static runtime config.
+Bootstrap seeds static profile rows only as initial or reconciliation data. It preserves admin-authored rows with migration evidence or authoring audit metadata, then verifies that each seeded active provider still has an active persisted row. Only an operator replaces a version an operator activated: while an active row with migration evidence or an authoring audit competes with a built-in version, bootstrap leaves that row active, stores the built-in version as `deprecated` and logs `catalog-provider-profile-built-in-not-activated`. Bootstrap never activates a deprecated admin-authored row by itself. If an operator edits or retires the seeded active version without activating a replacement, bootstrap fails loudly instead of letting imports fall back to static runtime config.
 
 Durable import jobs snapshot provider key, profile key, profile version, ingestion-unit key, lifecycle, connector kind, connector source version, and source mapping fingerprint at enqueue time. Retries and worker handoff reload that snapshotted profile version, so activating a newer version while a job is queued does not change what the queued job writes. Integration reapply jobs snapshot `current-active-profile` mode and the active profile version for the selected profile/unit; direct replay-style reapply uses the Source Observation's original source profile version and fails closed when that metadata is missing or still carries retired `legacy` markers. Legacy Source Observation profile markers are cleanup verification evidence, not a fallback to the active promotion profile.
 
@@ -109,7 +109,25 @@ The active TCGdex profile version carries an executable mapping contract for Sou
 
 The real-provider proof exercises this profile-backed unit with a redacted proof packet keyed to `tcgdex:pokemon:single-card:source-observation-import`. The packet runs through bounded option queries, TCGdex ProviderAdapter import planning/fetch, the Catalog Integration Engine, Source Observation review summaries, and promotion-preview counts before any Catalog Item write. CI keeps deterministic adapter-response coverage for the same contract; staging/local operator proof uses live or staging TCGdex transport through `pnpm run catalog:real-provider-proof`. Neither path may add provider-specific runtime/API/Admin/promotion branches, raw payload shortcuts, compatibility redirects, support-only retired routes, or retired admin patterns. The current adapter provenance does not include a payload content hash, so readiness and proof evidence document `sourceHash: null` until hash material is implemented against the governed payload and retention policy.
 
-TCGdex variant expansion, marketplace reference extraction, Pokemon Reference Record hierarchy provisioning, and Pokemon Catalog Item promotion planning use reviewed named semantic helpers referenced by the executable mapping contract and provider profile data where generic profile interpretation cannot yet express the behavior safely. These helpers are clean launch extension points only when they are deterministic, fixture-backed, free of live provider calls, and covered by profile contract evidence; they are not retained compatibility branches.
+TCGdex variant expansion, corrections to facts TCGdex records wrongly for whole sets, marketplace reference extraction, Pokemon Reference Record hierarchy provisioning, and Pokemon Catalog Item promotion planning use reviewed named semantic helpers referenced by the executable mapping contract and provider profile data where generic profile interpretation cannot yet express the behavior safely. These helpers are clean launch extension points only when they are deterministic, fixture-backed, free of live provider calls, and covered by profile contract evidence; they are not retained compatibility branches.
+
+TCGdex records some printings wrongly for whole sets. The corrections, in `card-corrections.ts`, are:
+
+- Early sets that never had reverse foils: a reverse mark is dropped, and unless the card is a holo it stays as its ordinary printing.
+- EX Delta Species to EX Power Keepers (`ex11` to `ex16`): the version stamped with the set logo is the reverse foil.
+- A card marked as ordinary only, whose only version TCGdex generated itself, takes the printings its TCGplayer prices name.
+- A card marked as ordinary only, whose TCGplayer prices name only a holofoil, is a holofoil.
+
+The last two apply only when the prices name a printing and do not tell editions apart. TCGdex repeats those prices for a card's other languages, so they are corrected the same way.
+
+TCGdex also marks a finish when only a special copy of the card has it: a World Championship deck's copy of a holo without foil, stamped with the player's name, or a prize pack's foil copy of a common. Such a finish creates no observation (`specialCopyFinishes`), so the copy is not imported until Catalog can name it. A finish is left out when all of this holds:
+
+- Every version TCGdex details of that finish carries a stamp other than `1st-edition`. Jumbo versions do not count.
+- The card has a version without such a stamp in another finish. A card that is stamped in every finish keeps them all, because the stamped print is the card.
+- TCGplayer's prices do not name that finish.
+- It is not a reverse foil stamped with the set's logo, which is how EX Team Rocket Returns to EX Unseen Forces (`ex7` to `ex10`) print their reverse foils.
+
+The rule reads the stamp only as "special", not by name, because the players' names are open-ended. When it leaves out `Standard Set`, no other variant takes the card's own external key: that key may already belong to an Item made for the special copy. It reads TCGdex's English words, which TCGdex also sends for Japanese and Chinese cards. German, French, Spanish, Italian and Portuguese cards have translated words, so the rule leaves them alone.
 
 Provider option queries are profile-driven. The TCGdex profile declares language,
 Series, and Expansion query aliases, parent value policy, named transport
@@ -293,6 +311,19 @@ provider semantic profile:
 - `scrydex:one-piece:set:reference-data`
 - `scrydex:one-piece:sealed-product:source-observation-import`
 
+Scrydex returns a One Piece card once, with its printings as variants. The
+adapter records one observation for each variant that came out in the card's own
+set, and each becomes its own Catalog Item. The ordinary printing (nonfoil, else
+foil, else the first one listed) keeps the card's plain key, such as `card:OP01-001`. Any other printing
+adds its Scrydex variant name, as in `card:OP01-001:altArt`. The label a buyer
+sees ("Nonfoil", "Foil", "Alternate Art") goes to the Item's Card Variant field.
+A printing without its own picture has none; it never borrows the ordinary
+printing's. A variant came out in the first set Scrydex lists for it. That order
+is what the imported cards show; the importer cannot check it. Variants that
+came out in another set, such as promos, reprints and a later set's special
+cards under an old number, are not imported with the card. A card with no
+variant of its own set still gets one record, without a label.
+
 No active Scrydex One Piece price-history profile version is seeded for this
 milestone. Price-history evidence stays source-authority-gated because Scrydex
 exposes it as per-card data and One Piece policy excludes unapproved
@@ -300,6 +331,13 @@ price-history bodies from Catalog truth. If a future source-authority decision
 approves a bounded price/freshness evidence class, it must add a separate
 ingestion unit, bulk/call-budget proof or documented operator-visible fallback,
 and tests before runtime import can enable it.
+
+A One Piece sealed product's form comes from its printed name, by the rules
+TCGplayer sealed products use: a booster box or booster display is `booster-box`,
+a booster pack `booster-pack` and a deck `deck`. A case, a bundle, several packs or
+decks sold together (`[Set of 3]`, `3x Booster Packs`), or a name that says none of
+these stays `sealed-product`. The form is what gives a product its
+shipping measure, so an unclear name gets none instead of a wrong size.
 
 Every Scrydex One Piece unit must follow the bulk-first policy in the One Piece
 signoff. Normal imports use paginated list/search or filtered bulk calls with

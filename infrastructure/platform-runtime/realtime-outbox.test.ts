@@ -853,7 +853,7 @@ describe("realtime outbox", () => {
     const client = {
       query: async (sql: string) => {
         statements.push(sql);
-        if (sql.includes("SELECT counter_key, active_count")) {
+        if (sql.includes("SELECT counter.counter_key")) {
           return {
             rows: [
               { counter_key: "global", active_count: "1" },
@@ -889,10 +889,74 @@ describe("realtime outbox", () => {
 
     expect(lease).toMatchObject({ activeConnectionCount: 2 });
     expect(statements).toContain("BEGIN");
-    expect(statements.some((sql) => sql.includes("INSERT INTO platform_realtime_stream_counters"))).toBe(true);
     expect(statements.some((sql) => sql.includes("INSERT INTO platform_realtime_stream_leases"))).toBe(true);
-    expect(statements.some((sql) => sql.includes("UPDATE platform_realtime_stream_counters"))).toBe(true);
-    expect(statements.some((sql) => sql.includes("DELETE FROM platform_realtime_stream_leases"))).toBe(true);
+    // The counter rows are locked in order before the leases are counted.
+    expect(statements[1]).toMatch(/INSERT INTO platform_realtime_stream_counters[^;]*ORDER BY[^;]*ON CONFLICT/);
+    expect(statements[2]).toContain("SELECT counter.counter_key");
+    // The release: the lease alone, then the stored counters.
+    const release = statements.slice(statements.indexOf("COMMIT") + 2);
+    expect(release).toHaveLength(2);
+    expect(release[0]).toContain("DELETE FROM platform_realtime_stream_leases WHERE lease_id = $1");
+    expect(release[1]).toMatch(/^UPDATE platform_realtime_stream_counters[^;]*ORDER BY counter_key[^;]*FOR UPDATE/);
+  });
+
+  it("reports a release that failed and does not reject", async () => {
+    const unavailable = new Error("control plane unavailable");
+    const errors: unknown[] = [];
+    const onReleaseError = (error: unknown) => {
+      errors.push(error);
+      throw new Error("telemetry observer failed");
+    };
+    let open = true;
+    const query = async (sql: string) => {
+      if (!open) {
+        throw unavailable;
+      }
+      return { rows: [], rowCount: 1, command: sql };
+    };
+    for (const limiter of [
+      createPostgresRealtimeStreamLimiter({
+        pool: { connect: async () => ({ query, release: () => undefined }), query } as never,
+        onReleaseError,
+      }),
+      createRedisRealtimeStreamLimiter({
+        client: { eval: async (script) => (await query(script)).rowCount },
+        onReleaseError,
+      }),
+    ]) {
+      open = true;
+      const lease = await limiter.acquire({
+        connectionKey: "account:account_1",
+        maxActiveStreams: 10,
+        maxActiveStreamsPerConnectionKey: 2,
+      });
+      open = false;
+      await lease?.release();
+    }
+    expect(errors).toEqual([unavailable, unavailable]);
+  });
+
+  it("says that a Redis stream lease is lost when renewal finds no lease", async () => {
+    vi.useFakeTimers();
+    try {
+      let renewed = 1;
+      const limiter = createRedisRealtimeStreamLimiter({
+        renewIntervalMs: 10_000,
+        client: { eval: async () => renewed },
+      });
+      const lease = await limiter.acquire({
+        connectionKey: "account:account_1",
+        maxActiveStreams: 10,
+        maxActiveStreamsPerConnectionKey: 2,
+      });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(lease?.lost?.aborted).toBe(false);
+      renewed = 0;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(lease?.lost?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("absorbs Postgres connection-ceiling failures from background stream lease renewal", async () => {
@@ -909,7 +973,7 @@ describe("realtime outbox", () => {
     try {
       const client = {
         query: async (sql: string) => {
-          if (sql.includes("SELECT counter_key, active_count")) {
+          if (sql.includes("SELECT counter.counter_key")) {
             return {
               rows: [
                 { counter_key: "global", active_count: "0" },
@@ -957,6 +1021,59 @@ describe("realtime outbox", () => {
       vi.useRealTimers();
     }
   });
+
+  it.each(["renewal finds no lease", "no renewal succeeds before the lease expires"])(
+    "says that a Postgres-backed stream lease is lost when %s",
+    async (reason) => {
+      vi.useFakeTimers();
+      try {
+        let renewable = true;
+        const query = async (sql: string) => {
+          if (sql.includes("SELECT counter.counter_key")) {
+            return {
+              rows: [
+                { counter_key: "global", active_count: "0" },
+                { counter_key: "connection:account:account_1", active_count: "0" },
+              ],
+              rowCount: 2,
+            };
+          }
+          if (sql.includes("SET expires_at") && !renewable) {
+            if (reason === "renewal finds no lease") {
+              return { rows: [], rowCount: 0 };
+            }
+            throw new Error("control plane unavailable");
+          }
+          return { rows: [], rowCount: 1, command: sql };
+        };
+        const limiter = createPostgresRealtimeStreamLimiter({
+          pool: { connect: async () => ({ query, release: () => undefined }), query } as never,
+          leaseTtlMs: 30_000,
+          renewIntervalMs: 10_000,
+        });
+        const request = {
+          connectionKey: "account:account_1",
+          maxActiveStreams: 10,
+          maxActiveStreamsPerConnectionKey: 2,
+        };
+        const lease = await limiter.acquire(request);
+        const closed = await limiter.acquire(request);
+        await closed?.release();
+
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(lease?.lost?.aborted).toBe(false);
+        renewable = false;
+        await vi.advanceTimersByTimeAsync(reason === "renewal finds no lease" ? 10_000 : 29_999);
+        expect(lease?.lost?.aborted).toBe(reason === "renewal finds no lease");
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(lease?.lost?.aborted).toBe(true);
+        expect(closed?.lost?.aborted).toBe(false);
+        await lease?.release();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("exercises a synthetic multi-instance stream-limit load harness", async () => {
     let active = 0;
@@ -1011,8 +1128,10 @@ describe("realtime outbox", () => {
     };
 
     await expect(pruneExpiredRealtimePatchesWithAdvisoryLock(db, "42")).resolves.toBe(3);
-    expect(calls[0].sql).toContain("pg_try_advisory_lock");
-    expect(calls[0].sql).toContain("pg_advisory_unlock");
+    expect(calls).toHaveLength(1);
+    expect(calls[0].sql).toContain("pg_try_advisory_xact_lock($1::bigint)");
+    expect(calls[0].sql).not.toContain("pg_try_advisory_lock");
+    expect(calls[0].sql).not.toContain("pg_advisory_unlock");
     expect(calls[0].params).toEqual(["42"]);
   });
 
@@ -1036,6 +1155,45 @@ describe("realtime outbox", () => {
       contextName: "discovery",
       deletedCount: 2,
     });
+  });
+
+  it("keeps sweeping the other contexts when one fails, and retries the failed one next time", async () => {
+    const failure = new Error("delete failed");
+    let discoveryFails = true;
+    const healthy = { query: async () => ({ rows: [{ deleted_count: 2 }] }) };
+    const failing = {
+      query: async () => {
+        if (discoveryFails) throw failure;
+        return { rows: [{ deleted_count: 5 }] };
+      },
+    };
+    const pruned: string[] = [];
+    const errors: unknown[] = [];
+    const streamErrors: unknown[] = [];
+    const sweeper = createRealtimeRetentionSweeper({
+      stores: [
+        { contextName: "catalog", db: healthy },
+        { contextName: "discovery", db: failing },
+        { contextName: "inventory", db: healthy },
+      ],
+      intervalMs: 60_000,
+      onError: (error) => errors.push(error),
+      observer: {
+        retentionPruned: (event) => pruned.push(`${event.contextName}:${event.deletedCount}`),
+        streamError: (event) => streamErrors.push(event),
+      },
+    });
+    sweeper.stop();
+
+    await sweeper.sweep();
+    expect(pruned).toEqual(["catalog:2", "inventory:2"]);
+    expect(errors).toEqual([failure]);
+    expect(streamErrors).toEqual([{ connectionKey: "retention-sweeper:discovery", error: failure }]);
+
+    discoveryFails = false;
+    await sweeper.sweep();
+    expect(pruned).toEqual(["catalog:2", "inventory:2", "catalog:2", "discovery:5", "inventory:2"]);
+    expect(errors).toHaveLength(1);
   });
 
   it("can run projection updates and outbox writes in one transaction", async () => {

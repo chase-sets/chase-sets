@@ -26,19 +26,8 @@ describe("channel-connection-scope-fence", () => {
     expect(findForbiddenRoutes(mutant)).toEqual(["/connect"]);
   });
 
-  it("pins the finite unit/DB discovery partition to exactly the two named DB files", () => {
-    const dbFiles = [
-      "features/connections/tests/channel-connection-setup-activation.db.test.ts",
-      "features/connections/tests/channel-connection-projection-concurrency.db.test.ts",
-    ];
-    const dbArgs = Object.entries(packageJson.scripts)
-      .filter(([name]) => /^test:db:\d+$/.test(name))
-      .flatMap(([, script]) => script.split(/\s+/));
+  it("runs with the DB test profile", () => {
     expect(packageJson.chaseSets).toEqual({ testProfile: "db" });
-    for (const file of dbFiles) {
-      expect(dbArgs.filter((argument) => argument === file)).toHaveLength(1);
-      expect(packageJson.scripts["test:unit"]).toContain(`--exclude ${file}`);
-    }
   });
 });
 

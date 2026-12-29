@@ -1,4 +1,5 @@
 import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
 import { classified, isEpic, isTrackingOnly } from "./backlog-classify.mjs";
 import { compareOutcomeOrder, isExecutableOutcome } from "./milestone-policy.mjs";
 
@@ -266,7 +267,8 @@ export function planStatusUpdates(items) {
 }
 
 export async function graphql(query, variables, token, fetchImplementation = globalThis.fetch) {
-  const response = await fetchImplementation("https://api.github.com/graphql", {
+  const read = query === ITEMS_QUERY ? "project items" : query === LABELS_QUERY ? "issue labels" : null;
+  const request = {
     method: "POST",
     headers: {
       accept: "application/vnd.github+json",
@@ -274,12 +276,43 @@ export async function graphql(query, variables, token, fetchImplementation = glo
       "content-type": "application/json",
     },
     body: JSON.stringify({ query, variables }),
-  });
-  const payload = await response.json();
-  if (!response.ok || payload.errors) {
-    throw new Error(`GraphQL failed: ${response.status} ${JSON.stringify(payload.errors ?? payload)}`);
+  };
+  for (let attempt = 0; ; attempt += 1) {
+    const retryRead = read !== null && attempt === 0;
+    const operation = read ?? "single-attempt request";
+    const response = await fetchImplementation("https://api.github.com/graphql", request);
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      if (retryRead && [502, 503, 504].includes(response.status)) {
+        await delay(250);
+        continue;
+      }
+      throw new Error(`Project GraphQL ${operation}: HTTP ${response.status}`);
+    }
+    let payload;
+    try {
+      payload = await response.json();
+    } catch {
+      if (retryRead) {
+        await delay(250);
+        continue;
+      }
+      throw new Error(`Project GraphQL ${operation}: invalid JSON (HTTP ${response.status})`);
+    }
+    if (!payload?.data || typeof payload.data !== "object" || Array.isArray(payload.data) || payload.errors) {
+      // GitHub answers a missing token scope with HTTP 200 and a typed error.
+      // Report the fixed type code; messages can quote board content.
+      const types = [payload?.errors ?? []]
+        .flat()
+        .map((error) => error?.type)
+        .filter((type) => /^[A-Z_]{1,64}$/.test(type));
+      const detail = types.length > 0 ? ` ${[...new Set(types)].join(", ")}` : "";
+      throw new Error(
+        `Project GraphQL ${operation}: missing data or GraphQL errors${detail} (HTTP ${response.status})`,
+      );
+    }
+    return payload.data;
   }
-  return payload.data;
 }
 
 export const ITEMS_QUERY = `

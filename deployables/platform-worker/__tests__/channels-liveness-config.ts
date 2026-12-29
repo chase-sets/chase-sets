@@ -22,6 +22,7 @@ export const livenessConfig: RegisteredScheduledRunnerConfig = {
   settlementAccountLinkageCloserIntervalMs: null,
   gmvReconciliationIntervalMs: null,
   catalogProviderScopeRefreshIntervalMs: null,
+  catalogDisplayIdentityRecomputeEnabled: false,
   googleMerchant: {
     syncEnabled: false,
     dryRun: true,

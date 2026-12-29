@@ -4,12 +4,18 @@
 //! No script: each step is an address, each method a link and each action a form. One narrow
 //! column on every screen, every control at least --control-height tall.
 use corten::prelude::*;
-use platform::auth::{Kind, Membership, Method, passkey};
+use platform::callout::Callout;
+use platform::{
+    auth::{Kind, Membership, Method, passkey},
+    buttons::{outline, primary},
+    heading::{HeadStack, PageTitle, PartTitle},
+};
 
 use crate::{
     sign_in::{Ask, Back, Notice, SelectForm, SignInForm, SignInScreen, label, url},
     site::files::WorkspaceStart,
     text::SignInMsg,
+    views::small,
 };
 
 /// The page.
@@ -17,25 +23,25 @@ use crate::{
 pub fn SignInPage<'a>(t: SignInMsg, screen: &'a SignInScreen, workspace: &'a WorkspaceStart) -> impl Render {
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <h1 class={Title}>{t.page_sign_in()}</h1>
+            <header class={HeadStack {}}>
+                <h1 class={PageTitle {}}>{t.page_sign_in()}</h1>
                 <p class={Muted}>{t.page_use_social_email_or_phone()}</p>
             </header>
             if let Some(error) = screen.error {
-                <div class={Banner} data-tone="danger" role="alert">
+                <div class={Callout::DANGER} role="alert">
                     <p class={Strong}>{t.page_sign_in_failed()}</p>
                     <p>{error}</p>
                 </div>
             } else {
                 if let Some(error) = screen.social_error {
-                    <div class={Banner} data-tone="danger" role="alert">
+                    <div class={Callout::DANGER} role="alert">
                         <p class={Strong}>{t.page_sign_in_failed()}</p>
                         <p>{error}</p>
                     </div>
                 }
             }
             if let Some(notice) = &screen.notice {
-                <div class={Banner} data-tone="success" role="status">
+                <div class={Callout::SUCCESS} role="status">
                     if *notice == Notice::MagicLinkSent {
                         <p class={Strong}>{t.page_magic_link_sent()}</p>
                         <p>{t.page_magic_link_ready_check_your_email()}</p>
@@ -52,6 +58,7 @@ pub fn SignInPage<'a>(t: SignInMsg, screen: &'a SignInScreen, workspace: &'a Wor
                     identifier={identifier}
                     kind={*kind}
                     method={method}
+                    unknown={screen.unknown_passkey.as_deref()}
                     notice={screen.notice.as_ref()}
                 />
             } else {
@@ -69,7 +76,7 @@ fn Start<'a>(t: SignInMsg, ask: &'a Ask, workspace: &'a WorkspaceStart) -> impl 
     html! {
         <section class={(Card, Flush)}>
             <p class={Muted}>{t.page_continue_with_workspace_account()}</p>
-            <a class={(Button, Secondary)} href={workspace} data-reload>
+            <a class={outline()} href={workspace} data-reload>
                 {t.page_continue_with_google_workspace()}
             </a>
         </section>
@@ -87,9 +94,9 @@ fn Start<'a>(t: SignInMsg, ask: &'a Ask, workspace: &'a WorkspaceStart) -> impl 
                 <input type="hidden" name={f.sign_in_method} value={Method::Password.key()}>
                 <label class={Field}>
                     <span class={Label}>{t.page_email_or_phone()}</span>
-                    <input class={Input} type="text" name={f.sign_in_identifier} autocomplete="username" required>
+                    <input type="text" name={f.sign_in_identifier} autocomplete="username" required>
                 </label>
-                <button type="submit">{t.page_continue()}</button>
+                <button type="submit" class={primary()}>{t.page_continue()}</button>
             </form>
         </section>
     }
@@ -103,6 +110,7 @@ fn Challenge<'a>(
     identifier: &'a str,
     kind: Kind,
     method: Method,
+    unknown: Option<&'a str>,
     notice: Option<&'a Notice>,
 ) -> impl Render {
     let f = SignInForm::FIELDS;
@@ -114,7 +122,7 @@ fn Challenge<'a>(
     html! {
         <div class={Row}>
             <p class={Muted}>{t.page_signing_in_with(identifier)}</p>
-            <a class={(Button, Secondary, Small)} href={url::SignIn { ask: ask.change() }}>{t.page_change()}</a>
+            <a class={small::outline()} href={url::SignIn { ask: ask.change() }}>{t.page_change()}</a>
         </div>
         if methods.len() > 1 {
             <nav class={Methods} aria-label={t.page_method()}>
@@ -136,9 +144,9 @@ fn Challenge<'a>(
                     <input type="hidden" name={f.email} value={identifier}>
                     <label class={Field}>
                         <span class={Label}>{t.page_password_2()}</span>
-                        <input class={Input} type="password" name={f.password} autocomplete="current-password" required>
+                        <input type="password" name={f.password} autocomplete="current-password" required>
                     </label>
-                    <button type="submit">{t.page_sign_in_2()}</button>
+                    <button type="submit" class={primary()}>{t.page_sign_in_2()}</button>
                 </form>
             }
             if method == Method::MagicLink {
@@ -146,14 +154,14 @@ fn Challenge<'a>(
                 <form class={Form} method="post" action={url::SignIn { ask: ask.clone() }}>
                     <input type="hidden" name={f.intent} value="magic-link-request">
                     <input type="hidden" name={f.email} value={identifier}>
-                    <button type="submit">{t.page_send_magic_link()}</button>
+                    <button type="submit" class={primary()}>{t.page_send_magic_link()}</button>
                 </form>
             }
             if method == Method::PhoneCode {
                 <form class={Form} method="post" action={url::SignIn { ask: ask.clone() }}>
                     <input type="hidden" name={f.intent} value="phone-code-request">
                     <input type="hidden" name={f.phone} value={identifier}>
-                    <button type="submit">{t.page_send_phone_code()}</button>
+                    <button type="submit" class={primary()}>{t.page_send_phone_code()}</button>
                 </form>
                 // The code's form once a code is sent: it sends the request's id back.
                 if let Some(token_id) = token_id {
@@ -164,7 +172,6 @@ fn Challenge<'a>(
                         <label class={Field}>
                             <span class={Label}>{t.page_phone_code_2()}</span>
                             <input
-                                class={Input}
                                 type="text"
                                 name={f.code}
                                 autocomplete="one-time-code"
@@ -172,21 +179,22 @@ fn Challenge<'a>(
                                 required
                             >
                         </label>
-                        <button class={Secondary} type="submit">{t.page_continue_with_code()}</button>
+                        <button class={outline()} type="submit">{t.page_continue_with_code()}</button>
                     </form>
                 }
             }
             if method == Method::Passkey {
-                <PasskeyForm t={t} ask={ask} identifier={identifier} />
+                <PasskeyForm t={t} ask={ask} identifier={identifier} unknown={unknown} />
             }
         </section>
     }
 }
 
 /// Use Passkey: the passkey step signs a challenge for the identifier and sends the form with
-/// the credential; its warning says when the browser could not.
+/// the credential; its warning says when the browser could not. The browser is asked to forget an
+/// `unknown` one, which Auth does not have.
 #[component(css = SignInPage)]
-fn PasskeyForm<'a>(t: SignInMsg, ask: &'a Ask, identifier: &'a str) -> impl Render {
+fn PasskeyForm<'a>(t: SignInMsg, ask: &'a Ask, identifier: &'a str, unknown: Option<&'a str>) -> impl Render {
     let f = SignInForm::FIELDS;
     let (challenge_id, challenge, credential_id, response, button, warning) = refs();
     let parts = passkey::Parts { challenge_id, challenge, credential_id, response, button, warning };
@@ -196,6 +204,7 @@ fn PasskeyForm<'a>(t: SignInMsg, ask: &'a Ask, identifier: &'a str) -> impl Rend
             class={Form}
             method="post"
             action={url::SignIn { ask: ask.clone() }}
+            on:connect={unknown.map(passkey::forget)}
             on:submit={passkey::signIn(event, target, parts, &challenges, identifier)}
         >
             <input type="hidden" name={f.intent} value="passkey-sign-in">
@@ -204,11 +213,11 @@ fn PasskeyForm<'a>(t: SignInMsg, ask: &'a Ask, identifier: &'a str) -> impl Rend
             <input type="hidden" ref={challenge} name={f.challenge} value="">
             <input type="hidden" ref={credential_id} name={f.external_credential_id} value="">
             <input type="hidden" ref={response} name={f.webauthn_response} value="">
-            <div ref={warning} class={Banner} data-tone="warning" role="alert" tabindex="-1" hidden>
+            <div ref={warning} class={Callout::WARNING} role="alert" tabindex="-1" hidden>
                 <p class={Strong}>{t.page_passkey_unavailable()}</p>
                 <p>{t.page_passkey_sign_in_failed()}</p>
             </div>
-            <button ref={button} type="submit">{t.page_use_passkey()}</button>
+            <button ref={button} type="submit" class={primary()}>{t.page_use_passkey()}</button>
         </form>
     }
 }
@@ -219,14 +228,15 @@ pub fn AccountSelectPage<'a>(t: SignInMsg, memberships: &'a [Membership], error:
     let f = SelectForm::FIELDS;
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <h1 class={Title}>{t.select_choose_account()}</h1>
+            <header class={HeadStack {}}>
+                <h1 class={PageTitle {}}>{t.select_choose_account()}</h1>
                 <p class={Muted}>{t.select_this_user_can_act_for_more()}</p>
             </header>
             if let Some(error) = error {
-                <div class={Banner} data-tone="danger" role="alert"><p>{error}</p></div>
+                <div class={Callout::DANGER} role="alert"><p>{error}</p></div>
             }
             for membership in memberships {
+                let named = format!("account-{}", membership.account_id);
                 <form
                     class={(Card, Form)}
                     method="post"
@@ -234,10 +244,10 @@ pub fn AccountSelectPage<'a>(t: SignInMsg, memberships: &'a [Membership], error:
                 >
                     <input type="hidden" name={f.account_id} value={&membership.account_id}>
                     <div class={Tight}>
-                        <h2 class={Name}>{&membership.account_name}</h2>
+                        <h2 class={PartTitle {}} id={&named}>{&membership.account_name}</h2>
                         <p class={Muted}>{t.select_role(&membership.role_label)}</p>
                     </div>
-                    <button type="submit">{t.select_continue()}</button>
+                    <button type="submit" class={outline()} aria-describedby={&named}>{t.select_continue()}</button>
                 </form>
             }
         </div>
@@ -249,11 +259,11 @@ pub fn AccountSelectPage<'a>(t: SignInMsg, memberships: &'a [Membership], error:
 pub fn MagicLinkFailed<'a>(t: SignInMsg, title: &'a str, description: &'a str, again: &'a url::SignIn) -> impl Render {
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <h1 class={Title}>{title}</h1>
+            <header class={HeadStack {}}>
+                <h1 class={PageTitle {}}>{title}</h1>
                 <p class={Muted}>{description}</p>
             </header>
-            <p><a class={Button} href={again}>{t.magic_request_new_link()}</a></p>
+            <p><a class={primary()} href={again}>{t.magic_request_new_link()}</a></p>
         </div>
     }
 }

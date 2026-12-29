@@ -13,17 +13,29 @@ Profiles match Catalog Items and resolved Products by:
 - Field values the Catalog Item records, such as a sealed product's form. These profiles are stored as `active-by-field`, which releases that cannot read the values skip.
 - Selected Product Options.
 
-The profile produces a `Resolved Product Measure` for each matching Product. Downstream contexts consume the resolved snapshot rather than reading Catalog profile tables.
+The profile produces a `Resolved Product Measure` for each matching Product. A selection with an Option that does not apply to the other selected Options is not a Product, so it gets no measure. Downstream contexts consume the resolved snapshot rather than reading Catalog profile tables.
 
 ## Publishing Resolved Product Measures
 
-Catalog publishes one Product Measure Publication per Catalog Item: the Resolved Product Measure of every Product a profile matches. The `catalog-product-measure-resolution` reaction publishes it when a Catalog Item is published and when a Category is assigned to or removed from it. Nothing else triggers it: a Blueprint cannot change once it is active, and a profile change does not republish existing Catalog Items. To apply changed profiles to them, raise the reaction's `subscriptionVersion`: the reaction then reads every event again and appends only where the measures differ.
+Catalog publishes one Product Measure Publication per Catalog Item: the Resolved Product Measure of every Product a profile matches. The `catalog-product-measure-resolution` reaction publishes it when a Catalog Item is published, when a Category is assigned to or removed from it, and when one of its Field values is set or cleared.
+
+A changed Blueprint or profile, or a change to when an Option applies, gives Catalog Items other measures without an event of their own. The worker job `catalog.product-measure-sweep` publishes those:
+
+- Every minute it compares each published Blueprint's rules, the Options of its Dimensions that apply only with certain other Options, and the profiles that can match it, with what it last checked that Blueprint's items against. When they differ, it goes through the active items of that Blueprint in pages, for about five seconds a minute, and publishes where the measures differ.
+- `catalog_product_measure_sweeps` holds one row per Blueprint with the position, so a stopped job goes on where it was. `completed_at` is empty while items are left.
+- An item it cannot publish is counted in `failed_items`, with the latest reason in `last_error`, and the others go on. The job then fails that pass, so the worker logs an error, and tries the Blueprint's items again after an hour.
+- It waits while the Catalog Item, Blueprint or Dimension projection is behind or being rebuilt, and logs why.
+- A rebuild of the Blueprint or Dimension projection, by an operator, after a database crash or by the Catalog seed, can end with the rows it began with, while an item event that arrived during it was resolved from missing or older ones. So the job also compares the rebuild count (`active_generation`) of the Blueprint projection for every Blueprint, and that of the Dimension projection for a Blueprint with a Dimension whose Options were ever limited to certain other Options. It checks the items when the rebuild ends and again two minutes later, for a reaction that was still publishing, and publishes only where the measures differ. After a rebuild of the Blueprint projection that is every active item, twice.
+- When a code change gives other measures for the same rules, Options and profiles, raise `sweepVersion` in `features/product-measures/read-model/sweeps.ts`; the job then checks every item once.
+
+Both follow the same rules for an item:
 
 - Only an active Catalog Item with a Blueprint is resolved. An event for a draft, archived or removed item is handled without a publication.
-- An active item that no profile matches gets one publication with no Products. A Category change that leaves no match replaces the previous set with an empty one.
+- An active item that no profile matches gets one publication with no Products. A Category or Field value change that leaves no match replaces the previous set with an empty one.
 - Equal measures are not published again: a publication is appended only when the resolved set differs from the latest complete one.
 - The reaction retries an event until the Catalog Item projection has applied it, the item's Blueprint is projected and no longer draft, and at least one profile exists. While it waits, the event shows as a `transient` failure and as lag on the `catalog-product-measure-resolution` checkpoint, and later events wait behind it.
-- Its first run starts from the first Catalog event, so it also publishes for the Catalog Items that were published before the reaction existed.
+- Its first run starts from the first Catalog event, so it also publishes for the Catalog Items that were published before the reaction existed. Events it passed before a release taught it to read them are not read again. The sweep corrects those items the next time it checks their Blueprint, which it did for every item when it was first released. A worker that is rolled back to a release without the Field value events skips them again: raise `sweepVersion` in the release after it, and the job checks every item once.
+- A Catalog Item the reaction cannot resolve or publish, for example one whose publication history is invalid, has its stream blocked at its next published, Category or Field value event. Its later events are deferred until the cause is repaired and the stream is retried; other items keep publishing. A stored publication that does not hold together is not such a case: the reaction publishes over it.
 
 ## Missing Measures
 
@@ -56,8 +68,8 @@ The seeded profiles cover, for every game:
 
 Pokemon also has an Elite Trainer Box profile, matched by Category.
 
-An import records a sealed product's form in a field and assigns the same Category to every form, so booster packs and booster boxes are matched by that field. Any other form, such as a bundle, a deck, a case or a product whose form the import could not tell, resolves no measure rather than a guessed one. The seeded Pokemon packs and boxes and the seeded Magic, One Piece and Lorcana boxes record no form and are matched by their booster Category instead. No profile matches Magic's Booster Packs Category, because imports assign it to every Magic sealed product.
+An import records a sealed product's form in a field and assigns the same Category to every form, so booster packs and booster boxes are matched by that field. Any other form, such as a bundle, a deck, a case, a product whose name says it holds several packs or a product whose form the import could not tell, resolves no measure rather than a guessed one. Pokemon and Magic imports used to record the form as the item's Card Variant, so those two games also have a `-card-variant` profile per form until no item holds it there. The seeded Pokemon packs and boxes and the seeded Magic, One Piece and Lorcana boxes record no form and are matched by their booster Category instead. No profile matches Magic's Booster Packs Category, because imports assign it to every Magic sealed product.
 
 Irregular products such as metal cards, jumbo cards, and collection boxes should receive a more specific profile or override before checkout is allowed.
 
-Bootstrap seeds the reusable profiles before the seed publishes any Catalog Item, so a rerun after an interrupted seed never finds published items without a profile. Under the production data profiles it publishes no measures and does not run the reaction; the worker's reaction publishes them after deployment, existing Catalog Items included. A `scenario-seed` bootstrap also resolves every existing scenario Catalog Item, and the reaction's catch-up in that bootstrap publishes nothing further for them.
+Bootstrap seeds the reusable profiles before the seed publishes any Catalog Item, so a rerun after an interrupted seed never finds published items without a profile. Under the production data profiles it publishes no measures and does not run the reaction; the worker's reaction publishes them after deployment, existing Catalog Items included. A `scenario-seed` bootstrap also runs the sweep to its end, so it costs time only when a Blueprint or a profile changed, and the reaction's catch-up in that bootstrap publishes nothing further for those items.

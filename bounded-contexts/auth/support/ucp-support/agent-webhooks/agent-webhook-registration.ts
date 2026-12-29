@@ -1,4 +1,6 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { loadDeploymentEnvironment, type DeploymentEnvironment } from "@chase-sets/platform-runtime/config-schema";
+import { acceptsOutboundUrl, type OutboundDestinationPolicy } from "@chase-sets/platform-runtime/outbound-destination";
 
 /**
  * Webhook callback registration is carried on the OAuth client record itself:
@@ -30,13 +32,45 @@ export type ParsedWebhookRegistration = Readonly<{ callbackUrl: string }>;
 
 export type ParsedWebhookConfiguration = Readonly<{ callbackUrl: string | null }>;
 
+export type AgentWebhookCallbackPolicy = Readonly<{
+  /** Accept loopback callbacks, over HTTP or HTTPS. Local development only. */
+  allowLoopback?: boolean;
+}>;
+
+const LOOPBACK_CALLBACK_ENVIRONMENTS: readonly DeploymentEnvironment[] = ["dev", "local", "test"];
+
+/**
+ * Loopback callbacks exist so a development stack can deliver to a receiver on
+ * the same machine. Every deployed environment refuses them.
+ */
+export function agentWebhookLoopbackAllowed(environment: DeploymentEnvironment = loadDeploymentEnvironment()): boolean {
+  return LOOPBACK_CALLBACK_ENVIRONMENTS.includes(environment);
+}
+
+/** The destination rule shared by registration and by the sender, so the two cannot drift. */
+export function agentWebhookDestinationPolicy(policy: AgentWebhookCallbackPolicy = {}): OutboundDestinationPolicy {
+  const allowLoopback = policy.allowLoopback === true;
+  return { allowLoopback, allowLoopbackHttp: allowLoopback };
+}
+
+/**
+ * Whether a callback URL is one the platform sends to: HTTPS, no credentials or
+ * fragment, and no address literal outside the public internet. The sender
+ * applies this again and also checks the address the host resolves to.
+ */
+export function isAcceptedAgentWebhookCallbackUrl(value: string, policy: AgentWebhookCallbackPolicy = {}): boolean {
+  const url = URL.parse(value);
+  return url !== null && acceptsOutboundUrl(url, agentWebhookDestinationPolicy(policy));
+}
+
 /**
  * Parse the optional `webhook`/`webhook_callback_url` metadata from a client
  * registration body. Returns `undefined` when no webhook is requested, or an
- * error when the supplied callback is not a trusted URL.
+ * error when the supplied callback is not an accepted URL.
  */
 export function parseWebhookRegistration(
   body: Readonly<Record<string, unknown>>,
+  policy: AgentWebhookCallbackPolicy = {},
 ): { ok: true; registration: ParsedWebhookRegistration | undefined } | { ok: false; error: string } {
   const callbackUrl = readCallbackUrl(body);
   if (callbackUrl === undefined) {
@@ -45,8 +79,11 @@ export function parseWebhookRegistration(
   if (callbackUrl.length > MAX_CALLBACK_URL_LENGTH) {
     return { ok: false, error: "webhook callback URL is too long." };
   }
-  if (!isTrustedCallbackUrl(callbackUrl)) {
-    return { ok: false, error: "webhook callback URL must be an HTTPS URL or a localhost HTTP URL." };
+  if (!isAcceptedAgentWebhookCallbackUrl(callbackUrl, policy)) {
+    return {
+      ok: false,
+      error: "webhook callback URL must be a public HTTPS address, without credentials or a fragment.",
+    };
   }
   return { ok: true, registration: { callbackUrl } };
 }
@@ -54,21 +91,22 @@ export function parseWebhookRegistration(
 /** Parse the account-facing webhook management payload. `null` disables delivery. */
 export function parseWebhookConfiguration(
   body: Readonly<Record<string, unknown>> | null,
+  policy: AgentWebhookCallbackPolicy = {},
 ): { ok: true; configuration: ParsedWebhookConfiguration } | { ok: false; error: string } {
   if (!body || !Object.prototype.hasOwnProperty.call(body, "callback_url")) {
-    return { ok: false, error: "callback_url is required and must be an HTTPS URL or null." };
+    return { ok: false, error: "callback_url is required and must be a public HTTPS address or null." };
   }
 
   if (body.callback_url === null) {
     return { ok: true, configuration: { callbackUrl: null } };
   }
 
-  const result = parseWebhookRegistration({ webhook_callback_url: body.callback_url });
+  const result = parseWebhookRegistration({ webhook_callback_url: body.callback_url }, policy);
   if (!result.ok) {
     return result;
   }
   if (!result.registration) {
-    return { ok: false, error: "callback_url is required and must be an HTTPS URL or null." };
+    return { ok: false, error: "callback_url is required and must be a public HTTPS address or null." };
   }
   return { ok: true, configuration: { callbackUrl: result.registration.callbackUrl } };
 }
@@ -180,24 +218,4 @@ export async function resolveAgentWebhookSigningSecret(db: PgQueryable, clientId
 
 function readString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
-}
-
-function isTrustedCallbackUrl(value: string): boolean {
-  try {
-    const url = new URL(value);
-    if (url.hash) {
-      return false;
-    }
-    if (url.protocol === "https:") {
-      return true;
-    }
-    return url.protocol === "http:" && isLocalHost(url.hostname);
-  } catch {
-    return false;
-  }
-}
-
-function isLocalHost(hostname: string): boolean {
-  const value = hostname.toLowerCase();
-  return value === "localhost" || value === "127.0.0.1" || value === "::1" || value.endsWith(".localhost");
 }

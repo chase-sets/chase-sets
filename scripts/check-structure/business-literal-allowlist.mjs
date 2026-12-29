@@ -62,6 +62,14 @@ export const businessLiteralAllowlist = [
     ref: "#8691",
   },
   {
+    file: "bounded-contexts/marketplace/features/offers/api/runtime.ts",
+    pattern: "MARKETPLACE_ACCEPTANCE_BATCH_OFFER_LIMIT",
+    reason:
+      "Request-size bound on the list of Offers a Sell List line names with its first acceptance. The list only sizes the request for order places; the seller's own open order limit decides whether the sale fits.",
+    owner: "marketplace",
+    ref: "#14358",
+  },
+  {
     file: "bounded-contexts/discovery/features/search/domain/relevance-evaluation.ts",
     pattern: "RELEVANCE_RESULT_LIMIT",
     reason:
@@ -81,9 +89,25 @@ export const businessLiteralAllowlist = [
     file: "bounded-contexts/channels/features/ebay-orders/read-model/schema.ts",
     pattern: "interval '180 days'",
     reason:
-      "How long Channels keeps a settled eBay order line after its sale, in one retention sweep. Inventory holds the sale itself, the line only has to outlast the 30-day cancellation re-read, and the privacy policy states this period, so an operator must not tune it apart from that text.",
+      "How long Channels keeps a settled eBay order line after its sale, in one retention sweep. Inventory holds the sale itself, the line only has to outlast the 90 days in which a changed order is still read again, and the privacy policy states this period, so an operator must not tune it apart from that text.",
     owner: "channels",
     ref: "#9324",
+  },
+  {
+    file: "bounded-contexts/channels/features/ebay-listing-labels/read-model/store.ts",
+    pattern: "interval '90 days'",
+    reason:
+      "How long Channels keeps what became of a custom label after the seller asked for it, in one retention sweep. No listing, stock or money changes when it passes: the listing keeps its label on eBay and the next listing check reads it from there.",
+    owner: "channels",
+    ref: "#14261",
+  },
+  {
+    file: "bounded-contexts/channels/features/ebay-listing-stock/read-model/store.ts",
+    pattern: "interval '90 days'",
+    reason:
+      "How long Channels keeps what became of an eBay listing the seller confirmed for inventory, in one retention sweep. No item, listing or money changes when it passes: Inventory keeps the item, its certificate keeps the listing from being added again while the item is in stock, and after that the listing still comes to the same item.",
+    owner: "channels",
+    ref: "#14261",
   },
   {
     file: "bounded-contexts/channels/features/ebay-publication/read-model/new-listings.ts",
@@ -105,9 +129,33 @@ export const businessLiteralAllowlist = [
     file: "bounded-contexts/fulfillment/features/shipments/read-model/postage-operation-authority.ts",
     pattern: "interval '6 hours'",
     reason:
-      "How often the worker asks the carrier again about a channel label refund it has not decided. It only paces reads: carriers take days to decide, and no deadline, amount or state changes when it passes.",
+      "How often the worker comes back to a channel label it cannot settle by itself: a refund the carrier has not decided, and a label purchase still unfinished a day after it began. It only paces the worker's own follow-up: carriers take days to decide, and no deadline, amount or state changes when it passes.",
     owner: "fulfillment",
     ref: "#7799",
+  },
+  {
+    file: "bounded-contexts/fulfillment/features/shipments/read-model/postage-operation-authority.ts",
+    pattern: "interval '1 day'",
+    reason:
+      "How long the worker comes back to an unfinished channel label purchase every five minutes before slowing to every six hours. It only paces the worker's own follow-up: the purchase is still followed after it, and no hold, charge, deadline or state changes when it passes.",
+    owner: "fulfillment",
+    ref: "#13808",
+  },
+  {
+    file: "bounded-contexts/fulfillment/features/channel-fulfillment/read-model/return-labels.ts",
+    pattern: "interval '6 hours'",
+    reason:
+      "How often the worker comes back to a return label purchase still unfinished a day after it began, the same pace as an order's own label. It only paces the worker's own follow-up: no hold, charge, deadline or state changes when it passes.",
+    owner: "fulfillment",
+    ref: "#13726",
+  },
+  {
+    file: "bounded-contexts/fulfillment/features/channel-fulfillment/read-model/return-labels.ts",
+    pattern: "interval '1 day'",
+    reason:
+      "How long the worker comes back to an unfinished return label purchase every five minutes before slowing to every six hours, the same pace as an order's own label. It only paces the worker's own follow-up: the purchase is still followed after it, and no hold, charge, deadline or state changes when it passes.",
+    owner: "fulfillment",
+    ref: "#13726",
   },
   {
     file: "bounded-contexts/pricing/features/repricing-engine/api/activity.ts",
@@ -116,5 +164,13 @@ export const businessLiteralAllowlist = [
       "How recent a listing's last repricing check must be for the Seller Desk to count it among those its policy could not price. It is one count's own window: it keeps sold listings from being reported for good, and no price, listing or deadline changes when it passes.",
     owner: "pricing",
     ref: "#13632",
+  },
+  {
+    file: "bounded-contexts/catalog/features/product-measures/read-model/sweeps.ts",
+    pattern: "interval '1 hour'",
+    reason:
+      "How long the worker waits before it checks a Blueprint's items again after some of them failed. It only paces the worker's own retry: no measure, price or deadline changes when it passes, and changed rules start a new check at once.",
+    owner: "catalog",
+    ref: "#14236",
   },
 ];

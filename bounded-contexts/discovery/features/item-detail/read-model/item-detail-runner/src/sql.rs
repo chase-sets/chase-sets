@@ -153,6 +153,9 @@ pub const REVISE_DIMENSION: &str = "INSERT INTO discovery_item_detail_catalog_di
 
 pub const OPTION: &str = "INSERT INTO discovery_item_detail_catalog_dimension_options (option_id, dimension_id, code, label_i18n, label, display_order, numeric_value, updated_at) VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8) ON CONFLICT (option_id) DO UPDATE SET dimension_id = EXCLUDED.dimension_id, code = EXCLUDED.code, label_i18n = EXCLUDED.label_i18n, label = EXCLUDED.label, display_order = EXCLUDED.display_order, numeric_value = EXCLUDED.numeric_value, updated_at = EXCLUDED.updated_at";
 
+/// The same, from an event that carries the option's applicability.
+pub const OPTION_WITH_APPLICABILITY: &str = "INSERT INTO discovery_item_detail_catalog_dimension_options (option_id, dimension_id, code, label_i18n, label, display_order, numeric_value, updated_at, applies_when) VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9::jsonb) ON CONFLICT (option_id) DO UPDATE SET dimension_id = EXCLUDED.dimension_id, code = EXCLUDED.code, label_i18n = EXCLUDED.label_i18n, label = EXCLUDED.label, display_order = EXCLUDED.display_order, numeric_value = EXCLUDED.numeric_value, updated_at = EXCLUDED.updated_at, applies_when = EXCLUDED.applies_when";
+
 pub const OPTION_ORDER: &str = "UPDATE discovery_item_detail_catalog_dimension_options SET display_order = $1, updated_at = $2 WHERE dimension_id = $3 AND option_id = $4";
 
 pub const REDIRECT: &str = "INSERT INTO discovery_slug_redirects (
@@ -230,7 +233,7 @@ pub const SCHEMA_DIMENSIONS: &str = "SELECT dimension_id, name, value_kind
            FROM discovery_item_detail_catalog_dimensions
            WHERE dimension_id = ANY($1)";
 
-pub const SCHEMA_OPTIONS: &str = "SELECT option_id, code, label_i18n, label, display_order, numeric_value::float8 AS numeric_value
+pub const SCHEMA_OPTIONS: &str = "SELECT option_id, code, label_i18n, label, display_order, numeric_value::float8 AS numeric_value, applies_when
            FROM discovery_item_detail_catalog_dimension_options
            WHERE option_id = ANY($1)";
 

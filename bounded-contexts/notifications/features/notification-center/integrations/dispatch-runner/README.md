@@ -7,8 +7,9 @@ came of it. Email goes out through Amazon SES, or nowhere on a worker without a
 provider. Web notifications are rows of Notifications' feed. SMS and RCS are recorded
 as sent and go nowhere, as they do on a worker without Twilio.
 
-This crate selects nothing, and no host runs it yet. A worker that sends through
-Twilio or captures email locally must keep these jobs on TypeScript.
+The worker's native host runs the jobs `WORKER_NATIVE_JOBS` names, and none is named in
+any environment (see [Projection operations](../../../../../../docs/runbooks/projection-operations.md)).
+A worker that sends through Twilio or captures email locally keeps them on TypeScript.
 
 The message, its channel and preferences are in `src/lib.rs`, the emails in
 `src/template.rs` and the pass in `src/postgres.rs`. The transactions around a send are
@@ -30,8 +31,7 @@ passes the check that asks Customer Feedback whether a follow-up may still be se
 
 ## Differences from the incumbent
 
-- A pass claims batches of 10 for 15 seconds, under the job's lease. The incumbent claims
-  50 once, and holds no lease.
+- A pass claims batches of 10 for 15 seconds. The incumbent claims 50 once.
 - An email is tried again within an attempt only when SES could not be reached or
   answered 429 or 5xx. The incumbent asks three times after any error, on top of the AWS
   client's own retries, so an email whose reply was lost can go out several times. Here the

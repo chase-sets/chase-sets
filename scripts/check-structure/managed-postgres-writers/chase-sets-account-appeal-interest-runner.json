@@ -4,8 +4,8 @@
   "manifest": "7918a8cc262f88c832e11bcd8061663ac0ce80fa3e19b40f7d56ec8d16a27ebf",
   "consumers": {
     "examples/account_appeal_interest_runner_parity.rs": "b311a15a25d311666cfbd7ec1d070823fbfef771c629ad7c93ada3d39d4a238b",
-    "src/lib.rs": "d8a48d4690d16476201d949b5d825accd5226aa1a35e1f56e735b15bccfb9d37",
+    "src/lib.rs": "ed118882e3e6587c43774e2dab12147010fa090397e142776bddd6734f15e6b1",
     "src/postgres.rs": "911f1f31806ff548898ba3bdd978889415e476d65a29eaa9423ba106e58ddc8e",
-    "src/tests.rs": "03e980cc980359f7b8e5e2403aa9264d3d2e7a3c660d52a2ec7580e94d77b4db"
+    "src/tests.rs": "11bd1a2ce8ccd00f98c872cec4179a2b7138acfe77ca024c705054f886abacd0"
   }
 }

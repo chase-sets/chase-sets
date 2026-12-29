@@ -4,12 +4,12 @@ import {
   EbayOrderReadError,
   ebayOrderReading,
   parseEbayOrders,
-  type EbayOrderLine,
   type EbayOrders,
   type EbayOrderWindow,
 } from "../domain/orders";
 import { ebayListsShipment, ebayShipmentBody, EbayShipmentRefused, type EbayShipment } from "../domain/shipped";
 import { parseEbayOpenOrders, parseEbayShipTo, type EbayOpenOrder } from "../domain/shipping";
+import { readEbayOrderTotals, type EbayReadOrder } from "../domain/totals";
 
 /**
  * Every order that matches. A list that shrinks, comes back short or repeats an order while it is
@@ -46,16 +46,35 @@ async function readOrders<T>(
   return orders;
 }
 
-/** Every order line eBay created in a window. */
-export async function readEbayOrders(
+type Window = Pick<EbayOrderWindow, "from" | "to">;
+
+function readBetween(
   transport: typeof fetch,
   grant: EbayGrant,
-  window: Pick<EbayOrderWindow, "from" | "to">,
+  date: "creationdate" | "lastmodifieddate",
+  { from, to }: Window,
   signal: AbortSignal,
-): Promise<readonly EbayOrderLine[]> {
-  const filter = `creationdate:[${window.from.toISOString()}..${window.to.toISOString()}]`;
-  const parse = (page: unknown) => parseEbayOrders(page, (_order, lines) => lines);
-  return (await readOrders(transport, grant, { filter }, parse, signal)).flat();
+): Promise<readonly EbayReadOrder[]> {
+  const filter = `${date}:[${from.toISOString()}..${to.toISOString()}]`;
+  const parse = (page: unknown) =>
+    parseEbayOrders(page, (order, lines, orderId) => ({ orderId, totals: readEbayOrderTotals(order, lines), lines }));
+  return readOrders(transport, grant, { filter }, parse, signal);
+}
+
+/** Every order eBay created in a window. */
+export const readEbayOrders = (transport: typeof fetch, grant: EbayGrant, window: Window, signal: AbortSignal) =>
+  readBetween(transport, grant, "creationdate", window, signal);
+
+/** Every order sold since `soldSince` that eBay last changed in a window. */
+export async function readChangedEbayOrders(
+  transport: typeof fetch,
+  grant: EbayGrant,
+  window: Window,
+  soldSince: Date,
+  signal: AbortSignal,
+): Promise<readonly EbayReadOrder[]> {
+  const orders = await readBetween(transport, grant, "lastmodifieddate", window, signal);
+  return orders.filter(({ lines }) => lines.some((line) => line.soldAt >= soldSince.toISOString()));
 }
 
 /** Every order eBay still waits for the seller to ship. */

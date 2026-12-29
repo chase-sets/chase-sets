@@ -5,9 +5,15 @@ import { readSellerMarketEvidence } from "../domain/market-evidence-read";
 import {
   buildSellerMarketEvidenceRequest,
   parseSellerMarketEvidenceBatch,
-  sellerMarketEvidencePosture,
 } from "../../connector-feed/domain/seller-market-evidence";
+import {
+  fullMarketRead,
+  newestMarketRead,
+  newestSalesMarketEvidencePosture,
+  sellerMarketEvidencePosture,
+} from "../../connector-feed/domain/seller-market-evidence-pace";
 import { parseSellerMarketEvidenceWork } from "../../connector-feed/domain/seller-market-evidence-work";
+import { connectorPolicyDefaults } from "../../connector-feed/domain/policy";
 import { assertConnectorClaim } from "../../connector-feed/domain/transport";
 import { coordinatorFixture } from "./coordinator-test-support";
 import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
@@ -476,6 +482,8 @@ describe("paired market evidence reads", () => {
       heartbeat?: (f: Awaited<ReturnType<typeof coordinatorFixture>>) => Response;
       access?: () => "granted" | "required";
       issuedOffsetMs?: number;
+      /** What the server asks for; one card's full read when unset. */
+      read?: Parameters<typeof buildSellerMarketEvidenceRequest>[2];
       /** The seller the issued request is bound to; null before the first binding. */
       seller?: string | null;
     }> = {},
@@ -484,7 +492,7 @@ describe("paired market evidence reads", () => {
     const issued = buildSellerMarketEvidenceRequest(
       crypto.randomUUID(),
       new Date(f.now() + (options.issuedOffsetMs ?? 0)).toISOString(),
-      {
+      options.read ?? {
         products: [{ catalogItemId: "cat_a", providerProductId: 101, skuIds: [1001] }],
         posture: sellerMarketEvidencePosture,
       },
@@ -567,6 +575,47 @@ describe("paired market evidence reads", () => {
     expect(m.reads).toHaveLength(3);
   });
 
+  // A listing change or an order that arrives meanwhile waits for this read, then for the next visit.
+  it.each([
+    ["a full read", { products: fullMarketRead.products, posture: sellerMarketEvidencePosture }],
+    ["a later read", { products: newestMarketRead.products, posture: newestSalesMarketEvidencePosture }],
+  ])("finishes the longest %s before the connector's next visit is due", async (_name, { products, posture }) => {
+    const m = await grantedMarketFixture(
+      (input) =>
+        input.url.includes("auth-detail")
+          ? json({ seller: { sellerKey: "private-seller-key" } })
+          : input.url.includes("latestsales")
+            ? json({
+                previousPage: "",
+                nextPage: "Yes",
+                resultCount: 25,
+                totalResults: 400,
+                data: Array.from({ length: 25 }, () => sale()),
+              })
+            : json({
+                results: [{ totalResults: 400, results: Array.from({ length: 50 }, (_, at) => ask("rival-" + at, 4)) }],
+              }),
+      createConnectorOperationCoordinator,
+      {
+        read: {
+          products: Array.from({ length: products }, (_, at) => ({
+            catalogItemId: "cat_" + at,
+            providerProductId: 101 + at,
+            skuIds: [1001 + at],
+          })),
+          posture,
+        },
+      },
+    );
+    const started = m.f.now();
+    await m.coordinator.coordinate({ ...m.f.input, reason: "work" });
+    expect(m.platform.at(-1)!.url).toMatch(/\/ingest$/);
+    expect(m.reads.filter((input) => input.url.includes("latestsales"))).toHaveLength(
+      products * posture.salesPageBudget,
+    );
+    expect(m.f.now() - started).toBeLessThan(connectorPolicyDefaults.pollWindowSeconds * 1000);
+  });
+
   it("never sends a market read outside a budget slot", async () => {
     const provider = vi.fn(() => json({ seller: { sellerKey: "private-seller-key" } }));
     const raw = mutatedStagedImport({ coordinator: [["(send) => send(build(), {", "() => ports.request(build(), {"]] });
@@ -615,7 +664,7 @@ describe("paired market evidence reads", () => {
     const unwired = mutatedStagedImport({
       coordinator: [
         [
-          "                  // Like history: these reads run under this claim, so its server time stamps the observation.\n                  signedIn: (value) => sellerSignIn(input).observe(value, time),\n",
+          "                  // Like history: these reads run under this claim, so its server time stamps the observation.\n                  signedIn: (value) => observeSignIn(input, value, time),\n",
           "",
         ],
       ],
@@ -643,6 +692,23 @@ describe("paired market evidence reads", () => {
     ]);
     // After the wrong seller, nothing past the session was read.
     expect(paths(m.reads).slice(-1)).toEqual(["/account/auth-detail"]);
+  });
+
+  it("says the seller is signed in before saying the market read after it failed", async () => {
+    const observed = async (session: number) => {
+      const m = await grantedMarketFixture((input) =>
+        !input.url.includes("auth-detail")
+          ? new Response(null, { status: 503 })
+          : session === 200
+            ? healthy(input)
+            : new Response(null, { status: session }),
+      );
+      const events: string[] = [];
+      await m.coordinator.coordinate({ ...m.f.input, reason: "work", observe: (event) => events.push(event) });
+      return events.filter((event) => event !== "answered");
+    };
+    expect(await observed(200)).toEqual(["signed-in", "read-failed"]);
+    expect(await observed(401)).toEqual(["sign-in"]);
   });
 
   it("stops every read once the server no longer authorizes the connection after a long budget wait", async () => {

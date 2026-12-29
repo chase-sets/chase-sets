@@ -197,7 +197,7 @@ function dependencies(job) {
 
 // Evaluate the callers' small expression vocabulary, including Actions' implicit
 // success gate. Unknown syntax fails the test rather than silently approximating it.
-function condition(expression, { needs = {}, status = "success", success = status === "success" } = {}) {
+function condition(expression, { needs = {}, status = "success", success = status === "success", github = {} } = {}) {
   if (expression === undefined) return success;
   const source = expression.replace(/^\$\{\{\s*|\s*\}\}$/g, "");
   function atom(value) {
@@ -205,8 +205,14 @@ function condition(expression, { needs = {}, status = "success", success = statu
     if (value === "success()") return success;
     if (value === "failure()") return status === "failure";
     if (value === "cancelled()") return status === "cancelled";
+    if (value.startsWith("!")) return !atom(value.slice(1));
+    if (value === "github.run_attempt == 1") return github.runAttempt === 1;
+    const trigger = /^github\.(event_name|event\.schedule) == '([^']+)'$/.exec(value);
+    if (trigger) return github[trigger[1]] === trigger[2];
     const dependency = /^needs\.([\w-]+)\.result == '([^']+)'$/.exec(value);
     if (dependency) return needs[dependency[1]]?.result === dependency[2];
+    const output = /^needs\.([\w-]+)\.outputs\.(\w+) != '([^']+)'$/.exec(value);
+    if (output) return needs[output[1]]?.outputs?.[output[2]] !== output[3];
     const contains = /^contains\(needs\.\*\.(result|outputs\.alert_status), '([^']+)'\)$/.exec(value);
     if (contains) {
       return Object.values(needs).some(
@@ -227,8 +233,8 @@ function condition(expression, { needs = {}, status = "success", success = statu
   return (/\b(always|success|failure|cancelled)\(\)/.test(source) || success) && result;
 }
 
-function producerResult(job, { result = "success", failedStep = 0, error = "" } = {}) {
-  const outputs = {};
+function producerResult(job, { result = "success", failedStep = 0, error = "", outputs: reported = {} } = {}) {
+  const outputs = { ...reported };
   if (job.outputs?.alert_status) {
     const binding = /^\$\{\{ steps\.([\w-]+)\.outputs\.status \}\}$/.exec(job.outputs.alert_status);
     if (!binding) throw new Error("Unsupported alert status output binding");
@@ -245,7 +251,7 @@ function producerResult(job, { result = "success", failedStep = 0, error = "" } 
   return { result: job["continue-on-error"] && result === "failure" ? "success" : result, outputs, error };
 }
 
-function reporterSteps(workflow, states = {}) {
+function reporterSteps(workflow, states = {}, github = {}) {
   const reporter = workflow.jobs.reporter;
   const needs = Object.fromEntries(
     dependencies(reporter).map((id) => [id, producerResult(workflow.jobs[id], states[id])]),
@@ -253,7 +259,7 @@ function reporterSteps(workflow, states = {}) {
   if (!condition(reporter.if, { needs, success: Object.values(needs).every((need) => need.result === "success") })) {
     return [];
   }
-  return reporter.steps.filter((candidate) => condition(candidate.if, { needs }));
+  return reporter.steps.filter((candidate) => condition(candidate.if, { needs, github }));
 }
 
 function reachedAlerts(workflow, states = {}) {
@@ -303,6 +309,81 @@ async function executedReporterResult(workflow, producer, createType) {
   const failed = harness.failures.length > 0 && !alert["continue-on-error"];
   return producerResult(workflow.jobs.reporter, { result: failed ? "failure" : "success" }).result;
 }
+
+const scheduled = (schedule, runAttempt = 1) => ({ event_name: "schedule", "event.schedule": schedule, runAttempt });
+const manual = { event_name: "workflow_dispatch", runAttempt: 1 };
+const recoveryCases = [
+  { file: "platform-db-duration-drift.yml", job: "digest", cron: "0 16 * * *" },
+  { file: "platform-ci-flake-digest.yml", job: "digest", cron: "0 15 * * 1" },
+  { file: "platform-merge-group-failure-signatures.yml", job: "evaluate", cron: "37 12 * * *" },
+  { file: "platform-preview-cleanup.yml", job: "reporter", cron: "17 10 * * *" },
+];
+
+describe.each(recoveryCases)("scheduled workflow recovery $file", ({ file, job: jobId, cron }) => {
+  const workflow = parse(readFileSync(resolve(".github/workflows", file), "utf8"));
+  const job = workflow.jobs[jobId];
+  const closers = job.steps.filter((step) => step.uses === reporterAction && step.with["alert-status"] === "success");
+
+  it("closes the workflow's own open alert after a clean scheduled run", async () => {
+    expect(closers).toHaveLength(1);
+    const [closer] = closers;
+    // Last, so no later step can fail after the alert has been closed.
+    expect(job.steps.at(-1)).toBe(closer);
+    expect(job.steps[0].uses).toMatch(/^actions\/checkout@[a-f0-9]{40}$/);
+    expect((job.permissions ?? workflow.permissions).issues).toBe("write");
+    expect(closer["continue-on-error"]).toBeUndefined();
+    expect(closer.with["workflow-name"]).toBe(workflow.name);
+    expect(condition(closer.if, { github: scheduled(cron) })).toBe(true);
+
+    const title = `[ops-alert] ${workflow.name} failing`;
+    const harness = actionHarness({
+      dryRun: "false",
+      openIssue: { number: 6497, title },
+      inputs: { ...closer.with, "issue-title": title },
+    });
+    await harness.run();
+    expect(harness.calls.map(([operation]) => operation)).toEqual(["search", "comment", "update"]);
+    expect(harness.calls.at(-1)[1]).toMatchObject({ state: "closed", state_reason: "completed" });
+  });
+
+  it("does not close it after a failure, a re-run or a manual run", () => {
+    const [closer] = closers;
+    expect(condition(closer.if, { status: "failure", github: scheduled(cron) })).toBe(false);
+    expect(condition(closer.if, { github: scheduled(cron, 2) })).toBe(false);
+    expect(condition(closer.if, { github: manual })).toBe(false);
+  });
+});
+
+describe("preview cleanup recovery", () => {
+  const workflow = parse(readFileSync(resolve(".github/workflows/platform-preview-cleanup.yml"), "utf8"));
+  const daily = scheduled("17 10 * * *");
+  const statuses = (states, github) =>
+    reporterSteps(workflow, states, github)
+      .filter((candidate) => candidate.uses === reporterAction)
+      .map((candidate) => candidate.with["alert-status"]);
+
+  it("waits for the daily sweep, because the 3-hourly run skips some cleanup jobs", () => {
+    expect(statuses({}, daily)).toEqual(["success"]);
+    expect(statuses({}, scheduled("47 */3 * * *"))).toEqual([]);
+  });
+
+  it.each(dependencies(workflow.jobs.reporter).filter((id) => id !== "validate-cleanup-ref"))(
+    "keeps the alert open when %s failed or was cancelled",
+    (producer) => {
+      expect(statuses({ [producer]: { result: "failure" } }, daily)).toEqual(["failure"]);
+      expect(statuses({ [producer]: { result: "cancelled" } }, daily)).toEqual([]);
+    },
+  );
+
+  // The sweep exits 0 when it could not list every kind of leftover, and says so only in its result output.
+  it("keeps the alert open when the sweep succeeded but was incomplete", () => {
+    const sweep = "discover-preview-cleanup";
+    expect(workflow.jobs[sweep].outputs.result).toBe("${{ steps.targets.outputs.result }}");
+    expect(statuses({ [sweep]: { outputs: { result: "warning" } } }, daily)).toEqual([]);
+    expect(statuses({ [sweep]: { outputs: { result: "success" } } }, daily)).toEqual(["success"]);
+    expect(statuses({ [sweep]: { outputs: { result: "empty" } } }, daily)).toEqual(["success"]);
+  });
+});
 
 describe.each(callerCases)("scheduled workflow caller $file", (entry) => {
   const workflow = parse(readFileSync(resolve(".github/workflows", entry.file), "utf8"));

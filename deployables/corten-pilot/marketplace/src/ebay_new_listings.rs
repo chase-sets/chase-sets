@@ -18,7 +18,7 @@ use crate::{
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewListings {
-    /// What the seller does first: `access`, `checking`, `matches` or `settings`.
+    /// What the seller does first: `access`, `checking`, `matches`, `review`, `settings` or `setup`.
     pub needs: Option<String>,
     pub ready: Group,
     pub waiting: Group,
@@ -47,7 +47,7 @@ pub struct Group {
 
 #[derive(Deserialize)]
 pub struct Problem {
-    /// `matches`, `location`, `price`, `condition`, `sealed`, `game` or `settings`.
+    /// `matches`, `location`, `setup`, `price`, `condition`, `sealed`, `game` or `settings`.
     pub problem: String,
     #[serde(flatten)]
     pub listings: Group,
@@ -61,10 +61,18 @@ pub struct Item {
     pub subtitle: Option<String>,
     pub price_minor: Option<i64>,
     pub quantity: Option<i64>,
+    /// The eBay listing that had this same slab at the last check.
+    pub on_ebay: Option<OnEbay>,
     /// Why eBay has no listing for it: `already-listed`, `refused` or `unanswered`.
     pub reason: Option<String>,
     /// What eBay said, in its own words.
     pub message: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct OnEbay {
+    pub certificate: String,
+    pub title: Option<String>,
 }
 
 /// What to list: `READY`, `REFUSED` or one listing's id.

@@ -73,6 +73,9 @@ impl BaseFilter {
         }
     }
 
+    /// One condition per field or reference group, the same in every
+    /// statement, so each can use the token index on its column and the
+    /// planner has the tokens' statistics.
     fn group_conditions(
         &mut self,
         groups: &Groups,
@@ -82,18 +85,96 @@ impl BaseFilter {
     ) {
         let column = self.scope.column(column);
         for (id, selections) in groups {
-            let key_index = self.text(id);
-            let value_index = self.array(selections.clone());
+            let tokens: Option<Vec<String>> = selections
+                .iter()
+                .map(|selection| facet_token(id, selection))
+                .collect();
+            let Some(tokens) = tokens else {
+                // The index holds no text this long, so compare the stored
+                // elements themselves.
+                let condition = self.element_match(&column, name, value, id, selections);
+                self.conditions.push(condition);
+                continue;
+            };
+            let index = self.array(tokens);
             self.conditions.push(format!(
-                "EXISTS (
+                "discovery_search_facet_tokens({column}, '{name}', '{value}') && ${index}::text[]"
+            ));
+        }
+    }
+
+    /// Whole games share their dimension values, so each distinct list is
+    /// compared once and the items are found by their list's key. The walk goes
+    /// from one key to the next larger one in the index, so it reads one row per
+    /// list and not every item.
+    fn dimension_conditions(&mut self, groups: &Groups) {
+        let key = self.scope.column("dimension_list_key");
+        for (id, selections) in groups {
+            let matches = self.element_match(
+                "list.dimension_filter_values",
+                "dimensionId",
+                "optionId",
+                id,
+                selections,
+            );
+            self.conditions.push(format!(
+                "{key} = ANY(ARRAY(
+                   WITH RECURSIVE list AS (
+                     (SELECT dimension_list_key, dimension_filter_values
+                      FROM discovery_search_items
+                      ORDER BY dimension_list_key
+                      LIMIT 1)
+                     UNION ALL
+                     SELECT following.dimension_list_key, following.dimension_filter_values
+                     FROM list
+                     CROSS JOIN LATERAL (
+                       SELECT dimension_list_key, dimension_filter_values
+                       FROM discovery_search_items
+                       WHERE dimension_list_key > list.dimension_list_key
+                       ORDER BY dimension_list_key
+                       LIMIT 1
+                     ) AS following
+                   )
+                   SELECT list.dimension_list_key
+                   FROM list
+                   WHERE {matches}
+                 ))"
+            ));
+        }
+    }
+
+    fn element_match(
+        &mut self,
+        column: &str,
+        name: &str,
+        value: &str,
+        id: &str,
+        selections: &[String],
+    ) -> String {
+        let key_index = self.text(id);
+        let value_index = self.array(selections.to_vec());
+        format!(
+            "EXISTS (
                    SELECT 1
                    FROM jsonb_array_elements({column}) AS facet(value)
                    WHERE facet.value->>'{name}' = ${key_index}
                      AND facet.value->>'{value}' = ANY(${value_index}::text[])
                  )"
-            ));
-        }
+        )
     }
+}
+
+/// The longest text, in characters, `discovery_search_facet_tokens` keeps. An
+/// index entry has a size limit, so longer texts are left out of the index.
+const FACET_TOKEN_MAX_CHARACTERS: usize = 512;
+
+/// The text `discovery_search_facet_tokens` holds for one stored element: the
+/// id's length in characters, a colon, the id, then the value. The length keeps
+/// two different pairs from sharing a text. `None` when the text is longer than
+/// the function keeps.
+fn facet_token(id: &str, value: &str) -> Option<String> {
+    let token = format!("{}:{id}{value}", id.chars().count());
+    (token.chars().count() <= FACET_TOKEN_MAX_CHARACTERS).then_some(token)
 }
 
 pub(super) fn build(
@@ -266,12 +347,7 @@ fn build_filter(
         "typeKey",
         "referenceId",
     );
-    filter.group_conditions(
-        &dimension_groups,
-        "dimension_filter_values",
-        "dimensionId",
-        "optionId",
-    );
+    filter.dimension_conditions(&dimension_groups);
 
     if let Some(activity) = request
         .market_activity

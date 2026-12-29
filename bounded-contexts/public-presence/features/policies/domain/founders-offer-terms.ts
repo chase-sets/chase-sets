@@ -27,8 +27,8 @@ const listingRuntime = "bounded-contexts/marketplace/features/listings/api/runti
 const runtimeTests = "bounded-contexts/marketplace/features/listings/api/runtime.test.ts";
 const feeLock = "bounded-contexts/marketplace/features/listings/domain/fee-lock.ts";
 const feeQuotes = "bounded-contexts/marketplace/support/runtime-support/fee-quotes.ts";
-const currentQuoteEvidence = `${listingRuntime}:1510-1530; ${feeQuotes}:53-78; ${feeQuotes}:133-152`;
-const creationEvidence = `${listingDomain}:381-408; ${listingDomain}:577-618; ${listingDomain}:1199-1241; ${listingRuntime}:2111-2179; ${currentQuoteEvidence}`;
+const currentQuoteEvidence = `${listingRuntime}:1538-1558; ${feeQuotes}:53-78; ${feeQuotes}:133-152`;
+const creationEvidence = `${listingDomain}:381-408; ${listingDomain}:577-618; ${listingDomain}:1205-1247; ${listingRuntime}:2170-2239; ${currentQuoteEvidence}`;
 
 export const foundersOfferTermsPolicyArtifact: PublicPolicyArtifact<
   "founders-offer-terms",
@@ -92,7 +92,7 @@ export const foundersOfferTermsPolicyArtifact: PublicPolicyArtifact<
         productTruthRefs: [
           "docs/campaigns/offer-economics-claims-substantiation.md:30-46",
           "bounded-contexts/identity/api.ts:875-887",
-          `${listingRuntime}:2786-3015`,
+          `${listingRuntime}:2877-3110`,
           `${feeLock}:106-180`,
         ],
         openQuestions: [
@@ -107,13 +107,13 @@ export const foundersOfferTermsPolicyArtifact: PublicPolicyArtifact<
             assertion:
               "The founders agreement supplies zero percentage and zero fixed seller fees during a start-inclusive, end-exclusive window, failing closed until ready.",
             evidenceRef:
-              "bounded-contexts/commercial-terms/features/agreements/integrations/identity/founders-window-reaction.ts:22-35; bounded-contexts/commercial-terms/features/resolutions/read-model/resolve.ts:304-354",
+              "bounded-contexts/commercial-terms/features/agreements/integrations/identity/founders-window-reaction.ts:22-35; bounded-contexts/commercial-terms/features/resolutions/read-model/resolve.ts:322-372",
           },
           { assertion: "Creation locks current quoted terms for the initial units.", evidenceRef: creationEvidence },
           {
             assertion:
               "Single and bulk price edits preserve all seven stored term fields, tranche count and unit counts.",
-            evidenceRef: `${listingRuntime}:2786-2819; ${listingRuntime}:2820-2910; ${listingRuntime}:2230-2336; ${feeQuotes}:154-176; ${listingDomain}:926-956; ${feeLock}:106-135`,
+            evidenceRef: `${listingRuntime}:2877-2910; ${listingRuntime}:2911-3005; ${listingRuntime}:2292-2402; ${feeQuotes}:154-176; ${listingDomain}:932-962; ${feeLock}:106-135`,
           },
           {
             assertion: "Photos, pause and resume preserve existing fee locks.",
@@ -122,21 +122,21 @@ export const foundersOfferTermsPolicyArtifact: PublicPolicyArtifact<
           {
             assertion:
               "Purchase-limit edits change only purchase limits; this is structural evidence, not a dedicated behavioral test.",
-            evidenceRef: `${listingDomain}:985-994; ${listingDomain}:1283-1287`,
+            evidenceRef: `${listingDomain}:992-1001; ${listingDomain}:1289-1293`,
           },
           {
             assertion:
               "Added units use a fresh current quote; reductions retire newest units and re-added units need current terms.",
-            evidenceRef: `${listingDomain}:961-987; ${feeLock}:143-180; ${listingRuntime}:2942-3015; ${currentQuoteEvidence}`,
+            evidenceRef: `${listingDomain}:967-993; ${feeLock}:143-180; ${listingRuntime}:3037-3110; ${currentQuoteEvidence}`,
           },
           {
             assertion: "Withdrawal is terminal; relisting creates a new identity with current quoted terms.",
-            evidenceRef: `${listingDomain}:1190-1193; ${listingTests}:516-536; ${creationEvidence}; ${runtimeTests}:1007-1143`,
+            evidenceRef: `${listingDomain}:1196-1199; ${listingTests}:516-536; ${creationEvidence}; ${runtimeTests}:1028-1165`,
           },
           {
             assertion:
               "Item or condition substitution requires recreation; the closed command union is structural evidence, and new listings use current quoted terms.",
-            evidenceRef: `${listingDomain}:520-538; ${creationEvidence}; ${runtimeTests}:1007-1143`,
+            evidenceRef: `${listingDomain}:520-538; ${creationEvidence}; ${runtimeTests}:1028-1165`,
           },
           {
             assertion:
@@ -240,7 +240,7 @@ export const foundersOfferTermsPolicyArtifact: PublicPolicyArtifact<
             assertion:
               "The founders seller-fee agreement retains shipping allowance; separate checkout charges and Order Protection remain described by their existing terms.",
             evidenceRef:
-              "bounded-contexts/commercial-terms/features/resolutions/read-model/resolve.ts:349-352; bounded-contexts/public-presence/features/policies/domain/seller-agreement.ts:151-175",
+              "bounded-contexts/commercial-terms/features/resolutions/read-model/resolve.ts:367-370; bounded-contexts/public-presence/features/policies/domain/seller-agreement.ts:151-175",
           },
         ],
       },

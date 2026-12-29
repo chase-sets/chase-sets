@@ -194,6 +194,39 @@ describe("scheduled advisory attempt inventory", () => {
     expect(result).toEqual({ attempts: [], settled: 0, errors: ["attempt_inventory_incomplete"] });
   });
 
+  it("reads the listing again when a qualification starts between its pages", async () => {
+    const runs = enabledRuns(150);
+    const calls = [];
+    const list = githubRuns(runs, calls);
+    const result = await inventory([], {
+      requestJson: async (endpoint) => {
+        const page = await list(endpoint);
+        // GitHub lists the newest run first, so this one moves every later page.
+        if (calls.length === 1) runs.unshift({ ...completed, id: 9000 });
+        return page;
+      },
+    });
+    expect(result.errors).toEqual([]);
+    expect(result.attempts).toHaveLength(151);
+    expect(result.attempts[0].run_id).toBe("9000");
+    expect(calls.map((endpoint) => endpoint.split("&page=")[1])).toEqual(["1", "2", "1", "2"]);
+  });
+
+  it("refuses a listing that changes during every read", async () => {
+    const runs = enabledRuns(150);
+    const calls = [];
+    const list = githubRuns(runs, calls);
+    const result = await inventory([], {
+      requestJson: async (endpoint) => {
+        const page = await list(endpoint);
+        runs.unshift({ ...completed, id: 9000 + calls.length });
+        return page;
+      },
+    });
+    expect(result).toEqual({ attempts: [], settled: 0, errors: ["attempt_inventory_incomplete"] });
+    expect(calls).toHaveLength(6);
+  });
+
   it("AC1 refuses an over-capacity window instead of dropping its tail", async () => {
     const control = await inventory([], { requestJson: githubRuns(enabledRuns(256)) });
     expect(control.errors).toEqual([]);

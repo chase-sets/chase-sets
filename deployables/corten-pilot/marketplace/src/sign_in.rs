@@ -1,5 +1,4 @@
-//! Signing in: marketplace's `sign-in`, `sign-in/magic`, `account/select` and `sign-out` routes, and
-//! its auth host's actions (bounded-contexts/auth/support/route-support/auth-host.ts).
+//! Signing in: marketplace's `sign-in`, `sign-in/magic`, `account/select` and `sign-out` routes.
 //!
 //! The page asks for an email or phone first, as marketplace's does. Marketplace's identifier form
 //! is a GET to the same page without JavaScript (`signInIdentifier`, and `signInMethod=password`);
@@ -46,9 +45,10 @@ use serde_json::{Value, json};
 
 use crate::email_verification::{Purpose, RETURN_PARAMETER};
 use crate::{
-    api::{ApiError, Caller},
+    api::{AccountCalls, ApiError, Caller},
     app::{Config, Shared, url},
-    text::{Pilot, SignInMsg},
+    auth::{Session, Viewer},
+    text::Pilot,
     views::{self, Layout},
 };
 
@@ -82,9 +82,16 @@ impl Ask {
         Ask { sign_in_method: Some(method.key().into()), social_login_error: None, ..self.clone() }
     }
 
-    /// The first step again: another email or phone, back to the same place.
+    /// The first step again: another email or phone, by the same method and back to the same place.
     pub fn change(&self) -> Self {
-        Ask { return_to: self.return_to.clone(), ..Ask::default() }
+        Ask { sign_in_identifier: None, social_login_error: None, ..self.clone() }
+    }
+
+    /// The method the first step goes on to: the one its address asks for (verifying an email asks for
+    /// a link, which is what verifies it), else a password.
+    pub fn first_method(&self) -> Method {
+        let asked = self.sign_in_method.as_deref();
+        Method::ALL.into_iter().find(|m| Some(m.key()) == asked).unwrap_or(Method::Password)
     }
 }
 
@@ -105,18 +112,18 @@ pub struct Link {
     pub return_to: Option<String>,
 }
 
-/// A method's name on marketplace's page.
+/// A method's name on the page.
 pub trait Label {
-    fn label(self, t: SignInMsg) -> &'static str;
+    fn label(self, p: Pilot) -> &'static str;
 }
 
 impl Label for Method {
-    fn label(self, t: SignInMsg) -> &'static str {
+    fn label(self, p: Pilot) -> &'static str {
         match self {
-            Method::Password => t.page_password(),
-            Method::PhoneCode => t.page_phone_code(),
-            Method::MagicLink => t.page_magic_link(),
-            Method::Passkey => t.page_passkey(),
+            Method::Password => p.sign_in_method_password(),
+            Method::PhoneCode => p.sign_in_method_code(),
+            Method::MagicLink => p.sign_in_method_link(),
+            Method::Passkey => p.sign_in_method_passkey(),
         }
     }
 }
@@ -130,50 +137,79 @@ pub fn destination(req: &Req, path: &str) -> Option<Uri> {
     }
 }
 
-/// The account gate's message for where the sign-in returns to (`marketplaceAccountGateContextMessage`).
-pub fn context(t: SignInMsg, return_to: &str) -> Option<(&'static str, &'static str)> {
+/// The account pages that send a seller to verify their email (`auth::unable_to_sell`), each with the
+/// pages under it.
+const SELLING: [&str; 7] = [
+    "/account/bulk-reprice",
+    "/account/desk/pricing-health",
+    "/account/desk/repricing",
+    "/account/inventory/unlisted",
+    "/account/listings",
+    "/account/offers/matches",
+    "/account/repricing",
+];
+
+/// What the member verifies their email to do on `return_to`: its marker, on the page it is for.
+fn purpose(return_to: &str) -> Option<Purpose> {
+    let (path, query) = return_to.split_once('?')?;
+    let is = |purpose: Purpose| query.split('&').any(|pair| pair.split_once('=') == Some((RETURN_PARAMETER, purpose.key())));
+    let on = |pages: &str| path.strip_prefix(pages).is_some_and(|id| !id.is_empty() && !id.contains('/'));
+    let (purchase, checkout) = (on("/account/purchases/"), on("/checkout/buy/session/"));
+    let under = |page: &str| path.strip_prefix(page).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    let selling = on("/items/") || SELLING.into_iter().any(under);
+    if purchase && is(Purpose::CancelPurchase) {
+        Some(Purpose::CancelPurchase)
+    } else if purchase && is(Purpose::PayPurchase) {
+        Some(Purpose::PayPurchase)
+    } else if checkout && is(Purpose::PayCheckout) {
+        Some(Purpose::PayCheckout)
+    } else if selling && is(Purpose::Sell) {
+        Some(Purpose::Sell)
+    } else {
+        None
+    }
+}
+
+/// What the sign-in says about where it returns to: work already saved, or an email to verify.
+pub fn context(p: Pilot, return_to: &str) -> Option<(&'static str, &'static str)> {
     let (path, query) = return_to.split_once('?').unwrap_or((return_to, ""));
     let query: Vec<(&str, &str)> = query.split('&').filter_map(|pair| pair.split_once('=').or(Some((pair, "")))).collect();
     let has = |name: &str| query.iter().any(|(k, _)| *k == name);
     let is = |name: &str, value: &str| query.iter().any(|(k, v)| *k == name && *v == value);
     if path == "/account/sell-list" && is("registrationReturn", "seller-checkout") {
-        return Some((t.context_seller_checkout_title(), t.context_seller_checkout_description()));
+        return Some((p.sign_in_context_selling(), p.sign_in_context_selling_about()));
     }
     if path == "/account/listings/new" && has("claimListingIntent") {
-        return Some((t.context_listing_draft_title(), t.context_listing_draft_description()));
+        return Some((p.sign_in_context_listing(), p.sign_in_context_listing_about()));
     }
-    let purchase = path.strip_prefix("/account/purchases/").is_some_and(|id| !id.is_empty() && !id.contains('/'));
-    if purchase && is(RETURN_PARAMETER, Purpose::CancelPurchase.key()) {
-        return Some((t.context_purchase_cancel_verify_title(), t.context_purchase_cancel_verify_description()));
+    if path.starts_with("/items/") && has(crate::watching::CLAIM) {
+        return Some((p.sign_in_context_alert(), p.sign_in_context_alert_about()));
     }
-    if purchase && is(RETURN_PARAMETER, Purpose::PayPurchase.key()) {
-        return Some((t.context_purchase_pay_verify_title(), t.context_purchase_pay_verify_description()));
+    if has(crate::saving::CLAIM) {
+        return Some((p.sign_in_context_product(), p.sign_in_context_product_about()));
     }
-    let checkout = path.strip_prefix("/checkout/buy/session/").is_some_and(|id| !id.is_empty() && !id.contains('/'));
-    if checkout && is(RETURN_PARAMETER, Purpose::PayCheckout.key()) {
-        return Some((t.context_checkout_pay_verify_title(), t.context_checkout_pay_verify_description()));
-    }
-    None
+    purpose(return_to).map(|purpose| match purpose {
+        Purpose::CancelPurchase => (p.sign_in_context_cancel(), p.sign_in_context_purchase_about()),
+        Purpose::PayPurchase => (p.sign_in_context_pay(), p.sign_in_context_purchase_about()),
+        Purpose::PayCheckout => (p.sign_in_context_checkout(), p.sign_in_context_checkout_about()),
+        Purpose::Sell => (p.sign_in_context_sell(), p.sign_in_context_sell_about()),
+    })
 }
 
 /// A social sign-in's refusal, as the API names it in `socialLoginError` (`socialLoginErrorMessage`).
-pub fn social_error(t: SignInMsg, code: &str) -> &'static str {
+/// The admin's own refusals, and any this page does not know, are the last one.
+pub fn social_error(p: Pilot, code: &str) -> &'static str {
     match code {
-        "unsupported_provider" => t.social_unsupported_provider(),
-        "provider_not_configured" => t.social_provider_not_configured(),
-        "authentication_required" => t.social_authentication_required(),
-        "provider_failed" => t.social_provider_failed(),
-        "workspace_domain_required" => t.social_admin_workspace_domain_required(),
-        "provider_already_linked" => t.social_provider_already_linked(),
-        "verified_email_required" => t.social_verified_email_required(),
-        "admin_user_required" => t.social_admin_user_required(),
-        "registration_admission_required" => t.gate_registration_requires_an_invitation(),
-        "disposable_email_domain" => t.gate_disposable_email_domains_are_not_allowed(),
-        "registration_consent_unavailable" => t.social_registration_consent_unavailable(),
-        "identity_conflict" => t.social_identity_conflict(),
-        "user_unavailable" => t.social_user_unavailable(),
-        "admin_permission_required" => t.social_admin_permission_required(),
-        _ => t.social_state_invalid(),
+        "unsupported_provider" | "provider_not_configured" => p.sign_in_social_unsupported(),
+        "provider_failed" => p.sign_in_social_unreachable(),
+        "provider_already_linked" => p.sign_in_social_linked(),
+        "verified_email_required" => p.sign_in_social_unverified(),
+        "registration_admission_required" => p.sign_in_error_invitation(),
+        "disposable_email_domain" => p.sign_in_error_temporary_email(),
+        "registration_consent_unavailable" => p.sign_in_error_closed(),
+        "identity_conflict" => p.sign_in_social_name_taken(),
+        "user_unavailable" => p.sign_in_social_blocked(),
+        _ => p.sign_in_social_failed(),
     }
 }
 
@@ -223,6 +259,27 @@ pub enum Notice {
     },
 }
 
+/// Someone signed in who is here only to verify their email: the page asks for no email and no
+/// password, and offers the link that verifies it.
+pub struct Verifying {
+    pub viewer: Viewer,
+    /// Their own email, which the link goes to.
+    pub email: String,
+    pub purpose: Purpose,
+    /// The page they came from.
+    pub return_to: String,
+}
+
+/// The [`Verifying`] page's facts, when the browser is signed in, came to verify its email and has
+/// not asked for another one. The sign-in page stands in for it when Identity does not answer.
+async fn verifying(caller: &Caller<'_>, session: Option<corten::prelude::Caller<Session>>, ask: &Ask) -> Option<Verifying> {
+    let return_to = safe_return_to(ask.return_to.as_deref(), DEFAULT_SUCCESS);
+    let purpose = purpose(&return_to).filter(|_| ask.identifier().is_none())?;
+    let viewer = session?.0.viewer().filter(|viewer| !viewer.guest())?.clone();
+    let email = caller.actor_display().await.ok()?.user.primary_email.filter(|email| !email.trim().is_empty())?;
+    Some(Verifying { viewer, email, purpose, return_to })
+}
+
 /// The sign-in page's view model.
 pub struct SignInScreen {
     pub ask: Ask,
@@ -230,40 +287,51 @@ pub struct SignInScreen {
     pub method: Option<Method>,
     pub context: Option<(&'static str, &'static str)>,
     pub error: Option<String>,
+    /// The passkey sent, when Auth has no such one.
+    pub unknown_passkey: Option<String>,
     pub social_error: Option<&'static str>,
     pub notice: Option<Notice>,
+    pub verifying: Option<Verifying>,
 }
 
 impl SignInScreen {
-    fn new(t: SignInMsg, ask: Ask) -> Self {
+    fn new(p: Pilot, ask: Ask) -> Self {
         let identifier = ask.identifier().map(|id| (id.to_owned(), Kind::of(id)));
         let method = identifier.as_ref().map(|(_, kind)| kind.shown(ask.sign_in_method.as_deref()));
         let return_to = safe_return_to(ask.return_to.as_deref(), DEFAULT_SUCCESS);
         SignInScreen {
-            context: context(t, &return_to),
-            social_error: ask.social_login_error.as_deref().map(|code| social_error(t, code)),
+            context: context(p, &return_to),
+            social_error: ask.social_login_error.as_deref().map(|code| social_error(p, code)),
             identifier,
             method,
             error: None,
+            unknown_passkey: None,
             notice: None,
+            verifying: None,
             ask,
         }
     }
 }
 
-/// A sign-in's refusal in the page's words (`authApiActionError`), and the status the page has.
-pub(crate) fn refusal(t: SignInMsg, intent: &str, error: &ApiError) -> (StatusCode, String) {
+/// A sign-in's refusal in the page's words, and the status the page has.
+pub(crate) fn refusal(p: Pilot, intent: &str, error: &ApiError) -> (StatusCode, String) {
     let refused = Refusal::of(intent, error);
     let message = match refused {
-        Refusal::Unavailable => t.host_sign_in_temporarily_unavailable(),
-        Refusal::InvalidEmailOrPassword => t.password_invalid_email_or_password(),
-        Refusal::InvalidPhoneCode => t.phone_phone_code_is_invalid_or_has(),
-        Refusal::InvalidSelection => t.selection_api_account_selection_is_invalid_or_has(),
-        Refusal::InvitationRequired => t.gate_registration_requires_an_invitation(),
-        Refusal::DisposableEmail => t.gate_disposable_email_domains_are_not_allowed(),
-        Refusal::ConsentUnavailable => t.social_registration_consent_unavailable(),
-        Refusal::RateLimited => t.host_rate_limited(),
-        Refusal::Failed => t.host_request_failed(),
+        Refusal::Unavailable => p.sign_in_error_unavailable(),
+        Refusal::InvalidEmailOrPassword => p.sign_in_error_password(),
+        Refusal::PasswordUnconfirmed => p.sign_in_error_password_unconfirmed(),
+        Refusal::InvalidPhoneCode => p.sign_in_error_code(),
+        Refusal::InvalidSelection => p.sign_in_error_choice(),
+        Refusal::InvitationRequired => p.sign_in_error_invitation(),
+        Refusal::DisposableEmail => p.sign_in_error_temporary_email(),
+        Refusal::ConsentUnavailable => p.sign_in_error_closed(),
+        Refusal::PasswordTooShort => p.sign_in_error_password_short(),
+        Refusal::PasswordTooCommon => p.sign_in_error_password_common(),
+        Refusal::PasskeyUnknown => p.sign_in_error_passkey_unknown(),
+        Refusal::PasskeyRefused => p.sign_in_error_passkey_refused(),
+        Refusal::PasskeyUnconfirmed => p.sign_in_error_passkey_unconfirmed(),
+        Refusal::RateLimited => p.sign_in_error_limited(),
+        Refusal::Failed => p.sign_in_error_failed(),
     };
     (refused.status(), message.to_owned())
 }
@@ -273,10 +341,13 @@ fn secure(config: &Config, cookie: SetCookie) -> SetCookie {
     if config.proto == "https" { cookie } else { cookie.insecure() }
 }
 
-/// The browser signed in (`completeBrowserAuthentication`): the session's cookie and back to
-/// `return_to`, or the selection's cookie and the choice of account, which then goes there.
+/// The browser signed in: the session's cookie and back to `return_to`, or the selection's cookie
+/// and the choice of account, which then goes there. A first proof of an email or phone goes by the
+/// page that asks for the password again (`check_details`).
 pub(crate) fn complete(req: &Req, config: &Config, return_to: &str, result: Authenticated) -> HtmlResult {
     // A token the API wrote that a cookie cannot carry is the API's mistake: 502, not a panic.
+    let checked = result.first_proof().then(|| url::CheckDetails { back: Back { return_to: Some(return_to.to_owned()) } }.href());
+    let return_to = checked.as_deref().unwrap_or(return_to);
     let keep = result.cookie().ok_or_else(|| corten::Error::status(StatusCode::BAD_GATEWAY))?;
     let res = match &result {
         Authenticated::SessionStarted { .. } => {
@@ -292,22 +363,27 @@ pub(crate) fn complete(req: &Req, config: &Config, return_to: &str, result: Auth
 }
 
 /// A guest who saved its checkout to an account signed in: the same, with the guest checkout's
-/// cookie cleared (`clearGuestCheckoutCookie`), since Auth ended the guest's access.
+/// cookie cleared, since Auth ended the guest's access.
 pub(crate) fn complete_claim(req: &Req, config: &Config, return_to: &str, result: Authenticated) -> HtmlResult {
     let res = complete(req, config, return_to, result)?;
     Ok(res.with_cookie(secure(config, SetCookie::remove(GUEST_CHECKOUT_COOKIE))))
 }
 
 fn render(req: &Req, status: StatusCode, screen: &SignInScreen) -> HtmlResult {
-    let (t, p): (SignInMsg, Pilot) = (req.t(), req.t());
+    let p: Pilot = req.t();
+    let verifying = screen.verifying.as_ref();
     let page = html! {
         <Layout
             req={req}
-            viewer={None}
-            title={p.auth_sign_in_title()}
+            viewer={verifying.map(|v| &v.viewer)}
+            title={if verifying.is_some() { p.auth_verify_email_title() } else { p.auth_sign_in_title() }}
             head={html! { <meta name="robots" content="noindex"> }}
         >
-            <views::SignInPage t={t} screen={screen} />
+            if let Some(verifying) = verifying {
+                <views::VerifyEmailPage p={p} screen={screen} verifying={verifying} />
+            } else {
+                <views::SignInPage p={p} screen={screen} />
+            }
         </Layout>
     };
     if status == StatusCode::OK { req.page(page) } else { req.page_with_status(status, page) }
@@ -327,9 +403,17 @@ pub(crate) async fn social(
 }
 
 /// The page, at the step its address is on.
-pub(crate) async fn page(req: Req, Params(route): Params<crate::app::url::sign_in::SignIn>) -> HtmlResult {
+pub(crate) async fn page(
+    req: Req,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    session: Option<corten::prelude::Caller<Session>>,
+    Params(route): Params<crate::app::url::sign_in::SignIn>,
+) -> HtmlResult {
     let ask = route.ask;
-    let screen = SignInScreen::new(req.t(), ask);
+    let caller = config.platform.caller(&headers, config.proto, None);
+    let verifying = verifying(&caller, session, &ask).await;
+    let screen = SignInScreen { verifying, ..SignInScreen::new(req.t(), ask) };
     render(&req, StatusCode::OK, &screen)
 }
 
@@ -350,15 +434,21 @@ pub(crate) async fn write(
     State(config): State<Shared>,
     headers: HeaderMap,
     client: Option<ClientIp>,
+    session: Option<corten::prelude::Caller<Session>>,
     Params(route): Params<crate::app::url::sign_in::SignIn>,
     Form(form): Form<SignInForm>,
 ) -> HtmlResult {
     let ask = route.ask;
-    let t: SignInMsg = req.t();
+    let p: Pilot = req.t();
     let caller = config.platform.caller(&headers, config.proto, None);
     let return_to = safe_return_to(ask.return_to.as_deref(), DEFAULT_SUCCESS);
-    let mut screen = SignInScreen::new(t, ask);
     let intent = form.intent.as_str();
+    // The link sent from the page that verifies an email answers on that page.
+    let verifying = match intent {
+        "magic-link-request" => verifying(&caller, session, &ask).await.filter(|v| v.email == form.email.trim()),
+        _ => None,
+    };
+    let mut screen = SignInScreen { verifying, ..SignInScreen::new(p, ask) };
     // The page shows the method the form was for (`withSignInAttempt`), on the identifier it sent.
     let (identifier, method) = match intent {
         "phone-code-request" | "phone-code-consume" => (form.phone.trim(), Method::PhoneCode),
@@ -371,8 +461,9 @@ pub(crate) async fn write(
         screen.method = Some(method);
     }
     let failed = |mut screen: SignInScreen, error: ApiError| {
-        let (status, message) = refusal(t, intent, &error);
+        let (status, message) = refusal(p, intent, &error);
         screen.error = Some(message);
+        screen.unknown_passkey = form.credential().unknown_to_auth(&error);
         render(&req, status, &screen)
     };
     let started = match intent {
@@ -408,7 +499,7 @@ pub(crate) async fn write(
         }
         // No credential: the step's script did not run, or the browser has no passkeys.
         "passkey-sign-in" if form.credential().is_missing() => {
-            screen.error = Some(t.page_passkey_sign_in_failed().to_owned());
+            screen.error = Some(p.sign_in_passkey_missing().to_owned());
             return render(&req, StatusCode::UNPROCESSABLE_ENTITY, &screen);
         }
         "passkey-sign-in" => platform::auth::passkey(&caller, client, &form.credential()).await,
@@ -431,11 +522,11 @@ pub(crate) async fn magic(
     Params(route): Params<crate::app::url::sign_in::MagicLink>,
 ) -> HtmlResult {
     let link = route.link;
-    let t: SignInMsg = req.t();
+    let p: Pilot = req.t();
     let return_to = safe_return_to(link.return_to.as_deref(), DEFAULT_SUCCESS);
-    let failed = |status: StatusCode, title: &str, description: &str| {
-        let p: Pilot = req.t();
-        let again = url::SignIn { ask: Ask::back_to(&return_to) };
+    let failed = |status: StatusCode, title: &str, text: &str| {
+        let ask = Ask { sign_in_method: Some(Method::MagicLink.key().into()), ..Ask::back_to(&return_to) };
+        let again = url::SignIn { ask };
         req.page_with_status(
             status,
             html! {
@@ -445,23 +536,28 @@ pub(crate) async fn magic(
                     title={p.auth_sign_in_title()}
                     head={html! { <meta name="robots" content="noindex"> }}
                 >
-                    <views::MagicLinkFailed t={t} title={title} description={description} again={&again} />
+                    <views::LinkFailed p={p} title={title} text={text} again={&again} />
                 </Layout>
             },
         )
     };
     let Some(token) = link.token.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
-        return failed(StatusCode::BAD_REQUEST, t.magic_magic_link_could_not_be_completed(), t.magic_magic_link_is_missing());
+        return failed(StatusCode::BAD_REQUEST, p.sign_in_link_broken(), p.sign_in_link_broken_about());
     };
     let caller = config.platform.caller(&headers, config.proto, None);
-    match call::<Authenticated>(&caller, client, "/api/auth/magic-link/consume", json!({ "token": token })).await {
-        Ok(result) => complete(&req, &config, &return_to, result),
+    match call_written::<Authenticated>(&caller, client, "/api/auth/magic-link/consume", json!({ "token": token })).await {
+        Ok((result, receipt)) => {
+            // The link may have made the account or verified its email, which the page it goes back
+            // to is about.
+            platform::auth::settle(&config.platform, &headers, config.proto, &result, receipt.as_ref()).await;
+            complete(&req, &config, &return_to, result)
+        }
         Err(error) if error.status() == Some(StatusCode::UNAUTHORIZED) => {
-            failed(StatusCode::UNAUTHORIZED, t.magic_magic_link_expired_or_used(), t.magic_request_a_new_sign_in_link())
+            failed(StatusCode::UNAUTHORIZED, p.sign_in_link_used(), p.sign_in_link_used_about())
         }
         Err(ApiError::Status { status, message, .. }) => {
             tracing::warn!("a magic link could not be used: {status} {message}");
-            failed(StatusCode::BAD_GATEWAY, t.magic_sign_in_temporarily_unavailable(), &message)
+            failed(StatusCode::BAD_GATEWAY, p.sign_in_link_down(), p.sign_in_link_down_about())
         }
         Err(error) => Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
     }
@@ -488,7 +584,7 @@ async fn select_render(
         Err(error) if error.status() == Some(StatusCode::UNAUTHORIZED) => return sign_in_again(req, back),
         Err(error) => return Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
     };
-    let (t, p): (SignInMsg, Pilot) = (req.t(), req.t());
+    let p: Pilot = req.t();
     let (status, message) = error.map_or((StatusCode::OK, None), |(status, message)| (status, Some(message)));
     let page = html! {
         <Layout
@@ -497,7 +593,7 @@ async fn select_render(
             title={p.auth_account_selection_title()}
             head={html! { <meta name="robots" content="noindex"> }}
         >
-            <views::AccountSelectPage t={t} memberships={&memberships} error={message.as_deref()} back={back} />
+            <views::AccountSelectPage p={p} memberships={&memberships} error={message.as_deref()} back={back} />
         </Layout>
     };
     if status == StatusCode::OK { req.page(page) } else { req.page_with_status(status, page) }

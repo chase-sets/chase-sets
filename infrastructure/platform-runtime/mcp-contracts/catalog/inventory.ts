@@ -104,6 +104,23 @@ const importBatchRowOutputProperty: McpJsonSchemaProperty = {
     status: stringProperty("Import row status.", ["accepted", "rejected", "committed"]),
     quantity_mode: stringProperty("How row quantities affect stock.", ["add", "replace"]),
     resolution_status: stringProperty("Catalog resolution status.", ["native", "resolved", "unresolved"]),
+    item_title: nullableProperty({
+      type: "string",
+      description: "Name of the matched item. Null until the row is matched and its item has arrived.",
+    }),
+    item_language_code: nullableProperty({
+      type: "string",
+      description: "Language of that item, such as en. An English and a Japanese printing can share a title.",
+    }),
+    item_subtitle: nullableProperty({ type: "string", description: "Set and number, or other detail, of that item." }),
+    card_variant: nullableProperty({
+      type: "string",
+      description: "Printing of that item, such as Reverse Foil. Two printings of a card can share a title.",
+    }),
+    product_summary: nullableProperty({
+      type: "string",
+      description: "Chosen options in words, such as a condition or a grade.",
+    }),
     validation_errors: arrayProperty("Validation errors for the row.", stringProperty("Validation error.")),
     created_at: stringProperty("Creation timestamp."),
     updated_at: stringProperty("Last update timestamp."),
@@ -184,6 +201,71 @@ const intakeCardsOutputSchema = objectSchema(
     count: integerProperty("Cards returned."),
   },
   ["accountId", "items", "total", "count"],
+);
+
+const stockCostProperty: McpJsonSchemaProperty = {
+  type: "object",
+  description: "One cost for all the cards: a total to share out, or a rate of each card's market value.",
+  additionalProperties: false,
+  required: ["kind"],
+  properties: {
+    kind: stringProperty(
+      "actual for a total that was paid, estimated for a total that is a guess, market-rate-v2 for a rate of market value.",
+      ["actual", "estimated", "market-rate-v2"],
+    ),
+    totalAmount: stringProperty(
+      "With actual or estimated: what all the cards cost together, in decimal currency format. It is shared by market value when every card has one, otherwise the same for every copy.",
+    ),
+    currencyCode: stringProperty("With totalAmount: three-letter ISO-4217 currency code."),
+    rateBps: integerProperty("With market-rate-v2: hundredths of a percent of market value, so 7000 is 70%."),
+    deductionCents: integerProperty(
+      "With market-rate-v2: US cents taken off each copy. Send 0 for a plain percentage.",
+    ),
+  },
+};
+
+const stockCostPreviewOutputSchema = objectSchema(
+  {
+    accountId: stringProperty("Authenticated account scope."),
+    splitBy: nullableProperty({
+      type: "string",
+      description:
+        "How a total is shared out: market-value, or quantity for the same on every copy. Null for a rate of market value.",
+    }),
+    currencyCode: stringProperty("Currency of every cost."),
+    lines: arrayProperty("What each line costs, in the order sent.", {
+      type: "object",
+      description: "One line.",
+      additionalProperties: false,
+      required: ["catalogItemId", "quantity", "marketUnitAmount", "status", "totalAmount", "units"],
+      properties: {
+        catalogItemId: stringProperty("Catalog Item identifier."),
+        quantity: integerProperty("Copies."),
+        marketUnitAmount: nullableProperty({
+          type: "string",
+          description:
+            "Market value of one copy in US dollars, null when it has none. Send it back with the line when adding stock.",
+        }),
+        status: stringProperty("Whether the cost was paid, is an estimate, or is not known.", [
+          "actual",
+          "estimated",
+          "unknown",
+        ]),
+        totalAmount: nullableProperty({ type: "string", description: "Cost of the whole line." }),
+        units: arrayProperty("Cost of each copy. Copies differ by a cent when the total does not divide evenly.", {
+          type: "object",
+          description: "Copies that cost the same.",
+          additionalProperties: false,
+          required: ["quantity", "amount"],
+          properties: {
+            quantity: integerProperty("Copies."),
+            amount: stringProperty("Cost of each."),
+          },
+        }),
+      },
+    }),
+  },
+  ["accountId", "splitBy", "currencyCode", "lines"],
 );
 
 const addStockOutputSchema = objectSchema(
@@ -457,6 +539,39 @@ export const inventoryService = {
       outputSchema: intakeCardsOutputSchema,
     },
     {
+      ...readTool(
+        "inventory",
+        "preview-stock-cost",
+        "Preview Stock Cost",
+        "Work out what each card costs from one total or a rate of market value, before adding stock. Nothing is added.",
+        "inventory.manage",
+        objectSchema(
+          {
+            accountId: stringProperty("Authenticated account scope."),
+            lines: arrayProperty("1 to 100 cards, as inventory.add-stock takes them.", {
+              type: "object",
+              description: "One card and how many copies there are.",
+              additionalProperties: false,
+              required: ["catalogItemId", "selectedOptions", "quantity"],
+              properties: {
+                catalogItemId: stringProperty("Catalog Item identifier."),
+                selectedOptions: arrayProperty("Options from inventory.list-intake-cards.", selectedOptionProperty),
+                quantity: integerProperty("Copies, from 1 to 10,000."),
+              },
+            }),
+            cost: stockCostProperty,
+          },
+          ["accountId", "lines", "cost"],
+        ),
+        "inventory-item",
+        [
+          "Use before adding stock with a cost, so the seller can check it. Send the same lines, cost and market values on.",
+        ],
+      ),
+      availability: "available",
+      outputSchema: stockCostPreviewOutputSchema,
+    },
+    {
       ...writeTool(
         "inventory",
         "add-stock",
@@ -476,12 +591,18 @@ export const inventoryService = {
                 catalogItemId: stringProperty("Catalog Item identifier."),
                 selectedOptions: arrayProperty("Options from inventory.list-intake-cards.", selectedOptionProperty),
                 quantity: integerProperty("Copies to add, from 1 to 10,000."),
+                marketUnitAmount: nullableProperty({
+                  type: "string",
+                  description:
+                    "With cost: the market value inventory.preview-stock-cost returned, null when the card has none. A rate of market value needs it on every line; a card with null is added without a cost.",
+                }),
               },
             }),
             acquisitionCostAmount: stringProperty(
               "What each copy cost, in decimal currency format. Send it with its currency.",
             ),
             acquisitionCostCurrencyCode: stringProperty("Three-letter ISO-4217 currency code."),
+            cost: stockCostProperty,
             idempotencyKey: stringProperty(
               "Caller-created Inventory mutation attempt UUIDv4. Reuse only for the same normalized intent; after response loss read the original result.",
             ),

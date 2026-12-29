@@ -542,6 +542,17 @@ const OWN: &[(&str, Sweep)] = &[
         ),
     ),
     (
+        "fulfillment",
+        sweep(
+            "channel-ship-to-corrections",
+            "fulfillment_channel_ship_to_corrections",
+            "candidate.original_received_at < CURRENT_TIMESTAMP - make_interval(secs => 7776000) OR EXISTS ( SELECT 1 FROM fulfillment_account_pages account WHERE account.account_id = candidate.seller_account_id AND account.status = 'closed' )",
+            "candidate.original_received_at ASC, candidate.record_id ASC",
+            1,
+            500,
+        ),
+    ),
+    (
         "inventory",
         sweep(
             "completed-item-adjustment-idempotency",
@@ -625,6 +636,17 @@ const OWN: &[(&str, Sweep)] = &[
             "ordering_seller_open_order_claims",
             "candidate.status = 'released' AND candidate.released_at < now() - interval '30 days'",
             "candidate.released_at ASC",
+            6,
+            500,
+        ),
+    ),
+    (
+        "ordering",
+        sweep(
+            "expired-offer-order-admissions",
+            "ordering_offer_order_admissions",
+            "candidate.expires_at < now() - interval '30 days'",
+            "candidate.expires_at ASC",
             6,
             500,
         ),

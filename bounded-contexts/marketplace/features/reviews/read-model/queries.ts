@@ -1,48 +1,46 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { REVIEW_NUDGE_REMINDER_DELAY_DAYS } from "../domain/common";
 
-export type ReviewListRow = Readonly<{
+/**
+ * A review as anyone may read it: the fields a public list shows. A column of
+ * the review page reaches a reader only when it is named here, in
+ * `sharedReviewColumns` and in the test that lists the set.
+ */
+export type PublicReviewRow = Readonly<{
   review_id: string;
-  order_id: string;
   author_account_id: string;
   author_display_name: string | null;
   subject_account_id: string;
   subject_display_name: string | null;
   author_role: string;
-  // Double-blind reveal (m108): null when the row has been redacted for
-  // the subject's own "received reviews" view of a not-yet-revealed review —
-  // "a review is pending" without content. Never null for the author's own
-  // written-review view or for a publicly listed (always-revealed) review.
   rating: number | null;
   feedback: string | null;
   status: string;
   submitted_at: string;
   updated_at: string;
-  withdrawn_at: string | null;
   revealed_at: string | null;
-  reveal_reason: string | null;
-  held: boolean;
   scoring_disposition: "included" | "context-only";
-  scoring_reason_code: string;
-  scoring_policy_version: string;
-  scoring_source_fact_versions: unknown;
-  scoring_operational_signal: string | null;
-  rating_contribution_status: boolean;
-  rating_contribution_version: string;
-  // Moderation (m108). withdrawn_by_actor_type distinguishes an
-  // author withdrawal from an operator one; the reason columns hold the
-  // latest operator withdraw-or-redact reason for display.
-  withdrawn_by_actor_type: string | null;
-  moderation_operator_user_id: string | null;
-  moderation_reason: string | null;
   feedback_redacted_at: string | null;
-  // Subject reply: one threaded, moderatable response per review.
-  reply_id: string | null;
+  // Subject reply: one moderatable response per review. Its text is null
+  // unless the reply is active.
   reply_feedback: string | null;
   reply_status: string | null;
   reply_submitted_at: string | null;
-  reply_withdrawn_at: string | null;
+  // The order, only when the reviewed account reads its own public list.
+  order_id?: string;
 }>;
+
+/** A review as its author and the reviewed account read it on their own pages. */
+export type ReviewListRow = Omit<PublicReviewRow, "order_id"> &
+  Readonly<{
+    order_id: string;
+    withdrawn_at: string | null;
+    held: boolean;
+    // Distinguishes an author withdrawal from an operator one (m108).
+    withdrawn_by_actor_type: string | null;
+    // Kept after a reply is withdrawn, because a review takes one reply only.
+    reply_id: string | null;
+  }>;
 
 export type ReviewDetailRow = ReviewListRow;
 
@@ -105,42 +103,32 @@ export type ReviewOpportunityRow = Readonly<{
   hold_reason: "feedback-on-hold" | null;
 }>;
 
-// The author's own view (written reviews, public revealed-only lists): full
-// content always, since either the viewer wrote it or it is already revealed.
-const baseReviewSelect = `
-  SELECT
+const sharedReviewColumns = `
     page.review_id,
-    page.order_id,
     page.author_account_id,
     author.display_name AS author_display_name,
     page.subject_account_id,
     subject.display_name AS subject_display_name,
     page.author_role,
-    page.rating,
-    page.feedback,
     page.status,
     page.submitted_at,
     page.updated_at,
-    page.withdrawn_at,
     page.revealed_at,
-    page.reveal_reason,
-    page.held,
     page.scoring_disposition,
-    page.scoring_reason_code,
-    page.scoring_policy_version,
-    page.scoring_source_fact_versions,
-    page.scoring_operational_signal,
-    page.rating_contribution_status,
-    page.rating_contribution_version::text AS rating_contribution_version,
-    page.withdrawn_by_actor_type,
-    page.moderation_operator_user_id,
-    page.moderation_reason,
     page.feedback_redacted_at,
-    page.reply_id,
-    page.reply_feedback,
+    CASE page.reply_status WHEN 'active' THEN page.reply_feedback END AS reply_feedback,
     page.reply_status,
-    page.reply_submitted_at,
-    page.reply_withdrawn_at
+    page.reply_submitted_at`;
+
+// What the author and the reviewed account see beyond a public reader.
+const reviewPartyColumns = `
+    page.order_id,
+    page.withdrawn_at,
+    page.held,
+    page.withdrawn_by_actor_type,
+    page.reply_id`;
+
+const reviewSources = `
   FROM marketplace_review_pages AS page
   LEFT JOIN marketplace_review_account_sources AS author
     ON author.account_id = page.author_account_id
@@ -148,49 +136,31 @@ const baseReviewSelect = `
     ON subject.account_id = page.subject_account_id
 `;
 
+const reviewWords = `
+    page.rating,
+    page.feedback`;
+
+// Public revealed-only lists. Moderation, scoring and reveal bookkeeping stay
+// in the read model.
+const publicReviewSelect = `
+  SELECT${sharedReviewColumns},${reviewWords}${reviewSources}`;
+
+// The reviewed account's own public list, whose page links each order.
+const ownPublicReviewSelect = `
+  SELECT${sharedReviewColumns},${reviewWords},
+    page.order_id${reviewSources}`;
+
+// The author's own view: full content always, since the viewer wrote it.
+const writtenReviewSelect = `
+  SELECT${sharedReviewColumns},${reviewPartyColumns},${reviewWords}${reviewSources}`;
+
 // The subject's own "received reviews" view: a not-yet-revealed review
 // redacts rating/feedback to null so the subject sees "a review is pending"
 // without content while the author's side stays fully visible pre-reveal.
 const subjectRedactedReviewSelect = `
-  SELECT
-    page.review_id,
-    page.order_id,
-    page.author_account_id,
-    author.display_name AS author_display_name,
-    page.subject_account_id,
-    subject.display_name AS subject_display_name,
-    page.author_role,
+  SELECT${sharedReviewColumns},${reviewPartyColumns},
     CASE WHEN page.revealed_at IS NULL OR page.held THEN NULL ELSE page.rating END AS rating,
-    CASE WHEN page.revealed_at IS NULL OR page.held THEN NULL ELSE page.feedback END AS feedback,
-    page.status,
-    page.submitted_at,
-    page.updated_at,
-    page.withdrawn_at,
-    page.revealed_at,
-    page.reveal_reason,
-    page.held,
-    page.scoring_disposition,
-    page.scoring_reason_code,
-    page.scoring_policy_version,
-    page.scoring_source_fact_versions,
-    page.scoring_operational_signal,
-    page.rating_contribution_status,
-    page.rating_contribution_version::text AS rating_contribution_version,
-    page.withdrawn_by_actor_type,
-    page.moderation_operator_user_id,
-    page.moderation_reason,
-    page.feedback_redacted_at,
-    page.reply_id,
-    page.reply_feedback,
-    page.reply_status,
-    page.reply_submitted_at,
-    page.reply_withdrawn_at
-  FROM marketplace_review_pages AS page
-  LEFT JOIN marketplace_review_account_sources AS author
-    ON author.account_id = page.author_account_id
-  LEFT JOIN marketplace_review_account_sources AS subject
-    ON subject.account_id = page.subject_account_id
-`;
+    CASE WHEN page.revealed_at IS NULL OR page.held THEN NULL ELSE page.feedback END AS feedback${reviewSources}`;
 
 function normalizePageParams(params: Readonly<{ limit?: number; offset?: number }>) {
   return {
@@ -201,8 +171,15 @@ function normalizePageParams(params: Readonly<{ limit?: number; offset?: number 
 
 export async function listPublicAccountReviews(
   db: PgQueryable,
-  params: Readonly<{ accountId: string; role?: ReviewRoleFilter; limit?: number; offset?: number }>,
-): Promise<{ items: ReviewListRow[]; total: number }> {
+  params: Readonly<{
+    accountId: string;
+    role?: ReviewRoleFilter;
+    limit?: number;
+    offset?: number;
+    // Whether the reader is the reviewed account itself.
+    includeOrder?: boolean;
+  }>,
+): Promise<{ items: PublicReviewRow[]; total: number }> {
   const { limit, offset } = normalizePageParams(params);
   const values: unknown[] = [params.accountId];
   let countRoleClause = "";
@@ -223,8 +200,8 @@ export async function listPublicAccountReviews(
          AND held = false${countRoleClause}`,
       values,
     ),
-    db.query<ReviewListRow>(
-      `${baseReviewSelect}
+    db.query<PublicReviewRow>(
+      `${params.includeOrder ? ownPublicReviewSelect : publicReviewSelect}
        WHERE page.subject_account_id = $1
          AND page.status = 'active'
          AND page.revealed_at IS NOT NULL
@@ -263,7 +240,7 @@ export async function listWrittenReviews(
       values,
     ),
     db.query<ReviewListRow>(
-      `${baseReviewSelect}
+      `${writtenReviewSelect}
        WHERE page.author_account_id = $1${roleClause.replace("author_role", "page.author_role")}
        ORDER BY page.updated_at DESC, page.review_id DESC
        LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
@@ -316,14 +293,7 @@ export async function listReceivedReviews(
 // that, rating/feedback redact to null ("a review is pending" without
 // content) -- the classic double-blind-reveal protection against retaliation.
 const detailReviewSelect = `
-  SELECT
-    page.review_id,
-    page.order_id,
-    page.author_account_id,
-    author.display_name AS author_display_name,
-    page.subject_account_id,
-    subject.display_name AS subject_display_name,
-    page.author_role,
+  SELECT${sharedReviewColumns},${reviewPartyColumns},
     CASE
       WHEN (page.revealed_at IS NULL OR page.held) AND page.subject_account_id = $2 THEN NULL
       ELSE page.rating
@@ -331,36 +301,7 @@ const detailReviewSelect = `
     CASE
       WHEN (page.revealed_at IS NULL OR page.held) AND page.subject_account_id = $2 THEN NULL
       ELSE page.feedback
-    END AS feedback,
-    page.status,
-    page.submitted_at,
-    page.updated_at,
-    page.withdrawn_at,
-    page.revealed_at,
-    page.reveal_reason,
-    page.held,
-    page.scoring_disposition,
-    page.scoring_reason_code,
-    page.scoring_policy_version,
-    page.scoring_source_fact_versions,
-    page.scoring_operational_signal,
-    page.rating_contribution_status,
-    page.rating_contribution_version::text AS rating_contribution_version,
-    page.withdrawn_by_actor_type,
-    page.moderation_operator_user_id,
-    page.moderation_reason,
-    page.feedback_redacted_at,
-    page.reply_id,
-    page.reply_feedback,
-    page.reply_status,
-    page.reply_submitted_at,
-    page.reply_withdrawn_at
-  FROM marketplace_review_pages AS page
-  LEFT JOIN marketplace_review_account_sources AS author
-    ON author.account_id = page.author_account_id
-  LEFT JOIN marketplace_review_account_sources AS subject
-    ON subject.account_id = page.subject_account_id
-`;
+    END AS feedback${reviewSources}`;
 
 export async function getAccountReview(
   db: PgQueryable,
@@ -616,6 +557,7 @@ export async function listPendingReviewsPastWindow(
 
 export type ReviewModerationTargetRow = Readonly<{
   review_id: string;
+  author_account_id: string;
   subject_account_id: string;
   status: string;
   revealed_at: string | null;
@@ -625,15 +567,15 @@ export type ReviewModerationTargetRow = Readonly<{
 /**
  * Minimal, unrestricted lookup for the report/moderation surfaces (m108):
  * unlike `getAccountReview`, this is not scoped to a viewing account --
- * reporting and operator moderation both need the review's subject and
- * reveal state regardless of who is asking.
+ * reporting and operator moderation both need the review's author, subject
+ * and reveal state regardless of who is asking.
  */
 export async function getReviewModerationTarget(
   db: PgQueryable,
   reviewId: string,
 ): Promise<ReviewModerationTargetRow | null> {
   const result = await db.query<ReviewModerationTargetRow>(
-    `SELECT review_id, subject_account_id, status, revealed_at::text AS revealed_at, held
+    `SELECT review_id, author_account_id, subject_account_id, status, revealed_at::text AS revealed_at, held
      FROM marketplace_review_pages
      WHERE review_id = $1`,
     [reviewId],

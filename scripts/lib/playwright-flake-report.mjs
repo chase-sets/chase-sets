@@ -9,9 +9,7 @@ export const PLAYWRIGHT_FLAKE_REPORT_PATH = resolve("artifacts/playwright-flake/
 // checks this list against the workflow and the largest E2E matrix.
 export const PLAYWRIGHT_FLAKE_LANES = Object.freeze([
   "catalog-uat-synthetic",
-  "corten-admin-1",
-  "corten-admin-2",
-  "corten-admin-3",
+  "corten-admin",
   "corten-marketplace",
   "corten-public",
   "e2e-0",

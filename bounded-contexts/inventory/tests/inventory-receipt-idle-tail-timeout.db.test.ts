@@ -174,9 +174,10 @@ describe("Inventory receipt idle-tail timeout", () => {
     const controlPlane = createPostgresPlatformControlPlane(pools.control);
     const workers = projectionGroups.map((group) => ({ group, runner: createProjectionGroupWorkerRunner(group) }));
 
-    // Drain actual applicable work to quiescence without idle settlement. The
-    // fixture has no external producers; every pass takes the production lease.
-    const ordinaryDrain = async () => {
+    // Drain actual applicable work to quiescence and leave idle tails unsaved, so
+    // the reads must wake a worker for them. The fixture has no external
+    // producers; every pass takes the production lease.
+    const drainWithoutSavingIdleTails = async () => {
       let processed: number;
       do {
         processed = 0;
@@ -189,7 +190,7 @@ describe("Inventory receipt idle-tail timeout", () => {
               ttlMs: 30_000,
               renewIntervalMs: 10_000,
             },
-            async (runContext) => runner.runOnce(runContext),
+            async (runContext) => runner.runOnce({ ...runContext, settleIdleCheckpoints: false }),
           );
           if (!outcome.acquired) throw new Error(`Fixture worker could not acquire ${runner.name}.`);
           processed += outcome.result.processed;
@@ -248,7 +249,7 @@ describe("Inventory receipt idle-tail timeout", () => {
     });
     app.use("/api/inventory/*", async (c, next) => {
       await next();
-      if (c.req.method === "POST" && c.res.status < 400) await ordinaryDrain();
+      if (c.req.method === "POST" && c.res.status < 400) await drainWithoutSavingIdleTails();
     });
     app.route("/api/inventory", buildInventoryApi(services));
     const post = (path: string, body: unknown) =>
@@ -361,7 +362,7 @@ describe("Inventory receipt idle-tail timeout", () => {
             inlineApplyEnabled: false,
           },
           scheduling:
-            "ordinary leased drain to applicable-work quiescence before write response; real wake scheduler during reads; no sleeps or read retries",
+            "leased drain to applicable-work quiescence, idle tails unsaved, before write response; real wake scheduler during reads; no sleeps or read retries",
           commitReceipt,
           receipt,
           requiredPositions: sources.map(({ sourceContextName, maxGlobalPosition }) => ({

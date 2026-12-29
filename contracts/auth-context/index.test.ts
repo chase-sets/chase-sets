@@ -4,6 +4,7 @@ import {
   AGENT_OAUTH_COMMERCE_SCOPES,
   AGENT_OAUTH_KNOWN_SCOPE_FAMILIES,
   AGENT_OAUTH_OPERATOR_SCOPES,
+  actsAsPlatformAdmin,
   createAuthBootstrapContext,
   isAgentOAuthOperatorScope,
   isAgentOAuthScope,
@@ -17,6 +18,31 @@ import {
   permissionAwaitsEmailVerification,
   type ResolvedActor,
 } from "./index";
+
+describe("acting as a platform admin", () => {
+  const agentGrant = {
+    grantId: "agr_1",
+    platformProfileUrl: "https://agent.example/profile",
+    scopes: [...AGENT_OAUTH_COMMERCE_SCOPES, ...AGENT_OAUTH_OPERATOR_SCOPES],
+    rolePermissions: [],
+  };
+
+  it.each([
+    ["a signed-in platform admin", { roleKey: "platform-admin" }, true],
+    ["a platform admin's agent, whatever its scopes", { roleKey: "platform-admin", agentGrant }, false],
+    [
+      "an agent the operator authority admitted for this call",
+      { roleKey: "platform-admin", agentGrant, operatorAuthorityGranted: true },
+      true,
+    ],
+    ["an owner", { roleKey: "owner" }, false],
+    ["an owner's agent", { roleKey: "owner", agentGrant }, false],
+    ["another role, even if admitted", { roleKey: "owner", operatorAuthorityGranted: true }, false],
+    ["nobody", null, false],
+  ] as const)("answers for %s", (_who, actor, expected) => {
+    expect(actsAsPlatformAdmin(actor)).toBe(expected);
+  });
+});
 
 describe("email verification of withheld permissions", () => {
   const member = {
@@ -107,6 +133,18 @@ describe("auth request context helpers", () => {
       ["flag", ""],
       ["empty", ""],
     ]);
+  });
+
+  it("skips a cookie whose value cannot be decoded and keeps the others", () => {
+    const cookie = "first=%E0%A4%A; chase_sets_session=tok%201; bad=%; last=ok";
+    expect([...parseCookieHeader(cookie).entries()]).toEqual([
+      ["chase_sets_session", "tok 1"],
+      ["last", "ok"],
+    ]);
+    expect(readAuthSessionToken(new Request("https://example.test", { headers: { cookie } }))).toBe("tok 1");
+    expect(
+      readAuthSessionToken(new Request("https://example.test", { headers: { cookie: "chase_sets_session=%" } })),
+    ).toBeNull();
   });
 
   it("prefers the auth session cookie over bearer authorization", () => {

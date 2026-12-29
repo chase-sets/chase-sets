@@ -51,12 +51,24 @@ import { createAccountAppealRuntime, type AccountAppealRuntime } from "../../fea
 import type { ProjectionOperationsSnapshot } from "../../features/projection-operations/read-model/contracts";
 import type { WakeStoreStatus } from "../../features/projection-operations/read-model/wake-status-contracts";
 import { buildAccountAppealProjectionHandlerSet } from "../../features/account-appeals/read-model/projection";
+import type { PaymentFraudSignalInput } from "../../features/operations-attention-queue/read-model/sources";
 import { publishOperationsAttentionChanges, SUPPORT_REQUEST_QUEUE_PROJECTION } from "./operations-attention-realtime";
 
 export type OperationsAttentionRuntimeReads = Readonly<{
   loadBlockedProjections: () => Promise<ProjectionOperationsSnapshot["blockedProjections"]>;
   loadWakeStatus: () => Promise<{ generatedAt: string; wakeStore: WakeStoreStatus } | null>;
 }>;
+
+export type ListOrdersPastPaymentDeadline = (params: Readonly<{ deadlineBefore: string; limit: number }>) => Promise<
+  Readonly<{
+    items: readonly Readonly<{ order_id: string; display_reference: string; payment_deadline_at: string }>[];
+    total: number | "unknown";
+  }>
+>;
+
+export type ListPaymentFraudSignals = (
+  params: Readonly<{ receivedAfter: string; openReviewAfter: string; perKind: number }>,
+) => Promise<Readonly<{ items: readonly PaymentFraudSignalInput[]; complete: boolean }>>;
 
 export type PlatformOperationsHostPorts = Readonly<{
   providerConnectionsCrossContext?: ProviderConnectionsCrossContextPort;
@@ -97,6 +109,10 @@ export type PlatformOperationsHostPorts = Readonly<{
   payoutReviewHoldCrossContext?: PayoutReviewHoldCrossContextPort;
   /** Host-runtime projection and wake reads for the operations attention API. */
   operationsAttentionRuntimeReads?: OperationsAttentionRuntimeReads;
+  /** Ordering's read of unpaid orders held past their payment deadline, for the operations attention API. */
+  listOrdersPastPaymentDeadline?: ListOrdersPastPaymentDeadline;
+  /** Payments' read of its processor fraud signals, for the operations attention API. */
+  listPaymentFraudSignals?: ListPaymentFraudSignals;
 }>;
 
 export type PlatformOperationsServices = Readonly<{
@@ -122,6 +138,8 @@ export type PlatformOperationsServices = Readonly<{
   accountAppeals: AccountAppealRuntime;
   sellerComplianceCohorts: ReturnType<typeof createCohortEvaluationRuntime>;
   operationsAttentionRuntimeReads?: OperationsAttentionRuntimeReads;
+  listOrdersPastPaymentDeadline?: ListOrdersPastPaymentDeadline;
+  listPaymentFraudSignals?: ListPaymentFraudSignals;
 }>;
 
 export function createPlatformOperationsServices(
@@ -262,5 +280,7 @@ export function createPlatformOperationsServices(
       historyReader: createPolicyHistoryReader({ pool, eventStore }),
     }),
     operationsAttentionRuntimeReads: ports.operationsAttentionRuntimeReads,
+    listOrdersPastPaymentDeadline: ports.listOrdersPastPaymentDeadline,
+    listPaymentFraudSignals: ports.listPaymentFraudSignals,
   };
 }

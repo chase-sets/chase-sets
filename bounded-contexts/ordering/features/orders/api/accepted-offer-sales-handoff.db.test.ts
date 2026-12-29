@@ -1,6 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineBoundedContextModule, type BcApiEntry } from "@chase-sets/bounded-context-module";
-import { attachReadConsistencyMiddleware, bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
+import {
+  attachReadConsistencyMiddleware,
+  bootstrapContextDatabase,
+  resetProjectionGroup,
+} from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
   createAccountUserTestRequestContext,
@@ -25,6 +29,7 @@ import { Hono } from "hono";
 import { module as orderingModule, contextManifest } from "../../../index";
 import { buildOrderingApi, type OrderingApiEnv } from "../../../api";
 import type { OrderingServices } from "../../../support/runtime-support/services";
+import { createOfferOrderAdmission } from "./offer-order-admission";
 import { context, productMeasureForCandidate, shipFromAddress, shippingAddress } from "./runtime-test-harness";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -137,7 +142,8 @@ describeDb("accepted Offer to receipted Sales on independent stores", () => {
         runner.projectionName,
       ),
     );
-    return { reaction, projection, supplyInputs, app, services };
+    const reactionGroup = runtime.projectionGroups.find((group) => group.projectionName === reactionName)!;
+    return { reaction, reactionGroup, projection, supplyInputs, app, services };
   }
 
   async function supply(suffix: string, inputs: readonly ("inventory" | "listing")[] = ["inventory", "listing"]) {
@@ -222,6 +228,13 @@ describeDb("accepted Offer to receipted Sales on independent stores", () => {
       quantityRequested: 1,
       acceptedAt: "2026-09-01T00:00:00.000Z",
     };
+  }
+
+  async function stock(offer: Readonly<{ inventoryItemId: string }>, quantity: number) {
+    await pools.ordering.query("UPDATE ordering_inventory_item_inputs SET total_quantity = $2 WHERE item_id = $1", [
+      offer.inventoryItemId,
+      quantity,
+    ]);
   }
 
   async function cap(value: number) {
@@ -335,11 +348,7 @@ describeDb("accepted Offer to receipted Sales on independent stores", () => {
         }
         const offer = await supply("subject");
         if (control === "reaction poison") {
-          await cap(1);
-          await pools.ordering.query(
-            "INSERT INTO ordering_seller_open_order_claims (order_id, seller_account_id) VALUES ('ord_existing_capacity_claim', $1)",
-            [seller],
-          );
+          await stock(offer, 0);
         }
         const receipt = await accept(offer, relation);
         await runtime.reaction.runOnce();
@@ -349,7 +358,7 @@ describeDb("accepted Offer to receipted Sales on independent stores", () => {
           expect(await refused.json()).toMatchObject({
             error: { code: "internal_error", pending: [expect.objectContaining({ projectionName: reactionName })] },
           });
-          await cap(10);
+          await stock(offer, 10);
           await runtime.reaction.retryBlockedStream(`marketplace.offer-${offer.offerId}`);
         }
         if (control === "projection poison") {
@@ -484,5 +493,300 @@ describeDb("accepted Offer to receipted Sales on independent stores", () => {
     await runtime.reaction.reset();
     await runtime.reaction.runOnce();
     await assertOrder(await read(runtime.app, merged), batch.acceptanceBatchId, 2);
+  });
+
+  // An accepted Offer is a binding sale: it gets its Order even when the seller is at their open order limit (#14358).
+  describe("accepted Offers of a seller at their Order Capacity", () => {
+    async function openOrders(count: number) {
+      for (let index = 0; index < count; index++)
+        await pools.ordering.query(
+          "INSERT INTO ordering_seller_open_order_claims (order_id, seller_account_id) VALUES ($1, $2)",
+          [`ord_open_${index}`, seller],
+        );
+    }
+
+    async function createdOrders() {
+      return (
+        await pools.ordering.query<{ reference: string; buyer: string }>(
+          "SELECT payload->>'sourceReferenceId' AS reference, payload->>'buyerAccountId' AS buyer FROM event_store_events WHERE event_type = 'ordering.order.created' ORDER BY global_position",
+        )
+      ).rows;
+    }
+
+    async function blockedReasons() {
+      return (
+        await pools.ordering.query<{ stream_id: string; error_message: string }>(
+          "SELECT stream_id, error_message FROM event_projection_poison_events WHERE projection_name = $1 AND state = 'blocked' ORDER BY global_position",
+          [reactionName],
+        )
+      ).rows;
+    }
+
+    it("orders each Offer and counts its Order as open, over the limit too", async () => {
+      const runtime = compose();
+      await cap(1);
+      await openOrders(1);
+      const first = await supply("at_limit");
+      const second = await supply("over_limit");
+      await accept(first, "above");
+      await accept(second, "above");
+      await runtime.reaction.runOnce();
+
+      expect((await createdOrders()).map((order) => order.reference)).toEqual([first.offerId, second.offerId]);
+      expect(await runtime.services.orders.getSellerOpenOrderCount(seller)).toBe(3);
+      expect(await runtime.reaction.refreshStatus()).toMatchObject({ blockedStreamCount: 0, poisonEventCount: 0 });
+
+      await runtime.reaction.reset();
+      await runtime.projection.runOnce();
+      await runtime.reaction.runOnce();
+      expect(await createdOrders()).toHaveLength(2);
+      expect(await runtime.services.orders.getSellerOpenOrderCount(seller)).toBe(3);
+    });
+
+    it.each(["single", "batch"] as const)("uses the places a %s acceptance reserved", async (kind) => {
+      const runtime = compose();
+      await cap(3);
+      await openOrders(1);
+      const batch = kind === "batch" ? { acceptanceBatchId: "batch_reserved", acceptanceBatchSize: 2 } : {};
+      const offers = [
+        { ...(await supply("reserved_first")), ...batch },
+        { ...(await supply("reserved_second")), ...batch, buyerAccountId: "acc_handoff_other_buyer" },
+      ];
+      const admission = createOfferOrderAdmission(pools.ordering);
+      for (const offer of offers) {
+        await expect(
+          admission.admit({
+            attemptId: `attempt_${offer.offerId}`,
+            sellerAccountId: seller,
+            offers: [
+              {
+                ...offer,
+                sourceId: batch.acceptanceBatchId ?? offer.offerId,
+                sourceType: kind === "batch" ? "batch" : "offer",
+              },
+            ],
+          }),
+        ).resolves.toEqual({ status: "admitted" });
+        await accept(offer, "above");
+      }
+      await runtime.reaction.runOnce();
+      expect(await createdOrders()).toHaveLength(2);
+      expect(await runtime.services.orders.getSellerOpenOrderCount(seller)).toBe(3);
+      expect(
+        (await pools.ordering.query<{ status: string }>("SELECT status FROM ordering_offer_order_admissions")).rows,
+      ).toEqual([{ status: "used" }, { status: "used" }]);
+    });
+
+    it("orders a whole batch for two buyers with one place left", async () => {
+      const runtime = compose();
+      await cap(2);
+      await openOrders(1);
+      const batch = { acceptanceBatchId: "batch_two_buyers", acceptanceBatchSize: 2 };
+      const first = { ...(await supply("batch_first")), ...batch };
+      const second = { ...(await supply("batch_second")), ...batch, buyerAccountId: "acc_handoff_other_buyer" };
+      await accept(first, "above");
+      await accept(second, "above");
+      await runtime.reaction.runOnce();
+
+      const orders = await createdOrders();
+      expect(orders.map((order) => order.reference)).toEqual([batch.acceptanceBatchId, batch.acceptanceBatchId]);
+      expect(orders.map((order) => order.buyer).sort()).toEqual([first.buyerAccountId, second.buyerAccountId].sort());
+      expect(await runtime.services.orders.getSellerOpenOrderCount(seller)).toBe(3);
+      expect(await blockedReasons()).toEqual([]);
+    });
+
+    /** Refuses a row in the database, after everything the same run wrote before it. */
+    async function failWhen(table: "event_store_events" | "ordering_seller_open_order_claims", condition: string) {
+      await pools.ordering.query(`
+        CREATE FUNCTION fail_test_order() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          IF ${condition} THEN RAISE EXCEPTION 'test-only refusal'; END IF;
+          RETURN NEW;
+        END $$`);
+      await pools.ordering.query(
+        `CREATE TRIGGER fail_test_order BEFORE INSERT ON ${table} FOR EACH ROW EXECUTE FUNCTION fail_test_order()`,
+      );
+      return () => pools.ordering.query(`DROP TRIGGER fail_test_order ON ${table}`);
+    }
+
+    it.each([
+      ["single", "its Order can't be written"],
+      ["batch", "the second buyer's Order can't be written"],
+      ["batch", "the second buyer is refused"],
+    ] as const)("keeps nothing of a %s acceptance when %s, and orders all of it later", async (kind, failure) => {
+      const runtime = compose();
+      await cap(1);
+      await openOrders(1);
+      const blocks = failure === "the second buyer is refused";
+      const otherBuyer = "acc_handoff_other_buyer";
+      const batch = kind === "batch" ? { acceptanceBatchId: "batch_part_way", acceptanceBatchSize: 2 } : {};
+      const offers = [
+        ...(kind === "batch" ? [{ ...(await supply("part_way_first")), ...batch }] : []),
+        { ...(await supply("part_way_last")), ...batch, buyerAccountId: otherBuyer },
+      ];
+      const allow = blocks
+        ? await failWhen(
+            "ordering_seller_open_order_claims",
+            "(SELECT count(*) FROM ordering_seller_open_order_claims) >= 2",
+          )
+        : await failWhen(
+            "event_store_events",
+            `NEW.event_type = 'ordering.order.created' AND NEW.payload->>'buyerAccountId' = '${otherBuyer}'`,
+          );
+      for (const offer of offers) await accept(offer, "above");
+      const streamId = `marketplace.offer-${offers.at(-1)!.offerId}`;
+      const attempt = () =>
+        blocks ? runtime.reaction.retryBlockedStream(streamId) : runtime.reaction.runOnce().then(() => undefined);
+
+      if (blocks) await runtime.reaction.runOnce();
+      for (let index = 0; index < 3; index++) {
+        if (blocks) expect(await attempt()).toMatchObject({ state: "still-blocked" });
+        else await expect(attempt()).rejects.toThrow("Failed to append events");
+        expect(await createdOrders()).toEqual([]);
+        expect(await runtime.services.orders.getSellerOpenOrderCount(seller)).toBe(1);
+        expect(await blockedReasons()).toEqual(
+          blocks ? [{ stream_id: streamId, error_message: "test-only refusal" }] : [],
+        );
+      }
+
+      await allow();
+      await attempt();
+      expect((await createdOrders()).map((order) => order.buyer).sort()).toEqual(
+        offers.map((offer) => offer.buyerAccountId).sort(),
+      );
+      expect(await runtime.services.orders.getSellerOpenOrderCount(seller)).toBe(1 + offers.length);
+      expect(await runtime.reaction.refreshStatus()).toMatchObject({ blockedStreamCount: 0, poisonEventCount: 0 });
+    });
+
+    // The accepted Offer's input row commits with its Order, and neither a rebuild nor a database crash removes it.
+    it.each(["single", "batch"] as const)(
+      "orders a %s acceptance once when its group is rebuilt before the order page shows its order",
+      async (kind) => {
+        const runtime = compose();
+        const offer = {
+          ...(await supply("rebuilt")),
+          ...(kind === "batch" ? { acceptanceBatchId: "batch_rebuilt", acceptanceBatchSize: 1 } : {}),
+        };
+        await accept(offer, "above");
+        await runtime.reaction.runOnce();
+        expect((await pools.ordering.query("SELECT order_id FROM ordering_order_pages")).rows).toEqual([]);
+        await resetProjectionGroup(runtime.reactionGroup);
+        await runtime.reaction.runOnce();
+        expect(await createdOrders()).toHaveLength(1);
+        expect(
+          (
+            await pools.ordering.query(
+              "SELECT relpersistence::text AS persistence FROM pg_class WHERE oid = 'ordering_offer_acceptance_inputs'::regclass",
+            )
+          ).rows,
+        ).toEqual([{ persistence: "p" }]);
+      },
+    );
+
+    it.each(["single", "batch"] as const)(
+      "orders a %s stream an earlier release blocked at the limit, once it is retried",
+      async (kind) => {
+        await cap(1);
+        await openOrders(1);
+        const offer = {
+          ...(await supply("blocked_before")),
+          ...(kind === "batch" ? { acceptanceBatchId: "batch_blocked_before", acceptanceBatchSize: 1 } : {}),
+        };
+        const refusal =
+          kind === "batch"
+            ? "Seller has reached their Order Capacity limit."
+            : `Committed Listing ${offer.listingId} is not available in Ordering.`;
+        const earlier = compose();
+        vi.spyOn(
+          earlier.services.orders,
+          kind === "batch" ? "createOrdersFromAcceptedOfferBatch" : "createOrdersFromAcceptedOffer",
+        ).mockRejectedValue(new Error(refusal));
+        await accept(offer, "above");
+        await earlier.reaction.runOnce();
+        const streamId = `marketplace.offer-${offer.offerId}`;
+        expect(await blockedReasons()).toEqual([{ stream_id: streamId, error_message: refusal }]);
+
+        const runtime = compose();
+        await runtime.reaction.runOnce();
+        expect(await createdOrders()).toEqual([]);
+        expect(await runtime.reaction.retryBlockedStream(streamId)).toMatchObject({
+          state: "resolved",
+          appliedEvents: 1,
+        });
+        expect(await createdOrders()).toHaveLength(1);
+        expect(await runtime.services.orders.getSellerOpenOrderCount(seller)).toBe(2);
+        expect(await runtime.reaction.refreshStatus()).toMatchObject({ blockedStreamCount: 0, poisonEventCount: 0 });
+        expect(await runtime.reaction.retryBlockedStream(streamId)).toMatchObject({ state: "already-resolved" });
+        expect(await createdOrders()).toHaveLength(1);
+      },
+    );
+
+    // These hide a Listing from new buyers only. The sale was accepted before Ordering saw them.
+    it.each([
+      ["a suspended seller", "UPDATE ordering_account_pages SET status = 'suspended' WHERE account_id = $1"],
+      ["a closed seller", "UPDATE ordering_account_pages SET status = 'closed' WHERE account_id = $1"],
+      [
+        "an away seller",
+        "UPDATE ordering_market_listing_inputs SET seller_listing_availability_status = 'unavailable' WHERE seller_account_id = $1",
+      ],
+      ["a paused Listing", "UPDATE ordering_market_listing_inputs SET status = 'paused' WHERE seller_account_id = $1"],
+    ])("still orders the Offer of %s", async (_name, hide) => {
+      const runtime = compose();
+      await cap(1);
+      await openOrders(1);
+      const offer = await supply("hidden");
+      await pools.ordering.query(
+        "INSERT INTO ordering_account_pages (account_id, display_name, status) VALUES ($1, 'Seller', 'active')",
+        [seller],
+      );
+      await pools.ordering.query(hide, [seller]);
+      await accept(offer, "above");
+      await runtime.reaction.runOnce();
+      expect((await createdOrders()).map((order) => order.reference)).toEqual([offer.offerId]);
+    });
+
+    it.each([
+      [
+        "has no stock left",
+        "UPDATE ordering_inventory_item_inputs SET total_quantity = 0 WHERE item_id = $1",
+        "inventoryItemId",
+      ],
+      [
+        "has no quantity left to sell",
+        "UPDATE ordering_market_listing_inputs SET quantity_cap = 0 WHERE listing_id = $1",
+        "listingId",
+      ],
+      [
+        "is not priced in US dollars",
+        "UPDATE ordering_market_listing_inputs SET price_currency_code = 'CAD' WHERE listing_id = $1",
+        "listingId",
+      ],
+      [
+        "has no fee terms in Ordering",
+        "UPDATE ordering_market_listing_inputs SET terms_resolved_at = NULL WHERE listing_id = $1",
+        "listingId",
+      ],
+      [
+        "no longer has enough reservable supply",
+        "UPDATE ordering_market_listing_inputs SET max_units_per_order = 1 WHERE listing_id = $1",
+        "listingId",
+      ],
+    ] as const)("refuses an Offer whose Listing %s, and says so", async (reason, change, key) => {
+      const runtime = compose();
+      await cap(1);
+      await openOrders(1);
+      const offer = { ...(await supply("refused")), quantityRequested: 2 };
+      await pools.ordering.query(change, [offer[key]]);
+      await accept(offer, "above");
+      await runtime.reaction.runOnce();
+      expect(await createdOrders()).toEqual([]);
+      expect(await runtime.services.orders.getSellerOpenOrderCount(seller)).toBe(1);
+      expect(await blockedReasons()).toEqual([
+        {
+          stream_id: `marketplace.offer-${offer.offerId}`,
+          error_message: `Committed Listing ${offer.listingId} ${reason}.`,
+        },
+      ]);
+    });
   });
 });

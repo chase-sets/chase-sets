@@ -121,7 +121,12 @@ const handoffTtlMs = 6 * 60 * 60 * 1000;
 type CheckoutSessions = CheckoutServices["sessions"];
 const lookupMethods = ["getSession"] as const;
 const resourceMethods = ["getPaymentSummary", "getLastRecordedQuote"] as const;
-const entryMethods = ["resolveEntryAttempt", "firstPreviewShippingAddress", "createBuyNow"] as const;
+const entryMethods = [
+  "resolveEntryAttempt",
+  "firstPreviewShippingAddress",
+  "describeCatalogLine",
+  "createBuyNow",
+] as const;
 const cancellationMethods = ["readSessionForCancellation", "cancelSession"] as const;
 
 function hasSessionMethods<Key extends keyof CheckoutSessions>(
@@ -300,9 +305,6 @@ function createCheckoutUcpHandlersForSessions(
           listingId: listing.listing_id,
           catalogItemId: listing.catalog_catalog_item_id,
           productId: listing.product_id,
-          itemTitle: listing.item_title ?? listing.product_summary ?? listing.listing_id,
-          itemSubtitle: listing.item_subtitle,
-          productSummary: listing.product_summary,
           selectedOptions: readSelectedOptions(listing.selected_options),
         },
         quantity: line.quantity,

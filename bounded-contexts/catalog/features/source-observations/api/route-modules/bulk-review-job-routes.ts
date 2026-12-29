@@ -319,6 +319,46 @@ export function bulkReviewJobRoutes(services: BulkReviewJobRouteServices) {
     return c.json(job, 202);
   });
 
+  // Stops one scope job: the candidate in progress finishes and no later one
+  // starts. Cancelling a Scope Sync Batch never does this, because a review job
+  // is not part of the batch.
+  app.post("/merge-candidate-bulk-jobs/:jobId/cancel", async (c) => {
+    const permissionError = requireCatalogIntegrationControlPlanePermission(c, "bulk-review-write");
+    if (permissionError) {
+      return permissionError;
+    }
+
+    const job = await services.cancelCatalogMergeCandidateBulkJob({
+      jobId: c.req.param("jobId"),
+      context: c.get("context"),
+    });
+    if (!job) {
+      return c.json(
+        {
+          error: {
+            code: "not_found",
+            message: t("catalog.features.sourceObservations.api.route.bulk.job.not.found"),
+          },
+        },
+        404,
+      );
+    }
+    if (job.status !== "cancelled") {
+      return c.json(
+        {
+          error: {
+            code: "bulk_job_already_ended",
+            message: t("catalog.features.sourceObservations.api.route.merge.candidate.bulk.job.already.ended"),
+          },
+        },
+        409,
+      );
+    }
+
+    return c.json(job);
+  });
+
+  // Failed and cancelled jobs, each with its own status.
   app.get("/merge-candidate-bulk-jobs/failed", async (c) => {
     const permissionError = requireCatalogIntegrationControlPlanePermission(c, "integration-job-read");
     if (permissionError) {

@@ -1,11 +1,13 @@
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { resolveRolePermissions } from "../contracts/auth-context/index.ts";
 import {
   ADMIN_PARTIAL_ACTORS,
   ADMIN_PARTIAL_ACTOR_EVIDENCE_ROWS,
   ADMIN_DEPLOYED_API_SMOKE_PROBES,
   ADMIN_DEPLOYED_PAGE_SMOKE_ROWS,
+  ADMIN_DEPLOYED_SIGNED_IN_READS,
   ADMIN_FULFILLMENT_POSTAGE_SMOKE_COVERAGE_ID,
   ADMIN_SHELL_SECTIONS,
   ADMIN_SHELL_SMOKE_MATRIX,
@@ -14,6 +16,7 @@ import {
   selectAdminDeployedApiSmokeProbes,
   selectAdminDeployedPageSmokeRows,
 } from "./admin-shell-smoke-matrix.mjs";
+import { nativeApiStagingContexts } from "./render-platform-helm-values.mjs";
 
 const runbook = readFileSync(resolve("docs/runbooks/admin-shell-smoke-matrix.md"), "utf8");
 const docsIndex = readFileSync(resolve("docs/README.md"), "utf8");
@@ -200,6 +203,34 @@ describe("admin shell smoke matrix", () => {
         expect(runbook).toContain(coverageId);
       }
     }
+  });
+
+  it("reads as a signed-in caller from every context the native API host answers, and documents each read", () => {
+    const read = new Set(ADMIN_DEPLOYED_SIGNED_IN_READS.map(({ context }) => context));
+    expect(Object.keys(nativeApiStagingContexts).filter((context) => !read.has(context))).toEqual([]);
+    // Contexts share a prefix, so a read is held to the routes of the crate that answers it.
+    const host = "deployables/platform-api/native/Cargo.toml";
+    const crates = readFileSync(resolve(host), "utf8").matchAll(/^chase-sets-([a-z-]+)-api = \{ path = "([^"]+)"/gmu);
+    const routes = new Map(
+      [...crates].map(([, context, crate]) => [context, resolve(dirname(host), crate, "src/routes.rs")]),
+    );
+    const elsewhere = ADMIN_DEPLOYED_SIGNED_IN_READS.filter(({ context, path, needs }) => {
+      const crate = readFileSync(routes.get(context), "utf8");
+      const access = needs === null ? "Access::SignedIn" : `Access::Permission("${needs}")`;
+      return !crate.includes(`: &str = "${path.split("?")[0]}";`) || !crate.includes(access);
+    });
+    expect(elsewhere).toEqual([]);
+    const undocumented = ADMIN_DEPLOYED_SIGNED_IN_READS.flatMap((read) =>
+      [read.id, read.path].filter((value) => !runbook.includes(value)),
+    );
+    expect(undocumented).toEqual([]);
+  });
+
+  it("expects a signed-in read to be refused exactly when a platform admin lacks its permission", () => {
+    const admin = resolveRolePermissions("platform-admin");
+    expect(ADMIN_DEPLOYED_SIGNED_IN_READS.map(({ id, status }) => [id, status])).toEqual(
+      ADMIN_DEPLOYED_SIGNED_IN_READS.map(({ id, needs }) => [id, needs === null || admin.includes(needs) ? 200 : 403]),
+    );
   });
 
   it("wires deployed API probes into platform smoke", () => {

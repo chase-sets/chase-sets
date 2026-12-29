@@ -37,6 +37,10 @@ const opRead = (
   ),
   availability: "available" as const,
 });
+// The same choice on preview and confirm: the plan fingerprint covers it.
+const importAgainProperty = booleanProperty(
+  "True to ask the providers again for sets that are already imported. Without it those sets are skipped and no provider is called. Scrydex spends credits for each set it is asked for again, so check the preview's estimates first.",
+);
 const writeFields = {
   idempotencyKey: idempotencyKeyProperty(),
   confirmationText: stringProperty("Confirmation text."),
@@ -773,9 +777,35 @@ const tools: readonly McpToolDescriptor[] = [
     {
       reviewStatus: stringProperty("Proposal review status."),
       productDomain: stringProperty("Product domain."),
-      limit: integerProperty("Result limit."),
+      scopeKind: stringProperty("Scope kind."),
+      search: stringProperty("Words that must all be in the name or the set code."),
+      limit: integerProperty("Page size."),
+      offset: integerProperty("Page offset."),
     },
     [],
+    "scope-record-proposal",
+  ),
+  opWrite(
+    "create-scopes-from-proposals",
+    "Create Scopes From Proposals",
+    "catalog.manage",
+    {
+      proposals: arrayProperty("1 to 50 different proposals to create Scope Records from.", {
+        ...objectSchema(
+          {
+            proposalId: stringProperty("Scope Record proposal identifier."),
+            officialSetCode: stringProperty("Official set code, only when the proposal has none. Replaces TCGdex's."),
+            releaseDate: stringProperty(
+              "Release date (YYYY-MM-DD), only when the proposal has none. Replaces TCGdex's.",
+            ),
+          },
+          ["proposalId"],
+        ),
+        description: "A proposal and the facts it lacks.",
+      }),
+      ...writeFields,
+    },
+    ["proposals", ...writeRequired],
     "scope-record-proposal",
   ),
   opWrite(
@@ -877,7 +907,11 @@ const tools: readonly McpToolDescriptor[] = [
     "preview-scope-sync-batch",
     "Preview Scope Sync Batch",
     "catalog.manage",
-    { selection: unknownObject("Scope Sync selection."), budget: unknownObject("Scope Sync budget.") },
+    {
+      selection: unknownObject("Scope Sync selection."),
+      budget: unknownObject("Scope Sync budget."),
+      importAgain: importAgainProperty,
+    },
     ["selection"],
     "scope-sync-batch-preview",
   ),
@@ -889,7 +923,11 @@ const tools: readonly McpToolDescriptor[] = [
       {
         selection: unknownObject("Scope Sync selection."),
         budget: unknownObject("Scope Sync budget."),
+        importAgain: importAgainProperty,
         planFingerprint: stringProperty("Exact preview plan fingerprint."),
+        previewedAt: stringProperty(
+          "The preview's resolvedAt, unchanged. Required with importAgain: one preview starts at most one batch, so a repeated confirm returns that batch. To import again once more, preview again.",
+        ),
         ...writeFields,
         confirmationText: stringProperty("Must equal planFingerprint."),
       },
@@ -935,6 +973,22 @@ const tools: readonly McpToolDescriptor[] = [
     [],
     "source-observation",
   ),
+  opRead(
+    "list-merge-candidate-bulk-jobs",
+    "List Merge Candidate Bulk Jobs",
+    "catalog.view",
+    { scopeRecordId: stringProperty("Scope Record identifier.") },
+    ["scopeRecordId"],
+    "merge-candidate-bulk-job",
+  ),
+  opWrite(
+    "cancel-merge-candidate-bulk-job",
+    "Cancel Merge Candidate Bulk Job",
+    "catalog.manage",
+    idempotent({ jobId: stringProperty("Merge candidate bulk job identifier.") }),
+    ["jobId", ...writeRequired],
+    "merge-candidate-bulk-job",
+  ),
   opWrite(
     "cancel-scope-sync-batch",
     "Cancel Scope Sync Batch",
@@ -964,21 +1018,24 @@ const tools: readonly McpToolDescriptor[] = [
   ),
 ];
 
-const toolsWithWorkflowGuidance = tools.map((tool) =>
-  tool.name === "catalog.publish-reference-record"
-    ? {
-        ...tool,
-        description:
-          "Publish a Reference Record. The Catalog Scope Record appears after projection; poll catalog.get-scope-record before mapping it.",
-      }
-    : tool.name === "catalog.propose-scope-mapping"
-      ? {
-          ...tool,
-          description:
-            "Propose a Provider Scope Mapping. The mapping projection may lag; poll catalog.get-scope-coverage before previewing the Scope Sync Batch.",
-        }
-      : tool,
-);
+const workflowGuidance: Readonly<Record<string, string>> = {
+  "catalog.publish-reference-record":
+    "Publish a Reference Record. The Catalog Scope Record appears after projection; poll catalog.get-scope-record before mapping it.",
+  "catalog.create-scopes-from-proposals":
+    "Create and publish a Scope Record from each proposal and accept its own provider mappings. TCGdex is asked for a Pokemon set's missing date and code. The answer names what happened to each; send the same proposals again with a new idempotencyKey to finish any that failed or did not start. New Scope Records appear after projection.",
+  "catalog.propose-scope-mapping":
+    "Propose a Provider Scope Mapping. The mapping projection may lag; poll catalog.get-scope-coverage before previewing the Scope Sync Batch.",
+  "catalog.cancel-scope-sync-batch":
+    "Cancel a Scope Sync Batch. This stops its imports, not candidate promotions; stop those with catalog.cancel-merge-candidate-bulk-job.",
+  "catalog.list-merge-candidate-bulk-jobs":
+    "List the bulk promotions and deferrals of merge candidates you started in a scope that are queued, running, failed or cancelled.",
+  "catalog.cancel-merge-candidate-bulk-job":
+    "Stop a bulk promotion or deferral of merge candidates you started. The candidate in progress finishes, no later one starts, and nothing already done is undone. A cancelled job never resumes; start a new job to do the rest.",
+};
+const toolsWithWorkflowGuidance = tools.map((tool) => {
+  const description = workflowGuidance[tool.name];
+  return description ? { ...tool, description } : tool;
+});
 
 export const catalogService = {
   ...baseCatalogService,

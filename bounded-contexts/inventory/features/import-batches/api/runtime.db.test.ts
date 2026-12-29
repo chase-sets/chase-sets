@@ -1,11 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
@@ -40,19 +37,15 @@ const context: EventStoreContext = {
 };
 
 describeDb("Import Product review and commit in real storage", () => {
+  let snapshots: MultiContextTestSnapshots<"inventory"> | undefined;
   let pools: Readonly<Record<"inventory", PgTransactionalPool>>;
   beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(
-      databaseBaseUrl!,
-      ["inventory"],
-      "inventory_import_product_resolution",
-    );
-    await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
-    pools = createMultiContextTestPools(urls);
+    snapshots = await createMultiContextTestSnapshots(databaseBaseUrl!, "inventory_import_product_resolution", {
+      inventory: (pool) => bootstrapContextDatabase(inventoryModule, pool),
+    });
   });
   beforeEach(async () => {
-    await resetMultiContextTestSchemas(pools);
-    await bootstrapContextDatabase(inventoryModule, pools.inventory);
+    pools = await snapshots!.restore();
     await pools.inventory.query(`INSERT INTO inventory_catalog_items (catalog_item_id, status)
       VALUES ('cat_active', 'active'), ('cat_inactive', 'draft')`);
     await pools.inventory.query(
@@ -61,9 +54,7 @@ describeDb("Import Product review and commit in real storage", () => {
       [accountId],
     );
   });
-  afterAll(async () => {
-    if (pools) await closeMultiContextTestPools(pools);
-  });
+  afterAll(async () => snapshots?.close());
 
   it("resumes exactly one seller's ledger, fences changed revisions and compares held stock without writing it", async () => {
     const db = pools.inventory;
@@ -350,6 +341,99 @@ describeDb("Import Product review and commit in real storage", () => {
       }
     },
   );
+
+  it("names each row's matched item, telling two printings of one card apart", async () => {
+    await seedRows(5, "native-csv", "imb_names");
+    const schema = {
+      canonicalDimensionOrder: [{ dimensionId: "condition", dimensionName: "Condition" }],
+      dimensions: [
+        {
+          dimensionId: "condition",
+          dimensionName: "Condition",
+          required: true,
+          appliesWhen: [],
+          allowedOptions: [{ optionId: "nm", code: "near-mint", label: "Near Mint" }],
+        },
+      ],
+    };
+    await pools.inventory.query(
+      `INSERT INTO inventory_catalog_items (catalog_item_id, status, language_code, title, subtitle, card_variant, product_schema)
+       VALUES ('cat_abra', 'active', 'en', 'Abra', 'Twilight Masquerade #80', 'Standard Set', $1::jsonb),
+              ('cat_abra_foil', 'active', 'ja', 'Abra', 'Twilight Masquerade #80', 'Parallel Set - Reverse Foil', $1::jsonb)`,
+      [JSON.stringify(schema)],
+    );
+    // Rows 1 and 2: the two printings. Row 3: an item Inventory does not have. Row 4: one that arrived without a
+    // title. Row 5: no match.
+    await pools.inventory.query(
+      `UPDATE inventory_import_batch_rows
+       SET catalog_item_id = (ARRAY['cat_abra', 'cat_abra_foil', 'cat_unknown', 'cat_active', NULL])[row_number],
+           selected_options = '[{"dimensionId":"condition","optionId":"nm"}]'::jsonb
+       WHERE batch_id = 'imb_names'`,
+    );
+    const named = async (page: { limit: number; offset?: number }) =>
+      (await runtime().getBatch("imb_names", accountId, page))!.rows.map((row) => [
+        row.row_number,
+        row.item_title,
+        row.item_language_code,
+        row.item_subtitle,
+        row.card_variant,
+        row.product_summary,
+      ]);
+    expect(await named({ limit: 100 })).toEqual([
+      [1, "Abra", "en", "Twilight Masquerade #80", "Standard Set", "Condition: Near Mint"],
+      [2, "Abra", "ja", "Twilight Masquerade #80", "Parallel Set - Reverse Foil", "Condition: Near Mint"],
+      [3, null, null, null, null, null],
+      [4, null, null, null, null, null],
+      [5, null, null, null, null, null],
+    ]);
+    expect(await named({ limit: 1, offset: 1 })).toEqual([
+      [2, "Abra", "ja", "Twilight Masquerade #80", "Parallel Set - Reverse Foil", "Condition: Near Mint"],
+    ]);
+  });
+
+  async function acquisitionOccurrences() {
+    const occurrences = await pools.inventory.query<{ occurrence: unknown }>(
+      `SELECT payload->'acquisitionOccurrence' AS occurrence FROM event_store_events
+       WHERE event_type = 'inventory.item.created'`,
+    );
+    return occurrences.rows.map((row) => row.occurrence);
+  }
+
+  it("commits a row stored with a future purchase date without the date", async () => {
+    await seedRows(1, "native-csv");
+    await pools.inventory.query(
+      `UPDATE inventory_import_batch_rows SET status = 'accepted', resolution_status = 'resolved',
+         catalog_item_id = 'cat_active', product_id = 'cat_active::', validation_errors = '[]'::jsonb,
+         acquisition_occurred_at = '9999-01-01T00:00:00Z'`,
+    );
+    const committed = await runtime().commitBatch(
+      { batchId: "batch_legacy", accountId },
+      withInventoryMutationAttempt(context, randomUUID()),
+    );
+    expect(committed.rows[0]).toMatchObject({ status: "committed" });
+    expect(await acquisitionOccurrences()).toEqual([{ kind: "unknown" }]);
+  });
+
+  it("reads rows stored with an impossible purchase date and commits their stock without it", async () => {
+    await seedRows(3, "native-csv");
+    await pools.inventory.query(
+      `UPDATE inventory_import_batch_rows SET status = 'accepted', resolution_status = 'resolved',
+         catalog_item_id = 'cat_active', product_id = 'cat_active::', validation_errors = '[]'::jsonb,
+         acquisition_occurred_at = (ARRAY['0026-09-01T00:00:00Z', '0005-12-25T00:00:00Z',
+           '2026-05-01T10:00:00Z']::timestamptz[])[row_number]`,
+    );
+    const batch = (await runtime().getBatch("batch_legacy", accountId))!;
+    expect(batch.rows.map((row) => row.acquisition_occurred_at)).toEqual([null, null, "2026-05-01T10:00:00.000Z"]);
+
+    // One mutation attempt writes one item, so only the first row stays ready to commit.
+    await pools.inventory.query("UPDATE inventory_import_batch_rows SET status = 'rejected' WHERE row_number > 1");
+    const committed = await runtime().commitBatch(
+      { batchId: "batch_legacy", accountId },
+      withInventoryMutationAttempt(context, randomUUID()),
+    );
+    expect(committed.rows[0]).toMatchObject({ status: "committed" });
+    expect(await acquisitionOccurrences()).toEqual([{ kind: "unknown" }]);
+  });
 
   it("AC-04 bootstraps a valid keyset scan index through an idempotent migration", async () => {
     await bootstrapContextDatabase(inventoryModule, pools.inventory);

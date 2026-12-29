@@ -170,13 +170,17 @@ const productLine = sellListLine({
 });
 
 /** Answers only the Checkout projections the composite review reads. */
-function createCheckoutDb(productMatches = [offerMatchRow("off_product", "cat_mewtwo::graded", "lst_product")]) {
+function createCheckoutDb(
+  productMatches = [offerMatchRow("off_product", "cat_mewtwo::graded", "lst_product")],
+  selectedMatches = [offerMatchRow("off_managed", "cat_mewtwo::raw", "lst_best_match")],
+  selected: Partial<CheckoutSellListLineRow> = {},
+) {
   return {
     query: vi.fn(async (sql: string, values: readonly unknown[] = []) => {
-      if (sql.includes("FROM checkout_sell_list_line_pages")) return { rows: [selectedLine, productLine] };
+      if (sql.includes("FROM checkout_sell_list_line_pages"))
+        return { rows: [{ ...selectedLine, ...selected }, productLine] };
       if (sql.includes("offer.product_id = ANY($2::text[])")) return { rows: productMatches };
-      if (sql.includes("WHERE offer.offer_id = $2"))
-        return { rows: [offerMatchRow("off_managed", "cat_mewtwo::raw", "lst_best_match")] };
+      if (sql.includes("WHERE offer.offer_id = $2")) return { rows: selectedMatches };
       if (sql.includes("FROM checkout_sell_offer_pages") && values[0] === "off_managed")
         return { rows: [offerRow("off_managed", "cat_mewtwo::raw")] };
       return { rows: [] };
@@ -247,12 +251,12 @@ function createManagedMarketplace(livePrices: Readonly<Record<string, string>> =
 
 async function reviewSellList(
   marketplace: ReturnType<typeof createManagedMarketplace>,
-  productMatches?: Parameters<typeof createCheckoutDb>[0],
+  ...rows: Parameters<typeof createCheckoutDb>
 ) {
   const sellList = createCheckoutSellListRuntime({
     eventStore: {} as never,
     checkpointStore: {} as never,
-    db: createCheckoutDb(productMatches),
+    db: createCheckoutDb(...rows),
     commercialTermsResolver,
     offerAcceptanceTermsSource: marketplace.source,
   });
@@ -358,6 +362,52 @@ describe("Sell List acceptance of a managed Offer", () => {
     });
   });
 
+  it.each([
+    ["seller_order_capacity_reached", 409, "This would take you past your open order limit (5)."],
+    ["offer_order_admission_unavailable", 503, "We can't accept offers right now."],
+  ])("stops at a %s refusal, says why, and reports what was accepted before it", async (code, status, message) => {
+    const refusal = new MarketplaceApiError(status, { error: { code, message } });
+    const fingerprint = "managed:off_managed@2:lst_seller";
+    const alone = createManagedMarketplace();
+    alone.acceptOfferMatch.mockRejectedValueOnce(refusal);
+    await expect(
+      performMarketplaceHandoff(alone.api, "slc_chk_1", [reviewedSelectedOffer(fingerprint)]),
+    ).rejects.toMatchObject({ message, lines: [{ lineId: "sll_selected", status: "not-attempted", detail: message }] });
+
+    const target = { listingId: "lst_product", quantity: 1 };
+    const later = createManagedMarketplace();
+    later.acceptOfferMatch.mockImplementation(async (offerId, body) => {
+      if (offerId === "off_product_next") throw refusal;
+      return { offerId, listingId: body.listingId };
+    });
+    const selected = reviewedSelectedOffer(fingerprint);
+    await expect(
+      performMarketplaceHandoff(later.api, "slc_chk_1", [
+        {
+          line: productLine,
+          readinessAction: "smart-match",
+          review: {
+            ...selected.review,
+            lineId: productLine.line_id,
+            lineType: "product",
+            selectedOffer: null,
+            productOfferTargets: [
+              { ...target, offerId: "off_product", feeQuoteFingerprint: "managed:off_product@2:lst_product" },
+              { ...target, offerId: "off_product_next", feeQuoteFingerprint: "managed:off_product_next@2:lst_product" },
+            ],
+          },
+        },
+        selected,
+      ]),
+    ).rejects.toMatchObject({
+      message,
+      lines: [
+        { lineId: "sll_product", status: "partial", detail: message },
+        { lineId: "sll_selected", status: "not-attempted", detail: "Not attempted." },
+      ],
+    });
+  });
+
   it("keeps a selected Offer unavailable when Marketplace cannot quote its acceptance", async () => {
     const marketplace = createManagedMarketplace();
     marketplace.previewOfferAcceptanceTerms.mockRejectedValueOnce(new Error("Offer not found."));
@@ -368,7 +418,76 @@ describe("Sell List acceptance of a managed Offer", () => {
       lineId: "sll_selected",
       status: "unavailable",
       terms: null,
-      message: "Create a matching listing before accepting this offer.",
+      message:
+        "The listing you added this offer with can't be used right now. You have another one on sale for this item.",
+      currentListingId: "lst_best_match",
+    });
+  });
+
+  it("asks for a listing on sale when no other one can fill the selected Offer", async () => {
+    const marketplace = createManagedMarketplace();
+    marketplace.previewOfferAcceptanceTerms.mockRejectedValueOnce(new Error("Offer not found."));
+
+    const review = await reviewSellList(marketplace, undefined, []);
+
+    expect(review.offerReviews[0]).toMatchObject({
+      status: "unavailable",
+      message:
+        "None of your listings on sale fits this offer. Put yours back on sale, or create one, then accept the offer.",
+      currentListingId: null,
+    });
+  });
+
+  it("does not say no Listing fits when the line's own Listing still does", async () => {
+    const marketplace = createManagedMarketplace();
+    marketplace.previewOfferAcceptanceTerms.mockRejectedValueOnce(new Error("Offer not found."));
+
+    const review = await reviewSellList(marketplace, undefined, [
+      offerMatchRow("off_managed", "cat_mewtwo::raw", "lst_seller"),
+    ]);
+
+    expect(review.offerReviews[0]).toMatchObject({
+      status: "unavailable",
+      message: "This offer can't be accepted right now. Try again in a few minutes.",
+      currentListingId: null,
+    });
+  });
+
+  it("offers no other Listing when the one it finds has too little stock for the Offer", async () => {
+    const short = {
+      ...offerMatchRow("off_managed", "cat_mewtwo::raw", "lst_best_match"),
+      listing_visible_quantity: 0,
+      seller_available_quantity: 0,
+    };
+    for (const changed of [{}, { offer_stream_version: 1 }]) {
+      const marketplace = createManagedMarketplace();
+      marketplace.previewOfferAcceptanceTerms.mockRejectedValueOnce(new Error("Offer not found."));
+
+      const review = await reviewSellList(marketplace, undefined, [short], changed);
+
+      expect(review.offerReviews[0]).toMatchObject({
+        status: "unavailable",
+        message:
+          "offer_stream_version" in changed
+            ? "This offer changed after you added it."
+            : "None of your listings on sale has enough available for this offer. Add stock to one, then accept the offer.",
+        currentListingId: null,
+      });
+    }
+  });
+
+  it("says a selected Offer changed, and which Listing takes its new terms", async () => {
+    const marketplace = createManagedMarketplace();
+
+    const review = await reviewSellList(marketplace, undefined, undefined, { offer_stream_version: 1 });
+
+    expect(marketplace.previewOfferAcceptanceTerms).not.toHaveBeenCalledWith(
+      expect.objectContaining({ offerId: "off_managed" }),
+    );
+    expect(review.offerReviews[0]).toMatchObject({
+      status: "unavailable",
+      message: "This offer changed after you added it.",
+      currentListingId: "lst_best_match",
     });
   });
 

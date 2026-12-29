@@ -34,8 +34,9 @@ shared runner for this group's `UNHANDLED` types.
   the stream (a non-string `subtitle`, a non-array `lines` or `optionIds`, a
   null product-contents line).
 - Some refusals come from stored state, not the fact: a null field-value
-  entry, a field-value `fieldId` that is an array or object, and a blueprint
-  dimension rule with a non-string `dimensionId`, clause or option id. Each
+  entry, a field-value `fieldId` that is an array or object, a blueprint
+  dimension rule with a non-string `dimensionId`, clause or option id, and an
+  option whose `applies_when` is not a list of such clauses. Each
   stalls every later refresh of the items that hold it, including cascades
   over them, until the state is repaired. The incumbent renders most of them;
   a null field-value entry or a null `appliesWhen` clause throws there and
@@ -79,9 +80,10 @@ cluster afterward. This does not prove managed authority or live cutover.
 
 - Census stored Catalog facts and the item-detail mirrors for every refused
   shape above, including the stored-state refusals, which recur on refresh.
-  The confirmed `Discovery Item Detail Decode Census` workflow runs
-  `examples/item_detail_decode_census.rs` over the Catalog event store and
-  counts the refusing mirror rows in Discovery, read-only, with counts only.
+  [Native Group Census](../../../../../../.github/workflows/native-group-census.yml)
+  with group `item-detail` rebuilds the group from an environment's stored
+  facts into an empty disposable target, and reports a stall and what is
+  quarantined. It does not read the mirror rows already stored in Discovery.
 - The option sort assumes the worker's `localeCompare` resolves to en-US
   (V8 maps `C` and `en_US_POSIX` to it) and that the pinned ICU4X collation
   data matches the worker's Node ICU. Confirm both for the deployed images.

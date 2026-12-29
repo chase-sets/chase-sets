@@ -1,8 +1,9 @@
 import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { captureResponsiveEvidence } from "@chase-sets/playwright-evidence";
 import { signInWithPassword } from "./support/auth";
+import { expectEarlyBackShowsItsPage } from "./support/early-back";
 import { marketplaceBrowserE2eSeedContract, marketplaceBrowserE2eSellerCredentials } from "./support/seed-contract";
-import { onCortenMarketplace } from "./support/system";
+import { onCortenMarketplace, onDeployedMarketplace } from "./support/system";
 
 // #9551: owner-manifest navigation for the seeded owner seller, whose permissions cover every
 // Marketplace contribution. The unit parity and active matrices live in app/routes/layout.test.tsx.
@@ -12,7 +13,9 @@ const sellingChildren = ["Inventory", "Import", "Restock", "Listings", "Offer Ma
 const accountDestinations = [
   ["Payment methods", "/account/payment-methods"],
   ["Security", "/account/security"],
-  ["Consent History", "/account/consents"],
+  ["Where you're signed in", "/account/sessions"],
+  ["Connected agents", "/account/agents"],
+  ["Your agreements", "/account/consents"],
 ] as const;
 
 async function openAccountAt(page: Page, viewport: Readonly<{ width: number; height: number }>) {
@@ -86,14 +89,11 @@ async function expectNotificationsRoute(page: Page) {
 async function expectPopulatedBottomNav(page: Page, testInfo: TestInfo, viewportWidth: number) {
   const bottom = bottomNav(page);
   await expect(bottom).toBeVisible();
-  for (const label of ["Browse", "Alerts", "Seller money"]) {
+  for (const label of ["Browse", "Alerts", "Money"]) {
     await expect(bottom.getByRole("link", { name: label, exact: true }), label).toBeVisible();
   }
   await expect(bottom.getByRole("link", { name: /^Buy Cart/ })).toBeVisible();
-  await expect(bottom.getByRole("link", { name: "Seller money", exact: true })).toHaveAttribute(
-    "href",
-    "/account/desk/money",
-  );
+  await expect(bottom.getByRole("link", { name: "Money", exact: true })).toHaveAttribute("href", "/account/desk/money");
   const topLevel = await bottom.evaluate(
     (root) =>
       [...root.querySelectorAll("a, details")].filter((element) => !element.parentElement?.closest("details")).length,
@@ -174,6 +174,49 @@ test.describe("marketplace page wait", () => {
   });
 });
 
+test.describe("marketplace early Back", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("Back before the next page has loaded shows the page it names @marketplace-seller @browser-e2e-seed", async ({
+    page,
+  }) => {
+    test.skip(!onCortenMarketplace || onDeployedMarketplace, "Uses only the local Corten marketplace binary.");
+    await expectEarlyBackShowsItsPage(page);
+  });
+});
+
+test.describe("marketplace shell menus", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("a menu closes when its link is followed, on a press outside and on Escape @marketplace-account @browser-e2e-seed", async ({
+    page,
+  }) => {
+    test.skip(!onCortenMarketplace, "the Corten marketplace's menus are <details> its shell keeps between pages");
+    await openAccountAt(page, { width: 390, height: 844 });
+    const menu = page.locator("details[data-shell-menu]").filter({ has: page.getByLabel("Account menu") });
+    const button = menu.locator(":scope > summary");
+    // The script is in place once a press outside closes the menu; before that the page is still loading.
+    await expect(async () => {
+      if (!(await menu.evaluate((details: HTMLDetailsElement) => details.open))) await button.click();
+      // The open menu covers the middle of the heading, so the press is at its start.
+      await page.getByRole("heading", { level: 1 }).click({ position: { x: 4, y: 4 } });
+      await expect(menu).not.toHaveAttribute("open", "", { timeout: 500 });
+    }).toPass();
+
+    // Account pages share their shell, so nothing but the script closes the menu between them.
+    await button.click();
+    await menu.getByRole("link", { name: "Security", exact: true }).click();
+    await expect(page).toHaveURL(/\/account\/security$/);
+    await expect(menu).not.toHaveAttribute("open", "");
+
+    await button.click();
+    await menu.getByRole("link", { name: "Payment methods", exact: true }).focus();
+    await page.keyboard.press("Escape");
+    await expect(menu).not.toHaveAttribute("open", "");
+    await expect(button).toBeFocused();
+  });
+});
+
 test.describe("marketplace owner navigation", () => {
   test("records Marketplace owner navigation at 1280x900 @marketplace-account @browser-e2e-seed", async ({
     page,
@@ -192,18 +235,13 @@ test.describe("marketplace owner navigation", () => {
       "Sell List",
       "Pricing",
       "Channels",
-      "Seller money",
+      "Money",
       "Support",
-      "Sessions",
-      "Connected agents",
       "Notifications",
     ]) {
       await expect(top.getByRole("link", { name: label, exact: true }), label).toBeVisible();
     }
-    await expect(top.getByRole("link", { name: "Seller money", exact: true })).toHaveAttribute(
-      "href",
-      "/account/desk/money",
-    );
+    await expect(top.getByRole("link", { name: "Money", exact: true })).toHaveAttribute("href", "/account/desk/money");
     await expect(top.getByRole("link", { name: /^Buy Cart/ })).toBeVisible();
     await expectUnclipped(top, testInfo, "top-nav-1280");
     await captureResponsiveEvidence({ page, testInfo, claimId: "marketplace-navigation-desktop-1280" });

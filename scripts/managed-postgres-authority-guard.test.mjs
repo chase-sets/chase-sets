@@ -1,16 +1,14 @@
 import { execFile } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, readFile, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { writeManagedPostgresAuthorityManifest } from "./managed-postgres-authority-sources.mjs";
 
 const execFileAsync = promisify(execFile);
 const repositoryRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const guardEntrypoint = join(repositoryRoot, "scripts", "managed-postgres-authority-guard.mjs");
-const schemaPath = join(repositoryRoot, "scripts", "managed-postgres-authority-manifest.schema.json");
 const fixtureRoots = [];
 const arbitraryWorkflowPath = ".github/workflows/asteroid-field/unfamiliar-probe.yaml";
 const canonicalActionTarget = "./.github/actions/export-managed-postgres-authority";
@@ -41,7 +39,7 @@ describe("managed Postgres authority guard real entrypoint", () => {
     expect(result.report.violations).toEqual([]);
     expect(result.report.ingressCoverage).toMatch(/^\d+\/\d+$/);
     expect(result.report.yamlCoverage).toMatch(/^\d+\/\d+$/);
-    expect(result.report.manifestedIngressCount).toBe(result.report.totalIngressCount);
+    expect(result.report.grantedIngressCount).toBe(result.report.totalIngressCount);
     expect(result.report.scannedYamlFileCount).toBe(result.report.totalYamlFileCount);
     expect(result.stdout).not.toContain('"source"');
   });
@@ -159,7 +157,7 @@ process.stderr.write(${JSON.stringify(`${spreadOverflowMarker}\n`)});
       const result = await runGuard(root);
 
       expect(result.exitCode).toBe(1);
-      expect(codes(result.report)).toContain("unmanifested-secret-ingress");
+      expect(codes(result.report)).toContain("secret-grant-missing");
     },
   );
 
@@ -205,7 +203,7 @@ process.stderr.write(${JSON.stringify(`${spreadOverflowMarker}\n`)});
         code: "connection-material",
         file: "compose/other-release.mjs",
         jobId: "probe",
-        stepAnchor: "name:Other release#4",
+        stepAnchor: "name:Other release",
       },
     ]);
   });
@@ -239,16 +237,16 @@ process.stderr.write(${JSON.stringify(`${spreadOverflowMarker}\n`)});
     const finding = (code, file, stepAnchor) => ({ code, file, jobId: "probe", stepAnchor });
     expect(result.exitCode).toBe(1);
     expect(result.report.violations).toEqual([
-      finding("connection-material", arbitraryWorkflowPath, "name:Mixed URLs#3"),
-      finding("connection-material", "urls/alias-suffix.mjs", "name:Alias suffix#4"),
-      finding("connection-material", "urls/postgres-suffix.mjs", "name:Postgres suffix#5"),
-      finding("connection-material", "urls/redirected.mjs", "name:Redirected local URL#6"),
-      finding("tls-downgrade", arbitraryWorkflowPath, "name:Mixed URLs#3"),
-      finding("tls-downgrade", "urls/standalone-downgrade.mjs", "name:Standalone downgrade#7"),
+      finding("connection-material", arbitraryWorkflowPath, "name:Mixed URLs"),
+      finding("connection-material", "urls/alias-suffix.mjs", "name:Alias suffix"),
+      finding("connection-material", "urls/postgres-suffix.mjs", "name:Postgres suffix"),
+      finding("connection-material", "urls/redirected.mjs", "name:Redirected local URL"),
+      finding("tls-downgrade", arbitraryWorkflowPath, "name:Mixed URLs"),
+      finding("tls-downgrade", "urls/standalone-downgrade.mjs", "name:Standalone downgrade"),
     ]);
   });
 
-  it("N6 rejects a Docker action in a boundary-authorized job without a CA path mapping", async () => {
+  it("N6 rejects a Docker action in a boundary-authorized job", async () => {
     const root = await createFixture({
       additionalSteps: [{ name: "Containerized consumer", uses: "docker://postgres:17" }],
     });
@@ -278,12 +276,10 @@ process.stderr.write(${JSON.stringify(`${spreadOverflowMarker}\n`)});
     const result = await runGuard(root);
 
     expect(result.exitCode).toBe(1);
-    expect(codes(result.report)).toEqual(
-      expect.arrayContaining(["connection-material", "unmanifested-secret-ingress"]),
-    );
+    expect(codes(result.report)).toEqual(expect.arrayContaining(["connection-material", "secret-grant-missing"]));
   });
 
-  it("N8 rejects a newly added workflow secret ingress absent from the manifest", async () => {
+  it("N8 rejects a newly added workflow secret ingress without a grant", async () => {
     const root = await createFixture({
       files: {
         ".github/workflows/unmapped/new-arrival.yml": workflowSource([
@@ -299,7 +295,7 @@ process.stderr.write(${JSON.stringify(`${spreadOverflowMarker}\n`)});
     const result = await runGuard(root);
 
     expect(result.exitCode).toBe(1);
-    expect(codes(result.report)).toContain("unmanifested-secret-ingress");
+    expect(codes(result.report)).toContain("secret-grant-missing");
   });
 
   it("scans the source of a bundled production command, and only for the service bundler's own output", async () => {
@@ -341,13 +337,13 @@ process.stderr.write(${JSON.stringify(`${spreadOverflowMarker}\n`)});
     }
   });
 
-  it("N9 rejects a stale manifest grant after its workflow is deleted", async () => {
+  it("N9 rejects a stale grant after its workflow is deleted", async () => {
     const root = await createFixture({
       extraGrants: [
         grant({
           file: ".github/workflows/deleted/vanished.yml",
           jobId: "probe",
-          stepAnchor: "name:Former grant#1",
+          stepAnchor: "name:Former grant",
           secretName: "FORMER_SECRET",
           purpose: "application-runtime",
         }),
@@ -357,7 +353,13 @@ process.stderr.write(${JSON.stringify(`${spreadOverflowMarker}\n`)});
     const result = await runGuard(root);
 
     expect(result.exitCode).toBe(1);
-    expect(codes(result.report)).toContain("manifest-entry-unmatched");
+    expect(result.report.violations).toEqual([
+      {
+        code: "authority-source-invalid",
+        file: ".github/authority/vanished/probe.json",
+        reason: "no such workflow",
+      },
+    ]);
   });
 
   it("N10 rejects a second producer target claiming the boundary purpose", async () => {
@@ -407,6 +409,240 @@ process.stderr.write(${JSON.stringify(`${spreadOverflowMarker}\n`)});
     expect(codes(result.report)).toContain("secret-scope-too-wide");
   });
 
+  it.each([
+    ["by path", `${canonicalActionTarget}/`],
+    ["pinned", `Chase-Sets/chase-sets/${canonicalActionTarget.slice(2)}@${"a".repeat(40)}`],
+  ])(
+    "requires CA cleanup and refuses Docker actions beside the export action %s, whatever its purpose",
+    async (_form, uses) => {
+      const file = ".github/workflows/relabelled.yml";
+      const root = await createFixture({
+        files: {
+          [file]: JSON.stringify({
+            on: "workflow_dispatch",
+            jobs: {
+              probe: {
+                steps: [
+                  { uses, env: { TOKEN: "${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}" } },
+                  { name: "Containerized consumer", uses: "docker://postgres:17" },
+                ],
+              },
+            },
+          }),
+        },
+        extraGrants: [grant({ file, stepAnchor: `uses:${uses}`, purpose: "digitalocean-ops" })],
+      });
+
+      const { exitCode, report } = await runGuard(root);
+
+      expect(exitCode).toBe(1);
+      expect(report.violations).toEqual([
+        { code: "docker-consumer-unsupported", file, jobId: "probe", stepAnchor: "uses:docker://postgres:17" },
+        { code: "missing-ca-cleanup", file, jobId: "probe", stepAnchor: `uses:${uses}` },
+      ]);
+    },
+  );
+
+  it("refuses a granted secret in job env outside the listed jobs, and a root secret in those too", async () => {
+    const listed = ".github/workflows/platform-staging-admin-smoke.yml";
+    const other = ".github/workflows/other.yml";
+    const jobs = [
+      { file: other, jobId: "probe", secretNames: ["STRIPE_SECRET_KEY", "GITHUB_TOKEN"] },
+      { file: listed, jobId: "staging-admin-smoke-evidence", secretNames: ["SOME_SECRET", "GITHUB_TOKEN"] },
+      { file: listed, jobId: "combined-parcel-probe", secretNames: ["GITHUB_TOKEN"] },
+    ];
+    const report = async () => {
+      const files = {};
+      for (const { file, jobId, secretNames } of jobs) {
+        const env = Object.fromEntries(secretNames.map((name) => [name, `\${{ secrets.${name} }}`]));
+        files[file] ??= { on: "workflow_dispatch", jobs: {} };
+        files[file].jobs[jobId] = { env, steps: [] };
+      }
+      const root = await createFixture({
+        files: Object.fromEntries(Object.entries(files).map(([file, workflow]) => [file, JSON.stringify(workflow)])),
+        extraGrants: jobs.flatMap(({ secretNames, ...job }) =>
+          secretNames.map((secretName) => grant({ ...job, stepAnchor: "job", secretName })),
+        ),
+      });
+      return (await runGuard(root)).report.violations;
+    };
+    const refused = ({ file, jobId }) => ({ code: "secret-scope-too-wide", file, jobId, stepAnchor: "job" });
+
+    expect(await report()).toEqual([refused(jobs[0])]);
+    jobs[1].secretNames.push("SPACES_SECRET_KEY");
+    jobs[2].secretNames.push("SOME_SECRET");
+    expect(await report()).toEqual([refused(jobs[0]), refused(jobs[2]), refused(jobs[1])]);
+  });
+
+  it.each([
+    ["a service", { services: { database: { image: "postgres", env: { VALUE: "${{ secrets.SOME_SECRET }}" } } } }],
+    ["an output", { outputs: { value: "${{ secrets.SOME_SECRET }}" } }],
+  ])("refuses a secret granted for a listed job's env in %s of that job", async (_label, elsewhere) => {
+    const file = ".github/workflows/platform-staging-admin-smoke.yml";
+    const jobId = "staging-admin-smoke-evidence";
+    const env = { VALUE: "${{ secrets.SOME_SECRET }}" };
+    const root = await createFixture({
+      files: {
+        [file]: JSON.stringify({ on: "workflow_dispatch", jobs: { [jobId]: { env, ...elsewhere, steps: [] } } }),
+      },
+      extraGrants: [grant({ file, jobId, stepAnchor: "job", secretName: "SOME_SECRET" })],
+    });
+
+    const { report } = await runGuard(root);
+
+    expect(report.violations).toEqual([{ code: "secret-scope-too-wide", file, jobId, stepAnchor: "job" }]);
+  });
+
+  it("refuses a granted secret in a pull request workflow, or one it calls, outside the two preview jobs", async () => {
+    const secretNames = ["STRIPE_SECRET_KEY", "GITHUB_TOKEN"];
+    const job = {
+      steps: secretNames.map((name) => ({ name: "Read", env: { VALUE: `\${{ secrets.${name} }}` }, run: "true" })),
+    };
+    const call = (file) => ({ uses: `./.github/workflows/${file}` });
+    const pinnedCall = (file) => ({ uses: `chase-sets/chase-sets/.github/workflows/${file}@${"a".repeat(40)}` });
+    const workflows = {
+      "called.yml": { on: { workflow_call: {} }, jobs: { nested: pinnedCall("nested.yml") } },
+      "manual.yml": { on: "workflow_dispatch", jobs: { probe: job } },
+      "nested.yml": { on: { workflow_call: {} }, jobs: { probe: job } },
+      "platform-pr.yml": {
+        on: { pull_request: {}, merge_group: {} },
+        jobs: { "docker-image": job, "preview-deploy-smoke": job, probe: job, call: call("called.yml") },
+      },
+      "target.yml": { on: "pull_request_target", jobs: { probe: job } },
+      "trigger-list.yml": { on: ["push", "pull_request"], jobs: { probe: job } },
+    };
+    const entries = Object.entries(workflows).map(([name, workflow]) => [`.github/workflows/${name}`, workflow]);
+    const root = await createFixture({
+      files: Object.fromEntries(entries.map(([file, workflow]) => [file, JSON.stringify(workflow)])),
+      extraGrants: entries.flatMap(([file, { jobs }]) =>
+        Object.keys(jobs)
+          .filter((jobId) => jobs[jobId] === job)
+          .flatMap((jobId) =>
+            secretNames.map((secretName, index) =>
+              grant({ file, jobId, stepAnchor: ["name:Read", "name:Read#2"][index], secretName }),
+            ),
+          ),
+      ),
+    });
+
+    const { exitCode, report } = await runGuard(root);
+
+    expect(exitCode).toBe(1);
+    expect(report.violations).toEqual(
+      ["nested.yml", "platform-pr.yml", "target.yml", "trigger-list.yml"].map((name) => ({
+        code: "pull-request-secret-forbidden",
+        file: `.github/workflows/${name}`,
+        jobId: "probe",
+        stepAnchor: "name:Read",
+      })),
+    );
+  });
+
+  it("refuses every secrets reference that is not the plain dot form", async () => {
+    const steps = [
+      ["single-quoted index", { env: { VALUE: "${{ secrets['SOME_SECRET'] }}" } }],
+      ["double-quoted index", { env: { VALUE: '${{ secrets["SOME_SECRET"] }}' } }],
+      ["computed index", { env: { VALUE: "${{ secrets[format('{0}_TOKEN', matrix.name)] }}" } }],
+      ["spaced index", { env: { VALUE: "${{ secrets [ 'SOME_SECRET' ] }}" } }],
+      ["spaced dot", { env: { VALUE: "${{ secrets . SOME_SECRET }}" } }],
+      ["dot on the next line", { env: { VALUE: "${{ secrets\n.SOME_SECRET }}" } }],
+      ["whole context as JSON", { run: "echo '${{ toJSON(secrets) }}'" }],
+      ["bare function argument", { with: { value: "${{ contains(secrets, 'x') }}" } }],
+      ["bare context", { env: { VALUE: "${{secrets}}" } }],
+      ["wildcard", { env: { VALUE: "${{ join(secrets.*, ',') }}" } }],
+      ["upper-case context", { env: { VALUE: "${{ SECRETS.SOME_SECRET }}" } }],
+      ["mixed-case context", { env: { VALUE: "${{ Secrets['SOME_SECRET'] }}" } }],
+      ["hyphenated name", { env: { VALUE: "${{ secrets.some-secret }}" } }],
+      ["after a string holding braces", { env: { VALUE: "${{ format('}} it''s {0}', toJSON(secrets)) }}" } }],
+      ["second expression", { run: "echo ${{ github.sha }} ${{ toJSON(secrets) }}" }],
+      ["shell comment expression", { run: "# ${{ toJSON(secrets) }}\ntrue" }],
+      ["bare condition", { if: "contains(toJSON(secrets), 'x')", run: "true" }],
+      ["wrapped condition", { if: "${{ secrets['SOME_SECRET'] != '' }}", run: "true" }],
+      ["mapping key", { env: { "${{ toJSON(secrets) }}": "x" } }],
+      ["nested excluded key", { with: { secrets: "${{ toJSON(secrets) }}" } }],
+    ].map(([name, step]) => ({ name, ...step }));
+    const workflowPath = ".github/workflows/forms/steps.yml";
+    const scopesPath = ".github/workflows/forms/scopes.yml";
+    const actionPath = "forms/action.yml";
+    const whole = "${{ toJSON(secrets) }}";
+    const root = await createFixture({
+      files: {
+        [workflowPath]: workflowSource(steps),
+        [scopesPath]: JSON.stringify({
+          on: "workflow_dispatch",
+          env: { jobs: whole },
+          jobs: {
+            condition: { if: "secrets['SOME_SECRET'] != ''", steps: [] },
+            environment: { env: { steps: whole }, steps: [] },
+            mapped: { uses: "./.github/workflows/receiver.yml", secrets: { value: whole } },
+            text: { uses: "./.github/workflows/receiver.yml", secrets: whole },
+          },
+        }),
+        ".github/workflows/receiver.yml": JSON.stringify({ on: { workflow_call: {} }, jobs: {} }),
+        [actionPath]: JSON.stringify({
+          name: "forms",
+          outputs: { value: { value: whole } },
+          runs: { using: "composite", steps: [{ name: "Dump", shell: "bash", run: `echo '${whole}'` }] },
+        }),
+      },
+    });
+
+    const { exitCode, report } = await runGuard(root);
+
+    const refused = (file, jobId, stepAnchor) => `secret-reference-form-forbidden ${file} ${jobId} ${stepAnchor}`;
+    expect(exitCode).toBe(1);
+    expect(report.violations.map((entry) => Object.values(entry).join(" ")).sort()).toEqual(
+      [
+        ...steps.map(({ name }) => refused(workflowPath, "probe", `name:${name}`)),
+        refused(scopesPath, "workflow", "workflow"),
+        refused(scopesPath, "condition", "job"),
+        refused(scopesPath, "environment", "job"),
+        refused(scopesPath, "mapped", "uses:./.github/workflows/receiver.yml"),
+        refused(scopesPath, "text", "uses:./.github/workflows/receiver.yml"),
+        refused(actionPath, "action", "action"),
+        refused(actionPath, "action", "name:Dump"),
+        // The grant check also reads the part of a hyphenated name before the hyphen.
+        `secret-grant-missing ${workflowPath} probe name:hyphenated name`,
+      ].sort(),
+    );
+  });
+
+  it("allows the plain dot form and the word secrets outside the secrets context", async () => {
+    const steps = [
+      { name: "Plain", env: { VALUE: "${{ secrets.SOME_SECRET }}" } },
+      { name: "Unspaced", env: { VALUE: "${{secrets.SOME_SECRET||''}}" } },
+      { name: "Condition", if: "secrets.SOME_SECRET != ''", run: "true" },
+      { name: "Apply runtime secrets", run: "# secrets['X'], toJSON(secrets) and secrets.*\nls /var/run/secrets/app" },
+      { name: "Strings", env: { VALUE: "${{ format('secrets[{0}] it''s secrets', github.sha) }} secrets" } },
+      { name: "String condition", if: "github.event_name == 'secrets'", run: "true" },
+      { name: "Mixed condition", if: "${{ always() }} secrets", run: "true" },
+      {
+        name: "Properties",
+        env: { VALUE: "${{ steps.runtime_secrets.outcome || inputs.secrets || env.my-secrets }}" },
+      },
+      { name: "Plain keys", with: { secrets: "none", if: "no secrets here" } },
+    ];
+    const root = await createFixture({
+      additionalSteps: steps,
+      files: {
+        "forms/action.yml": JSON.stringify({
+          name: "secrets",
+          description: "Reads secrets",
+          runs: { using: "node20" },
+        }),
+      },
+      extraGrants: steps
+        .slice(0, 3)
+        .map(({ name }) => grant({ stepAnchor: `name:${name}`, secretName: "SOME_SECRET" })),
+    });
+
+    const { exitCode, report } = await runGuard(root);
+
+    expect(report.violations).toEqual([]);
+    expect(exitCode).toBe(0);
+    expect(report.ingressCoverage).toBe("6/6");
+  });
+
   it("N12 forbids secrets inherit on reusable workflows", async () => {
     const root = await createFixture({
       files: {
@@ -447,7 +683,7 @@ process.stderr.write(${JSON.stringify(`${spreadOverflowMarker}\n`)});
     expect(codes(result.report)).toContain(code);
     if (code === "yaml-parse-failed") {
       expect(result.report.violations).toEqual([
-        { code: "authority-source-invalid", file: ".github/authority" },
+        unparsedWorkflow(".github/workflows/nonstandard/broken.yml"),
         {
           code: "yaml-parse-failed",
           file: ".github/workflows/nonstandard/broken.yml",
@@ -478,7 +714,7 @@ process.stderr.write(${JSON.stringify(`${spreadOverflowMarker}\n`)});
       scannedYamlFileCount: 0,
       yamlCoverage: "0/0",
       totalIngressCount: 0,
-      manifestedIngressCount: 0,
+      grantedIngressCount: 0,
       ingressCoverage: "0/0",
       violations: [{ code: "authority-scan-failed" }],
     });
@@ -487,19 +723,6 @@ process.stderr.write(${JSON.stringify(`${spreadOverflowMarker}\n`)});
     }
     expect(result.report.violations[0]).not.toHaveProperty("cause");
     expect(result.report.violations[0]).not.toHaveProperty("file");
-  });
-
-  it("N13 fails closed for a schema-invalid manifest", async () => {
-    const root = await createFixture();
-    await writeJson(join(root, "scripts/managed-postgres-authority-manifest.json"), {
-      schemaVersion: 1,
-      grants: [{ file: arbitraryWorkflowPath }],
-    });
-
-    const result = await runGuard(root);
-
-    expect(result.exitCode).toBe(1);
-    expect(codes(result.report)).toContain("manifest-schema-invalid");
   });
 
   it("enumerates unreachable action manifests at arbitrary non-vocabulary paths", async () => {
@@ -698,7 +921,9 @@ process.stderr.write(${JSON.stringify(`${spreadOverflowMarker}\n`)});
         scannedYamlFileCount: 3,
         yamlCoverage: "3/9",
         violations: [
-          { code: "authority-source-invalid", file: ".github/authority" },
+          ...["alias-flood", "broken-syntax", "duplicate-keys"].map((name) =>
+            unparsedWorkflow(`.github/workflows/${name}.yml`),
+          ),
           probeViolation(".github/workflows/zz-valid-probe.yml", "probe"),
           ...[
             ".github/workflows/alias-flood.yml",
@@ -717,44 +942,31 @@ process.stderr.write(${JSON.stringify(`${spreadOverflowMarker}\n`)});
   });
 
   it.each([
-    {
-      copies: 1,
-      exitCode: 1,
-      counts: { manifestedIngressCount: 4, manifestGrantCount: 4, ingressCoverage: "4/5" },
-      code: "unmanifested-secret-ingress",
-    },
-    { copies: 2, exitCode: 0, counts: { manifestedIngressCount: 5, manifestGrantCount: 5, ingressCoverage: "5/5" } },
-    {
-      copies: 3,
-      exitCode: 1,
-      counts: { manifestedIngressCount: 5, manifestGrantCount: 6, ingressCoverage: "5/5" },
-      code: "manifest-entry-unmatched",
-    },
+    { uses: 2, granted: true, exitCode: 0, ingressCoverage: "5/5" },
+    { uses: 2, granted: false, exitCode: 1, ingressCoverage: "3/5", code: "secret-grant-missing" },
+    { uses: 0, granted: true, exitCode: 1, ingressCoverage: "3/3", code: "secret-grant-unused" },
   ])(
-    "reconciles $copies repeated grant copies against two identical ingress occurrences",
-    async ({ copies, exitCode, counts, code }) => {
-      const stepAnchor = "name:Repeated grant#3";
+    "reconciles $uses uses of one secret in a step, granted: $granted",
+    async ({ uses, granted, exitCode, ingressCoverage, code }) => {
+      const stepAnchor = "name:Repeated use";
+      const env = Object.fromEntries(
+        ["FIRST_COPY", "SECOND_COPY"].slice(0, uses).map((name) => [name, "${{ secrets.REPEATED_PRIVATE_SECRET }}"]),
+      );
       const root = await createFixture({
-        additionalSteps: [
-          {
-            name: "Repeated grant",
-            env: {
-              FIRST_COPY: "${{ secrets.REPEATED_PRIVATE_SECRET }}",
-              SECOND_COPY: "${{ secrets.REPEATED_PRIVATE_SECRET }}",
-            },
-            run: 'echo "redacted"',
-          },
-        ],
-        extraGrants: Array.from({ length: copies }, () => grant({ stepAnchor, secretName: "REPEATED_PRIVATE_SECRET" })),
+        additionalSteps: [{ name: "Repeated use", env: { PLAIN: "value", ...env }, run: 'echo "redacted"' }],
+        extraGrants: granted ? [grant({ stepAnchor, secretName: "REPEATED_PRIVATE_SECRET" })] : [],
       });
 
       const result = await runGuard(root);
 
+      const [grantedIngressCount, totalIngressCount] = ingressCoverage.split("/").map(Number);
       expect(result.exitCode).toBe(exitCode);
       expect(result.report).toEqual(
         baseFixtureReport({
-          totalIngressCount: 5,
-          ...counts,
+          totalIngressCount,
+          grantedIngressCount,
+          grantCount: granted ? 4 : 3,
+          ingressCoverage,
           scannedExecutableSurfaceCount: 3,
           violations: code ? [{ code, file: arbitraryWorkflowPath, jobId: "probe", stepAnchor }] : [],
         }),
@@ -762,6 +974,24 @@ process.stderr.write(${JSON.stringify(`${spreadOverflowMarker}\n`)});
       expect(result.stdout).not.toContain("REPEATED_PRIVATE_SECRET");
     },
   );
+
+  it("reports each reason a grant file is refused for", async () => {
+    const root = await createFixture();
+    const file = ".github/authority/unfamiliar-probe/probe.json";
+    const grants = JSON.parse(await readFile(join(root, file), "utf8"));
+    await writeJson(join(root, file), { ...grants, "step:2": { "bad-name": "alerting", SOME_SECRET: "unreviewed" } });
+
+    const { exitCode, report } = await runGuard(root);
+
+    expect(exitCode).toBe(1);
+    expect(report.violations).toEqual(
+      ["has an invalid secret name", "has an unknown purpose"].map((reason) => ({
+        code: "authority-source-invalid",
+        file,
+        reason,
+      })),
+    );
+  });
 
   it("keeps missing-descendant findings for every parent and producer context of shared executables", async () => {
     const root = await createFixture({
@@ -787,7 +1017,7 @@ process.stderr.write(${JSON.stringify(`${spreadOverflowMarker}\n`)});
 
     const result = await runGuard(root);
 
-    const consumers = ["name:First consumer#3", "name:Repeated consumer#5", "name:Second consumer#4"];
+    const consumers = ["name:First consumer", "name:Repeated consumer", "name:Second consumer"];
     const missing = (file, jobId, stepAnchor) => ({ code: "referenced-executable-missing", file, jobId, stepAnchor });
     expect(result.exitCode).toBe(1);
     expect(result.report).toEqual(
@@ -801,7 +1031,7 @@ process.stderr.write(${JSON.stringify(`${spreadOverflowMarker}\n`)});
           missing("node-actions/alpha/action.yml", "action", "action"),
           missing("node-actions/beta/action.yml", "action", "action"),
           missing("scripts/terraform-state-database-urls.mjs", "action", "step:1"),
-          missing("scripts/terraform-state-database-urls.mjs", "probe", "name:Producer reuse#6"),
+          missing("scripts/terraform-state-database-urls.mjs", "probe", "name:Producer reuse"),
           ...consumers.map((stepAnchor) => missing("shared/entry.mjs", "probe", stepAnchor)),
           ...consumers.map((stepAnchor) => missing("shared/middle.mjs", "probe", stepAnchor)),
           missing("shared/present-main.mjs", "action", "action"),
@@ -836,7 +1066,7 @@ process.stderr.write(${JSON.stringify(`${spreadOverflowMarker}\n`)});
     expect(result.report).toEqual(
       baseFixtureReport({
         scannedExecutableSurfaceCount: 6,
-        violations: [missing("name:Cycle entry#3"), missing("name:Cycle member#4")],
+        violations: [missing("name:Cycle entry"), missing("name:Cycle member")],
       }),
     );
   });
@@ -882,30 +1112,18 @@ async function createFixture(options = {}) {
     ...(options.files ?? {}),
   };
   for (const [relativePath, contents] of Object.entries(files)) {
-    if (Object.hasOwn(options.files ?? {}, relativePath)) continue;
     await write(join(root, relativePath), contents);
   }
-  await mkdir(join(root, "scripts"), { recursive: true });
-  await copyFile(schemaPath, join(root, "scripts/managed-postgres-authority-manifest.schema.json"));
-  const owners = new Map();
+  const grantFiles = {};
   for (const record of [...baseGrants, ...(options.extraGrants ?? [])]) {
-    const source = `.github/authority/${basename(record.file).replace(/\.ya?ml$/, "")}/${record.jobId}.json`;
-    owners.set(source, [...(owners.get(source) ?? []), record]);
-    if (!(record.file in files)) {
-      await writeJson(join(root, record.file), { jobs: { [record.jobId]: { steps: [] } } });
-    }
+    const steps = (grantFiles[
+      `.github/authority/${basename(record.file).replace(/\.ya?ml$/, "")}/${record.jobId}.json`
+    ] ??= {});
+    (steps[record.stepAnchor] ??= {})[record.secretName] = record.purpose;
   }
-  for (const [source, grants] of owners) await writeJson(join(root, source), { grants });
+  for (const [path, steps] of Object.entries(grantFiles)) await writeJson(join(root, path), steps);
   await execFileAsync("git", ["init", "--initial-branch=main"], { cwd: root });
   await execFileAsync("git", ["add", "--", ".github/authority"], { cwd: root });
-  await writeManagedPostgresAuthorityManifest(root);
-  for (const [relativePath, contents] of Object.entries(options.files ?? {})) {
-    await write(join(root, relativePath), contents);
-  }
-  // Leave stale reviewed grants behind when exercising deleted-workflow reconciliation.
-  for (const record of options.extraGrants ?? []) {
-    if (!(record.file in files)) await rm(join(root, record.file), { force: true });
-  }
   return root;
 }
 
@@ -1047,8 +1265,8 @@ function baseFixtureReport(overrides = {}) {
     scannedYamlFileCount: 2,
     yamlCoverage: "2/2",
     totalIngressCount: 3,
-    manifestedIngressCount: 3,
-    manifestGrantCount: 3,
+    grantedIngressCount: 3,
+    grantCount: 3,
     ingressCoverage: "3/3",
     boundaryConsumerCount: 1,
     boundaryConsumers: [{ file: arbitraryWorkflowPath, jobId: "probe", stepAnchor: `uses:${canonicalActionTarget}` }],
@@ -1070,8 +1288,12 @@ function probeViolation(file, jobId) {
   return { code: "uses-kind-unknown", file, jobId, stepAnchor: `uses:${probeUses}` };
 }
 
+function unparsedWorkflow(file) {
+  return { code: "authority-source-invalid", file, reason: "workflow cannot be parsed" };
+}
+
 function lifecycleViolation(code, file) {
-  return { code, file, jobId: "probe", stepAnchor: "name:Lifecycle probe#3" };
+  return { code, file, jobId: "probe", stepAnchor: "name:Lifecycle probe" };
 }
 
 async function restoreLifecycleProbe(probe) {

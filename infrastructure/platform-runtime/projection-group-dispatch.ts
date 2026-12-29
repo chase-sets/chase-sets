@@ -1,4 +1,8 @@
-import { loadSubscriptionWriterReceipt, type ContextProjectionGroup } from "@chase-sets/bounded-context-runtime";
+import {
+  loadSubscriptionWriterReceipt,
+  restoreZeroSubscriptionRecoveryMarker,
+  type ContextProjectionGroup,
+} from "@chase-sets/bounded-context-runtime";
 import type { createProjectionReceiptPublisher } from "./control-plane";
 import {
   deadlineSignal,
@@ -9,12 +13,18 @@ import {
   projectionRecoveryOwned,
   raceAbort,
   rebuiltPositions,
+  refuseFailed,
+  restingMember,
   UNVERIFIED,
+  whileHeld,
   writerReceiptCurrent,
+  zeroMarkerMissing,
   type GroupBinding,
   type PassProgress,
   type ProjectionBinding,
+  type ScheduleHold,
 } from "./projection-dispatch";
+import { restingLines, type ProjectionRest } from "./projection-idle-check";
 import {
   groupHostFingerprint,
   type GroupHostSetting,
@@ -54,6 +64,8 @@ export function createGroupProjectionDispatch(
     port: GroupProjectionPort;
     publish: ReturnType<typeof createProjectionReceiptPublisher>;
     leaseHeld?: (signal: AbortSignal) => Promise<boolean>;
+    /** Present while the host schedules the group's passes itself. */
+    hold?: ScheduleHold;
     now?: () => number;
     host: Readonly<{
       build: string;
@@ -185,18 +197,22 @@ export function createGroupProjectionDispatch(
     return index < 0 ? refuse() : index;
   }
   async function execute(admission: Admission) {
-    const limit = deadlineSignal(PASS_LIMIT_MS);
+    let limit: ReturnType<typeof deadlineSignal> | undefined;
     const progress: PassProgress = { stage: "attest" };
+    const signal = AbortSignal.any([...(admission.signal ? [admission.signal] : []), drain.signal]);
     try {
-      return await executeWithin(admission, limit.signal, progress);
+      return await whileHeld(input.hold, signal, () => {
+        // The wait for a scheduled turn to end has a limit of its own.
+        limit = deadlineSignal(PASS_LIMIT_MS);
+        return executeWithin(admission, AbortSignal.any([signal, limit.signal]), progress);
+      });
     } catch (error) {
-      throw explainPassFailure(error, progress.stage, limit.signal.aborted);
+      throw explainPassFailure(error, progress.stage, limit?.signal.aborted ?? false);
     } finally {
-      limit.clear();
+      limit?.clear();
     }
   }
-  async function executeWithin(admission: Admission, limit: AbortSignal, progress: PassProgress) {
-    const signal = AbortSignal.any([...(admission.signal ? [admission.signal] : []), drain.signal, limit]);
+  async function executeWithin(admission: Admission, signal: AbortSignal, progress: PassProgress) {
     const selected = memberIndex(admission.checkpointKey);
     function check() {
       if (signal.aborted) refuse();
@@ -277,6 +293,11 @@ export function createGroupProjectionDispatch(
     check();
     progress.stage = "before";
     const before = await read(true);
+    for (const [i, { writer }] of before.members.entries()) {
+      if (!zeroMarkerMissing(writer)) continue;
+      await bounded(restoreZeroSubscriptionRecoveryMarker(pool, members[i]!.checkpointKey), signal);
+      check();
+    }
     check();
     if (admission.requiredPosition !== undefined && before.position >= admission.requiredPosition)
       return { kind: "satisfied" as const, before, after: before, processed: 0 };
@@ -284,8 +305,17 @@ export function createGroupProjectionDispatch(
       admission.requiredPosition === undefined &&
       before.members.every((member) => BigInt(member.status.sourceHeadGlobalPosition) <= member.position) &&
       clock() - lastHostPassAt < IDLE_HOST_PASS_INTERVAL_MS
-    )
-      return { kind: "satisfied" as const, before, after: before, processed: 0 };
+    ) {
+      const rest: ProjectionRest = {
+        lines: restingLines(
+          binding,
+          generation!,
+          before.members.map((read, i) => restingMember(members[i]!, read)),
+        ),
+        forMs: lastHostPassAt + IDLE_HOST_PASS_INTERVAL_MS - clock(),
+      };
+      return { kind: "satisfied" as const, before, after: before, processed: 0, rest };
+    }
     if (input.leaseHeld) {
       progress.stage = "lease";
       const held = await bounded(input.leaseHeld(signal), signal);
@@ -295,7 +325,7 @@ export function createGroupProjectionDispatch(
     progress.stage = "run";
     const reply = await port.run(fingerprint, signal);
     check();
-    if (reply.kind === "failed") refuse();
+    if (reply.kind === "failed") refuseFailed(reply);
     progress.stage = "after";
     const after = await read();
     check();
@@ -450,7 +480,7 @@ export function createGroupProjectionDispatch(
       if (exclusiveHeld) return Promise.reject<T>(new ProjectionDispatchBusyError());
       exclusiveHeld = true;
       const result = tail
-        .then(() => track(work))
+        .then(() => track(() => whileHeld(input.hold, drain.signal, work)))
         .finally(() => {
           exclusiveHeld = false;
         });

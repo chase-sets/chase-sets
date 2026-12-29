@@ -1,11 +1,14 @@
 import { t } from "@chase-sets/localization";
 import { Hono, type Context } from "hono";
 import { parseTypedIdBoundary } from "@chase-sets/http/typed-id";
+import { readCommandKey } from "@chase-sets/primitives/command-key";
+import { isIsoInstant } from "@chase-sets/primitives/iso-utc-timestamp";
 import type { SupportApiEnv } from "./http";
 import { accountRoleForSupportRequest, type SupportRequestServices } from "./runtime";
 import { normalizeFlowType } from "../domain/common";
 import { projectSupportFlow, projectSupportParticipantPolicy } from "./support-flow-projection";
 import { platformRemedyCapabilities, type PlatformRemedyCapability } from "../domain/platform-remedy-policy";
+import { REMEDY_EFFECT_ACTION_KEY_MAX_LENGTH } from "../domain/remedy-offer";
 import { SupportEvidenceAttachmentError } from "./attachments";
 import { EvidenceAccessError } from "./evidence-access-audit";
 import { SupportDomainError } from "../domain/common";
@@ -54,7 +57,12 @@ function requireSupportAccess(
   c: {
     get(key: "actor"): SupportApiEnv["Variables"]["actor"];
   },
-  permission: "support.view" | "support.manage" | PlatformRemedyCapability,
+  permission:
+    | "support.view"
+    | "support.manage"
+    | "support.platform.view"
+    | "support.platform.manage"
+    | PlatformRemedyCapability,
 ) {
   const actor = c.get("actor");
   if (!actor) {
@@ -102,6 +110,12 @@ function errorMessage(error: unknown) {
 
 function isUploadedFile(value: FormDataEntryValue): value is File {
   return typeof value !== "string" && typeof value.arrayBuffer === "function";
+}
+
+function remedyCommandKey(value: unknown, maxLength?: number): string {
+  const { key, error } = readCommandKey(value, { maxLength });
+  if (error !== null) throw new Error(error);
+  return key;
 }
 
 function remedyTerms(body: Record<string, unknown>) {
@@ -153,6 +167,43 @@ function requireCommandContext(c: { get(key: "context"): SupportApiEnv["Variable
   return { context, response: null };
 }
 
+/**
+ * What is wrong with the photos and what to do about it. A fault on our side, or one only a broken
+ * client can make, says no more than that the evidence is unavailable.
+ */
+function attachmentRefusalMessage(error: unknown): string {
+  if (error instanceof SupportAttachmentIntakeError) {
+    switch (error.code) {
+      case "intake-too-large":
+        return t("support.routes.marketplace.accountSupport.photos.intakeRejected");
+      case "too-many-files":
+        return t("support.features.supportRequests.ui.attachments.tooMany");
+      case "intake-deadline":
+        return t("support.features.supportRequests.ui.attachments.tooSlow");
+    }
+  }
+  if (error instanceof SupportEvidenceAttachmentError) {
+    if (error.code === "too-many") return t("support.features.supportRequests.ui.attachments.tooMany");
+    switch (error.rejection) {
+      case "unsupported-content-type":
+      case "signature-mismatch":
+        return t("support.features.supportRequests.ui.attachments.invalidType");
+      case "encoded-too-large":
+        return t("support.features.supportRequests.ui.attachments.tooLarge");
+      case "canonical-too-large":
+        return t("support.features.supportRequests.ui.attachments.convertedTooLarge");
+      case "too-many-pixels":
+        return t("support.features.supportRequests.ui.attachments.pixelLimit");
+      case "animated":
+        return t("support.features.supportRequests.ui.attachments.severalPictures");
+      case "empty":
+      case "undecodable":
+        return t("support.features.supportRequests.ui.attachments.unreadable");
+    }
+  }
+  return t("support.features.support_requests.api.route.evidence.unavailable");
+}
+
 export function createAccountSupportRequestRoutes(services: SupportRequestServices) {
   const app = new Hono<SupportApiEnv>();
 
@@ -199,15 +250,10 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
         return c.json({ error: { code: error.code, message: error.code } }, error.status);
       if (error instanceof SupportDomainError) return c.json({ error: evidenceValidationError(error) }, 400);
       if (error instanceof SupportAttachmentIntakeError)
-        return c.json(
-          {
-            error: { code: error.code, message: t("support.features.support_requests.api.route.evidence.unavailable") },
-          },
-          error.status,
-        );
+        return c.json({ error: { code: error.code, message: attachmentRefusalMessage(error) } }, error.status);
       const code = error instanceof SupportEvidenceAttachmentError ? error.code : "attachment_upload_failed";
       return c.json(
-        { error: { code, message: t("support.features.support_requests.api.route.evidence.unavailable") } },
+        { error: { code, message: attachmentRefusalMessage(error) } },
         error instanceof SupportEvidenceAttachmentError && error.code !== "storage-unavailable" ? 400 : 503,
       );
     }
@@ -389,7 +435,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
   });
 
   app.get("/ops", async (c) => {
-    const access = requireSupportAccess(c, "support.manage");
+    const access = requireSupportAccess(c, "support.platform.view");
     if (access.response) {
       return access.response;
     }
@@ -408,7 +454,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
   });
 
   app.get("/ops/:id", async (c) => {
-    const access = requireSupportAccess(c, "support.manage");
+    const access = requireSupportAccess(c, "support.platform.view");
     if (access.response) {
       return access.response;
     }
@@ -438,7 +484,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
   });
 
   app.post("/ops/escalate-overdue", async (c) => {
-    const access = requireSupportAccess(c, "support.manage");
+    const access = requireSupportAccess(c, "support.platform.manage");
     if (access.response) {
       return access.response;
     }
@@ -462,7 +508,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
   });
 
   app.post("/ops/:id/evidence", async (c) => {
-    const access = requireSupportAccess(c, "support.manage");
+    const access = requireSupportAccess(c, "support.platform.manage");
     const body = await c.req.json().catch(() => null);
     if (!body || typeof body !== "object" || Array.isArray(body))
       return access.response ?? new Response(null, { status: 400 });
@@ -507,7 +553,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
   });
 
   app.post("/ops/:id/responses", async (c) => {
-    const access = requireSupportAccess(c, "support.manage");
+    const access = requireSupportAccess(c, "support.platform.manage");
     if (access.response) {
       return access.response;
     }
@@ -546,7 +592,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
   });
 
   app.post("/ops/:id/escalate", async (c) => {
-    const access = requireSupportAccess(c, "support.manage");
+    const access = requireSupportAccess(c, "support.platform.manage");
     if (access.response) {
       return access.response;
     }
@@ -577,7 +623,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
   });
 
   app.post("/ops/:id/resolve", async (c) => {
-    const access = requireSupportAccess(c, "support.manage");
+    const access = requireSupportAccess(c, "support.platform.manage");
     if (access.response) {
       return access.response;
     }
@@ -620,7 +666,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
   });
 
   app.post("/ops/:id/return-delivery", async (c) => {
-    const access = requireSupportAccess(c, "support.manage");
+    const access = requireSupportAccess(c, "support.platform.manage");
     if (access.response) {
       return access.response;
     }
@@ -651,7 +697,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
   });
 
   app.post("/ops/:id/return-refund/release", async (c) => {
-    const access = requireSupportAccess(c, "support.manage");
+    const access = requireSupportAccess(c, "support.platform.manage");
     if (access.response) {
       return access.response;
     }
@@ -716,7 +762,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
           terms: remedyTerms(body),
           rationale: String(body.rationale ?? ""),
           evidenceReferences: stringList(body.evidenceReferences),
-          idempotencyKey: `${String(body.idempotencyKey ?? "")}:${access.actor.accountId}`,
+          idempotencyKey: `${remedyCommandKey(body.idempotencyKey)}:${access.actor.accountId}`,
         },
         contextResult.context,
       );
@@ -753,7 +799,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
           reasonCode: String(body.reasonCode ?? ""),
           rationale: String(body.rationale ?? ""),
           evidenceReferences: stringList(body.evidenceReferences),
-          idempotencyKey: `${String(body.idempotencyKey ?? "")}:${access.actor.accountId}`,
+          idempotencyKey: `${remedyCommandKey(body.idempotencyKey)}:${access.actor.accountId}`,
         },
         contextResult.context,
       );
@@ -786,7 +832,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
           effect: c.req.param("effect"),
           reasonCode: String(body.reasonCode ?? ""),
           rationale: String(body.rationale ?? ""),
-          idempotencyKey: `${String(body.idempotencyKey ?? "")}:${access.actor.accountId}`,
+          idempotencyKey: `${remedyCommandKey(body.idempotencyKey, REMEDY_EFFECT_ACTION_KEY_MAX_LENGTH)}:${access.actor.accountId}`,
         },
         contextResult.context,
       );
@@ -818,7 +864,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
           reasonCode: String(body.reasonCode ?? ""),
           rationale: String(body.rationale ?? ""),
           evidenceReferences: stringList(body.evidenceReferences),
-          idempotencyKey: `${String(body.idempotencyKey ?? "")}:${access.actor.accountId}`,
+          idempotencyKey: `${remedyCommandKey(body.idempotencyKey)}:${access.actor.accountId}`,
         },
         contextResult.context,
       );
@@ -853,7 +899,10 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
           "Owning-context effects must arrive as correlated facts; operators may only record an operator release.",
         );
       }
-      const idempotencyKey = String(body.idempotencyKey ?? "");
+      const occurredAt = typeof body.occurredAt === "string" ? body.occurredAt : new Date().toISOString();
+      // Owning contexts' recorded facts share the domain command, so an operator's own time is checked here.
+      if (!isIsoInstant(occurredAt)) throw new SupportDomainError("Remedy effect must record a timestamp.");
+      const idempotencyKey = remedyCommandKey(body.idempotencyKey);
       const result = await services.recordRemedyEffect(
         {
           supportRequestId: c.req.param("id"),
@@ -864,7 +913,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
           sourceFactType: "support.support-request.operator-release-recorded",
           sourceFactId: idempotencyKey,
           idempotencyKey,
-          occurredAt: typeof body.occurredAt === "string" ? body.occurredAt : new Date().toISOString(),
+          occurredAt,
           reasonCode: String(body.reasonCode ?? ""),
           refundId: null,
           amount: null,
@@ -907,7 +956,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
           reasonCode: String(body.reasonCode ?? ""),
           rationale: String(body.rationale ?? ""),
           evidenceReferences: stringList(body.evidenceReferences),
-          idempotencyKey: String(body.idempotencyKey ?? ""),
+          idempotencyKey: remedyCommandKey(body.idempotencyKey, REMEDY_EFFECT_ACTION_KEY_MAX_LENGTH),
         },
         contextResult.context,
       );
@@ -923,7 +972,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
   });
 
   app.post("/ops/:id/close", async (c) => {
-    const access = requireSupportAccess(c, "support.manage");
+    const access = requireSupportAccess(c, "support.platform.manage");
     if (access.response) {
       return access.response;
     }
@@ -952,7 +1001,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
   });
 
   app.post("/ops/:id/cancel", async (c) => {
-    const access = requireSupportAccess(c, "support.manage");
+    const access = requireSupportAccess(c, "support.platform.manage");
     if (access.response) {
       return access.response;
     }
@@ -1041,15 +1090,10 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
     } catch (error) {
       if (error instanceof EvidenceAccessError) return evidenceAccessResponse(error);
       if (error instanceof SupportAttachmentIntakeError)
-        return c.json(
-          {
-            error: { code: error.code, message: t("support.features.support_requests.api.route.evidence.unavailable") },
-          },
-          error.status,
-        );
+        return c.json({ error: { code: error.code, message: attachmentRefusalMessage(error) } }, error.status);
       const code = error instanceof SupportEvidenceAttachmentError ? error.code : "attachment_upload_failed";
       return c.json(
-        { error: { code, message: t("support.features.support_requests.api.route.evidence.unavailable") } },
+        { error: { code, message: attachmentRefusalMessage(error) } },
         error instanceof SupportEvidenceAttachmentError && error.code !== "storage-unavailable" ? 400 : 503,
       );
     }

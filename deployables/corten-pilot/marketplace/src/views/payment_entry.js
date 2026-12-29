@@ -1,6 +1,6 @@
 // @ts-check
-// The payment page's secure step (marketplace's StripeConfirmationCard). Stripe.js loads as
-// stripe.js loads it, once per page load; the fields mount in the step and Confirm payment turns
+// The payment page's secure step. Stripe.js loads as stripe.js loads it, once per page load; the
+// fields mount in the step and Confirm payment turns
 // on once they are ready. A Checkout Session's secret (cs_...) uses Stripe's Checkout Elements, any other the
 // Payment Element. Loading has one deadline over the whole chain, since Stripe sets none. Confirm
 // is Stripe's own; once it succeeds the payment's status changes when the provider tells
@@ -114,7 +114,7 @@ function buttons(scope, label, off) {
  */
 export async function mount(target, parts, key, secret, defaults, couldNotLoad, signal) {
   const state = kept();
-  state.email = defaults.billingDetails.email.trim();
+  state.email = defaults.billingDetails?.email.trim() ?? "";
   let late = false;
   const deadline = setTimeout(() => {
     late = true;
@@ -126,6 +126,8 @@ export async function mount(target, parts, key, secret, defaults, couldNotLoad, 
     unmount(state);
   });
   const abandoned = () => late || signal.aborted;
+  /** Why Stripe refused the session, in its own words for the buyer. */
+  let said = "";
   /** @param {any} element */
   const put = (element) => {
     element.mount(target);
@@ -159,7 +161,10 @@ export async function mount(target, parts, key, secret, defaults, couldNotLoad, 
         if (abandoned()) return unmount(state);
         state.sessionOwnsEmail = true;
       }
-      if (loaded?.type !== "success") throw new Error(loaded?.error?.message || couldNotLoad);
+      if (loaded?.type !== "success") {
+        said = loaded?.error?.message ?? "";
+        throw new Error(said || couldNotLoad);
+      }
       state.actions = loaded.actions;
     } else {
       const elements = stripe.elements({ clientSecret: secret });
@@ -175,7 +180,8 @@ export async function mount(target, parts, key, secret, defaults, couldNotLoad, 
   } catch (error) {
     clearTimeout(deadline);
     unmount(state);
-    if (!abandoned()) fail(parts, error instanceof Error && error.message ? error.message : couldNotLoad);
+    console.error(error);
+    if (!abandoned()) fail(parts, said || couldNotLoad);
   }
 }
 
@@ -221,7 +227,9 @@ export async function confirm(scope, parts, couldNotComplete, stillLoading, conf
       if (result?.error) return refused(result.error.message);
     }
   } catch (error) {
-    return refused(error instanceof Error ? error.message : "");
+    // A refusal is returned, not thrown: what is thrown is a script's own words, for us and not the buyer.
+    console.error(error);
+    return refused("");
   }
   state.phase = "processing";
   buttons(scope, processing, true);

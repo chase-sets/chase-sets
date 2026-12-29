@@ -2,7 +2,13 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   createId,
   createInternalId,
+  parseAccountId,
+  parseListingId,
+  parseOrderId,
+  parseShipmentId,
   parseStrictTypedUlid,
+  parseSupportRequestId,
+  parseUserId,
   type EnforcementActionId,
   type ListingEnforcementActionId,
   type OrderGroupId,
@@ -92,6 +98,157 @@ describe("parseStrictTypedUlid", () => {
     "enf_01ARYZ6S41TSV4RRFFQ69G5FAV",
   ])("rejects a malformed support-request id: %s", (value) => {
     expect(() => parseStrictTypedUlid(value, "sup")).toThrow();
+  });
+});
+
+describe("parseListingId", () => {
+  it.each([
+    createId("lst"),
+    "lst_f46cffe263134fbdaa36159b52f24c09",
+    "lst_slc_chk_01_sll-2",
+    "lst_pricing_rec_1_2",
+    "lst_a:b.c,d=e|f%20",
+    `lst_${"a".repeat(1020)}`,
+  ])("reads %s", (id) => {
+    expect(parseListingId(id)).toBe(id);
+  });
+
+  it.each([
+    "",
+    "lst",
+    "lst_",
+    createId("rev"),
+    "LST_1",
+    " lst_1",
+    "lst_1\n",
+    "lst_1 2",
+    "lst_1/2",
+    "lst_\u00e9",
+    `lst_${"a".repeat(1021)}`,
+  ])("refuses %j", (value) => {
+    expect(() => parseListingId(value)).toThrow();
+  });
+});
+
+describe("parseUserId", () => {
+  it.each([createId("usr"), "usr_platform_admin", "usr_a-1", `usr_${"a".repeat(128)}`])("reads %s", (id) => {
+    expect(parseUserId(id)).toBe(id);
+  });
+
+  it.each(["", "usr_", createId("acc"), "usr_1 ", "usr_1:2", "usr_1\n", `usr_${"a".repeat(129)}`])(
+    "refuses %j",
+    (value) => {
+      expect(() => parseUserId(value)).toThrow();
+    },
+  );
+});
+
+describe("parseAccountId", () => {
+  it.each([
+    createId("acc"),
+    "acc_platform_admin",
+    "acc_seed_demo_account",
+    "acc_identity_system",
+    "acc_Partner-1",
+    `acc_${"a".repeat(128)}`,
+  ])("reads %s", (id) => {
+    expect(parseAccountId(id)).toBe(id);
+  });
+
+  it.each([
+    "",
+    "acc",
+    "acc_",
+    createId("usr"),
+    "ACC_1",
+    " acc_1",
+    "acc_1 ",
+    "acc_1\n",
+    "acc_1 2",
+    "acc_1:2",
+    "acc_1/2",
+    "acc_\u00e9",
+    `acc_${"a".repeat(129)}`,
+  ])("refuses %j", (value) => {
+    expect(() => parseAccountId(value)).toThrow();
+  });
+});
+
+describe("parseShipmentId", () => {
+  it.each([
+    createId("shp"),
+    // Fulfillment derives this form from the Order. Its first character can be beyond a ULID's time.
+    "shp_8Z5W4T3R2Q1P0N9M8K7J6H5G4F",
+    "shp_ZZZZZZZZZZZZZZZZZZZZZZZZZZ",
+    "shp_seed_awaiting_label",
+  ])("reads %s", (id) => {
+    expect(parseShipmentId(id)).toBe(id);
+  });
+
+  it.each([
+    "",
+    "shp_",
+    createId("ord"),
+    createId("shg"),
+    "shp_bad",
+    "shp_seed_",
+    "shp_seed_Label",
+    "shp_01ARYZ6S41TSV4RRFFQ69G5FA",
+    "shp_01ARYZ6S41TSV4RRFFQ69G5FAI",
+    "shp_01aryz6s41tsv4rrffq69g5fav",
+    "shp_01ARYZ6S41TSV4RRFFQ69G5FAV0",
+    "shp_01ARYZ6S41TSV4RRFFQ69G5FAV\n",
+  ])("refuses %j", (value) => {
+    expect(() => parseShipmentId(value)).toThrow();
+  });
+});
+
+describe("parseOrderId", () => {
+  it.each([createId("ord"), "ord_seed_review_eligible", "ord_seed_2"])("reads %s", (id) => {
+    expect(parseOrderId(id)).toBe(id);
+  });
+
+  it.each([
+    "",
+    "ord_",
+    createId("shp"),
+    "ord_bad",
+    "ord_seed_",
+    "ord_seed_Review",
+    "ord_81ARYZ6S41TSV4RRFFQ69G5FAV",
+    "ord_01aryz6s41tsv4rrffq69g5fav",
+    "ord_seed_1\n",
+  ])("refuses %j", (value) => {
+    expect(() => parseOrderId(value)).toThrow();
+  });
+});
+
+describe("parseSupportRequestId", () => {
+  it.each([
+    createId("sup"),
+    // Platform Operations derives this form for a request opened because a reservation was released.
+    "sup_9f86d081884c7d659a2feaa0c5",
+    "sup_00000000000000000000000000",
+    "sup_seed_active_product_not_received",
+  ])("reads %s", (id) => {
+    expect(parseSupportRequestId(id)).toBe(id);
+  });
+
+  it.each([
+    "",
+    "sup_",
+    createId("ord"),
+    "sup_1",
+    "sup_seed_",
+    "sup_seed_Case",
+    "sup_9f86d081884c7d659a2feaa0c",
+    "sup_9f86d081884c7d659a2feaa0c55",
+    "sup_9f86d081884c7d659a2feaa0cg",
+    "sup_9F86d081884c7d659a2feaa0c5",
+    "sup_81ARYZ6S41TSV4RRFFQ69G5FAV",
+    "sup_9f86d081884c7d659a2feaa0c5\n",
+  ])("refuses %j", (value) => {
+    expect(() => parseSupportRequestId(value)).toThrow();
   });
 });
 

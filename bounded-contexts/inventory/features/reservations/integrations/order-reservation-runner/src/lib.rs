@@ -4,12 +4,14 @@
 //! change. A created order places or converts one hold for each reservation it
 //! asks for, and a cancelled one releases it, or opens a restock decision when
 //! the stock has already left. Each command reads whole streams and decides as
-//! Inventory's own deciders do. See the README for what it does not cover.
+//! Inventory's own deciders do. A second group takes a shipped order's units out
+//! of stock (see `dispatch`). See the README for what it does not cover.
 use chase_sets_projection_runner::{Cascades, Fact, Replay, js};
 use serde_json::{Value, json};
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
+pub mod dispatch;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 pub mod receipt;
@@ -56,6 +58,17 @@ pub const REPLAY: Replay = Replay {
     interrupted: "order reservation transaction interrupted",
 };
 
+pub use dispatch::REPLAY as DISPATCH_REPLAY;
+
+/// The groups this crate runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Group {
+    /// `inventory-order-reservation-workflow`.
+    Reservation,
+    /// `inventory-order-dispatch-workflow`.
+    Dispatch,
+}
+
 /// A fact this port does not apply.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Stop {
@@ -64,7 +77,7 @@ pub enum Stop {
     Data,
     /// The incumbent's handler or command throws, which quarantines the stream.
     Poison,
-    /// A stored hold's time that this port does not read as `Date.parse` would.
+    /// A stored time that this port does not read as `Date.parse` would.
     Shape,
 }
 
@@ -171,6 +184,17 @@ fn optional(value: &Value) -> Result<Option<&str>, Stop> {
     }
 }
 
+/// What the checkout hold a request names is to its order.
+#[derive(Debug, PartialEq)]
+pub enum Convert {
+    /// The order's own already.
+    Converted,
+    Append(Decision),
+    /// Never placed, ended, another order's or for other stock: the request
+    /// takes free stock like one that names no hold.
+    Unavailable,
+}
+
 /// What a request's hold and item allow.
 #[derive(Debug, PartialEq)]
 pub enum Place {
@@ -242,14 +266,16 @@ impl Request<'_> {
             && stock::whole(hold.quantity) == Some(self.quantity)
     }
 
-    /// `planConvertCheckoutHold`. `None` when the hold is already the order's.
-    pub fn convert(&self, history: &[Fact], now: &str) -> Result<Option<Decision>, Stop> {
-        let hold = hold(history)?.ok_or(Stop::Poison)?;
+    /// `planConvertCheckoutHold`.
+    pub fn convert(&self, history: &[Fact], now: &str) -> Result<Convert, Stop> {
+        let Some(hold) = hold(history)? else {
+            return Ok(Convert::Unavailable);
+        };
         if self.reserved_by(&hold) {
-            return Ok(None);
+            return Ok(Convert::Converted);
         }
         if !self.same_stock(&hold) || hold.purpose != "checkout" {
-            return Err(Stop::Poison);
+            return Ok(Convert::Unavailable);
         }
         let payload = json!({
             "holdId": text(hold.id)?,
@@ -259,7 +285,7 @@ impl Request<'_> {
             "expiresAt": null,
         });
         let kind = CONVERTED;
-        Ok(Some(Decision { kind, payload }))
+        Ok(Convert::Append(Decision { kind, payload }))
     }
 
     /// Whether `planCreateHold` finds the hold placed already. Another one of

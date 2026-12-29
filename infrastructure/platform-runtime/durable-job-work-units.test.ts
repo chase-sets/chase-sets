@@ -103,6 +103,7 @@ describe("durable job work units", () => {
     expect(result.claim?.unit.unitId).toBe("obs_1");
     expect(result.outcome.reason).toBe("claimed");
     expect(calls[0].sql).toContain("FOR UPDATE OF unit SKIP LOCKED");
+    expect(calls[0].sql).toContain("FOR NO KEY UPDATE OF job");
     expect(calls[0].sql).toContain("workflow_budget.active_claims < $4");
     expect(calls[0].sql).toContain("coalesce(active_job.active_claims, 0) < $5");
     expect(calls[0].values[3]).toBe(3);
@@ -116,7 +117,7 @@ describe("durable job work units", () => {
           if (sql.includes("WITH workflow_budget")) {
             return { rows: [], rowCount: 0 };
           }
-          return { rows: [{ pending: 4, active_claims: 3 }], rowCount: 1 };
+          return { rows: [{ pending_jobs: 4, active_claims: 3 }], rowCount: 1 };
         },
       },
       {

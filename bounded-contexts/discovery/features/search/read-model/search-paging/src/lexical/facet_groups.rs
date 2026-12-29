@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     FacetKind, FacetValue, FacetValueRead, FacetValueRow, LexicalRequest, PlanError, SearchTerms,
-    compile_facet_values, filters::grouped,
+    compile_facet_values, facets::market_constrained, filters::grouped,
 };
 use crate::js_whitespace;
 
@@ -20,6 +20,8 @@ pub struct FacetSummary {
     pub label: String,
     pub coverage: i32,
     pub distinct_count: i32,
+    /// The group's first values in display order.
+    pub top_values: Vec<FacetValueRow>,
 }
 
 #[derive(Debug, Serialize)]
@@ -28,6 +30,17 @@ pub struct FacetGroup {
     pub id: String,
     pub label: String,
     pub values: Vec<FacetValue>,
+}
+
+impl FacetGroup {
+    fn new(summary: &FacetSummary, values: Vec<FacetValue>) -> Self {
+        Self {
+            kind: summary.kind,
+            id: summary.id.clone(),
+            label: summary.label.clone(),
+            values,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -40,6 +53,8 @@ pub struct FacetGroupRead<'a> {
 #[derive(Debug)]
 pub struct FacetValueBatch<'a> {
     reads: Vec<FacetGroupRead<'a>>,
+    /// Groups whose values the summary already returned, by response position.
+    summarized: Vec<(usize, FacetGroup)>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -61,6 +76,7 @@ impl std::fmt::Display for FacetBatchLengthError {
 impl std::error::Error for FacetBatchLengthError {}
 
 impl<'a> FacetValueBatch<'a> {
+    /// The groups whose values still need a read of their own.
     pub fn reads(&self) -> &[FacetGroupRead<'a>] {
         &self.reads
     }
@@ -77,28 +93,12 @@ impl<'a> FacetValueBatch<'a> {
                 received: rows.len(),
             });
         }
-        let mut groups: Vec<_> = self
-            .reads
-            .into_iter()
-            .zip(rows)
-            .filter_map(|(read, rows)| {
-                if rows.is_empty() {
-                    return None;
-                }
-                let FacetSummary {
-                    kind, id, label, ..
-                } = read.summary;
-                Some((
-                    read.response_position,
-                    FacetGroup {
-                        kind: *kind,
-                        id: id.clone(),
-                        label: label.clone(),
-                        values: read.query.values(rows),
-                    },
-                ))
-            })
-            .collect();
+        let mut groups = self.summarized;
+        groups.extend(self.reads.into_iter().zip(rows).map(|(read, rows)| {
+            let group = FacetGroup::new(read.summary, read.query.values(rows));
+            (read.response_position, group)
+        }));
+        groups.retain(|(_, group)| !group.values.is_empty());
         groups.sort_unstable_by_key(|(position, _)| *position);
         Ok(groups.into_iter().map(|(_, group)| group).collect())
     }
@@ -131,7 +131,9 @@ impl<'a> Ranked<'a> {
     }
 }
 
-/// Compile the value reads after the summary. The caller must supply a stable
+/// Compile the value reads after the summary. The summary's own values serve a
+/// group without a selection, except a dimension group while another option,
+/// market activity, stock or a price narrows the result. The caller must supply a stable
 /// collation matching the incumbent's locale, options and data. In particular,
 /// Unicode-equivalent spellings can compare equal; byte order is not a fallback.
 pub fn compile_facet_group_reads<'a>(
@@ -192,20 +194,31 @@ pub fn compile_facet_group_reads<'a>(
     for (position, index) in final_order.into_iter().enumerate() {
         positions[index] = position;
     }
-    let reads = chosen
-        .into_iter()
-        .zip(positions)
-        .map(|(ranked, response_position)| {
-            let summary = ranked.summary;
-            let query = compile_facet_values(request, terms, summary.kind, &summary.id)?;
-            Ok(FacetGroupRead {
+    let summary_dimensions_match =
+        selected[&FacetKind::Dimension].is_empty() && !market_constrained(request);
+    let mut reads = Vec::new();
+    let mut summarized = Vec::new();
+    for (ranked, response_position) in chosen.into_iter().zip(positions) {
+        let summary = ranked.summary;
+        let from_summary = match summary.kind {
+            FacetKind::Dimension => summary_dimensions_match,
+            FacetKind::Field | FacetKind::Reference => {
+                !selected[&summary.kind].contains(&summary.id)
+            }
+        };
+        if from_summary {
+            let values = summary.top_values.iter().cloned();
+            let values = values.map(|row| FacetValue::from_row(row, false)).collect();
+            summarized.push((response_position, FacetGroup::new(summary, values)));
+        } else {
+            reads.push(FacetGroupRead {
                 summary,
-                query,
+                query: compile_facet_values(request, terms, summary.kind, &summary.id)?,
                 response_position,
-            })
-        })
-        .collect::<Result<Vec<_>, PlanError>>()?;
-    Ok(FacetValueBatch { reads })
+            });
+        }
+    }
+    Ok(FacetValueBatch { reads, summarized })
 }
 
 fn priority(row: &FacetSummary) -> u8 {
@@ -244,13 +257,16 @@ mod tests {
 
     #[test]
     fn a_missing_value_batch_is_not_treated_as_empty() {
-        let request = serde_json::from_str("{}").unwrap();
+        let request =
+            serde_json::from_str(r#"{"referenceFilters":[{"typeKey":"set","referenceId":"sv4"}]}"#)
+                .unwrap();
         let summaries = [FacetSummary {
             kind: FacetKind::Reference,
             id: "set".into(),
             label: "Set".into(),
             coverage: 2,
             distinct_count: 2,
+            top_values: vec![],
         }];
         let batch = compile_facet_group_reads(&request, None, &summaries, |a, b| a.cmp(b)).unwrap();
         assert!(matches!(

@@ -58,6 +58,14 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.postage.address":
     "We couldn't get the address for order {order} from {channel}.",
   "fulfillment.features.channelFulfillment.postage.addressAction": "Review again in a moment.",
+  "fulfillment.features.channelFulfillment.postage.addressChanged":
+    "The address for order {order} changed on {channel} after it was corrected here.",
+  "fulfillment.features.channelFulfillment.postage.addressChangedAction":
+    "Open the order's address and choose which one to ship to.",
+  "fulfillment.features.channelFulfillment.postage.addressExpired":
+    "The corrected address for order {order} has been deleted. We keep a buyer's address for 90 days.",
+  "fulfillment.features.channelFulfillment.postage.addressExpiredAction":
+    "Open the order's address and enter it again, or ship to the address from {channel}.",
   "fulfillment.features.channelFulfillment.postage.onHold": "Order {order} is no longer ready to ship on {channel}.",
   "fulfillment.features.channelFulfillment.postage.onHoldAction": "Check the order on {channel}.",
   "fulfillment.features.channelFulfillment.postage.channelLabel": "Order {order} needs a label from {channel}.",
@@ -65,22 +73,30 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.postage.fundingUnavailable":
     "Buying labels from your wallet is not turned on yet.",
   "fulfillment.features.channelFulfillment.postage.fundingUnavailableAction":
-    "You can review rates now. Buying opens when wallet funding is available.",
+    "Buy these labels outside Chase Sets for now.",
   "fulfillment.features.channelFulfillment.postage.nothing": "None of the selected orders can get a label here.",
   "fulfillment.features.channelFulfillment.postage.nothingAction": "Select orders that are ready to ship.",
-  "fulfillment.features.channelFulfillment.postage.noteValue": "Order {order} is $50.00 or more, so it ships tracked.",
+  "fulfillment.features.channelFulfillment.postage.noteValue":
+    "Order {order} is worth too much for a letter, so it ships tracked.",
   "fulfillment.features.channelFulfillment.postage.noteValueUnverified":
     "Order {order} cannot ship as a letter because its value could not be verified.",
   "fulfillment.features.channelFulfillment.postage.noteFaster":
     "Order {order} ships as a parcel because the buyer chose faster shipping.",
   "fulfillment.features.channelFulfillment.postage.noteProduct":
     "Order {order} ships as a parcel because of what it contains.",
-  "fulfillment.features.channelFulfillment.postage.noteSize":
-    "Order {order} ships as a parcel because it is too large or heavy for a letter.",
+  "fulfillment.features.channelFulfillment.postage.noteCards":
+    "Order {order} ships as a parcel because it has more cards than your letter limit.",
+  "fulfillment.features.channelFulfillment.postage.noteHeavy":
+    "Order {order} ships as a parcel because it is too heavy for a letter.",
+  "fulfillment.features.channelFulfillment.postage.noteThick":
+    "Order {order} ships as a parcel because it is too thick for a letter.",
+  "fulfillment.features.channelFulfillment.postage.noteChosen": "You chose how order {order} ships.",
+  "fulfillment.features.channelFulfillment.postage.noteServiceUnused":
+    "We couldn't use the service you chose for order {order}. It ships with the one shown here.",
   "fulfillment.features.channelFulfillment.postage.noteParcel": "Order {order} ships as a parcel.",
   "fulfillment.features.channelFulfillment.postage.noteTracked": "Order {order} is from eBay, so it ships tracked.",
   "fulfillment.features.channelFulfillment.postage.noteWeighed":
-    "Order {order} weighs more than 3.5 oz, so it ships as a parcel.",
+    "Order {order} weighs too much for a letter, so it ships as a parcel.",
   "fulfillment.features.channelFulfillment.postage.noteSignature": "Order {order} needs a signature on delivery.",
   "fulfillment.features.channelFulfillment.postage.checking":
     "We're confirming whether order {order}'s label was bought. You have not been charged twice.",
@@ -88,8 +104,11 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.postage.checkingNoticeAction":
     "Check each one below. Checking never buys a second label.",
   "fulfillment.features.channelFulfillment.postage.testOnly":
-    "Order {order} was not bought because only test labels can be bought here.",
+    "Order {order} was not bought because real labels are not turned on here.",
   "fulfillment.features.channelFulfillment.postage.testOnlyAction": "Nothing was charged.",
+  "fulfillment.features.channelFulfillment.postage.uninsured":
+    "Order {order}'s label came without the insurance you reviewed, so we gave it back. You were not charged.",
+  "fulfillment.features.channelFulfillment.postage.uninsuredAction": "Review again to buy a new label.",
   "fulfillment.features.channelFulfillment.postage.voided": "Order {order}'s label was voided.",
   "fulfillment.features.channelFulfillment.postage.voidedAction": "Choose the order again to buy a new label.",
   "fulfillment.features.channelFulfillment.postage.voidTest":
@@ -109,7 +128,7 @@ export const channelFulfillmentEnglishTranslations = {
     "Go back to the batch to see how the package stands.",
   "fulfillment.features.channelFulfillment.postage.liveUnavailable": "Buying real postage here is not turned on yet.",
   "fulfillment.features.channelFulfillment.postage.liveUnavailableAction":
-    "You can review rates now. Buying opens when live labels are turned on.",
+    "Buy these labels outside Chase Sets for now.",
   "fulfillment.features.channelFulfillment.postage.rateChanged":
     "The rate for order {order} changed, so its label was not bought.",
   "fulfillment.features.channelFulfillment.postage.rateChangedAction": "Review the new total.",
@@ -133,7 +152,69 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.postage.changed":
     "Order {order} changed after you reviewed it, so its label was not bought.",
   "fulfillment.features.channelFulfillment.postage.changedAction": "Review again to buy it.",
+  "fulfillment.features.channelFulfillment.postage.expired":
+    "Order {order}'s label was not bought, and you were not charged. Its price was more than 15 minutes old.",
+  "fulfillment.features.channelFulfillment.postage.expiredAction": "Review the price again to buy it.",
+  "fulfillment.features.channelFulfillment.postage.dropped":
+    "This purchase was dropped, so order {order}'s label was not bought. You were not charged.",
+  "fulfillment.features.channelFulfillment.postage.droppedAction": "Review it again if you still need another label.",
+  "fulfillment.features.channelFulfillment.postage.dropRefused":
+    "This label was already being bought, so it was not dropped.",
+  "fulfillment.features.channelFulfillment.postage.dropRefusedAction":
+    "Check below how it stands. If it was bought and you don't need it, void it.",
   "fulfillment.features.channelFulfillment.postage.withOrders": "{order} (with {others})",
+  "fulfillment.features.channelFulfillment.postage.anotherNone": "Order {order} has no label yet.",
+  "fulfillment.features.channelFulfillment.postage.anotherNoneAction":
+    "Buy its first label from your orders ready to ship.",
+  "fulfillment.features.channelFulfillment.postage.anotherBusy":
+    "A label for order {order} was started and isn't finished.",
+  "fulfillment.features.channelFulfillment.postage.anotherBusyAction":
+    "Open that purchase and finish it, or try again in a few minutes.",
+  "fulfillment.features.channelFulfillment.postage.anotherVoiding":
+    "We have not heard back about voiding a label for order {order}.",
+  "fulfillment.features.channelFulfillment.postage.anotherVoidingAction":
+    "Wait for the carrier's answer, then try again.",
+  "fulfillment.features.channelFulfillment.postage.anotherShared":
+    "Order {order} shares its package and label with other orders.",
+  "fulfillment.features.channelFulfillment.postage.anotherSharedAction":
+    "To change its label, void the label and buy a new one for its orders.",
+  "fulfillment.features.channelFulfillment.postage.anotherSeveral":
+    "Order {order} has more than one label, so a new one can't replace just one of them.",
+  "fulfillment.features.channelFulfillment.postage.anotherSeveralAction":
+    "Void the label you don't need, or buy this one as a label for another box.",
+  "fulfillment.features.channelFulfillment.postage.anotherSeveralVoidAction":
+    "Void the label you don't need, then try again.",
+  "fulfillment.features.channelFulfillment.postage.anotherShipped": "Order {order} is already marked shipped.",
+  "fulfillment.features.channelFulfillment.postage.anotherShippedAction":
+    "Another label can only be bought before the order is marked shipped.",
+  "fulfillment.features.channelFulfillment.postage.anotherNewReplacement":
+    "This is a new purchase. The label order {order} already has stays bought until you void it.",
+  "fulfillment.features.channelFulfillment.postage.anotherNewBox":
+    "This is a new purchase. The label order {order} already has stays bought.",
+  "fulfillment.features.channelFulfillment.postage.anotherNewSeveral":
+    "This is a new purchase. Order {order} already has {count} labels, and they stay bought.",
+  "fulfillment.features.channelFulfillment.postage.anotherTrackingReplacement":
+    "{channel} gets only the new label's tracking number, when you mark it shipped.",
+  "fulfillment.features.channelFulfillment.postage.anotherTrackingBox":
+    "We add each box's tracking number to the order on {channel} when you mark that box shipped. If {channel} doesn't show a number, that box says so.",
+  "fulfillment.features.channelFulfillment.postage.anotherLetter":
+    "This label is for a letter, which has no tracking number. {channel} is told the order shipped when you mark it shipped.",
+  "fulfillment.features.channelFulfillment.postage.anotherMessageReplacement":
+    "The buyer gets at most one shipping message.",
+  "fulfillment.features.channelFulfillment.postage.anotherMessageBox":
+    "The buyer gets at most one shipping message, for the first box you mark shipped.",
+  "fulfillment.features.channelFulfillment.postage.anotherSameAddress":
+    "It goes to the order's address. To change that address, void the order's label first, then buy a new one.",
+  "fulfillment.features.channelFulfillment.postage.anotherBoxContents":
+    "We don't know which cards go in this box, so its label has no insurance and its packing slip lists no cards.",
+  "fulfillment.features.channelFulfillment.postage.anotherBoxWeight":
+    "The price is for the weight of the whole order. Enter this box's weight to see its own price.",
+  "fulfillment.features.channelFulfillment.postage.anotherEbayBox":
+    "A second box can't be bought here for an eBay order.",
+  "fulfillment.features.channelFulfillment.postage.anotherEbayBoxAction":
+    "A second tracking number sent to eBay would replace the first. Buy the second box's label on eBay.",
+  "fulfillment.features.channelFulfillment.postage.anotherAddressAction":
+    "To choose its address, void the label it has first, then buy a new one.",
   "fulfillment.features.channelFulfillment.postage.covers": "Your wallet covered {bought} of {total} labels.",
   "fulfillment.features.channelFulfillment.postage.coversAction": "Review the rest when your wallet covers them.",
   "fulfillment.features.channelFulfillment.postage.sheetUnavailable":
@@ -160,4 +241,117 @@ export const channelFulfillmentEnglishTranslations = {
     "One or more selected orders are no longer ready for labels.",
   "fulfillment.features.channelFulfillment.postage.tooMany": "Buy labels for at most 500 orders at a time.",
   "fulfillment.features.channelFulfillment.postage.tooManyAction": "Select fewer orders.",
+  "fulfillment.features.channelFulfillment.shippingPreferences.invalid":
+    "These shipping settings aren't complete. Nothing was saved.",
+  "fulfillment.features.channelFulfillment.shippingPreferences.invalidAction":
+    "Enter whole cards, and weights to a tenth of an ounce.",
+  "fulfillment.features.channelFulfillment.shippingPreferences.overLimit":
+    "One of these settings is outside what letters and parcels allow. Nothing was saved.",
+  "fulfillment.features.channelFulfillment.shippingPreferences.overLimitAction": "Check the limits for each setting.",
+  "fulfillment.features.channelFulfillment.shippingPreferences.changed":
+    "Someone else changed these settings. Your change wasn't saved.",
+  "fulfillment.features.channelFulfillment.shippingPreferences.changedAction":
+    "Check the current settings, then save again.",
+  "fulfillment.features.channelFulfillment.shippingPreferences.unavailable":
+    "We couldn't load your shipping settings right now.",
+  "fulfillment.features.channelFulfillment.shippingPreferences.unavailableAction": "Try again in a moment.",
+  "fulfillment.features.channelFulfillment.shipTo.labeled":
+    "Order {order} already has a label, so its address can't be changed.",
+  "fulfillment.features.channelFulfillment.shipTo.labeledAction":
+    "Void the label first if the order should ship somewhere else.",
+  "fulfillment.features.channelFulfillment.shipTo.busy":
+    "A label for order {order} is being bought, so its address can't be changed right now.",
+  "fulfillment.features.channelFulfillment.shipTo.busyAction":
+    "Open its batch under Buy labels to see where that purchase stands. You can change the address once no label is being bought.",
+  "fulfillment.features.channelFulfillment.shipTo.channelAddress":
+    "{channel} keeps the address for order {order}, so it can't be changed here.",
+  "fulfillment.features.channelFulfillment.shipTo.channelAddressAction":
+    "Change it on {channel}, then review your labels again.",
+  "fulfillment.features.channelFulfillment.shipTo.channelLabel": "Order {order} gets its label from {channel}.",
+  "fulfillment.features.channelFulfillment.shipTo.channelLabelAction": "Change its address on {channel}.",
+  "fulfillment.features.channelFulfillment.shipTo.invalid":
+    "That address is missing something, or has a part that can't be printed on a label. Nothing was saved.",
+  "fulfillment.features.channelFulfillment.shipTo.invalidAction":
+    "Check the name, street, city, two-letter state and ZIP code.",
+  "fulfillment.features.channelFulfillment.shipTo.stale":
+    "This address was changed somewhere else while you had it open. Nothing was saved.",
+  "fulfillment.features.channelFulfillment.shipTo.staleAction": "Check the address shown now, then save again.",
+  "fulfillment.features.channelFulfillment.shipTo.unavailable": "We couldn't read this order's address right now.",
+  "fulfillment.features.channelFulfillment.shipTo.unavailableAction": "Try again in a moment.",
+  "fulfillment.features.channelFulfillment.returnLabel.missing": "We couldn't find that order.",
+  "fulfillment.features.channelFulfillment.returnLabel.missingAction": "Check the order number, then try again.",
+  "fulfillment.features.channelFulfillment.returnLabel.changed":
+    "The price or an address changed after you reviewed it. Nothing was bought.",
+  "fulfillment.features.channelFulfillment.returnLabel.addressInvalid":
+    "That address is missing something, or has a part that can't be printed on a label. Nothing was bought.",
+  "fulfillment.features.channelFulfillment.returnLabel.addressInvalidAction":
+    "Check the name, street, city, two-letter state and ZIP code.",
+  "fulfillment.features.channelFulfillment.returnLabel.notVoidable": "This return label can't be voided.",
+  "fulfillment.features.channelFulfillment.returnLabel.notVoidableAction": "Check how it stands below.",
+  "fulfillment.features.channelFulfillment.returnLabel.blocked":
+    "A return label can't be bought for this order right now. Nothing was bought.",
+  "fulfillment.features.channelFulfillment.returnLabel.blockedAction": "Check the order's return labels below.",
+  "fulfillment.features.channelFulfillment.returnLabel.notShipped":
+    "Order {order} hasn't been marked shipped here, so there is nothing to return yet.",
+  "fulfillment.features.channelFulfillment.returnLabel.notShippedAction": "Mark it shipped first.",
+  "fulfillment.features.channelFulfillment.returnLabel.package":
+    "We don't know the size and weight of order {order}'s package.",
+  "fulfillment.features.channelFulfillment.returnLabel.packageAction": "Buy its return label outside Chase Sets.",
+  "fulfillment.features.channelFulfillment.returnLabel.shipFrom":
+    "We don't have one complete address for returns of order {order}.",
+  "fulfillment.features.channelFulfillment.returnLabel.shipFromAction":
+    "Check the address of the storage location it shipped from.",
+  "fulfillment.features.channelFulfillment.returnLabel.exists": "Order {order} already has a return label.",
+  "fulfillment.features.channelFulfillment.returnLabel.existsAction": "Use that label. To buy another, void it first.",
+  "fulfillment.features.channelFulfillment.returnLabel.busy":
+    "A return label for order {order} was started and isn't finished.",
+  "fulfillment.features.channelFulfillment.returnLabel.busyAction": "Check it below, or try again in a minute.",
+  "fulfillment.features.channelFulfillment.returnLabel.voiding":
+    "We have not heard back about voiding order {order}'s return label.",
+  "fulfillment.features.channelFulfillment.returnLabel.voidingAction":
+    "Wait for the carrier's answer before you buy another.",
+  "fulfillment.features.channelFulfillment.returnLabel.noteBuying": "This label is being bought.",
+  "fulfillment.features.channelFulfillment.returnLabel.noteChecking":
+    "We don't know yet whether this label was bought. Checking never buys a second label.",
+  "fulfillment.features.channelFulfillment.returnLabel.noteVoiding":
+    "We have not heard back about voiding this label. Do not use it. We will keep asking.",
+  "fulfillment.features.channelFulfillment.returnLabel.noteRefused":
+    "USPS did not refund this label, so its postage stays paid.",
+  "fulfillment.features.channelFulfillment.returnLabel.noteRefunding":
+    "This label was voided. Its postage goes back to your wallet once USPS approves the refund.",
+  "fulfillment.features.channelFulfillment.returnLabel.noteRefunded":
+    "This label was voided and its postage is back in your wallet.",
+  "fulfillment.features.channelFulfillment.returnLabel.noteVoided": "This test label was voided. Nothing was charged.",
+  "fulfillment.features.channelFulfillment.returnLabel.notePays":
+    "You pay for this label from your wallet. If the buyer should pay for it, settle that with them on {channel}.",
+  "fulfillment.features.channelFulfillment.returnLabel.noteTracking":
+    "Its tracking number is shown here and is not sent to {channel}.",
+  "fulfillment.features.channelFulfillment.returnLabel.noteSend":
+    "Send the label to the buyer yourself. We don't send it to them.",
+  "fulfillment.features.channelFulfillment.returnLabel.noteInsurance": "It has no insurance.",
+  "fulfillment.features.channelFulfillment.returnLabel.notPurchased":
+    "The return label was not bought, and you were not charged.",
+  "fulfillment.features.channelFulfillment.returnLabel.reviewAgain": "Review the price again to buy it.",
+  "fulfillment.features.channelFulfillment.returnLabel.tryAgain": "Try again in a moment.",
+  "fulfillment.features.channelFulfillment.returnLabel.addFunds": "Add funds, then review it again.",
+  "fulfillment.features.channelFulfillment.returnLabel.rateChanged":
+    "The price went up after you reviewed it, so the return label was not bought.",
+  "fulfillment.features.channelFulfillment.returnLabel.fundingInsufficient":
+    "Your wallet did not cover the return label, so it was not bought.",
+  "fulfillment.features.channelFulfillment.returnLabel.fundingFailed":
+    "Your wallet could not be reached, so the return label was not bought.",
+  "fulfillment.features.channelFulfillment.returnLabel.fundingShort": "Your wallet does not cover this label.",
+  "fulfillment.features.channelFulfillment.returnLabel.fundingOff":
+    "Buying labels from your wallet is not turned on yet.",
+  "fulfillment.features.channelFulfillment.returnLabel.fundingOffAction": "Buy this label outside Chase Sets for now.",
+  "fulfillment.features.channelFulfillment.returnLabel.serviceUnavailable":
+    "USPS does not offer this service from that address.",
+  "fulfillment.features.channelFulfillment.returnLabel.checkAddress": "Check the buyer's address.",
+  "fulfillment.features.channelFulfillment.returnLabel.conflict":
+    "Another return label was already being bought for order {order}, so this one was not bought.",
+  "fulfillment.features.channelFulfillment.returnLabel.conflictAction": "Check the order's return labels below.",
+  "fulfillment.features.channelFulfillment.returnLabel.testOnly": "Buying real postage here is not turned on yet.",
+  "fulfillment.features.channelFulfillment.returnLabel.testOnlyAction": "Buy this label outside Chase Sets for now.",
+  "fulfillment.features.channelFulfillment.returnLabel.expired":
+    "The return label was not bought, and you were not charged. Its price was more than 15 minutes old.",
 } as const;

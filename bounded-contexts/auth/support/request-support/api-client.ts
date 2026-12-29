@@ -1,37 +1,47 @@
 import {
-  createPlatformInternalAuthHeaders,
   createForwardedAuthFetch,
-  resolveRequestApiBaseUrl,
+  createPlatformInternalAuthHeaders,
   resolvePlatformInternalAuthSecret,
+  resolveRequestApiBaseUrl,
 } from "@chase-sets/platform-runtime/http";
-export { authApi, AuthApiError, createAuthApiClient, createUcpOAuthApiClient } from "../../client";
-export type { AuthApiClientOptions } from "../../client";
-import { createAuthApiClient, createUcpOAuthApiClient } from "../../client";
 
-export function createAuthRequestApiClient(request: Request) {
-  return createAuthApiClient({
-    baseUrl: resolveRequestApiBaseUrl(request, "/api/auth", { requireInternalApiOrigin: true }),
-    fetch: createForwardedAuthFetch(request, globalThis.fetch, { readTargetContextName: "auth" }),
-  });
+/** Auth's refusal as the caller reads it: the status, and the body with its code. */
+class AuthApiError extends Error {
+  public constructor(
+    public readonly status: number,
+    public readonly body: unknown,
+  ) {
+    super(`API error ${status}`);
+  }
 }
 
-// Connected-agents self-service surface — UCP OAuth grant/mandate/activity
-// routes are mounted at /ucp/oauth, not /api/auth, so this forwards to a distinct base path.
-export function createUcpOAuthRequestApiClient(request: Request) {
-  return createUcpOAuthApiClient({
-    baseUrl: resolveRequestApiBaseUrl(request, "/ucp/oauth", { requireInternalApiOrigin: true }),
-    fetch: createForwardedAuthFetch(request, globalThis.fetch, { readTargetContextName: "auth" }),
-  });
+async function readJson<T>(response: Response): Promise<T> {
+  if (!response.ok) {
+    throw new AuthApiError(response.status, await response.json().catch(() => null));
+  }
+  return (await response.json()) as T;
 }
 
+/**
+ * A guest checkout's own contact, which Auth reads and saves only for a host with the platform's internal
+ * capability. The guest's cookie and address go with each call.
+ */
 export function createInternalAuthRequestApiClient(request: Request) {
-  const internalAuthSecret = resolvePlatformInternalAuthSecret({
-    requireExplicitInProduction: true,
-  });
+  const internalAuthSecret = resolvePlatformInternalAuthSecret({ requireExplicitInProduction: true });
+  const baseUrl = resolveRequestApiBaseUrl(request, "/api/auth", { requireInternalApiOrigin: true });
+  const fetch = createForwardedAuthFetch(request, globalThis.fetch, { readTargetContextName: "auth" });
+  const contactUrl = `${baseUrl}/guest-checkout/contact`;
 
-  return createAuthApiClient({
-    baseUrl: resolveRequestApiBaseUrl(request, "/api/auth", { requireInternalApiOrigin: true }),
-    fetch: createForwardedAuthFetch(request, globalThis.fetch, { readTargetContextName: "auth" }),
-    headers: () => createPlatformInternalAuthHeaders(undefined, internalAuthSecret),
-  });
+  return {
+    async getGuestCheckoutContact<T>(): Promise<T> {
+      return readJson<T>(
+        await fetch(contactUrl, { headers: createPlatformInternalAuthHeaders(undefined, internalAuthSecret) }),
+      );
+    },
+    async bindGuestCheckoutContact<T>(body: Readonly<{ email: string; displayName: string }>): Promise<T> {
+      const headers = new Headers(createPlatformInternalAuthHeaders(undefined, internalAuthSecret));
+      headers.set("Content-Type", "application/json");
+      return readJson<T>(await fetch(contactUrl, { method: "POST", headers, body: JSON.stringify(body) }));
+    },
+  };
 }

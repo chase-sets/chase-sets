@@ -10,12 +10,13 @@ use super::{
     append::{Append, Context, Decided},
     lease::held,
 };
+use crate::Replay;
 use chase_sets_platform_runtime::WorkerLeaseWork;
 use serde_json::Value;
 use std::future::Future;
 use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
-use tokio_postgres::Client;
+use tokio_postgres::{Client, error::SqlState};
 
 // `claimScheduledRunner` and `recordScheduledRunnerCompleted` of
 // platform-runtime/control-plane.ts.
@@ -26,7 +27,8 @@ const COMPLETE: &str = "UPDATE platform_scheduled_runners SET last_completed_at 
 /// What a job is called and how long it may take.
 #[derive(Debug, Clone, Copy)]
 pub struct Schedule {
-    /// The incumbent's runner name. Its lease is `job:<name>`.
+    /// The incumbent's runner name. Its lease is `job:<name>`. A lane's name
+    /// starts with `job:` itself (`job:<workflow>.lane-<n>`).
     pub name: &'static str,
     /// The context whose tables it reads and whose streams it appends to.
     pub target: &'static str,
@@ -43,11 +45,34 @@ impl Schedule {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
         };
-        name(self.name) && name(self.target) && !self.pass_timeout.is_zero()
+        name(self.name.strip_prefix("job:").unwrap_or(self.name))
+            && name(self.target)
+            && !self.pass_timeout.is_zero()
+    }
+
+    /// The limits a group's own transactions have, for the work it runs between
+    /// them (`Projection::after_rollback`), in the time `left` of its pass. It is
+    /// never claimed as a job.
+    pub(super) fn of_group(replay: &Replay, left: Duration) -> Self {
+        let seconds = u32::try_from(left.as_secs()).unwrap_or(u32::MAX);
+        let left = NonZeroU32::new(seconds).unwrap_or(NonZeroU32::MIN);
+        Self {
+            name: replay.projection,
+            target: replay.target,
+            statement_seconds: replay.statement_seconds.min(left),
+            idle_transaction_seconds: replay.idle_transaction_seconds,
+            pass_timeout: replay.pass_timeout,
+        }
     }
 
     pub fn lease(&self) -> String {
         format!("job:{}", self.name)
+    }
+
+    /// Whether it is a lane's, whose passes may leave a claim for the next one
+    /// (`lane::worker_stopping`).
+    pub fn is_lane(&self) -> bool {
+        self.name.starts_with("job:")
     }
 
     fn begin_sql(&self) -> String {
@@ -202,7 +227,7 @@ pub enum JobPass {
 ///
 /// An append that meets an open reservation on its owner keys is
 /// `Error::Unsettled` and is not settled here, so a job that writes listings
-/// or stock needs that added first.
+/// or stock needs that added first, or `Steps::on_settling`.
 pub async fn run_job_fenced<J: Job>(
     job: &J,
     interval_ms: i32,
@@ -298,31 +323,65 @@ impl<'a> Transactions<'a> {
     }
 
     /// One transaction, committed only when its work succeeds under the lease.
-    /// `Error::Drain` means its end is not confirmed.
+    /// `Error::Drain` means its end is not confirmed, and `Error::Database` can be
+    /// a statement that failed without the work saying so.
     pub(super) async fn run<T>(
         &self,
+        work: impl AsyncFnOnce(&mut Handler<'_>) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.run_keeping(&mut Vec::new(), work).await
+    }
+
+    /// `run` that leaves in `unsettled` the owner keys an `Error::Unsettled`
+    /// waits on.
+    pub(super) async fn run_keeping<T>(
+        &self,
+        unsettled: &mut Vec<String>,
         work: impl AsyncFnOnce(&mut Handler<'_>) -> Result<T, Error>,
     ) -> Result<T, Error> {
         if !(self.active)() {
             return Err(Error::Lease);
         }
-        self.batch(&self.begin).await?;
+        let begun = self.client.batch_execute(&self.begin).await;
+        begun.map_err(|_| Error::Drain)?;
         let mut handler = Handler::for_job(self.client, self.active, self.target);
         let mut result = work(&mut handler).await;
         if let (Ok(_), Err(lost)) = (&result, handler.guard()) {
             result = Err(lost);
         }
-        let end = if result.is_ok() { "COMMIT" } else { "ROLLBACK" };
-        self.batch(end).await?;
-        result
+        *unsettled = handler.take_unsettled();
+        end(self.client, result).await
     }
+}
 
-    async fn batch(&self, sql: &str) -> Result<(), Error> {
-        self.client
-            .batch_execute(sql)
-            .await
-            .map_err(|_| Error::Drain)
+/// Commits a transaction whose work succeeded and rolls back one whose work failed.
+/// `Error::Drain` means that its end is not confirmed.
+pub(super) async fn end<T>(client: &Client, work: Result<T, Error>) -> Result<T, Error> {
+    if work.is_ok() {
+        commit(client).await?;
+    } else {
+        rollback(client).await?;
     }
+    work
+}
+
+/// Commits the open transaction. PostgreSQL answers a COMMIT after a statement that
+/// failed by rolling back, which is no error to the client. It refuses any other
+/// statement then, so one goes ahead of the COMMIT, in the same message.
+pub(super) async fn commit(client: &Client) -> Result<(), Error> {
+    match client.batch_execute("SELECT 1; COMMIT").await {
+        Ok(()) => Ok(()),
+        Err(error) if error.code() == Some(&SqlState::IN_FAILED_SQL_TRANSACTION) => {
+            rollback(client).await?;
+            Err(Error::Database)
+        }
+        Err(_) => Err(Error::Drain),
+    }
+}
+
+pub(super) async fn rollback(client: &Client) -> Result<(), Error> {
+    let ended = client.batch_execute("ROLLBACK").await;
+    ended.map_err(|_| Error::Drain)
 }
 
 #[cfg(test)]
@@ -341,6 +400,13 @@ mod tests {
     fn a_schedule_is_leased_as_the_incumbent_job_and_refuses_other_names() {
         assert!(SCHEDULE.valid());
         assert_eq!(SCHEDULE.lease(), "job:marketplace.some-sweep");
+        let lane = Schedule {
+            name: "job:pricing.some-jobs.lane-1",
+            ..SCHEDULE
+        };
+        assert!(lane.valid());
+        assert_eq!(lane.lease(), "job:job:pricing.some-jobs.lane-1");
+        assert!(lane.is_lane() && !SCHEDULE.is_lane());
         assert_eq!(
             SCHEDULE.begin_sql(),
             "BEGIN; SET LOCAL statement_timeout='5s'; SET LOCAL idle_in_transaction_session_timeout='8s'"
@@ -352,6 +418,14 @@ mod tests {
             },
             Schedule {
                 name: "a b",
+                ..SCHEDULE
+            },
+            Schedule {
+                name: "job:",
+                ..SCHEDULE
+            },
+            Schedule {
+                name: "job:job:a",
                 ..SCHEDULE
             },
             Schedule {

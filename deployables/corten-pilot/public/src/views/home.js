@@ -31,33 +31,6 @@ export function applied(picker) {
   });
 }
 
-// Fragment links reveal the same comparison inline without script or dialog support.
-/** @param {MouseEvent} event @param {HTMLElement} link */
-export function compareShipping(event, link) {
-  if (event.ctrlKey || event.shiftKey || event.metaKey || event.altKey || !(link instanceof HTMLAnchorElement)) return;
-  const example = document.getElementById(link.hash.slice(1));
-  const dialog = example?.nextElementSibling;
-  if (
-    !example ||
-    typeof HTMLDialogElement === "undefined" ||
-    !(dialog instanceof HTMLDialogElement) ||
-    !dialog.showModal
-  )
-    return;
-  event.preventDefault();
-  dialog.append(example);
-  dialog.addEventListener("close", () => dialog.before(example), { once: true });
-  dialog.showModal();
-}
-
-/** @param {MouseEvent} event @param {HTMLElement} link */
-export function dismiss(event, link) {
-  const dialog = link.closest("dialog");
-  if (!dialog?.open) return;
-  event.preventDefault();
-  dialog.close();
-}
-
 const EVENTS = new Set([
   "landing_page_view",
   "cta_clicked",
@@ -85,7 +58,7 @@ function bounded(value, most, shape) {
   return text.length > 0 && text.length <= most && shape.test(text) ? text : null;
 }
 
-/** public-web's analytics bridge (root.tsx): the allowlisted fields of each event, to the API. */
+/** The analytics bridge: the allowlisted fields of each event, to the API. */
 function bridge() {
   const w = /** @type {any} */ (window);
   if (w.__chaseSetsWaitlistBridge) return;
@@ -201,15 +174,6 @@ const fieldName = (name) => (name === "marketing_consent" ? "marketingConsent" :
  */
 export function start(root) {
   bridge();
-  // A Catalog asset can be withdrawn after this page was rendered. Keep the item link.
-  for (const node of root.querySelectorAll("[data-catalog-prints] img")) {
-    if (!(node instanceof HTMLImageElement)) continue;
-    const unavailable = () => {
-      node.hidden = true;
-    };
-    node.addEventListener("error", unavailable, { once: true });
-    if (node.complete && !node.naturalWidth) unavailable();
-  }
   const checked = /** @type {HTMLInputElement | null} */ (
     root.querySelector('input[type="radio"][name="role"]:checked')
   );
@@ -439,11 +403,13 @@ export function print(event) {
 
 /**
  * The welcome page joined: the bridge, the signup's success and, for a referred signup, its
- * attribution (public-web's page sends both each time it mounts).
+ * attribution (public-web's page sends both each time it mounts). An address that was on the list
+ * before is not a new signup.
  * @param {HTMLElement} root
  */
 export function welcome(root) {
   bridge();
+  if (root.dataset.already === "1") return;
   const variant = root.dataset.variant ?? "seller_first_v1";
   track("waitlist_signup_succeeded", { section: "welcome", variant });
   if (root.dataset.attributed === "1") track("waitlist_signup_attributed", { section: "welcome", variant });

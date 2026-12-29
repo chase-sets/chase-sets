@@ -13,6 +13,7 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { listCategoriesWithAncestors } from "../../../features/categories/read-model/queries";
 import { module as catalogModule } from "../../../index";
 import { createCatalogServices, type CatalogServices } from "../../../support/authoring-support/index";
 
@@ -106,6 +107,40 @@ describeDb("Catalog admin category pages when their subscription runs before the
     await expect(services.categories.getCategoryItemCounts(["ctg_order", "ctg_empty"])).resolves.toEqual(
       new Map([["ctg_order", 2]]),
     );
+  });
+
+  it("reads the asked categories with everything above them, once each, past an archived, missing or looping parent", async () => {
+    await pool.query(
+      `INSERT INTO catalog_categories (category_id, key, name, status, parent_category_id)
+       SELECT id, id, name, status, parent FROM (VALUES
+         ('game', 'Game', 'active', NULL), ('sealed', 'Sealed Products', 'archived', 'game'),
+         ('boxes', 'Booster Boxes', 'active', 'sealed'), ('packs', 'Booster Packs', 'draft', 'sealed'),
+         ('orphan', 'Singles', 'active', 'gone'), ('loop-a', 'Loop A', 'active', 'loop-b'),
+         ('loop-b', 'Loop B', 'active', 'loop-a'), ('other', 'Not asked for', 'active', 'game')
+       ) AS category(id, name, status, parent)`,
+    );
+
+    await expect(
+      listCategoriesWithAncestors(pool, ["boxes", "packs", "sealed", "orphan", "loop-a", "unknown"]),
+    ).resolves.toEqual([
+      { id: "boxes", name: "Booster Boxes", parentId: "sealed", status: "active" },
+      { id: "game", name: "Game", parentId: null, status: "active" },
+      { id: "loop-a", name: "Loop A", parentId: "loop-b", status: "active" },
+      { id: "loop-b", name: "Loop B", parentId: "loop-a", status: "active" },
+      { id: "orphan", name: "Singles", parentId: "gone", status: "active" },
+      { id: "packs", name: "Booster Packs", parentId: "sealed", status: "draft" },
+      { id: "sealed", name: "Sealed Products", parentId: "game", status: "archived" },
+    ]);
+  });
+
+  it("stops reading a category's parents at the depth limit", async () => {
+    await pool.query(
+      `INSERT INTO catalog_categories (category_id, key, name, parent_category_id)
+       SELECT 'deep-' || level, 'deep-' || level, 'Level ' || level, 'deep-' || (level + 1)
+       FROM generate_series(1, 30) AS level`,
+    );
+
+    await expect(listCategoriesWithAncestors(pool, ["deep-1"])).resolves.toHaveLength(17);
   });
 
   it("holds the admin pages after crash recovery until the category projection has rebuilt past the event", async () => {

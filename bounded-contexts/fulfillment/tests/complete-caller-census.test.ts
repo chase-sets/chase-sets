@@ -19,8 +19,6 @@ describe("Shipment mutation caller census", () => {
     const mutationSurfaces = context.mutationConsistencyInventory.flatMap((entry) => entry.surfaces);
     expect(mutationSurfaces).toEqual(
       expect.arrayContaining([
-        expect.stringMatching(/^raw-fetch:.*shipment-mutation-boundary\.tsx:GET /),
-        expect.stringMatching(/^raw-fetch:.*shipment-packing-page\.tsx:POST /),
         "api-route:bounded-contexts/fulfillment/features/shipments/api/route.ts:POST /sales/shipments/:id/label",
         "api-route:bounded-contexts/fulfillment/features/shipments/api/route.ts:POST /sales/shipments/:id/label/purchase",
         "api-route:bounded-contexts/fulfillment/features/shipments/api/route.ts:POST /sales/shipments/:id/label/void",
@@ -28,7 +26,7 @@ describe("Shipment mutation caller census", () => {
     );
 
     const mcpCatalog = source("infrastructure/platform-runtime/mcp-contracts/catalog/fulfillment.ts", repoRoot);
-    expect(mcpCatalog.match(/\.\.\.writeTool\(/g)).toHaveLength(10);
+    expect(mcpCatalog.match(/\.\.\.writeTool\(/g)).toHaveLength(11);
     expect(mcpCatalog).toContain('idempotencyAuthority: "owner" as const');
     for (const tool of [
       "fulfillment.purchase-label",
@@ -41,6 +39,7 @@ describe("Shipment mutation caller census", () => {
       "fulfillment.correct-return-intake",
       "fulfillment.reconcile-unidentified-return-package",
       "fulfillment.record-unidentified-return-package",
+      "fulfillment.update-channel-shipping-preferences",
     ]) {
       expect(mcpCatalog).toContain(`"${tool.split(".")[1]}"`);
     }

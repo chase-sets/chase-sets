@@ -1,15 +1,16 @@
+import { actsAsPlatformAdmin } from "@chase-sets/auth-context";
 import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import { submitAccountManagement } from "../../account-management/api/route-support";
 import type { AccountManagementServices } from "../../account-management/api/runtime";
 import { parseTypedIdBoundary } from "@chase-sets/http/typed-id";
+import { isIsoInstant } from "@chase-sets/primitives/iso-utc-timestamp";
 import type { IdentityApiEnv } from "../../../api";
 import {
   canAssignRole,
   formatGrantableRoleKeys,
   parseGrantableRoleKey,
   parseRoleKey,
-  PLATFORM_ADMIN_ROLE_KEY,
   type RoleAssignmentAuthority,
   type RoleKey,
 } from "../../../support/runtime-support/common";
@@ -23,7 +24,7 @@ function canManageInvitation(
   actor: IdentityApiEnv["Variables"]["actor"],
   invitation: Readonly<{ account_id: string }>,
 ) {
-  return !actor || actor.roleKey === PLATFORM_ADMIN_ROLE_KEY || actor.accountId === invitation.account_id;
+  return !actor || actsAsPlatformAdmin(actor) || actor.accountId === invitation.account_id;
 }
 
 function forbidden() {
@@ -42,6 +43,15 @@ function invalidRoleKey() {
       message: t("identity.features.invitations.api.route.role.key.invalid", {
         validRoleKeys: formatGrantableRoleKeys(),
       }),
+    },
+  };
+}
+
+function invalidExpiry() {
+  return {
+    error: {
+      code: "validation_failed",
+      message: t("identity.features.invitations.api.route.expires.at.invalid"),
     },
   };
 }
@@ -88,6 +98,9 @@ export function invitationRoutes(
     if (c.var.actor && (!roleKeyForActor || !canAssignRole(roleKeyForActor, roleKey))) {
       return c.json(forbidden(), 403);
     }
+    if (!isIsoInstant(body.expiresAt)) {
+      return c.json(invalidExpiry(), 400);
+    }
     const account = await accounts.getAccountForRead(accountId);
     if (!account) {
       return c.json(accountNotFound(), 404);
@@ -122,6 +135,9 @@ export function invitationRoutes(
     }
     if (!canManageInvitation(c.var.actor, invitation)) {
       return c.json(forbidden(), 403);
+    }
+    if (!isIsoInstant(body.expiresAt)) {
+      return c.json(invalidExpiry(), 400);
     }
     const result = await services.commandHandler({
       streamId: `identity.invitation-${invitationId}`,
@@ -177,7 +193,7 @@ export function invitationRoutes(
     const actor = c.var.actor;
     const { search, status, limit, offset, accountId } = c.req.query();
     // Anyone but a platform admin lists exactly their account's invitations; search and the account filter are staff's.
-    const scoped = actor && actor.roleKey !== PLATFORM_ADMIN_ROLE_KEY;
+    const scoped = actor && !actsAsPlatformAdmin(actor);
     const result = await services.listInvitations({
       ...(scoped ? { accountId: actor.accountId } : { search, accountId: accountId?.trim() || undefined }),
       status,

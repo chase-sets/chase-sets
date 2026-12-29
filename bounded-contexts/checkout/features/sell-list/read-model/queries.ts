@@ -239,6 +239,11 @@ export type CheckoutSellListOfferReview = Readonly<{
   comparison: CheckoutSellListOfferTermsComparison | null;
   message: string | null;
   evidence: MarketplaceListingEvidenceCoverage | null;
+  /**
+   * For an unavailable line, the seller's Listing the Offer can be sold from now, when that Listing or
+   * the Offer's terms are not the ones the line was added with. Adding the Offer again takes them.
+   */
+  currentListingId?: string | null;
 }>;
 
 export type CheckoutSellListOfferTermsComparisonField =
@@ -614,7 +619,12 @@ function selectedOfferMatchesLine(offer: ReturnType<typeof mapSellOfferRow>, lin
   );
 }
 
-function selectedOfferUnavailableMessage(offer: ReturnType<typeof mapSellOfferRow> | null | undefined, error: unknown) {
+function selectedOfferUnavailableMessage(
+  offer: ReturnType<typeof mapSellOfferRow> | null | undefined,
+  error: unknown,
+  match: CheckoutSellOfferMatch | null,
+  otherListing: boolean,
+) {
   if (offer === null) {
     return error instanceof Error ? error.message : "Offer not found.";
   }
@@ -629,7 +639,16 @@ function selectedOfferUnavailableMessage(offer: ReturnType<typeof mapSellOfferRo
 
   const message = error instanceof Error ? error.message : "";
   if (message === "Offer not found.") {
-    return "Create a matching listing before accepting this offer.";
+    if (match && !match.can_fulfill) {
+      return "None of your listings on sale has enough available for this offer. Add stock to one, then accept the offer.";
+    }
+    if (match && !otherListing) {
+      // The line's own Listing still matches here, so what Marketplace refused is not known.
+      return "This offer can't be accepted right now. Try again in a few minutes.";
+    }
+    return otherListing
+      ? "The listing you added this offer with can't be used right now. You have another one on sale for this item."
+      : "None of your listings on sale fits this offer. Put yours back on sale, or create one, then accept the offer.";
   }
 
   return message || "Offer terms are unavailable.";
@@ -729,18 +748,44 @@ export async function listSellListLines(db: PgQueryable, sellerAccountId: string
        item_subtitle,
        selected_options,
        product_summary,
-       quantity,
+       COALESCE(offer_terms.quantity_requested, quantity) AS quantity,
        fallback_mode,
        minimum_listing_price_amount,
        created_at,
        updated_at
      FROM checkout_sell_list_line_pages
+     -- Older selected-offer lines stored the quantity their request sent. The Offer's
+     -- applies whatever its status, so an acceptance does not change a prepared line.
+     LEFT JOIN LATERAL (
+       SELECT selected_offer.quantity_requested
+       FROM checkout_sell_offer_pages AS selected_offer
+       WHERE checkout_sell_list_line_pages.line_type = 'selected-offer'
+         AND selected_offer.offer_id = checkout_sell_list_line_pages.offer_id
+     ) AS offer_terms ON true
      WHERE seller_account_id = $1
      ORDER BY updated_at DESC, line_id ASC`,
     [sellerAccountId],
   );
 
   return result.rows.map(mapSellListLine);
+}
+
+/**
+ * The quantities selected-offer lines were stored with, by line id. Only for comparing the
+ * projection with its stream: `listSellListLines` returns the Offer's quantity instead.
+ */
+export async function listStoredSelectedOfferQuantities(
+  db: PgQueryable,
+  sellerAccountId: string,
+): Promise<ReadonlyMap<string, number>> {
+  const result = await db.query<{ line_id: string; quantity: number }>(
+    `SELECT line_id, quantity
+     FROM checkout_sell_list_line_pages
+     WHERE seller_account_id = $1
+       AND line_type = 'selected-offer'`,
+    [sellerAccountId],
+  );
+  return new Map(result.rows.map((row) => [row.line_id, row.quantity]));
 }
 
 export async function getLatestSellListConfirmation(
@@ -885,11 +930,15 @@ const offerMatchSelectSql = `
   (matched_listing.listing_price_amount - offer.price_amount)::numeric(12,2)::text AS offer_price_gap_amount,
   CASE
     WHEN matched_listing.listing_price_amount > 0
-      THEN ROUND((offer.price_amount / matched_listing.listing_price_amount) * 10000)::integer
+      THEN LEAST(ROUND((offer.price_amount / matched_listing.listing_price_amount) * 10000), 2147483647)::integer
     ELSE 0
   END AS offer_to_listing_price_bps,
   'available' AS seller_listing_availability_status`;
 
+/**
+ * The seller's Listing for an Offer: one with enough stock for it when there is one, the cheapest of
+ * those. Marketplace accepts the Offer with the Listing the line names.
+ */
 function offerMatchListingJoinSql(sellerAccountSql: string) {
   return `
   INNER JOIN LATERAL (
@@ -899,14 +948,18 @@ function offerMatchListingJoinSql(sellerAccountSql: string) {
       option.price_currency_code AS listing_price_currency_code,
       option.listing_stream_version AS listing_stream_version,
       option.listing_quantity_cap,
-      LEAST(
-        option.listing_quantity_cap,
-        GREATEST(
-          COALESCE(option.supply_total_quantity, option.listing_quantity_cap) - COALESCE(option.active_held_quantity, 0),
-          0
-        )
-      )::integer AS listing_visible_quantity
+      stock.visible_quantity AS listing_visible_quantity
     FROM checkout_marketplace_seller_options AS option
+    CROSS JOIN LATERAL (
+      SELECT
+        LEAST(
+          option.listing_quantity_cap,
+          GREATEST(
+            COALESCE(option.supply_total_quantity, option.listing_quantity_cap) - COALESCE(option.active_held_quantity, 0),
+            0
+          )
+        )::integer AS visible_quantity
+    ) AS stock
     WHERE option.seller_account_id = ${sellerAccountSql}
       AND option.status = 'active'
       AND option.product_id = offer.product_id
@@ -914,6 +967,7 @@ function offerMatchListingJoinSql(sellerAccountSql: string) {
       AND offer.price_currency_code IS NOT NULL
       AND option.price_currency_code = offer.price_currency_code
     ORDER BY
+      (stock.visible_quantity >= offer.quantity_requested) DESC,
       CASE
         WHEN option.price_amount > 0 THEN offer.price_amount / option.price_amount
         ELSE 0
@@ -994,10 +1048,13 @@ export async function listCheckoutSellOfferMatches(
   return result.rows.map(mapOfferMatch);
 }
 
+/** The seller's available stock of the given products, most recently updated first. */
 export async function listCheckoutSellListInventoryItems(
   db: PgQueryable,
   sellerAccountId: string,
+  productIds: readonly string[],
 ): Promise<CheckoutSellListInventoryItemOption[]> {
+  if (productIds.length === 0) return [];
   const result = await db.query<SellInventoryItemRow>(
     `SELECT
        item.item_id,
@@ -1021,19 +1078,19 @@ export async function listCheckoutSellListInventoryItems(
       AND location.is_archived = false
      LEFT JOIN checkout_catalog_items AS catalog
        ON catalog.catalog_item_id = item.catalog_catalog_item_id
-     LEFT JOIN (
-       SELECT item_id, SUM(quantity)::integer AS held_quantity
-       FROM checkout_supply_holds
-       WHERE status = 'active'
-       GROUP BY item_id
+     LEFT JOIN LATERAL (
+       SELECT SUM(hold.quantity)::integer AS held_quantity
+       FROM checkout_supply_holds AS hold
+       WHERE hold.item_id = item.item_id
+         AND hold.status = 'active'
      ) AS active_holds
-       ON active_holds.item_id = item.item_id
+       ON true
      WHERE item.account_id = $1
+       AND item.product_id = ANY($2::text[])
        AND item.catalog_catalog_item_id IS NOT NULL
-       AND item.product_id IS NOT NULL
        AND GREATEST(item.total_quantity - COALESCE(active_holds.held_quantity, 0), 0) > 0
      ORDER BY item.updated_at DESC, item.item_id ASC`,
-    [sellerAccountId],
+    [sellerAccountId, [...new Set(productIds)]],
   );
 
   return result.rows.map(mapInventoryItem);
@@ -1081,7 +1138,7 @@ export async function loadCheckoutSellListRawReview(
           throw new Error("Offer is unavailable.");
         }
         if (!selectedOfferMatchesLine(offer, line)) {
-          throw new Error("Selected offer no longer matches this Sell List line.");
+          throw new Error("This offer changed after you added it.");
         }
         if (offer.status !== "submitted") {
           throw new Error("Offer is no longer submitted.");
@@ -1106,6 +1163,10 @@ export async function loadCheckoutSellListRawReview(
         };
       } catch (error) {
         const standardPreview = await standardPreviewPromise;
+        // The match is picked by price, so it can be a Listing without the stock this Offer needs.
+        const usable = match?.can_fulfill ? match : null;
+        const otherListing = usable !== null && usable.listing_id !== line.listing_id;
+        const changed = offer !== null && !selectedOfferMatchesLine(offer, line);
         return {
           lineId: line.line_id,
           status: "unavailable",
@@ -1113,8 +1174,9 @@ export async function loadCheckoutSellListRawReview(
           comparison: params.includeStandardComparison
             ? { status: "final-unavailable", standardPreview, changedFields: [] }
             : null,
-          message: selectedOfferUnavailableMessage(offer, error),
+          message: selectedOfferUnavailableMessage(offer, error, match, otherListing),
           evidence,
+          currentListingId: usable && (otherListing || changed) ? usable.listing_id : null,
         };
       }
     }),
@@ -1183,7 +1245,11 @@ export async function loadCheckoutSellListRawReview(
   return {
     offerReviews,
     productOfferReviews,
-    inventoryItems: productLines.length > 0 ? await listCheckoutSellListInventoryItems(db, params.sellerAccountId) : [],
+    inventoryItems: await listCheckoutSellListInventoryItems(
+      db,
+      params.sellerAccountId,
+      productLines.map((line) => line.product_id),
+    ),
   };
 }
 

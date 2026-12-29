@@ -1075,6 +1075,26 @@ describe("ProviderAdapterRegistry", () => {
     });
   });
 
+  it("reads a set name as Scryfall's set code only when nothing names a code or a card", async () => {
+    const adapter = createScryfallValidationProviderAdapter();
+    const plan = async (values: Readonly<Record<string, string>>) =>
+      (
+        await adapter.planImport({
+          unitKey: SCRYFALL_MTG_SINGLE_CARD_REFERENCE_DATA_UNIT_KEY,
+          scopeKey: "set-name",
+          values,
+        })
+      ).planKey;
+
+    expect(await plan({ setName: " tsp " })).toBe("scryfall:card:set:tsp");
+    expect(await plan({ setId: "tsp", setName: "Time Spiral" })).toBe("scryfall:card:set:tsp");
+    expect(await plan({ cardId: "card-1", setName: "tsp" })).toBe("scryfall:card:card-1");
+    expect(await plan({ exactName: "Fury Sliver", setName: "tsp" })).toBe("scryfall:card:Fury Sliver");
+    await expect(plan({ setName: " " })).rejects.toThrow(
+      "Scryfall import planning requires setCode, cardId, or exactName.",
+    );
+  });
+
   it("validates Scryfall reference and image evidence through ProviderAdapter extension points", async () => {
     const adapter = createScryfallValidationProviderAdapter();
     const units = await adapter.listIntegrationUnits();

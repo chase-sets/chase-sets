@@ -1,0 +1,30 @@
+[package]
+name = "chase-sets-ordering-payment-deadline-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = [
+  "chase-sets-payments-payment-outcome-runner/native-postgres",
+  "chase-sets-projection-runner/native-postgres",
+  "dep:chase-sets-payments-payment-outcome-runner",
+  "dep:chase-sets-stripe",
+]
+
+[dependencies]
+# An order as its commands read it.
+chase-sets-ordering-support-cancellation-runner = { path = "../../integrations/support-cancellation/support-cancellation-runner" }
+# Whether an order was paid after all, as far as Payments and Stripe know.
+chase-sets-payments-payment-outcome-runner = { path = "../../../../../payments/features/payments/api/payment-reconciliation-runner", optional = true }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+chase-sets-stripe = { path = "../../../../../../infrastructure/stripe-connect/native", optional = true }
+serde_json = "1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+url = "2"
+
+[[example]]
+name = "ordering_payment_deadline_runner_parity"
+required-features = ["native-postgres"]

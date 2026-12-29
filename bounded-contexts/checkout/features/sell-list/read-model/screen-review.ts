@@ -1,5 +1,5 @@
 import { tryMoneyToCents } from "@chase-sets/primitives/money";
-import type { EvidenceCoverageCode } from "../../../support/request-support/marketplace-listing-evidence";
+import type { EvidenceCoverageCode } from "../../../support/request-support/marketplace-listing-evidence.server";
 import type {
   CheckoutSellListCompositeReview,
   CheckoutSellListLineRow,

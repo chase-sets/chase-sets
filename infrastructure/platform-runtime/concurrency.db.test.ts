@@ -41,7 +41,10 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { eventSubscriptionSchemaSql } from "../bounded-context-runtime/schema";
-import { saveSubscriptionCheckpoint } from "../bounded-context-runtime/subscription-store";
+import {
+  restoreZeroSubscriptionRecoveryMarker,
+  saveSubscriptionCheckpoint,
+} from "../bounded-context-runtime/subscription-store";
 import {
   bootstrapPlatformControlPlane,
   createPostgresEvidenceWindowRegistration,
@@ -476,6 +479,88 @@ describe("platform runtime Postgres concurrency guards", () => {
     expect(
       (await unitStore.listForJob("job_unit_double_claim")).filter((unit) => unit.state === "running"),
     ).toHaveLength(1);
+  });
+
+  it("claims every unit of a long job in order, turn by turn with other jobs, and a lost claim's first", async () => {
+    const jobStore = createPostgresDurableJobStore<JobPayload, JobProgress, JobResult>(
+      pools.platform,
+      durableJobTables,
+    );
+    const unitStore = createPostgresDurableJobWorkUnitStore<
+      JobPayload,
+      JobProgress,
+      JobResult,
+      UnitPayload,
+      UnitResult
+    >(pools.platform, durableWorkUnitTables, { workflowName: "catalog-import" });
+    const long = Array.from({ length: 70 }, (_, index) => `unit_${String(index + 1).padStart(2, "0")}`);
+    for (const [jobId, unitIds] of [
+      ["job_long", long],
+      ["job_short", ["unit_short"]],
+    ] as const) {
+      await jobStore.enqueue({ jobId, jobKind: "import", payload: { task: "sync" }, progress: { completed: 0 } });
+      await unitStore.enqueue({ jobId, units: unitIds.map((unitId) => ({ unitId, payload: { item: unitId } })) });
+    }
+    const next = async (jobMaxActiveClaims = 100) => {
+      const { claim, outcome } = await unitStore.claimNext({
+        claimOwnerId: "worker_a",
+        claimTtlMs: 600_000,
+        workflowMaxActiveClaims: 100,
+        jobMaxActiveClaims,
+      });
+      return claim?.unit.unitId ?? outcome.reason;
+    };
+
+    expect([await next(), await next(), await next()]).toEqual(["unit_01", "unit_short", "unit_02"]);
+    expect(await next(1)).toBe("job_budget_exhausted");
+    await pools.platform.query(
+      "UPDATE test_durable_job_work_units SET claimed_until = now() - interval '1 second' WHERE unit_id = 'unit_01'",
+    );
+    const rest: string[] = [];
+    while (rest.length < long.length - 1) rest.push(await next());
+    expect(rest).toEqual(long.filter((unitId) => unitId !== "unit_02"));
+    expect(await next()).toBe("none_available");
+  });
+
+  it("claims past the units that other transactions hold", async () => {
+    const jobStore = createPostgresDurableJobStore<JobPayload, JobProgress, JobResult>(
+      pools.platform,
+      durableJobTables,
+    );
+    const unitStore = createPostgresDurableJobWorkUnitStore<
+      JobPayload,
+      JobProgress,
+      JobResult,
+      UnitPayload,
+      UnitResult
+    >(pools.platform, durableWorkUnitTables, { workflowName: "catalog-import" });
+    await jobStore.enqueue({
+      jobId: "job_held_units",
+      jobKind: "import",
+      payload: { task: "sync" },
+      progress: { completed: 0 },
+    });
+    await unitStore.enqueue({
+      jobId: "job_held_units",
+      units: ["unit_1", "unit_2", "unit_3"].map((unitId) => ({ unitId, payload: { item: unitId } })),
+    });
+    const other = await pools.platform.connect();
+    try {
+      await other.query("BEGIN");
+      await other.query(
+        "SELECT unit_id FROM test_durable_job_work_units WHERE unit_id IN ('unit_1', 'unit_2') FOR UPDATE",
+      );
+      const { claim } = await unitStore.claimNext({
+        claimOwnerId: "worker_a",
+        claimTtlMs: 30_000,
+        workflowMaxActiveClaims: 10,
+        jobMaxActiveClaims: 10,
+      });
+      expect(claim?.unit.unitId).toBe("unit_3");
+    } finally {
+      await other.query("ROLLBACK");
+      other.release();
+    }
   });
 
   it("serializes platform lease acquisition and preserves fencing across steals", async () => {
@@ -1101,6 +1186,101 @@ describe("platform runtime Postgres concurrency guards", () => {
     expect(next?.operationId).toBe(younger.operationId);
   });
 
+  it("hands a stopped worker's projection operation back at once, fenced and without using an attempt", async () => {
+    const controlPlane = createPostgresPlatformControlPlane(pools.platform);
+    const { operationId } = await controlPlane.enqueueProjectionOperation({
+      operationKind: "rebuild-context",
+      contextName: "discovery",
+    });
+    const claim = (ownerId: string) =>
+      controlPlane.claimProjectionOperation({ ownerId, claimTtlMs: 30_000, maxAttempts: 2 });
+
+    // More stops than the attempt limit: none of them may use the limit up.
+    let previousToken = 0n;
+    for (const ownerId of ["worker_a", "worker_b", "worker_c"]) {
+      const claimed = await claim(ownerId);
+      expect(claimed).toMatchObject({ operationId, attemptCount: 1 });
+      const fencingToken = claimed?.claimFencingToken ?? "0";
+      expect(BigInt(fencingToken)).toBeGreaterThan(previousToken);
+      previousToken = BigInt(fencingToken);
+      const handBack = {
+        operationId,
+        ownerId,
+        fencingToken,
+        error: { message: "The worker is stopping." },
+        retryable: true,
+        refundAttempt: true,
+      };
+      await expect(controlPlane.failProjectionOperation(handBack)).resolves.toBe(true);
+      await expect(controlPlane.getProjectionOperation(operationId)).resolves.toMatchObject({
+        state: "queued",
+        attemptCount: 0,
+        claimOwnerId: null,
+        completedAt: null,
+      });
+      // The old claim can neither refund twice nor finish the operation.
+      await expect(controlPlane.failProjectionOperation(handBack)).resolves.toBe(false);
+      await expect(
+        controlPlane.completeProjectionOperation({ operationId, ownerId, fencingToken, result: {} }),
+      ).resolves.toBe(false);
+    }
+
+    // Failures that are charged still reach the limit.
+    for (const attemptCount of [1, 2]) {
+      const claimed = await claim("worker_d");
+      expect(claimed).toMatchObject({ operationId, attemptCount });
+      await expect(
+        controlPlane.failProjectionOperation({
+          operationId,
+          ownerId: "worker_d",
+          fencingToken: claimed?.claimFencingToken ?? "0",
+          error: { message: "Connection terminated unexpectedly" },
+          retryable: true,
+        }),
+      ).resolves.toBe(true);
+      await pools.platform.query(
+        `UPDATE platform_projection_operations
+         SET next_eligible_at = now() - interval '1 second'
+         WHERE operation_id = $1`,
+        [operationId],
+      );
+    }
+    await expect(claim("worker_e")).resolves.toBeNull();
+    await expect(controlPlane.getProjectionOperation(operationId)).resolves.toMatchObject({
+      state: "failed",
+      attemptCount: 2,
+      error: { code: "attempts_exhausted" },
+    });
+  });
+
+  it("cancels an operation handed back after its cancel was requested instead of queueing it again", async () => {
+    const controlPlane = createPostgresPlatformControlPlane(pools.platform);
+    const { operationId } = await controlPlane.enqueueProjectionOperation({
+      operationKind: "rebuild-context",
+      contextName: "discovery",
+    });
+    const claimed = await controlPlane.claimProjectionOperation({ ownerId: "worker_a", claimTtlMs: 30_000 });
+    await expect(controlPlane.cancelProjectionOperation({ operationId })).resolves.toBe(true);
+
+    await expect(
+      controlPlane.failProjectionOperation({
+        operationId,
+        ownerId: "worker_a",
+        fencingToken: claimed?.claimFencingToken ?? "0",
+        error: { message: "The worker is stopping." },
+        retryable: true,
+        refundAttempt: true,
+      }),
+    ).resolves.toBe(true);
+
+    const cancelled = await controlPlane.getProjectionOperation(operationId);
+    expect(cancelled?.state).toBe("cancelled");
+    expect(cancelled?.completedAt).not.toBeNull();
+    await expect(
+      controlPlane.claimProjectionOperation({ ownerId: "worker_b", claimTtlMs: 30_000 }),
+    ).resolves.toBeNull();
+  });
+
   it("reclaims a ghost running operation whose claim expiry was cleared", async () => {
     // Issue #4496 ghost shape observed on staging: state='running',
     // attempt_count=0, an old started_at, and no claim expiry. Both the
@@ -1581,7 +1761,143 @@ describe("platform runtime Postgres concurrency guards", () => {
       "SELECT state, attempt_count, claim_fencing_token::text FROM platform_projection_wake_intents WHERE wake_intent_id = $1",
       [intent.wakeIntentId],
     );
-    expect(persisted.rows[0]).toMatchObject({ state: "completed", attempt_count: 1, claim_fencing_token: "1" });
+    expect(persisted.rows[0]).toMatchObject({ state: "completed", attempt_count: 0, claim_fencing_token: "1" });
+  });
+
+  describe("wake attempts count failures in a row", () => {
+    const maxAttempts = 10;
+    const setup = async () => {
+      await pools.platform.query(platformWorkSignalStoreSchemaSql);
+      const store = createPostgresWorkSignalStore(pools.platform);
+      const row = async () =>
+        (
+          await pools.platform.query<{ state: string; attempt_count: number }>(
+            "SELECT state, attempt_count FROM platform_projection_wake_intents",
+          )
+        ).rows[0];
+      return {
+        store,
+        row,
+        event: (requiredPosition: number) =>
+          store.enqueueProjectionWakeIntent({
+            sourceContextName: "checkout",
+            targetContextName: "checkout",
+            projectionName: "checkout-session-projection",
+            checkpointKey: "checkout.session-projection:checkout:v1",
+            requiredPosition,
+            priorityLane: "hot",
+            origin: "relay",
+          }),
+        claim: async () => {
+          const claim = await store.claimNextProjectionWakeIntent({
+            claimOwnerId: "worker-a:projection-wake-scheduler.hot.lane-1",
+            claimTtlMs: 60_000,
+            maxAttempts,
+          });
+          return (
+            claim && {
+              attemptCount: claim.attemptCount,
+              requiredPosition: claim.claimedRequiredPosition,
+              fence: {
+                wakeIntentId: claim.wakeIntentId,
+                claimOwnerId: claim.claimOwnerId!,
+                claimFencingToken: claim.claimFencingToken!,
+              },
+            }
+          );
+        },
+        // A killed worker writes nothing: its claim simply runs out.
+        killWorker: () =>
+          pools.platform.query(
+            "UPDATE platform_projection_wake_intents SET claimed_until = now() - interval '1 second' WHERE state = 'claimed'",
+          ),
+        skipBackoff: () =>
+          pools.platform.query(
+            "UPDATE platform_projection_wake_intents SET next_eligible_at = now() - interval '1 second'",
+          ),
+      };
+    };
+
+    it("reclaims the wake of a killed worker after many successful wakes", async () => {
+      const { store, row, event, claim, killWorker } = await setup();
+      for (let position = 1; position <= maxAttempts + 2; position += 1) {
+        await event(position);
+        const claimed = await claim();
+        expect(claimed?.attemptCount).toBe(1);
+        await expect(store.completeProjectionWakeIntent(claimed!.fence)).resolves.toBe("completed");
+      }
+
+      await event(50);
+      const killed = await claim();
+      await killWorker();
+      // More events merge into the claimed row and leave its claim and count alone.
+      await event(51);
+      expect(await row()).toEqual({ state: "claimed", attempt_count: 1 });
+
+      const reclaimed = await claim();
+      expect(reclaimed).toMatchObject({ attemptCount: 2, requiredPosition: 51n });
+      await expect(store.completeProjectionWakeIntent(killed!.fence)).resolves.toBe("lost");
+
+      // An event that arrives during a successful run requeues the wake with a new count.
+      await event(52);
+      await expect(store.completeProjectionWakeIntent(reclaimed!.fence)).resolves.toBe("requeued");
+      expect(await row()).toEqual({ state: "queued", attempt_count: 0 });
+      expect(await claim()).toMatchObject({ attemptCount: 1, requiredPosition: 52n });
+    });
+
+    it("stops a wake that fails ten times in a row", async () => {
+      const { store, row, event, claim, skipBackoff } = await setup();
+      await event(1);
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        const claimed = await claim();
+        expect(claimed?.attemptCount).toBe(attempt);
+        await expect(store.failProjectionWakeIntent({ ...claimed!.fence, retryAfterMs: 0 })).resolves.toBe(true);
+        await skipBackoff();
+      }
+
+      await expect(claim()).resolves.toBeNull();
+      expect(await row()).toEqual({ state: "failed", attempt_count: maxAttempts });
+    });
+
+    it("keeps retrying a wake that made progress but is not finished", async () => {
+      const { store, row, event, claim, killWorker, skipBackoff } = await setup();
+      await event(1_000);
+      for (let round = 0; round < maxAttempts + 2; round += 1) {
+        const claimed = await claim();
+        expect(claimed?.attemptCount).toBe(1);
+        await store.failProjectionWakeIntent({ ...claimed!.fence, retryAfterMs: 0, madeProgress: true });
+        expect(await row()).toEqual({ state: "failed", attempt_count: 0 });
+        await skipBackoff();
+      }
+
+      await claim();
+      await killWorker();
+      expect(await claim()).toMatchObject({ attemptCount: 2 });
+    });
+
+    it("stops a wake that kills its worker every time, however many events arrive", async () => {
+      const { row, event, claim, killWorker } = await setup();
+      await event(1);
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        expect((await claim())?.attemptCount).toBe(attempt);
+        await killWorker();
+        await event(attempt + 1);
+      }
+
+      await event(100);
+      await expect(claim()).resolves.toBeNull();
+      expect(await row()).toEqual({ state: "claimed", attempt_count: maxAttempts });
+
+      // Only a row that has expired starts again, and then with the same limit.
+      await pools.platform.query("UPDATE platform_projection_wake_intents SET state = 'expired'");
+      await event(101);
+      expect(await row()).toEqual({ state: "queued", attempt_count: 0 });
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        expect((await claim())?.attemptCount).toBe(attempt);
+        await killWorker();
+      }
+      await expect(claim()).resolves.toBeNull();
+    });
   });
 
   it("reclaims an expired wake-intent row pinned by an orphaned transaction", async () => {
@@ -2040,6 +2356,11 @@ describe("busy-group-pass-attribution Postgres", () => {
     let handoffSequence: number | undefined;
     const targetRunnerName = createProjectionGroupRunnerName(fixture);
     const ownedTable = fixture.targetContextName === "auth" ? "auth_identity_users" : "busy_group_owned_items";
+    // The Auth projection owns these three; a route may wait on any of them.
+    const ownedTables =
+      fixture.targetContextName === "auth"
+        ? [ownedTable, "auth_identity_user_emails", "auth_identity_user_phones"]
+        : [ownedTable];
     const applicableChangedType =
       fixture.targetContextName === "auth" ? "identity.user.contact-method-verified" : "marketplace.item.changed";
     const activeHolders = new Map<string, WorkerHolderLifecycleEvent>();
@@ -2283,7 +2604,7 @@ describe("busy-group-pass-attribution Postgres", () => {
           {
             projectionName: fixture.projectionName,
             sourceContextNames: subscriptions.map((subscription) => subscription.sourceContextName),
-            ownedTables: [ownedTable],
+            ownedTables,
             resetStrategy: "truncate-owned-tables",
           },
           ...authSiblingGroups.map((sibling) => ({
@@ -2294,7 +2615,7 @@ describe("busy-group-pass-attribution Postgres", () => {
           })),
         ],
       },
-      schemaSql: [ownedTable, ...authSiblingGroups.flatMap((sibling) => sibling.ownedTables)]
+      schemaSql: [...ownedTables, ...authSiblingGroups.flatMap((sibling) => sibling.ownedTables)]
         .map(
           (table) =>
             `CREATE TABLE ${table} (stream_id text PRIMARY KEY, position bigint NOT NULL, event_id text NOT NULL)`,
@@ -3566,7 +3887,9 @@ describe("projection-group-recovery-marker Postgres", () => {
     return result.rows[0];
   };
   const truncateCount = async () => {
-    const result = await pools.marker.query("SELECT count(*)::int AS count FROM worker_marker_truncates");
+    const result = await pools.marker.query<{ count: number }>(
+      "SELECT count(*)::int AS count FROM worker_marker_truncates",
+    );
     return result.rows[0].count;
   };
   const seedStaleRevision = async () => {
@@ -3661,7 +3984,11 @@ describe("projection-group-recovery-marker Postgres", () => {
         await pools.marker.query(
           "ALTER TABLE event_projection_group_generations DROP COLUMN target_projection_revision",
         );
-        await pools.marker.query(eventSubscriptionSchemaSql);
+        // Upgrade it the way a release does, from the migration ledger.
+        await pools.marker.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [
+          "20261228_event_store_table_upgrades",
+        ]);
+        await bootstrapContextDatabase({ contextName: "marker", schemaSql: "" }, pools.marker);
       } else {
         await pools.marker.query("UPDATE event_projection_group_generations SET target_projection_revision = $1", [
           target,
@@ -3780,6 +4107,112 @@ describe("projection-group-recovery-marker Postgres", () => {
     expect(await truncateCount()).toBe(truncates);
     const rows = await pools.marker.query("SELECT item_id FROM worker_marker_dependent_items");
     expect(rows.rows).toEqual([{ item_id: "marker.rebuild" }]);
+  });
+
+  it("restores the zero recovery marker on an empty source without resetting the group", async () => {
+    const group = makeGroup();
+    const { checkpointKey } = group.subscriptionRunners[0];
+    const worker = createProjectionGroupWorkerRunner(group);
+    const readCheckpoint = async () =>
+      (
+        await pools.marker.query(
+          "SELECT last_global_position::text, updated_at::text FROM event_subscription_checkpoints WHERE checkpoint_key = $1",
+          [checkpointKey],
+        )
+      ).rows;
+    const readMarker = async () =>
+      (
+        await pools.marker.query(
+          `SELECT last_global_position::text FROM event_projection_recovery_markers
+           WHERE projection_kind = 'subscription' AND projection_key = $1`,
+          [checkpointKey],
+        )
+      ).rows;
+
+    await expect(worker.runOnce()).resolves.toMatchObject({ processed: 0 });
+    const checkpoint = await readCheckpoint();
+    expect(checkpoint).toMatchObject([{ last_global_position: "0" }]);
+    await expect(readMarker()).resolves.toEqual([{ last_global_position: "0" }]);
+    const truncates = await truncateCount();
+    await pools.marker.query("DELETE FROM event_projection_recovery_markers");
+    await expect(readMarker()).resolves.toEqual([]);
+
+    await expect(worker.runOnce()).resolves.toMatchObject({ processed: 0 });
+    await expect(readMarker()).resolves.toEqual([{ last_global_position: "0" }]);
+    await expect(readCheckpoint()).resolves.toEqual(checkpoint);
+    await expect(truncateCount()).resolves.toBe(truncates);
+  });
+
+  it("restores no zero marker for a checkpoint that moves while the restore waits", async () => {
+    const group = makeGroup();
+    const { checkpointKey } = group.subscriptionRunners[0];
+    await createProjectionGroupWorkerRunner(group).runOnce();
+    await pools.marker.query("DELETE FROM event_projection_recovery_markers");
+    const markers = async () =>
+      (await pools.marker.query("SELECT last_global_position::text FROM event_projection_recovery_markers")).rows;
+
+    // The dispatcher restores without the group lease, so another writer may hold the checkpoint row.
+    const writer = await pools.marker.connect();
+    let restore: Promise<void> | undefined;
+    try {
+      await writer.query("BEGIN");
+      await writer.query(
+        "UPDATE event_subscription_checkpoints SET last_global_position = 5 WHERE checkpoint_key = $1",
+        [checkpointKey],
+      );
+      restore = restoreZeroSubscriptionRecoveryMarker(pools.marker, checkpointKey);
+      await vi.waitFor(
+        async () =>
+          expect(
+            (
+              await pools.marker.query(
+                `SELECT 1 FROM pg_stat_activity
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'
+                   AND query LIKE 'INSERT INTO event_projection_recovery_markers%'`,
+              )
+            ).rows,
+          ).toHaveLength(1),
+        { timeout: 5_000 },
+      );
+      await writer.query("COMMIT");
+      await restore;
+    } finally {
+      await writer.query("ROLLBACK").catch(() => undefined);
+      writer.release();
+      await restore?.catch(() => undefined);
+    }
+    await expect(markers()).resolves.toEqual([]);
+
+    await pools.marker.query("UPDATE event_subscription_checkpoints SET last_global_position = 0");
+    await restoreZeroSubscriptionRecoveryMarker(pools.marker, checkpointKey);
+    await expect(markers()).resolves.toEqual([{ last_global_position: "0" }]);
+  });
+
+  it("resets and replays a positive checkpoint when its existing marker is behind", async () => {
+    const group = makeGroup();
+    const store = createPostgresEventStore({ pool: pools.marker });
+    await store.appendToStream({
+      streamId: "marker.behind",
+      expectedVersion: "no_stream",
+      events: [{ eventType: "marker.recorded", payload: {} }],
+      context: {
+        tenantId: "tenant_test" as never,
+        audit: { performedByUserId: "user_test" as never, forAccountId: "account_test" as never },
+      },
+    });
+    await syncProjectionGroup(group);
+    const runner = group.subscriptionRunners[0];
+    const changed = await pools.marker.query(
+      `UPDATE event_projection_recovery_markers SET last_global_position = 0
+       WHERE projection_kind = 'subscription' AND projection_key = $1 AND last_global_position > 0`,
+      [runner.checkpointKey],
+    );
+    expect(changed.rowCount).toBe(1);
+    const truncates = await truncateCount();
+
+    await expect(createProjectionGroupWorkerRunner(group).runOnce()).resolves.toMatchObject({ processed: 1 });
+    await expect(readRebuild()).resolves.toMatchObject({ state: "rebuilding" });
+    await expect(truncateCount()).resolves.toBe(truncates + 1);
   });
 
   it("recovery reset, busy/blocked retention, stale capture and restart settle use the database token", async () => {

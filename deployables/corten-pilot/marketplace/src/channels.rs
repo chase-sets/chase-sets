@@ -58,6 +58,7 @@ use crate::{
     },
     app::{CHANNELS_MANAGE, ORDERS_MANAGE, ORDERS_VIEW, Shared, VIEW, read_failed, sign_in, url},
     auth::{ChannelsMember, Viewer},
+    clock::Clock,
     items::Raw,
     listing_new::first,
     text::{ChannelsMsg, Pilot},
@@ -481,6 +482,7 @@ async fn render_connection_with(
     sales_refused: Option<SalesRefusal>,
     status: StatusCode,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let t: ChannelsMsg = req.t();
     let receipt = Receipt::from_param(place.after_write.as_deref());
     let read = match written {
@@ -534,11 +536,11 @@ async fn render_connection_with(
     };
     let sales = async { if shows_sales { Some(caller.automatic_sales(id).await) } else { None } };
     let differences = async {
-        if !is_sales_connection(&connection) {
+        if !compares_listings(&connection) {
             return 0;
         }
         match caller.listing_differences(id).await {
-            Ok(found) => found.total + found.other_count,
+            Ok(found) => found.total + found.other_count + found.ended.total,
             Err(read) => {
                 tracing::warn!("a connection's listing differences read failed: {read}");
                 0
@@ -605,7 +607,7 @@ async fn render_connection_with(
     };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.connections_connection_meta_title()} head={noindex()}>
-            <views::ChannelConnectionPage t={t} p={req.t()} screen={&screen} />
+            <views::ChannelConnectionPage t={t} p={req.t()} clock={clock} screen={&screen} />
         </Layout>
     };
     if status == StatusCode::OK { req.page(page) } else { req.page_with_status(status, page) }
@@ -710,6 +712,11 @@ fn is_sales_connection(connection: &ChannelConnection) -> bool {
     connection.provider_key == "tcgplayer" && matches!(connection.status.as_str(), "active" | "paused")
 }
 
+/// Whether Channels compares this connection's listings with Chase Sets.
+fn compares_listings(connection: &ChannelConnection) -> bool {
+    matches!(connection.provider_key.as_str(), "tcgplayer" | "ebay") && matches!(connection.status.as_str(), "active" | "paused")
+}
+
 /// Turn automatic sales on or off. With a script, the switch Channels answered with, in place;
 /// without one, the connection at its switch. A refusal is the switch saying so, as it is now:
 /// 409 when the connection cannot record sales, 422 for a form the page never draws, 502 when
@@ -722,6 +729,7 @@ pub(crate) async fn automatic_sales(
     Params(route): Params<url::channels::ChannelAutomaticSales<'_>>,
     Form(form): Form<AutomaticSalesForm>,
 ) -> HtmlResult {
+    let clock = Clock::of(&req);
     if !(viewer.actor.can(CHANNELS_MANAGE) && viewer.actor.can(ORDERS_MANAGE)) {
         return Err(corten::Error::status(StatusCode::FORBIDDEN));
     }
@@ -735,7 +743,7 @@ pub(crate) async fn automatic_sales(
                     return req.redirect(&connection_url(id, None).at(views::AutomaticSalesId));
                 };
                 let panel = SalesPanel::of(&viewer, id, Ok(sales), None);
-                return script.patch(html! { <views::AutomaticSalesPanel p={p} panel={&panel} /> });
+                return script.patch(html! { <views::AutomaticSalesPanel p={p} clock={clock} panel={&panel} /> });
             }
             Err(error) => match error.status() {
                 Some(StatusCode::UNAUTHORIZED) => return sign_in(&req),
@@ -769,7 +777,7 @@ pub(crate) async fn automatic_sales(
     };
     let read = caller.automatic_sales(id).await;
     let panel = SalesPanel::of(&viewer, id, read, Some(SalesRefusal::Switch(words.to_owned())));
-    script.patch_with_status(status, html! { <views::AutomaticSalesPanel p={p} panel={&panel} /> })
+    script.patch_with_status(status, html! { <views::AutomaticSalesPanel p={p} clock={clock} panel={&panel} /> })
 }
 
 /// The seller's answer for one order to check. With a script, the orders as Channels answered
@@ -784,6 +792,7 @@ pub(crate) async fn answer_order(
     Params(route): Params<url::channels::ChannelOrdersToCheck<'_>>,
     Form(form): Form<OrderAnswerForm>,
 ) -> HtmlResult {
+    let clock = Clock::of(&req);
     if !(viewer.actor.can(CHANNELS_MANAGE) && viewer.actor.can(ORDERS_MANAGE)) {
         return Err(corten::Error::status(StatusCode::FORBIDDEN));
     }
@@ -814,7 +823,7 @@ pub(crate) async fn answer_order(
         None => caller.automatic_sales(id).await,
     };
     let panel = SalesPanel::of(&viewer, id, sales, refused);
-    script.patch_with_status(status, html! { <views::OrdersToCheckPanel t={req.t()} p={req.t()} panel={&panel} /> })
+    script.patch_with_status(status, html! { <views::OrdersToCheckPanel t={req.t()} p={req.t()} clock={clock} panel={&panel} /> })
 }
 
 /// Pair this browser's extension: Channels opens a ten-minute pairing request, which the seller's
@@ -834,6 +843,7 @@ pub(crate) async fn extension_pairing(
     headers: HeaderMap,
     Params(route): Params<url::channels::ChannelExtensionPairing<'_>>,
 ) -> HtmlResult {
+    let clock = Clock::of(&req);
     if !viewer.actor.can(CHANNELS_MANAGE) {
         return Err(corten::Error::status(StatusCode::FORBIDDEN));
     }
@@ -867,13 +877,13 @@ pub(crate) async fn extension_pairing(
                     return req.redirect(&connection_url(id, None).at(views::ExtensionPairingId));
                 };
                 let waiting = ConnectorPairing {
-                    state: "code".to_owned(),
+                    state: crate::api::PairingState::Code,
                     code_expires_at: Some(request.expires_at),
                     ..ConnectorPairing::default()
                 };
                 let panel =
                     PairingPanel { id: id.to_owned(), active, paused, pairing: Some(waiting), error: None, hand_off: true };
-                return script.patch(html! { <views::ExtensionPairingPanel p={p} panel={&panel} /> });
+                return script.patch(html! { <views::ExtensionPairingPanel p={p} clock={clock} panel={&panel} /> });
             }
             Err(error) => match error.status() {
                 Some(StatusCode::UNAUTHORIZED) => return sign_in(&req),
@@ -906,7 +916,7 @@ pub(crate) async fn extension_pairing(
     };
     // A refused or failed request changed nothing, so the panel shows what was last read.
     let panel = PairingPanel { id: id.to_owned(), active, paused, pairing, error: Some(words.to_owned()), hand_off: false };
-    script.patch_with_status(status, html! { <views::ExtensionPairingPanel p={p} panel={&panel} /> })
+    script.patch_with_status(status, html! { <views::ExtensionPairingPanel p={p} clock={clock} panel={&panel} /> })
 }
 
 /// Check pairing: the panel as Channels has it now. The waiting panel's form asks, as does the
@@ -921,6 +931,7 @@ pub(crate) async fn extension_pairing_state(
     headers: HeaderMap,
     Params(route): Params<url::channels::ChannelExtensionPairing<'_>>,
 ) -> HtmlResult {
+    let clock = Clock::of(&req);
     if !viewer.actor.can(CHANNELS_MANAGE) {
         return Err(corten::Error::status(StatusCode::FORBIDDEN));
     }
@@ -963,7 +974,7 @@ pub(crate) async fn extension_pairing_state(
         error: None,
         hand_off: false,
     };
-    script.patch_with_status(status, html! { <views::ExtensionPairingPanel p={p} panel={&panel} /> })
+    script.patch_with_status(status, html! { <views::ExtensionPairingPanel p={p} clock={clock} panel={&panel} /> })
 }
 
 /// A manual sync write Channels refused: signed out goes to sign in, a forbidden or missing

@@ -38,7 +38,7 @@ async function expectGoogleShoppingOperations(page: Page) {
   await expect(page.getByRole("button", { name: "Live full sync gated" })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Live maintenance gated" })).toBeDisabled();
   await expect(page.getByText("Live writes gated").first()).toBeVisible();
-  await expect(page.getByRole("link", { name: "Launch gate #3032" }).first()).toHaveAttribute(
+  await expect(page.getByRole("link", { name: "Open the launch gate" }).first()).toHaveAttribute(
     "href",
     "https://github.com/chase-sets/chase-sets/issues/3032",
   );

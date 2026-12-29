@@ -456,6 +456,11 @@ export function createMarketplaceReportRuntime(
         assertReportInput("review", review.status === "active", "This review is no longer active.");
         assertReportInput("review", review.revealed_at !== null, "This review has not been revealed yet.");
         assertReportInput("review", !review.held, "This review is not publicly available.");
+        assertReportInput(
+          "review",
+          review.author_account_id !== params.reporterAccountId,
+          "Accounts cannot report a review they wrote.",
+        );
         report = await submitReport(
           {
             type: "SubmitMarketplaceReport",

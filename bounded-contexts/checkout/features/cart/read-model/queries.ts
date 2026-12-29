@@ -341,11 +341,18 @@ async function resolveCartLines(
        line.item_language_code,
        line.item_title,
        line.item_subtitle,
-       line.item_image_url,
-       line.item_image_srcset,
-       line.item_image_loading_url,
-       line.item_image_loading_alt,
-       line.item_image_loading_srcset,
+       -- Older lines kept whatever picture their request sent, so it shows only while Checkout has
+       -- no picture row for the item. A row without a picture means the catalog has none.
+       CASE WHEN picture.catalog_item_id IS NULL THEN line.item_image_url ELSE picture.image_url END
+         AS item_image_url,
+       CASE WHEN picture.catalog_item_id IS NULL THEN line.item_image_srcset ELSE picture.asset_srcset END
+         AS item_image_srcset,
+       CASE WHEN picture.catalog_item_id IS NULL THEN line.item_image_loading_url ELSE picture.fallback_url END
+         AS item_image_loading_url,
+       CASE WHEN picture.catalog_item_id IS NULL THEN line.item_image_loading_alt ELSE picture.fallback_alt END
+         AS item_image_loading_alt,
+       CASE WHEN picture.catalog_item_id IS NULL THEN line.item_image_loading_srcset ELSE picture.fallback_srcset END
+         AS item_image_loading_srcset,
        line.selected_options,
        line.product_summary,
        line.quantity,
@@ -366,6 +373,8 @@ async function resolveCartLines(
        line.created_at,
        line.updated_at
      FROM winning_lines AS line
+     LEFT JOIN checkout_catalog_item_pictures AS picture
+       ON picture.catalog_item_id = line.catalog_catalog_item_id
      LEFT JOIN LATERAL (
        SELECT COALESCE(
          json_agg(
@@ -410,8 +419,12 @@ async function resolveCartLines(
            option.product_summary,
            option.product_measure_snapshot
          FROM checkout_marketplace_seller_options option
+         LEFT JOIN checkout_seller_accounts option_seller
+           ON option_seller.account_id = option.seller_account_id
          WHERE option.product_id = line.product_id
            AND option.status = 'active'
+           -- A suspended or closed seller drops out the same way: Ordering refuses their listings.
+           AND COALESCE(option_seller.status, 'active') = 'active'
            AND option.price_currency_code IS NOT NULL
            AND option.listing_stream_version > 0
            -- At-capacity sellers (m127 #4883) drop out of both the

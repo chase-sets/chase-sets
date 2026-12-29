@@ -6,7 +6,9 @@ import { parse as parseYaml } from "yaml";
 import {
   AUTH_PENDING_REGISTRATION_LOCK_ALLOWANCE,
   buildPushWakeCapacityEvidence,
+  kedaScalerSessions,
   loadPushWakeCapacityInputs,
+  readApiWorkSignalPoolMax,
 } from "./push-wake-capacity-evidence.mjs";
 import {
   buildPlatformHelmProductionValues,
@@ -19,6 +21,12 @@ import {
   sharedGroupFurtherContexts,
   sharedGroupSources,
 } from "../deployables/platform-worker/src/native-shared-groups.ts";
+import {
+  loadNativeJobs,
+  nativeJobFurtherContexts,
+  nativeJobKeepsContextsOpen,
+  nativeJobRunsApart,
+} from "../deployables/platform-worker/src/native-jobs.ts";
 
 const stagingGroup = "platform-deploy-staging";
 const CONNECTION_LEDGER_PATH = "docs/architecture/push-wake-connection-budget.md";
@@ -126,15 +134,36 @@ export function deriveWorkerWakeListeners({ baseValues, environmentValues, regis
  * search and picker projections and a single-source shared group (a source, the
  * target and control), and for a multi-source shared group one per source plus the
  * target and control. A group that opens further contexts' databases opens one of
- * them at a time, so it counts one more. Groups are parsed as the worker parses them, so an unknown,
- * repeated or host-less group is refused rather than counted as three.
+ * them at a time, so it counts one more. A listed job that shares their admission does
+ * the same, which makes three, unless it keeps its contexts open: then its own, the
+ * control plane and each further one until the pass ends. Groups and jobs are parsed as
+ * the worker parses them, so an unknown, repeated or host-less one is refused rather than
+ * counted as three.
  */
-export function nativeHostPassSessions(groups, native) {
-  const names = loadNativeProjectionGroups(groups, native ? "native" : "off");
+export function nativeHostPassSessions(groups, native, jobs = "") {
+  const host = native ? "native" : "off";
+  const keeping = loadNativeJobs(jobs, host).filter(
+    (name) => nativeJobKeepsContextsOpen(name) && !nativeJobRunsApart(name),
+  );
   return Math.max(
     3,
-    ...names.map((name) => sharedGroupSources(name).length + 2 + (sharedGroupFurtherContexts(name).length ? 1 : 0)),
+    ...loadNativeProjectionGroups(groups, host).map(
+      (name) => sharedGroupSources(name).length + 2 + (sharedGroupFurtherContexts(name).length ? 1 : 0),
+    ),
+    ...keeping.map((name) => 2 + nativeJobFurtherContexts(name).length),
   );
+}
+
+/**
+ * The direct sessions one admitted pass opens of a native job that runs apart (one that
+ * waits on a server outside our databases, a lane of durable work or any other long one),
+ * or none when no job listed is one: its own context, the control plane and each further
+ * context, all kept until the pass ends. These jobs hold an admission of their own beside
+ * the host's, so this adds to it. Jobs are parsed as the worker parses them.
+ */
+export function nativeDispatchPassSessions(jobs, native) {
+  const names = loadNativeJobs(jobs, native ? "native" : "off").filter(nativeJobRunsApart);
+  return Math.max(0, ...names.map((name) => 2 + nativeJobFurtherContexts(name).length));
 }
 
 export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), options = {}) {
@@ -153,7 +182,32 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
     resolve(repoRoot, "deployables/platform-worker/src/database-pools.ts"),
     "utf8",
   );
+  const contextPoolsSource = readFileSync(
+    resolve(repoRoot, "infrastructure/platform-runtime/context-pools.ts"),
+    "utf8",
+  );
+  // The rendered API's direct work-signal pool cap, per environment.
+  const apiWorkSignalPoolMax = (environmentValues) =>
+    readApiWorkSignalPoolMax({
+      apiDatabasePoolsSource: seedPoolsSource,
+      contextPoolsSource,
+      directUrlBound: componentDeclaresEnv(
+        values,
+        environmentValues,
+        "platform-api",
+        "PLATFORM_WORK_SIGNAL_DATABASE_URL",
+      ),
+      databasePoolMax: Number(effectiveComponentEnv(values, environmentValues, "platform-api", "DATABASE_POOL_MAX")),
+    });
   const workerStartupSource = readFileSync(resolve(repoRoot, "deployables/platform-worker/src/main.ts"), "utf8");
+  const nativeAdmissionSource = readFileSync(
+    resolve(repoRoot, "infrastructure/platform-runtime/native-projection-schedule/src/admission.rs"),
+    "utf8",
+  );
+  const nativeHostSource = readFileSync(
+    resolve(repoRoot, "deployables/platform-worker/native/src/bin/discovery-projections.rs"),
+    "utf8",
+  ).replace(/\s+/gu, " ");
   const categoryHostSource = readFileSync(
     resolve(repoRoot, "deployables/platform-worker/src/discovery-category-host.ts"),
     "utf8",
@@ -174,10 +228,13 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
   );
   const advisorySteps = advisory.jobs["staging-advisory-evidence"].steps;
   const awaitStep = advisorySteps.find((step) => step.name === "Await staging scenario-seed Job termination");
-  const awaitRun = String(awaitStep?.run ?? "");
+  // staging-scenario-seed-cleanup.test.mjs covers what the script does with the Job, its pods and the worker.
+  const seedCleanup = "scripts/staging-scenario-seed-cleanup.mjs";
+  const seedCleanupSource = readFileSync(resolve(repoRoot, seedCleanup), "utf8");
   const advisoryResumesWorkerBeforeRbacRemoval =
-    awaitRun.includes("scenario-seed-release") &&
-    awaitRun.indexOf("scenario-seed-release") < awaitRun.indexOf("kubectl delete rolebinding,role,serviceaccount");
+    seedCleanupSource.includes('"scenario-seed-release"') &&
+    seedCleanupSource.indexOf('"scenario-seed-release"') <
+      seedCleanupSource.indexOf('"rolebinding,role,serviceaccount"');
   const seedEnv = manifest.spec.template.spec.containers[0].env;
   const groupFor = (workflow, job) => workflow.jobs[job]?.concurrency?.group ?? workflow.concurrency?.group;
   const doesNotCancel = (workflow, job) =>
@@ -206,6 +263,10 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
     lockPoolMax: capacityInputs.defaults.authPendingRegistrationLockPoolMax,
     stagingApiReplicas: capacityInputs.defaults.stagingApiInstances,
     productionApiReplicas: capacityInputs.defaults.productionApiInstances,
+    apiWorkSignalPoolMax: apiWorkSignalPoolMax(stagingValues),
+    productionApiWorkSignalPoolMax: apiWorkSignalPoolMax(productionValues),
+    kedaScalerSessions: kedaScalerSessions(values, stagingValues),
+    productionKedaScalerSessions: kedaScalerSessions(values, productionValues),
     allowance: {
       ...AUTH_PENDING_REGISTRATION_LOCK_ALLOWANCE,
       verified: ledgerRows.includes(tableCells(pendingRegistrationLockAllowanceLedgerRow())),
@@ -277,34 +338,54 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
       stagingWorker.env.find((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")?.value ?? "",
     productionNativeProjectionGroups:
       (productionWorker.env ?? []).find((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")?.value ?? "",
+    // The scheduled jobs each hands it. The passes of those that run apart are a second admission's.
+    nativeJobs: stagingWorker.env.find((entry) => entry.name === "WORKER_NATIVE_JOBS")?.value ?? "",
+    productionNativeJobs:
+      (productionWorker.env ?? []).find((entry) => entry.name === "WORKER_NATIVE_JOBS")?.value ?? "",
     nativeCategoryHostAdmitted:
       categoryHostSource.includes(
         'export const DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE = "projection-host-admission:"',
       ) &&
       categoryHostSource.includes(
-        "port: admittedHostPort( timedHostPort( createCategoryProjectionSocket(() => input.host.socket), observe, ), input.admission, ),",
+        'port: admittedHostPort( timedHostPort( createCategoryProjectionSocket(() => input.host.socket), observe, ), input.admission, "category", ),',
       ) &&
       // The search projection, when the host serves it, holds the same admission.
       categoryHostSource.includes(
-        'port: admittedHostPort( timedHostPort( createProjectionSocket(() => search.socket, "search"), observe, ), input.admission, ),',
+        'port: admittedHostPort( timedHostPort( createProjectionSocket(() => search.socket, "search"), observe, ), input.admission, "search", ),',
       ) &&
       // So does the Saved List picker projection.
       categoryHostSource.includes(
-        'port: admittedHostPort( timedHostPort( createProjectionSocket(() => picker.socket, "picker"), observe, ), input.admission, ),',
+        'port: admittedHostPort( timedHostPort( createProjectionSocket(() => picker.socket, "picker"), observe, ), input.admission, "picker", ),',
       ) &&
       // And every shared group, single- or multi-source.
       categoryHostSource.includes(
-        "port: admittedHostPort( timedHostPort( createProjectionSocket(() => served.socket, name, binding.cascadeBudget ?? 0), observe, ), input.admission, ),",
+        "port: admittedHostPort( timedHostPort( createProjectionSocket(() => served.socket, name, binding.cascadeBudget ?? 0), observe, ), input.admission, name, ),",
       ) &&
       categoryHostSource.includes(
-        "port: admittedGroupPort( timedGroupPort( createGroupProjectionSocket( () => served.socket, name, binding.members.length, binding.members.map((member) => member.cascadeBudget ?? 0), ), observe, ), input.admission, ),",
+        "port: admittedGroupPort( timedGroupPort( createGroupProjectionSocket( () => served.socket, name, binding.members.length, binding.members.map((member) => member.cascadeBudget ?? 0), ), observe, ), input.admission, name, ),",
       ) &&
-      categoryHostSource.includes("logger: input.logger, admission });") &&
+      // The host's own start and restarts hold it too.
+      categoryHostSource.includes("logger: input.logger, admission: { ...admission,") &&
+      // The pass of a job that runs apart holds the second admission, every other job's the first.
+      categoryHostSource.includes(
+        'admission: nativeJobRunsApart(name) ? dispatchAdmission : passing("category").admission,',
+      ) &&
+      // A host that schedules its own groups takes the first admission itself, by the same lease
+      // name, for every group, step and job but those. Otherwise this worker takes it.
+      categoryHostSource.includes(
+        "scheduling ? { admission: HOST_ADMITS, hold: scheduling.hold(name) } : { admission, logger: input.logger };",
+      ) &&
+      nativeAdmissionSource.includes('format!("projection-host-admission:{runner}")') &&
+      nativeHostSource.includes("let runner = hosted[0].runner_name();") &&
+      nativeHostSource.includes("apart: false,") &&
+      nativeHostSource.includes("apart: host.apart,") &&
+      categoryHostSource.includes(
+        "const dispatchAdmission = createHostAdmission(leases, input.ownerId, { leaseName: NOTIFICATION_DISPATCH_ADMISSION_LEASE,",
+      ) &&
       categoryHostSource.includes("const end = await admission.start(() => uptimeMs() >= deadlineMs);") &&
       // Every mode waits, so a rollout that turns the host off stays inside the bound.
-      categoryHostSource.includes(
-        'return input.mode === "native" ? { mode: "native", admission, end } : { mode: "off", end };',
-      ) &&
+      categoryHostSource.includes('if (input.mode !== "native") return { mode: "off", end };') &&
+      categoryHostSource.includes('return { mode: "native", admission, dispatchAdmission, end };') &&
       categoryHostSource.includes("if (await startWaiting().catch(() => false)) return false;") &&
       categoryHostSource.includes("leaseName: DISCOVERY_CATEGORY_HOST_ADMISSION_WAIT_LEASE,") &&
       categoryHostSource.includes(
@@ -337,14 +418,8 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
       advisorySteps.indexOf(awaitStep) === advisorySteps.indexOf(seedStep) + 1 &&
       String(awaitStep.if ?? "").includes("always()") &&
       String(awaitStep.if ?? "").includes("steps.scenario_seed.outcome != 'skipped'") &&
-      awaitRun.includes("app.kubernetes.io/component=scenario-seed") &&
-      awaitRun.includes("kubectl get job") &&
-      awaitRun.includes("kubectl get pods") &&
-      awaitRun.includes('[ -z "$active" ]') &&
-      awaitRun.includes("--cascade=foreground --wait=true") &&
-      advisoryResumesWorkerBeforeRbacRemoval &&
-      awaitRun.includes("chase-sets.com/scenario-seed-job=${job}") &&
-      awaitRun.includes("kubectl delete rolebinding,role,serviceaccount"),
+      String(awaitStep.run ?? "").includes(`node ${seedCleanup} "$GITHUB_WORKSPACE"`) &&
+      advisoryResumesWorkerBeforeRbacRemoval,
     bootstrapQuiescesWorkers:
       bootstrap.job?.quiesce?.enabled === true && bootstrap.job.quiesce.targetComponents?.includes("platform-worker"),
     bootstrapBeforeRollout: bootstrap.job?.hook?.events?.includes("pre-upgrade"),
@@ -476,6 +551,36 @@ export function enforceStagingConnectionEnvelope(input) {
   ) {
     throw new Error("Worker pod bounds, relay listeners and dispatcher listeners must be rendered whole counts.");
   }
+  if (
+    ![
+      input.apiWorkSignalPoolMax,
+      input.productionApiWorkSignalPoolMax,
+      input.kedaScalerSessions,
+      input.productionKedaScalerSessions,
+    ].every((count) => Number.isInteger(count) && count >= 0)
+  ) {
+    throw new Error(
+      "The API's direct work-signal pool cap and KEDA's scaler sessions must be verified whole counts; an unverified pool cannot be budgeted.",
+    );
+  }
+  // Each API process can fill its direct work-signal listener pool, and a rollout runs two API
+  // generations. KEDA's sessions belong to its operator, not to a worker, so quiescing
+  // workers does not close them; a rollout that changes the ScaledObject can briefly hold
+  // the old scaler beside the new one.
+  const directWorkSignals = (poolMax, apiReplicas, kedaScaler) => ({
+    poolMax,
+    apiReplicas,
+    api: { steady: poolMax * apiReplicas, rolling: 2 * poolMax * apiReplicas },
+    kedaScaler: { steady: kedaScaler, rolling: 2 * kedaScaler },
+    steady: poolMax * apiReplicas + kedaScaler,
+    rolling: 2 * (poolMax * apiReplicas + kedaScaler),
+  });
+  const workSignals = directWorkSignals(input.apiWorkSignalPoolMax, input.stagingApiReplicas, input.kedaScalerSessions);
+  const productionWorkSignals = directWorkSignals(
+    input.productionApiWorkSignalPoolMax,
+    input.productionApiReplicas,
+    input.productionKedaScalerSessions,
+  );
   // Every running worker holds one direct wake push dispatcher LISTEN. A rollout can run
   // two worker generations, as for relays and API waiters; a draining worker holds its
   // dispatcher until its second drain step.
@@ -487,18 +592,31 @@ export function enforceStagingConnectionEnvelope(input) {
     steady: input.productionDispatchersPerWorker * input.productionWorkerPods,
     rolling: 2 * input.productionDispatchersPerWorker * input.productionWorkerPods,
   };
-  // One admitted holder across the fleet: a host pass (three sessions, or a
-  // multi-source shared group's sources plus target and control) or a starting
-  // worker's direct Settlement bootstrap pool. Workers are quiesced in bootstrap
-  // and advisory phases.
-  const hostPass = nativeHostPassSessions(input.nativeProjectionGroups ?? "", input.nativeCategoryHost);
+  // One admitted holder across the fleet: a host pass (three sessions, a
+  // multi-source shared group's sources plus target and control, or the contexts a
+  // listed job keeps open plus control) or a starting worker's direct Settlement
+  // bootstrap pool. Workers are quiesced in bootstrap and advisory phases. A listed
+  // job that runs apart adds a second holder.
+  const hostPass = nativeHostPassSessions(
+    input.nativeProjectionGroups ?? "",
+    input.nativeCategoryHost,
+    input.nativeJobs ?? "",
+  );
   const productionHostPass = nativeHostPassSessions(
     input.productionNativeProjectionGroups ?? "",
     input.productionNativeCategoryHost,
+    input.productionNativeJobs ?? "",
   );
-  const categoryHost = input.nativeCategoryHost ? Math.max(hostPass, input.workerSettlementBootstrapPoolMax) : 0;
+  const dispatchPass = nativeDispatchPassSessions(input.nativeJobs ?? "", input.nativeCategoryHost);
+  const productionDispatchPass = nativeDispatchPassSessions(
+    input.productionNativeJobs ?? "",
+    input.productionNativeCategoryHost,
+  );
+  const categoryHost = input.nativeCategoryHost
+    ? Math.max(hostPass, input.workerSettlementBootstrapPoolMax) + dispatchPass
+    : 0;
   const productionCategoryHost = input.productionNativeCategoryHost
-    ? Math.max(productionHostPass, input.workerSettlementBootstrapPoolMax)
+    ? Math.max(productionHostPass, input.workerSettlementBootstrapPoolMax) + productionDispatchPass
     : 0;
   // A quiesce stops waiting for pods at its timeout and starts its Job anyway. If
   // that can come before a draining worker's grace ends, the Job can run beside the
@@ -532,7 +650,7 @@ export function enforceStagingConnectionEnvelope(input) {
   const productionWorkerStarts = input.productionNativeCategoryHost
     ? 0
     : input.productionWorkerMaxConcurrentStarts * input.workerSettlementBootstrapPoolMax;
-  const baseline = input.pooled + input.relays + input.waiters + dispatchers.steady + categoryHost;
+  const baseline = input.pooled + input.relays + input.waiters + workSignals.steady + dispatchers.steady + categoryHost;
   const seed = 26; // The seed regression pins 25 query URLs and a separate direct lock pool at max 1.
   // Each API process holds up to the lock pool cap; a rolling deploy runs two API generations.
   const locks = {
@@ -557,12 +675,13 @@ export function enforceStagingConnectionEnvelope(input) {
       input.previousRelays +
       input.relays +
       2 * input.waiters +
+      workSignals.rolling +
       dispatchers.rolling +
       categoryHost +
       workerStarts,
     representative: baseline + seed + workerStarts,
-    advisory: input.pooled + input.waiters + bootstrap + drains.advisory,
-    bootstrap: input.pooled + input.waiters + bootstrap + drains.bootstrap,
+    advisory: input.pooled + input.waiters + workSignals.steady + bootstrap + drains.advisory,
+    bootstrap: input.pooled + input.waiters + workSignals.steady + bootstrap + drains.bootstrap,
   };
   // Only a rollout runs two API generations; every other phase runs the steady API replicas.
   const phases = Object.fromEntries(
@@ -576,6 +695,7 @@ export function enforceStagingConnectionEnvelope(input) {
       input.productionPooled +
       input.productionRelays +
       input.productionWaiters +
+      productionWorkSignals.steady +
       productionDispatchers.steady +
       productionCategoryHost,
     rolling:
@@ -583,10 +703,16 @@ export function enforceStagingConnectionEnvelope(input) {
       input.productionPreviousRelays +
       input.productionRelays +
       2 * input.productionWaiters +
+      productionWorkSignals.rolling +
       productionDispatchers.rolling +
       productionCategoryHost +
       productionWorkerStarts,
-    bootstrap: input.productionPooled + input.productionWaiters + bootstrap + productionDrains.bootstrap,
+    bootstrap:
+      input.productionPooled +
+      input.productionWaiters +
+      productionWorkSignals.steady +
+      bootstrap +
+      productionDrains.bootstrap,
   };
   const productionPhases = Object.fromEntries(
     Object.entries(nonLockProductionPhases).map(([phase, total]) => [
@@ -629,6 +755,9 @@ export function enforceStagingConnectionEnvelope(input) {
     relayListenerContexts: input.relayListenerContexts,
     dispatchers,
     waiters: input.waiters,
+    productionWaiters: input.productionWaiters,
+    workSignals,
+    productionWorkSignals,
     directUrls: input.directUrls,
     bootstrap,
     seed,

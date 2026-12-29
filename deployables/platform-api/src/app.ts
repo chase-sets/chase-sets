@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { createChaseSetsSalesReader } from "./chase-sets-sales";
 import { createPlatformListingTargetAuthority } from "./listing-target-authority";
 import {
   createUcpOAuthMetadataRoutes,
@@ -20,6 +21,7 @@ import {
   applyCheckoutClosedMcpPolicy,
   createCheckoutClosedMiddleware,
   createCheckoutUcpOrderFactsReader,
+  createCheckoutHoldReader,
   createCheckoutInventoryReservationAuthority,
   createMountedCheckoutUcpHandlers,
   createSellerCheckoutOwners,
@@ -50,18 +52,22 @@ import {
   catalogApiPermissionMiddleware,
   createCatalogProviderConnectionsReadSource,
   createCatalogSavedListProductLookup,
+  listCategoriesWithAncestors,
   listResolvedProductMeasuresByProductIds,
+  readChannelItemSets,
   readChannelPickProducts,
   readCatalogProviderReadiness,
   type CatalogOperatorAuthority,
 } from "@chase-sets/catalog/server";
-import { createBuyerOfferPricing, createPricingHostPorts } from "@chase-sets/pricing/server";
+import { createBuyerOfferPricing, createPricingHostPorts, type PricingHostPorts } from "@chase-sets/pricing/server";
 import {
   isChannelsServices,
   connectorAuditMiddleware,
   listHeldChannelPickOrders,
   listReadyChannelPickOrders,
+  listUnshippedChannelOrders,
   readReadyChannelPickSales,
+  acceptedChannelSkus,
 } from "@chase-sets/channels/server";
 import { TCGPLAYER_CONNECTOR_REDIRECT_URI } from "@chase-sets/channels";
 const TCGPLAYER_OPERATOR_CONNECTOR_REDIRECT_URI =
@@ -70,17 +76,20 @@ import {
   createIdentityOperatorAuthority,
   createIdentityTermsAcceptanceResolver,
   createIdentityWalletFundingEligibilityResolver,
+  createIdentityClosedAccountsReader,
   createIdentityPolicyConsoleSource,
   readIdentityAccounts,
   readIdentityListingActivationAuthority,
   readIdentityMountedAgentAuthorizations,
   readIdentityOperatorMemberships,
+  type AccountWalletReader,
   type IdentityServices,
 } from "@chase-sets/identity/server";
 import {
   createInventoryChannelSkuLabelReader,
   createInventoryChannelSkuNameReader,
   createInventoryChannelSkuReadPort,
+  createInventoryListedSlabPort,
   createInventoryExternalChannelSaleRecorderForPool,
   createInventorySavedListImportBatchCreator,
   createInventoryStockAuthorityForPool,
@@ -91,6 +100,7 @@ import {
   createInventoryItemGradedCardAuthority,
   createInventoryCurrentItemAuthority,
   createInventoryCutoverAuthorityForPool,
+  readSoldStockCosts,
 } from "@chase-sets/inventory/server";
 import {
   createOrderingInventoryCleanupAuthorityCapability,
@@ -99,6 +109,8 @@ import {
   lookupOrderBySupportId,
   lookupOrderBySupportReference,
   createOrderingPolicyConsoleSource,
+  createOfferOrderAdmission,
+  listOrdersPastPaymentDeadline,
 } from "@chase-sets/ordering/server";
 import {
   createChannelOrderAttentionSource,
@@ -112,12 +124,16 @@ import {
   type ChannelPickPorts,
   lookupShipmentBySupportId,
   lookupShipmentBySupportReference,
+  readOrderPostage,
 } from "@chase-sets/fulfillment/server";
 import {
   createPaymentsPolicyConsoleSource,
   createPaymentsUcpPublicHandoff,
+  listPaymentFraudSignals,
   preflightPaymentStart,
   type PaymentsServices,
+  type PrepaidBalanceSwitch,
+  type PrepaidRefundAuthority,
   type WalletFundingEligibilityResolver,
 } from "@chase-sets/payments/server";
 import { getLockedFeeListingCohortSummary, createMarketplacePolicyConsoleSource } from "@chase-sets/marketplace/server";
@@ -146,21 +162,27 @@ import {
   getSellerCohortWeeklyGmv,
   createPricingPolicyConsoleSource,
   createRepricingAttentionSourceFromReadModel,
+  loadCurrentMarketAmounts,
   readListingPricingAuthority,
 } from "@chase-sets/pricing/server";
 import {
   createSettlementPolicyConsoleSource,
   createBlockedPayoutAttentionSourceFromReadModel,
   createSellerCheckoutRiskReader,
+  createSettlementAccountWalletReader,
   createSettlementChannelLabelFunding,
   createSettlementCheckoutBalanceCreditResolver,
+  createSettlementPrepaidBalanceSwitch,
+  createSettlementPrepaidRefundAuthority,
   createMountedSettlementPayoutReviewHoldPort,
+  createMountedWalletFundingRefundAttentionPort,
   createSettlementPublicPolicySources,
   getProtectionReserveSummary,
   lookupPayoutBySupportId,
   lookupPayoutBySupportReference,
   lookupWalletAdjustmentBySupportId,
   lookupWalletAdjustmentBySupportReference,
+  type ClosedAccountsPort,
 } from "@chase-sets/settlement/server";
 import type { PayoutReviewHoldCrossContextPort } from "@chase-sets/platform-operations/server";
 import {
@@ -246,8 +268,10 @@ import {
   readMarketplaceChannelInboundClampSource,
   readMarketplaceInventoryDraftListingConsumer,
   readMarketplaceOfferAcceptanceTerms,
+  readSellerListingNames,
   readSellerListingPhotos,
   type ListingPhotoDelivery,
+  type OfferOrderAdmissionCapability,
 } from "@chase-sets/marketplace/server";
 
 export type BuildPlatformApiOptions = Readonly<{
@@ -283,7 +307,7 @@ export type BuildPlatformApiOptions = Readonly<{
   }>;
   readConsistency?: Pick<
     ReadConsistencyMiddlewareOptions,
-    "timeoutMs" | "pollIntervalMs" | "exactDependencyMode" | "routeTuning" | "workSignalGateway"
+    "timeoutMs" | "pollIntervalMs" | "exactDependencyMode" | "routeTuning" | "handledEventsOnly" | "workSignalGateway"
   >;
   projectionInlineApplyEnabled?: boolean;
 }>;
@@ -496,17 +520,25 @@ export function createPlatformApiHost(
       ...(catalogPool && channelsPool
         ? ({
             channelPickSaleResolver: (seller, lines) => readReadyChannelPickSales(channelsPool, seller, lines),
+            channelSoldSkuResolver: (seller, lines) => acceptedChannelSkus(seller, lines),
             channelPickReadyResolver: (seller) => listReadyChannelPickOrders(channelsPool, seller),
             channelPickProductResolver: async (accountId, products) => {
               const sold = products.filter((product) => product.providerKey === "tcgplayer");
               const skus = await readSellerSkus({ accountId, skuIds: sold.map((product) => product.sku) });
               return readChannelPickProducts(catalogPool, products, skus);
             },
+            channelItemSetResolver: (catalogItemIds) => readChannelItemSets(catalogPool, catalogItemIds),
             channelPickHeldResolver: (seller) => listHeldChannelPickOrders(channelsPool, seller),
+            channelUnshippedOrderResolver: (seller) => listUnshippedChannelOrders(channelsPool, seller),
             channelShipToResolver: async (seller, orders) => {
               const services = runtime?.services.channels;
               if (!isChannelsServices(services)) throw new Error("Channel addresses are unavailable.");
               return services.fulfillmentObservations.shippingAddresses(seller, orders);
+            },
+            channelKeptShipToResolver: async (seller, order) => {
+              const services = runtime?.services.channels;
+              if (!isChannelsServices(services)) throw new Error("Channel addresses are unavailable.");
+              return services.fulfillmentObservations.keptShippingAddress(seller, order);
             },
           } satisfies ChannelPickPorts & ChannelAddressPort)
         : {}),
@@ -516,6 +548,11 @@ export function createPlatformApiHost(
             productMeasureResolver: (ids) => listResolvedProductMeasuresByProductIds(catalogPool, ids),
             storageLocationShipFromResolver: (id, seller) => getStorageLocation(inventoryPool, id, seller),
           } satisfies ChannelPackagePlanPorts)
+        : {}),
+      ...(catalogPool
+        ? ({
+            catalogCategoryAncestry: (categoryIds) => listCategoriesWithAncestors(catalogPool, categoryIds),
+          } satisfies Pick<PricingHostPorts, "catalogCategoryAncestry">)
         : {}),
       ...(marketplacePool ? { pricingPredicateConsumerPool: marketplacePool } : {}),
       ...(listingTargets
@@ -552,7 +589,25 @@ export function createPlatformApiHost(
           return loadWakeStatus(options.workSignalStore);
         },
       }),
+      ...(orderingPool
+        ? {
+            listOrdersPastPaymentDeadline: (params: Parameters<typeof listOrdersPastPaymentDeadline>[1]) =>
+              listOrdersPastPaymentDeadline(orderingPool, params),
+          }
+        : {}),
+      ...(paymentsPool
+        ? {
+            listPaymentFraudSignals: (params: Parameters<typeof listPaymentFraudSignals>[1]) =>
+              listPaymentFraudSignals(paymentsPool, params),
+          }
+        : {}),
       ...(pricingPool ? { managedOfferPricing: createBuyerOfferPricing(pricingPool) } : {}),
+      ...(pricingPool
+        ? {
+            readStockMarketPrices: (products: Parameters<typeof loadCurrentMarketAmounts>[1]) =>
+              loadCurrentMarketAmounts(pricingPool, products),
+          }
+        : {}),
       ...(commercialTermsResolver ? { commercialTermsResolver } : {}),
       ...(fulfillmentPool && settlementPool
         ? {
@@ -570,7 +625,33 @@ export function createPlatformApiHost(
       ...(settlementPool
         ? ({
             channelLabelFunding: createSettlementChannelLabelFunding(settlementPool),
-          } satisfies Readonly<{ channelLabelFunding: ChannelLabelFunding }>)
+            accountWallet: createSettlementAccountWalletReader(settlementPool),
+          } satisfies Readonly<{ channelLabelFunding: ChannelLabelFunding; accountWallet: AccountWalletReader }>)
+        : {}),
+      // Money Health lists what the wallets of closed accounts still hold or owe.
+      ...(settlementPool && identityPool
+        ? ({ closedAccounts: createIdentityClosedAccountsReader(identityPool) } satisfies Readonly<{
+            closedAccounts: ClosedAccountsPort;
+          }>)
+        : {}),
+      // Settlement's wallet stream is the only authority for refunding added funds to a card. Without
+      // a Settlement database Payments keeps its own defaults, which refuse every refund and funding.
+      ...(settlementPool
+        ? ({
+            prepaidRefundAuthority: createSettlementPrepaidRefundAuthority(settlementPool),
+            prepaidBalanceSwitch: createSettlementPrepaidBalanceSwitch(),
+          } satisfies Readonly<{
+            prepaidRefundAuthority: PrepaidRefundAuthority;
+            prepaidBalanceSwitch: PrepaidBalanceSwitch;
+          }>)
+        : {}),
+      // Settlement's operator view of Prepaid Balance also shows the refunds that wait in Payments.
+      ...(settlementPool && paymentsPool
+        ? {
+            walletFundingRefundAttention: createMountedWalletFundingRefundAttentionPort(
+              () => runtime?.services.payments,
+            ),
+          }
         : {}),
       ...(walletFundingEligibilityResolver ? { walletFundingEligibilityResolver } : {}),
       ...(checkoutProcessingFeePolicyResolver ? { checkoutProcessingFeePolicyResolver } : {}),
@@ -602,18 +683,43 @@ export function createPlatformApiHost(
       sellerAttentionSources,
       publicPolicySources,
       ...(checkoutPool
-        ? { checkoutReservationAuthority: createCheckoutInventoryReservationAuthority(checkoutPool) }
+        ? {
+            checkoutReservationAuthority: createCheckoutInventoryReservationAuthority(checkoutPool),
+            checkoutHoldReader: createCheckoutHoldReader(checkoutPool),
+          }
         : {}),
       inventoryCleanupAuthority,
       shipmentGroupAdmissionAuthority,
       ...(channelSaleRecorder ? { channelSaleRecorder } : {}),
       ...(inventoryPool
-        ? { channelSkuReads: createInventoryChannelSkuReadPort(() => runtime?.services.inventory) }
+        ? {
+            channelSkuReads: createInventoryChannelSkuReadPort(() => runtime?.services.inventory),
+            listedSlabs: createInventoryListedSlabPort(() => runtime?.services.inventory),
+            readSoldStockCosts: (accountId: string, sales: Parameters<typeof readSoldStockCosts>[2]) =>
+              readSoldStockCosts(inventoryPool, accountId, sales),
+          }
+        : {}),
+      ...(fulfillmentPool
+        ? {
+            readOrderPostage: (input: Parameters<typeof readOrderPostage>[1]) =>
+              readOrderPostage(fulfillmentPool, input),
+          }
+        : {}),
+      ...(orderingPool && settlementPool && inventoryPool
+        ? {
+            readChaseSetsSales: createChaseSetsSalesReader({
+              ordering: orderingPool,
+              settlement: settlementPool,
+              inventory: inventoryPool,
+            }),
+          }
         : {}),
       ...(marketplacePool
         ? {
             sellerListingPhotos: (accountId: string) =>
               readSellerListingPhotos(marketplacePool, options.hostPorts?.listingPhotoDelivery, accountId),
+            sellerListingNames: (accountId: string, listingIds: readonly string[]) =>
+              readSellerListingNames(marketplacePool, accountId, listingIds),
           }
         : {}),
       storageLocationAuthority: createStorageLocationAuthorityBinding(inventoryPool),
@@ -633,7 +739,9 @@ export function createPlatformApiHost(
       marketplaceChannelInboundClamp: createMarketplaceChannelInboundClampCapability(Boolean(marketplacePool), () =>
         readMarketplaceChannelInboundClampSource(runtime?.services.marketplace),
       ),
-      readyToShipCanaryOwnerUserId: process.env.CHANNELS_READY_TO_SHIP_CANARY_OWNER_USER_ID,
+      offerOrderAdmission: (orderingPool
+        ? { kind: "available", port: createOfferOrderAdmission(orderingPool) }
+        : { kind: "not-mounted" }) satisfies OfferOrderAdmissionCapability,
       connectorOAuth: createMountedConnectorOAuthService(() => runtime?.services.auth, {
         connectorRedirectUris: [TCGPLAYER_CONNECTOR_REDIRECT_URI, TCGPLAYER_OPERATOR_CONNECTOR_REDIRECT_URI],
       }),
@@ -915,6 +1023,7 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
     pollIntervalMs: options.readConsistency?.pollIntervalMs,
     exactDependencyMode: options.readConsistency?.exactDependencyMode,
     routeTuning: options.readConsistency?.routeTuning,
+    handledEventsOnly: options.readConsistency?.handledEventsOnly,
     workSignalGateway: options.readConsistency?.workSignalGateway,
     recordReadConsistencyAudit: (record: ReadConsistencyAuditRecord) => {
       recordProjectionFreshnessAudit(record);

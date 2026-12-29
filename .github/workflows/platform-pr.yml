@@ -13,6 +13,12 @@ concurrency:
   group: platform-pr-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
+env:
+  # A git transfer that receives nothing for two minutes aborts, and actions/checkout fetches again.
+  # The limit stays at 1 byte/s because a healthy fetch sends only short progress lines while the server prepares it.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1"
+  GIT_HTTP_LOW_SPEED_TIME: "120"
+
 jobs:
   known-failure-guard:
     name: Known Failure Guard
@@ -44,12 +50,9 @@ jobs:
   change-scope:
     name: Change Scope
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    needs: known-failure-guard
-    if: >
-      !cancelled() &&
-      ((github.event_name == 'pull_request' && needs['known-failure-guard'].result == 'skipped') ||
-       (github.event_name == 'merge_group' && needs['known-failure-guard'].result == 'success'))
+    timeout-minutes: 10
+    # Runs beside the Known Failure Guard. PR Required fails unless the guard passed, and
+    # every job with a secret, a write permission or an environment waits for the guard.
     outputs:
       affected_workspaces: ${{ steps.scope.outputs.affected_workspaces }}
       build: ${{ steps.scope.outputs.build }}
@@ -66,8 +69,6 @@ jobs:
       e2e_suite_batches_json: ${{ steps.scope.outputs.e2e_suite_batches_json }}
       exposure_posture_categories: ${{ steps.scope.outputs.exposure_posture_categories }}
       exposure_posture_categories_json: ${{ steps.scope.outputs.exposure_posture_categories_json }}
-      required_proof_paths_json: ${{ steps.scope.outputs.required_proof_paths_json }}
-      required_proof_selection_mode: ${{ fromJson(steps.scope.outputs.scope_json).requiredProofSelectionMode || '' }}
       exposure_posture_changed: ${{ steps.scope.outputs.exposure_posture_changed }}
       integration_risk_required: ${{ steps.scope.outputs.integration_risk_required }}
       integration_risk_reason: ${{ steps.scope.outputs.integration_risk_reason }}
@@ -82,7 +83,6 @@ jobs:
       unit_tests_required: ${{ steps.gate-plan.outputs.unit_tests_required }}
       db_tests_required: ${{ steps.gate-plan.outputs.db_tests_required }}
       discovery_parity: ${{ steps.discovery-parity.outputs.selected }}
-      provider_browser_boundary: ${{ steps.provider-browser-boundary.outputs.selected }}
       native_crates_json: ${{ steps.native-crates.outputs.crates_json }}
       e2e_tests_required: ${{ steps.gate-plan.outputs.e2e_tests_required }}
       catalog_uat_synthetic_required: ${{ steps.gate-plan.outputs.catalog_uat_synthetic_required }}
@@ -105,9 +105,12 @@ jobs:
       unit_tests: ${{ steps.scope.outputs.unit_tests }}
       workflow_lint: ${{ steps.scope.outputs.workflow_lint }}
     steps:
+      # The whole history, but only the current files: git fetches an older file when a step reads it.
+      # The other checks wait for this job, and a slow download has used up its whole time limit.
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           fetch-depth: 0
+          filter: blob:none
 
       - uses: ./.github/actions/setup-pnpm-workspace
 
@@ -133,15 +136,6 @@ jobs:
           selected="$(node ./scripts/lib/discovery-suggestion-parity-scope.mjs)"
           echo "selected=$selected" >> "$GITHUB_OUTPUT"
 
-      - name: Select provider browser boundary controls
-        id: provider-browser-boundary
-        env:
-          CHANGED_FILES_JSON: ${{ steps.scope.outputs.changed_files_json }}
-        run: |
-          set -euo pipefail
-          selected="$(node ./scripts/lib/provider-browser-boundary-scope.mjs)"
-          echo "selected=$selected" >> "$GITHUB_OUTPUT"
-
       - name: Select native crates to test
         id: native-crates
         env:
@@ -163,9 +157,14 @@ jobs:
           node ./scripts/ci-gate-plan.mjs github-output
       - name: Verify the PR merge commit's first parent is in main
         if: github.event_name == 'pull_request' && steps.gate-plan.outputs.static_required == 'true'
-        run: node ./scripts/check-structure/guard-candidate-provenance.mjs
+        run: |
+          set -euo pipefail
+          if ! git merge-base --is-ancestor HEAD^1 refs/remotes/origin/main; then
+            echo "::error::This pull request's base is not in main. Merge current main and target main."
+            exit 1
+          fi
 
-  # Scope consumers need an explicit status check: the guard is a skipped ancestor on PRs.
+  # Scope consumers keep an explicit status check, so none depends on which ancestors are skipped.
   static-source:
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
@@ -224,13 +223,9 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      actions: read
-    env:
-      BOUNDARY_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     timeout-minutes: 30
     needs: change-scope
     # Run alongside Static Source Checks. PR Required verifies both results.
-    # Do not start the installed-boundary controls on a superseded run.
     if: ${{ !cancelled() && needs['change-scope'].result == 'success' && needs['change-scope'].outputs.static_required == 'true' }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -244,40 +239,6 @@ jobs:
 
       - name: Check generated metadata
         run: pnpm run verify:metadata
-
-      - name: Record unselected installed-boundary controls
-        if: needs['change-scope'].outputs.provider_browser_boundary == 'false'
-        run: echo "No changed file is an input of the provider browser boundary. Its installed controls do not run."
-
-      - name: Install provider browser boundary
-        # Only an explicit "false" skips these controls, so an unknown selection still runs them.
-        if: needs['change-scope'].outputs.provider_browser_boundary != 'false'
-        env:
-          INSTALLER_TIMEOUT_SECONDS: "600"
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/provider-browser-install-timeout.mjs
-
-      - name: Installed-boundary controls
-        if: needs['change-scope'].outputs.provider_browser_boundary != 'false'
-        run: |
-          python3 scripts/provider-object-disposition/browser-boundary/ownership.test.py
-          python3 scripts/provider-object-disposition/browser-boundary/ownership-race.test.py
-          python3 scripts/provider-object-disposition/browser-boundary/identity-controls.test.py
-          python3 scripts/provider-object-disposition/browser-boundary/native-variants.test.py
-          python3 scripts/provider-object-disposition/browser-boundary/peer-observe.test.py
-          python3 scripts/provider-object-disposition/browser-boundary/ownership-stimulus.test.py
-          python3 scripts/provider-object-disposition/browser-boundary/path-stimulus.test.py
-          python3 scripts/provider-object-disposition/browser-boundary/path-fixtures.py
-          python3 scripts/provider-object-disposition/browser-boundary/pid-reuse.test.py
-          python3 scripts/provider-object-disposition/browser-boundary/r3-stimulus.test.py
-          python3 scripts/provider-object-disposition/browser-boundary/installer-failure.test.py
-          pnpm exec vitest run --config vitest.scripts.config.mjs scripts/provider-object-disposition/test-window-policy.test.mjs scripts/provider-object-disposition/browser-boundary/bootstrap.test.mjs scripts/provider-object-disposition/browser-boundary/protocol.test.mjs
-          pnpm exec vitest run --config vitest.scripts.config.mjs scripts/provider-object-disposition/test-window-admission.test.mjs scripts/provider-object-disposition/test-window-main.test.mjs scripts/provider-object-disposition/test-window-driver.test.mjs scripts/provider-object-disposition/test-window-packet.test.mjs scripts/provider-object-disposition/publish-test-window.test.mjs scripts/provider-object-disposition/browser-boundary/installation-cycle.test.mjs scripts/provider-object-disposition/browser-boundary/browser-lifecycle-controls.test.mjs
-          node scripts/provider-object-disposition/browser-boundary/hosted-controls.mjs
-
-      - name: Remove owned provider browser boundary
-        if: always()
-        run: bash scripts/provider-object-disposition/browser-boundary/ci-cleanup.sh
 
   typecheck:
     name: Typecheck
@@ -322,29 +283,6 @@ jobs:
         run: |
           node ./scripts/run-workspaces.mjs test --exclude-test-profile=db --concurrency=4 --workspace-list="${{ needs['change-scope'].outputs.affected_workspaces }}" --shard=${{ matrix.shard }}
           node ./scripts/run-workspaces.mjs test:unit --test-profile=db --concurrency=4 --exclusive-workspace-list=@chase-sets/catalog --workspace-list="${{ needs['change-scope'].outputs.affected_workspaces }}" --shard=${{ matrix.shard }}
-
-  canonical-proof-sets:
-    name: Canonical Proof Sets
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    needs: change-scope
-    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.required_proof_paths_json != '[]'
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-
-      - uses: ./.github/actions/setup-pnpm-workspace
-        with:
-          install: true
-
-      - name: Execute exact canonical proof paths
-        env:
-          REQUIRED_PROOF_PATHS_JSON: ${{ needs['change-scope'].outputs.required_proof_paths_json }}
-          CHANGED_FILES_JSON: ${{ needs['change-scope'].outputs.changed_files_json }}
-          REQUIRED_PROOF_SELECTION_MODE: ${{ needs['change-scope'].outputs.required_proof_selection_mode }}
-        run: node ./scripts/lib/context-proof-sets.mjs run
 
   # Most native crates pin a TypeScript incumbent's statements and contracts in their own unit tests.
   # Run the tests of every crate whose sources, includes or path dependencies changed.
@@ -426,6 +364,15 @@ jobs:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: postgres
+          # Suites run many context pools at once, and each drops its whole schema between tests, so they need more
+          # locks and connections than the defaults; 300 is headroom, not a measured peak. The runner discards this
+          # database with the job, so it does not need to survive a crash; a shard used to spend minutes flushing to disk.
+          POSTGRES_INITDB_ARGS: >-
+            -c max_locks_per_transaction=512
+            -c max_connections=300
+            -c fsync=off
+            -c full_page_writes=off
+            -c max_wal_size=4GB
         ports:
           - 5432:5432
         options: >-
@@ -445,81 +392,22 @@ jobs:
         with:
           install: true
 
-      - name: Raise PostgreSQL lock table capacity for DB Profile
+      - name: Confirm PostgreSQL settings for DB Profile
         env:
           POSTGRES_CONTAINER_ID: ${{ job.services.postgres.id }}
         run: |
           set -euo pipefail
-
-          # The eight-file bootstrap DB partition (#6035) runs with bounded
-          # --maxWorkers=3, so up to ~3 x ~20 concurrent multi-context pools
-          # each cascade-drop their schemas in beforeEach. max_locks_per_transaction
-          # is a postmaster-start parameter: ALTER SYSTEM only stages the
-          # change, the shared lock table isn't resized until the postmaster
-          # restarts (a reload/SIGHUP is not sufficient), so this restarts the
-          # service container and confirms the effective setting before any
-          # DB-profile command runs.
-          target_max_locks_per_transaction=512
-          # 300 is bounded headroom, not an observed hosted peak. Workspace
-          # concurrency stays 2; pools allocate clients on demand, not at max.
-          target_max_connections=300
-
-          free -m
-          docker inspect --format 'Memory={{.HostConfig.Memory}} MemorySwap={{.HostConfig.MemorySwap}} ShmSize={{.HostConfig.ShmSize}} (bytes; Memory=0 means no Docker limit)' "$POSTGRES_CONTAINER_ID"
-          docker exec "$POSTGRES_CONTAINER_ID" sh -c '
-            for setting in /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.high /sys/fs/cgroup/memory/memory.limit_in_bytes; do
-              if [ -r "$setting" ]; then printf "%s=" "$setting"; cat "$setting"; fi
-            done'
-
-          docker exec "$POSTGRES_CONTAINER_ID" psql -U postgres -c \
-            "ALTER SYSTEM SET max_locks_per_transaction = ${target_max_locks_per_transaction};"
-          docker exec "$POSTGRES_CONTAINER_ID" psql -U postgres -c \
-            "ALTER SYSTEM SET max_connections = ${target_max_connections};"
-          # The runner discards this database with the job, so surviving a host
-          # crash buys nothing. Suites recreate thousands of relations, and a
-          # shard spent minutes flushing them at checkpoints.
-          for setting in "fsync = off" "full_page_writes = off" "max_wal_size = '4GB'"; do
-            docker exec "$POSTGRES_CONTAINER_ID" psql -U postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ${setting};"
-          done
-          docker restart "$POSTGRES_CONTAINER_ID"
-
-          ready=false
-          for _ in $(seq 1 30); do
-            if docker exec "$POSTGRES_CONTAINER_ID" pg_isready -U postgres -d postgres >/dev/null 2>&1; then
-              ready=true
-              break
-            fi
-            sleep 1
-          done
-          if [ "$ready" != "true" ]; then
-            echo "PostgreSQL did not become ready within 30s after restart." >&2
+          expected="fsync=off full_page_writes=off max_connections=300 max_locks_per_transaction=512 max_wal_size=4GB"
+          # Over TCP, because the server that initializes the database answers on its socket only.
+          query() { docker exec "$POSTGRES_CONTAINER_ID" psql -h 127.0.0.1 -U postgres -v ON_ERROR_STOP=1 "$@"; }
+          query -c "SELECT name, current_setting(name) FROM pg_settings WHERE name ~ '^(max_connections|shared_buffers|work_mem|maintenance_work_mem|.*reserved_connections)$' ORDER BY name;"
+          effective="$(query -tAc "SELECT string_agg(name || '=' || current_setting(name), ' ' ORDER BY name) FROM pg_settings WHERE name IN ('fsync', 'full_page_writes', 'max_connections', 'max_locks_per_transaction', 'max_wal_size');")"
+          if [ "$effective" != "$expected" ]; then
+            echo "Expected PostgreSQL to run with ${expected}, but it reports ${effective}." >&2
             docker logs "$POSTGRES_CONTAINER_ID" >&2 || true
             exit 1
           fi
-
-          effective="$(docker exec "$POSTGRES_CONTAINER_ID" psql -U postgres -tAc 'SHOW max_locks_per_transaction;' | tr -d '[:space:]')"
-          if [ "$effective" != "$target_max_locks_per_transaction" ]; then
-            echo "Expected max_locks_per_transaction=${target_max_locks_per_transaction} but Postgres reports ${effective}." >&2
-            exit 1
-          fi
-          echo "PostgreSQL max_locks_per_transaction is now ${effective}."
-
-          effective="$(docker exec "$POSTGRES_CONTAINER_ID" psql -U postgres -tAc 'SHOW max_connections;' | tr -d '[:space:]')"
-          if [ "$effective" != "$target_max_connections" ]; then
-            echo "Expected max_connections=${target_max_connections} but Postgres reports ${effective}." >&2
-            exit 1
-          fi
-          echo "PostgreSQL max_connections is now ${effective}."
-
-          effective="$(docker exec "$POSTGRES_CONTAINER_ID" psql -U postgres -tAc \
-            "SELECT string_agg(current_setting(name), ',' ORDER BY name) FROM unnest(ARRAY['fsync', 'full_page_writes', 'max_wal_size']) AS name;" | tr -d '[:space:]')"
-          if [ "$effective" != "off,off,4GB" ]; then
-            echo "Expected fsync, full_page_writes and max_wal_size to be off,off,4GB but Postgres reports ${effective}." >&2
-            exit 1
-          fi
-          echo "PostgreSQL fsync, full_page_writes and max_wal_size are now ${effective}."
-          docker exec "$POSTGRES_CONTAINER_ID" psql -U postgres -v ON_ERROR_STOP=1 -c \
-            'SHOW max_connections; SHOW max_locks_per_transaction; SHOW shared_buffers; SHOW work_mem; SHOW maintenance_work_mem; SHOW superuser_reserved_connections; SHOW reserved_connections;'
+          echo "PostgreSQL runs with ${effective}."
 
       - name: Provision the managed Postgres pod CA mount path for DB Profile
         run: |
@@ -653,75 +541,6 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
-  capture-hermetic-chromium:
-    name: Capture Hermetic Chromium
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    needs: change-scope
-    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.e2e_tests_required == 'true' && contains(fromJson(needs['change-scope'].outputs.e2e_suites_json), 'tcgplayer_connector_extension')
-    env:
-      AC4_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
-    steps:
-      - name: Require explicit AC4 source
-        shell: bash
-        run: test -n "$AC4_SOURCE_SHA"
-
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
-          persist-credentials: false
-
-      - uses: ./.github/actions/setup-pnpm-workspace
-        with:
-          install: true
-
-      - name: Install Playwright Chromium
-        shell: bash
-        timeout-minutes: 11
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/ac4-playwright
-          PLAYWRIGHT_INSTALL_SITE: platform-pr-synthetic-capture
-          PLAYWRIGHT_INSTALL_POLICY: single-attempt
-        run: |
-          set -euo pipefail
-          test -n "$AC4_SOURCE_SHA"
-          test "$(git rev-parse HEAD)" = "$AC4_SOURCE_SHA"
-          test "${CHASE_SETS_LANE_MODE+x}" != x
-          printf 'AC4 source=%s run=%s attempt=%s job=%s\n' \
-            "$AC4_SOURCE_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_JOB"
-          node scripts/playwright-chromium-install.mjs
-
-      - name: Prove three synthetic Chromium capture cases
-        shell: bash
-        timeout-minutes: 4
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/ac4-playwright
-        run: |
-          set -euo pipefail
-          CHASE_SETS_HERMETIC_CHROMIUM=1 xvfb-run --auto-servernum \
-            pnpm --filter @chase-sets/channels run test:unit \
-            features/connector-client/integrations/order-authority-probe/capture.test.ts \
-            -t 'host-attributed hermetic Chromium' \
-            --maxWorkers=1 --no-file-parallelism \
-            --reporter=verbose --reporter=json \
-            --outputFile.json="$RUNNER_TEMP/ac4-chromium.json"
-          node --input-type=module -e '
-          import fs from "node:fs";
-          const r = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-          const a = r.testResults.flatMap(x => x.assertionResults);
-          const selected = a.filter(x => x.fullName.includes("host-attributed hermetic Chromium"));
-          const names = ["qualified", "canceled", "expired"];
-          if (r.success !== true || selected.length !== 3 ||
-              selected.some(x => x.status !== "passed") ||
-              names.some(n => selected.filter(x => x.fullName.includes("terminal " + n + " with synthetic install/removal")).length !== 1) ||
-              a.some(x => x.status === "passed" && !selected.includes(x))) {
-            throw new Error("AC4 requires exactly the three named Chromium cases to pass");
-          }
-          console.log("AC4: qualified/canceled/expired passed; synthetic only");
-          ' "$RUNNER_TEMP/ac4-chromium.json"
-
   # The Catalog staging provider UAT spec's synthetic tests answer every request with page.route, so
   # they need no staging, credentials or web server. The live journeys skip without
   # CATALOG_STAGING_PROVIDER_UAT, which this job never sets.
@@ -747,7 +566,6 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/catalog-uat-playwright
           PLAYWRIGHT_INSTALL_SITE: platform-pr-catalog-uat-synthetic
-          PLAYWRIGHT_INSTALL_POLICY: single-attempt
         run: node scripts/playwright-chromium-install.mjs
 
       - name: Run the spec's synthetic tests
@@ -839,8 +657,8 @@ jobs:
         id: browser-cache
         run: node scripts/playwright-chromium-install.mjs --cache-identity
 
-      - name: Cache Playwright Chromium
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      - name: Restore Playwright Chromium
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ${{ steps.browser-cache.outputs.path }}
           key: ${{ steps.browser-cache.outputs.key }}
@@ -850,7 +668,6 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ steps.browser-cache.outputs.path }}
           PLAYWRIGHT_INSTALL_SITE: platform-pr-corten-marketplace-browser
-          PLAYWRIGHT_INSTALL_POLICY: single-attempt
         run: node scripts/playwright-chromium-install.mjs
 
       - name: Run the kept marketplace specs against the Corten marketplace
@@ -895,20 +712,17 @@ jobs:
             done
 
   # The kept admin browser specs against the Corten admin, which serves production admin: the Corten admin
-  # binary behind the same ingress shape as production, with the platform API, worker and seed. Sharded
-  # three ways, since the specs run serially in CI. Same image and Rust cache key as the pilot check.
+  # binary behind the same ingress shape as production, with the platform API, worker and seed. One job
+  # with no shards: building and booting the stack takes several times as long as running the specs.
+  # Same image and Rust cache key as the pilot check.
   corten-admin-browser:
-    name: Corten Admin Browser Tests (${{ matrix.shard }}/3)
+    name: Corten Admin Browser Tests
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     permissions:
       contents: read
     needs: change-scope
     if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.corten_admin_browser_required == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -967,8 +781,8 @@ jobs:
         id: browser-cache
         run: node scripts/playwright-chromium-install.mjs --cache-identity
 
-      - name: Cache Playwright Chromium
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      - name: Restore Playwright Chromium
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ${{ steps.browser-cache.outputs.path }}
           key: ${{ steps.browser-cache.outputs.key }}
@@ -978,7 +792,6 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ steps.browser-cache.outputs.path }}
           PLAYWRIGHT_INSTALL_SITE: platform-pr-corten-admin-browser
-          PLAYWRIGHT_INSTALL_POLICY: single-attempt
         run: node scripts/playwright-chromium-install.mjs
 
       - name: Run the kept admin specs against the Corten admin
@@ -987,7 +800,6 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ steps.browser-cache.outputs.path }}
           CHASE_SETS_BROWSER_E2E_SYSTEM: corten-admin
-          BROWSER_E2E_ADMIN_SHARD: ${{ matrix.shard }}
         run: |
           set -euo pipefail
           pnpm exec playwright test \
@@ -1012,7 +824,7 @@ jobs:
             deployables/corten-pilot/e2e/admin/platform-projection-operations.spec.ts \
             deployables/corten-pilot/e2e/admin/support-platform-feedback.spec.ts \
             deployables/corten-pilot/e2e/admin/support-requests.spec.ts \
-            --project=admin-web-chromium --project=admin-web-tablet --shard=${{ matrix.shard }}/3
+            --project=admin-web-chromium --project=admin-web-tablet
 
       - name: Publish Playwright flake report
         if: ${{ !cancelled() && steps.specs.outcome != 'skipped' }}
@@ -1021,7 +833,7 @@ jobs:
         timeout-minutes: 3
         uses: ./.github/actions/publish-playwright-flake-report
         with:
-          lane: corten-admin-${{ matrix.shard }}
+          lane: corten-admin
 
       # The job uploads no raw Playwright artifacts (scripts/playwright-artifact-upload-fence.mjs), so a
       # failed run prints each failed test's page snapshot instead: what the pilot drew, by role and text.
@@ -1101,8 +913,8 @@ jobs:
         id: browser-cache
         run: node scripts/playwright-chromium-install.mjs --cache-identity
 
-      - name: Cache Playwright Chromium
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      - name: Restore Playwright Chromium
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ${{ steps.browser-cache.outputs.path }}
           key: ${{ steps.browser-cache.outputs.key }}
@@ -1112,7 +924,6 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ steps.browser-cache.outputs.path }}
           PLAYWRIGHT_INSTALL_SITE: platform-pr-corten-public-browser
-          PLAYWRIGHT_INSTALL_POLICY: single-attempt
         run: node scripts/playwright-chromium-install.mjs
 
       - name: Run the kept public specs against the Corten public app
@@ -1178,7 +989,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-      actions: read
     timeout-minutes: 25
     needs: change-scope
     if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.e2e_tests_required == 'true'
@@ -1224,8 +1034,8 @@ jobs:
         id: e2e-browser-cache
         run: node scripts/playwright-chromium-install.mjs --cache-identity
 
-      - name: Cache Playwright Chromium
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      - name: Restore Playwright Chromium
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ${{ steps.e2e-browser-cache.outputs.path }}
           key: ${{ steps.e2e-browser-cache.outputs.key }}
@@ -1234,10 +1044,7 @@ jobs:
         timeout-minutes: 10
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ steps.e2e-browser-cache.outputs.path }}
-          PLAYWRIGHT_INSTALL_POLICY: e2e-acquisition
-          PLAYWRIGHT_INSTALL_JOB_NAME: E2E Tests (${{ matrix.suite_batch }})
-          GH_TOKEN: ${{ github.token }}
-          BOUNDARY_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PLAYWRIGHT_INSTALL_SITE: platform-pr-e2e
         run: node scripts/playwright-chromium-install.mjs
 
       - name: Run marketplace e2e suites
@@ -1328,8 +1135,15 @@ jobs:
       contents: read
       actions: write
       pull-requests: read
-    needs: change-scope
-    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.docker_image_required == 'true'
+    # Merge groups push this image, so the Known Failure Guard must pass first. It is skipped on PRs.
+    needs:
+      - known-failure-guard
+      - change-scope
+    if: >
+      !cancelled() &&
+      (github.event_name == 'pull_request' || needs['known-failure-guard'].result == 'success') &&
+      needs['change-scope'].result == 'success' &&
+      needs['change-scope'].outputs.docker_image_required == 'true'
     outputs:
       image_digest: ${{ steps.push.outputs.image_digest }}
       image_pushed: ${{ steps.push.outputs.image_pushed }}
@@ -1365,6 +1179,13 @@ jobs:
         with:
           driver-opts: image=ghcr.io/chase-sets/ci-mirror-buildkit:buildx-stable-1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
 
+      # Main saves this folder (native-host-image-cache.yml). Without it, both hosts compile here.
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/native-hosts
+          key: native-hosts-v1-${{ github.sha }}
+          restore-keys: native-hosts-v1-
+
       - name: Build runtime image
         env:
           DIGITALOCEAN_REGISTRY_TOKEN: ${{ secrets.DIGITALOCEAN_REGISTRY_TOKEN || secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -1372,6 +1193,7 @@ jobs:
           set -euo pipefail
           docker buildx build \
             --pull \
+            --cache-from "type=local,src=${RUNNER_TEMP}/native-hosts" \
             --load \
             --tag chase-sets-platform:pr-validation \
             .
@@ -1383,52 +1205,12 @@ jobs:
 
       - name: Boot smoke runtime image
         if: github.event_name == 'merge_group'
-        env:
-          DIGITALOCEAN_REGISTRY_TOKEN: ${{ secrets.DIGITALOCEAN_REGISTRY_TOKEN || secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          SMOKE_IMAGE: chase-sets-platform:pr-validation
-        run: |
-          set -euo pipefail
-
-          # Keep this aligned with Build Release Image boot smoke in
-          # platform-production.yml.
-          # Build-time success does not prove runtime success (issue #1417).
-          # The image carries no web app (the Corten apps serve the public site,
-          # the marketplace and admin from their own images), and platform-api
-          # and platform-worker refuse to start without a database. So start
-          # each with its deployed command and no database: the whole bundle
-          # must load (observability starts) and the process must stop at its
-          # database configuration refusal, not at a missing module or native
-          # binding.
-          entry_smoke() {
-            component="$1"
-            workspace="$2"
-            refusal="$3"
-
-            set +e
-            output="$(timeout 120 docker run --rm -e NODE_ENV=production "$SMOKE_IMAGE" \
-              pnpm --filter "$workspace" run start:production 2>&1)"
-            status=$?
-            set -e
-
-            if [ "$status" -ne 0 ] && [ "$status" -ne 124 ] \
-              && grep -qF '"type":"observability.started"' <<<"$output" \
-              && grep -qF "$refusal" <<<"$output"; then
-              echo "Entry smoke passed for ${component}: it loaded and refused to start without a database."
-              return 0
-            fi
-
-            echo "Entry smoke failed for ${component} (exit ${status})." >&2
-            printf '%s\n' "$output" >&2
-            return 1
-          }
-
-          entry_smoke platform-api "@chase-sets/app-platform-api" \
-            "PLATFORM_CONTROL_DATABASE_URL or DATABASE_URL is required for platform control-plane coordination."
-          entry_smoke platform-worker "@chase-sets/app-platform-worker" \
-            "PLATFORM_CONTROL_DATABASE_URL or DATABASE_URL is required."
+        run: node ./scripts/platform-image-boot-smoke.mjs chase-sets-platform:pr-validation
 
       - name: Push boot-smoked merge-group image
         id: push
+        # Skipped while the repository has no registry secret. A release promotes the image this pushes, so
+        # before enabling it, build without the native host cache above or decide to trust that cache.
         if: github.event_name == 'merge_group' && env.DIGITALOCEAN_REGISTRY_TOKEN != ''
         env:
           DIGITALOCEAN_REGISTRY_TOKEN: ${{ secrets.DIGITALOCEAN_REGISTRY_TOKEN || secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -1719,61 +1501,14 @@ jobs:
       - name: Prove lock-verified provider cache in loopback-only namespace
         run: bash scripts/digitalocean-terraform-provider-cache-proof.sh prove "$RUNNER_TEMP/terraform-provider-proof-material"
 
-      - name: Terraform init platform without remote backend
-        working-directory: infrastructure/digitalocean/platform
-        run: terraform init -backend=false
-
-      - name: Terraform format platform
-        working-directory: infrastructure/digitalocean/platform
-        run: terraform fmt -check -recursive
-
-      - name: Terraform validate platform
-        working-directory: infrastructure/digitalocean/platform
-        run: terraform validate
-
       - name: Terraform plan preview platform
-        run: |
-          tmp="$(mktemp -d)"
-          cp -R infrastructure/digitalocean/platform/. "$tmp/"
-          sed -i '/backend "s3" {}/d' "$tmp/versions.tf"
-          terraform -chdir="$tmp" init -backend=false
-          terraform -chdir="$tmp" plan -refresh=false -lock=false -out=tfplan
-
-      - name: Terraform init catalog assets without remote backend
-        working-directory: infrastructure/digitalocean/catalog-assets
-        run: terraform init -backend=false
-
-      - name: Terraform format catalog assets
-        working-directory: infrastructure/digitalocean/catalog-assets
-        run: terraform fmt -check -recursive
-
-      - name: Terraform validate catalog assets
-        working-directory: infrastructure/digitalocean/catalog-assets
-        run: terraform validate
+        run: bash scripts/terraform-offline-plan.sh infrastructure/digitalocean/platform
 
       - name: Terraform plan preview catalog assets
-        run: |
-          tmp="$(mktemp -d)"
-          cp -R infrastructure/digitalocean/catalog-assets/. "$tmp/"
-          sed -i '/backend "s3" {}/d' "$tmp/versions.tf"
-          terraform -chdir="$tmp" init -backend=false
-          terraform -chdir="$tmp" plan -refresh=false -lock=false -out=tfplan
-
-      - name: Terraform init state bootstrap
-        working-directory: infrastructure/digitalocean/state-bootstrap
-        run: terraform init
-
-      - name: Terraform format state bootstrap
-        working-directory: infrastructure/digitalocean/state-bootstrap
-        run: terraform fmt -check -recursive
-
-      - name: Terraform validate state bootstrap
-        working-directory: infrastructure/digitalocean/state-bootstrap
-        run: terraform validate
+        run: bash scripts/terraform-offline-plan.sh infrastructure/digitalocean/catalog-assets
 
       - name: Terraform plan state bootstrap
-        working-directory: infrastructure/digitalocean/state-bootstrap
-        run: terraform plan -refresh=false -lock=false -out=tfplan
+        run: bash scripts/terraform-offline-plan.sh infrastructure/digitalocean/state-bootstrap
 
   terraform-production-plan:
     name: Terraform Production Plan
@@ -1814,67 +1549,24 @@ jobs:
         with:
           terraform_wrapper: false
 
-      - name: Terraform init platform without remote backend
-        working-directory: infrastructure/digitalocean/platform
-        run: terraform init -backend=false
-
-      - name: Terraform validate platform
-        working-directory: infrastructure/digitalocean/platform
-        run: terraform validate
-
       - name: Terraform plan production platform
         run: |
           set -euo pipefail
-          tmp="$(mktemp -d)"
-          cp -R infrastructure/digitalocean/platform/. "$tmp/"
-          sed -i '/backend "s3" {}/d' "$tmp/versions.tf"
-          terraform -chdir="$tmp" init -backend=false
-          terraform -chdir="$tmp" plan -refresh=false -lock=false             -var=doks_ingress_target=203.0.113.10             -out=tfplan
-          terraform -chdir="$tmp" show -json tfplan > "$tmp/tfplan.json"
-          jq -e 'all(.planned_values.root_module.resources[]?; .type != "digitalocean_app")'             "$tmp/tfplan.json" >/dev/null
-          (
-            cd "$tmp"
-            node "$GITHUB_WORKSPACE/scripts/terraform-plan-inspection.mjs" assert-no-destructive-changes tfplan
-          )
-      - name: Terraform init catalog assets without remote backend
-        working-directory: infrastructure/digitalocean/catalog-assets
-        run: terraform init -backend=false
-
-      - name: Terraform validate catalog assets
-        working-directory: infrastructure/digitalocean/catalog-assets
-        run: terraform validate
+          bash scripts/terraform-offline-plan.sh infrastructure/digitalocean/platform -var=doks_ingress_target=203.0.113.10
+          cd "$RUNNER_TEMP/offline-plan/infrastructure/digitalocean/platform"
+          terraform show -json tfplan > tfplan.json
+          jq -e 'all(.planned_values.root_module.resources[]?; .type != "digitalocean_app")' tfplan.json >/dev/null
+          node "$GITHUB_WORKSPACE/scripts/terraform-plan-inspection.mjs" assert-no-destructive-changes tfplan
 
       - name: Terraform plan production catalog assets
-        run: |
-          tmp="$(mktemp -d)"
-          cp -R infrastructure/digitalocean/catalog-assets/. "$tmp/"
-          sed -i '/backend "s3" {}/d' "$tmp/versions.tf"
-          terraform -chdir="$tmp" init -backend=false
-          terraform -chdir="$tmp" plan -refresh=false -lock=false -out=tfplan
-
-      - name: Terraform init DOKS without remote backend
-        working-directory: infrastructure/digitalocean/doks
-        run: terraform init -backend=false
-
-      - name: Terraform format DOKS
-        working-directory: infrastructure/digitalocean/doks
-        run: terraform fmt -check -recursive
-
-      - name: Terraform validate DOKS
-        working-directory: infrastructure/digitalocean/doks
-        run: terraform validate
+        run: bash scripts/terraform-offline-plan.sh infrastructure/digitalocean/catalog-assets
 
       - name: Terraform plan production DOKS
         run: |
-          tmp="$(mktemp -d)"
-          cp -R infrastructure/digitalocean/doks/. "$tmp/"
-          sed -i '/backend "s3" {}/d' "$tmp/versions.tf"
-          terraform -chdir="$tmp" init -backend=false
-          terraform -chdir="$tmp" plan -refresh=false -lock=false -out=tfplan
-          (
-            cd "$tmp"
-            node "$GITHUB_WORKSPACE/scripts/terraform-plan-inspection.mjs" assert-no-destructive-changes tfplan --allow-file="$GITHUB_WORKSPACE/${DESTRUCTIVE_CHANGE_ALLOW_FILE}"
-          )
+          set -euo pipefail
+          bash scripts/terraform-offline-plan.sh infrastructure/digitalocean/doks
+          cd "$RUNNER_TEMP/offline-plan/infrastructure/digitalocean/doks"
+          node "$GITHUB_WORKSPACE/scripts/terraform-plan-inspection.mjs" assert-no-destructive-changes tfplan --allow-file="$GITHUB_WORKSPACE/${DESTRUCTIVE_CHANGE_ALLOW_FILE}"
 
   terraform-staging-plan:
     name: Terraform Staging Plan
@@ -1921,81 +1613,17 @@ jobs:
         with:
           terraform_wrapper: false
 
-      - name: Terraform init staging environment DNS without remote backend
-        working-directory: infrastructure/digitalocean/environment-dns
-        run: terraform init -backend=false
-
-      - name: Terraform format staging environment DNS
-        working-directory: infrastructure/digitalocean/environment-dns
-        run: terraform fmt -check -recursive
-
-      - name: Terraform validate staging environment DNS
-        working-directory: infrastructure/digitalocean/environment-dns
-        run: terraform validate
-
       - name: Terraform plan staging environment DNS
-        run: |
-          tmp="$(mktemp -d)"
-          cp -R infrastructure/digitalocean/environment-dns/. "$tmp/"
-          sed -i '/backend "s3" {}/d' "$tmp/versions.tf"
-          terraform -chdir="$tmp" init -backend=false
-          terraform -chdir="$tmp" plan -refresh=false -lock=false \
-            -var=doks_ingress_target=203.0.113.10 \
-            -out=tfplan
-
-      - name: Terraform init platform without remote backend
-        working-directory: infrastructure/digitalocean/platform
-        run: terraform init -backend=false
-
-      - name: Terraform validate platform
-        working-directory: infrastructure/digitalocean/platform
-        run: terraform validate
+        run: bash scripts/terraform-offline-plan.sh infrastructure/digitalocean/environment-dns -var=doks_ingress_target=203.0.113.10
 
       - name: Terraform plan staging platform
-        run: |
-          tmp="$(mktemp -d)"
-          cp -R infrastructure/digitalocean/platform/. "$tmp/"
-          sed -i '/backend "s3" {}/d' "$tmp/versions.tf"
-          terraform -chdir="$tmp" init -backend=false
-          terraform -chdir="$tmp" plan -refresh=false -lock=false \
-            -var=doks_ingress_target=203.0.113.10 \
-            -out=tfplan
-
-      - name: Terraform init catalog assets without remote backend
-        working-directory: infrastructure/digitalocean/catalog-assets
-        run: terraform init -backend=false
-
-      - name: Terraform validate catalog assets
-        working-directory: infrastructure/digitalocean/catalog-assets
-        run: terraform validate
+        run: bash scripts/terraform-offline-plan.sh infrastructure/digitalocean/platform -var=doks_ingress_target=203.0.113.10
 
       - name: Terraform plan staging catalog assets
-        run: |
-          tmp="$(mktemp -d)"
-          cp -R infrastructure/digitalocean/catalog-assets/. "$tmp/"
-          sed -i '/backend "s3" {}/d' "$tmp/versions.tf"
-          terraform -chdir="$tmp" init -backend=false
-          terraform -chdir="$tmp" plan -refresh=false -lock=false -out=tfplan
-
-      - name: Terraform init DOKS without remote backend
-        working-directory: infrastructure/digitalocean/doks
-        run: terraform init -backend=false
-
-      - name: Terraform format DOKS
-        working-directory: infrastructure/digitalocean/doks
-        run: terraform fmt -check -recursive
-
-      - name: Terraform validate DOKS
-        working-directory: infrastructure/digitalocean/doks
-        run: terraform validate
+        run: bash scripts/terraform-offline-plan.sh infrastructure/digitalocean/catalog-assets
 
       - name: Terraform plan staging DOKS
-        run: |
-          tmp="$(mktemp -d)"
-          cp -R infrastructure/digitalocean/doks/. "$tmp/"
-          sed -i '/backend "s3" {}/d' "$tmp/versions.tf"
-          terraform -chdir="$tmp" init -backend=false
-          terraform -chdir="$tmp" plan -refresh=false -lock=false -out=tfplan
+        run: bash scripts/terraform-offline-plan.sh infrastructure/digitalocean/doks
 
   terraform-observability-plan:
     name: Terraform Observability Plan
@@ -2024,42 +1652,13 @@ jobs:
         with:
           terraform_wrapper: false
 
-      - name: Terraform init observability without remote backend
-        working-directory: infrastructure/digitalocean/observability
-        run: terraform init -backend=false
-
-      - name: Terraform format observability
-        working-directory: infrastructure/digitalocean/observability
-        run: terraform fmt -check -recursive
-
-      - name: Terraform validate observability
-        working-directory: infrastructure/digitalocean/observability
-        run: terraform validate
-
       - name: Terraform plan shared observability
         run: |
           set -euo pipefail
-          plan_root="${RUNNER_TEMP}/chase-sets-observability-plan"
-          rm -rf "${plan_root}"
-          mkdir -p "${plan_root}/infrastructure/digitalocean" "${plan_root}/infrastructure/observability"
-          cp -R infrastructure/digitalocean/observability "${plan_root}/infrastructure/digitalocean/observability"
-          cp -R infrastructure/observability/stack "${plan_root}/infrastructure/observability/stack"
-          rm -rf "${plan_root}/infrastructure/digitalocean/observability/.terraform" "${plan_root}/infrastructure/digitalocean/observability/artifacts"
-          python - <<'PY'
-          from pathlib import Path
-
-          versions_path = Path("${{ runner.temp }}/chase-sets-observability-plan/infrastructure/digitalocean/observability/versions.tf")
-          versions = versions_path.read_text()
-          backend_block = '\n  backend "s3" {}\n'
-          if backend_block not in versions:
-              raise SystemExit("Expected observability backend block was not found.")
-          versions_path.write_text(versions.replace(backend_block, '\n'))
-          PY
-          terraform -chdir="${plan_root}/infrastructure/digitalocean/observability" init -backend=false
-          terraform -chdir="${plan_root}/infrastructure/digitalocean/observability" plan -refresh=false -lock=false -out=tfplan
+          bash scripts/terraform-offline-plan.sh infrastructure/digitalocean/observability
           plan_artifact="infrastructure/digitalocean/observability/artifacts/terraform-plans/observability-shared-tfplan.txt"
           mkdir -p "$(dirname "${plan_artifact}")"
-          terraform -chdir="${plan_root}/infrastructure/digitalocean/observability" show -no-color tfplan > "${plan_artifact}"
+          terraform -chdir="$RUNNER_TEMP/offline-plan/infrastructure/digitalocean/observability" show -no-color tfplan > "${plan_artifact}"
 
       - name: Upload shared observability Terraform plan
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -2081,6 +1680,7 @@ jobs:
       queue: max
     if: >
       always() &&
+      (github.event_name == 'pull_request' || needs['known-failure-guard'].result == 'success') &&
       needs['change-scope'].result == 'success' &&
       needs['change-scope'].outputs.preview_deploy_smoke_required == 'true' &&
       (needs['change-scope'].outputs.static_required != 'true' ||
@@ -2102,6 +1702,7 @@ jobs:
         needs['terraform-production-plan'].result == 'success'))
     environment: preview
     needs:
+      - known-failure-guard
       - change-scope
       - static-source
       - static
@@ -2116,8 +1717,6 @@ jobs:
       - terraform-staging-plan
       - terraform-production-plan
     env:
-      TF_IN_AUTOMATION: "true"
-      TF_INPUT: "false"
       TF_VAR_environment: preview
       TF_VAR_preview_identifier: pr-${{ github.event.pull_request.number }}
       TF_VAR_platform_image_repository: chase-sets-platform
@@ -2191,12 +1790,6 @@ jobs:
         with:
           install: true
 
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-        with:
-          terraform_wrapper: false
-        env:
-          NODE_OPTIONS: --no-deprecation
-
       - uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
         env:
           NODE_OPTIONS: --no-deprecation
@@ -2219,93 +1812,13 @@ jobs:
         id: image
         env:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-        run: |
-          set -euo pipefail
-          registry_name="$(doctl registry get --format Name --no-header 2>/dev/null | tr -d '[:space:]' || true)"
-          if [ -z "$registry_name" ]; then
-            doctl registry create "$DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK" --region nyc3
-            registry_name="$DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK"
-          fi
-
-          doctl registry login --expiry-seconds 3600
-          image="registry.digitalocean.com/${registry_name}/${PLATFORM_IMAGE_REPOSITORY}:${TF_VAR_platform_image_tag}"
-
-          # Reuse the native host from the nearest main release, as Platform Deploy does. The checkout
-          # is one commit deep, so fetch the few main commits before it. When no image is found, the
-          # missing tag only makes the build warn and start from cold.
-          git fetch --quiet --no-tags --depth=13 origin "$GITHUB_SHA" || true
-          cache_image="${image%:*}:none"
-          for commit in $(git rev-list --first-parent --skip=1 --max-count=12 HEAD); do
-            if docker buildx imagetools inspect "${image%:*}:${commit}" >/dev/null 2>&1; then
-              cache_image="${image%:*}:${commit}"
-              break
-            fi
-          done
-          echo "Build cache source: ${cache_image}"
-
-          node ./scripts/digitalocean-registry-gc-gate.mjs assert-writable \
-            --registry="$registry_name" \
-            --out="${RUNNER_TEMP}/preview-registry-gc-gate.json"
-          docker buildx build \
-            --pull \
-            --cache-from "type=registry,ref=${cache_image}" \
-            --push \
-            --tag "$image" \
-            .
-
-          digest="$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')"
-          echo "image=${image}" >> "$GITHUB_OUTPUT"
-          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
-          echo "Pushed ${image}@${digest}"
+          PREVIEW_IMAGE_TAG: ${{ env.TF_VAR_platform_image_tag }}
+        run: node ./scripts/build-preview-image.mjs
 
       - name: Configure preview Kubernetes context
-        working-directory: infrastructure/digitalocean/doks
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-        run: |
-          set -euo pipefail
-          ../../../scripts/terraform-init-with-retry.sh \
-            -backend-config=bucket=chase-sets-terraform-state \
-            -backend-config=key=doks/staging.tfstate \
-            -backend-config=region=us-east-1 \
-            -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}' \
-            -backend-config=skip_credentials_validation=true \
-            -backend-config=skip_metadata_api_check=true \
-            -backend-config=skip_region_validation=true \
-            -backend-config=skip_requesting_account_id=true \
-            -backend-config=use_path_style=true \
-            -backend-config=use_lockfile=true
-
-          kubeconfig="${RUNNER_TEMP}/chase-sets-preview.kubeconfig"
-          terraform output -raw kubeconfig > "$kubeconfig" || true
-          chmod 600 "$kubeconfig"
-
-          if ! KUBECONFIG="$kubeconfig" kubectl get namespace kube-system --request-timeout=15s >/dev/null 2>&1; then
-            echo "Terraform DOKS kubeconfig output did not contain a usable current-context; refreshing from DigitalOcean cluster identity." >&2
-            cluster_id="$(terraform output -raw cluster_id 2>/dev/null || true)"
-            cluster_name="$(terraform output -raw cluster_name 2>/dev/null || true)"
-            if [ -n "$cluster_id" ]; then
-              doctl kubernetes cluster kubeconfig show "$cluster_id" > "$kubeconfig"
-            elif [ -n "$cluster_name" ]; then
-              doctl kubernetes cluster kubeconfig show "$cluster_name" > "$kubeconfig"
-            else
-              echo "DOKS Terraform state does not expose cluster_id or cluster_name; cannot configure preview Kubernetes context." >&2
-              exit 1
-            fi
-            chmod 600 "$kubeconfig"
-          fi
-
-          current_context="$(KUBECONFIG="$kubeconfig" kubectl config current-context 2>/dev/null || true)"
-          if [ -z "$current_context" ]; then
-            echo "Preview Kubernetes kubeconfig is present but has no current context after Terraform and DigitalOcean refresh attempts." >&2
-            KUBECONFIG="$kubeconfig" kubectl config get-contexts || true
-            exit 1
-          fi
-
-          echo "KUBECONFIG=${kubeconfig}" >> "$GITHUB_ENV"
-          echo "Configured preview Kubernetes context: ${current_context}"
+        run: ./scripts/use-staging-cluster.sh
 
       - name: Reset preview namespace
         run: |
@@ -2325,59 +1838,35 @@ jobs:
           EBAY_APPLICATION_CLIENT_ID: ${{ secrets.EBAY_APPLICATION_CLIENT_ID || '' }}
           EBAY_APPLICATION_CLIENT_SECRET: ${{ secrets.EBAY_APPLICATION_CLIENT_SECRET || '' }}
           DEPLOYMENT_ENVIRONMENT: preview
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
-          TF_VAR_platform_internal_auth_secret: ${{ secrets.PLATFORM_INTERNAL_AUTH_SECRET }}
-          TF_VAR_platform_admin_email: ${{ secrets.PLATFORM_ADMIN_EMAIL }}
-          TF_VAR_platform_admin_password: ${{ secrets.PLATFORM_ADMIN_PASSWORD }}
-          TF_VAR_discord_invite_url: ${{ secrets.CHASE_SETS_DISCORD_INVITE_URL }}
-          TF_VAR_stripe_secret_key: ${{ secrets.STRIPE_SECRET_KEY }}
-          TF_VAR_stripe_publishable_key: ${{ secrets.STRIPE_PUBLISHABLE_KEY }}
-          TF_VAR_stripe_webhook_secret: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
-          TF_VAR_stripe_connect_webhook_secret: ${{ secrets.STRIPE_CONNECT_WEBHOOK_SECRET || secrets.STRIPE_WEBHOOK_SECRET }}
-          TF_VAR_easypost_api_key: ${{ secrets.EASYPOST_API_KEY }}
-          TF_VAR_voyage_api_key: ${{ secrets.VOYAGE_API_KEY || '' }}
-          TF_VAR_easypost_webhook_secret: ${{ secrets.EASYPOST_WEBHOOK_SECRET || '' }}
-          TF_VAR_google_social_login_client_id: ${{ secrets.GOOGLE_SOCIAL_LOGIN_CLIENT_ID || '' }}
-          TF_VAR_google_social_login_client_secret: ${{ secrets.GOOGLE_SOCIAL_LOGIN_CLIENT_SECRET || '' }}
-          TF_VAR_facebook_social_login_client_id: ${{ secrets.FACEBOOK_SOCIAL_LOGIN_CLIENT_ID || '' }}
-          TF_VAR_facebook_social_login_client_secret: ${{ secrets.FACEBOOK_SOCIAL_LOGIN_CLIENT_SECRET || '' }}
-          TF_VAR_ses_aws_access_key_id: ${{ secrets.SES_AWS_ACCESS_KEY_ID || '' }}
-          TF_VAR_ses_aws_secret_access_key: ${{ secrets.SES_AWS_SECRET_ACCESS_KEY || '' }}
-          TF_VAR_ses_source_arn: ${{ secrets.SES_SOURCE_ARN || '' }}
-          TF_VAR_scrydex_api_key: ${{ secrets.SCRYDEX_API_KEY || '' }}
-          TF_VAR_scrydex_team_id: ${{ secrets.SCRYDEX_TEAM_ID || '' }}
-        run: |
-          set -euo pipefail
-          export CATALOG_ASSET_S3_ACCESS_KEY_ID="${AWS_ACCESS_KEY_ID:-}"
-          export CATALOG_ASSET_S3_SECRET_ACCESS_KEY="${AWS_SECRET_ACCESS_KEY:-}"
-          export CHASE_SETS_DISCORD_INVITE_URL="${TF_VAR_discord_invite_url:-}"
-          export EASYPOST_API_KEY="${TF_VAR_easypost_api_key:-}"
-          export VOYAGE_API_KEY="${TF_VAR_voyage_api_key:-}"
-          export EASYPOST_WEBHOOK_SECRET="${TF_VAR_easypost_webhook_secret:-}"
-          export FACEBOOK_SOCIAL_LOGIN_CLIENT_ID="${TF_VAR_facebook_social_login_client_id:-}"
-          export FACEBOOK_SOCIAL_LOGIN_CLIENT_SECRET="${TF_VAR_facebook_social_login_client_secret:-}"
-          export GOOGLE_SOCIAL_LOGIN_CLIENT_ID="${TF_VAR_google_social_login_client_id:-}"
-          export GOOGLE_SOCIAL_LOGIN_CLIENT_SECRET="${TF_VAR_google_social_login_client_secret:-}"
-          export OTEL_EXPORTER_OTLP_HEADERS=""
-          export PLATFORM_ADMIN_EMAIL="${TF_VAR_platform_admin_email:-}"
-          export PLATFORM_ADMIN_PASSWORD="${TF_VAR_platform_admin_password:-}"
-          export PLATFORM_INTERNAL_AUTH_SECRET="${TF_VAR_platform_internal_auth_secret:-}"
-          export SCRYDEX_API_KEY="${TF_VAR_scrydex_api_key:-}"
-          export SCRYDEX_TEAM_ID="${TF_VAR_scrydex_team_id:-}"
-          export SES_AWS_ACCESS_KEY_ID="${TF_VAR_ses_aws_access_key_id:-}"
-          export SES_AWS_SECRET_ACCESS_KEY="${TF_VAR_ses_aws_secret_access_key:-}"
-          export SES_SOURCE_ARN="${TF_VAR_ses_source_arn:-}"
-          export STRIPE_CONNECT_WEBHOOK_SECRET="${TF_VAR_stripe_connect_webhook_secret:-}"
-          export STRIPE_PUBLISHABLE_KEY="${TF_VAR_stripe_publishable_key:-}"
-          export STRIPE_SECRET_KEY="${TF_VAR_stripe_secret_key:-}"
-          export STRIPE_WEBHOOK_SECRET="${TF_VAR_stripe_webhook_secret:-}"
-          export UCP_BUSINESS_SIGNING_KEY_ID="${TF_VAR_ucp_business_signing_key_id:-}"
-          export UCP_BUSINESS_SIGNING_ALG="${TF_VAR_ucp_business_signing_alg:-ES256}"
-          export UCP_BUSINESS_SIGNING_PRIVATE_JWK="${TF_VAR_ucp_business_signing_private_jwk:-}"
-          export UCP_BUSINESS_SIGNING_PREVIOUS_PUBLIC_JWKS="${TF_VAR_ucp_business_signing_previous_public_jwks:-[]}"
-
-          node ./scripts/platform-kubernetes-secret.mjs --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE"
+          CATALOG_ASSET_S3_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          CATALOG_ASSET_S3_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
+          PLATFORM_INTERNAL_AUTH_SECRET: ${{ secrets.PLATFORM_INTERNAL_AUTH_SECRET }}
+          PLATFORM_ADMIN_EMAIL: ${{ secrets.PLATFORM_ADMIN_EMAIL }}
+          PLATFORM_ADMIN_PASSWORD: ${{ secrets.PLATFORM_ADMIN_PASSWORD }}
+          CHASE_SETS_DISCORD_INVITE_URL: ${{ secrets.CHASE_SETS_DISCORD_INVITE_URL }}
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+          STRIPE_PUBLISHABLE_KEY: ${{ secrets.STRIPE_PUBLISHABLE_KEY }}
+          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
+          STRIPE_CONNECT_WEBHOOK_SECRET: ${{ secrets.STRIPE_CONNECT_WEBHOOK_SECRET || secrets.STRIPE_WEBHOOK_SECRET }}
+          EASYPOST_API_KEY: ${{ secrets.EASYPOST_API_KEY }}
+          VOYAGE_API_KEY: ${{ secrets.VOYAGE_API_KEY || '' }}
+          EASYPOST_WEBHOOK_SECRET: ${{ secrets.EASYPOST_WEBHOOK_SECRET || '' }}
+          GOOGLE_SOCIAL_LOGIN_CLIENT_ID: ${{ secrets.GOOGLE_SOCIAL_LOGIN_CLIENT_ID || '' }}
+          GOOGLE_SOCIAL_LOGIN_CLIENT_SECRET: ${{ secrets.GOOGLE_SOCIAL_LOGIN_CLIENT_SECRET || '' }}
+          FACEBOOK_SOCIAL_LOGIN_CLIENT_ID: ${{ secrets.FACEBOOK_SOCIAL_LOGIN_CLIENT_ID || '' }}
+          FACEBOOK_SOCIAL_LOGIN_CLIENT_SECRET: ${{ secrets.FACEBOOK_SOCIAL_LOGIN_CLIENT_SECRET || '' }}
+          SES_AWS_ACCESS_KEY_ID: ${{ secrets.SES_AWS_ACCESS_KEY_ID || '' }}
+          SES_AWS_SECRET_ACCESS_KEY: ${{ secrets.SES_AWS_SECRET_ACCESS_KEY || '' }}
+          SES_SOURCE_ARN: ${{ secrets.SES_SOURCE_ARN || '' }}
+          SCRYDEX_API_KEY: ${{ secrets.SCRYDEX_API_KEY || '' }}
+          SCRYDEX_TEAM_ID: ${{ secrets.SCRYDEX_TEAM_ID || '' }}
+          # A preview exports no telemetry and holds no business signing key.
+          OTEL_EXPORTER_OTLP_HEADERS: ""
+          UCP_BUSINESS_SIGNING_KEY_ID: ""
+          UCP_BUSINESS_SIGNING_ALG: ES256
+          UCP_BUSINESS_SIGNING_PRIVATE_JWK: ""
+          UCP_BUSINESS_SIGNING_PREVIOUS_PUBLIC_JWKS: "[]"
+        run: node ./scripts/platform-kubernetes-secret.mjs --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE"
 
       - name: Deploy preview Kubernetes release
         id: preview_deploy
@@ -2629,20 +2118,12 @@ jobs:
     # the real cluster preview above instead of this job.
     # `!cancelled()`, not `always()`: GitHub keeps an always() job running when a
     # newer push cancels this run, and the newer run cannot start until it ends.
-    # Unit tests run beside this job instead of before it. They rarely fail, and
-    # PR Required holds the merge on both.
-    if: >
-      !cancelled() &&
-      needs['change-scope'].result == 'success' &&
-      needs['change-scope'].outputs.compose_preview_smoke_required == 'true' &&
-      (needs['change-scope'].outputs.static_required != 'true' ||
-       (needs['static-source'].result == 'success' && needs.static.result == 'success')) &&
-      (needs['change-scope'].outputs.typecheck_required != 'true' || needs.typecheck.result == 'success')
+    # The static, type and unit checks run beside this job instead of before it:
+    # it uses nothing they produce, and waiting for them often made it the last
+    # job to finish. PR Required holds the merge on all of them.
+    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.compose_preview_smoke_required == 'true'
     needs:
       - change-scope
-      - static-source
-      - static
-      - typecheck
     uses: ./.github/workflows/platform-compose-boot-smoke.yml
     with:
       # github.sha is the same synthetic pull-request merge commit that the
@@ -2662,7 +2143,6 @@ jobs:
       - static
       - typecheck
       - unit-tests
-      - canonical-proof-sets
       - native-crate-tests
       - db-tests
       - e2e-tests
@@ -2671,7 +2151,6 @@ jobs:
       - corten-admin-browser
       - corten-public-browser
       - corten-pilot-check
-      - capture-hermetic-chromium
       - build
       - docker-image
       - workflow-lint
@@ -2688,9 +2167,6 @@ jobs:
           persist-credentials: false
 
       - name: Verify required jobs
-        env:
-          AC4_E2E_REQUIRED: ${{ needs['change-scope'].outputs.e2e_tests_required }}
-          AC4_E2E_SUITES_JSON: ${{ needs['change-scope'].outputs.e2e_suites_json }}
         run: |
           set -euo pipefail
 
@@ -2731,16 +2207,6 @@ jobs:
           require_job "Corten Admin Browser Tests" "${{ needs['corten-admin-browser'].result }}" "${{ needs['change-scope'].outputs.corten_admin_browser_required }}"
           require_job "Corten Public Browser Tests" "${{ needs['corten-public-browser'].result }}" "${{ needs['change-scope'].outputs.corten_public_browser_required }}"
           require_job "Corten Pilot Check" "${{ needs['corten-pilot-check'].result }}" "${{ needs['change-scope'].outputs.corten_pilot_check_required }}"
-          capture_required="$(node --input-type=module -e '
-          const required = process.env.AC4_E2E_REQUIRED;
-          const suites = JSON.parse(process.env.AC4_E2E_SUITES_JSON);
-          if (!["true", "false"].includes(required) || !Array.isArray(suites) ||
-              suites.some(suite => typeof suite !== "string" || suite.length === 0)) {
-            throw new Error("Capture Hermetic Chromium has unknown or missing selection");
-          }
-          console.log(required === "true" && suites.includes("tcgplayer_connector_extension"));
-          ')"
-          require_job "Capture Hermetic Chromium" "${{ needs['capture-hermetic-chromium'].result }}" "$capture_required"
           require_job "Build" "${{ needs.build.result }}" "${{ needs['change-scope'].outputs.build_required }}"
           require_job "Docker Image Build" "${{ needs['docker-image'].result }}" "${{ needs['change-scope'].outputs.docker_image_required }}"
           require_job "Workflow Lint" "${{ needs['workflow-lint'].result }}" "${{ needs['change-scope'].outputs.workflow_lint_required }}"
@@ -2756,14 +2222,6 @@ jobs:
           NATIVE_CRATES_JSON: ${{ needs['change-scope'].outputs.native_crates_json }}
           NATIVE_CRATE_TESTS_RESULT: ${{ needs['native-crate-tests'].result }}
         run: node ./scripts/lib/native-crate-test-scope.mjs require-result
-
-      - name: Verify canonical proof sets
-        env:
-          REQUIRED_PROOF_PATHS_JSON: ${{ needs['change-scope'].outputs.required_proof_paths_json }}
-          CHANGED_FILES_JSON: ${{ needs['change-scope'].outputs.changed_files_json }}
-          REQUIRED_PROOF_SELECTION_MODE: ${{ needs['change-scope'].outputs.required_proof_selection_mode }}
-          CANONICAL_PROOF_RESULT: ${{ needs['canonical-proof-sets'].result }}
-        run: node ./scripts/lib/context-proof-sets.mjs require-result
 
       - name: Summarize PR release status
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}

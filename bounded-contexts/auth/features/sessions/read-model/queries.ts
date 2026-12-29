@@ -30,6 +30,13 @@ export type SessionRow = Readonly<{
   updated_at: string;
 }>;
 
+/**
+ * A session past its expiry signs nobody in, whether or not Auth has recorded that it ended. Lists, their totals and
+ * status filters, and the session page all use this status.
+ */
+const EFFECTIVE_STATUS_SQL = `CASE WHEN sessions.status = 'active' AND sessions.expires_at <= now()
+                 THEN 'expired' ELSE sessions.status END`;
+
 /** `userId` lists exactly that user's sessions; `search` is a staff search across them. */
 export type SessionListParams = ListParams & Readonly<{ userId?: string }>;
 
@@ -45,7 +52,7 @@ export async function listSessions(db: PgQueryable, params: SessionListParams = 
   }
 
   if (params.status) {
-    conditions.push(`sessions.status = $${paramIndex}`);
+    conditions.push(`${EFFECTIVE_STATUS_SQL} = $${paramIndex}`);
     values.push(params.status);
     paramIndex += 1;
   }
@@ -83,7 +90,7 @@ export async function listSessions(db: PgQueryable, params: SessionListParams = 
             accounts.name AS account_name,
             sessions.available_account_ids,
             sessions.authentication_method,
-            sessions.status,
+            ${EFFECTIVE_STATUS_SQL} AS status,
             sessions.expires_at,
             sessions.started_at,
             sessions.updated_at
@@ -107,7 +114,7 @@ export async function getSession(db: PgQueryable, sessionId: string) {
             accounts.name AS account_name,
             sessions.available_account_ids,
             sessions.authentication_method,
-            sessions.status,
+            ${EFFECTIVE_STATUS_SQL} AS status,
             sessions.expires_at,
             sessions.started_at,
             sessions.updated_at

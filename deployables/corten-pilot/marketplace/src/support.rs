@@ -26,7 +26,7 @@
 //! | `GET /account/support/{id}?<place>` | the page, with what the last write did |
 //! | `POST /account/support/{id}` | `evidence`, `response`, `accept-offer`, `decline-offer`, `escalate`, `cancel`, `check-status` |
 use crate::recovery::attempt_text;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use corten::{
     http::{HeaderMap, StatusCode},
@@ -43,6 +43,7 @@ use crate::{
     app::{Shared, read_failed, sign_in, url},
     auth::{SupportMember, Viewer},
     cart_attempt::attempt_id,
+    clock::Clock,
     text::{Pilot, SupportMsg},
     views::{self, Layout},
 };
@@ -493,12 +494,24 @@ pub(crate) async fn page(
     let caller = config.platform.caller(&headers, config.proto, receipt.as_ref());
     let request = match caller.support_request(&id).await {
         Ok(request) => request,
+        // Saved, with the case's projection behind: the page says so and reads the case again (with the
+        // receipt, until it is too old to wait for).
+        Err(error) if receipt.is_some() && error.catching_up() => {
+            let (t, p): (SupportMsg, Pilot) = (req.t(), req.t());
+            let head = html! {
+                <meta name="robots" content="noindex">
+                <ReadAgain after={Duration::from_secs(2)} />
+            };
+            let view = html! { <views::SupportPending t={t} p={p} action={place.action.as_deref()} /> };
+            let title = p.support_pending_title();
+            return req.page(html! { <Layout req={&req} viewer={Some(&viewer)} title={title} head={head}>{view}</Layout> });
+        }
         Err(error) if error.status() == Some(StatusCode::NOT_FOUND) => {
             return Err(corten::Error::new(error).with_status(StatusCode::NOT_FOUND));
         }
         Err(error) => {
             let p: Pilot = req.t();
-            return read_failed(&req, Some(&viewer), error, receipt.is_some().then_some(p.load_unverified()));
+            return read_failed(&req, Some(&viewer), error, receipt.is_some().then_some(p.support_unverified()));
         }
     };
     draw(&req, &viewer, request, place.action, Said::default(), StatusCode::OK)
@@ -512,6 +525,7 @@ fn draw(
     said: Said,
     status: StatusCode,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let account = viewer.actor.account_id.as_str();
     let Some(role) = viewer_role(&request, account) else {
         return Err(corten::Error::new("not a participant").with_status(StatusCode::NOT_FOUND));
@@ -521,7 +535,7 @@ fn draw(
     let reference = &screen.request.display_reference;
     let title =
         if reference.is_empty() { t.route_meta_fallback_title().to_string() } else { t.route_meta_title(reference).to_string() };
-    let view = html! { <views::SupportPage t={t} p={req.t()} screen={&screen} /> };
+    let view = html! { <views::SupportPage t={t} p={req.t()} clock={clock} screen={&screen} /> };
     let page = html! { <Layout req={req} viewer={Some(viewer)} title={title.as_str()} head={()}>{view}</Layout> };
     if status == StatusCode::OK { req.screen(&screen, page) } else { req.page_with_status(status, page) }
 }

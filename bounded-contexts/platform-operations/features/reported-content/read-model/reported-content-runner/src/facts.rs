@@ -7,7 +7,9 @@ use crate::time::{self, Parsed};
 use crate::{Stop, bind};
 use chase_sets_projection_runner::js;
 use chase_sets_reported_content_facts::{Unread, instant};
-pub use chase_sets_reported_content_facts::{action_recorded, action_status, strict_ulid};
+pub use chase_sets_reported_content_facts::{
+    account_id, action_recorded, action_status, strict_ulid, support_request_id,
+};
 use serde_json::{Map, Value};
 
 type Data = Map<String, Value>;
@@ -86,6 +88,17 @@ pub fn closed(data: &Data, keys: &[&str]) -> Result<(), Stop> {
     refuse(data.len() != keys.len() || keys.iter().any(|key| !data.contains_key(*key)))
 }
 
+/// [`closed`], and the record Marketplace adds to a fact sent as an attempt.
+fn closed_or_recovered(data: &Data, keys: &[&str]) -> Result<(), Stop> {
+    match data.get("recovery") {
+        None => closed(data, keys),
+        Some(recovery) => {
+            refuse(!recovery.is_object() || data.len() != keys.len() + 1)?;
+            refuse(keys.iter().any(|key| !data.contains_key(*key)))
+        }
+    }
+}
+
 fn text<'a>(data: &'a Data, key: &str) -> Result<&'a str, Stop> {
     data.get(key).and_then(Value::as_str).ok_or(Stop::Poison)
 }
@@ -143,8 +156,8 @@ pub fn profile_report(data: &Data) -> Result<Report, Stop> {
     refuse(!version_one(data))?;
     refuse(text(data, "targetType")? != "account-profile")?;
     let report_id = ulid(data, "reportId", "rpt")?;
-    let target_id = ulid(data, "targetId", "acc")?;
-    let reporter = ulid(data, "reporterAccountId", "acc")?;
+    let target_id = checked(data, "targetId", account_id)?;
+    let reporter = checked(data, "reporterAccountId", account_id)?;
     refuse(reporter == target_id)?;
     let reason = text(data, "reason")?;
     refuse(!PROFILE_REASONS.contains(&reason))?;
@@ -171,7 +184,7 @@ pub fn version_one(data: &Data) -> bool {
 }
 
 pub fn marketplace_report(data: &Data) -> Result<Report, Stop> {
-    closed(
+    closed_or_recovered(
         data,
         &[
             "reportId",

@@ -8,8 +8,8 @@
   },
   "scripts": {
     "test": "vitest run --config ./tests/vitest.config.mjs",
-    "test:unit": "vitest run --config ./tests/vitest.config.mjs --exclude features/cart/read-model/seller-options-readiness.db.test.ts --exclude features/sessions/read-model/checkout-preview-lifecycle.db.test.ts --exclude tests/account-status.db.test.ts --exclude features/command-attempts/api/cart-attempt.db.test.ts --exclude features/command-attempts/api/sell-list-attempt.db.test.ts --exclude features/sessions/api/entry-attempt.db.test.ts --exclude features/sell-list/api/owner-read-lifecycle.db.test.ts --exclude features/sessions/integrations/payments/payment-summary-projection.db.test.ts",
-    "test:db": "vitest run --config ./tests/vitest.config.mjs features/cart/read-model/seller-options-readiness.db.test.ts features/sessions/read-model/checkout-preview-lifecycle.db.test.ts tests/account-status.db.test.ts features/command-attempts/api/cart-attempt.db.test.ts features/command-attempts/api/sell-list-attempt.db.test.ts features/sessions/api/entry-attempt.db.test.ts features/sell-list/api/owner-read-lifecycle.db.test.ts features/sessions/integrations/payments/payment-summary-projection.db.test.ts",
+    "test:unit": "vitest run --config ./tests/vitest.config.mjs --exclude \"**/*.db.test.*\"",
+    "test:db": "vitest run --config ./tests/vitest.config.mjs .db.test.",
     "test:watch": "vitest --config ./tests/vitest.config.mjs",
     "typecheck": "node ../../scripts/verify-typecheck.mjs --workspace=@chase-sets/checkout"
   },
@@ -23,6 +23,7 @@
   "types": "./index.ts",
   "dependencies": {
     "@chase-sets/product-measures": "workspace:*",
+    "@chase-sets/product-selection": "workspace:*",
     "@chase-sets/auth": "workspace:*",
     "@chase-sets/auth-context": "workspace:*",
     "@chase-sets/bounded-context-module": "workspace:*",
@@ -46,7 +47,7 @@
     "@chase-sets/postage-labels": "workspace:*",
     "@chase-sets/primitives": "workspace:*",
     "@chase-sets/settlement": "workspace:*",
-    "hono": "^4.13.16"
+    "hono": "^4.13.28"
   },
   "devDependencies": {
     "vitest": "^4.1.4"

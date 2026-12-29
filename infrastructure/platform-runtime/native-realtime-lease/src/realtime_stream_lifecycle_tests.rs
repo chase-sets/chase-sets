@@ -155,7 +155,7 @@ fn reservation() -> Plan {
 }
 
 fn release() -> Plan {
-    plan([(Command::Release(ID), Ok(Reply::Done))])
+    plan(released())
 }
 
 fn pool(plans: impl IntoIterator<Item = Plan>) -> (Pool, Arc<Fixture>) {

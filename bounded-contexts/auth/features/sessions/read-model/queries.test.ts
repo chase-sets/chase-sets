@@ -44,7 +44,8 @@ describe("session read-model queries", () => {
 
     await listSessions(db, { userId, status: "active" });
 
-    expect(calls[0]?.sql).toContain("WHERE sessions.user_id = $1 AND sessions.status = $2");
+    expect(calls[0]?.sql).toContain("WHERE sessions.user_id = $1 AND CASE WHEN");
+    expect(calls[0]?.sql).toContain("ELSE sessions.status END = $2");
     expect(calls[0]?.sql).not.toContain("ILIKE");
     expect(calls[0]?.values).toEqual([userId, "active"]);
   });

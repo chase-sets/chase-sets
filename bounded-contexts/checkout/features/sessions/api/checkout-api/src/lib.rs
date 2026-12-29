@@ -1,0 +1,49 @@
+//! The reads of a checkout that Checkout answers from its own tables alone: a Sell List and what a
+//! seller needs to confirm it, what a buyer's payment came to, and what became of a command. For the
+//! platform API's native host. README.md lists them and the database access they need.
+
+mod attempts;
+#[cfg(test)]
+mod incumbent_tests;
+mod offer_match;
+mod payments;
+mod routes;
+mod sell_list;
+
+pub use routes::CONTEXT;
+
+use chase_sets_api_mounts::{Answer, Failed, rows};
+use http::StatusCode;
+use serde_json::{Map, Value};
+
+/// The context, as events, databases and counters name it.
+const NAME: &str = "checkout";
+
+type Row = Map<String, Value>;
+
+/// A column that is never null.
+fn text<'a>(row: &'a Row, column: &str) -> Result<&'a str, Failed> {
+    let text = row.get(column).and_then(Value::as_str);
+    text.ok_or_else(rows::unread)
+}
+
+fn whole(row: &Row, column: &str) -> Result<i64, Failed> {
+    let whole = row.get(column).and_then(Value::as_i64);
+    whole.ok_or_else(rows::unread)
+}
+
+/// `mapSelectedOptions`: what is stored as anything but a list counts as none.
+fn listed_options(row: &mut Row) {
+    if let Some(options) = row.get_mut("selected_options")
+        && !options.is_array()
+    {
+        *options = Value::Array(Vec::new());
+    }
+}
+
+fn found(row: Option<Row>, missing: &str) -> Answer {
+    match row {
+        Some(row) => Answer::ok(row.into()),
+        None => Answer::error(StatusCode::NOT_FOUND, "not_found", missing),
+    }
+}

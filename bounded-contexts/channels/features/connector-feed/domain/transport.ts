@@ -42,6 +42,9 @@ export type ConnectorClaim = Readonly<{
   marketEvidence?: "required" | "granted";
   buyerMessages?: "required" | "granted";
   capabilities?: readonly ConnectorClaimCapability[];
+  /** The connector can send a letter's buyer the shipped message. Older connectors get the letter without one. */
+  letterMessages?: true;
+  /** Sent by installed extensions built before the canary was retired. Accepted, and it asks for nothing. */
   readyToShipCanary?: true;
   providerWindow?: ProviderWindow;
   maxOperations?: number;
@@ -131,6 +134,7 @@ export function assertConnectorClaim(value: unknown): asserts value is Connector
       "skuReads",
       "marketEvidence",
       "buyerMessages",
+      "letterMessages",
     ],
     "connector claim",
   );
@@ -155,6 +159,7 @@ export function assertConnectorClaim(value: unknown): asserts value is Connector
   )
     invalid();
   if (Object.hasOwn(value, "readyToShipCanary") && value.readyToShipCanary !== true) invalid();
+  if (Object.hasOwn(value, "letterMessages") && value.letterMessages !== true) invalid();
   if (!Object.hasOwn(value, "capabilities")) return;
   const capabilities = value.capabilities;
   if (

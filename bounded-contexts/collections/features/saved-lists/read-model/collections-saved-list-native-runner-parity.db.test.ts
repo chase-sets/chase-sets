@@ -415,6 +415,7 @@ it.skipIf(!config)(
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
       }
       const summary = async (db: PgQueryable, id: string) => (await rows(db)).summaries.find((r) => r.list_id === id);
+      const line = async (db: PgQueryable, id: string) => (await rows(db)).lines.find((r) => r.line_id === id);
       const order = async (db: PgQueryable, id: string) =>
         (await rows(db)).lines
           .filter((r) => r.list_id === id)
@@ -441,9 +442,7 @@ it.skipIf(!config)(
         // hold, and is reordered to the front, behind another line, with no
         // after line (also the front) and for an unknown line (which leaves a
         // gap); then it is renamed and made unlisted. list_b has a number
-        // title, adds a line id list_a already holds at a later version (line
-        // ids are one key, so the line is left alone and only the count
-        // refreshes) and is archived. list_c has a number line id and a text
+        // title and is archived. list_c has a number line id and a text
         // quantity and is created again, which zeroes its counts and keeps its
         // line. A line on a missing list is stored without a summary, and a
         // cover on one updates nothing. A creation on another context's
@@ -477,7 +476,6 @@ it.skipIf(!config)(
         await fact("details-changed", "list_a", { title: "Binder  \u00e9", description: "Trades", changedAt: at(12) });
         await fact("visibility-changed", "list_a", { visibility: "unlisted", changedAt: at(13) });
         await created("list_b", { title: 42, description: "x" });
-        await added("list_b", "ln_1", 9);
         await fact("archived", "list_b", { archivedAt: at(9) });
         await created("list_c");
         await added("list_c", 7, "4");
@@ -583,8 +581,10 @@ it.skipIf(!config)(
         // creation), a line without a product (a throw before any write), with
         // a zero quantity, with a product that is not an object, without
         // selected options or repeating a product already in the list, a null
-        // visibility, a text quantity change and an unparseable creation time.
-        // Each quarantines its stream while list_a keeps moving.
+        // visibility, a text quantity change, an unparseable creation time and
+        // a line id list_a holds, which the primary key keeps in one list.
+        // Each quarantines its stream while list_a keeps moving, and the line
+        // list_a holds stays as it was.
         await created("q1", { title: null });
         await created("q1");
         await created("q2");
@@ -609,10 +609,17 @@ it.skipIf(!config)(
           changedAt: at(4),
         });
         await created("q9", { createdAt: "not a time" });
+        await created("q10");
+        await added("q10", "ln_1", 9);
         await added("list_a", "ln_6", 2, 20);
+        const held = await line(native, "ln_1");
+        expect(held).toMatchObject({ list_id: "list_a", tracked_quantity: 5 });
         note("d", await probe());
         await ts();
         await parity();
+        expect(await line(native, "ln_1")).toEqual(held);
+        expect(await order(native, "q10")).toEqual([]);
+        expect(await summary(native, "q10")).toMatchObject({ line_count: 0, tracked_unit_count: "0" });
         note(
           "d-blocked",
           JSON.stringify((await quarantineDetail(native)).blocked.map((b) => [b.stream_id, b.deferred_event_count])),
@@ -687,30 +694,30 @@ it.skipIf(!config)(
       expect(receipts).toEqual([
         "empty=applied 0 0",
         // The type filter passes over one fact; the foreign stream's creation applies.
-        "a=applied 26 25",
+        "a=applied 25 24",
         "b-incumbent=1",
-        "b-native=applied 28 1",
+        "b-native=applied 27 1",
         "f-steps=reset,completed",
         "f-incumbent=completed",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
         "f-current=current",
-        "f-after=applied 28 0",
+        "f-after=applied 27 0",
         "g-steps=reset,completed",
-        "g-after=applied 28 0",
+        "g-after=applied 27 0",
         "h-rebuild=recovery stalled",
-        // Eight rejections and a throw, the creation q1 defers, the other
+        // Nine rejections and a throw, the creation q1 defers, the other
         // lists' facts and list_a's line.
-        "d=applied 48 20",
-        'd-blocked=[["collections.saved-list-q1",1],["collections.saved-list-q2",0],["collections.saved-list-q3",0],["collections.saved-list-q4",0],["collections.saved-list-q5",0],["collections.saved-list-q6",0],["collections.saved-list-q7",0],["collections.saved-list-q8",0],["collections.saved-list-q9",0]]',
+        "d=applied 49 22",
+        'd-blocked=[["collections.saved-list-q1",1],["collections.saved-list-q10",0],["collections.saved-list-q2",0],["collections.saved-list-q3",0],["collections.saved-list-q4",0],["collections.saved-list-q5",0],["collections.saved-list-q6",0],["collections.saved-list-q7",0],["collections.saved-list-q8",0],["collections.saved-list-q9",0]]',
         "d-retry=still blocked",
         "d-retry-none=already resolved",
         "d-retry-incumbent=still-blocked",
         "c-native=page refused",
         "c-incumbent=1",
-        "c-resume=applied 49 0",
+        "c-resume=applied 50 0",
         "o-native=page refused",
         "o-incumbent=1",
-        "o-resume=applied 50 0",
+        "o-resume=applied 51 0",
         // The replay stops at the first stalled fact; the incumbent's at the blocked streams.
         "e-steps=reset,recovery database error",
         "e-incumbent=Projection group 'collections.collections-saved-list-projection' cannot complete rebuild with blocked streams.",

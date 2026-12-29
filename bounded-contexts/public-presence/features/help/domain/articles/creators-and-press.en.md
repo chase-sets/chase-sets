@@ -5,7 +5,7 @@ title: Creator and press fact sheet
 description: "One page for creators and press: what Chase Sets is, how access works, the draft Founders offer, live marketplace fees, and Order Protection."
 audience: buyer
 category: getting-started
-reviewedAt: "2026-07-12"
+reviewedAt: "2026-12-25"
 citedPolicies: ["commercial-terms.marketplace-sales-fee-schedule", "commercial-terms.checkout-processing-fee"]
 relatedFlows: []
 claimCategories: ["fees", "protection"]
@@ -66,4 +66,4 @@ Chase Sets is founder-built: the founder buys, sells, and ships trading cards hi
 
 ## Creator and press contact
 
-Email [support@chasesets.com](mailto:support@chasesets.com) for creator partnerships, press questions, screenshots, logo files, and interview requests, or use the [contact page](/contact). Chase Sets does not publish user or sales counts during prelaunch, so please do not cite traction numbers from third parties.
+Email [support@chasesets.com](mailto:support@chasesets.com) for creator partnerships, press questions, screenshots, logo files, and interview requests, or use the [contact page](/contact). Apart from a rounded waitlist count on the home page, Chase Sets does not publish user or sales counts during prelaunch, so please do not cite traction numbers from third parties.

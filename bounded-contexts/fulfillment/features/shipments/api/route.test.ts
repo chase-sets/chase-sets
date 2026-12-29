@@ -14,6 +14,8 @@ import {
   createAccountSaleShipmentRoutes,
   createPostageProviderWebhookRoutes,
 } from "./route";
+import { FulfillmentDomainError, ShipmentAdmissionBusyError, assertNever } from "../domain/common";
+import { FulfillmentMutationConflictError, ShipmentHistoryPoisonedError } from "../domain/mutation-attempt";
 import { createFulfillmentShipmentRuntime, type FulfillmentShipmentServices } from "./runtime";
 
 const MUTATION_HEADERS = {
@@ -61,7 +63,15 @@ function createServices(): FulfillmentShipmentServices {
       storedEvents: [],
     })),
     createShipmentForReadyOrder: vi.fn(async () => ({ shipmentId: "shp_1" as never })),
-    cancelShipmentForCancelledOrder: vi.fn(async () => ({ shipmentId: "shp_1" as never, version: 2 })),
+    retryUnmatchedCarrierEvents: vi.fn(async () => ({
+      checked: 0,
+      settled: 0,
+      waiting: 0,
+      givenUp: 0,
+      failed: 0,
+      problems: [],
+    })),
+    cancelShipmentForCancelledOrder: vi.fn(async () => ({ shipmentIds: ["shp_1" as never] })),
     startPackingShipment: vi.fn(async () => ({ shipmentId: "shp_1", version: 2 })),
     confirmPackingLine: vi.fn(async () => ({ shipmentId: "shp_1", version: 3 })),
     unconfirmPackingLine: vi.fn(async () => ({ shipmentId: "shp_1", version: 4 })),
@@ -92,6 +102,7 @@ function createServices(): FulfillmentShipmentServices {
       commandKind: null,
       result: null,
       actions: ["refresh-status"],
+      commitReceipt: { eventId: "evt_latest", globalPosition: "7" },
     })),
     processPostageProviderWebhook: vi.fn(async () => ({
       status: "recorded" as const,
@@ -227,6 +238,9 @@ describe("fulfillment shipment routes", () => {
     });
 
     expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      commitReceipt: { eventId: "evt_latest", globalPosition: "7" },
+    });
     expect(services.recoverShipmentMutation).toHaveBeenCalledWith(
       {
         shipmentId: "shp_1",
@@ -239,6 +253,74 @@ describe("fulfillment shipment routes", () => {
       expect(mutation).not.toHaveBeenCalled();
     }
   });
+
+  describe("what a refused or failed request says", () => {
+    const seller = {
+      sessionId: "ses_1",
+      tenantId: "tnt_identity",
+      userId: "usr_seller",
+      accountId: "acc_seller",
+      membershipId: "mbr_1",
+      roleKey: "owner",
+      permissions: ["fulfillment.view", "fulfillment.manage"],
+    };
+    const failed = "Something went wrong on our side. Try again, and contact support if it keeps happening.";
+    const answers = async (error: unknown) => {
+      const fail = vi.fn(async () => Promise.reject(error));
+      const app = buildSellerApp({
+        actor: seller,
+        services: { ...createServices(), recoverShipmentMutation: fail, startPackingShipment: fail },
+      });
+      const shipment = "/account/sales/shipments/shp_1";
+      return [
+        await app.request(`${shipment}/mutation-recovery`, { headers: MUTATION_HEADERS }),
+        await app.request(`${shipment}/packing/start`, { method: "POST", headers: MUTATION_HEADERS, body: "{}" }),
+      ];
+    };
+
+    it.each([
+      new FulfillmentDomainError("Shipment not found."),
+      new ShipmentAdmissionBusyError(),
+      new ShipmentHistoryPoisonedError(),
+      new FulfillmentMutationConflictError(),
+    ])("tells a refusal in its own words: $message", async (error) => {
+      const [recovery, start] = await answers(error);
+      expect([recovery!.status, start!.status]).toEqual([409, 400]);
+      for (const response of [recovery!, start!]) {
+        await expect(response.json()).resolves.toMatchObject({ error: { message: error.message } });
+      }
+    });
+
+    it.each([
+      ["a failed read", () => new Error('canceling statement on "fulfillment_shipments"')],
+      ["a mistake in our code", () => new TypeError("Cannot read properties of undefined")],
+      [
+        "a stored event this release does not know",
+        () => {
+          try {
+            return assertNever({ type: "fulfillment.shipment.repainted", data: { name: "Ada" } } as never);
+          } catch (error) {
+            return error;
+          }
+        },
+      ],
+    ])("answers %s in general words and logs it", async (_name, make) => {
+      const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      try {
+        const error = make();
+        const [recovery, start] = await answers(error);
+        expect([recovery!.status, start!.status]).toEqual([409, 400]);
+        for (const response of [recovery!, start!]) {
+          await expect(response.json()).resolves.toMatchObject({ error: { message: failed } });
+        }
+        expect(consoleError).toHaveBeenCalledTimes(2);
+        expect(consoleError).toHaveBeenCalledWith("A shipment request failed on our side.", error);
+      } finally {
+        consoleError.mockRestore();
+      }
+    });
+  });
+
   it("answers the seller's command center for the current account and needs fulfillment.view", async () => {
     const services = createServices();
     const seller = {
@@ -923,6 +1005,73 @@ describe("fulfillment shipment routes", () => {
     );
   });
 
+  it.each([
+    [
+      new TypeError("Cannot read properties of undefined (reading 'find')"),
+      "Something went wrong on our side. Try again, and contact support if it keeps happening.",
+    ],
+    [new FulfillmentDomainError("Shipment not found."), "Shipment not found."],
+  ])("answers a mistake in our code in plain words and a refusal in its own: %s", async (error, message) => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const services = createServices();
+    vi.mocked(services.purchaseUspsLabel).mockRejectedValueOnce(error);
+    const app = buildSellerApp({
+      actor: {
+        sessionId: "ses_1",
+        tenantId: "tnt_identity",
+        userId: "usr_seller",
+        accountId: "acc_seller",
+        membershipId: "mbr_1",
+        roleKey: "owner",
+        permissions: ["fulfillment.view", "fulfillment.manage"],
+      },
+      services,
+    });
+
+    const response = await app.fetch(
+      new Request("http://fulfillment.test/account/sales/shipments/shp_1/label/purchase", {
+        method: "POST",
+        headers: MUTATION_HEADERS,
+        body: "{}",
+      }),
+    );
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({ error: { message } });
+    expect(logged.mock.calls.map((call) => call[1])).toEqual(error instanceof TypeError ? [error] : []);
+    logged.mockRestore();
+  });
+
+  it("leaves the USPS service to the package when the request names none", async () => {
+    const services = createServices();
+    const app = buildSellerApp({
+      actor: {
+        sessionId: "ses_1",
+        tenantId: "tnt_identity",
+        userId: "usr_seller",
+        accountId: "acc_seller",
+        membershipId: "mbr_1",
+        roleKey: "owner",
+        permissions: ["fulfillment.view", "fulfillment.manage"],
+      },
+      services,
+    });
+
+    const response = await app.fetch(
+      new Request("http://fulfillment.test/account/sales/shipments/shp_1/label/purchase", {
+        method: "POST",
+        headers: MUTATION_HEADERS,
+        body: "{}",
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(services.purchaseUspsLabel).toHaveBeenCalledWith(
+      expect.objectContaining({ shipmentId: "shp_1", serviceLevel: null }),
+      expect.any(Object),
+    );
+  });
+
   it("accepts provider postage webhooks without account authentication", async () => {
     const services = createServices();
     const app = new Hono();
@@ -989,8 +1138,25 @@ describe("fulfillment shipment routes", () => {
     await expect(response.json()).resolves.toEqual({
       error: {
         code: "postage_webhook_processing_failed",
-        message: "simulated postage webhook commit conflict",
+        message: "Something went wrong on our side. Try again, and contact support if it keeps happening.",
       },
     });
+  });
+
+  it("tells the provider why a webhook could not be verified", async () => {
+    const message = "EasyPost webhook signature verification failed.";
+    const app = new Hono();
+    app.route(
+      "/api/fulfillment/provider",
+      createPostageProviderWebhookRoutes({
+        ...createServices(),
+        processPostageProviderWebhook: vi.fn(async () => Promise.reject(new Error(message))),
+      }),
+    );
+
+    const response = await app.request("/api/fulfillment/provider/postage/webhooks", { method: "POST", body: "{}" });
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error: { code: "postage_webhook_rejected", message } });
   });
 });

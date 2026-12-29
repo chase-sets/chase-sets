@@ -11,7 +11,7 @@ import { createPostgresNotificationOutbox } from "@chase-sets/notification-outbo
 import { createPolicyRuntime, type PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import { createOrderingAccountRuntime } from "../account-support/runtime";
 import { createOrderingOrderRuntime } from "../../features/orders/api/runtime";
-import type { TaxQuoteResolver } from "../../features/orders/api/runtime";
+import type { CheckoutHoldReader, TaxQuoteResolver } from "../../features/orders/api/runtime";
 import { createPostagePolicyRuntime } from "../../features/postage-policies/api/runtime";
 import { defaultShippingQuotePolicy, type ShippingQuotePolicy } from "../../features/orders/domain/policies";
 import { shippingRatesPolicy } from "../../features/orders/domain/shipping-rates";
@@ -27,6 +27,8 @@ export type OrderingServiceOptions = Readonly<{
   taxQuoteResolver?: TaxQuoteResolver;
   notificationOutbox?: NotificationOutbox;
   authenticityFeePolicyResolver?: AuthenticityFeePolicyResolver;
+  /** A checkout's own holds, from Checkout; without it a checkout's own hold reduces its stock. */
+  checkoutHoldReader?: CheckoutHoldReader;
   /** Where Listing photos are served from now, so order photo galleries follow the public photo URL rule. */
   listingPhotoDelivery?: ListingPhotoDelivery;
   /**
@@ -73,6 +75,7 @@ export function createOrderingServices(pool: PgTransactionalPool, options: Order
     taxQuoteResolver: options.taxQuoteResolver,
     notificationOutbox,
     authenticityFeePolicyResolver: options.authenticityFeePolicyResolver,
+    checkoutHoldReader: options.checkoutHoldReader,
     inventoryCleanupAuthority,
     listingPhotoDelivery: options.listingPhotoDelivery,
   });

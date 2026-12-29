@@ -31,6 +31,7 @@ import {
   buildMarketplaceCatalogProjectionHandlers,
   buildMarketplaceInventoryProjectionHandlers,
 } from "./features/listings/integrations/supply/supply-projection";
+import { buildMarketplaceCatalogPictureProjectionHandlers } from "./features/listings/integrations/catalog/catalog-picture";
 import { buildListingStockReactionHandlers } from "./features/listings/integrations/supply/listing-stock-reaction";
 import { buildMarketplaceSettlementNegativeBalanceProjectionHandlers } from "./features/listings/integrations/settlement/negative-balance-projection";
 import { buildMarketplaceListingProjectionHandlers } from "./features/listings/read-model/projection";
@@ -169,6 +170,8 @@ const baseModule = defineBoundedContextModule<MarketplaceServices, PgTransaction
         manifest: marketplaceContextManifest,
         handlers: {
           "catalog.marketplace-catalog-item-projection": () => buildMarketplaceCatalogProjectionHandlers(services.db),
+          "catalog.marketplace-catalog-picture-projection": () =>
+            buildMarketplaceCatalogPictureProjectionHandlers(services.db),
           "catalog.marketplace-listing-projection": () => buildMarketplaceListingProjectionHandlers(services.db),
           "identity.marketplace-identity-account-projection": () => accountProjectionHandlers,
           "inventory.marketplace-inventory-supply-projection": () =>

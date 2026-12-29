@@ -14,14 +14,23 @@ const DEFAULT_WINDOW_DAYS = 7;
 
 function createReviewModerationTargetDbStub(
   reviews: Readonly<
-    Record<string, Readonly<{ subject_account_id: string; status: string; revealed_at: string | null; held: boolean }>>
+    Record<
+      string,
+      Readonly<{
+        author_account_id?: string;
+        subject_account_id: string;
+        status: string;
+        revealed_at: string | null;
+        held: boolean;
+      }>
+    >
   >,
 ): PgQueryable {
   return {
     query: vi.fn(async (_sql: string, params: readonly unknown[] = []) => {
       const reviewId = String(params[0]);
       const row = reviews[reviewId];
-      return { rows: row ? [{ review_id: reviewId, ...row }] : [] };
+      return { rows: row ? [{ review_id: reviewId, author_account_id: "acc_author", ...row }] : [] };
     }),
   } as unknown as PgQueryable;
 }
@@ -813,6 +822,35 @@ describe("Marketplace review report", () => {
     ).rejects.toThrow("has not been revealed yet");
   });
 
+  it("rejects a report on a review the reporter wrote, and records nothing", async () => {
+    const { eventStore, allEvents } = createInMemoryEventStore();
+    const db = createReviewModerationTargetDbStub({
+      rev_own: {
+        author_account_id: "acc_reporter",
+        subject_account_id: "acc_seller",
+        status: "active",
+        revealed_at: "2026-07-01T00:00:00.000Z",
+        held: false,
+      },
+    });
+    const reports = createMarketplaceReportRuntime({ eventStore, db });
+
+    await expect(
+      reports.reportReview(
+        {
+          attemptId: "own_review_report_attempt_0001",
+          reviewId: "rev_own",
+          reporterAccountId: "acc_reporter",
+          reporterUserId: "usr_reporter",
+          reason: "other",
+          details: null,
+          sourceRoutePath: "/accounts/acc_seller/reviews",
+        },
+        context,
+      ),
+    ).rejects.toThrow("Accounts cannot report a review they wrote.");
+    expect(allEvents).toEqual([]);
+  });
   it("rejects reporting a held review even when its stored content was previously revealed", async () => {
     const { eventStore } = createInMemoryEventStore();
     const db = createReviewModerationTargetDbStub({

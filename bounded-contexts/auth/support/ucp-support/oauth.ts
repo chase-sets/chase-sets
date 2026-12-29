@@ -1,9 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lookup as lookupDns } from "node:dns/promises";
 import type { LookupAddress } from "node:dns";
 import type { IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { BlockList, isIP } from "node:net";
 import type {
   LinkedPlatformAuthorizationRow,
   RevocationBinding,
@@ -33,14 +31,26 @@ import {
 } from "@chase-sets/platform-runtime/agent-guardrails";
 import type { AgentGrantActivityDirectory } from "@chase-sets/platform-runtime/mcp-audit-log";
 import { resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
+import { pinnedRequestOptions, resolveOutboundDestination } from "@chase-sets/platform-runtime/outbound-destination";
 import { createId, type AccountId } from "@chase-sets/primitives/typed-ids";
 import { DEFAULT_AUTH_SECURITY_LIFETIMES_MS } from "../../features/sessions/domain/auth-flow";
+import { evidenceOf, isEndedByFirstProof, readSignInClock } from "../auth-support/store";
 import { isGuestCheckoutActor } from "../runtime-support/runtime";
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
 import type { UcpOAuthAuthServices } from "./oauth-services";
+import {
+  AGENT_WEBHOOK_PROBLEM_DELIVERIES,
+  agentWebhookDeliveryProblem,
+} from "./agent-webhooks/agent-webhook-delivery-problem";
 import type { AgentWebhookOutbox } from "./agent-webhooks/agent-webhook-outbox";
 import { generateAgentWebhookSigningSecret, previewAgentWebhookSigningSecret } from "./agent-webhooks/webhook-signing";
-import { parseWebhookConfiguration, parseWebhookRegistration } from "./agent-webhooks/agent-webhook-registration";
+import {
+  agentWebhookLoopbackAllowed,
+  isAcceptedAgentWebhookCallbackUrl,
+  parseWebhookConfiguration,
+  parseWebhookRegistration,
+  type AgentWebhookCallbackPolicy,
+} from "./agent-webhooks/agent-webhook-registration";
 
 const consentSchemaStatements = [
   `CREATE TABLE IF NOT EXISTS identity_ucp_oauth_consent_requests (
@@ -131,6 +141,8 @@ export type UcpOAuthRoutesOptions = Readonly<{
   agentGrantActivity?: AgentGrantActivityDirectory;
   /** Auth-owned delivery summaries for the connected-agent endpoint and ops consumers. */
   agentWebhookOutbox?: AgentWebhookOutbox;
+  /** Accept loopback webhook callbacks. Defaults to the deployment environment: local development only. */
+  allowLoopbackWebhookCallbacks?: boolean;
 }>;
 
 export const MAX_CLIENT_METADATA_URL_LENGTH = 2048;
@@ -161,37 +173,6 @@ export const UCP_OAUTH_SCOPE_FAMILIES = AGENT_OAUTH_COMMERCE_SCOPE_FAMILIES;
 
 type CimdRequest = (...args: Parameters<typeof httpsRequest>) => ReturnType<typeof httpsRequest>;
 
-const cimdSpecialUse = new BlockList();
-for (const [address, prefix] of [
-  ["0.0.0.0", 8],
-  ["10.0.0.0", 8],
-  ["100.64.0.0", 10],
-  ["127.0.0.0", 8],
-  ["169.254.0.0", 16],
-  ["172.16.0.0", 12],
-  ["192.0.0.0", 24],
-  ["192.0.2.0", 24],
-  ["192.168.0.0", 16],
-  ["198.18.0.0", 15],
-  ["198.51.100.0", 24],
-  ["203.0.113.0", 24],
-  ["224.0.0.0", 4],
-  ["240.0.0.0", 4],
-] as const) {
-  cimdSpecialUse.addSubnet(address, prefix, "ipv4");
-}
-for (const [address, prefix] of [
-  ["::", 128],
-  ["::1", 128],
-  ["fc00::", 7],
-  ["fe80::", 10],
-  ["ff00::", 8],
-] as const) {
-  cimdSpecialUse.addSubnet(address, prefix, "ipv6");
-}
-const cimdGlobalV6 = new BlockList();
-cimdGlobalV6.addSubnet("2000::", 3, "ipv6");
-
 type AuthorizationCodeRow = Readonly<{
   code_id: string;
   client_id: string;
@@ -204,6 +185,7 @@ type AuthorizationCodeRow = Readonly<{
   code_challenge: string;
   code_challenge_method: string;
   expires_at: string;
+  created_at?: Date | string;
 }>;
 
 type OAuthClientMetadata = Readonly<{
@@ -324,6 +306,9 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
       (marketplaceUrl.protocol === "http:" && isLocalHost(marketplaceUrl.hostname)))
       ? marketplaceUrl.origin
       : undefined;
+  const webhookCallbackPolicy: AgentWebhookCallbackPolicy = {
+    allowLoopback: options.allowLoopbackWebhookCallbacks ?? agentWebhookLoopbackAllowed(),
+  };
 
   // The continuation stays a path: sign-in only returns to paths on its own site, and the
   // marketplace ingress sends its /ucp/oauth/authorize to this API.
@@ -355,7 +340,7 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
       return c.json({ error: "invalid_client_metadata", error_description: metadataResult.error }, 400);
     }
 
-    const webhookResult = parseWebhookRegistration(body);
+    const webhookResult = parseWebhookRegistration(body, webhookCallbackPolicy);
     if (!webhookResult.ok) {
       return c.json({ error: "invalid_client_metadata", error_description: webhookResult.error }, 400);
     }
@@ -651,6 +636,10 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
         expiresAt,
       ],
     );
+    // A first proof deletes the codes it finds; one recorded before this code was stored is found here.
+    if (await isEndedByFirstProof(options.auth.db, actor.userId, actor.authenticatedAt ?? null)) {
+      return c.json({ error: "login_required" }, 401);
+    }
 
     redirect.searchParams.set("code", code);
     return c.redirect(redirect.toString(), 302);
@@ -694,7 +683,8 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
 
     const accessToken = options.auth.auth.issueOpaqueToken("ucp_at");
     const refreshToken = options.auth.auth.issueOpaqueToken("ucp_rt");
-    const now = new Date();
+    // By the clock a first proof is recorded by, because the proof ends the grants made up to it.
+    const now = new Date(await readSignInClock(options.auth.db));
     const tokenLifetimes = options.auth.securityLifetimes ?? DEFAULT_AUTH_SECURITY_LIFETIMES_MS;
     const accessTokenExpiresAt = new Date(now.getTime() + tokenLifetimes.ucpAccessTokenTtlMs).toISOString();
     const refreshTokenExpiresAt = new Date(now.getTime() + tokenLifetimes.ucpRefreshTokenTtlMs).toISOString();
@@ -716,6 +706,24 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
       absoluteExpiresAt,
       grantedAt: now.toISOString(),
     });
+    // The first proof deletes unused codes and ends the grants it finds. One recorded between this code's use and the
+    // grant found neither, so the grant is taken back here, before anybody holds its tokens.
+    if (await isEndedByFirstProof(options.auth.db, codeRow.user_id, evidenceOf(codeRow).since)) {
+      const tokenHash = options.auth.auth.hashSecret(refreshToken);
+      const withMode =
+        options.agentGrantRevocations?.withMode ?? (async <T>(work: (active: boolean) => Promise<T>) => work(false));
+      await withMode((activated) =>
+        activated
+          ? revokeActivatedGrant(
+              options,
+              authorization,
+              tokenHash,
+              legacyRevocationAttempt([authorization.account_id, authorization.authorization_id, tokenHash]),
+            )
+          : options.linkedPlatformAuthorizations.revokeToken(tokenHash, new Date().toISOString()),
+      );
+      return c.json({ error: "invalid_grant", error_description: "Authorization code is invalid or expired." }, 400);
+    }
 
     return c.json({
       access_token: accessToken,
@@ -784,31 +792,8 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
           body,
           legacyRevocationAttempt([authorization.account_id, authorization.authorization_id, tokenHash]),
         );
-        const context = createAgentGrantRevocationContext(authorization.account_id as AccountId);
-        const binding: RevocationBinding = {
-          attemptId,
-          tenantId: context.tenantId,
-          accountId: authorization.account_id,
-          grantId: authorization.authorization_id,
-          userId: context.audit.performedByUserId,
-          sessionId: tokenHash,
-          provenance: "token",
-          reason: "token_revocation",
-          intent: "revoke",
-          contractVersion: 1,
-        };
-        const state = await options.agentGrantRevocations!.admit(binding, context);
-        if (!state) return c.json({ error: "temporarily_unavailable" }, 503);
-        await resumeAgentGrantRevocation(
-          {
-            advance: options.agentGrantRevocations!.advance,
-            cleanup: options.revokeStoredPaymentMethodsForAgentGrant,
-            exclude: options.agentWebhookOutbox?.excludeRevokedGrant,
-          },
-          state,
-          context,
-        );
-        return c.body(null, 200);
+        const revoked = await revokeActivatedGrant(options, authorization, tokenHash, attemptId);
+        return revoked ? c.body(null, 200) : c.json({ error: "temporarily_unavailable" }, 503);
       } catch {
         return c.json({ error: "temporarily_unavailable" }, 503);
       }
@@ -896,7 +881,7 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
         resource_uri: item.resourceUri,
         audit_event_name: item.auditEventName,
         target_type: item.targetType,
-        reason: item.reason,
+        reason_code: item.reasonCode,
         limit_kind: item.limitKind,
       })),
       total: page.total,
@@ -921,7 +906,22 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
     if (!client) {
       return c.json({ error: "not_found", error_description: "The OAuth client registration no longer exists." }, 404);
     }
-    return c.json({ webhook: webhookConfigurationToJson(client) });
+    const webhook = webhookConfigurationToJson(client, webhookCallbackPolicy);
+    if (!webhook) return c.json({ webhook });
+    const deliveries = await options.agentWebhookOutbox?.listForClient(
+      authorization.client_id,
+      AGENT_WEBHOOK_PROBLEM_DELIVERIES,
+      actor.accountId,
+    );
+    return c.json({
+      webhook: {
+        ...webhook,
+        delivery_problem: agentWebhookDeliveryProblem(deliveries ?? [], {
+          url: webhook.callback_url,
+          savedAt: webhook.signing_secret_created_at,
+        }),
+      },
+    });
   });
 
   app.put("/authorizations/:id/webhook", async (c) => {
@@ -935,7 +935,7 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
       return c.json({ error: "not_found", error_description: "No linked agent grant matches this account." }, 404);
     }
 
-    const parsed = parseWebhookConfiguration(readObject(await c.req.json().catch(() => null)));
+    const parsed = parseWebhookConfiguration(readObject(await c.req.json().catch(() => null)), webhookCallbackPolicy);
     if (!parsed.ok) {
       return c.json({ error: "invalid_request", error_description: parsed.error }, 400);
     }
@@ -1208,10 +1208,12 @@ async function resolveWebhookClient(
   return result.rows[0] ?? null;
 }
 
-function webhookConfigurationToJson(client: WebhookClientRow) {
+function webhookConfigurationToJson(client: WebhookClientRow, policy: AgentWebhookCallbackPolicy) {
   return client.webhook_callback_url
     ? {
         callback_url: client.webhook_callback_url,
+        // False for a stored callback the sender does not deliver to; saving an accepted URL replaces it.
+        callback_url_accepted: isAcceptedAgentWebhookCallbackUrl(client.webhook_callback_url, policy),
         signing_secret_preview: client.webhook_signing_secret
           ? previewAgentWebhookSigningSecret(client.webhook_signing_secret)
           : null,
@@ -1371,6 +1373,40 @@ async function refreshAccessToken(c: Context, options: UcpOAuthRoutesOptions, bo
   });
 }
 
+/** Ends one agent grant by its token once the revocation worker is activated; false when it cannot be admitted. */
+async function revokeActivatedGrant(
+  options: UcpOAuthRoutesOptions,
+  authorization: Readonly<{ authorization_id: string; account_id: string }>,
+  tokenHash: string,
+  attemptId: string,
+): Promise<boolean> {
+  const context = createAgentGrantRevocationContext(authorization.account_id as AccountId);
+  const binding: RevocationBinding = {
+    attemptId,
+    tenantId: context.tenantId,
+    accountId: authorization.account_id,
+    grantId: authorization.authorization_id,
+    userId: context.audit.performedByUserId,
+    sessionId: tokenHash,
+    provenance: "token",
+    reason: "token_revocation",
+    intent: "revoke",
+    contractVersion: 1,
+  };
+  const state = await options.agentGrantRevocations!.admit(binding, context);
+  if (!state) return false;
+  await resumeAgentGrantRevocation(
+    {
+      advance: options.agentGrantRevocations!.advance,
+      cleanup: options.revokeStoredPaymentMethodsForAgentGrant,
+      exclude: options.agentWebhookOutbox?.excludeRevokedGrant,
+    },
+    state,
+    context,
+  );
+  return true;
+}
+
 async function consumeAuthorizationCode(
   auth: UcpOAuthAuthServices,
   codeHash: string,
@@ -1399,7 +1435,7 @@ async function consumeAuthorizationCode(
      WHERE code_id = $1
        AND consumed_at IS NULL
      RETURNING code_id, client_id, platform_profile_url, redirect_uri, user_id,
-               account_id, scopes, state, code_challenge, code_challenge_method, expires_at`,
+               account_id, scopes, state, code_challenge, code_challenge_method, expires_at, created_at`,
     [row.code_id],
   );
   const consumedRow = consumed.rows[0];
@@ -1606,18 +1642,6 @@ function isClientIdMetadataUrl(value: string, allowInjectedLoopback: boolean) {
   }
 }
 
-function cimdPublicAddress(address: LookupAddress) {
-  const hostname = address.address.replace(/^\[|\]$/g, "");
-  if (address.family === 4) return isIP(hostname) === 4 && !cimdSpecialUse.check(hostname, "ipv4");
-  return (
-    address.family === 6 &&
-    isIP(hostname) === 6 &&
-    !hostname.toLowerCase().startsWith("::ffff:") &&
-    cimdGlobalV6.check(hostname, "ipv6") &&
-    !cimdSpecialUse.check(hostname, "ipv6")
-  );
-}
-
 async function readInjectedClientIdMetadata(fetchMetadata: (url: string) => Promise<unknown>, clientId: string) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -1653,26 +1677,16 @@ async function fetchPinnedClientIdMetadata(clientId: string, options: UcpOAuthRo
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), CIMD_FETCH_DEADLINE_MS);
   try {
-    const hostname = url.hostname.replace(/^\[|\]$/g, "");
-    const family = isIP(hostname);
-    let addresses: readonly LookupAddress[];
-    if (family) {
-      addresses = [{ address: hostname, family }];
-    } else {
-      const lookup = (options.lookupClientIdMetadata ?? ((host) => lookupDns(host, { all: true })))(hostname);
-      addresses = await Promise.race([lookup, abortWithEmptyAddresses(controller.signal)]);
-    }
-    if (
-      controller.signal.aborted ||
-      addresses.length === 0 ||
-      addresses.some((address) => !cimdPublicAddress(address))
-    ) {
-      return null;
-    }
-    const address = addresses[0]!;
+    // The shared rule: every address the host resolves to must be public, and
+    // the request connects to the address that was checked.
+    const address = await Promise.race([
+      resolveOutboundDestination(url, { lookup: options.lookupClientIdMetadata }),
+      resolveNullOnAbort(controller.signal),
+    ]);
+    if (controller.signal.aborted || !address) return null;
     const request = await Promise.race([
       requestPinnedClientIdMetadata(url, address, controller.signal, options.requestClientIdMetadata ?? httpsRequest),
-      abortWithNullRequest(controller.signal),
+      resolveNullOnAbort(controller.signal),
     ]);
     if (!request) return null;
     try {
@@ -1708,17 +1722,7 @@ async function fetchPinnedClientIdMetadata(clientId: string, options: UcpOAuthRo
   }
 }
 
-function abortWithEmptyAddresses(signal: AbortSignal) {
-  return new Promise<readonly LookupAddress[]>((resolve) => {
-    if (signal.aborted) {
-      resolve([]);
-      return;
-    }
-    signal.addEventListener("abort", () => resolve([]), { once: true });
-  });
-}
-
-function abortWithNullRequest(signal: AbortSignal) {
+function resolveNullOnAbort(signal: AbortSignal) {
   return new Promise<null>((resolve) => {
     if (signal.aborted) {
       resolve(null);
@@ -1740,20 +1744,9 @@ async function requestPinnedClientIdMetadata(
     cleanup: () => void;
   }>((resolve, reject) => {
     let response: IncomingMessage | undefined;
-    const hostname = url.hostname.replace(/^\[|\]$/g, "");
     const client = request(
       url,
-      {
-        signal,
-        agent: false,
-        family: address.family,
-        servername: isIP(hostname) ? undefined : hostname,
-        headers: { Accept: "application/json", Host: url.host },
-        lookup: (_hostname, lookupOptions, callback) => {
-          if (lookupOptions.all) callback(null, [address]);
-          else callback(null, address.address, address.family);
-        },
-      },
+      { ...pinnedRequestOptions(url, address), signal, headers: { Accept: "application/json", Host: url.host } },
       (incoming) => {
         response = incoming;
         resolve({

@@ -12,6 +12,16 @@ export type ReturnIntakeEvidenceSecurityScanner = Readonly<{
   ): Promise<"clean" | "rejected">;
 }>;
 
+/** Draws a photo again from its pixels alone: upright, and without the camera's metadata or anything else in the file. */
+export type ReturnIntakeEvidenceCanonicalizer = Readonly<{
+  canonicalize(
+    input: Readonly<{ body: Uint8Array; declaredContentType: string }>,
+  ): Promise<
+    | Readonly<{ kind: "canonical"; image: Readonly<{ body: Uint8Array; contentType: string }> }>
+    | Readonly<{ kind: "rejected"; code: string }>
+  >;
+}>;
+
 export type ReturnIntakeEvidenceStorage = Pick<ObjectStorage, "putObject" | "getObject" | "deleteObjects">;
 
 export type ReturnIntakeEvidenceUpload = Readonly<{
@@ -77,16 +87,45 @@ export const defaultReturnIntakeEvidenceSecurityScanner: ReturnIntakeEvidenceSec
   },
 };
 
+function canonicalizationError(code: string): ReturnIntakeEvidenceError {
+  switch (code) {
+    case "busy":
+    case "canonicalizer-unavailable":
+      return new ReturnIntakeEvidenceError(
+        "Intake evidence can't be processed right now. Try again later.",
+        "storage-unavailable",
+      );
+    case "canonical-too-large":
+    case "encoded-too-large":
+    case "too-many-pixels":
+      return new ReturnIntakeEvidenceError(
+        "This photo is too large to store. Take it again at a lower resolution.",
+        "too-large",
+      );
+    case "animated":
+      return new ReturnIntakeEvidenceError(
+        "This file holds more than one image, as 3D and animated photos can. Take it again as a single photo.",
+        "invalid-content",
+      );
+    default:
+      return new ReturnIntakeEvidenceError(
+        "This photo can't be read as a JPEG, PNG, or WebP image. Take it again.",
+        "invalid-content",
+      );
+  }
+}
+
 export async function storeReturnIntakeEvidence(
   input: Readonly<{
     upload: ReturnIntakeEvidenceUpload;
     facilityId: string;
     uploadedAt: string;
     storage: ReturnIntakeEvidenceStorage | undefined;
+    canonicalizer: ReturnIntakeEvidenceCanonicalizer | undefined;
     securityScanner?: ReturnIntakeEvidenceSecurityScanner;
   }>,
 ): Promise<ReturnIntakeEvidenceAttachment> {
-  if (!input.storage) {
+  if (!input.storage || !input.canonicalizer) {
     throw new ReturnIntakeEvidenceError("Intake evidence storage is unavailable.", "storage-unavailable");
   }
   const contentType = input.upload.contentType.trim().toLowerCase();
@@ -111,12 +150,22 @@ export async function storeReturnIntakeEvidence(
   if (Number.isNaN(uploadedAtMs)) {
     throw new ReturnIntakeEvidenceError("Evidence upload timestamp is invalid.", "invalid-content");
   }
+  const canonical = await input.canonicalizer.canonicalize({
+    body: input.upload.body,
+    declaredContentType: safeContentType,
+  });
+  if (canonical.kind === "rejected") throw canonicalizationError(canonical.code);
+  const { body } = canonical.image;
+  if (canonical.image.contentType !== safeContentType || body.byteLength > RETURN_INTAKE_EVIDENCE_MAX_BYTES) {
+    throw canonicalizationError("canonicalizer-unavailable");
+  }
   const attachmentId = createId("rie");
-  const sha256 = createHash("sha256").update(input.upload.body).digest("hex");
+  // The digest, size and type describe the stored picture, not the file the station sent.
+  const sha256 = createHash("sha256").update(body).digest("hex");
   const storageKey = evidenceStorageKey(input.facilityId, attachmentId, sha256, safeContentType);
   const stored = await input.storage.putObject({
     key: storageKey,
-    body: input.upload.body,
+    body,
     contentType: safeContentType,
     cacheControl: "private, no-store",
     visibility: "private",
@@ -125,7 +174,7 @@ export async function storeReturnIntakeEvidence(
     attachmentId,
     storageKey: stored.key,
     contentType: safeContentType,
-    byteSize: input.upload.body.byteLength,
+    byteSize: body.byteLength,
     sha256,
     uploadedAt: new Date(uploadedAtMs).toISOString(),
     retentionUntil: new Date(uploadedAtMs + RETURN_INTAKE_EVIDENCE_RETENTION_DAYS * 86_400_000).toISOString(),

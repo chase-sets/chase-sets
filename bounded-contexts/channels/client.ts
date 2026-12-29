@@ -62,7 +62,6 @@ export type {
   OperationUnit,
 } from "./features/connector-client/domain/operation-protocol";
 export { createTcgplayerLiveExportExecutor } from "./features/connector-client/domain/tcgplayer-live-export-executor";
-export { createReadyToShipCanaryExecutor } from "./features/connector-client/domain/ready-to-ship-canary-executor";
 export { createTcgplayerTrackingWriteBackExecutor } from "./features/connector-client/domain/tcgplayer-tracking-writeback-executor";
 export { createTcgplayerShipWithoutTrackingExecutor } from "./features/connector-client/domain/tcgplayer-ship-without-tracking-executor";
 export {
@@ -128,6 +127,7 @@ export type {
   ConnectorBackgroundPorts,
   ConnectorPairingFailure,
 } from "./features/connector-client/domain/connector-background-contract";
+export type { ConnectorFailureKind } from "./features/connector-client/domain/connector-failure";
 export {
   composeChannelOrderFulfillmentInbound,
   translateOrderShippingType,

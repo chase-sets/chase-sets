@@ -58,6 +58,26 @@ export type ChannelOrderFulfillmentAcceptedPayload = ChannelOrderFulfillmentIden
     shippingAmount: string;
     currencyCode: string;
   }>;
+/**
+ * An acceptance whose payload would exceed the event store's limit. It completes the order: the
+ * `partCount` part events directly before it in the stream, appended together with it, hold the
+ * UTF-8 JSON of the whole `ChannelOrderFulfillmentAcceptedPayload` and hash to `orderSha256`.
+ * It has no `lines`, so a consumer that does not know parts waits instead of reading half an order,
+ * and it repeats the order's `status`, so that consumer never takes a known order for a cancelled one.
+ *
+ * Waiting is not confined to that order. Once one of these is stored, a worker from before the release
+ * that reads parts stalls every seller's channel orders at it until that release is back. Nothing is
+ * lost. Rolling back only the later release that writes parts is safe.
+ */
+export type ChannelOrderFulfillmentAcceptedInPartsPayload = ChannelOrderFulfillmentIdentity &
+  Readonly<{ status: ChannelOrderFulfillmentStatus; partCount: number; orderSha256: string }>;
+/** One slice of an accepted order's bytes. It says nothing by itself. */
+export type ChannelOrderFulfillmentAcceptedPartPayload = ChannelOrderFulfillmentIdentity &
+  Readonly<{
+    partIndex: number;
+    /** Base64, because a slice can end inside a character. */
+    bytes: string;
+  }>;
 export type ChannelOrderFulfillmentStatusChangedPayload = ChannelOrderFulfillmentIdentity &
   Readonly<{
     status: ChannelOrderFulfillmentStatus;
@@ -133,7 +153,10 @@ export type ChannelTrackingWriteBackReportedPayload = Readonly<{
   occurredAt: string;
 }>;
 export type ChannelsEventPayloads = {
-  "channels.order-fulfillment-observation.accepted": ChannelOrderFulfillmentAcceptedPayload;
+  "channels.order-fulfillment-observation.accepted":
+    | ChannelOrderFulfillmentAcceptedPayload
+    | ChannelOrderFulfillmentAcceptedInPartsPayload;
+  "channels.order-fulfillment-observation.accepted-part": ChannelOrderFulfillmentAcceptedPartPayload;
   "channels.order-fulfillment-observation.status-changed": ChannelOrderFulfillmentStatusChangedPayload;
   "channels.seller-market-evidence.admitted": ChannelSellerMarketEvidenceAdmittedPayload;
   "channels.seller-market-evidence.withdrawn": ChannelSellerMarketEvidenceWithdrawnPayload;

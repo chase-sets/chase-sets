@@ -65,6 +65,7 @@ const facet = (kind: DiscoveryFacetKind, id: string, label: string) => ({
   label,
   coverage: 2,
   distinct_count: 2,
+  top_values: [{ id: "summarized", label: "Summarized", count: 2 }],
 });
 const facetSummaries = [facet("reference", "set", "Series"), facet("field", "finish", "Finish")];
 const data = {
@@ -221,7 +222,7 @@ const cases = [
   ),
   fixture(
     "a failed facet-value read aborts before categories",
-    { limit: 2 },
+    { limit: 2, referenceFilters: [{ typeKey: "set", referenceId: "selected" }] },
     {
       rows: { ...data, facetSummaries: facetSummaries.slice(0, 1) },
       failure: "facet-value",
@@ -670,18 +671,12 @@ it("keeps the complete response and the incumbent page-phase boundaries", async 
   const [first, continued, restarted, offset, empty, refused] = await incumbent();
   assert(first?.page && continued?.page && restarted?.page && offset?.page && empty?.page && refused);
   const phases = (result: Output) => result.trace.map(({ phase }) => phase);
-  expect(phases(first)).toEqual([
-    "count",
-    "list",
-    "market",
-    "facet-summary",
-    "facet-value",
-    "facet-value",
-    "categories",
-  ]);
+  expect(phases(first)).toEqual(["count", "list", "market", "facet-summary", "facet-value", "categories"]);
   expect(first.page.items.map(({ catalog_item_id }) => catalog_item_id)).toEqual(["cat_a", "cat_b"]);
   expect(first.trace.find(({ phase }) => phase === "market")?.statement.bindings).toEqual([["cat_a", "cat_b"]]);
   expect(first.page.facets.map(({ id }) => id)).toEqual(["set", "finish"]);
+  // The summary carries the values of the group without a selection.
+  expect(first.page.facets.map(({ values }) => values[0]?.id)).toEqual(["summarized", "selected"]);
   expect(first.page.facets[1]?.values[0]?.selected).toBe(true);
   expect(first.page.category_counts).toEqual([{ slug: "singles", count: 9 }]);
   assert(first.page.nextCursor);
@@ -794,16 +789,7 @@ it("observes only a successful initial lexical read, never the structured result
   expect(phases(hit)).toEqual(["point", "market"]);
   expect(restarted.initial).toEqual({ retrievalMode: "lexical", lexicalCount: 3 });
   expect(restarted.observations).toEqual([false]);
-  expect(phases(restarted)).toEqual([
-    "point",
-    "count",
-    "list",
-    "market",
-    "facet-summary",
-    "facet-value",
-    "facet-value",
-    "categories",
-  ]);
+  expect(phases(restarted)).toEqual(["point", "count", "list", "market", "facet-summary", "categories"]);
   expect(zero.initial).toEqual({ retrievalMode: "lexical", lexicalCount: 0 });
   expect(zero.observations).toEqual([true]);
   expect(continued.initial).toEqual({ retrievalMode: "lexical", lexicalCount: null });
@@ -1150,7 +1136,7 @@ it("admits only the exact relevance rank transport delta for a mounted continuat
   const projection =
     "catalog_item_id, slug, language_code, title_i18n, title, subtitle_i18n, subtitle, display_badges, description_i18n, description, blueprint_id, blueprint_name, status, category_names, category_slugs, tags, image_urls, product_asset_sets, image_fallback, lowest_price_amount, lowest_price_currency_code, visible_quantity, updated_at, candidate.search_rank::text AS search_rank, search_base_match, search_title_identity, search_exact_tier";
   const sql = canonical(original.sql)
-    .replace(/^SELECT \* /, `SELECT ${projection} `)
+    .replace(/^SELECT \*, /, `SELECT ${projection}, `)
     .replace("search_base_match DESC, search_rank DESC", "search_base_match DESC, candidate.search_rank DESC");
   const oracle = [{ phase: "list", statement: original, rows: [] }] satisfies Array<Trace & { rows: unknown[] }>;
   const withSql = (sql: string) => [{ phase: "list" as const, statement: { ...original, sql } }];
@@ -1160,7 +1146,8 @@ it("admits only the exact relevance rank transport delta for a mounted continuat
     original.sql,
     sql.replace("candidate.search_rank DESC", "search_rank DESC"),
     sql.replace("search_base_match::integer, search_rank)", "search_base_match::integer, search_rank::text)"),
-    sql.replace("FROM discovery_search_items", "FROM another_table"),
+    sql.replace("FROM discovery_search_items WHERE", "FROM another_table WHERE"),
+    sql.replace("FROM discovery_search_items AS printed", "FROM another_table AS printed"),
     sql.replace("title ASC", "title DESC"),
     sql.replace(/LIMIT (\$\d+)$/, "LIMIT ($1 + 1)"),
   ]) {

@@ -41,7 +41,7 @@ const accountCriticalRoutes = [
   { path: "/account/sell-list", heading: /^Sell List$/i, flow: "sell list" },
   { path: "/account/listings", heading: /^Listings$/i, flow: "listings" },
   { path: "/account/repricing", heading: /^Recommendations$/i, flow: "repricing" },
-  { path: "/account/offers/submitted", heading: /^Submitted Offers$/i, flow: "submitted offers" },
+  { path: "/account/offers/submitted", heading: /^Your offers$/i, flow: "submitted offers" },
   { path: "/account/offers/matches", heading: /^Offer Matches$/i, flow: "offer matches" },
   { path: "/account/inventory", heading: /^Inventory$/i, flow: "inventory" },
   { path: "/account/purchases", heading: /^Purchases$/i, flow: "purchases" },
@@ -812,10 +812,7 @@ test.describe("marketplace critical flows", () => {
       expect(command.status(), "mutation command must redirect successfully").toBe(302);
       const location = new URL(command.headers().location, page.url());
       expect(location.pathname).toBe(destination);
-      expect(
-        location.searchParams.get("postWriteToken"),
-        "the receipt-bearing redirect must not be stripped",
-      ).toBeTruthy();
+      expect(location.searchParams.get("afterWrite"), "the redirect must carry what the write returned").toBeTruthy();
       expect(documentResponse, "redirect must return a document").not.toBeNull();
       expect(documentResponse!.status(), "receipt-bearing destination must succeed").toBe(200);
       expect(new URL(documentResponse!.url()).pathname).toBe(destination);

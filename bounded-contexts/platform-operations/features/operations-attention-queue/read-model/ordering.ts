@@ -32,6 +32,8 @@ export type OperationsAttentionSourceId =
   | "wake-stalled-job"
   | "support-request-deadline"
   | "reported-content-response"
+  | "order-payment-overdue"
+  | "payment-fraud-signal"
   | "platform-feedback-unreviewed";
 
 // The thing that needs an operator's attention.
@@ -41,6 +43,8 @@ export type OperationsAttentionEntity =
   | "wake-job"
   | "support-request"
   | "reported-content"
+  | "order"
+  | "payment"
   | "platform-feedback";
 
 // The existing admin surface an item routes to, opened in one click.
@@ -48,11 +52,13 @@ export type OperationsAttentionSurfaceId =
   | "projection-operations"
   | "support-operations"
   | "platform-feedback"
-  | "reported-content";
+  | "reported-content"
+  | "support-reference-lookup";
 
 export type OperationsAttentionSourceDescriptor = Readonly<{
   id: OperationsAttentionSourceId;
-  // The platform-operations slice that owns the underlying read model.
+  // The platform-operations slice that owns the underlying read model or, for
+  // another context's read, the slice that resolves the item.
   ownerSlice: string;
   entity: OperationsAttentionEntity;
   // The admin surface an item deep-links to.
@@ -115,8 +121,32 @@ export const OPERATIONS_ATTENTION_SOURCES: readonly OperationsAttentionSourceDes
     entity: "support-request",
     surface: "support-operations",
     peakSeverity: "critical",
-    requiredPermission: "support.manage",
+    requiredPermission: "support.platform.manage",
     buildHref: (entityId) => `/support/requests?requestId=${encodeURIComponent(entityId)}`,
+  },
+  {
+    id: "order-payment-overdue",
+    ownerSlice: "support-reference-lookup",
+    entity: "order",
+    surface: "support-reference-lookup",
+    peakSeverity: "critical",
+    requiredPermission: "support.platform.manage",
+    buildHref: (entityId) => `/support/reference-lookup?reference=${encodeURIComponent(entityId)}`,
+  },
+  {
+    id: "payment-fraud-signal",
+    ownerSlice: "support-reference-lookup",
+    entity: "payment",
+    surface: "support-reference-lookup",
+    peakSeverity: "critical",
+    requiredPermission: "support.platform.manage",
+    // The entity is `<first order id>:<event id>`; reference lookup opens orders, not payments.
+    buildHref: (entityId) => {
+      const orderId = entityId.split(":")[0];
+      return orderId
+        ? `/support/reference-lookup?reference=${encodeURIComponent(orderId)}`
+        : "/support/reference-lookup";
+    },
   },
   {
     id: "platform-feedback-unreviewed",
@@ -133,11 +163,13 @@ export const OPERATIONS_ATTENTION_SOURCES: readonly OperationsAttentionSourceDes
 // (a poisoned or blocked projection) and stalled wake work outrank an unreviewed
 // feedback note — the policy the operator surface presents.
 export const OPERATIONS_ATTENTION_SOURCE_PRIORITY: Readonly<Record<OperationsAttentionSourceId, number>> = {
-  "projection-poison-event": 6,
-  "projection-blocked-stream": 5,
-  "wake-stalled-job": 4,
-  "support-request-deadline": 2,
-  "reported-content-response": 3,
+  "projection-poison-event": 8,
+  "projection-blocked-stream": 7,
+  "wake-stalled-job": 6,
+  "reported-content-response": 5,
+  "payment-fraud-signal": 4,
+  "support-request-deadline": 3,
+  "order-payment-overdue": 2,
   "platform-feedback-unreviewed": 1,
 };
 

@@ -119,7 +119,11 @@ type ScryfallSet = Readonly<{
 type ScryfallCard = Readonly<{
   id?: string;
   oracle_id?: string;
+  /** Always English. */
   name?: string;
+  printed_name?: string;
+  /** Ours: the printed name when it is not text a collector can read. */
+  unreadable_printed_name?: string;
   lang?: string;
   released_at?: string;
   uri?: string;
@@ -127,6 +131,7 @@ type ScryfallCard = Readonly<{
   layout?: string;
   image_status?: string;
   image_uris?: Readonly<Record<string, string>>;
+  card_faces?: readonly Readonly<{ image_uris?: Readonly<Record<string, string>> }>[];
   mana_cost?: string;
   type_line?: string;
   oracle_text?: string;
@@ -184,9 +189,15 @@ function createScryfallAdapter(options: ScryfallProviderAdapterOptions = {}): Pr
     },
     async planImport(scope) {
       assertScryfallUnit(scope.unitKey);
-      const setCode = stringValue(scope.values.setCode ?? scope.values.setId ?? scope.values.code);
       const cardId = stringValue(scope.values.cardId ?? scope.values.id);
       const exactName = stringValue(scope.values.exactName ?? scope.values.cardName ?? scope.values.name);
+      // Discovery keeps Scryfall's set-name option value, a set code, as the mapping's set name.
+      const setCode = stringValue(
+        scope.values.setCode ??
+          scope.values.setId ??
+          scope.values.code ??
+          (cardId || exactName ? undefined : scope.values.setName),
+      );
 
       if (setCode) {
         return {
@@ -625,9 +636,22 @@ function scryfallEnvelope(input: {
   };
 }
 
+/** The languages Magic sells sets in, by Scryfall's codes: the ones a collector reads and searches a name in. */
+const readableNameLanguages = new Set(["en", "es", "fr", "de", "it", "pt", "ja", "ko", "ru", "zhs", "zht"]);
+
+/**
+ * Without prices, with a two-sided card's front as its picture, and with a printed name nobody can read set aside.
+ * Scryfall gives a card with two printed sides its pictures on each side only. It gives Phyrexian names as the keys of its
+ * font ("|DEACc."), The One Ring's in Tengwar as nothing visible, and a few promos in ancient Greek. Those cards go
+ * by their English name.
+ */
 function sanitizeScryfallCard(card: ScryfallCard): ScryfallCard {
-  const { prices: _prices, ...catalogSafeCard } = card;
-  return catalogSafeCard;
+  const { prices: _prices, ...pricelessCard } = card;
+  const pictures = card.image_uris ?? card.card_faces?.[0]?.image_uris;
+  const catalogSafeCard = pictures ? { ...pricelessCard, image_uris: pictures } : pricelessCard;
+  const { printed_name: printedName, ...englishNamedCard } = catalogSafeCard;
+  if (printedName === undefined || !card.lang || readableNameLanguages.has(card.lang)) return catalogSafeCard;
+  return { ...englishNamedCard, unreadable_printed_name: printedName };
 }
 
 /**

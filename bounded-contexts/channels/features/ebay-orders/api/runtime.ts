@@ -1,4 +1,5 @@
 import { withPgTransaction, type PgTransactionalPool, type PostgresEventStore } from "@chase-sets/event-core-postgres";
+import { isDamagedCredential } from "../../credentials/domain/contracts";
 import type { EbayGrant } from "../../ebay-connection/domain/configuration";
 import { EbaySetupError } from "../../ebay-connection/domain/setup-material";
 import { EbayConnectionError } from "../../ebay-connection/domain/oauth";
@@ -24,7 +25,7 @@ import {
   moveEbayOrderLine,
   readEbaySalesStatus,
   readUnrecordedEbaySales,
-  saveEbayOrderLines,
+  saveEbayOrders,
   type EbayOrderReadJob,
   type EbayOrderSale,
 } from "../read-model/store";
@@ -35,7 +36,7 @@ import {
   type EbayShipmentJob,
 } from "../read-model/shipped";
 import { saveEbayOpenOrders } from "../read-model/shipping";
-import { readEbayOrders, readEbayShipTo, readOpenEbayOrders, tellEbayShipped } from "./provider";
+import { readChangedEbayOrders, readEbayOrders, readEbayShipTo, readOpenEbayOrders, tellEbayShipped } from "./provider";
 
 type Target = Readonly<{ accountId: string; connectionId: string }>;
 // One pass stays inside its schedule, and one window stays inside the claim on it.
@@ -103,8 +104,8 @@ export function createEbayOrderRuntime(deps: {
         accessToken: material.accessToken,
       }))
       .catch((error: unknown) => {
-        // The grant is being renewed or was just replaced. Connection health owns telling the seller.
-        if (error instanceof EbaySetupError || error instanceof EbayConnectionError)
+        // The grant is being renewed, was just replaced or is damaged. Connection health owns telling the seller.
+        if (error instanceof EbaySetupError || error instanceof EbayConnectionError || isDamagedCredential(error))
           throw new EbayOrderReadError("unavailable");
         throw error;
       });
@@ -116,8 +117,13 @@ export function createEbayOrderRuntime(deps: {
     let progress = job.progress;
     if (window) {
       try {
-        const lines = await read(job, (transport, grant, signal) => readEbayOrders(transport, grant, window, signal));
-        await withPgTransaction(deps.db, (db) => saveEbayOrderLines(db, job, lines));
+        const orders = await read(job, async (transport, grant, signal) => {
+          const created = await readEbayOrders(transport, grant, window, signal);
+          if (window.kind === "new") return created;
+          const soldSince = new Date(job.now.getTime() - ebayOrderReading.changedBackMs);
+          return [...created, ...(await readChangedEbayOrders(transport, grant, window, soldSince, signal))];
+        });
+        await withPgTransaction(deps.db, (db) => saveEbayOrders(db, job, orders));
         progress = afterEbayOrderWindow(progress, window, job.now);
       } catch (error) {
         if (!(error instanceof EbayOrderReadError)) throw error;

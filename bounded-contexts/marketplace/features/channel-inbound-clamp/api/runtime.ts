@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { assertPgCommitted, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { MarketplaceListingServices } from "../../listings/api/runtime";
 import {
@@ -467,7 +467,7 @@ async function readCandidates(
     if (candidates.length !== affectedListingCount) {
       throw new MarketplaceChannelInboundClampError("listing-membership-incomplete");
     }
-    await client.query("COMMIT");
+    assertPgCommitted(await client.query("COMMIT"));
     return { candidates, requestedListingCount: input.listingIds.length, affectedListingCount };
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);

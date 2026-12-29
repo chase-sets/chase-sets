@@ -120,7 +120,7 @@ previewPostgres:
     emptyDir: {}
   resources: {}
   settings:
-    max_connections: 350
+    max_connections: 450
     reserved_connections: 0
     superuser_reserved_connections: 3
 components:
@@ -133,6 +133,8 @@ components:
       instanceCountExpression: "local.api_instances"
     command: "pnpm --filter @chase-sets/app-platform-api run start:production"
     env:
+      - name: "MALLOC_ARENA_MAX"
+        value: "2"
       - name: "CHASE_SETS_DEPLOYMENT_INSTANCE"
         value: ""
       - name: "CHASE_SETS_IMPLEMENTATION_SHA"
@@ -347,7 +349,7 @@ components:
       - name: "DISCOVERY_SEARCH_RESCUE"
         value: "enabled"
       - name: "EASYPOST_API_BASE_URL"
-        value: "https://api.easypost.com"
+        value: "https://api.easypost.com/v2"
       - name: "EASYPOST_API_KEY"
         secret: true
         secretKey: "EASYPOST_API_KEY"
@@ -395,6 +397,8 @@ components:
       - name: "PORT"
         value: "8080"
       - name: "PROJECTION_INLINE_APPLY_ENABLED"
+        value: "false"
+      - name: "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED"
         value: "false"
       - name: "READ_CONSISTENCY_READINESS_NOTIFICATIONS_ENABLED"
         value: "false"
@@ -664,7 +668,7 @@ components:
       - name: "DISCOVERY_SEARCH_RESCUE"
         value: "enabled"
       - name: "EASYPOST_API_BASE_URL"
-        value: "https://api.easypost.com"
+        value: "https://api.easypost.com/v2"
       - name: "EASYPOST_API_KEY"
         secret: true
         secretKey: "EASYPOST_API_KEY"

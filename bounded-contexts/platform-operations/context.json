@@ -125,13 +125,12 @@
     "account-appeals",
     "seller-compliance-cohorts"
   ],
-  "allowedSupportDirectories": ["request-support", "runtime-support", "seed-support", "ui-support"],
+  "allowedSupportDirectories": ["runtime-support", "seed-support"],
   "publicExports": [
     ".",
     "./context",
     "./seed-support/*",
     "./server",
-    "./web",
     "./integration/link-intents"
   ],
   "allowedContextDependencies": ["@chase-sets/customer-feedback", "@chase-sets/pricing", "@chase-sets/settlement"],
@@ -186,7 +185,7 @@
         "marketplace.listing.auto-unlisted",
         "marketplace.listing.operator-unlisted"
       ],
-      "order": 60,
+      "order": 59,
       "projectionHandlerSetNames": ["reported-content-queue-projection"]
     },
     {
@@ -195,7 +194,7 @@
       "subscriptionVersion": 1,
       "subscriptionName": "platform-operations.reported-content-queue-projection",
       "eventTypes": ["platform-operations.reported-content.action-recorded", "platform-operations.reported-content.acknowledged"],
-      "order": 61,
+      "order": 59,
       "projectionHandlerSetNames": ["reported-content-queue-projection"]
     },
     {
@@ -592,6 +591,58 @@
           "behavior": "Participant support case redirects carry the command receipt so the detail loader waits for the support request projection before showing the updated timeline and next action."
         }
       }
+    },
+    {
+      "id": "platform-operations.reported-content-detail-fresh-read",
+      "owner": "platform-operations",
+      "risk": "important",
+      "freshnessSlo": {
+        "flowClass": "important-self-refresh",
+        "p95Ms": 2500,
+        "p99Ms": 5000
+      },
+      "source": {
+        "routeId": "reported-content-detail",
+        "actions": ["Record moderation action", "Acknowledge"],
+        "command": "Reported content moderation commands",
+        "helperUses": ["formActionRedirect"]
+      },
+      "destination": {
+        "routeId": "reported-content-detail",
+        "apiContextName": "platform-operations",
+        "apiRoutePath": "/reported-content/:targetType/:targetId",
+        "readModelTables": ["platform_operations_reported_content_queue_pages"],
+        "transientRecovery": {
+          "kinds": "refreshable-catching-up",
+          "behavior": "Moderation redirects carry the Platform Operations command receipt, and the detail read waits for the reported content queue projection alone. When it times out, the page is read without the action, says it is saved but not shown yet, and offers to read again."
+        }
+      }
+    },
+    {
+      "id": "platform-operations.risk-alert-detail-fresh-read",
+      "owner": "platform-operations",
+      "risk": "important",
+      "freshnessSlo": {
+        "flowClass": "important-self-refresh",
+        "p95Ms": 2500,
+        "p99Ms": 5000
+      },
+      "source": {
+        "routeId": "risk-alert-detail",
+        "actions": ["Request manual payout review", "Acknowledge"],
+        "command": "Risk alert response commands",
+        "helperUses": ["formActionRedirect"]
+      },
+      "destination": {
+        "routeId": "risk-alert-detail",
+        "apiContextName": "platform-operations",
+        "apiRoutePath": "/risk-alerts/:alertId",
+        "readModelTables": ["platform_operations_risk_alert_queue_pages"],
+        "transientRecovery": {
+          "kinds": "refreshable-catching-up",
+          "behavior": "Risk alert redirects carry the Platform Operations command receipt, and the detail read waits for the risk alert queue projection alone. When it times out, the page is read without the response, says it is saved but not shown yet, and offers to read again."
+        }
+      }
     }
   ],
   "hostPorts": [
@@ -649,6 +700,16 @@
       "portName": "operationsAttentionRuntimeReads",
       "providedBy": "platform-api",
       "purpose": "Host-runtime projection blocked-projection and wake-store reads for the Operations Attention API, assembled once from the same builders used by the projection operations routes."
+    },
+    {
+      "portName": "listOrdersPastPaymentDeadline",
+      "providedBy": "platform-api",
+      "purpose": "Ordering's read of unpaid orders whose stock is still reserved after their payment deadline, bound to Ordering's own pool in the platform-api composition root, so the Operations Attention API lists them without this context reading Ordering's tables."
+    },
+    {
+      "portName": "listPaymentFraudSignals",
+      "providedBy": "platform-api",
+      "purpose": "Payments' read of its processor fraud warnings and reviews, bound to Payments' own pool in the platform-api composition root, so the Operations Attention API lists them without this context reading Payments' events."
     }
   ],
   "apiDeployables": ["platform-api"],
@@ -678,6 +739,24 @@
           "dependencies": [
             {
               "readModelTable": "experience_platform_feedback_pages"
+            }
+          ]
+        },
+        {
+          "routePath": "/reported-content/:targetType/:targetId",
+          "methods": ["GET", "HEAD"],
+          "dependencies": [
+            {
+              "readModelTable": "platform_operations_reported_content_queue_pages"
+            }
+          ]
+        },
+        {
+          "routePath": "/risk-alerts/:alertId",
+          "methods": ["GET", "HEAD"],
+          "dependencies": [
+            {
+              "readModelTable": "platform_operations_risk_alert_queue_pages"
             }
           ]
         }
@@ -741,13 +820,6 @@
       "risk": "important",
       "strategy": "snapshot-return",
       "surfaces": [
-        "api-client:bounded-contexts/platform-operations/support/request-support/platform-feedback-client.ts:POST H0320f0d7dce8#1",
-        "api-client:bounded-contexts/platform-operations/support/request-support/platform-feedback-client.ts:POST H28424991b4a4#1",
-        "api-client:bounded-contexts/platform-operations/support/request-support/platform-feedback-client.ts:POST Hc1844b41e8c0#1",
-        "api-client:bounded-contexts/platform-operations/support/request-support/platform-feedback-client.ts:POST H7eceedc4cf20#1",
-        "api-client:bounded-contexts/platform-operations/support/request-support/platform-feedback-client.ts:POST Hefbde2dd9d8e#1",
-        "api-client:bounded-contexts/platform-operations/support/request-support/platform-feedback-client.ts:POST H507e7149dd9a#1",
-        "api-client:bounded-contexts/platform-operations/support/request-support/platform-feedback-client.ts:POST Hc23e00928e25#1",
         "api-route:bounded-contexts/platform-operations/features/platform-feedback/api/http.ts:POST /",
         "api-route:bounded-contexts/platform-operations/features/platform-feedback/api/http.ts:POST /:id/archive",
         "api-route:bounded-contexts/platform-operations/features/platform-feedback/api/http.ts:POST /:id/notes",
@@ -762,8 +834,7 @@
       "proof": {
         "authoritativeResponse": "Platform feedback command handlers return the committed feedback, prompt, note, or bulk action snapshot; the API maps those command results to submission, dismissal, reviewed, archived, operator-note, and bulk action responses.",
         "tests": [
-          "bounded-contexts/platform-operations/tests/platform-feedback-api.test.ts",
-          "bounded-contexts/platform-operations/support/request-support/api-clients.test.ts"
+          "bounded-contexts/platform-operations/tests/platform-feedback-api.test.ts"
         ]
       }
     },
@@ -773,8 +844,6 @@
       "risk": "important",
       "strategy": "snapshot-return",
       "surfaces": [
-        "api-client:bounded-contexts/platform-operations/support/request-support/reported-content-client.ts:POST H59fa1e9ad454#1",
-        "api-client:bounded-contexts/platform-operations/support/request-support/reported-content-client.ts:POST H712a0c99453d#1",
         "api-route:bounded-contexts/platform-operations/features/reported-content/api/http.ts:POST /:targetType/:targetId/acknowledge",
         "api-route:bounded-contexts/platform-operations/features/reported-content/api/http.ts:POST /:targetType/:targetId/actions"
       ],
@@ -782,10 +851,11 @@
         "description": "Reported content moderation actions return the recorded action id and timestamp; acknowledgement returns its authoritative timestamp, including on retries. The detail route redirects back to the same queue item for projected response state."
       },
       "proof": {
-        "authoritativeResponse": "Reported content action recording appends a platform-operations action event and returns the action id with recorded timestamp; the reported content queue projection updates the queue row status and latest action audit fields.",
+        "authoritativeResponse": "Reported content action recording appends a platform-operations action event and returns the action id with recorded timestamp; sent again under the id in its Idempotency-Key it appends nothing and returns the first record's. The reported content queue projection updates the queue row status and latest action audit fields.",
         "tests": [
           "bounded-contexts/platform-operations/features/reported-content/read-model/projection.test.ts",
-          "bounded-contexts/platform-operations/features/reported-content/tests/reported-content-response.test.ts"
+          "bounded-contexts/platform-operations/features/reported-content/tests/reported-content-response.test.ts",
+          "bounded-contexts/platform-operations/tests/operator-action-once.db.test.ts"
         ]
       }
     },
@@ -795,20 +865,6 @@
       "risk": "important",
       "strategy": "snapshot-return",
       "surfaces": [
-        "api-client:bounded-contexts/platform-operations/support/request-support/support-request-api-client.ts:POST H090ea3341e9c#1",
-        "api-client:bounded-contexts/platform-operations/support/request-support/support-request-api-client.ts:POST H31517d83b32d#1",
-        "api-client:bounded-contexts/platform-operations/support/request-support/support-request-api-client.ts:POST H33de9622a3ad#1",
-        "api-client:bounded-contexts/platform-operations/support/request-support/support-request-api-client.ts:POST H537734e8ce72#1",
-        "api-client:bounded-contexts/platform-operations/support/request-support/support-request-api-client.ts:POST H5da34e842cb8#1",
-        "api-client:bounded-contexts/platform-operations/support/request-support/support-request-api-client.ts:POST H6538afa47d55#1",
-        "api-client:bounded-contexts/platform-operations/support/request-support/support-request-api-client.ts:POST H12931f0a3813#1",
-        "api-client:bounded-contexts/platform-operations/support/request-support/support-request-api-client.ts:POST H89ff8773b197#1",
-        "api-client:bounded-contexts/platform-operations/support/request-support/support-request-api-client.ts:POST H94cf592c73e1#1",
-        "api-client:bounded-contexts/platform-operations/support/request-support/support-request-api-client.ts:POST Ha7ff9b51d176#1",
-        "api-client:bounded-contexts/platform-operations/support/request-support/support-request-api-client.ts:POST Hc4e077292894#1",
-        "api-client:bounded-contexts/platform-operations/support/request-support/support-request-api-client.ts:POST Hcaa44528da0a#1",
-        "api-client:bounded-contexts/platform-operations/support/request-support/support-request-api-client.ts:POST He1b05b8dcede#1",
-        "api-client:bounded-contexts/platform-operations/support/request-support/support-request-api-client.ts:POST Hfbac100c8589#1",
         "api-route:bounded-contexts/platform-operations/features/support-requests/api/route.ts:POST /",
         "api-route:bounded-contexts/platform-operations/features/support-requests/api/route.ts:POST /:id/cancel",
         "api-route:bounded-contexts/platform-operations/features/support-requests/api/route.ts:POST /:id/attachments",
@@ -837,54 +893,19 @@
         "api-route:bounded-contexts/platform-operations/features/support-requests/api/route.ts:POST /ops/:id/remedies/:remedyId/effects/:effect/override",
         "api-route:bounded-contexts/platform-operations/features/support-requests/api/route.ts:POST /ops/:id/return-delivery",
         "api-route:bounded-contexts/platform-operations/features/support-requests/api/route.ts:POST /ops/:id/return-refund/release",
-        "api-route:bounded-contexts/platform-operations/features/support-requests/api/route.ts:POST /ops/escalate-overdue",
-        "post-form:bounded-contexts/platform-operations/features/support-requests/ui/support-request-list-page.tsx:Hb08a81ecfd73#1",
-        "api-client:bounded-contexts/platform-operations/support/request-support/support-request-api-client.ts:POST Hd0c3e2d71ea3#1",
-        "api-client:bounded-contexts/platform-operations/support/request-support/support-request-api-client.ts:POST H4959c5e7dcf3#1",
-        "api-client:bounded-contexts/platform-operations/support/request-support/support-request-api-client.ts:POST H745be35ff7eb#1",
-        "post-form:bounded-contexts/platform-operations/features/support-requests/ui/participant-form.tsx:Hb08a81ecfd73#1"
+        "api-route:bounded-contexts/platform-operations/features/support-requests/api/route.ts:POST /ops/escalate-overdue"
       ],
       "visibleDestination": {
         "description": "Support request writes return lifecycle id/version/status snapshots, private attachment references, and overdue escalation counts; account routes refetch their list while operator actions keep the selected request drawer open and refetch both the deadline-ordered queue and authoritative request detail."
       },
       "proof": {
-        "authoritativeResponse": "Support request lifecycle commands return the committed request id and aggregate version, evidence attachment upload returns the successfully persisted private references, and overdue escalation returns command-owned escalated/skipped counts; operator route actions preserve queue filters and selected request identity before the queue and drawer refetch. Remedy preview remains a command response rendered directly in the open drawer. Upload, download, attachment-bearing submissions and GET /ops/:id/attachments/access-audit authorize against complete case streams and append a durable access decision before parsing attachments or provider access; the audit read returns at most 50 records with an explicit continuation cursor. POST /ops/:id/attachment-operations/:operationId/cleanup authorizes support.manage with any-case evidence access against the complete case stream, appends the access decision, then records CleanupRequired and returns the operation id and status; it never claims, deletes or calls storage.",
+        "authoritativeResponse": "Support request lifecycle commands return the committed request id and aggregate version, evidence attachment upload returns the successfully persisted private references, and overdue escalation returns command-owned escalated/skipped counts; operator route actions preserve queue filters and selected request identity before the queue and drawer refetch. Remedy preview remains a command response rendered directly in the open drawer. Upload, download, attachment-bearing submissions and GET /ops/:id/attachments/access-audit authorize against complete case streams and append a durable access decision before parsing attachments or provider access; the audit read returns at most 50 records with an explicit continuation cursor. POST /ops/:id/attachment-operations/:operationId/cleanup authorizes support.platform.manage with any-case evidence access against the complete case stream, appends the access decision, then records CleanupRequired and returns the operation id and status; it never claims, deletes or calls storage.",
         "tests": [
           "bounded-contexts/platform-operations/features/support-requests/api/attachments.test.ts",
           "bounded-contexts/platform-operations/features/support-requests/api/route.test.ts",
           "bounded-contexts/platform-operations/features/support-requests/api/attachment-access-audit.db.test.ts",
-          "bounded-contexts/platform-operations/support/request-support/api-clients.test.ts",
           "bounded-contexts/platform-operations/features/support-requests/api/participant-attempt.db.test.ts",
           "bounded-contexts/platform-operations/features/support-requests/api/participant-inventory.test.ts"
-        ]
-      }
-    },
-    {
-      "id": "platform-operations.support-request-detail-fresh-read-mutations",
-      "owner": "platform-operations",
-      "risk": "important",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/platform-operations/features/support-requests/ui/support-request-detail-page.tsx:Hb08a81ecfd73#1",
-        "post-form:bounded-contexts/platform-operations/features/support-requests/ui/support-request-detail-page.tsx:Hb08a81ecfd73#2",
-        "post-form:bounded-contexts/platform-operations/features/support-requests/ui/support-request-detail-page.tsx:Hb08a81ecfd73#3",
-        "post-form:bounded-contexts/platform-operations/features/support-requests/ui/support-request-detail-page.tsx:Hb08a81ecfd73#4",
-        "post-form:bounded-contexts/platform-operations/features/support-requests/ui/support-request-detail-page.tsx:Hb08a81ecfd73#5",
-        "post-form:bounded-contexts/platform-operations/features/support-requests/ui/support-request-detail-page.tsx:Hb08a81ecfd73#6"
-      ],
-      "visibleDestination": {
-        "routeId": "account-support-detail",
-        "apiContextName": "platform-operations",
-        "apiRoutePath": "/support-requests/:id",
-        "readModelTables": ["support_request_pages"],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "The participant detail route redirects with the command receipt and waits for the support request projection before rendering the new status, timeline entry, or next action."
-        }
-      },
-      "proof": {
-        "tests": [
-          "bounded-contexts/platform-operations/features/support-requests/ui/support-request-detail-page.test.tsx"
         ]
       }
     },
@@ -911,15 +932,17 @@
       "risk": "important",
       "strategy": "snapshot-return",
       "surfaces": [
-        "api-client:bounded-contexts/platform-operations/support/request-support/risk-alert-client.ts:POST Hf4a5fa16a0a6#1",
         "api-route:bounded-contexts/platform-operations/features/risk-alerts/api/http.ts:POST /:alertId/actions"
       ],
       "visibleDestination": {
         "description": "Risk alert actions return the recorded action id and timestamp; the detail route redirects back to the same queue item so the loader refetches the projected action status and audit fields."
       },
       "proof": {
-        "authoritativeResponse": "recordRiskAlertAction returns the appended action id and recorded timestamp, while the risk alert queue projection owns status changes for acknowledgement and manual-payout-review-requested.",
-        "tests": ["bounded-contexts/platform-operations/features/risk-alerts/read-model/projection.test.ts"]
+        "authoritativeResponse": "recordRiskAlertAction returns the appended action id and recorded timestamp, or the first record's when the action is sent again under the id in its Idempotency-Key, while the risk alert queue projection owns status changes for acknowledgement and manual-payout-review-requested.",
+        "tests": [
+          "bounded-contexts/platform-operations/features/risk-alerts/read-model/projection.test.ts",
+          "bounded-contexts/platform-operations/tests/operator-action-once.db.test.ts"
+        ]
       }
     },
     {
@@ -1243,7 +1266,7 @@
       "section": "support",
       "order": 5,
       "visibility": "signed-in",
-      "requiredPermissions": ["support.manage"]
+      "requiredPermissions": ["support.platform.manage"]
     },
     {
       "deployable": "admin-web",
@@ -1355,7 +1378,7 @@
     },
     "operations-attention-queue": {
       "classification": "slice",
-      "purpose": "Own the operations attention queue: the operator 'what needs you, most important first' read model that composes platform-operations signals (projection poison events, blocked streams, stalled wake jobs, support requests by deadline, unreviewed platform feedback) into one severity-ordered surface, with per-source degradation, rollup counts computed from the rendered items, and per-source operator RBAC. Modeled parallel to the Seller Desk attention queue; consumes owning slices' existing reads via the request-support composition root, never rebuilding their read models.",
+      "purpose": "Own the operations attention queue: the operator 'what needs you, most important first' read model that composes platform-operations signals (projection poison events, blocked streams, stalled wake jobs, support requests by deadline, unreviewed platform feedback) and Ordering's unpaid orders past their payment deadline into one severity-ordered surface, with per-source degradation, rollup counts computed from the rendered items, and per-source operator RBAC. Modeled parallel to the Seller Desk attention queue; consumes owning slices' existing reads, never rebuilding their read models.",
       "expectedConsumers": ["Internal platform-operations module composition", "Admin web route contribution"]
     },
     "projection-operations": {
@@ -1382,7 +1405,7 @@
       "purpose": "Own platform-feedback behavior, read models, UI contracts, and admin review surfaces.",
       "expectedConsumers": [
         "Internal platform-operations module composition",
-        "Marketplace contextual feedback prompts"
+        "Admin web route contribution"
       ]
     },
     "policy-console": {
@@ -1427,12 +1450,6 @@
       "purpose": "Own the unified support-reference lookup slice for platform-operations (#3932): routes any ORD-/SHP-/PYO-/CSG-/CS-SL- reference or raw ord_/shp_/pyo_ typed ULID (via the shared parseSupportReference primitive) to the owning context's own reference lookup and renders a support-safe summary with a link to the record. Ordering's, Fulfillment's, and Settlement's lookups plus Checkout's own CSG-/CS-SL- lookup are cross-context sources, injected via the supportReferenceLookupCrossContext host port assembled in the platform-api composition root.",
       "expectedConsumers": ["Internal platform-operations module composition", "Admin web route contribution"]
     },
-    "request-support": {
-      "classification": "support",
-      "purpose": "Provide Platform Operations request API clients shared by platform-feedback and support-requests route modules and prompt UI.",
-      "expectedConsumers": ["platform-feedback", "support-requests"],
-      "crossCuttingRuntimeComposition": true
-    },
     "seed-support": {
       "classification": "support",
       "purpose": "Provide deterministic platform-feedback and support-request seed identifiers for bootstrap and tests.",
@@ -1441,18 +1458,13 @@
     },
     "runtime-support": {
       "classification": "support",
-      "purpose": "Provide Platform Operations event-store-backed runtime services for platform-feedback and support-request API composition.",
-      "expectedConsumers": ["operations-attention-queue"]
+      "purpose": "Provide Platform Operations event-store-backed runtime services for platform-feedback and support-request API composition, and record a moderation or risk alert action once for the id its page gave it.",
+      "expectedConsumers": ["operations-attention-queue", "reported-content", "risk-alerts", "support-requests"]
     },
     "routes": {
       "classification": "routes",
       "purpose": "Expose platform-operations route modules consumed by generated deployable adapters.",
       "expectedConsumers": ["Generated deployable route adapters"]
-    },
-    "ui-support": {
-      "classification": "support",
-      "purpose": "Deployable-facing UI surface exporting the platform-feedback prompt for other contexts' marketplace routes.",
-      "expectedConsumers": ["web.ts", "inventory routes", "marketplace routes", "payments routes"]
     },
     "seller-compliance-sales": {
       "classification": "slice",

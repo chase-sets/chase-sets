@@ -23,6 +23,7 @@ use crate::{
     app::{LISTINGS_MANAGE, Shared, read_failed, sign_in, url},
     auth::{ListingManager, Viewer},
     channels::noindex,
+    clock::Clock,
     text::Pilot,
     views::{Layout, UnlistedStockPage},
 };
@@ -164,6 +165,7 @@ async fn show(
     notice: Option<Notice>,
     typed: Vec<TypedPrice>,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let caller = config.platform.caller(headers, config.proto, None);
     let stock = match caller.unlisted_stock().await {
         Ok(stock) => stock,
@@ -197,7 +199,7 @@ async fn show(
     let again = working && screen.unsaved().is_empty();
     // Only a page read whole asks to be read again, so one that does is never a patch.
     if let Some(script) = req.action().filter(|_| !again) {
-        return script.patch_with_status(status, html! { <UnlistedStockPage p={p} screen={&screen} /> });
+        return script.patch_with_status(status, html! { <UnlistedStockPage p={p} clock={clock} screen={&screen} /> });
     }
     let head = html! {
         {noindex()}
@@ -207,7 +209,7 @@ async fn show(
     };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={p.unlisted_stock_title()} head={head}>
-            <UnlistedStockPage p={p} screen={&screen} />
+            <UnlistedStockPage p={p} clock={clock} screen={&screen} />
         </Layout>
     };
     if status == StatusCode::OK { req.page(page) } else { req.page_with_status(status, page) }

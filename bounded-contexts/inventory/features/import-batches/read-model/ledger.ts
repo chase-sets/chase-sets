@@ -31,6 +31,16 @@ function reject(reason = "part-conflict", part?: number, records?: string[]): ne
   throw new LedgerConflict(reason, part, records);
 }
 
+/**
+ * The stored revision of member `m`, looked up by its whole key. As a plain join PostgreSQL chooses how to match the
+ * two tables, and right after a large file it still expects the few records it last counted: it then compares every
+ * member with every revision. OFFSET 0 keeps this lookup from being turned back into that join.
+ */
+export const memberRevision = `CROSS JOIN LATERAL (
+   SELECT digest,facts FROM inventory_switch_revisions
+   WHERE account_id=m.account_id AND source=m.source AND kind=m.kind AND record_id=m.record_id AND revision=m.revision
+   OFFSET 0) r`;
+
 // The existing import maintenance pass bounds expired exports, then removes
 // unused payloads. Never prune the seller's latest completed comparison.
 export async function pruneLedgers(db: PgQueryable, completedBefore: Date, abandonedBefore: Date) {
@@ -161,7 +171,7 @@ export async function stageLedger(db: PgQueryable, account: string, attempt: str
 export async function holdings(db: PgQueryable, account: string, portalSkus: string[] | null) {
   // An ambiguous seller SKU cannot establish identity. Preserve distinct items
   // (even at the same location) so ambiguity never silently picks the last one.
-  const { rows } = await db.query<Holding & { target: string }>(
+  const { rows } = await db.query<Holding & { target: string; product: string | null }>(
     `WITH mappings AS (
   SELECT *,count(*) OVER (PARTITION BY normalized_seller_sku) AS choices
   FROM inventory_import_account_sku_mappings WHERE account_id=$1 AND $2::text[] IS NULL
@@ -176,14 +186,14 @@ export async function holdings(db: PgQueryable, account: string, portalSkus: str
   SELECT item_id,sum(quantity)::integer AS held FROM inventory_holds
   WHERE account_id=$1 AND status='active' GROUP BY item_id
  ), active AS (
-  SELECT i.catalog_catalog_item_id AS catalog_item_id,i.selected_options,i.item_id,l.name,
+  SELECT i.catalog_catalog_item_id AS catalog_item_id,i.selected_options,i.item_id,i.product_id,l.name,
          i.total_quantity-coalesce(r.held,0) AS available
   FROM inventory_items i
   JOIN inventory_storage_locations l ON l.account_id=i.account_id AND l.storage_location_id=i.storage_location_id
   LEFT JOIN reserved r ON r.item_id=i.item_id
   WHERE i.account_id=$1 AND NOT l.is_archived AND i.graded_card IS NULL
  )
- SELECT jsonb_build_array(catalog_item_id,selected_options)::text AS target,i.item_id AS item,
+ SELECT jsonb_build_array(catalog_item_id,selected_options)::text AS target,i.item_id AS item,i.product_id AS product,
   coalesce(i.name,'') AS location,coalesce(i.available,0) AS available,
   coalesce(t.skus,ARRAY[]::text[]) AS skus,c.title,c.subtitle AS printing,c.language_code AS language,
   ARRAY(SELECT o.label FROM jsonb_array_elements(selected_options) AS choice
@@ -197,7 +207,7 @@ export async function holdings(db: PgQueryable, account: string, portalSkus: str
   if (!portalSkus) return rows;
   // A Seller Portal export covers a SKU, not a bin. Combine only the same
   // projected catalog target; two aliases for it still collide in compareLedger.
-  const totals = new Map<string, Holding>();
+  const totals = new Map<string, (typeof rows)[number]>();
   for (const row of rows) {
     const previous = totals.get(row.target);
     totals.set(row.target, {
@@ -260,8 +270,7 @@ export async function ledgerSummary(
     };
   const rows = (
     await db.query<{ facts: LedgerRow }>(
-      `SELECT r.facts FROM inventory_switch_members m JOIN inventory_switch_revisions r
- USING(account_id,source,kind,record_id,revision)
+      `SELECT r.facts FROM inventory_switch_members m ${memberRevision}
  WHERE m.account_id=$1 AND m.run_id=$2 AND m.kind='stock' ORDER BY m.record_id`,
       [account, run.run_id],
     )
@@ -281,7 +290,7 @@ export async function ledgerSummary(
     count(*) FILTER (WHERE m.kind='order')::int AS orders,
     count(*) FILTER (WHERE r.facts#>>'{cost,kind}'='unknown')::int AS "unknownCost",
     coalesce(sum((r.facts->>'quantity')::bigint) FILTER (WHERE m.kind='pending'),0) AS pending
-    FROM inventory_switch_members m JOIN inventory_switch_revisions r USING(account_id,source,kind,record_id,revision)
+    FROM inventory_switch_members m ${memberRevision}
     WHERE m.account_id=$1 AND m.run_id=$2 AND m.kind<>'stock'`,
       [account, run.run_id],
     )

@@ -369,15 +369,15 @@ describeDb("repricing listing outcomes", () => {
       void pending.catch(() => undefined);
       const waitError = await waitForLock(observer, compactorPid).catch((error: unknown) => String(error));
       const lockState = (
-        await observer.query<{ pid: number; wait_event_type: string | null; blockers: number[] }>(
-          `SELECT pid, wait_event_type, pg_blocking_pids(pid) AS blockers
+        await observer.query<{ pid: number; blockers: number[] }>(
+          `SELECT pid, pg_blocking_pids(pid) AS blockers
            FROM pg_stat_activity WHERE pid = $1`,
           [compactorPid],
         )
       ).rows;
       const lockDiagnostic = JSON.stringify({ projectionPid, compactorPid, waitError, lockState });
       expect(waitError, lockDiagnostic).toBeUndefined();
-      expect(lockState[0]?.wait_event_type, lockDiagnostic).toBe("Lock");
+      // Not wait_event_type: it is empty for a moment each time PostgreSQL wakes a waiting session.
       expect(lockState[0]?.blockers, lockDiagnostic).toContain(projectionPid);
       await projection.query("COMMIT");
       const deleted = await pending;

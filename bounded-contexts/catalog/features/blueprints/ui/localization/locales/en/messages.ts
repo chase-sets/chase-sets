@@ -10,7 +10,7 @@ export const catalogBlueprintsEnglishTranslations = {
   "catalog.features.blueprints.ui.blueprintDetailPage.add.rule.2": "Add Rule",
   "catalog.features.blueprints.ui.blueprintDetailPage.all": "All",
   "catalog.features.blueprints.ui.blueprintDetailPage.allowed.option.ids.comma.separated.leave":
-    "Allowed Option IDs (comma-separated, leave empty for all)",
+    "Allowed Option IDs (comma-separated, at least one to publish)",
   "catalog.features.blueprints.ui.blueprintDetailPage.allowed.options": "Allowed Options",
   "catalog.features.blueprints.ui.blueprintDetailPage.always": "Always",
   "catalog.features.blueprints.ui.blueprintDetailPage.applies.when": "Applies When",

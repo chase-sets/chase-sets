@@ -19,7 +19,7 @@ use serde_json::json;
 
 use crate::{
     api::{ApiError, Method},
-    app::{FULFILLMENT_MANAGE, Shared, read_failed, url},
+    app::{FULFILLMENT_MANAGE, Shared, VIEW as INVENTORY_VIEW, read_failed, url},
     auth::{Shipper, Viewer},
     packing_slips::Format,
     postage::{ROOT, WAIT, attempt_id, call, unreadable},
@@ -56,6 +56,16 @@ impl Address {
 #[serde(rename_all = "camelCase")]
 pub struct SlipLine {
     pub item_title: String,
+    #[serde(default)]
+    pub set_name: Option<String>,
+    #[serde(default)]
+    pub number: Option<String>,
+    #[serde(default)]
+    pub condition: Option<String>,
+    #[serde(default)]
+    pub printing: Option<String>,
+    #[serde(default)]
+    pub language: Option<String>,
     pub quantity: u64,
 }
 
@@ -67,6 +77,9 @@ pub struct SlipOrder {
     /// Only once the package shipped.
     #[serde(default)]
     pub channel: Option<SlipOrderChannel>,
+    /// Names the order once it can have a return label; that page says whether it can now.
+    #[serde(default)]
+    pub return_record_id: Option<String>,
 }
 
 /// How marking a shipped order on its channel stands.
@@ -99,6 +112,16 @@ pub struct SlipOrderChannel {
     pub state: ChannelState,
 }
 
+/// Why a slip names no sender: its storage location has no full name and address, the label's own
+/// address cannot be told, or the locations could not be read just now.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FromMissing {
+    NotSet,
+    Changed,
+    Unread,
+}
+
 /// One package's slip, and its label once bought.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -107,6 +130,9 @@ pub struct Slip {
     /// Absent when the channel keeps the buyer's address and did not give it now.
     pub ship_to: Option<Address>,
     pub ship_from: Option<Address>,
+    /// Why there is no ship-from. Absent from an API that does not say.
+    #[serde(default)]
+    pub ship_from_missing: Option<FromMissing>,
     pub orders: Vec<SlipOrder>,
     pub label_url: Option<String>,
     /// The label was bought in test mode and is not valid for shipping.
@@ -114,6 +140,10 @@ pub struct Slip {
     pub test_label: bool,
     #[serde(default)]
     pub package_id: Option<String>,
+    /// The package's first order, which names its label when it is voided. An API from before
+    /// orders could have more than one label does not send it: there the package's id names it.
+    #[serde(default)]
+    pub record_id: Option<String>,
     #[serde(default)]
     pub package_version: u64,
     #[serde(default)]
@@ -124,6 +154,9 @@ pub struct Slip {
     /// Its label can still be given back to the carrier.
     #[serde(default)]
     pub can_void: bool,
+    /// Its postage does not come back when it is given up.
+    #[serde(default)]
+    pub void_without_refund: bool,
     /// How giving its label back stands, once the seller asked: `asking` until the carrier answers.
     #[serde(default)]
     pub void: Option<String>,
@@ -132,6 +165,40 @@ pub struct Slip {
     pub void_note: Option<String>,
     #[serde(default)]
     pub tracking_number: Option<String>,
+    /// It is one more label for its order, and why it was bought: `replacement` or `second-box`.
+    #[serde(default)]
+    pub another: Option<String>,
+    /// A later label was bought in its place and still stands, so this one does not ship.
+    #[serde(default)]
+    pub replaced: bool,
+    /// A purchase that replaces it is not settled, so it cannot be marked shipped until it is.
+    #[serde(default)]
+    pub replacing: bool,
+    /// That purchase was confirmed and never started, so nothing was bought: the seller buys it or
+    /// drops it on its own page.
+    #[serde(default)]
+    pub replacement_unstarted: bool,
+    /// The batch that replaced it or is replacing it, for the seller to open.
+    #[serde(default)]
+    pub replaced_by: Option<String>,
+    /// It is a label for a box more of its order, bought without knowing which cards are in the
+    /// box: its slip lists none.
+    #[serde(default)]
+    pub contents_not_listed: bool,
+    /// Another label can be asked for from here; its review says whether it can be bought.
+    #[serde(default)]
+    pub can_buy_another: bool,
+    /// Why another label can be asked for: `replacement`, `second-box`. An eBay order is not
+    /// offered a second box. Absent from an API that does not say, which decides at the review.
+    #[serde(default)]
+    pub another_reasons: Option<Vec<String>>,
+}
+
+impl Slip {
+    /// What names this package's label when it is voided, and its place in the list of labels.
+    pub fn label_id(&self) -> Option<&str> {
+        self.record_id.as_deref().or(self.package_id.as_deref())
+    }
 }
 
 /// One size and provider mode's sheet as one PDF, for one hundred of the batch's packages.
@@ -164,6 +231,9 @@ pub struct Documents {
     pub test_label_count: u64,
     pub labels_ready: bool,
     pub omitted_count: u64,
+    /// Some card details could not be read just now, so the slips may show only titles.
+    #[serde(default)]
+    pub card_details_incomplete: bool,
     /// Shipped orders the seller still has to get marked shipped.
     #[serde(default)]
     pub to_mark_shipped_count: u64,
@@ -221,6 +291,9 @@ pub struct PackageActionInput {
     /// The order to tell its channel about again.
     #[serde(default)]
     pub record: Option<String>,
+    /// For `void`: the seller was told the postage does not come back.
+    #[serde(default)]
+    pub without_refund: Option<String>,
 }
 
 pub(crate) async fn page(
@@ -285,6 +358,7 @@ async fn show(
     let t: Pilot = req.t();
     let c: ChannelsMsg = req.t();
     let can_ship = viewer.actor.can(FULFILLMENT_MANAGE);
+    let can_locate = viewer.actor.can(INVENTORY_VIEW);
     match call(config, headers, "documents", &json!({ "attempt": attempt })).await {
         Ok((status, value)) if status.is_success() => match serde_json::from_value::<Documents>(value) {
             Ok(documents) => {
@@ -299,6 +373,7 @@ async fn show(
                                 documents={&documents}
                                 format={format}
                                 can_ship={can_ship}
+                                can_locate={can_locate}
                                 notice={notice.as_ref()}
                             />
                         </Layout>
@@ -330,7 +405,8 @@ pub(crate) async fn package_action(
     let t: Pilot = req.t();
     let segment = |value: &str| !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
     if route.action == "void" && segment(&route.package) && attempt_id(&input.batch) {
-        return void(&req, &viewer, &config, &headers, &input.batch, &route.package).await;
+        let without_refund = input.without_refund.as_deref() == Some("true");
+        return void(&req, &viewer, &config, &headers, &input.batch, &route.package, without_refund).await;
     }
     let valid =
         route.action == "retry" && segment(&route.package) && attempt_id(&input.batch) && attempt_id(&input.idempotency_key);
@@ -355,10 +431,23 @@ pub(crate) async fn package_action(
 }
 
 /// Gives a package's bought label back to the carrier, then shows the package as it stands. Asking
-/// again continues the same void, so sending the form twice is safe.
-async fn void(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap, batch: &str, package: &str) -> HtmlResult {
+/// again continues the same void, so sending the form twice is safe. `without_refund` gives it up even
+/// when its postage does not come back, and is sent only by a form that said so.
+async fn void(
+    req: &Req,
+    viewer: &Viewer,
+    config: &Shared,
+    headers: &HeaderMap,
+    batch: &str,
+    package: &str,
+    without_refund: bool,
+) -> HtmlResult {
     let t: Pilot = req.t();
-    match call(config, headers, "void", &json!({ "attempt": batch, "recordId": package })).await {
+    let mut body = json!({ "attempt": batch, "recordId": package });
+    if without_refund {
+        body["withoutRefund"] = json!(true);
+    }
+    match call(config, headers, "void", &body).await {
         Ok((status, _)) if status.is_success() => {
             req.redirect(&url::PostageDocuments { batch: Some(batch), format: None }.at(views::LabelRowId(package)))
         }

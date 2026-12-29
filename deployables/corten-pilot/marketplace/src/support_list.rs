@@ -24,6 +24,8 @@
 //! |---|---|
 //! | `GET /account/support?<ask>` | the page |
 //! | `POST /account/support?<ask>` | `open` (with the photos), `new-batch`, `check-status` |
+use std::time::SystemTime;
+
 use corten::{
     Upload, UploadError,
     http::{HeaderMap, StatusCode},
@@ -41,6 +43,7 @@ use crate::{
     app::{Shared, read_failed, sign_in, url},
     auth::{SupportMember, Viewer},
     cart_attempt::attempt_id,
+    clock::Clock,
     items::Raw,
     listing_new::first,
     support::{self, Recovery},
@@ -224,16 +227,33 @@ pub fn intake(order: SupportOrderLookup, flows: &[SupportFlowSummary], ask: &Ask
     Intake { order, step, flows: open, flow, lines, photos, duplicate, choose_items, batch }
 }
 
-/// What the last post said: why it was refused, or an open whose outcome is not known (Check status).
+/// What to do about the photos after a post that kept none of them: a file input never comes back
+/// filled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Photos {
+    /// The photos were refused before any was stored: the same form takes others.
+    ChooseAgain,
+    /// Whether they were stored is not known, so this form takes no more: start a new batch.
+    StartAgain,
+}
+
+/// What the last post said: why it was refused and what to do about its photos, or an open whose
+/// outcome is not known (Check status).
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Said {
     pub error: Option<String>,
+    pub photos: Option<Photos>,
     pub open: Option<Recovery>,
 }
 
 impl Said {
     fn error(message: &str) -> Said {
         Said { error: Some(message.to_owned()), ..Said::default() }
+    }
+
+    fn photos(message: &str, photos: Photos) -> Said {
+        Said { photos: Some(photos), ..Said::error(message) }
     }
 
     /// Whether the intake's form is on: off while an attempt's outcome is not known.
@@ -256,6 +276,9 @@ pub struct SupportListScreen {
     pub intake: Option<Intake>,
     pub lookup_error: Option<String>,
     pub said: Said,
+    /// When the page was read, which each case's deadline is counted down from.
+    #[serde(skip)]
+    pub now: SystemTime,
 }
 
 pub(crate) async fn page(
@@ -302,13 +325,15 @@ pub(crate) async fn page(
         intake,
         lookup_error,
         said: Said::default(),
+        now: SystemTime::now(),
     };
     draw(&req, &viewer, screen, StatusCode::OK)
 }
 
 fn draw(req: &Req, viewer: &Viewer, screen: SupportListScreen, status: StatusCode) -> HtmlResult {
+    let clock = Clock::of(req);
     let t: SupportMsg = req.t();
-    let view = html! { <views::SupportListPage t={t} screen={&screen} /> };
+    let view = html! { <views::SupportListPage t={t} clock={clock} screen={&screen} /> };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.list_route_support_marketplace()} head={()}>{view}</Layout>
     };
@@ -345,6 +370,7 @@ async fn again(req: &Req, viewer: &Viewer, api: &Api<'_>, ask: &Ask, again: Agai
         ask: ask.clone(),
         lookup_error: None,
         said,
+        now: SystemTime::now(),
     };
     draw(req, viewer, screen, status)
 }
@@ -369,6 +395,23 @@ fn open_request(order: &str, flow: &str, lines: &[String], refs: &[String], oper
         payload.push(("attachmentOperationId", json!(operation)));
     }
     (body, support::canonical(OPEN, &payload))
+}
+
+/// Whether the API refused the photos themselves (`SupportEvidenceAttachmentError`,
+/// `SupportAttachmentIntakeError`), which it does before it stores any.
+fn photos_refused(error: &ApiError) -> bool {
+    matches!(
+        error.code(),
+        Some(
+            "invalid-content-type"
+                | "invalid-content"
+                | "too-large"
+                | "too-many"
+                | "too-many-files"
+                | "intake-too-large"
+                | "intake-deadline"
+        )
+    )
 }
 
 /// Whether a lookup proves the attempt committed as `action_kind`, on `case` when one is named.
@@ -420,7 +463,8 @@ pub(crate) async fn write(
         Ok(posted) => posted,
         // Nothing the form sent is kept, as marketplace's `photos.intakeRejected`.
         Err(UploadError::TooLarge { .. }) => {
-            let again_ = Again { flows, order, batch: Batch::new(), said: Said::error(t.list_route_photos_intake_rejected()) };
+            let said = Said::photos(t.list_route_photos_intake_rejected(), Photos::ChooseAgain);
+            let again_ = Again { flows, order, batch: Batch::new(), said };
             return again(&req, &viewer, &api, &ask, again_, StatusCode::PAYLOAD_TOO_LARGE).await;
         }
         Err(other) => return Err(other.into()),
@@ -464,7 +508,7 @@ pub(crate) async fn write(
                 Err(error) if error.status() == Some(StatusCode::UNAUTHORIZED) => return sign_in(&req),
                 Err(error) => {
                     tracing::warn!("support open check failed: {error}");
-                    let said = Said { error: Some(t.attempt_status_unavailable().to_owned()), open: Some(recovery) };
+                    let said = Said { open: Some(recovery), ..Said::error(t.attempt_status_unavailable()) };
                     again!(batch, said, StatusCode::CONFLICT);
                 }
             }
@@ -486,13 +530,13 @@ pub(crate) async fn write(
         None => None,
     };
     if let Some(message) = refusal {
-        again!(batch, Said::error(message), StatusCode::UNPROCESSABLE_ENTITY);
+        again!(batch, Said::photos(message, Photos::ChooseAgain), StatusCode::UNPROCESSABLE_ENTITY);
     }
     if (!files.is_empty() || !batch.refs.is_empty() || batch.uncertain) && !operation_ok(&batch.operation) {
         again!(batch, Said::error(t.list_route_photos_operation_required()), StatusCode::BAD_REQUEST);
     }
     if batch.uncertain && batch.refs.is_empty() {
-        again!(batch, Said::error(t.list_route_photos_uncertain()), StatusCode::CONFLICT);
+        again!(batch, Said::photos(t.list_route_photos_uncertain(), Photos::StartAgain), StatusCode::CONFLICT);
     }
     // The photos: staged once per batch, under the open's attempt, before the case exists. An
     // upload whose outcome is not known is not sent again.
@@ -507,11 +551,14 @@ pub(crate) async fn write(
             Err(error) if error.status() == Some(StatusCode::UNAUTHORIZED) => return sign_in(&req),
             Err(error) => {
                 tracing::warn!("support photo staging failed: {error}");
-                let refused = error.status().is_some_and(|s| s.is_client_error());
-                batch.uncertain = !refused;
-                let message = error.refusal().unwrap_or(t.list_route_open_failed());
-                let status = if refused { StatusCode::UNPROCESSABLE_ENTITY } else { StatusCode::BAD_GATEWAY };
-                again!(batch, Said::error(message), status);
+                batch.uncertain = !error.status().is_some_and(|s| s.is_client_error());
+                if batch.uncertain {
+                    let said = Said::photos(t.list_route_photos_uncertain(), Photos::StartAgain);
+                    again!(batch, said, StatusCode::BAD_GATEWAY);
+                }
+                let photos = photos_refused(&error).then_some(Photos::ChooseAgain);
+                let said = Said { photos, ..Said::error(error.refusal().unwrap_or(p.support_not_sent())) };
+                again!(batch, said, StatusCode::UNPROCESSABLE_ENTITY);
             }
         }
     }
@@ -528,6 +575,10 @@ pub(crate) async fn write(
                 let message = error.refusal().unwrap_or(p.support_not_sent());
                 let status = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST);
                 again!(batch, Said::error(message), status);
+            }
+            // Refused before anything was applied: whether the order was delivered is not known yet.
+            Some(503) if error.code() == Some("order-delivery-unknown") => {
+                again!(batch, Said::error(p.support_delivery_unknown()), StatusCode::SERVICE_UNAVAILABLE)
             }
             // No answer that says what happened: one lookup; absence is never permission for a
             // second open.

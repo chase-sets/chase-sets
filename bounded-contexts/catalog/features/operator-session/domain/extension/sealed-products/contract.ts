@@ -26,13 +26,15 @@ export const tcgplayerSealedProductObservationLimits = Object.freeze({
   maxIdentifier: 2_147_483_647,
 });
 
-const identifier = z.number().int().min(1).max(tcgplayerSealedProductObservationLimits.maxIdentifier);
-const label = z
+export const providerIdentifier = z.number().int().min(1).max(tcgplayerSealedProductObservationLimits.maxIdentifier);
+export const providerLabel = z
   .string()
   .min(1)
   .max(256)
   .regex(/^[^\p{C}\p{Zl}\p{Zp}]+$/u)
   .refine((value) => !/(?:TCGAuthTicket\s*=|\bBearer\s|\bCookie\s*:)/i.test(value));
+const identifier = providerIdentifier;
+const label = providerLabel;
 const barcode = z
   .string()
   .min(1)

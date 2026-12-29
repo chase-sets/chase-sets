@@ -1,6 +1,7 @@
-import { FulfillmentDomainError, assert, assertNever } from "../../shipments/domain/common";
+import { isIsoInstant } from "@chase-sets/primitives/iso-utc-timestamp";
+import { FulfillmentDomainError, assert, assertNever, isFulfillmentRefusal } from "../../shipments/domain/common";
 
-export { FulfillmentDomainError, assert, assertNever };
+export { FulfillmentDomainError, assert, assertNever, isFulfillmentRefusal };
 
 /**
  * Lifecycle stages of a buyer-to-platform reverse shipment.
@@ -118,9 +119,21 @@ export const returnShipmentLabelFailureReasons = [
   "secure-document-storage-failure",
   "policy-cancelled",
   "provider-error",
+  /** The return moved on without this label, and the carrier would not refund it. */
+  "unused-label-refund-refused",
+  /** The return moved on without this label, and only the postage account that bought it can say how its refund stands. */
+  "unused-label-account-changed",
+  /** A label may have been bought with a postage account that is not in use any more, so only support can check. */
+  "label-purchase-unconfirmed",
 ] as const;
 
 export type ReturnShipmentLabelFailureReason = (typeof returnShipmentLabelFailureReasons)[number];
+
+/** Why a label stays paid for, or may, without its return using it, as far as this platform can tell. */
+export type UnsettledReturnLabelReason = Extract<
+  ReturnShipmentLabelFailureReason,
+  `unused-label-${string}` | "label-purchase-unconfirmed"
+>;
 
 export function isReturnShipmentLabelFailureReason(value: string): value is ReturnShipmentLabelFailureReason {
   return (returnShipmentLabelFailureReasons as readonly string[]).includes(value);
@@ -158,6 +171,6 @@ export function normalizeOptionalText(value?: string | null): string | null {
 
 export function ensureIsoTimestamp(value: string, message: string): string {
   const normalized = normalizeRequiredText(value, message);
-  assert(!Number.isNaN(Date.parse(normalized)), message);
+  assert(isIsoInstant(normalized), message);
   return normalized;
 }

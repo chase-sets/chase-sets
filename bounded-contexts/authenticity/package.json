@@ -4,10 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "vitest run --config ./tests/vitest.config.mjs",
+    "test": "vitest run --config ./tests/vitest.config.mjs --exclude \"**/*.db.test.*\"",
     "test:watch": "vitest --config ./tests/vitest.config.mjs",
-    "test:fast": "vitest run --config ./tests/vitest.config.mjs",
-    "test:unit": "vitest run --config ./tests/vitest.config.mjs",
+    "test:fast": "vitest run --config ./tests/vitest.config.mjs --exclude \"**/*.db.test.*\"",
+    "test:unit": "vitest run --config ./tests/vitest.config.mjs --exclude \"**/*.db.test.*\"",
+    "test:db": "vitest run --config ./tests/vitest.config.mjs .db.test.",
     "typecheck": "node ../../scripts/verify-typecheck.mjs --workspace=@chase-sets/authenticity"
   },
   "exports": {
@@ -23,6 +24,6 @@
     "@chase-sets/localization": "workspace:*",
     "@chase-sets/platform-runtime": "workspace:*",
     "@chase-sets/primitives": "workspace:*",
-    "hono": "^4.13.16"
+    "hono": "^4.13.28"
   }
 }

@@ -350,6 +350,10 @@ export type SourceObservationOnePieceCardPrintNormalized = JsonObject &
     languageCode: string;
     name: string;
     cardNumber: string;
+    /** Set only on a printing beside the card's ordinary one, which is its own Catalog Item. */
+    cardVariantKey?: string | null;
+    /** The printing the card is, when its provider says. */
+    cardVariantLabel?: string | null;
     setId: string;
     setCode: string | null;
     setName: string;
@@ -550,6 +554,21 @@ export function isLorcanaSetReferenceSourceObservationNormalized(
   normalized: SourceObservationNormalized,
 ): normalized is SourceObservationLorcanaSetReferenceNormalized {
   return normalized.kind === "lorcana-set-reference";
+}
+
+export function isSetReferenceSourceObservationNormalized(
+  normalized: SourceObservationNormalized,
+): normalized is
+  | SourceObservationMagicSetReferenceNormalized
+  | SourceObservationYugiohSetReferenceNormalized
+  | SourceObservationOnePieceSetReferenceNormalized
+  | SourceObservationLorcanaSetReferenceNormalized {
+  return (
+    isMagicSetReferenceSourceObservationNormalized(normalized) ||
+    isYugiohSetReferenceSourceObservationNormalized(normalized) ||
+    isOnePieceSetReferenceSourceObservationNormalized(normalized) ||
+    isLorcanaSetReferenceSourceObservationNormalized(normalized)
+  );
 }
 
 export type SourceObservationState = Readonly<{

@@ -11,6 +11,7 @@ import type { AuthServices } from "../runtime-support/services";
 import { AUTH_GUEST_CHECKOUT_PERMISSIONS, AUTH_GUEST_CHECKOUT_ROLE_KEY } from "../runtime-support/runtime";
 import { registerGuestCheckoutRoutes } from "./guest-checkout-routes";
 import type { AuthApiEnv } from "./support";
+import { CHASE_SETS_COMMIT_RECEIPT_HEADER, decodeCommitReceipt } from "@chase-sets/http/responses";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import ts from "@chase-sets/typescript-compiler-api";
@@ -52,6 +53,11 @@ const {
   mockVerifyPasskeyRegistration: vi.fn(),
 }));
 
+vi.mock("../auth-support/store", async (original) => ({
+  ...(await original<typeof import("../auth-support/store")>()),
+  ...(await import("../auth-support/test-support")).signInEvidenceFake,
+}));
+
 vi.mock("../runtime-support/services", async () => {
   const actual = await vi.importActual<typeof import("../runtime-support/services")>("../runtime-support/services");
 
@@ -87,11 +93,11 @@ function buildApp(
   });
 }
 
-function createServices(options: { existingUser?: { user_id: string } | null }) {
+function createServices(options: { existingUser?: { user_id: string; status: string } | null }) {
+  const db = { query: vi.fn(async () => ({ rows: [] })) };
   return {
-    db: {
-      query: vi.fn(async () => ({ rows: [] })),
-    },
+    db,
+    pool: db,
     notificationOutbox: {
       enqueueNotification: vi.fn(async () => undefined),
     },
@@ -104,6 +110,26 @@ function createServices(options: { existingUser?: { user_id: string } | null }) 
       getUserByEmail: vi.fn(async () => options.existingUser ?? null),
     },
   } as unknown as Pick<AuthServices, "auth" | "db" | "identity" | "notificationOutbox">;
+}
+
+/** What an Identity write answers with: its own fields and the receipt of what it committed. */
+function identityWrite<T extends object>(fields: T, position: string) {
+  return {
+    ...fields,
+    commandReceipt: {
+      consistency: "eventual",
+      commitPosition: position,
+      commitEventIds: [`evt_${position}`],
+      commitPositions: [{ sourceContextName: "identity", maxGlobalPosition: position, eventIds: [`evt_${position}`] }],
+    },
+  };
+}
+
+/** The Identity writes the web app waits for before it sends the claimed account on. */
+function identityReceipt(response: Response) {
+  return decodeCommitReceipt(response.headers.get(CHASE_SETS_COMMIT_RECEIPT_HEADER)).find(
+    (source) => source.sourceContextName === "identity",
+  );
 }
 
 function createGuestActor(accountId = "acc_guest") {
@@ -197,7 +223,7 @@ describe("guest checkout auth routes", () => {
   });
 
   it("starts contact-less when an existing User email is supplied", async () => {
-    const services = createServices({ existingUser: { user_id: "usr_existing" } });
+    const services = createServices({ existingUser: { user_id: "usr_existing", status: "active" } });
     mockCreateGuestAccount.mockResolvedValue({ accountId: "acc_guest" });
     mockCreateIdentityAuthRequestClient.mockReturnValue({
       createGuestAccount: mockCreateGuestAccount,
@@ -262,7 +288,7 @@ describe("guest checkout auth routes", () => {
       "Buyer Example",
     ]);
 
-    const collisionServices = createServices({ existingUser: { user_id: "usr_existing" } });
+    const collisionServices = createServices({ existingUser: { user_id: "usr_existing", status: "active" } });
     useGuestTokenState(
       collisionServices,
       guestTokenRecord({ contact_email: null, contact_name: null, account_id: "acc_guest_collision" }),
@@ -558,7 +584,7 @@ describe("guest checkout auth routes", () => {
   });
 
   it("retains original claim identity after guest_contact_locked and revokes on claim", async () => {
-    const services = createServices({ existingUser: { user_id: "usr_existing" } });
+    const services = createServices({ existingUser: null });
     const tokenRecord = guestTokenRecord({
       account_id: "acc_guest_original_claim",
       contact_email: "original@example.com",
@@ -602,10 +628,13 @@ describe("guest checkout auth routes", () => {
       return { rows: [] };
     });
     mockClaimGuestAccount.mockResolvedValue({ membershipId: "mem_guest" });
-    mockCreateIdentityAuthRequestClient.mockReturnValue({ claimGuestAccount: mockClaimGuestAccount });
+    mockCreateIdentityAuthRequestClient.mockReturnValue({
+      createUser: vi.fn(async () => ({ userId: "usr_original" })),
+      claimGuestAccount: mockClaimGuestAccount,
+    });
     mockStartInteractiveAuth.mockResolvedValue({
       type: "session-started",
-      userId: "usr_existing",
+      userId: "usr_original",
       sessionId: "ses_original",
       sessionToken: "session_token",
       session: { session_id: "ses_original", expires_at: "2030-05-04T16:00:00.000Z" },
@@ -658,8 +687,8 @@ describe("guest checkout auth routes", () => {
   it("starts and claims a guest account without minting or submitting registration consent", async () => {
     const identityClient = {
       createGuestAccount: vi.fn(async () => ({ accountId: "acc_guest_unregistered" })),
-      createUser: vi.fn(async () => ({ userId: "usr_claimed_guest" })),
-      claimGuestAccount: vi.fn(async () => ({ membershipId: "mem_claimed_guest" })),
+      createUser: vi.fn(async () => identityWrite({ userId: "usr_claimed_guest" }, "41")),
+      claimGuestAccount: vi.fn(async () => identityWrite({ membershipId: "mem_claimed_guest" }, "42")),
       resolveRegistrationConsent: vi.fn(),
       createPersonalIdentity: vi.fn(),
     };
@@ -711,6 +740,7 @@ describe("guest checkout auth routes", () => {
       },
     );
     expect(claimed.status).toBe(200);
+    expect(identityReceipt(claimed)).toMatchObject({ maxGlobalPosition: "42", eventIds: ["evt_41", "evt_42"] });
 
     expect(identityClient.createGuestAccount).toHaveBeenCalledWith({
       email: "",
@@ -730,7 +760,7 @@ describe("guest checkout auth routes", () => {
   });
 
   it("preserves guest-token revocation after a successful passkey claim", async () => {
-    const services = createServices({ existingUser: { user_id: "usr_passkey" } });
+    const services = createServices({ existingUser: null });
     vi.mocked(services.db.query).mockImplementation(async (sql: string) => {
       if (sql.includes("FROM identity_guest_checkout_tokens")) {
         return { rows: [guestTokenRecord({ account_id: "acc_guest_passkey" })] };
@@ -759,9 +789,10 @@ describe("guest checkout auth routes", () => {
       credentialDeviceType: "singleDevice",
       credentialBackedUp: false,
     });
-    mockRegisterPasskeyCredential.mockResolvedValue({ credentialId: "crd_registered" });
-    mockClaimGuestAccount.mockResolvedValue({ membershipId: "mem_guest" });
+    mockRegisterPasskeyCredential.mockResolvedValue(identityWrite({ credentialId: "crd_registered" }, "51"));
+    mockClaimGuestAccount.mockResolvedValue(identityWrite({ membershipId: "mem_guest" }, "52"));
     mockCreateIdentityAuthRequestClient.mockReturnValue({
+      createUser: vi.fn(async () => identityWrite({ userId: "usr_passkey" }, "50")),
       registerPasskeyCredential: mockRegisterPasskeyCredential,
       claimGuestAccount: mockClaimGuestAccount,
     });
@@ -786,6 +817,10 @@ describe("guest checkout auth routes", () => {
     });
 
     expect(response.status).toBe(200);
+    expect(identityReceipt(response)).toMatchObject({
+      maxGlobalPosition: "52",
+      eventIds: ["evt_50", "evt_51", "evt_52"],
+    });
     expect(mockRegisterPasskeyCredential).toHaveBeenCalledWith({
       userId: "usr_passkey",
       credentialId: expect.stringMatching(/^crd_/),
@@ -806,8 +841,31 @@ describe("guest checkout auth routes", () => {
     ]);
   });
 
+  it.each(["claim-with-magic-link", "claim-with-passkey"])(
+    "%s asks for a sign-in when the email already has a User, and spends nothing",
+    async (path) => {
+      const accountId = `acc_guest_${path}`;
+      const services = createServices({ existingUser: { user_id: "usr_existing", status: "active" } });
+      useGuestTokenState(services, guestTokenRecord({ account_id: accountId }));
+
+      const response = await buildApp(services, createGuestActor(accountId)).request(`/guest-checkout/${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: "chase_sets_guest_checkout=guest_token" },
+        body: JSON.stringify({ paymentId: "pay_1", token: "claim_token", challengeId: "chl_1", challenge: "value" }),
+      });
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ error: { code: "account_sign_in_required" } });
+      expect(services.db.query).not.toHaveBeenCalledWith(
+        expect.stringMatching(/^\s*(UPDATE|INSERT)/),
+        expect.anything(),
+      );
+      expect(mockStartInteractiveAuth).not.toHaveBeenCalled();
+    },
+  );
+
   it("consumes a guest claim continuation without requiring the guest checkout cookie", async () => {
-    const services = createServices({ existingUser: { user_id: "usr_existing" } });
+    const services = createServices({ existingUser: { user_id: "usr_existing", status: "active" } });
     vi.mocked(services.db.query).mockImplementation(async (sql: string) => {
       if (sql.includes("UPDATE identity_guest_checkout_claim_tokens")) {
         return {
@@ -827,9 +885,11 @@ describe("guest checkout auth routes", () => {
 
       return { rows: [] };
     });
-    mockClaimGuestAccount.mockResolvedValue({ membershipId: "mem_guest" });
+    mockClaimGuestAccount.mockResolvedValue(identityWrite({ membershipId: "mem_guest" }, "62"));
     mockCreateIdentityAuthRequestClient.mockReturnValue({
       claimGuestAccount: mockClaimGuestAccount,
+      readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
+      verifyEmailContactMethod: vi.fn(async () => identityWrite({}, "61")),
     });
     mockStartInteractiveAuth.mockResolvedValue({
       type: "session-started",
@@ -851,6 +911,7 @@ describe("guest checkout auth routes", () => {
     });
 
     expect(response.status).toBe(200);
+    expect(identityReceipt(response)).toMatchObject({ maxGlobalPosition: "62", eventIds: ["evt_61", "evt_62"] });
     await expect(response.json()).resolves.toMatchObject({
       type: "session-started",
       sessionToken: "session_token",
@@ -898,14 +959,14 @@ describe("guest checkout own-contact read", () => {
   }
 
   it("answers only the caller's own bound contact or nulls, and looks up no email", async () => {
-    const services = createServices({ existingUser: { user_id: "usr_other" } });
+    const services = createServices({ existingUser: { user_id: "usr_other", status: "active" } });
     useGuestTokenState(services, guestTokenRecord({ account_id: "acc_read_bound" }));
     const app = buildApp(services, createGuestActor("acc_read_bound"));
     const bound = await read(app, "read_bound_token", "192.0.2.1");
     expect(bound.status).toBe(200);
     await expect(bound.json()).resolves.toEqual({ contactEmail: "buyer@example.com", contactName: "Buyer Example" });
 
-    const unboundServices = createServices({ existingUser: { user_id: "usr_other" } });
+    const unboundServices = createServices({ existingUser: { user_id: "usr_other", status: "active" } });
     useGuestTokenState(
       unboundServices,
       guestTokenRecord({ account_id: "acc_read_unbound", contact_email: null, contact_name: null }),

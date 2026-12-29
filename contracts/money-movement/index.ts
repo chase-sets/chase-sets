@@ -78,6 +78,15 @@ export type CreatedProviderPayout = Readonly<{
   providerStatus: string;
 }>;
 
+/**
+ * What the provider holds for a creation whose answer was never recorded. `unclear` means its records do not
+ * settle the question, so nothing more may be created for that payout until someone has looked.
+ */
+export type ProviderCreationLookup<Found> =
+  | Readonly<{ outcome: "none" }>
+  | (Readonly<{ outcome: "found" }> & Found)
+  | Readonly<{ outcome: "unclear"; reason: string }>;
+
 export type RetrievedProviderPayout = Readonly<{
   providerPayoutReference: string;
   providerStatus: string;
@@ -178,6 +187,16 @@ export type MoneyMovementGateway = Readonly<{
       idempotencyKey: string;
     }>,
   ) => Promise<CreatedProviderTransfer>;
+  /** Looks for the transfer a payout already has, by the payout marker every transfer is created with. */
+  findPlatformTransferForPayout: (
+    input: Readonly<{
+      payoutId: PayoutId;
+      accountId: AccountId;
+      providerReference: string;
+      amount: string;
+      currencyCode: CurrencyCode;
+    }>,
+  ) => Promise<ProviderCreationLookup<CreatedProviderTransfer>>;
   /** Returns a transfer's full amount to the platform balance. A transfer that was already returned succeeds. */
   reversePlatformTransfer: (
     input: Readonly<{
@@ -198,6 +217,20 @@ export type MoneyMovementGateway = Readonly<{
       idempotencyKey: string;
     }>,
   ) => Promise<CreatedProviderPayout>;
+  /**
+   * Looks for the connected-account payout a payout already has, by the payout marker every one is created with.
+   * `createdSince` is no later than the first attempt to create it.
+   */
+  findConnectedAccountPayoutForPayout: (
+    input: Readonly<{
+      payoutId: PayoutId;
+      accountId: AccountId;
+      providerReference: string;
+      amount: string;
+      currencyCode: CurrencyCode;
+      createdSince: string;
+    }>,
+  ) => Promise<ProviderCreationLookup<CreatedProviderPayout>>;
   retrieveConnectedAccountPayout: (
     input: Readonly<{
       providerReference: string;

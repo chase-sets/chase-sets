@@ -28,13 +28,24 @@ pub mod retention;
 #[path = "projections/durable_jobs.rs"]
 pub mod durable_jobs;
 
+/// The jobs that send each context's notifications.
+#[cfg(feature = "discovery-projections")]
+#[path = "projections/dispatchers.rs"]
+pub mod dispatchers;
+
+/// Inventory's import lane, with Marketplace's side of it.
+#[cfg(feature = "discovery-projections")]
+#[path = "projections/import_batches.rs"]
+pub mod import_batches;
+
 /// What the wake scheduler leaves behind in the control plane.
 #[cfg(feature = "discovery-projections")]
 #[path = "projections/work_signals.rs"]
 pub mod work_signals;
 
 use chase_sets_bounded_context_runtime::{
-    ApplicationLease, IdleCheckpointClock, SubscriptionHandlerFailureEvidence,
+    ApplicationLease, IdleCheckpointClock, SubscriptionFailureMarker,
+    SubscriptionHandlerFailureEvidence,
 };
 use chase_sets_identity_founders_cohort_worker::{
     FounderClaimSource, FounderClaimTarget, FounderPassError, FounderPassResult, run_claim_pass,
@@ -208,8 +219,12 @@ pub async fn run_founder_replay<S: FounderClaimSource, D: FounderReplayTarget>(
         &active,
         |failure| match failure {
             FounderReplayTargetError::Target(error) => failure_evidence(error),
-            // Only the underlying projection handler can reach this callback.
-            _ => unreachable!("generation fence is not a handler failure"),
+            // The replay also asks whether an event that could not begin ran out of
+            // time. A refusal by the fence did not: it ends the pass as it is.
+            _ => SubscriptionHandlerFailureEvidence {
+                marker: SubscriptionFailureMarker::Transient,
+                ..SubscriptionHandlerFailureEvidence::new("Founder replay was fenced.")
+            },
         },
     )
     .await

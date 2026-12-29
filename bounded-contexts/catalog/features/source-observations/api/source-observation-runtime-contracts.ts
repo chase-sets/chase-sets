@@ -47,6 +47,7 @@ import {
 } from "./promotion/catalog-merge-candidate-promotion-planner";
 import {
   type TcgdexExpansionOption,
+  type TcgdexSetFacts,
   type TcgdexLanguageOption,
   type TcgdexSeriesOption,
 } from "./providers/tcgdex-client";
@@ -154,7 +155,7 @@ export type BulkSourceObservationReapplyResult = Readonly<{
 }>;
 
 export type BulkSourceObservationProgress = Readonly<{
-  phase: "queued" | "processing" | "waiting-for-extension" | "completed" | "failed";
+  phase: "queued" | "processing" | "waiting-for-extension" | "completed" | "failed" | "cancelled";
   completed: number;
   total: number;
   currentName: string | null;
@@ -163,6 +164,8 @@ export type BulkSourceObservationProgress = Readonly<{
     | BulkSourceObservationReapplyOutcome["status"]
     | "imported"
     | null;
+  /** What a running Catalog Merge Candidate job's finished candidates came to; its result says so once it ends. */
+  counts?: CatalogMergeCandidateBulkJobCounts;
 }>;
 
 export type SourceObservationProgressHandler = (progress: BulkSourceObservationProgress) => void | Promise<void>;
@@ -297,6 +300,8 @@ export type CatalogMergeCandidateBulkUnitResult = Readonly<{
   displayIdentity?: CatalogPromotionDisplayIdentityFailureEvidence;
 }>;
 
+export type CatalogMergeCandidateBulkJobCounts = Omit<CatalogMergeCandidateBulkJobResult, "requested" | "outcomes">;
+
 export type CatalogMergeCandidateBulkJobResult = Readonly<{
   requested: number;
   promoted: number;
@@ -313,15 +318,24 @@ export type CatalogMergeCandidateBulkJob = Readonly<{
   promotionApplicationVersion: typeof catalogMergeCandidatePromotionApplicationVersion | null;
   scopeRecordId: string;
   reason: string;
-  status: SourceObservationBulkJobStatus;
+  /** `cancelled` is an operator's stop: final, and never resumed. */
+  status: SourceObservationBulkJobStatus | "cancelled";
   progress: BulkSourceObservationProgress;
   result: CatalogMergeCandidateBulkJobResult | null;
   errorMessage: string | null;
+  /** Present only on a cancelled job. A candidate already being worked on moves from left to done when it finishes. */
+  cancellation?: Readonly<{ done: number; left: number }>;
   createdAt: string;
   startedAt: string | null;
   completedAt: string | null;
   updatedAt: string;
 }>;
+
+/**
+ * Durable jobs have no cancelled state, so an operator's cancel is stored as a
+ * failed job with this message and read back as `cancelled`.
+ */
+export const OPERATOR_CANCELLED_MERGE_CANDIDATE_BULK_JOB_MESSAGE = "Operator cancelled candidate review job.";
 
 export type CatalogMergeCandidateBulkJobPage = Readonly<{
   items: readonly CatalogMergeCandidateBulkJob[];
@@ -412,6 +426,8 @@ export type SourceObservationIntegrationJobOutcome = Readonly<{
   providerUsageEvidence?: SourceObservationProviderUsageEvidence | null;
   /** Why an operator-extension child failed, value-free; absent on other jobs. */
   extensionFailure?: SourceObservationExtensionFailureDetail | null;
+  /** The marketplace cards a finished card request could not give to an Item, and why. */
+  unlinkedProducts?: readonly Readonly<{ productId: number; label: string; code: string }>[];
 }>;
 
 // The value-free detail an operator-extension child closes with: which path
@@ -866,6 +882,7 @@ export type ProviderOptionQueryServices = Readonly<{
     languageCode: string;
     seriesId?: string | null;
   }) => Promise<readonly TcgdexExpansionOption[]>;
+  readTcgdexSetFacts: (input: { languageCode: string; setId: string }) => Promise<TcgdexSetFacts>;
   queryIntegrationOptions: (input: {
     providerKey: string;
     profileKey?: string | null;
@@ -1093,7 +1110,16 @@ export type CatalogMergeCandidateBulkJobServices = Readonly<{
     kind?: CatalogMergeCandidateBulkJobKind | null;
     cursor?: string | null;
   }) => Promise<CatalogMergeCandidateBulkJobPage>;
-  /** The latest 50 failed jobs for this scope and operator, separate from completed pagination. */
+  /**
+   * Stops a queued or running job for the operator who started it: the candidate in progress finishes and no later one
+   * starts. Nothing already done is undone. Returns null when the operator has no such job, and the job as it stands
+   * when it already ended, so callers check for `cancelled`.
+   */
+  cancelCatalogMergeCandidateBulkJob: (input: {
+    jobId: string;
+    context: EventStoreContext;
+  }) => Promise<CatalogMergeCandidateBulkJob | null>;
+  /** The latest 50 failed or cancelled jobs for this scope and operator, separate from completed pagination. */
   listFailedCatalogMergeCandidateBulkJobs: (input: {
     context: EventStoreContext;
     scopeRecordId: string;
@@ -1135,10 +1161,18 @@ export type IntegrationJobServices = Readonly<{
     includeOperationalGates?: boolean;
     acceptedScopeMappings?: readonly CatalogSyncAcceptedScopeMapping[];
   }) => Promise<CatalogSyncProviderParticipationPreview>;
+  /** The preview's selected units that `enqueueCatalogSyncRun` refuses unless a batch applied its credit limit. */
+  listCatalogSyncUnitsNeedingCreditLimit: (
+    preview: CatalogSyncProviderParticipationPreview,
+  ) => Promise<readonly string[]>;
   enqueueCatalogSyncRun: (input: {
     scope: CatalogSyncScope;
     context: EventStoreContext;
     dispatchKey?: string;
+    /** The operator chose to import again at this time: nothing a unit settled before it is reused. */
+    importAgainSince?: string;
+    /** Set by a batch, whose confirmed plan held the credits against its limit. Without it, a sync that would spend them is refused. */
+    creditLimitApplied?: true;
   }) => Promise<CatalogSyncRun>;
   getCatalogSyncRun: (input: { syncRunId: string; context: EventStoreContext }) => Promise<CatalogSyncRun | null>;
   getCatalogScopeSyncState: (input: {

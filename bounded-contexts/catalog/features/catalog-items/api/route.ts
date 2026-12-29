@@ -10,6 +10,7 @@ import {
 } from "./runtime";
 import type { ExpectedStreamVersion } from "@chase-sets/event-core/storage";
 import type { CatalogAuthoringEnv } from "../../../support/authoring-support/api";
+import { parseTextListBoundary } from "../../../support/authoring-support/authored-input-boundary";
 import { commandSnapshotResponse } from "../../../support/authoring-support/api-command-response";
 import type { CatalogAuthoringBulkJobServices } from "../../../support/authoring-support/bulk-authoring-jobs";
 import { CatalogDomainError, type LocalizedTextMap } from "../../../support/runtime-support/common";
@@ -19,6 +20,19 @@ import {
   toOptionalString as optionalStringFromBulk,
 } from "../../../support/runtime-support/bulk-lifecycle";
 import { promotionTargetKeySchema } from "../../source-observations/api/promotion/promotion-target-identity";
+
+/** What an operator reads when references cannot be released, by the code the promotion boundary throws. */
+const DETACH_REFUSALS: ReadonlyMap<string, string> = new Map([
+  ["promotion-target-detach-item-not-found", "This Catalog Item does not exist, so nothing was released."],
+  [
+    "promotion-target-detach-bound-elsewhere",
+    "Imports count this reference as another Catalog Item's, so nothing was released. Use Unlink to take it off this item.",
+  ],
+  [
+    "promotion-target-detach-execution-incomplete",
+    "An import started writing this Catalog Item and did not finish, so nothing was released. Run that import again, then try again.",
+  ],
+]);
 
 export function catalogItemRoutes(services: CatalogItemServices, authoringBulkJobs: CatalogAuthoringBulkJobServices) {
   const app = new Hono<CatalogAuthoringEnv>();
@@ -34,9 +48,9 @@ export function catalogItemRoutes(services: CatalogItemServices, authoringBulkJo
         type: "CreateCatalogItem",
         itemId,
         languageCode: body.languageCode,
-        title: toLocalizedTextMap(body.title),
-        subtitle: body.subtitle ? toLocalizedTextMap(body.subtitle) : null,
-        description: toLocalizedTextMap(body.description ?? ""),
+        title: toLocalizedTextMap(body.title, "title"),
+        subtitle: body.subtitle ? toLocalizedTextMap(body.subtitle, "subtitle") : null,
+        description: toLocalizedTextMap(body.description, "description"),
       },
       context,
     });
@@ -77,7 +91,9 @@ export function catalogItemRoutes(services: CatalogItemServices, authoringBulkJo
     const result = await authoringBulkJobs.enqueue({
       kind: "catalog.authoring.items.lifecycle",
       action,
-      selection: normalizeBulkSelection(body.selection, catalogItemListQueryFromRecord),
+      selection: await services.bulkLifecycle.resolveSelection(
+        normalizeBulkSelection(body.selection, catalogItemListQueryFromRecord),
+      ),
       context: c.get("context"),
     });
 
@@ -100,7 +116,9 @@ export function catalogItemRoutes(services: CatalogItemServices, authoringBulkJo
     const result = await authoringBulkJobs.enqueue({
       kind: "catalog.authoring.items.edit",
       action: operation.action,
-      selection: normalizeBulkSelection(body.selection, catalogItemListQueryFromRecord),
+      selection: await services.bulkLifecycle.resolveSelection(
+        normalizeBulkSelection(body.selection, catalogItemListQueryFromRecord),
+      ),
       operation,
       context: c.get("context"),
     });
@@ -118,13 +136,13 @@ export function catalogItemRoutes(services: CatalogItemServices, authoringBulkJo
 
   app.post("/bulk-remove-drafts/confirm", async (c) => {
     const body = await c.req.json().catch(() => ({}));
-    const selection = normalizeBulkSelection(body.selection, catalogItemListQueryFromRecord);
-    const preview = await services.previewBulkRemoveDrafts(selection);
+    const preview = await services.previewBulkRemoveDrafts(
+      normalizeBulkSelection(body.selection, catalogItemListQueryFromRecord),
+    );
     const result = await authoringBulkJobs.enqueue({
       kind: "catalog.authoring.items.remove-drafts",
       action: "remove-drafts",
       itemIds: preview.item_ids,
-      selection,
       context: c.get("context"),
     });
     return c.json(result, 202);
@@ -276,9 +294,9 @@ export function catalogItemRoutes(services: CatalogItemServices, authoringBulkJo
       command: {
         type: "ReviseCatalogItemMetadata",
         languageCode: body.languageCode,
-        title: toLocalizedTextMap(body.title),
-        subtitle: body.subtitle ? toLocalizedTextMap(body.subtitle) : null,
-        description: body.description === undefined ? undefined : toLocalizedTextMap(body.description),
+        title: toLocalizedTextMap(body.title, "title"),
+        subtitle: body.subtitle ? toLocalizedTextMap(body.subtitle, "subtitle") : null,
+        description: body.description === undefined ? undefined : toLocalizedTextMap(body.description, "description"),
       },
       context,
     });
@@ -295,7 +313,7 @@ export function catalogItemRoutes(services: CatalogItemServices, authoringBulkJo
       streamId: `catalog.item-${itemId}`,
       command: {
         type: "SetCatalogItemTags",
-        tags: body.tags,
+        tags: parseTextListBoundary(body.tags, "tags"),
       },
       context,
     });
@@ -312,7 +330,7 @@ export function catalogItemRoutes(services: CatalogItemServices, authoringBulkJo
       streamId: `catalog.item-${itemId}`,
       command: {
         type: "SetCatalogItemImageUrls",
-        imageUrls: body.imageUrls,
+        imageUrls: parseTextListBoundary(body.imageUrls, "imageUrls"),
       },
       context,
     });
@@ -426,18 +444,22 @@ export function catalogItemRoutes(services: CatalogItemServices, authoringBulkJo
     const itemId = parseTypedIdBoundary(c.req.param("id"), "cat", "itemId");
     const body = await c.req.json().catch(() => ({}));
     if (!body || !Array.isArray(body.references) || body.references.length > 50)
-      throw new Error("promotion-target-detach-reference-limit");
+      throw new CatalogDomainError("Send a list of at most 50 references to release.");
     const references = body.references.map((reference: unknown) => {
-      const parsed = promotionTargetKeySchema.parse(reference);
-      if (parsed.level === "member") throw new Error("promotion-target-detach-invalid-level");
-      return parsed;
+      const parsed = promotionTargetKeySchema.safeParse(reference);
+      if (!parsed.success || parsed.data.level === "member")
+        throw new CatalogDomainError(
+          "A reference needs a level of item or product, a provider key and an external key.",
+        );
+      return parsed.data;
     });
-    const result = await services.detachPromotionTargetReferences({
-      itemId,
-      references,
-      context: c.get("context"),
-    });
-    return c.json(result);
+    try {
+      return c.json(await services.detachPromotionTargetReferences({ itemId, references, context: c.get("context") }));
+    } catch (error) {
+      const refusal = error instanceof Error ? DETACH_REFUSALS.get(error.message) : undefined;
+      if (refusal) throw new CatalogDomainError(refusal);
+      throw error;
+    }
   });
 
   app.put("/:id/gtins/:gtin", async (c) => {
@@ -654,17 +676,25 @@ function toOptionalString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }
 
-function toLocalizedTextMap(value: unknown): LocalizedTextMap {
+/** The text a request sends as `name`: a text is the English one, and nothing is a blank one. */
+function toLocalizedTextMap(value: unknown, name: string): LocalizedTextMap {
   if (value && typeof value === "object" && "defaultLocale" in value && "values" in value) {
+    const { values } = value;
+    if (
+      !values ||
+      typeof values !== "object" ||
+      Array.isArray(values) ||
+      !Object.values(values).every((text) => typeof text === "string")
+    ) {
+      throw new CatalogDomainError(`${name}.values must hold a text for each locale.`);
+    }
     return value as LocalizedTextMap;
   }
+  if (value !== undefined && value !== null && typeof value !== "string") {
+    throw new CatalogDomainError(`${name} must be text, or a defaultLocale with values.`);
+  }
 
-  return {
-    defaultLocale: "en",
-    values: {
-      en: String(value ?? ""),
-    },
-  };
+  return { defaultLocale: "en", values: { en: value ?? "" } };
 }
 
 export function toImageFallback(value: unknown): CatalogItemImageFallback {

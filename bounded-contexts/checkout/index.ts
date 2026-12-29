@@ -7,6 +7,7 @@ import contextManifest from "./context.json" with { type: "json" };
 import { checkoutRetentionSchemaMigrations, checkoutRetentionSweeps } from "./support/runtime-support/retention-policy";
 import { buildCheckoutApi } from "./api";
 import { createCheckoutCartMcpHandlers } from "./features/cart/api/mcp";
+import { buildCheckoutCatalogPictureProjectionHandlers } from "./features/cart/integrations/catalog/catalog-picture";
 import { buildCheckoutCatalogProjectionHandlers } from "./features/cart/integrations/catalog/catalog-projection";
 import { buildCheckoutIdentitySellerAccountsProjectionHandlers } from "./features/cart/integrations/identity/identity-projection";
 import { buildCheckoutInventorySupplyProjectionHandlers } from "./features/cart/integrations/inventory/inventory-projection";
@@ -65,6 +66,7 @@ const baseModule = defineBoundedContextModule<CheckoutServices, PgTransactionalP
       manifest: contextManifest,
       handlers: {
         "catalog.checkout-catalog-item-projection": () => buildCheckoutCatalogProjectionHandlers(services.db),
+        "catalog.checkout-catalog-picture-projection": () => buildCheckoutCatalogPictureProjectionHandlers(services.db),
         "catalog.checkout-marketplace-listing-options-projection": () =>
           buildCheckoutMarketplaceSellerOptionsProjectionHandlers(services.db),
         "marketplace.checkout-marketplace-listing-options-projection": () =>

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { moneyToCents } from "@chase-sets/primitives/money";
 import {
   assertRefundTrigger,
@@ -118,9 +119,12 @@ export function normalizeRefundCausation(
   };
 }
 
-/** Structural equality for replay/idempotency guards; both operands are normalizer output with a stable shape. */
+/**
+ * Equality for replay/idempotency guards. Compares values, not JSON text: the stored side comes back from
+ * jsonb, which does not keep the order its members were written in.
+ */
 export function refundCausationsEqual(left: RefundCausation | null, right: RefundCausation | null): boolean {
-  return JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
+  return isDeepStrictEqual(left ?? null, right ?? null);
 }
 
 /**
@@ -131,4 +135,15 @@ export function refundCausationsEqual(left: RefundCausation | null, right: Refun
 export function refundIdForRemedy(remedyId: string): string {
   const suffix = requiredText(remedyId, "A remedy id is required to derive a refund id.").replace(/^rmd_/, "");
   return `rfd_${suffix}`;
+}
+
+/** One refund id for each cancelled order, so every delivery of its cancellation names the same refund. */
+export function refundIdForCancelledOrder(orderId: string): string {
+  return `rfd_cancelled_${requiredText(orderId, "An order id is required to derive a refund id.").replace(/^ord_/, "")}`;
+}
+
+/** One refund id for each support request, which resolves to at most one refund of its own. */
+export function refundIdForSupportRequest(supportRequestId: string): string {
+  const id = requiredText(supportRequestId, "A support request id is required to derive a refund id.");
+  return `rfd_support_${id.replace(/^sup_/, "")}`;
 }

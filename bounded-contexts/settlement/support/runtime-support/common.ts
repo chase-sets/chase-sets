@@ -8,6 +8,7 @@ import {
   tryMoneyToCents,
   trySignedMoneyToCents,
 } from "@chase-sets/primitives/money";
+import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 
 export type CurrencyCode = "usd";
 
@@ -24,7 +25,9 @@ export type LedgerEntryKind =
   | "platform-purchase"
   | "payout"
   | "payout-reversal"
-  | "adjustment";
+  | "adjustment"
+  /** The part of a lost card dispute on added funds that Prepaid Balance could not cover. */
+  | "wallet-funding-clawback";
 
 export type PayoutStatus = "requested" | "in-transit" | "completed" | "failed";
 export type PayoutReadinessStatus = "not-started" | "pending" | "ready" | "restricted";
@@ -111,7 +114,7 @@ export function assert(condition: unknown, message: string): asserts condition {
 }
 
 export function assertNever(value: never): never {
-  throw new SettlementDomainError(`Unhandled variant: ${JSON.stringify(value)}`);
+  throw new SettlementDomainError(unhandledVariantMessage(value));
 }
 
 export function normalizeRequiredText(value: string, message: string): string {
@@ -215,6 +218,8 @@ export function normalizeLedgerEntryKind(value: string): LedgerEntryKind {
       return "payout-reversal";
     case "adjustment":
       return "adjustment";
+    case "wallet-funding-clawback":
+      return "wallet-funding-clawback";
     default:
       throw new SettlementDomainError("Ledger entry kind is not supported.");
   }

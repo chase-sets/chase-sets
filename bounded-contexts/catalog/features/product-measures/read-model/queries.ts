@@ -25,6 +25,23 @@ export type CatalogResolvedProductMeasureRow = Readonly<{
   updated_at: string;
 }>;
 
+/**
+ * The Options of a Blueprint's Dimensions that can be selected only with certain other Options. A read of
+ * `catalog_blueprints AS blueprint` selects it, so that it sees the Blueprint and its Options at the same moment.
+ */
+export const optionApplicabilitySql = `COALESCE((
+         SELECT jsonb_agg(
+           jsonb_build_object(
+             'dimensionId', option.dimension_id,
+             'optionId', option.option_id,
+             'appliesWhen', option.applies_when
+           ) ORDER BY option.dimension_id, option.option_id
+         )
+         FROM catalog_dimension_options AS option
+         WHERE option.applies_when <> '[]'::jsonb
+           AND blueprint.dimension_rules @> jsonb_build_array(jsonb_build_object('dimensionId', option.dimension_id))
+       ), '[]'::jsonb) AS option_applicability`;
+
 export async function listProductMeasureProfiles(db: PgQueryable) {
   const result = await db.query<{
     profile_id: string;

@@ -31,6 +31,16 @@ a seller consumes a one-use, ten-minute pairing code. Channels owns its identity
 and lifecycle. Unpairing, replacement, expiry, and disconnect invalidate authority;
 closed pairing identities never reopen.
 
+## Connector Last Failure
+
+A **Connector Last Failure** is the closed kind and time of the last piece of work
+a paired extension could not finish, or whose result was not confirmed. Only the
+extension keeps it, for one connection, until a later success, the seller's own
+check of an unconfirmed change, or the end of the pairing. One the seller has to
+settle is kept over a later one that passes by itself. It holds nothing from a
+page, a credential or an order, and it is not a sync outcome: the platform's own
+records decide what happened to the work.
+
 ## Connector Raw Export Retention
 
 `createConnectorRetentionStore` owns encrypted raw-export custody and cleanup.
@@ -156,9 +166,10 @@ publishes later status changes without repeating the shipping address.
 
 A **Channel Order Fulfillment Observation Reference** identifies one observed
 revision of an external order. `composeChannelOrderFulfillmentReference` is the
-single browser/server export from `@chase-sets/channels/client` and
-`@chase-sets/channels/server`. It consumes two validated nonempty strings and
-returns `tcf.v1:` followed by lowercase SHA-256 hex of the UTF-8 compact JSON tuple
+single composer: browsers import it from `@chase-sets/channels/client`, and
+Channels' own server code from its slice's domain file. It consumes two
+validated nonempty strings and returns `tcf.v1:` followed by lowercase SHA-256
+hex of the UTF-8 compact JSON tuple
 `["channel-order-fulfillment/v1", externalOrderReference, providerObservedRevisionOrDigest]`.
 It preserves case, whitespace, Unicode and tuple order; it does not normalize
 observations or qualify provider revisions.
@@ -208,6 +219,14 @@ An **eBay Account-Deletion Receipt** is a 30-day, encrypted record of one admitt
 eBay account-deletion notification. Its root-qualified subject fingerprint is
 stable across seal-key rotation. A duplicate never extends expiry or rewrites
 the envelope. A receipt is not evidence that operator-held data was erased.
+
+## Account Closure
+
+**Account Closure** is what Channels does with a seller's channel connections when
+their Chase Sets account closes. It ends every connection here and removes the
+private data behind it. It is not a deletion of the seller's eBay or TCGplayer
+account, and not evidence that eBay withdrew its grant. The README lists what is
+removed and what stays.
 
 ## Channel Webhook
 
@@ -291,12 +310,25 @@ serializes issuance, binding, history settlement, disconnect and closure.
 
 Requests are issued from the Connector's idle claim, never on a seller click.
 Once the seller grants TCGplayer read access (one browser prompt shared with
-order history), each claim may receive one request for up to three in-stock
-items linked to a TCGplayer product and SKU, least recently requested first,
-at most one every fifteen minutes and never while an earlier request is still
-answerable. The Connector reads the signed-in seller from TCGplayer, stops if
-it is not the bound seller, then reads recent sales and the cheapest live asks
-without the TCGplayer session; price history is never requested.
+order history), a claim with nothing else to do may receive one request for
+in-stock items linked to a TCGplayer product and SKU, never while an earlier
+request is still answerable. A **full read** takes one item with up to 100 of
+its latest sales; it is an item's first read, and is repeated every 90 days or
+when sales may have been missed. A **later read** takes up to three items with
+only the newest page of 25 sales each. The two take turns while both are due, so
+new items never hold up known ones. First reads start with items on sale, then
+the most recent stock change; later reads start with items whose stock changed
+since their last read, as a sale changes it, then the longest unread, each no
+sooner than 20 hours after its last read. The wait for the next request counts
+from the answer, not from the request: twice the time its pages take at the
+Connector's starting pace, or fifteen minutes when any item's read failed or
+contradicts itself, which also leaves that item unread. A request without an
+answer expires fifteen minutes after it was issued. All these numbers are in
+`connector-feed/domain/seller-market-evidence-pace.ts`. The Connector reads the
+signed-in seller from TCGplayer, stops if it is not the bound seller, then reads
+recent sales and the cheapest live asks without the TCGplayer session; price
+history is never requested. Its own spacing, limits and stop on a refusal or
+slow-down apply on top.
 
 ## External Order Reference
 
@@ -609,7 +641,19 @@ before the check starts, per seller (a cooldown between scans and a daily number
 of checks) and across the application (a daily call total well under eBay's
 documented limit). Each request spends one call; the check settles its
 reservation to what it used. A check the budget refuses does not start, and the
-seller sees the last results with the reason.
+seller sees the last results with the reason. Reading listings to add custom labels
+has its own small daily number per seller, so it never uses up the seller's checks,
+and counts toward the same daily total for the application.
+
+## eBay Listing Stock
+
+**eBay Listing Stock** is the graded cards a seller already sells on eBay and can add to
+inventory from there. Channels reads the live listings into a list that is good for one
+hour, and offers only listings of one slab whose certificate number the last eBay listing
+check saw for sale and inventory does not know. The seller chooses the Catalog card for
+each; the title only suggests it. Inventory then adds one item of one and asks Marketplace for a
+draft listing at eBay's price. The eBay listing stays the source, so adding it again finds the same item.
+Nothing changes on eBay, and matching the listing to the new item is still a separate step.
 
 ## eBay Listing Move
 
@@ -641,6 +685,17 @@ Chase Sets' stock still includes them, so Channels offers that many fewer and
 compares again later. A difference no order ever explains is accepted after seven
 days. If eBay stops reporting the count, Channels only lowers the quantity.
 
+## eBay Listing Look
+
+An **eBay Listing Look** is one read of a managed eBay listing to notice what someone
+changed on eBay itself. It compares the listing with what the next send would leave
+there, so an unread sale is no change. A finding counts once two looks in a row, about
+15 minutes apart, agree. Another price or quantity is then a listing difference the
+seller answers, as for Channel Drift. A listing that ended, or that is up again under
+another number, is recorded as ended: Chase Sets stops managing it and never puts it
+back by itself. One that is gone while Chase Sets wants it off sale is as expected, and
+is recorded as ended once Chase Sets wants it for sale again and eBay no longer has it.
+
 ## eBay Order Line
 
 An **eBay Order Line** is one line of an eBay order that sold a listing with an
@@ -648,7 +703,10 @@ eBay Sale Link. Channels keeps only what the sale needs, never anything about th
 buyer. Inventory records each line once, by the seller binding, order and line,
 so a reconnected account does not count it again. Lines Channels cannot settle
 (`unmapped`, `refused`, `in-check`, or changed after recording) are **orders to
-check** until the seller answers them.
+check** until the seller answers them. A recorded line that is cancelled or
+refunded in full asks once what to do with its stock, and nothing is restocked by
+itself. A refund in part does not ask: eBay reports only its amount, and the buyer
+usually kept the card.
 
 ## eBay Seller Setup Selection
 
@@ -669,10 +727,23 @@ Recurring observation consumes that baseline; it never creates one retroactively
 
 ## eBay Seller Setup Eligibility
 
-`ChannelSellerSetupEligibility/v1` records whether a bounded eBay observation
-proved that the current selection's policies and locations still match their
-selection-time material. `current` is eligible; `attention-required` and
-`unknown` are not. This fact is an input to Channel Publication Eligibility,
-not a transport gate or a seller lifecycle change. The scheduled worker needs
-separate host admission for the exact eBay account and Connection; OAuth
-configuration alone does not admit it.
+`ChannelSellerSetupEligibility/v1` records what the daily check of the current
+selection found on eBay. `current` means a new listing can use everything the
+seller chose. `attention-required` names each problem: a chosen policy or
+location is gone, a policy covers only motor vehicles, or eBay has turned a
+location off. Other edits on eBay, such as a new name or handling time, are not
+problems. `unknown` means eBay did not answer in full; it keeps the problems of
+the last full answer and is never a problem itself. A list that leaves out a
+chosen policy or location is `unknown` too: only eBay's own "not found" answer
+for that one item says it is gone.
+
+The check runs for every connected seller of the configured eBay environment,
+one connection per worker pass, longest waiting first. When the seller opens the
+eBay setup page and eBay lists a recorded problem as working again, the check is
+due at once, or once more after a check that is already running. A policy
+problem stops every new eBay listing and a location problem stops new listings
+from that location; listings the seller already asked for wait. Neither stops price, stock or end updates or changes the seller
+lifecycle. Saving a new selection leaves the last listing check behind, so the
+save also starts a new one when the seller had asked for a check before.
+Connection Health hears of a problem once, when it starts, and again when it is
+gone, so the seller's attention item opens and clears with it.

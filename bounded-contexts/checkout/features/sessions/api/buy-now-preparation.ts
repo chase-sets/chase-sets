@@ -11,16 +11,13 @@ export type BuyNowPreparationListing = Readonly<{
   listingId: string;
   catalogItemId: string;
   productId: string;
-  itemTitle: string;
-  itemSubtitle: string | null;
-  productSummary: string | null;
   selectedOptions: readonly { dimensionId: string; optionId: string }[];
 }>;
 
 export async function prepareBuyNowCheckout(
   params: Readonly<{
     request: Request;
-    services: Pick<CheckoutSessionServices, "createBuyNow">;
+    services: Pick<CheckoutSessionServices, "createBuyNow" | "describeCatalogLine">;
     accountId: AccountId;
     listing: BuyNowPreparationListing;
     quantity: number;
@@ -46,15 +43,15 @@ export async function prepareBuyNowCheckout(
   if (!Number.isInteger(params.quantity) || params.quantity < 1) {
     throw new CheckoutDomainError("Quantity must be a positive integer.", "invalid_quantity");
   }
+  // The preview is stored with the session, so its words must be the catalog's too.
+  const words = await params.services.describeCatalogLine(params.listing);
   const line = {
     listingId: params.listing.listingId,
     cartLineId: null,
     catalogItemId: params.listing.catalogItemId,
     productId: params.listing.productId,
-    itemTitle: params.listing.itemTitle,
-    itemSubtitle: params.listing.itemSubtitle,
+    ...words,
     selectedOptions: [...params.listing.selectedOptions],
-    productSummary: params.listing.productSummary,
     quantity: params.quantity,
     fulfillmentMode: "locked-listing" as const,
     lockedListingId: params.lockedListingId ?? params.listing.listingId,
@@ -77,10 +74,7 @@ export async function prepareBuyNowCheckout(
       listingId: params.listing.listingId,
       catalogItemId: params.listing.catalogItemId,
       productId: params.listing.productId,
-      itemTitle: params.listing.itemTitle,
-      itemSubtitle: params.listing.itemSubtitle,
       selectedOptions: [...params.listing.selectedOptions],
-      productSummary: params.listing.productSummary,
       quantity: params.quantity,
       fulfillmentMode: "locked-listing",
       lockedListingId: line.lockedListingId,

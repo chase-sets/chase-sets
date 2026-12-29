@@ -52,7 +52,7 @@ The top raw conditions carry a photo requirement because they are the hardest fo
 
 Shoot the real card you are selling, in focus, filling the frame, under even light. A stock or catalog image does not satisfy the requirement and is not a fair representation of the item.
 
-Conditions below Mint do not carry a mandatory photo, but adding one still helps a buyer commit and reduces the chance of a not-as-described dispute later. An accurate condition and a clear photo are your best defense if a buyer questions the item.
+A condition below Mint does not by itself require a photo, but a higher-value listing needs at least one photo at any condition. See [Higher-value listings](#higher-value-listings). When a photo is optional, adding one still helps a buyer commit and reduces the chance of a not-as-described dispute later. An accurate condition and a clear photo are your best defense if a buyer questions the item.
 
 ## Graded cards
 
@@ -60,13 +60,13 @@ A graded card is authenticated and scored by a professional grading company, sea
 
 - **Grading company** — the service that graded the card. Choose it from the grading companies the catalog offers for your card.
 - **Grade** — the grade on the slab label, chosen from the grades the catalog offers for that company (for example `Gem Mint 10` or `Mint 9`). Your listing shows the grade exactly as the catalog names it.
-- **Certification number** — the number printed on the slab label. It is required for every graded listing. Enter the exact digits from the label: under the active listing-evidence policy, Chase Sets may check the number against that company's format.
+- **Certification number** — the number printed on the slab label. It is required for every graded listing. Enter it exactly as the label shows it, including any letters: under the active listing-evidence policy, Chase Sets may check the number against that company's format.
 
 A graded listing requires three photos — the **slab**, the card **front**, and the card **back** — so a buyer can read the label and inspect both faces. As with raw conditions, you cannot publish a graded listing until all three views are attached.
 
 ## Higher-value listings
 
-Listings above a price threshold carry an added seller-trust requirement: your account needs enough completed-sale reviews, or a qualifying seller badge, before the listing can go live. This keeps the highest-value listings anchored to a track record and is separate from the photo requirement — a high-value listing must meet both.
+Listings at or above a price threshold need at least one photo, whatever their condition, and carry an added seller-trust requirement: your account needs enough completed-sale reviews, or a qualifying seller badge, before the listing can go live. This keeps the highest-value listings anchored to a track record. Meeting the seller requirement does not replace the photo — a high-value listing must meet both.
 
 The exact price threshold and trust requirement come from the active listing-evidence policy, and the [listing composer](/account/listings/new) shows the specific requirement that applies to your item before you publish. You build the review history that satisfies this requirement by fulfilling smaller orders well before you list your highest-value cards.
 

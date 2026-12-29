@@ -10,11 +10,25 @@ export type PostageLabelCapability =
   | "label-document"
   | "tracking";
 
+/** What names a bought label to its provider, so that it can be given back. */
+export type BoughtLabelReference = Readonly<{
+  providerShipmentId: string;
+  providerLabelId: string;
+  trackingIdentifier: string | null;
+}>;
+
 export class PostageLabelProviderError extends Error {
   readonly kind: PostageLabelProviderErrorKind;
   readonly capability: PostageLabelCapability | null;
   readonly providerName: string | null;
   readonly providerMode: PostageProviderMode | null;
+  /** Whether it is certain that no label was bought. False when one may have been. */
+  readonly nothingBought: boolean;
+  /** The provider's own error code. Unlike the message, which can repeat an address, it may be logged. */
+  readonly providerCode: string | null;
+  readonly httpStatus: number | null;
+  /** The label that was bought but cannot be used as asked. Its caller gives it back. */
+  readonly boughtLabel: BoughtLabelReference | null;
 
   constructor(input: {
     kind: PostageLabelProviderErrorKind;
@@ -22,6 +36,10 @@ export class PostageLabelProviderError extends Error {
     capability?: PostageLabelCapability | null;
     providerName?: string | null;
     providerMode?: PostageProviderMode | null;
+    nothingBought?: boolean;
+    providerCode?: string | null;
+    httpStatus?: number | null;
+    boughtLabel?: BoughtLabelReference | null;
     cause?: unknown;
   }) {
     super(input.message, { cause: input.cause });
@@ -35,6 +53,10 @@ export class PostageLabelProviderError extends Error {
     this.capability = input.capability ?? null;
     this.providerName = input.providerName ?? null;
     this.providerMode = input.providerMode ?? null;
+    this.nothingBought = input.nothingBought ?? false;
+    this.providerCode = input.providerCode ?? null;
+    this.httpStatus = input.httpStatus ?? null;
+    this.boughtLabel = input.boughtLabel ?? null;
   }
 }
 
@@ -53,7 +75,7 @@ export class PostageRateChangedError extends PostageLabelProviderError {
     providerName?: string | null;
     providerMode?: PostageProviderMode | null;
   }) {
-    super({ kind: "validation", ...input });
+    super({ kind: "validation", nothingBought: true, ...input });
     this.name = "postage_rate_changed";
     this.quotedAmountCents = input.quotedAmountCents;
     this.currentAmountCents = input.currentAmountCents;
@@ -61,12 +83,12 @@ export class PostageRateChangedError extends PostageLabelProviderError {
 }
 
 /**
- * A purchase refused before buying because the provider, or the shipment it holds, is not in test
- * mode. Only test labels can be bought this way, so nothing was bought and no money was spent.
+ * A purchase refused before buying: it would have bought a live label where those are not turned on,
+ * or its shipment is not in its provider's mode. Nothing was bought and no money was spent.
  */
 export class PostageLiveModeError extends PostageLabelProviderError {
   constructor(input: { message: string; providerName?: string | null; providerMode?: PostageProviderMode | null }) {
-    super({ kind: "validation", ...input });
+    super({ kind: "validation", nothingBought: true, ...input });
     this.name = "postage_live_mode_refused";
   }
 }
@@ -161,6 +183,16 @@ export type BoughtPostageLabel = Readonly<{
   postageCurrency: string | null;
   purchasedAt: string;
 }>;
+
+/**
+ * A shipment's label as its provider holds it now. `refund` is how a refund of it stands when one
+ * was asked for, by anyone: a `refunded` label was taken back and its postage returned, so it is
+ * no longer a label to ship with or charge for, and a `submitted` one is still being decided.
+ * `lacksInsurance` says that it was sold without the insurance the request names: such a label is
+ * never used or charged for, however its refund stands.
+ */
+export type RetrievedPostageLabel = BoughtPostageLabel &
+  Readonly<{ refund?: UspsShipmentRefund["status"]; lacksInsurance?: true }>;
 
 /** A label's document as the provider serves it. */
 export type LabelDocument = Readonly<{
@@ -267,18 +299,31 @@ export function createNoopPostageProviderWebhookGateway(): PostageProviderWebhoo
 export interface PostageLabelProvider {
   readonly providerName: string;
   readonly providerMode: PostageProviderMode;
+  /**
+   * Whether a provider in production mode quotes and buys shipments with a reviewed price, which
+   * spends real money. Without it those calls refuse, and only a test provider answers them.
+   */
+  readonly liveShipments?: boolean;
   verifyAddress?(request: VerifyPostageAddressRequest): Promise<AddressVerificationResult>;
-  /** Rate discovery only: never buys and never charges. */
+  /** What the label would cost, with any insurance asked for. Never buys and never charges. */
   quoteUspsLabel?(request: QuoteUspsLabelRequest): Promise<PostageQuote>;
-  /** Creates one package's shipment and buys nothing. Refuses unless provider and shipment are in test mode. */
+  /** Creates one package's shipment and buys nothing. Refuses a shipment that could not be bought. */
   createUspsShipment?(request: CreateUspsShipmentRequest): Promise<CreatedPostageShipment>;
   /**
    * Buys that shipment's label. The provider never buys one shipment twice: a shipment that is
-   * already bought answers with its label. Refuses before buying unless the shipment is in test mode.
+   * already bought answers with its label. Refuses before buying unless the shipment is in the
+   * provider's mode, and a live one unless `liveShipments`. A label sold without the insurance asked
+   * for is not answered with: the error names it as its `boughtLabel`, for the caller to give back.
    */
   buyUspsShipment?(request: BuyUspsShipmentRequest): Promise<BoughtPostageLabel>;
-  /** The shipment's label if it has one, with or without tracking; null while it has none. */
-  retrieveUspsShipment?(request: Readonly<{ providerShipmentId: string }>): Promise<BoughtPostageLabel | null>;
+  /**
+   * The shipment's label if it has one, with or without tracking, and how any refund of it stands;
+   * null while it has none. With the `insuranceAmount` it was bought with, it also says when the
+   * label came without it.
+   */
+  retrieveUspsShipment?(
+    request: Readonly<{ providerShipmentId: string; insuranceAmount?: string | null }>,
+  ): Promise<RetrievedPostageLabel | null>;
   /**
    * Asks the carrier to take a bought label back, or reads how an earlier request stands. A shipment
    * is asked for once however often this is called. Throws while the answer is not known.
@@ -299,7 +344,12 @@ export interface PostageLabelProvider {
       maxBytes?: number;
     }>,
   ): Promise<LabelDocument>;
+  /** Its error says `nothingBought` when it failed before anything was bought. */
   purchaseUspsLabel(request: PurchaseUspsLabelRequest): Promise<PurchasedPostageLabel>;
+  /**
+   * The label a purchase with this key bought, or null when it bought none. Throws when that is not
+   * known, and when it bought one that cannot be used as asked.
+   */
   recoverPurchasedUspsLabel?(request: RecoverPurchasedPostageLabelRequest): Promise<PurchasedPostageLabel | null>;
   voidLabel(
     request: Readonly<{

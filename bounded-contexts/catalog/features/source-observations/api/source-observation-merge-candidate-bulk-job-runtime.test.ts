@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  candidateJobRowToCatalogMergeCandidateBulkJob,
   catalogMergeCandidatePromotionApplicationJobKind,
   CatalogMergeCandidateBulkJobMalformedError,
   createSourceObservationMergeCandidateBulkJobRuntime,
   reconcileCatalogMergeCandidateApplications,
   summarizeCatalogMergeCandidateBulkOutcomes,
   toCatalogMergeCandidateBulkJob,
+  toCatalogMergeCandidateBulkJobEventSnapshot,
   withProjectedCatalogMergeCandidateApplications,
   type SourceObservationMergeCandidateBulkJobRuntimeDeps,
 } from "./source-observation-merge-candidate-bulk-job-runtime";
@@ -13,9 +15,10 @@ import type { CatalogMergeCandidateAppliedMode } from "../domain/catalog-merge-c
 import { CatalogMergeCandidateApplicationError } from "./promotion/catalog-merge-candidate-application";
 import { CatalogPromotionReferenceTargetUnresolvedError } from "./promotion/provider-reference-hierarchy-provisioner";
 import { context } from "./seeding/runtime-test-harness";
-import type {
-  CatalogMergeCandidateBulkJobStore,
-  CatalogMergeCandidateBulkUnitResult,
+import {
+  OPERATOR_CANCELLED_MERGE_CANDIDATE_BULK_JOB_MESSAGE,
+  type CatalogMergeCandidateBulkJobStore,
+  type CatalogMergeCandidateBulkUnitResult,
 } from "./source-observation-runtime-contracts";
 
 afterEach(() => vi.useRealTimers());
@@ -86,6 +89,138 @@ describe("candidate bulk job missing-unit reconciliation", () => {
       expect(cancel).toHaveBeenCalledTimes(1);
     },
   );
+});
+
+describe("candidate bulk job operator cancel", () => {
+  type StoredJob = NonNullable<Awaited<ReturnType<CatalogMergeCandidateBulkJobStore["get"]>>>;
+  const at = "2026-12-24T00:00:00.000Z";
+
+  // The stored job row and its units, changed only by the statements the runtime sends.
+  function harness(input: Readonly<{ status?: StoredJob["status"]; finished?: number; endsFirst?: boolean }> = {}) {
+    let finished = input.finished ?? 1;
+    let job: StoredJob = {
+      jobId: "job_synthetic",
+      claimOwnerId: null,
+      claimedUntil: null,
+      attemptCount: 0,
+      nextEligibleAt: at,
+      jobKind: "merge-candidate-defer",
+      status: input.status ?? "running",
+      payload: { scopeRecordId: "scope_synthetic", reason: "Synthetic." },
+      progress: { phase: "processing", completed: finished, total: 3, currentName: null, status: null },
+      result: null,
+      errorMessage: null,
+      eventContext: context,
+      createdAt: at,
+      updatedAt: at,
+      startedAt: at,
+      completedAt: null,
+    };
+    const cancel = vi.fn<CatalogMergeCandidateBulkJobStore["cancel"]>(async (request) => {
+      if (input.endsFirst) job = { ...job, status: "completed" };
+      if (job.status !== "queued" && job.status !== "running") return null;
+      job = { ...job, status: "failed", progress: request.progress, errorMessage: request.errorMessage ?? null };
+      return job;
+    });
+    const query = vi.fn(async (sql: string, values: readonly unknown[]) => {
+      if (sql.includes("SELECT state, result")) {
+        return {
+          rows: Array.from({ length: 3 }, (_, index) => ({
+            state: index < finished ? "completed" : index === finished ? "running" : "queued",
+            result:
+              index < finished
+                ? { candidateId: `cand_${index}`, status: "deferred", catalogItemId: null, reason: null }
+                : null,
+          })),
+        };
+      }
+      expect(sql).toContain("(progress->>'completed')::integer < $5::integer");
+      expect(sql).toContain("coalesce(jsonb_array_length(result->'outcomes'), 0) < $5::integer");
+      const known = Math.min(job.progress.completed, job.result?.outcomes.length ?? 0);
+      if (job.status === "failed" && job.errorMessage === values[3] && known < Number(values[4])) {
+        job = { ...job, progress: JSON.parse(String(values[1])), result: JSON.parse(String(values[2])) };
+      }
+      return { rows: [] };
+    });
+    const recordTerminal = vi.fn(async () => {
+      finished += 1;
+      return job.status === "running" ? ("recorded" as const) : ("parent-already-terminal" as const);
+    });
+    const services = createSourceObservationMergeCandidateBulkJobRuntime({
+      deps: { db: { query }, eventStore: { readStream: vi.fn().mockRejectedValue(new Error("Synthetic.")) } },
+      jobStore: { get: async () => job, cancel },
+      workUnitStore: {
+        claimNext: async () => ({
+          claim: {
+            job: { ...job, status: "running", errorMessage: null },
+            unit: { unitId: "cand_1", payload: { candidateId: "cand_1" } },
+            claimOwnerId: "worker",
+            claimToken: "token",
+          },
+        }),
+        recordTerminal,
+      },
+      mergeCandidates: {},
+    } as unknown as SourceObservationMergeCandidateBulkJobRuntimeDeps).services;
+    return { services, cancel, setFinished: (count: number) => (finished = count) };
+  }
+
+  it("stops a running job with how many were done and left, and repeats without another cancel", async () => {
+    const h = harness();
+    const cancelled = await h.services.cancelCatalogMergeCandidateBulkJob({ jobId: "job_synthetic", context });
+    expect(cancelled).toMatchObject({
+      status: "cancelled",
+      cancellation: { done: 1, left: 2 },
+      progress: { phase: "cancelled", completed: 1, total: 3 },
+      result: { requested: 3, deferred: 1, outcomes: [{ candidateId: "cand_0" }] },
+      errorMessage: null,
+    });
+    expect(await h.services.cancelCatalogMergeCandidateBulkJob({ jobId: "job_synthetic", context })).toEqual(cancelled);
+    expect(h.cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("counts candidates that finished after the job was read", async () => {
+    const h = harness();
+    h.setFinished(2);
+    expect(await h.services.cancelCatalogMergeCandidateBulkJob({ jobId: "job_synthetic", context })).toMatchObject({
+      cancellation: { done: 2, left: 1 },
+      result: { requested: 3, deferred: 2 },
+    });
+  });
+
+  it("counts the candidate in progress as done when it finishes after the cancel", async () => {
+    const h = harness();
+    await h.services.cancelCatalogMergeCandidateBulkJob({ jobId: "job_synthetic", context });
+    expect(
+      await h.services.processNextCatalogMergeCandidateBulkJob({ claimOwnerId: "worker", claimTtlMs: 60_000 }),
+    ).toBe(1);
+    expect(await h.services.getCatalogMergeCandidateBulkJob("job_synthetic", context)).toMatchObject({
+      status: "cancelled",
+      cancellation: { done: 2, left: 1 },
+    });
+  });
+
+  it("leaves a job that completes first completed", async () => {
+    const h = harness({ endsFirst: true });
+    const job = await h.services.cancelCatalogMergeCandidateBulkJob({ jobId: "job_synthetic", context });
+    expect(job?.status).toBe("completed");
+    expect(job).not.toHaveProperty("cancellation");
+  });
+
+  it.each(["completed", "failed"] as const)("does not cancel a %s job", async (status) => {
+    const h = harness({ status });
+    expect(await h.services.cancelCatalogMergeCandidateBulkJob({ jobId: "job_synthetic", context })).toMatchObject({
+      status,
+    });
+    expect(h.cancel).not.toHaveBeenCalled();
+  });
+
+  it("does not find another operator's job", async () => {
+    const h = harness();
+    const other = { ...context, audit: { ...context.audit, performedByUserId: "usr_other" as never } };
+    expect(await h.services.cancelCatalogMergeCandidateBulkJob({ jobId: "job_synthetic", context: other })).toBeNull();
+    expect(h.cancel).not.toHaveBeenCalled();
+  });
 });
 
 describe("candidate bulk job filtered readback", () => {
@@ -402,6 +537,73 @@ describe("candidate promotion application versioning", () => {
     },
   );
 
+  it.each([
+    { name: "a passing append conflict", code: "concurrency_conflict", attemptCount: 1, retried: true },
+    { name: "a passing database lock timeout", code: "55P03", attemptCount: 4, retried: true },
+    { name: "an append conflict on its last attempt", code: "concurrency_conflict", attemptCount: 5, retried: false },
+    { name: "an error that will not pass", code: "infrastructure_failure", attemptCount: 1, retried: false },
+  ])("returns the unit to the queue only while a conflict can still pass: $name", async (input) => {
+    const candidateId = "cand_synthetic";
+    const jobKind = catalogMergeCandidatePromotionApplicationJobKind;
+    const job = {
+      ...record(jobKind, { promotionApplicationVersion: 1 }, []),
+      eventContext: context,
+      status: "running",
+    };
+    const releaseClaim = vi.fn(async () => true);
+    const recordTerminal = vi.fn(async () => "recorded" as const);
+    const recordBulkReviewWorkUnit = vi.fn();
+    const failure = Object.assign(new Error("Synthetic conflict."), { code: input.code });
+    const runtime = createSourceObservationMergeCandidateBulkJobRuntime({
+      deps: {
+        eventStore: { readStream: vi.fn().mockRejectedValue(failure) },
+        sourceObservationTelemetry: { recordBulkReviewWorkUnit },
+      },
+      workUnitStore: {
+        claimNext: async () => ({
+          claim: {
+            job,
+            unit: { unitId: candidateId, attemptCount: input.attemptCount, payload: { candidateId } },
+            claimOwnerId: "worker",
+            claimToken: "token",
+          },
+        }),
+        releaseClaim,
+        recordTerminal,
+      },
+      mergeCandidates: {},
+    } as unknown as SourceObservationMergeCandidateBulkJobRuntimeDeps).services;
+
+    const processed = await runtime.processNextCatalogMergeCandidateBulkJob({
+      claimOwnerId: "worker",
+      claimTtlMs: 60_000,
+    });
+
+    if (input.retried) {
+      expect(processed).toBe(0);
+      expect(releaseClaim).toHaveBeenCalledExactlyOnceWith({
+        jobId: job.jobId,
+        unitId: candidateId,
+        claimOwnerId: "worker",
+        claimToken: "token",
+      });
+      expect(recordTerminal).not.toHaveBeenCalled();
+    } else {
+      expect(processed).toBe(1);
+      expect(releaseClaim).not.toHaveBeenCalled();
+      expect(recordTerminal).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          state: "failed",
+          errorMessage: "Synthetic conflict.",
+          unitResult: expect.objectContaining({ failureDiagnosticCode: "unexpected-promotion-error" }),
+        }),
+      );
+    }
+    expect(recordBulkReviewWorkUnit).toHaveBeenCalledExactlyOnceWith({
+      jobKind: "merge-candidate-promote",
+      result: input.retried ? "released" : "failed",
+    });
+  });
   it("keeps reference-only skipped outcomes readable and counted as skipped, beside results that omit disposition", () => {
     const outcomes = [
       unapplied("cand_omitted", "skipped-not-eligible"),
@@ -461,6 +663,40 @@ describe("candidate promotion application versioning", () => {
     await expect(runtime.listCompletedCatalogMergeCandidateBulkJobs({ context })).rejects.toThrow(
       CatalogMergeCandidateBulkJobMalformedError,
     );
+  });
+
+  it("reads an operator's cancel the same from the job, its event and the list, and keeps other failures failed", () => {
+    const base = record("merge-candidate-defer", {}, []);
+    const stored = {
+      ...base,
+      status: "failed" as const,
+      progress: { ...base.progress, phase: "cancelled" as const, completed: 1, total: 3 },
+      errorMessage: OPERATOR_CANCELLED_MERGE_CANDIDATE_BULK_JOB_MESSAGE,
+    };
+    const row = (job: typeof stored | (Omit<typeof stored, "errorMessage"> & { errorMessage: string })) =>
+      candidateJobRowToCatalogMergeCandidateBulkJob({
+        job_id: job.jobId,
+        job_kind: job.jobKind,
+        status: job.status,
+        payload: job.payload,
+        progress: job.progress,
+        result: job.result,
+        error_message: job.errorMessage,
+        created_at: createdAt,
+        started_at: createdAt,
+        completed_at: createdAt,
+        updated_at: createdAt,
+      } as Parameters<typeof candidateJobRowToCatalogMergeCandidateBulkJob>[0]);
+    const cancelled = toCatalogMergeCandidateBulkJob(stored);
+    expect(cancelled).toMatchObject({ status: "cancelled", cancellation: { done: 1, left: 2 }, errorMessage: null });
+    expect(toCatalogMergeCandidateBulkJobEventSnapshot(stored)).toEqual(cancelled);
+    expect(row(stored)).toEqual(cancelled);
+
+    const lost = { ...stored, errorMessage: "Synthetic lost units." };
+    for (const job of [toCatalogMergeCandidateBulkJob(lost), row(lost)]) {
+      expect(job).toMatchObject({ status: "failed", errorMessage: "Synthetic lost units." });
+      expect(job).not.toHaveProperty("cancellation");
+    }
   });
 
   it("fails closed when the stored kind and version discriminator disagree", () => {

@@ -47,6 +47,11 @@ export const listingErrorContract = {
     code: "listing_request_id_invalid",
     copy: "marketplace.features.listings.api.route.error.idInvalid",
   },
+  "query-invalid": {
+    status: 400,
+    code: "invalid_query",
+    copy: "marketplace.features.listings.api.route.error.queryInvalid",
+  },
   "inventory-snapshot-invalid": {
     status: 400,
     code: "listing_inventory_snapshot_invalid",
@@ -77,6 +82,11 @@ export const listingErrorContract = {
     code: "listing_certification_number_invalid",
     copy: "marketplace.features.listings.api.route.error.certificationNumberInvalid",
   },
+  "quantity-exceeds-stock": {
+    status: 400,
+    code: "listing_quantity_exceeds_stock",
+    copy: "marketplace.features.listings.api.route.error.quantityExceedsStock",
+  },
   "command-rejected": {
     status: 400,
     code: "listing_command_rejected",
@@ -91,6 +101,16 @@ export const listingErrorContract = {
     status: 400,
     code: "listing_evidence_invalid",
     copy: "marketplace.features.listings.api.route.error.evidenceInvalid",
+  },
+  "photos-busy": {
+    status: 503,
+    code: "listing_photos_busy",
+    copy: "marketplace.features.listings.api.route.error.photosBusy",
+  },
+  "photos-too-slow": {
+    status: 503,
+    code: "listing_photos_too_slow",
+    copy: "marketplace.features.listings.api.route.error.photosTooSlow",
   },
   "listing-gate-policy-invalid": {
     status: 400,

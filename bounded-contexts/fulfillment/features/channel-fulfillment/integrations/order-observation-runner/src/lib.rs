@@ -2,8 +2,9 @@
 //! recovery and the operator's blocked-stream retry. No bootstrap, readiness or
 //! serving change. Channels reports an order a seller sold on another channel;
 //! its Channel Fulfillment Record is created with the package that will hold
-//! it, and a later status cancels it, flags it or changes nothing. See the
-//! README for what it does not cover.
+//! it, and a later status cancels it, flags it or changes nothing. An order too
+//! large for one event is reported in parts, which its acceptance completes.
+//! See the README for what it does not cover.
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chase_sets_projection_runner::{
     Cascades, Fact, Replay, js,
@@ -24,8 +25,9 @@ pub const PROJECTION: &str = "fulfillment-channel-observation-subscription";
 pub const CHECKPOINT: &str = "fulfillment-channel-observation-subscription:channels:v1";
 pub const LEASE: &str = "projection-group:fulfillment.fulfillment-channel-observation-subscription";
 pub const ACCEPTED: &str = "channels.order-fulfillment-observation.accepted";
+pub const ACCEPTED_PART: &str = "channels.order-fulfillment-observation.accepted-part";
 pub const STATUS_CHANGED: &str = "channels.order-fulfillment-observation.status-changed";
-pub const EVENT_TYPES: [&str; 2] = [ACCEPTED, STATUS_CHANGED];
+pub const EVENT_TYPES: [&str; 3] = [ACCEPTED, ACCEPTED_PART, STATUS_CHANGED];
 /// The projection owns no table. The facts it appends, and the channel record
 /// rows written with them, are its whole output.
 pub const OWNED_TABLES: &[&str] = &[];
@@ -91,7 +93,7 @@ impl From<Unplanned> for Stop {
     }
 }
 
-/// One stored event of the record's stream with its tenant and account.
+/// One stored event with its tenant and account.
 pub struct Stored {
     pub fact: Fact,
     pub tenant: String,
@@ -114,12 +116,81 @@ pub enum Decision {
     Append(&'static str, Value),
 }
 
-/// The observation of a stored fact, `None` for another type.
+/// The observation of a stored fact, `None` for another type and for a part,
+/// which the acceptance that completes its order reads back.
 pub fn observation(row: &Fact) -> Result<Option<&Map<String, Value>>, Stop> {
     if !EVENT_TYPES.contains(&row.kind.as_str()) {
         return Ok(None);
     }
-    row.payload.as_object().map(Some).ok_or(Stop::Data)
+    let data = row.payload.as_object().ok_or(Stop::Data)?;
+    Ok((row.kind != ACCEPTED_PART).then_some(data))
+}
+
+/// Whether an observation is an acceptance that completes an order's parts.
+pub fn in_parts(row: &Fact, data: &Map<String, Value>) -> bool {
+    row.kind == ACCEPTED && data.contains_key("partCount")
+}
+
+/// `readAcceptedOrder`: the whole order of an acceptance in parts, from its own
+/// stream up to it. The incumbent throws over anything but exactly the parts
+/// directly before it, because waiting cannot repair a stored stream.
+pub fn whole_order(
+    data: &Map<String, Value>,
+    history: &[Stored],
+) -> Result<Map<String, Value>, Stop> {
+    let (completed, earlier) = history.split_last().ok_or(Stop::Poison)?;
+    let count = data
+        .get("partCount")
+        .and_then(Value::as_f64)
+        .filter(|count| count.fract() == 0.0 && (1.0..=earlier.len() as f64).contains(count))
+        .ok_or(Stop::Poison)? as usize;
+    let parts = &earlier[earlier.len() - count..];
+    let versions = completed.fact.version - count as i64..;
+    let mut bytes = Vec::new();
+    for ((index, part), version) in parts.iter().enumerate().zip(versions) {
+        let (fact, payload) = (&part.fact, &part.fact.payload);
+        let own = fact.kind == ACCEPTED_PART
+            && fact.stream == completed.fact.stream
+            && fact.version == version
+            && part.tenant == completed.tenant
+            && part.account == completed.account
+            && payload["partIndex"].as_f64() == Some(index as f64)
+            && payload
+                .as_object()
+                .is_some_and(|part| same_order(part, data));
+        let decoded = payload["bytes"]
+            .as_str()
+            .and_then(|text| STANDARD.decode(text).ok());
+        let (true, Some(decoded)) = (own, decoded) else {
+            return Err(Stop::Poison);
+        };
+        bytes.extend(decoded);
+    }
+    let digest = data.get("orderSha256").and_then(Value::as_str);
+    if digest != Some(&hex(&Sha256::digest(&bytes))) {
+        return Err(Stop::Poison);
+    }
+    let order: Map<String, Value> = serde_json::from_slice(&bytes).map_err(|_| Stop::Poison)?;
+    if !same(order.get("status"), data.get("status")) || !same_order(&order, data) {
+        return Err(Stop::Poison);
+    }
+    Ok(order)
+}
+
+/// `isDeepStrictEqual` of what two observations name their order by. A missing
+/// member equals only another.
+fn same_order(left: &Map<String, Value>, right: &Map<String, Value>) -> bool {
+    [
+        "accountId",
+        "connectionId",
+        "providerKey",
+        "externalOrderReference",
+    ]
+    .iter()
+    .all(|name| match (left.get(*name), right.get(*name)) {
+        (Some(left), Some(right)) => equal(left, right),
+        (left, right) => left == right,
+    })
 }
 
 /// `channelFulfillmentRecordId`: a differing seller or tenant collides with

@@ -1,6 +1,7 @@
 import type { WorkerRunner } from "@chase-sets/bounded-context-module";
 
 import { createScheduledJobRunner, type WorkerJobInput } from "@chase-sets/platform-runtime/worker-jobs";
+import { problemOf } from "../../features/return-shipments/api/problem";
 import type { FulfillmentServices } from "./services";
 
 const SYSTEM_CONTEXT = {
@@ -36,7 +37,10 @@ export function createFulfillmentPostageOperationReconciliationRunners({
           let afterUpdatedAt: string | null = null;
           let afterOperationId: string | null = null;
           let checked = 0;
+          let failed = 0;
+          let failure: unknown;
           let quarantined = 0;
+          let closed = 0;
           while (true) {
             const locators = await fulfillment.shipments!.listStalePostageOperationLocators!({
               staleBefore,
@@ -45,9 +49,22 @@ export function createFulfillmentPostageOperationReconciliationRunners({
               limit: 100,
             });
             for (const locator of locators) {
-              const result = await fulfillment.shipments!.reconcilePostageOperationLocator!(locator);
               checked += 1;
-              if (result.outcome === "quarantined") quarantined += 1;
+              try {
+                const result = await fulfillment.shipments!.reconcilePostageOperationLocator!(locator);
+                if (result.outcome === "quarantined") quarantined += 1;
+                if (result.outcome === "closed") closed += 1;
+              } catch (error) {
+                // It stays as it was for the next pass. The operations after it must not wait for it.
+                failed += 1;
+                failure = error;
+                logger.warn("A stale postage operation was not reconciled.", {
+                  type: "fulfillment.postage-operation-reconciliation",
+                  operationId: locator.operationId,
+                  shipmentId: locator.subjectId,
+                  detail: problemOf(error),
+                });
+              }
             }
             if (locators.length < 100) break;
             const last = locators.at(-1)!;
@@ -57,8 +74,12 @@ export function createFulfillmentPostageOperationReconciliationRunners({
           logger.info("Fulfillment postage operation reconciliation completed.", {
             type: "fulfillment.postage-operation-reconciliation",
             checked,
+            failed,
             quarantined,
+            closed,
           });
+          // Nothing went through, so more than one operation may be at fault.
+          if (failed > 0 && failed === checked) throw failure;
           return checked;
         },
       ),
@@ -84,6 +105,32 @@ export function createFulfillmentPostageOperationReconciliationRunners({
     );
   }
   return runners;
+}
+
+type CreateFulfillmentCarrierEventRetryRunnersConfig = Readonly<{}>;
+/** Tries carrier events that found no shipment or return again, so one that came too early is not lost. */
+export function createFulfillmentCarrierEventRetryRunners({
+  services,
+  controlPlane,
+  logger,
+}: Pick<
+  WorkerJobInput<CreateFulfillmentCarrierEventRetryRunnersConfig>,
+  "services" | "controlPlane" | "logger"
+>): readonly WorkerRunner[] {
+  const shipments = (services.fulfillment as FulfillmentServices | undefined)?.shipments;
+  if (!shipments?.retryUnmatchedCarrierEvents) return [];
+  const type = "fulfillment.carrier-event-retry";
+  return [
+    createScheduledJobRunner(type, 5 * 60 * 1000, controlPlane, async () => {
+      const { problems, ...result } = await shipments.retryUnmatchedCarrierEvents({ limit: 100 }, SYSTEM_CONTEXT);
+      // Each names an event that failed, or one that found nothing on its last try.
+      for (const problem of problems) {
+        logger.warn("A carrier event needs attention.", { type, ...problem });
+      }
+      logger.info("Carrier events without a shipment tried again.", { type, result });
+      return result.checked;
+    }),
+  ];
 }
 
 type CreateFulfillmentPostageLabelVoidReconciliationRunnersConfig = Readonly<{}>;
@@ -117,6 +164,37 @@ export function createFulfillmentPostageLabelVoidReconciliationRunners({
     );
   }
   return runners;
+}
+
+type CreateFulfillmentChannelLabelPurchaseReconciliationRunnersConfig = Readonly<{}>;
+/**
+ * Finishes channel order label purchases no request of the seller's finished: the label was bought
+ * but its charge and the purchase's close waited on a browser that never came back. It charges
+ * what the carrier already sold, asks the carrier about purchases of unknown outcome, and never
+ * buys. A shipment's own purchases are followed by `fulfillment.postage-operation-reconciliation`.
+ */
+export function createFulfillmentChannelLabelPurchaseReconciliationRunners({
+  services,
+  controlPlane,
+  logger,
+}: Pick<
+  WorkerJobInput<CreateFulfillmentChannelLabelPurchaseReconciliationRunnersConfig>,
+  "services" | "controlPlane" | "logger"
+>): readonly WorkerRunner[] {
+  const channelPostage = (services.fulfillment as FulfillmentServices | undefined)?.channelFulfillment?.postage;
+  if (!channelPostage?.settlePurchases) return [];
+  const type = "fulfillment.channel-label-purchase-reconciliation";
+  return [
+    createScheduledJobRunner(type, 5 * 60 * 1000, controlPlane, async () => {
+      const { problems, ...result } = await channelPostage.settlePurchases();
+      // Each names a purchase the pass could not finish, or one it charged after its hold had ended.
+      for (const problem of problems) {
+        logger.warn("A channel order label purchase needs attention.", { type, ...problem });
+      }
+      logger.info("Channel order label purchases followed up.", { type, result });
+      return result.checked;
+    }),
+  ];
 }
 
 type CreateFulfillmentReturnShipmentDeadlineSweepRunnersConfig = Readonly<{}>;
@@ -178,7 +256,7 @@ export function createFulfillmentReturnLabelPurchaseReconciliationRunners({
             limit: 100,
           });
           for (const problem of problems) {
-            logger.warn("A stale return label purchase was not reconciled.", {
+            logger.warn("A return label purchase or refund was not settled.", {
               type: "fulfillment.return-label-purchase-reconciliation",
               ...problem,
             });

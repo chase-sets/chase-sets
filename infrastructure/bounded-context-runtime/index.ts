@@ -56,6 +56,7 @@ export type {
   MountedContextRuntimeEntry,
   ProjectionBlockedStreamDetails,
   ProjectionStreamRetryResult,
+  SubscriptionBacklog,
   SubscriptionLedgerMetrics,
   SubscriptionReplayState,
 } from "./subscriptions";
@@ -86,6 +87,7 @@ export {
   hasProjectionAppliedEvent,
   loadSubscriptionCheckpoint,
   loadSubscriptionWriterReceipt,
+  restoreZeroSubscriptionRecoveryMarker,
 } from "./subscription-store";
 export type {
   ContextProjectionGroup,

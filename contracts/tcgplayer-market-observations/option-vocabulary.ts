@@ -36,6 +36,15 @@ export const tcgplayerYugiohPrintingSynonyms = [
   { optionKey: "duel-terminal", providerValues: ["Duel Terminal"] },
 ] as const satisfies readonly TcgplayerOptionSynonym[];
 
+/**
+ * Pokemon cards printed in two editions: TCGplayer names a holo's edition and finish together, and
+ * a card without foil by its edition alone, as Yu-Gi-Oh does.
+ */
+export const tcgplayerPokemonEditionPrintingSynonyms = [
+  { optionKey: "unlimited-holofoil", providerValues: ["Unlimited Holofoil"] },
+  { optionKey: "first-edition-holofoil", providerValues: ["1st Edition Holofoil", "First Edition Holofoil"] },
+] as const satisfies readonly TcgplayerOptionSynonym[];
+
 export const tcgplayerOnePiecePrintingSynonyms = [
   { optionKey: "normal", providerValues: ["Normal", "Standard"] },
   { optionKey: "foil", providerValues: ["Foil", "Holofoil"] },
@@ -53,25 +62,28 @@ export const tcgplayerAnyPrintingSynonyms: readonly TcgplayerOptionSynonym[] = O
   ...tcgplayerPrintingSynonyms,
   ...tcgplayerMagicPrintingSynonyms,
   ...tcgplayerYugiohPrintingSynonyms,
+  ...tcgplayerPokemonEditionPrintingSynonyms,
   ...tcgplayerOnePiecePrintingSynonyms,
   ...tcgplayerLorcanaPrintingSynonyms,
 ]);
 
 /**
  * The TCGplayer printing keys a Catalog Item's card variant proves, by the variant label Catalog
- * writes to the item's Card Variant field. Catalog's TCGdex profile and its Magic and Lorcana
- * finishes name these labels; a Catalog test keeps this list in step with them. An empty list is a known variant that
- * proves no TCGplayer printing (a 1st Edition or Poke Ball card is not a plain Normal or Holofoil
- * SKU). A label not listed here, including another provider's and one Catalog could not classify,
- * is not printing evidence either way.
+ * writes to the item's Card Variant field. Catalog's TCGdex profile, its Magic and Lorcana
+ * finishes and its One Piece printings name these labels; a Catalog test keeps this list in step
+ * with them. TCGplayer calls the ordinary print of a card with a 1st Edition Unlimited, and sells
+ * Shadowless cards as Unlimited SKUs of their own product. A label not listed here, including
+ * another provider's and one Catalog could not classify, is not printing evidence either way.
  */
 export const catalogCardVariantPrintings = [
-  { label: "Standard Set", printingKeys: ["normal"] },
-  { label: "Standard Set Foil", printingKeys: ["holofoil"] },
-  { label: "1st Edition", printingKeys: [] },
+  { label: "Standard Set", printingKeys: ["normal", "unlimited"] },
+  { label: "Standard Set Foil", printingKeys: ["holofoil", "unlimited-holofoil"] },
+  { label: "Shadowless", printingKeys: ["unlimited", "unlimited-holofoil"] },
+  { label: "Shadowless - Red Cheeks", printingKeys: ["unlimited", "unlimited-holofoil"] },
+  { label: "1st Edition", printingKeys: ["first-edition", "first-edition-holofoil"] },
   { label: "Parallel Set - Reverse Foil", printingKeys: ["reverse-holofoil"] },
-  { label: "Premium Parallel Set - Poke Ball", printingKeys: [] },
-  { label: "Premium Parallel Set - Master Ball", printingKeys: [] },
+  { label: "Premium Parallel Set - Poke Ball", printingKeys: ["holofoil"] },
+  { label: "Premium Parallel Set - Master Ball", printingKeys: ["holofoil"] },
   { label: "Nonfoil", printingKeys: ["normal"] },
   { label: "Foil", printingKeys: ["foil"] },
   { label: "Etched Foil", printingKeys: ["foil"] },
@@ -92,18 +104,41 @@ export function catalogCardVariantPrintingKeys(cardVariant: string | null): read
   return known ? known.printingKeys : null;
 }
 
-/**
- * The Catalog reference key of a card's foil when TCGplayer lists it under its nonfoil's product.
- * The nonfoil keeps the plain `product:` key; a foil with a product of its own does too.
- */
-export function tcgplayerSharedFoilProductKey(productId: string): string {
-  return `product:${productId}:foil`;
+/** Whether a card variant's label proves that a TCGplayer SKU of this printing is that card. */
+export function catalogCardVariantProvesPrinting(cardVariant: string | null, printing: string): boolean {
+  const proven = catalogCardVariantPrintingKeys(cardVariant);
+  if (proven === null) return false;
+  return tcgplayerOptionKeysFor(printing, tcgplayerAnyPrintingSynonyms).some((key) => proven.includes(key));
 }
 
-/** Whether a TCGplayer printing name can mean foil, in any product line. */
-export function isTcgplayerFoilPrinting(printing: string): boolean {
-  return tcgplayerOptionKeysFor(printing, tcgplayerAnyPrintingSynonyms).includes("foil");
+/**
+ * The printings TCGplayer can list under another printing's product, where Catalog has an Item for
+ * each. One printing keeps the plain `product:` key and the others end theirs with one of these. A
+ * printing with a product of its own has the plain key too.
+ */
+export const tcgplayerSharedPrintings = [
+  { sharedPrinting: "foil", printingKeys: ["foil", "unlimited-holofoil"] },
+  { sharedPrinting: "1st-edition", printingKeys: ["first-edition", "first-edition-holofoil"] },
+  { sharedPrinting: "reverse-holofoil", printingKeys: ["reverse-holofoil"] },
+] as const satisfies readonly Readonly<{ sharedPrinting: string; printingKeys: readonly string[] }>[];
+export type TcgplayerSharedPrinting = (typeof tcgplayerSharedPrintings)[number]["sharedPrinting"];
+
+/** The shared printing a TCGplayer printing name can mean, in any product line; null for a plain one. */
+export function tcgplayerSharedPrinting(printing: string): TcgplayerSharedPrinting | null {
+  const keys = tcgplayerOptionKeysFor(printing, tcgplayerAnyPrintingSynonyms);
+  const shared = tcgplayerSharedPrintings.find((entry) => entry.printingKeys.some((key) => keys.includes(key)));
+  return shared?.sharedPrinting ?? null;
 }
+
+/** The Catalog reference key of a card that TCGplayer lists under another printing's product. */
+export function tcgplayerSharedProductKey(productId: string, printing: TcgplayerSharedPrinting): string {
+  return `product:${productId}:${printing}`;
+}
+
+/** Every Catalog reference key that names a TCGplayer product, plain or shared, as a PostgreSQL pattern. */
+export const tcgplayerProductKeyPattern = `^product:[1-9][0-9]{0,9}(:(${tcgplayerSharedPrintings
+  .map((entry) => entry.sharedPrinting)
+  .join("|")}))?$`;
 
 export const tcgplayerLanguageSynonyms = [
   { optionKey: "english", providerValues: ["English", "EN"] },

@@ -53,10 +53,26 @@ describe("buildCreatePolicyDocumentCommand", () => {
       }),
     ).toThrow("holdDays must be an integer between 0 and 14.");
   });
+
+  it("refuses a window the store cannot hold before anything looks for an overlap", () => {
+    const params = {
+      value: { holdDays: 3 },
+      status: "active" as const,
+      effectiveUntil: null,
+      actorUserId: "usr_admin",
+    };
+    const effectiveFrom = "2026-02-30T00:00:00Z";
+    expect(() =>
+      buildCreatePolicyDocumentCommand(holdDaysPolicy, { ...params, documentId: "pol_1", effectiveFrom }),
+    ).toThrow("Policy effective-from must be an ISO timestamp.");
+    expect(() => buildRevisePolicyDocumentCommand(holdDaysPolicy, { ...params, effectiveFrom })).toThrow(
+      "Policy effective-from must be an ISO timestamp.",
+    );
+  });
 });
 
 describe("buildRevisePolicyDocumentCommand", () => {
-  it("builds a revise command without a policy key or document id (the aggregate already has both)", () => {
+  it("builds a revise command with the policy it is for and without a document id (the aggregate has it)", () => {
     const command = buildRevisePolicyDocumentCommand(holdDaysPolicy, {
       value: { holdDays: 7 },
       status: "active",
@@ -67,6 +83,7 @@ describe("buildRevisePolicyDocumentCommand", () => {
 
     expect(command).toEqual({
       type: "RevisePolicyDocument",
+      policyKey: holdDaysPolicy.policyKey,
       status: "active",
       value: { holdDays: 7 },
       effectiveFrom: "2026-06-01T00:00:00.000Z",

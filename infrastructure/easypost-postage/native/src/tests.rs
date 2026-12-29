@@ -1,0 +1,784 @@
+use super::{order::SERVICES, *};
+use serde_json::json;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpListener,
+};
+
+/// Answers one request with each reply in turn, and returns what was sent.
+async fn answer(listener: TcpListener, replies: Vec<String>) -> Vec<String> {
+    let mut requests = Vec::new();
+    for reply in replies {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut request = Vec::new();
+        while !whole(&request) {
+            assert_ne!(stream.read_buf(&mut request).await.unwrap(), 0);
+        }
+        // The client hangs up on a reply it refuses to read to its end.
+        let _ = stream.write_all(reply.as_bytes()).await;
+        let _ = stream.shutdown().await;
+        requests.push(String::from_utf8(request).unwrap());
+    }
+    requests
+}
+
+/// Whether a request has come with all of the body it announces.
+fn whole(request: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(request).to_ascii_lowercase();
+    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+        return false;
+    };
+    let length = head.split("content-length: ").nth(1);
+    let length = length.map_or(0, |rest| rest.lines().next().unwrap().parse().unwrap());
+    body.len() >= length
+}
+
+async fn stand_in() -> (EasyPost, TcpListener) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v2", listener.local_addr().unwrap());
+    let easypost = EasyPost::new("fixture-key", Some(&base), Mode::Test).unwrap();
+    (easypost, listener)
+}
+
+async fn refunded(replies: &[String]) -> (Result<Refund, Error>, Vec<String>) {
+    let (easypost, listener) = stand_in().await;
+    let (refund, requests) =
+        tokio::join!(easypost.refund("shp_1"), answer(listener, replies.to_vec()));
+    let first = |request: &String| request.lines().next().unwrap().to_owned();
+    (refund, requests.iter().map(first).collect())
+}
+
+const KEY: &str = "return-shipment:rsh_1:purchase-label";
+
+async fn purchased(replies: &[String]) -> (Result<Option<Label>, Error>, Vec<String>) {
+    let (easypost, listener) = stand_in().await;
+    tokio::join!(easypost.purchased(KEY), answer(listener, replies.to_vec()))
+}
+
+fn reply(status: &str, body: &str) -> String {
+    let length = body.len();
+    format!("HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}")
+}
+
+fn shipment(refund_status: Value) -> String {
+    reply(
+        "200 OK",
+        &json!({ "id": "shp_1", "refund_status": refund_status }).to_string(),
+    )
+}
+
+fn stands(status: RefundStatus) -> Result<Refund, Error> {
+    Ok(Refund {
+        status,
+        reference: Some("shp_1".to_owned()),
+    })
+}
+
+const READ: &str = "GET /v2/shipments/shp_1 HTTP/1.1";
+const ASK: &str = "POST /v2/shipments/shp_1/refund HTTP/1.1";
+
+#[tokio::test]
+async fn a_refund_already_asked_for_is_not_asked_for_again() {
+    for (text, status) in [
+        ("submitted", RefundStatus::Submitted),
+        ("refunded", RefundStatus::Refunded),
+        ("rejected", RefundStatus::Rejected),
+        ("not_applicable", RefundStatus::Rejected),
+    ] {
+        let (refund, requests) = refunded(&[shipment(json!(text))]).await;
+        assert_eq!((refund, requests), (stands(status), vec![READ.to_owned()]));
+    }
+}
+
+#[tokio::test]
+async fn a_refund_is_asked_for_once_and_a_refusal_is_checked_against_what_stands() {
+    let none = || shipment(json!(null));
+    let refusal = |status| reply(status, r#"{"error":{"message":"2 Market St"}}"#);
+    let (refund, requests) = refunded(&[none(), shipment(json!("submitted"))]).await;
+    assert_eq!(refund, stands(RefundStatus::Submitted));
+    assert_eq!(requests, [READ, ASK]);
+
+    let twice = [
+        none(),
+        refusal("422 Unprocessable Entity"),
+        shipment(json!("submitted")),
+    ];
+    let (refund, requests) = refunded(&twice).await;
+    assert_eq!(refund, stands(RefundStatus::Submitted));
+    assert_eq!(requests, [READ, ASK, READ]);
+    assert_eq!(requests.len(), REFUND_REQUESTS as usize);
+
+    let refused = [none(), refusal("422 Unprocessable Entity"), none()];
+    let rejected = Refund {
+        status: RefundStatus::Rejected,
+        reference: None,
+    };
+    assert_eq!(refunded(&refused).await.0, Ok(rejected));
+
+    let failed = [none(), refusal("500 Internal Server Error"), none()];
+    assert_eq!(refunded(&failed).await.0, Err(Error::Refused(500)));
+    // Accepted, without saying how it stands: the next try reads it.
+    assert_eq!(refunded(&[none(), none()]).await.0, Err(Error::Unreadable));
+    let unread = [refusal("404 Not Found")];
+    assert_eq!(refunded(&unread).await.0, Err(Error::Refused(404)));
+}
+
+#[tokio::test]
+async fn a_purchase_is_looked_up_by_its_key() {
+    let bought = json!({
+        "id": "shp_1",
+        "mode": "production",
+        "tracking_code": "9400",
+        "postage_label": { "id": "pl_1", "label_pdf_url": "https://a.test/1.pdf", "label_url": "https://a.test/1.png" },
+        "selected_rate": { "carrier": "USPS", "service": "First", "rate": "5.29", "currency": "USD" },
+    });
+    let (label, requests) = purchased(&[reply("200 OK", &bought.to_string())]).await;
+    let label = label.unwrap().unwrap();
+    assert_eq!(
+        (label.mode, label.amount_cents),
+        (Mode::Production, Some(529))
+    );
+    assert_eq!(label.document_url, "https://a.test/1.pdf");
+    assert_eq!(
+        (label.label_id.as_str(), label.tracking.as_str()),
+        ("pl_1", "9400")
+    );
+    assert_eq!(requests.len(), 1);
+    let request = requests[0].to_ascii_lowercase();
+    assert!(
+        request
+            .starts_with("get /v2/shipments/return-shipment%3arsh_1%3apurchase-label http/1.1\r\n")
+    );
+    // `fixture-key:` in base64.
+    assert!(request.contains("\r\nauthorization: basic zml4dhvyzs1rzxk6\r\n"));
+
+    for (status, body, error) in [
+        ("401 Unauthorized", "{}", Error::Refused(401)),
+        ("302 Found", "", Error::Refused(302)),
+        ("200 OK", "<html>", Error::Unreadable),
+        ("200 OK", "{}", Error::Unreadable),
+        ("200 OK", r#"{"id":7}"#, Error::Unreadable),
+        ("200 OK", &" ".repeat(LARGEST_REPLY + 1), Error::Unreadable),
+    ] {
+        assert_eq!(purchased(&[reply(status, body)]).await.0, Err(error));
+    }
+    let unlabelled = reply("200 OK", r#"{"id":"shp_1","postage_label":null}"#);
+    assert_eq!(purchased(&[unlabelled]).await.0, Ok(None));
+    let cut = "HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\n{".to_owned();
+    assert_eq!(purchased(&[cut]).await.0, Err(Error::Unreachable));
+}
+
+#[tokio::test]
+async fn a_key_nobody_knows_is_not_bought_only_if_the_latest_shipments_say_so() {
+    let unknown = || reply("404 Not Found", "{}");
+    let page = |shipments: Value| {
+        let body = json!({ "shipments": shipments, "has_more": true }).to_string();
+        [unknown(), reply("200 OK", &body)]
+    };
+    let bought = json!({
+        "id": "shp_2",
+        "reference": KEY,
+        "tracking_code": "9401",
+        "postage_label": { "label_url": "u" },
+    });
+    let other =
+        json!({ "id": "shp_1", "reference": "another", "postage_label": { "label_url": "o" } });
+    let nameless = json!({ "id": "shp_0", "reference": null });
+
+    let (label, requests) = purchased(&page(json!([nameless, other, bought]))).await;
+    assert_eq!(label.unwrap().unwrap().shipment_id, "shp_2");
+    assert_eq!(requests.len(), PURCHASED_REQUESTS as usize);
+    let latest = requests[1].to_ascii_lowercase();
+    assert!(latest.starts_with("get /v2/shipments?page_size=100 http/1.1\r\n"));
+    assert!(latest.contains("\r\nauthorization: basic zml4dhvyzs1rzxk6\r\n"));
+
+    let mut unlabelled = bought.clone();
+    unlabelled["postage_label"] = json!(null);
+    for shipments in [json!([]), json!([nameless, other]), json!([unlabelled])] {
+        assert_eq!(purchased(&page(shipments)).await.0, Ok(None));
+    }
+    // A page may be larger than any one shipment.
+    let mut large = other.clone();
+    large["messages"] = json!(" ".repeat(LARGEST_REPLY));
+    assert_eq!(purchased(&page(json!([large]))).await.0, Ok(None));
+
+    let mut untracked = bought.clone();
+    untracked["tracking_code"] = json!(null);
+    for shipments in [json!(null), json!({}), json!([null]), json!([untracked])] {
+        assert_eq!(purchased(&page(shipments)).await.0, Err(Error::Unreadable));
+    }
+    for (status, body, error) in [
+        // What an address that is not EasyPost's says to everything.
+        ("404 Not Found", "{}", Error::Refused(404)),
+        ("401 Unauthorized", "{}", Error::Refused(401)),
+        ("200 OK", "<html>", Error::Unreadable),
+        ("200 OK", &" ".repeat(LARGEST_PAGE + 1), Error::Unreadable),
+    ] {
+        let replies = [unknown(), reply(status, body)];
+        assert_eq!(purchased(&replies).await.0, Err(error));
+    }
+}
+
+#[test]
+fn a_shipment_without_a_whole_label_is_no_label_or_an_error() {
+    let read = |shipment: Value| label(&shipment, &Value::Null, Mode::Test);
+    let least =
+        json!({ "id": "shp_1", "tracking_code": "9400", "postage_label": { "label_url": "u" } });
+    assert_eq!(
+        read(least.clone()),
+        Ok(Some(Label {
+            mode: Mode::Test,
+            shipment_id: "shp_1".to_owned(),
+            label_id: "shp_1".to_owned(),
+            rate_id: None,
+            carrier: "USPS".to_owned(),
+            service: "USPS".to_owned(),
+            document_url: "u".to_owned(),
+            tracking: "9400".to_owned(),
+            tracking_url: None,
+            amount_cents: None,
+            currency: "USD".to_owned(),
+        }))
+    );
+    let with = |field: &str, value: Value| {
+        let mut shipment = least.clone();
+        shipment[field] = value;
+        read(shipment)
+    };
+    assert_eq!(with("postage_label", json!(null)), Ok(None));
+    for (field, value) in [
+        ("tracking_code", json!(null)),
+        ("tracking_code", json!("")),
+        ("id", json!(null)),
+        ("id", json!(7)),
+        ("mode", json!("other")),
+        ("postage_label", json!({})),
+        (
+            "postage_label",
+            json!({ "label_pdf_url": "", "label_url": "u" }),
+        ),
+    ] {
+        assert_eq!(with(field, value), Err(Error::Unreadable), "{field}");
+    }
+}
+
+fn order() -> Value {
+    let party = |name: &str| {
+        json!({
+            "name": format!(" {name} "),
+            "company": "  ",
+            "street1": "1 Main St",
+            "city": "Reno",
+            "state": "NV",
+            "postalCode": "89501",
+            "country": "",
+            "phone": null,
+            "email": "a@b.test ",
+        })
+    };
+    json!({
+        "recipient": party("Buyer"),
+        "sender": party("Seller"),
+        "package": { "lengthInches": 6, "widthInches": 4.25, "heightInches": 1, "weightOunces": 3 },
+        "serviceLevel": " GroundAdvantage ",
+    })
+}
+
+fn rated() -> Value {
+    json!({
+        "id": "shp_1",
+        "mode": "test",
+        "rates": [
+            { "id": "rate_ups", "carrier": "UPS", "service": "GroundAdvantage", "rate": "1.00", "currency": "USD" },
+            { "id": "rate_first", "carrier": "USPS", "service": "First", "rate": "2.00", "currency": "USD" },
+            { "id": "rate_1", "carrier": "usps", "service": "groundadvantage", "rate": "5.29", "currency": "USD" },
+        ],
+    })
+}
+
+/// A bought shipment whose reply does not repeat the rate.
+fn bought() -> Value {
+    json!({
+        "id": "shp_1",
+        "tracking_code": "9400",
+        "postage_label": { "id": "pl_1", "label_pdf_url": "https://a.test/1.pdf" },
+        "tracker": { "public_url": "https://track.easypost.com/abc" },
+    })
+}
+
+/// What a purchase came to, and each request's first line and body.
+async fn buys(
+    request: &Value,
+    replies: Vec<String>,
+) -> (Result<Label, Unsold>, Vec<(String, Value)>) {
+    let (easypost, listener) = stand_in().await;
+    let order = Order::read("shipment:shp:purchase:1", request).unwrap();
+    let (label, requests) = tokio::join!(easypost.purchase(&order), answer(listener, replies));
+    let read = |request: String| {
+        let (head, body) = request.split_once("\r\n\r\n").unwrap();
+        let line = head.lines().next().unwrap().to_owned();
+        (line, serde_json::from_str(body).unwrap())
+    };
+    (label, requests.into_iter().map(read).collect())
+}
+
+fn ok(body: &Value) -> String {
+    reply("200 OK", &body.to_string())
+}
+
+const RATE: &str = "POST /v2/shipments HTTP/1.1";
+const BUY: &str = "POST /v2/shipments/shp_1/buy HTTP/1.1";
+
+#[tokio::test]
+async fn a_label_is_bought_at_the_rate_of_the_service_asked_for() {
+    let (label, requests) = buys(&order(), vec![ok(&rated()), ok(&bought())]).await;
+    assert_eq!(
+        label,
+        Ok(Label {
+            mode: Mode::Test,
+            shipment_id: "shp_1".to_owned(),
+            label_id: "pl_1".to_owned(),
+            rate_id: Some("rate_1".to_owned()),
+            carrier: "usps".to_owned(),
+            service: "groundadvantage".to_owned(),
+            document_url: "https://a.test/1.pdf".to_owned(),
+            tracking: "9400".to_owned(),
+            tracking_url: Some("https://track.easypost.com/abc".to_owned()),
+            amount_cents: Some(529),
+            currency: "USD".to_owned(),
+        })
+    );
+    let party = |name: &str| {
+        json!({
+            "name": name, "company": null, "street1": "1 Main St", "street2": null, "city": "Reno",
+            "state": "NV", "zip": "89501", "country": "US", "phone": null, "email": "a@b.test",
+        })
+    };
+    let shipment = json!({
+        "reference": "shipment:shp:purchase:1",
+        "to_address": party("Buyer"),
+        "from_address": party("Seller"),
+        "parcel": { "length": 6, "width": 4.25, "height": 1, "weight": 3 },
+        "options": { "label_format": "PDF" },
+    });
+    let asked = [
+        (RATE.to_owned(), json!({ "shipment": shipment })),
+        (BUY.to_owned(), json!({ "rate": { "id": "rate_1" } })),
+    ];
+    assert_eq!(requests, asked);
+}
+
+#[tokio::test]
+async fn a_purchase_passes_on_its_options_and_checks_its_insurance() {
+    let mut request = order();
+    request["labelSize"] = "4x6".into();
+    request["deliveryConfirmation"] = "signature".into();
+    request["insuranceAmount"] = "100".into();
+    request["package"]["mailpieceClass"] = "letter".into();
+    let mut insured = bought();
+    insured["insurance"] = "100.00000".into();
+    let (label, requests) = buys(&request, vec![ok(&rated()), ok(&insured)]).await;
+    assert!(label.is_ok());
+    let shipment = &requests[0].1["shipment"];
+    assert_eq!(
+        shipment["options"],
+        json!({ "label_format": "PDF", "label_size": "4x6", "delivery_confirmation": "SIGNATURE" })
+    );
+    assert_eq!(shipment["parcel"]["predefined_package"], "Letter");
+    assert_eq!(
+        requests[1].1,
+        json!({ "rate": { "id": "rate_1" }, "insurance": "100" })
+    );
+    // A later look for the label takes the same insurance for an answer.
+    for (shipment, asked) in [
+        (&insured, Some("100")),
+        (&bought(), Some("")),
+        (&bought(), Some("0.00")),
+        (&bought(), None),
+    ] {
+        let found = recovers(asked, vec![ok(shipment)]).await;
+        assert!(matches!(found, Ok(Found::Label(_))), "{asked:?}");
+    }
+}
+
+/// What a look for an earlier purchase came to.
+async fn recovers(insurance: Option<&str>, replies: Vec<String>) -> Result<Found, Error> {
+    let (easypost, listener) = stand_in().await;
+    let look = easypost.recovered(KEY, insurance);
+    tokio::join!(look, answer(listener, replies)).0
+}
+
+#[tokio::test]
+async fn a_label_without_its_insurance_is_named_so_that_it_can_be_given_back() {
+    let mut request = order();
+    request["insuranceAmount"] = "100".into();
+    let with = |changes: Value| {
+        let mut shipment = bought();
+        for (field, value) in changes.as_object().unwrap() {
+            shipment[field] = value.clone();
+        }
+        shipment
+    };
+    let named = |label: &str, tracking: Option<&str>| Bought {
+        shipment_id: "shp_1".to_owned(),
+        label_id: label.to_owned(),
+        tracking: tracking.map(str::to_owned),
+    };
+    for (shipment, label) in [
+        (bought(), named("pl_1", Some("9400"))),
+        (
+            with(json!({ "insurance": "99.00" })),
+            named("pl_1", Some("9400")),
+        ),
+        // Nobody uses it, so what a label lacks for use is no reason to keep it.
+        (
+            with(json!({ "postage_label": { "id": "pl_1" }, "tracking_code": null })),
+            named("pl_1", None),
+        ),
+        (
+            with(json!({ "postage_label": {}, "tracking_code": "" })),
+            named("shp_1", None),
+        ),
+    ] {
+        let (sold, requests) = buys(&request, vec![ok(&rated()), ok(&shipment)]).await;
+        assert_eq!(
+            (sold, requests.len()),
+            (Err(Unsold::Uninsured(label.clone())), 2)
+        );
+        let found = recovers(Some("100"), vec![ok(&shipment)]).await;
+        assert_eq!(found, Ok(Found::Uninsured(label.clone())));
+        let mut listed = shipment.clone();
+        listed["reference"] = KEY.into();
+        let page = ok(&json!({ "shipments": [listed] }));
+        let found = recovers(Some("100"), vec![reply("404 Not Found", "{}"), page]).await;
+        assert_eq!(found, Ok(Found::Uninsured(label)));
+    }
+    // One that EasyPost does not name cannot be given back, and is still to be found.
+    let nameless = with(json!({ "id": null }));
+    let (sold, _) = buys(&request, vec![ok(&rated()), ok(&nameless)]).await;
+    assert_eq!(sold, Err(Unsold::Unknown(Error::Unreadable)));
+    let found = recovers(Some("100"), vec![ok(&nameless)]).await;
+    assert_eq!(found, Err(Error::Unreadable));
+    // A shipment that no label was bought for has no insurance either.
+    let unlabelled = with(json!({ "postage_label": null }));
+    let found = recovers(Some("100"), vec![ok(&unlabelled)]).await;
+    assert_eq!(found, Ok(Found::Nothing));
+}
+
+#[tokio::test]
+async fn a_purchase_asks_once_and_says_when_nothing_was_bought() {
+    let nothing = |error, name, message: &str| {
+        let message = message.to_owned();
+        Err(Unsold::Nothing(Refusal {
+            error,
+            name,
+            message,
+        }))
+    };
+    let mut other = order();
+    other["serviceLevel"] = " Priority".into();
+    let mut foreign = rated();
+    foreign["rates"].as_array_mut().unwrap().truncate(1);
+    for (rated, words) in [
+        (
+            rated(),
+            "USPS service level  Priority is not available for this shipment.",
+        ),
+        (foreign, "No USPS rates were returned for this shipment."),
+        (
+            json!({ "id": "shp_1" }),
+            "No USPS rates were returned for this shipment.",
+        ),
+    ] {
+        let (label, requests) = buys(&other, vec![ok(&rated)]).await;
+        let none = nothing(Error::NoRate, Refusal::CAPABILITY, words);
+        assert_eq!((label, requests.len()), (none, 1));
+    }
+
+    let cut = "HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\n{".to_owned();
+    let unanswered = "EasyPost did not answer. Nothing was bought.";
+    let refused = |status| reply(status, r#"{"error":{"message":"1 Main St"}}"#);
+    let mut nameless = rated();
+    nameless["id"] = Value::Null;
+    for (first, error, words) in [
+        (
+            refused("422 Unprocessable Entity"),
+            Error::Refused(422),
+            "1 Main St",
+        ),
+        (
+            reply("401 Unauthorized", "<html>"),
+            Error::Refused(401),
+            "EasyPost request failed.",
+        ),
+        (cut.clone(), Error::Unreachable, unanswered),
+        (reply("200 OK", "<html>"), Error::Unreadable, unanswered),
+        (ok(&nameless), Error::Unreadable, unanswered),
+    ] {
+        let (label, requests) = buys(&order(), vec![first]).await;
+        // What EasyPost wrote is for the seller and never for a log.
+        assert!(!format!("{label:?}").contains("Main"));
+        let nothing = nothing(error, Refusal::PROVIDER, words);
+        assert_eq!((label, requests.len()), (nothing, 1));
+    }
+
+    let mut unlabelled = bought();
+    unlabelled["postage_label"] = Value::Null;
+    for (last, error) in [
+        (refused("500 Internal Server Error"), Error::Refused(500)),
+        (ok(&unlabelled), Error::Unreadable),
+        (reply("200 OK", "<html>"), Error::Unreadable),
+        (cut, Error::Unreachable),
+    ] {
+        let (label, requests) = buys(&order(), vec![ok(&rated()), last]).await;
+        assert_eq!((label, requests.len()), (Err(Unsold::Unknown(error)), 2));
+    }
+}
+
+#[test]
+fn a_refusal_is_told_in_easyposts_words() {
+    for (reply, said) in [
+        (json!({ "error": { "message": "No." } }), "No."),
+        (json!({ "error": { "message": null } }), "null"),
+        (json!({ "error": { "message": ["a", null, 2] } }), "a,,2"),
+        (json!({ "error": { "code": "X" } }), "[object Object]"),
+        (json!({ "error": "No." }), "No."),
+        (json!({}), "EasyPost request failed."),
+        (json!([]), "EasyPost request failed."),
+    ] {
+        assert_eq!(words(Some(&reply)), said);
+    }
+    assert_eq!(words(None), "EasyPost request failed.");
+}
+
+#[test]
+fn an_order_the_incumbent_refuses_is_not_read() {
+    assert!(Order::read("a", &order()).is_some());
+    assert!(Order::read("", &order()).is_none());
+    for (at, value) in [
+        ("/recipient/name", json!("  ")),
+        ("/recipient/street1", json!(null)),
+        ("/sender/postalCode", json!(89501)),
+        ("/sender/country", json!("  ")),
+        ("/sender/phone", json!(7)),
+        ("/package/weightOunces", json!(0)),
+        ("/package/lengthInches", json!("6")),
+        ("/package", json!(null)),
+        ("/serviceLevel", json!("")),
+    ] {
+        let mut request = order();
+        *request.pointer_mut(at).unwrap() = value;
+        assert!(Order::read("a", &request).is_none(), "{at}");
+    }
+}
+
+#[test]
+fn a_service_is_asked_for_by_easyposts_name() {
+    for (asked, name) in [
+        ("USPS_GROUND_ADVANTAGE", "groundadvantage"),
+        (" usps_priority ", "priority"),
+        ("PRIORITY_EXPRESS", "express"),
+        ("GroundAdvantage", "groundadvantage"),
+        ("LibraryMail", "librarymail"),
+    ] {
+        let mut request = order();
+        request["serviceLevel"] = asked.into();
+        assert_eq!(Order::read("key", &request).unwrap().service, name);
+    }
+    let incumbent = include_str!("../../index.ts");
+    let table = incumbent.split("const uspsServices").nth(1).unwrap();
+    let table = table
+        .split_once("= {")
+        .unwrap()
+        .1
+        .split_once("};")
+        .unwrap()
+        .0;
+    let names = table.lines().filter_map(|line| {
+        let (asked, name) = line.trim().split_once(": ")?;
+        Some((asked, name.trim_end_matches(',').trim_matches('"')))
+    });
+    assert_eq!(names.collect::<Vec<_>>(), SERVICES);
+}
+
+#[test]
+fn insurance_is_the_same_amount() {
+    for (asked, covered, same) in [
+        ("100", Some("100.00"), true),
+        ("100.5", Some("100.50000"), true),
+        ("100.50", Some("100.50"), true),
+        ("100", Some("100"), true),
+        ("100", Some("100.0"), true),
+        (" 0100.00 ", Some("\u{feff}100"), true),
+        ("100", Some("100.001"), false),
+        ("100", Some("99.00"), false),
+        ("100", Some("0.00"), false),
+        ("100", Some(""), false),
+        ("100", None, false),
+        // As floating point these two are the same number.
+        ("90071992547409.91", Some("90071992547409.92"), false),
+        ("1e2", Some("100.00"), false),
+        ("100.", Some("100.00"), false),
+        (".50", Some("0.50"), false),
+        ("-1", Some("-1"), false),
+        (" ", None, false),
+        ("much", None, false),
+        ("", None, true),
+        ("", Some("0.00"), true),
+        ("0", None, true),
+        ("0.00", None, true),
+        ("0.00", Some("5.00"), true),
+    ] {
+        assert_eq!(order::covers(asked, covered), same, "{asked} {covered:?}");
+    }
+}
+
+#[test]
+fn only_easyposts_own_tracking_page_is_kept() {
+    let url = |url: &str| tracking_url(&json!({ "tracker": { "public_url": url } }));
+    let own = "https://track.easypost.com/abc";
+    assert_eq!(url(own).as_deref(), Some(own));
+    for other in [
+        "",
+        "http://track.easypost.com/abc",
+        "https://track.easypost.com.test/abc",
+        "https://track.easypost.com:444/abc",
+        "https://user@track.easypost.com/abc",
+    ] {
+        assert_eq!(url(other), None, "{other}");
+    }
+    assert_eq!(tracking_url(&json!({ "tracker": null })), None);
+}
+
+#[tokio::test]
+async fn a_void_is_asked_for_without_reading_first() {
+    let void = async |reply: String| {
+        let (easypost, listener) = stand_in().await;
+        let (voided, requests) =
+            tokio::join!(easypost.void("shp_1"), answer(listener, vec![reply]));
+        (voided, requests[0].lines().next().unwrap().to_owned())
+    };
+    let answer = json!({ "id": "shp_1", "mode": "production", "refund_status": "not_applicable" });
+    let voided = |mode, reference: Option<&str>, status: &str| Voided {
+        mode,
+        reference: reference.map(str::to_owned),
+        status: status.to_owned(),
+    };
+    let told = voided(Mode::Production, Some("shp_1"), "not_applicable");
+    assert_eq!(void(ok(&answer)).await, (Ok(told), ASK.to_owned()));
+    let silent = voided(Mode::Test, None, "submitted");
+    assert_eq!(void(ok(&json!({}))).await.0, Ok(silent));
+    let refused = reply("422 Unprocessable Entity", "{}");
+    assert_eq!(void(refused).await.0, Err(Error::Refused(422)));
+    assert_eq!(void(reply("200 OK", "[]")).await.0, Err(Error::Unreadable));
+}
+
+#[test]
+fn cents_round_as_the_incumbent_rounds() {
+    for (amount, expected) in [
+        (json!("5.29"), Some(529)),
+        (json!("5.29000"), Some(529)),
+        (json!("1.005"), Some(100)),
+        (json!("8.285"), Some(829)),
+        (json!(4), Some(400)),
+        (json!("0"), Some(0)),
+        (json!("abc"), None),
+        (json!("-1"), None),
+        (json!("1e3"), None),
+        (json!(""), None),
+        (json!(null), None),
+    ] {
+        assert_eq!(cents(&amount), expected, "{amount}");
+    }
+}
+
+#[test]
+fn a_key_goes_only_to_an_https_address_or_this_machine() {
+    let base = |text| address(text);
+    assert_eq!(base(LIVE).as_deref(), Some(LIVE));
+    assert_eq!(
+        base("https://a.test/v2/").as_deref(),
+        Some("https://a.test/v2")
+    );
+    assert_eq!(base("https://a.test").as_deref(), Some("https://a.test"));
+    for here in [
+        "http://localhost:1/v2",
+        "http://127.0.0.1:1",
+        "http://[::1]:1/v2",
+    ] {
+        assert!(base(here).is_some(), "{here}");
+    }
+    for wrong in [
+        "",
+        "api.easypost.com/v2",
+        "http://api.easypost.com/v2",
+        "http://localhost.example.test/v2",
+        "https://user@api.easypost.com/v2",
+        "https://:word@api.easypost.com/v2",
+        "https://api.easypost.com/v2?a=b",
+        "https://api.easypost.com/v2#a",
+        "file:///etc/hosts",
+    ] {
+        assert_eq!(base(wrong), None, "{wrong}");
+    }
+    for key in ["", "a key", "a:key", "key\n", "k\u{e9}y"] {
+        assert!(EasyPost::new(key, None, Mode::Test).is_none(), "{key:?}");
+    }
+}
+
+#[test]
+fn an_id_names_one_shipment() {
+    assert_eq!(
+        segment("a/b?c#d e%").as_deref(),
+        Some("a%2Fb%3Fc%23d%20e%25")
+    );
+    assert_eq!(segment("\u{e9}").as_deref(), Some("%C3%A9"));
+    for other in ["", ".", ".."] {
+        assert_eq!(segment(other), None);
+    }
+}
+
+#[test]
+fn the_incumbent_still_asks_this_way() {
+    let incumbent = include_str!("../../index.ts");
+    for kept in [
+        &format!("options.apiBaseUrl ?? \"{LIVE}\""),
+        "/shipments/${encodeURIComponent(request.idempotencyKey)}",
+        &format!("(\"{LATEST}\", {{"),
+        "find((candidate) => candidate.reference === request.idempotencyKey)",
+        "if (typeof shipment?.id !== \"string\") {",
+        "if (!shipment?.postage_label) {",
+        "AbortSignal.timeout(15_000)",
+        "createRatedShipment(request, AbortSignal.timeout(15_000)),",
+        "const { shipment, selectedRate } = await beforeBuying(() =>",
+        "message: explained?.message ?? \"EasyPost did not answer. Nothing was bought.\",",
+        "return String((error as { message?: unknown }).message);",
+        "return \"EasyPost request failed.\";",
+        "? \"No USPS rates were returned for this shipment.\"",
+        ": `USPS service level ${request.serviceLevel} is not available for this shipment.`,",
+        "validateProviderInsurance(request.insuranceAmount, purchased, providerMode);",
+        "validateProviderInsurance(request.insuranceAmount, shipment, providerMode);",
+        "providerShipmentId: shipment.id,",
+        "providerLabelId: shipment.postage_label?.id ?? shipment.id,",
+        "trackingIdentifier: shipment.tracking_code || null,",
+        "/shipments/${encodeURIComponent(request.providerShipmentId)}",
+        "${apiBaseUrl}${path}/refund",
+        "if (response.status === 422) return { status: \"rejected\", refundReference: null };",
+        "return Number.isFinite(parsed) ? Math.round(parsed * 100) : null;",
+        "label?.label_pdf_url ?? label?.label_url",
+        "easyPostRequest<EasyPostShipment>(\"/shipments\", {",
+        "`/shipments/${shipment.id}/buy`",
+        "`/shipments/${request.providerShipmentId}/refund`",
+        "country: normalizeText(address.country || \"US\", \"Country\"),",
+        "...(request.labelSize ? { label_size: request.labelSize } : {}),",
+        "...(request.deliveryConfirmation === \"signature\" ? { delivery_confirmation: \"SIGNATURE\" } : {}),",
+        "...(request.insuranceAmount ? { insurance: request.insuranceAmount } : {}),",
+        "providerRateId: shipment.selected_rate?.id ?? fallbackRate?.id ?? null,",
+        "refundStatus: refunded.refund_status ?? \"submitted\",",
+        "const match = /^(\\d+)(?:\\.(\\d{1,2})0*)?$/.exec(value.trim());",
+        "const asked = insuredCents(requestedAmount || \"0\");",
+        "return asked === 0n || (asked !== null && asked === insuredCents(shipment.insurance));",
+    ] {
+        assert!(incumbent.contains(kept), "{kept}");
+    }
+}

@@ -6,12 +6,9 @@ import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import {
-  closeMultiContextTestPools,
   createMountedContextTestRuntime,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { module as marketplaceModule } from "../../../index";
 import type { MarketplaceServices } from "../../../support/runtime-support/services";
@@ -28,18 +25,17 @@ const describeDb = databaseBaseUrl ? describe : describe.skip;
 // cross-context sources publish events this test cares about, but the
 // runtime still validates every declared source context is mounted, so
 // they ride along as source-only placeholders.
-const contextNames = [
-  "marketplace",
-  "catalog",
-  "identity",
-  "inventory",
-  "ordering",
-  "fulfillment",
-  "platform-operations",
-  "settlement",
-  "pricing",
-  "payments",
-] as const;
+type ContextName =
+  | "marketplace"
+  | "catalog"
+  | "identity"
+  | "inventory"
+  | "ordering"
+  | "fulfillment"
+  | "platform-operations"
+  | "settlement"
+  | "pricing"
+  | "payments";
 
 function sourceOnlyModule(contextName: string, streamPrefix: string) {
   return {
@@ -74,39 +70,33 @@ function context(accountId: string): EventStoreContext {
 }
 
 describeDb("marketplace seller away-window start sweep SQL persistence boundary", () => {
-  let pools: Readonly<Record<(typeof contextNames)[number], PgTransactionalPool>>;
+  let snapshots: MultiContextTestSnapshots<ContextName> | undefined;
+  let pools: Readonly<Record<ContextName, PgTransactionalPool>>;
 
   beforeAll(async () => {
-    const databaseUrls = createMultiContextTestDatabaseUrls(
-      databaseBaseUrl!,
-      contextNames,
-      "marketplace_seller_away_window_sweep",
-    );
-    await ensureMultiContextTestDatabases(databaseBaseUrl!, databaseUrls);
-    pools = createMultiContextTestPools(databaseUrls);
-  });
-
-  beforeEach(async () => {
-    await resetMultiContextTestSchemas(pools);
     // Every mounted context's own pool needs the shared event-store +
     // subscription-checkpoint schema, even the source-only placeholders --
     // the subscription runner reads each source context's event stream
     // from that context's own pool.
-    await bootstrapContextDatabase(marketplaceModule, pools.marketplace);
-    await bootstrapContextDatabase(catalogSourceModule, pools.catalog);
-    await bootstrapContextDatabase(identitySourceModule, pools.identity);
-    await bootstrapContextDatabase(inventorySourceModule, pools.inventory);
-    await bootstrapContextDatabase(orderingSourceModule, pools.ordering);
-    await bootstrapContextDatabase(fulfillmentSourceModule, pools.fulfillment);
-    await bootstrapContextDatabase(platformOperationsSourceModule, pools["platform-operations"]);
-    await bootstrapContextDatabase(settlementSourceModule, pools.settlement);
-    await bootstrapContextDatabase(pricingSourceModule, pools.pricing);
-    await bootstrapContextDatabase(paymentsSourceModule, pools.payments);
+    snapshots = await createMultiContextTestSnapshots(databaseBaseUrl!, "marketplace_seller_away_window_sweep", {
+      marketplace: (pool) => bootstrapContextDatabase(marketplaceModule, pool),
+      catalog: (pool) => bootstrapContextDatabase(catalogSourceModule, pool),
+      identity: (pool) => bootstrapContextDatabase(identitySourceModule, pool),
+      inventory: (pool) => bootstrapContextDatabase(inventorySourceModule, pool),
+      ordering: (pool) => bootstrapContextDatabase(orderingSourceModule, pool),
+      fulfillment: (pool) => bootstrapContextDatabase(fulfillmentSourceModule, pool),
+      "platform-operations": (pool) => bootstrapContextDatabase(platformOperationsSourceModule, pool),
+      settlement: (pool) => bootstrapContextDatabase(settlementSourceModule, pool),
+      pricing: (pool) => bootstrapContextDatabase(pricingSourceModule, pool),
+      payments: (pool) => bootstrapContextDatabase(paymentsSourceModule, pool),
+    });
   });
 
-  afterAll(async () => {
-    await closeMultiContextTestPools(pools);
+  beforeEach(async () => {
+    pools = await snapshots!.restore();
   });
+
+  afterAll(async () => snapshots?.close());
 
   // Commands append to the event store; the seller listing availability
   // read model is populated by marketplace's own "self" projection

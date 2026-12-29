@@ -53,6 +53,8 @@ const payoutServiceOwnership = {
     "listProviderIdempotencyKeys",
     "listReconciliationRuns",
     "listNegativeBalanceAccounts",
+    "listBalanceCreditShortfalls",
+    "listClosedAccountBalances",
     "getPlatformBalanceForecast",
   ],
   reconciliationJobs: [

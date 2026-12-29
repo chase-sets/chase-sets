@@ -127,15 +127,15 @@ describe("Channels outbound worker wiring", () => {
     ]);
   });
 
-  it.each(["scheduleDueOrderPulls", "scheduleDueLiveExports"] as const)(
+  it.each(["recoverExpiredClaimedOperations", "scheduleDueOrderPulls", "scheduleDueLiveExports"] as const)(
     "reports %s failure through the real worker failure path without stalling listing work",
-    async (scheduler) => {
+    async (step) => {
       const failure = new OutboundSyncError(
         "order-pull-schedule-unavailable",
         "The order-pull authority could not be resolved.",
       );
       const processNextInlineOperation = vi.fn(async () => 1);
-      const scheduleDueOrderPulls = vi.fn(async (): Promise<number> => {
+      const failingStep = vi.fn(async (): Promise<number> => {
         throw failure;
       });
       const [runner] = createChannelsOutboundRunners({
@@ -143,7 +143,7 @@ describe("Channels outbound worker wiring", () => {
           channels: validChannelsCandidate({
             recoverExpiredClaimedOperations: async () => 0,
             processNextInlineOperation,
-            [scheduler]: scheduleDueOrderPulls,
+            [step]: failingStep,
           }),
         },
         config: { workerId: "worker-1", channelsOutboundOperationLaneCount: 1 },
@@ -200,9 +200,7 @@ describe("Channels outbound worker wiring", () => {
         }),
       );
       // The same pass still processed listing work before the failure was reported.
-      expect(processNextInlineOperation.mock.calls.length).toBeGreaterThanOrEqual(
-        scheduleDueOrderPulls.mock.calls.length,
-      );
+      expect(processNextInlineOperation.mock.calls.length).toBeGreaterThanOrEqual(failingStep.mock.calls.length);
     },
   );
 
@@ -289,6 +287,18 @@ function validChannelsCandidate(
       newListings: vi.fn<ChannelsServices["ebayNewListings"]["newListings"]>(),
       processNewListings: vi.fn(async () => 0),
     } satisfies ChannelsServices["ebayNewListings"],
+    ebayListingLabels: {
+      listingLabels: vi.fn<ChannelsServices["ebayListingLabels"]["listingLabels"]>(),
+      processListingLabels: vi.fn(async () => 0),
+    } satisfies ChannelsServices["ebayListingLabels"],
+    ebayListingStock: {
+      listingStock: vi.fn<ChannelsServices["ebayListingStock"]["listingStock"]>(),
+      processStockLists: vi.fn(async () => 0),
+    } satisfies ChannelsServices["ebayListingStock"],
+    ebayOutsideChanges: {
+      enabled: false,
+      compareListings: vi.fn(async () => 0),
+    } satisfies ChannelsServices["ebayOutsideChanges"],
     providerRegistry: channelProviderRegistry,
     ebaySellerSetupReconciliation: {
       sweep: vi.fn<ChannelsServices["ebaySellerSetupReconciliation"]["sweep"]>(),
@@ -309,6 +319,7 @@ function validChannelsCandidate(
       batch: vi.fn<ChannelsServices["ebayAccountDeletionConsumer"]["batch"]>(),
       consume: vi.fn<ChannelsServices["ebayAccountDeletionConsumer"]["consume"]>(),
     } satisfies ChannelsServices["ebayAccountDeletionConsumer"],
+    closeAccountConnections: vi.fn<ChannelsServices["closeAccountConnections"]>(),
     connections: { getConnection: async () => null },
     connectionAuthority: {
       capture: vi.fn<ChannelsServices["connectionAuthority"]["capture"]>(),
@@ -345,6 +356,7 @@ function validChannelsCandidate(
     },
     tcgplayerCsv: {},
     tcgplayerOrders: { interpretConnection: vi.fn(), interpretDueConnections: vi.fn() },
+    saleEarnings: { read: vi.fn(), saveStampCost: vi.fn() },
     liveExportSnapshots: {
       consumeConnection: vi.fn<ChannelsServices["liveExportSnapshots"]["consumeConnection"]>(),
       consumeDueConnections: vi.fn<ChannelsServices["liveExportSnapshots"]["consumeDueConnections"]>(),

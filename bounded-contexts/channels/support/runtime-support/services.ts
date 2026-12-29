@@ -3,6 +3,9 @@ import type { EbayConnectionServices } from "../../features/ebay-connection/api/
 import type { EbaySellerSetupServices } from "../../features/ebay-connection/api/setup-runtime";
 import type { EbayOrderServices } from "../../features/ebay-orders/api/runtime";
 import type { EbayNewListingServices } from "../../features/ebay-publication/api/new-listings";
+import type { EbayListingLabelServices } from "../../features/ebay-listing-labels/api/runtime";
+import type { EbayListingStockServices } from "../../features/ebay-listing-stock/api/runtime";
+import type { EbayOutsideChangeServices } from "../../features/ebay-publication/api/outside-changes";
 import type { EbayPublicationServices } from "../../features/ebay-publication/api/runtime";
 import type { ChannelProviderRegistry } from "../../features/publication-port/domain/contracts";
 import type { createEbaySellerSetupReconciliation } from "../../features/ebay-connection/api/setup-reconciliation";
@@ -29,6 +32,7 @@ import type { createStagedImportDispatchPolicyReader } from "../../features/conn
 import type { ConnectorLivenessServices } from "../../features/connector-feed/read-model/liveness";
 import type { ChannelCredentialServices } from "../../features/credentials/api/runtime";
 import type { TcgplayerOrderServices } from "../../features/tcgplayer-orders/api/runtime";
+import type { SaleEarningsServices } from "../../features/sale-earnings/api/runtime";
 import type { LiveExportListingLinkServices } from "../../features/live-export-snapshot/api/listing-links";
 import type { TcgplayerLiveExportSnapshotServices } from "../../features/live-export-snapshot/api/runtime";
 import type { FulfillmentObservationServices } from "../../features/order-fulfillment-observations/api/runtime";
@@ -39,6 +43,9 @@ export type ChannelsServices = Readonly<{
   ebayOrders: EbayOrderServices;
   ebayPublication: EbayPublicationServices;
   ebayNewListings: EbayNewListingServices;
+  ebayListingLabels: EbayListingLabelServices;
+  ebayListingStock: EbayListingStockServices;
+  ebayOutsideChanges: EbayOutsideChangeServices;
   /** The channels this deployment can publish to. */
   providerRegistry: ChannelProviderRegistry;
   ebaySellerSetupReconciliation: Pick<
@@ -49,6 +56,7 @@ export type ChannelsServices = Readonly<{
   ebayAccountDeletionReceipts: EbayAccountDeletionServices;
   ebayReceiptExpiry: ReturnType<typeof createEbayReceiptExpiryStore>;
   ebayAccountDeletionConsumer: EbayAccountDeletionConsumer;
+  closeAccountConnections: (accountId: string, closedAt: Date) => Promise<void>;
   credentials: ChannelCredentialServices;
   connections: ChannelConnectionServices;
   connectionAuthority: VersionedConnectionAuthority;
@@ -60,6 +68,7 @@ export type ChannelsServices = Readonly<{
   reconciliation: ChannelReconciliationServices;
   tcgplayerCsv: TcgplayerCsvServices;
   tcgplayerOrders: TcgplayerOrderServices;
+  saleEarnings: SaleEarningsServices;
   liveExportSnapshots: TcgplayerLiveExportSnapshotServices & LiveExportListingLinkServices;
   fulfillmentObservations: FulfillmentObservationServices;
   manualSync: ManualSyncServices;
@@ -91,12 +100,16 @@ export const channelsServicesMembers = defineChannelsServicesMembers([
   "ebayOrders",
   "ebayPublication",
   "ebayNewListings",
+  "ebayListingLabels",
+  "ebayListingStock",
+  "ebayOutsideChanges",
   "providerRegistry",
   "ebaySellerSetupReconciliation",
   "ebayAccountDeletion",
   "ebayAccountDeletionReceipts",
   "ebayReceiptExpiry",
   "ebayAccountDeletionConsumer",
+  "closeAccountConnections",
   "credentials",
   "connections",
   "connectionAuthority",
@@ -108,6 +121,7 @@ export const channelsServicesMembers = defineChannelsServicesMembers([
   "reconciliation",
   "tcgplayerCsv",
   "tcgplayerOrders",
+  "saleEarnings",
   "liveExportSnapshots",
   "fulfillmentObservations",
   "manualSync",
@@ -155,6 +169,14 @@ export function isChannelsServices(value: unknown): value is ChannelsServices {
     isObject(Reflect.get(value, "ebayNewListings")) &&
     typeof Reflect.get(Reflect.get(value, "ebayNewListings"), "newListings") === "function" &&
     typeof Reflect.get(Reflect.get(value, "ebayNewListings"), "processNewListings") === "function" &&
+    isObject(Reflect.get(value, "ebayListingLabels")) &&
+    typeof Reflect.get(Reflect.get(value, "ebayListingLabels"), "listingLabels") === "function" &&
+    typeof Reflect.get(Reflect.get(value, "ebayListingLabels"), "processListingLabels") === "function" &&
+    isObject(Reflect.get(value, "ebayListingStock")) &&
+    typeof Reflect.get(Reflect.get(value, "ebayListingStock"), "listingStock") === "function" &&
+    typeof Reflect.get(Reflect.get(value, "ebayListingStock"), "processStockLists") === "function" &&
+    isObject(Reflect.get(value, "ebayOutsideChanges")) &&
+    typeof Reflect.get(Reflect.get(value, "ebayOutsideChanges"), "compareListings") === "function" &&
     isObject(Reflect.get(value, "providerRegistry")) &&
     typeof Reflect.get(Reflect.get(value, "providerRegistry"), "get") === "function" &&
     isObject(ebaySellerSetupReconciliation) &&
@@ -168,6 +190,7 @@ export function isChannelsServices(value: unknown): value is ChannelsServices {
     isObject(ebayReceiptExpiry) &&
     typeof Reflect.get(ebayReceiptExpiry, "cutoff") === "function" &&
     typeof Reflect.get(ebayReceiptExpiry, "batch") === "function" &&
+    typeof Reflect.get(value, "closeAccountConnections") === "function" &&
     isObject(Reflect.get(value, "ebayAccountDeletionConsumer")) &&
     typeof Reflect.get(Reflect.get(value, "ebayAccountDeletionConsumer"), "consume") === "function" &&
     typeof Reflect.get(Reflect.get(value, "ebayAccountDeletionConsumer"), "batch") === "function" &&
@@ -207,6 +230,9 @@ export function isChannelsServices(value: unknown): value is ChannelsServices {
     typeof Reflect.get(reconciliation, "deliverHealthObservations") === "function" &&
     isObject(tcgplayerCsv) &&
     isObject(Reflect.get(value, "tcgplayerOrders")) &&
+    isObject(Reflect.get(value, "saleEarnings")) &&
+    typeof Reflect.get(Reflect.get(value, "saleEarnings"), "read") === "function" &&
+    typeof Reflect.get(Reflect.get(value, "saleEarnings"), "saveStampCost") === "function" &&
     isObject(liveExportSnapshots) &&
     typeof Reflect.get(liveExportSnapshots, "consumeConnection") === "function" &&
     typeof Reflect.get(liveExportSnapshots, "consumeDueConnections") === "function" &&

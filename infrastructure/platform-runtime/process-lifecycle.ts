@@ -17,6 +17,8 @@ export type GracefulHttpServerHandle = Readonly<{
   close: (callback?: (error?: Error) => void) => void;
   closeIdleConnections?: () => void;
   closeAllConnections?: () => void;
+  once?: (event: "error", listener: (error: Error) => void) => unknown;
+  off?: (event: "error", listener: (error: Error) => void) => unknown;
 }>;
 
 export type GracefulFetch<Rest extends readonly unknown[] = readonly unknown[]> = (
@@ -34,6 +36,13 @@ export type GracefulHttpServe<Rest extends readonly unknown[] = readonly unknown
 
 export type GracefulHttpServer = Readonly<{
   drainState: ProcessDrainState;
+  /**
+   * Resolves once the server accepts connections, and rejects with the server's own error if it
+   * cannot, for example because the port is taken. A failed bind also removes the signal handlers:
+   * there is no server to drain, and a signal must not turn the failure into a clean exit. For a
+   * caller that does not await it, a failed bind is still fatal, as an unhandled rejection.
+   */
+  listening: Promise<void>;
   shutdown: (reason: string) => Promise<void>;
 }>;
 
@@ -93,13 +102,37 @@ export function startGracefulHttpServer<Rest extends readonly unknown[]>(
     "STREAM_DRAIN_GRACE_MS",
     Math.min(defaultStreamDrainGraceMs, shutdownGraceMs),
   );
+  let markListening!: () => void;
+  let failListening!: (error: Error) => void;
+  const signalHandlers = new Map<NodeJS.Signals, () => void>();
+  const listening = new Promise<void>((resolve, reject) => {
+    markListening = resolve;
+    failListening = (error) => {
+      for (const [signal, handler] of signalHandlers) {
+        process.off(signal, handler);
+      }
+      reject(error);
+    };
+  });
+  let isListening = false;
+  let startingServer: GracefulHttpServerHandle | undefined;
   const server = options.serve(
     {
       fetch: createGracefulFetch(options.fetch, drainState),
       port: options.port,
     },
-    options.onListening,
+    (info) => {
+      isListening = true;
+      // Only a failed start is this promise's to report; a later server error stays uncaught.
+      startingServer?.off?.("error", failListening);
+      markListening();
+      options.onListening?.(info);
+    },
   );
+  if (!isListening) {
+    startingServer = server;
+    server.once?.("error", failListening);
+  }
   let shutdownPromise: Promise<void> | undefined;
 
   const shutdown = async (reason: string) => {
@@ -119,7 +152,7 @@ export function startGracefulHttpServer<Rest extends readonly unknown[]>(
   };
 
   for (const signal of options.signals ?? ["SIGINT", "SIGTERM"]) {
-    process.once(signal, () => {
+    const handler = () => {
       void shutdown(signal)
         .catch((error) => {
           options.logger?.error?.("Process graceful shutdown failed.", {
@@ -132,11 +165,14 @@ export function startGracefulHttpServer<Rest extends readonly unknown[]>(
         .finally(() => {
           (options.exit ?? process.exit)(0);
         });
-    });
+    };
+    signalHandlers.set(signal, handler);
+    process.once(signal, handler);
   }
 
   return {
     drainState,
+    listening,
     shutdown,
   };
 }

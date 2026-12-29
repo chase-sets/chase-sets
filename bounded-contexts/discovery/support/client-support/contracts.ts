@@ -48,6 +48,8 @@ export interface DiscoverySearchItem {
   subtitle_i18n: unknown;
   subtitle: string | null;
   display_badges: DiscoveryDisplayBadge[];
+  /** The card's printing in its game's words, such as Foil; null for a sealed product or when Catalog has none. */
+  card_variant: string | null;
   description_i18n: unknown;
   description: string;
   blueprint_id: string | null;
@@ -118,6 +120,8 @@ export interface DiscoverySearchSuggestion {
   subtitle: string | null;
   slug: string;
   category: string | null;
+  /** The card's printing, as in a search result. */
+  cardVariant: string | null;
 }
 
 export interface DiscoverySearchSuggestionResponse {
@@ -130,6 +134,8 @@ export interface DiscoverySimilarItem {
   slug: string;
   title: string;
   subtitle: string | null;
+  /** The card's printing, as in a search result. */
+  card_variant: string | null;
   image_urls: string[];
   product_asset_sets: DiscoveryProductAssetSet[];
   image_fallback: DiscoveryImageFallback | null;
@@ -173,6 +179,8 @@ export interface ProductDimension {
     label: string;
     displayOrder: number;
     numericValue: number | null;
+    /** Present only on an option that depends on other dimensions' options. */
+    appliesWhen?: ProductApplicabilityClause[];
   }>;
 }
 
@@ -368,6 +376,8 @@ export interface DiscoveryPublicListing extends DiscoveryMarketListing {
   seller_average_rating?: string | null;
   seller_review_count?: number;
   seller_founder_number?: number | null;
+  /** The card's printing, as on a search item. Only the listing and account reads carry it. */
+  card_variant?: string | null;
 }
 
 // Role-split reputation (m108): as-seller counters reflect reviews authored
@@ -398,10 +408,14 @@ export interface DiscoveryPublicAccount {
   rating_3_count_as_buyer: number;
   rating_4_count_as_buyer: number;
   rating_5_count_as_buyer: number;
-  active_listing_count: number;
+  /** Null when only a bounded count was asked for and the account has more than the bound. */
+  active_listing_count: number | null;
   updated_at: string;
   reviews: { items: DiscoveryPublicAccountReview[]; total: number };
+  /** One page of the account's visible Listings. */
   listings: DiscoveryPublicListing[];
+  /** `listingsAfter` for the next page of Listings; null on the last one. */
+  next_listing_cursor: string | null;
 }
 
 export interface DiscoveryPublicAccountReview {

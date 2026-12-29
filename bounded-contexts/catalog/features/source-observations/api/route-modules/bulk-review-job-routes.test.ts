@@ -225,6 +225,56 @@ describe("bulk review job routes — Catalog Merge Candidate scope jobs", () => 
     expect(enqueueCatalogMergeCandidateBulkJob).not.toHaveBeenCalled();
   });
 
+  it("cancels a job for its operator and returns how many were done and left", async () => {
+    const cancelled = {
+      ...candidateJob("job_scope_promote", { status: "cancelled" }),
+      cancellation: { done: 1, left: 2 },
+    };
+    const cancelCatalogMergeCandidateBulkJob = vi.fn(async () => cancelled);
+    const app = buildApp({ cancelCatalogMergeCandidateBulkJob } as unknown as SourceObservationRouteServices);
+
+    const response = await app.request("/source-observations/merge-candidate-bulk-jobs/job_scope_promote/cancel", {
+      method: "POST",
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual(cancelled);
+    expect(cancelCatalogMergeCandidateBulkJob).toHaveBeenCalledWith({ jobId: "job_scope_promote", context });
+  });
+
+  it.each([
+    ["a job the operator does not have", null, 404, "not_found"],
+    ["a completed job", "completed", 409, "bulk_job_already_ended"],
+    ["a failed job", "failed", 409, "bulk_job_already_ended"],
+  ] as const)("refuses to cancel %s", async (_name, status, code, error) => {
+    const app = buildApp({
+      cancelCatalogMergeCandidateBulkJob: vi.fn(async () => (status ? candidateJob("job_ended", { status }) : null)),
+    } as unknown as SourceObservationRouteServices);
+
+    const response = await app.request("/source-observations/merge-candidate-bulk-jobs/job_ended/cancel", {
+      method: "POST",
+    });
+
+    expect(response.status).toBe(code);
+    await expect(response.json()).resolves.toMatchObject({ error: { code: error } });
+  });
+
+  it("denies the cancel to a view-only operator", async () => {
+    const cancelCatalogMergeCandidateBulkJob = vi.fn();
+    const app = buildApp(
+      { cancelCatalogMergeCandidateBulkJob } as unknown as SourceObservationRouteServices,
+      undefined,
+      viewOnlyActor,
+    );
+
+    const response = await app.request("/source-observations/merge-candidate-bulk-jobs/job_scope_promote/cancel", {
+      method: "POST",
+    });
+
+    expect(response.status).toBe(403);
+    expect(cancelCatalogMergeCandidateBulkJob).not.toHaveBeenCalled();
+  });
+
   it("keeps the unfiltered active-job response unchanged", async () => {
     const listActiveBulkReviewJobs = vi.fn(async () => []);
     const listActiveCatalogMergeCandidateBulkJobs = vi.fn();

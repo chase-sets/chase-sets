@@ -27,7 +27,7 @@ describe("Ordering hosted unit/DB partition", () => {
     const {
       options: { exclude },
     } = parseCLI(scripts["test:unit"]);
-    expect(exclude).toEqual(["**/*.db.test.ts", "**/*.db.test.tsx"]);
+    expect(exclude).toEqual(["**/*.db.test.*"]);
     const normalize = (file) => path.resolve(ordering.dir, file).replaceAll("\\", "/");
     const all = globSync("**/*.test.{ts,tsx}", { cwd: ordering.dir, exclude: ["node_modules/**"] }).map(normalize);
     const dbFiles = all.filter((file) => /\.db\.test\.tsx?$/.test(file)).sort();
@@ -42,12 +42,8 @@ describe("Ordering hosted unit/DB partition", () => {
       expect(discovered).toEqual(all.filter((file) => !dbFiles.includes(file)).sort());
       expect(discovered).toEqual(
         expect.arrayContaining(
-          // The postage policy route test left with admin-web.
-          [
-            "features/orders/ui/order-review-opportunity-callout.test.tsx",
-            "features/orders/ui/order-list-page.test.tsx",
-            "features/orders/api/route.test.ts",
-          ].map(normalize),
+          // The page tests left with the React pages.
+          ["features/orders/api/route.test.ts", "features/orders/domain/domain.test.ts"].map(normalize),
         ),
       );
     } finally {

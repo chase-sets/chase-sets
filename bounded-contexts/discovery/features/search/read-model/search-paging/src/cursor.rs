@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::Deserialize;
-use serde_json::{Map, Value, value::RawValue};
+use serde_json::value::RawValue;
 
 use crate::{CursorError, Ordering};
 
@@ -39,33 +39,89 @@ pub struct CursorRow {
     pub lowest_price_amount: Option<String>,
 }
 
+/// A cursor as `JSON.parse` reads it. serde_json's own `Value` refuses a number
+/// beyond a double, which the incumbent takes as Infinity. Its arbitrary_precision
+/// feature would not, but it changes how every crate in the build reads numbers.
+enum Json {
+    Null,
+    Bool(bool),
+    Number(f64),
+    Text(String),
+    List(Vec<Json>),
+    Object(BTreeMap<String, Json>),
+}
+
+/// serde_json's own limit. A raw value is read without one.
+const MAX_DEPTH: usize = 127;
+
+impl Json {
+    fn parse(source: &str, depth: usize) -> Option<Self> {
+        let raw = serde_json::from_str::<&RawValue>(source).ok()?.get();
+        let nested = || (depth < MAX_DEPTH).then_some(depth + 1);
+        Some(match raw.as_bytes().first()? {
+            b'n' => Self::Null,
+            b't' => Self::Bool(true),
+            b'f' => Self::Bool(false),
+            b'"' => Self::Text(serde_json::from_str(raw).ok()?),
+            b'[' => {
+                let depth = nested()?;
+                let items: Vec<&RawValue> = serde_json::from_str(raw).ok()?;
+                let items = items.into_iter().map(|item| Self::parse(item.get(), depth));
+                Self::List(items.collect::<Option<_>>()?)
+            }
+            b'{' => {
+                let depth = nested()?;
+                let fields: BTreeMap<String, &RawValue> = serde_json::from_str(raw).ok()?;
+                let fields = fields
+                    .into_iter()
+                    .map(|(key, value)| Some((key, Self::parse(value.get(), depth)?)));
+                Self::Object(fields.collect::<Option<_>>()?)
+            }
+            _ => Self::Number(raw.parse().ok()?),
+        })
+    }
+
+    fn as_str(&self) -> Option<&str> {
+        match self {
+            Self::Text(text) => Some(text),
+            _ => None,
+        }
+    }
+
+    fn as_number(&self) -> Option<f64> {
+        match self {
+            Self::Number(number) => Some(*number),
+            _ => None,
+        }
+    }
+}
+
+type Fields = BTreeMap<String, Json>;
+
 pub(crate) fn decode(raw: &str, ordering: Ordering) -> Result<Option<Cursor>, CursorError> {
     let bytes = decode_base64(raw);
     let text = String::from_utf8_lossy(&bytes);
-    let normalized;
-    let (parsed, source) = match serde_json::from_str::<Value>(&text) {
-        Ok(value) => (Ok(value), text.as_ref()),
-        Err(_) => {
-            // The incumbent driver binds lone escaped surrogates as replacement characters.
-            normalized = replace_lone_surrogates(&text);
-            let source = std::str::from_utf8(&normalized).expect("surrogate replacement is UTF-8");
-            (serde_json::from_str::<Value>(source), source)
-        }
-    };
-    let Ok(Value::Object(value)) = parsed else {
+    let parsed = Json::parse(&text, 0).or_else(|| {
+        // The incumbent driver binds lone escaped surrogates as replacement characters.
+        let normalized = replace_lone_surrogates(&text);
+        Json::parse(
+            std::str::from_utf8(&normalized).expect("surrogate replacement is UTF-8"),
+            0,
+        )
+    });
+    let Some(Json::Object(value)) = parsed else {
         return Ok(None);
     };
     if ordering == Ordering::Relevance {
-        return Ok(relevance(&value, source));
+        return Ok(relevance(&value));
     }
     let price = value.get("lowestPriceAmount");
     if ordering.selected_price()
-        && (wire_numbers(source).and_then(|fields| number(&fields, "pv"))
-            != Some(f64::from(SELECTED_PRICE_VERSION))
+        && (number(&value, "pv") != Some(f64::from(SELECTED_PRICE_VERSION))
             || !nonempty_string(value.get("id"))
-            || !matches!(price, Some(Value::Null) | Some(Value::String(_)))
+            || !matches!(price, Some(Json::Null | Json::Text(_)))
             || price
-                .and_then(Value::as_str)
+                .and_then(Json::as_str)
                 .is_some_and(|price| !plain_decimal(price)))
     {
         return Ok(None);
@@ -75,26 +131,28 @@ pub(crate) fn decode(raw: &str, ordering: Ordering) -> Result<Option<Cursor>, Cu
         title: string_or_empty(value.get("title"))?,
         updated_at: string_or_empty(value.get("updatedAt"))?,
         lowest_price_amount: price
-            .and_then(Value::as_str)
+            .and_then(Json::as_str)
             .filter(|value| !value.is_empty())
             .map(str::to_owned),
     }))
 }
 
-fn relevance(value: &Map<String, Value>, source: &str) -> Option<Cursor> {
-    let fields = wire_numbers(source)?;
-    if number(&fields, "v")? != f64::from(RELEVANCE_VERSION) {
+fn relevance(value: &Fields) -> Option<Cursor> {
+    if number(value, "v")? != f64::from(RELEVANCE_VERSION) {
         return None;
     }
-    let tier = match number(&fields, "tier")? {
+    let tier = match number(value, "tier")? {
         0.0 => 0,
         1.0 => 1,
         _ => return None,
     };
-    let rank = number(&fields, "rank").filter(|rank| rank.is_finite())?;
+    let rank = number(value, "rank").filter(|rank| rank.is_finite())?;
+    let Json::Bool(base_match) = value.get("baseMatch")? else {
+        return None;
+    };
     Some(Cursor::Relevance {
         tier,
-        base_match: value.get("baseMatch")?.as_bool()?,
+        base_match: *base_match,
         rank,
         title: value.get("title")?.as_str()?.into(),
         id: value
@@ -105,19 +163,13 @@ fn relevance(value: &Map<String, Value>, source: &str) -> Option<Cursor> {
     })
 }
 
-fn wire_numbers(source: &str) -> Option<BTreeMap<String, &RawValue>> {
-    // Arbitrary-precision Value can interpret an object with serde_json's
-    // internal number key as a number. The incumbent requires a numeric token.
-    serde_json::from_str(source).ok()
+fn number(fields: &Fields, key: &str) -> Option<f64> {
+    fields.get(key)?.as_number()
 }
 
-fn number(fields: &BTreeMap<String, &RawValue>, key: &str) -> Option<f64> {
-    fields.get(key)?.get().parse().ok()
-}
-
-fn nonempty_string(value: Option<&Value>) -> bool {
+fn nonempty_string(value: Option<&Json>) -> bool {
     value
-        .and_then(Value::as_str)
+        .and_then(Json::as_str)
         .is_some_and(|id| !id.is_empty())
 }
 
@@ -129,23 +181,21 @@ fn plain_decimal(text: &str) -> bool {
     )
 }
 
-fn string_or_empty(value: Option<&Value>) -> Result<String, CursorError> {
+fn string_or_empty(value: Option<&Json>) -> Result<String, CursorError> {
     match value {
-        None | Some(Value::Null) => Ok(String::new()),
-        Some(Value::String(value)) => Ok(value.clone()),
-        Some(Value::Bool(value)) => Ok(value.to_string()),
-        Some(Value::Number(value)) => Ok(ryu_js::Buffer::new()
-            .format(value.as_str().parse::<f64>().map_err(|_| CursorError)?)
-            .into()),
-        Some(Value::Array(values)) => Ok(values
+        None | Some(Json::Null) => Ok(String::new()),
+        Some(Json::Text(value)) => Ok(value.clone()),
+        Some(Json::Bool(value)) => Ok(value.to_string()),
+        Some(Json::Number(value)) => Ok(ryu_js::Buffer::new().format(*value).into()),
+        Some(Json::List(values)) => Ok(values
             .iter()
             .map(|value| string_or_empty(Some(value)))
             .collect::<Result<Vec<_>, _>>()?
             .join(",")),
-        Some(Value::Object(value)) if !value.contains_key("toString") => {
+        Some(Json::Object(value)) if !value.contains_key("toString") => {
             Ok("[object Object]".into())
         }
-        Some(Value::Object(_)) => Err(CursorError),
+        Some(Json::Object(_)) => Err(CursorError),
     }
 }
 

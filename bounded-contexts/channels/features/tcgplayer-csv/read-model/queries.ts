@@ -296,6 +296,7 @@ export type ReadLatestSnapshotRowsInput = Readonly<{
   connectionId: string;
   surface: "live" | "staged";
   maxRows: number;
+  externalKeys?: readonly string[];
 }>;
 
 export async function readLatestLiveSnapshotMetadata(
@@ -334,7 +335,11 @@ export async function readLatestSnapshotRows(
   db: PgQueryable,
   input: ReadLatestSnapshotRowsInput,
 ): ReturnType<typeof readSnapshotRows> {
-  assertClosedRecord(input, ["connectionId", "surface", "maxRows"], "latest snapshot rows input");
+  assertClosedRecord(
+    input,
+    ["connectionId", "surface", "maxRows", ...(input.externalKeys ? ["externalKeys"] : [])],
+    "latest snapshot rows input",
+  );
   assertBoundedText(input.connectionId, "connectionId");
   if (input.surface !== "live" && input.surface !== "staged") throw new Error("Snapshot surface is invalid.");
   assertSafeInteger(input.maxRows, 1, tcgplayerLocalSnapshotRowCeiling, "maxRows");
@@ -376,7 +381,7 @@ export async function readSnapshotRowsById(
 /** With `externalKeys` only those rows are returned, while completeness still covers the whole stored snapshot. */
 async function readSnapshotRows(
   db: PgQueryable,
-  input: ReadLatestSnapshotRowsInput & Readonly<{ snapshotId?: string; externalKeys?: readonly string[] }>,
+  input: ReadLatestSnapshotRowsInput & Readonly<{ snapshotId?: string }>,
 ): Promise<Readonly<{
   snapshot: ChannelInventorySnapshot;
   rows: readonly ChannelInventorySnapshotRow[];

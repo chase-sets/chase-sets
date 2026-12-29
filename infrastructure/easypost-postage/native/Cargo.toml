@@ -1,0 +1,13 @@
+[package]
+name = "chase-sets-easypost"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# Bundled roots and ring, as the host's PostgreSQL connections use: nothing to install in the image.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
+serde_json = "1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt"] }

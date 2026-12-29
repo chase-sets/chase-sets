@@ -835,13 +835,12 @@ export async function getDiscoveryItemDetailSellerOverlay(
        ORDER BY listing.updated_at DESC, listing.listing_id ASC
        LIMIT 1
      ) AS listing ON true
-     LEFT JOIN (
-       SELECT item_id, SUM(quantity)::integer AS held_quantity
-       FROM discovery_market_supply_holds
-       WHERE status = 'active'
-       GROUP BY item_id
-     ) AS holds
-       ON holds.item_id = supply.item_id
+     LEFT JOIN LATERAL (
+       SELECT SUM(hold.quantity)::integer AS held_quantity
+       FROM discovery_market_supply_holds AS hold
+       WHERE hold.item_id = supply.item_id
+         AND hold.status = 'active'
+     ) AS holds ON true
      WHERE supply.account_id = $1
        AND supply.catalog_catalog_item_id = $2
        AND supply.product_id IS NOT NULL

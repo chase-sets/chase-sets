@@ -174,7 +174,13 @@ describe("eBay existing offer routes", () => {
 describe("ebay-sandbox-setup-route", () => {
   it("loads seller setup for the authenticated account and requested connection", async () => {
     const test = harness();
-    const setup = { selection: null, lists: await readSetupLists(grant(), setupRead), canCreateLocations: true };
+    const setup = {
+      selection: null,
+      lists: await readSetupLists(grant(), setupRead),
+      problems: [],
+      rechecking: false,
+      canCreateLocations: true,
+    };
     test.load.mockResolvedValue(setup);
 
     const response = await test.app.request(test.path);
@@ -225,5 +231,72 @@ describe("ebay-sandbox-setup-route", () => {
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({ error: { code: "generation-conflict" } });
     expect(response.headers.get("Cache-Control")).toBe("no-store");
+  });
+});
+
+describe("custom label routes", () => {
+  const path = "/ebay/connections/synthetic-connection/listing-labels";
+  const target = { accountId: "acc_owner", connectionId: "synthetic-connection" };
+  const post = {
+    method: "POST",
+    body: JSON.stringify({ intent: "read" }),
+    headers: { "content-type": "application/json" },
+  };
+  it("requires management access before reading a list or confirming one", async () => {
+    const test = harness(["channels.view"]);
+    const listingLabels = vi.spyOn(test.services.ebayListingLabels, "listingLabels");
+    expect((await test.app.request(path)).status).toBe(403);
+    expect((await test.app.request(path, post)).status).toBe(403);
+    expect(listingLabels).not.toHaveBeenCalled();
+  });
+  it("works for the signed-in account, and offers and takes nothing where labels are off", async () => {
+    const test = harness();
+    // The setting is absent here, as it is wherever nobody turned it on.
+    const read = await test.app.request(path);
+    expect(read.headers.get("Cache-Control")).toBe("no-store");
+    expect(await read.json()).toEqual({ enabled: false });
+    const off = await test.app.request(path, post);
+    expect([off.status, await off.json()]).toEqual([409, { error: { code: "unavailable" } }]);
+    const listingLabels = vi.spyOn(test.services.ebayListingLabels, "listingLabels");
+    listingLabels.mockRejectedValue(new EbaySetupError("generation-conflict"));
+    const refused = await test.app.request(path, post);
+    expect([refused.status, await refused.json()]).toEqual([409, { error: { code: "generation-conflict" } }]);
+    expect(listingLabels).toHaveBeenLastCalledWith(target, { value: { intent: "read" }, context: testContext });
+  });
+});
+
+describe("routes for stock from eBay listings", () => {
+  const path = "/ebay/connections/synthetic-connection/listing-stock";
+  const target = { accountId: "acc_owner", connectionId: "synthetic-connection" };
+  const post = {
+    method: "POST",
+    body: JSON.stringify({ intent: "read" }),
+    headers: { "content-type": "application/json" },
+  };
+  it.each([
+    [["channels.view"], 403, 403],
+    [["channels.view", "channels.manage"], 200, 403],
+    [["channels.view", "channels.manage", "inventory.manage"], 200, 403],
+    [["channels.view", "channels.manage", "listings.manage"], 200, 403],
+    [["channels.view", "channels.manage", "inventory.manage", "listings.manage"], 200, 200],
+  ])("with %j answers a look with %i and an order with %i", async (permissions, look, order) => {
+    const test = harness(permissions);
+    const listingStock = vi.spyOn(test.services.ebayListingStock, "listingStock").mockResolvedValue({ enabled: false });
+    expect((await test.app.request(path)).status).toBe(look);
+    expect((await test.app.request(path, post)).status).toBe(order);
+    expect(listingStock).toHaveBeenCalledTimes([look, order].filter((status) => status === 200).length);
+  });
+  it("works for the signed-in account, and offers and takes nothing where the setting is off", async () => {
+    const test = harness(["channels.view", "channels.manage", "inventory.manage", "listings.manage"]);
+    const read = await test.app.request(path);
+    expect(read.headers.get("Cache-Control")).toBe("no-store");
+    expect(await read.json()).toEqual({ enabled: false });
+    const off = await test.app.request(path, post);
+    expect([off.status, await off.json()]).toEqual([409, { error: { code: "unavailable" } }]);
+    const listingStock = vi.spyOn(test.services.ebayListingStock, "listingStock");
+    listingStock.mockRejectedValue(new EbaySetupError("generation-conflict"));
+    const refused = await test.app.request(path, post);
+    expect([refused.status, await refused.json()]).toEqual([409, { error: { code: "generation-conflict" } }]);
+    expect(listingStock).toHaveBeenLastCalledWith(target, { value: { intent: "read" }, context: testContext });
   });
 });

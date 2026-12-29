@@ -38,6 +38,10 @@ The User Session Authority generation a Session was started in, recorded on `aut
 
 The continuation step used when one authenticated user can act for more than one account and must choose which account to use for the current session.
 
+## First Proof
+
+The moment a User proves an email or phone and had none proven before. Unless the browser is already signed in as that User, it ends the ways to sign in, Sessions and agents set up earlier and sets the password aside until the person confirms or replaces it. Auth records it once per User in `auth_first_contact_proofs`. See [Flexible Sign-In](./docs/flexible-sign-in.md#the-first-proof-of-an-email-or-phone).
+
 ## Pending Registration
 
 A registration staged on its magic-link row (`identity_magic_link_tokens.pending_registration`) until the emailed link is consumed: names, the signed registration consent submission, an optional password hash and verified passkey material, and the User, credential and Session ids reserved for it. It never holds a plaintext password. Consuming the link finishes the registration under those reserved ids and is retry-safe: the link's row lock is held on a separate capped direct Auth pool, Identity's registration claim decides which writes are still missing, the reserved Session starts once, and the Session Token write commits together with the link's consumption, which also clears the payload. A different User that already owns the email is signed in normally instead and receives none of the staged details. Expiry retention deletes an unconsumed payload with its row.
@@ -57,14 +61,6 @@ from the dedicated eBay receipt lookup bearer. It carries the
 ## Projected Capability Grants
 
 Auth's per-request copy of Identity's current Capability Grants, carried on a Session-backed actor as `capabilityAssignments` (key, assignment id, assignment version). Auth projects `identity.account-capability.granted` and `.revoked` into `auth_identity_account_capabilities`, keeping the newest assignment version per tenant, Account and key, and reads the selected Account's grants on every actor resolution. A grant or revoke therefore applies on the next request after projection commit, an already-resolved actor keeps its snapshot, and switching Accounts never carries another Account's grant. Actors without an active Membership resolve to no actor, an actor whose email is unverified for commerce carries no grant, and guest checkout and UCP/agent actors never carry one. Only `support.evidence.any-case` can be granted today.
-
-## ReadGuestPaymentClaimability
-
-Auth's required host port for caller-authorized Payments access and captured eligibility. It forwards the Request and payment ID; failures are not a negative eligibility fact.
-
-## createGuestPaymentClaimRoute
-
-Auth's guest claim route factory, bound once by the marketplace host to ReadGuestPaymentClaimability. Auth owns claim credentials, cookies, continuations and browser-auth returns.
 
 ## RevokeAgentGrantPaymentInstruments
 
@@ -196,5 +192,13 @@ An **Operator Scope** (`operations:read`, `operations:write`) lets an agent gran
 
 Notes:
 
-- Operator Scopes map to no permission, so they never widen an HTTP or commerce actor. An operator capability runs only when Identity's operator authority, reading the actor's Membership aggregate, finds an active `platform-admin` membership for the actor's user and account, and then runs with that authority's role permissions.
+- Operator Scopes map to no permission, so they never widen an HTTP or commerce actor. An operator capability runs only when Identity's operator authority, reading the actor's Membership aggregate, finds an active `platform-admin` membership for the actor's user and account, and then runs with that authority's role permissions. On every other path an agent acts only for the account and person that linked it, whatever their role; `actsAsPlatformAdmin` in `@chase-sets/auth-context` answers which of the two applies.
 - Registration accepts them from any client, but no OAuth metadata document, connector package or developer portal advertises them, and authorize refuses any request naming one until operator sign-in adds its own consent gate.
+
+## Agent Activity Reason
+
+An **Agent Activity Reason** is the closed value (`reason_code`) that says why a connected agent's call was refused, failed or not run again. It is read from the outcome and diagnostic text the MCP audit log stored, so older activity has one too; text that matches nothing reads as `other`.
+
+Notes:
+
+- The diagnostic text is an open set for operators. It stays in the audit log: the activity read sends only `reason_code`, and pages word that.

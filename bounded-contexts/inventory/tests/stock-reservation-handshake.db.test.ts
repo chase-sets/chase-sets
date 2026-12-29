@@ -6,11 +6,8 @@ import {
   resolveModuleSubscriptions,
 } from "@chase-sets/bounded-context-runtime";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import {
   createPostgresEventStore,
@@ -101,7 +98,7 @@ vi.mock("../features/inventory-items/api/stock-reservations", async (importOrigi
 });
 
 describeDb("Inventory stock reservation handshake", () => {
-  let pools: Readonly<Record<"inventory" | "marketplace", PgTransactionalPool>>;
+  let snapshots: MultiContextTestSnapshots<"inventory" | "marketplace"> | undefined;
   let pool: PgTransactionalPool;
   let consumerPool: PgTransactionalPool;
   let store: ReturnType<typeof createPostgresEventStore>;
@@ -110,23 +107,16 @@ describeDb("Inventory stock reservation handshake", () => {
   let protocol: ReturnType<typeof createPostgresOwnerStreamReservationStore>;
 
   beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(
-      databaseUrl!,
-      ["inventory", "marketplace"],
-      "inventory_stock_handshake",
-    );
-    await ensureMultiContextTestDatabases(databaseUrl!, urls);
-    pools = createMultiContextTestPools(urls);
-    pool = pools.inventory;
-    consumerPool = pools.marketplace;
+    snapshots = await createMultiContextTestSnapshots(databaseUrl!, "inventory_stock_handshake", {
+      inventory: (database) => bootstrapContextDatabase(inventoryModule, database),
+      marketplace: (database) => database.query(eventCorePostgresSchemaSql),
+    });
   });
   beforeEach(async () => {
     omissions.physicalEnrollment = false;
     omissions.inboundEvidence = false;
     omissions.migrationEnrollment = false;
-    await resetMultiContextTestSchemas(pools);
-    await bootstrapContextDatabase(inventoryModule, pool);
-    await consumerPool.query(eventCorePostgresSchemaSql);
+    ({ inventory: pool, marketplace: consumerPool } = await snapshots!.restore());
     await initializeConfigurationConsumer(consumerPool, consumer);
     store = createPostgresEventStore({ pool });
     services = createInventoryServices(pool, { stockReservationConsumerPool: consumerPool });
@@ -178,7 +168,7 @@ describeDb("Inventory stock reservation handshake", () => {
       context,
     });
   });
-  afterAll(async () => closeMultiContextTestPools(pools));
+  afterAll(async () => snapshots?.close());
 
   async function prepare(requestId = randomUUID(), open = true): Promise<RequestTerminalBinding> {
     const capture = await authority.capture(target, context);
@@ -582,7 +572,7 @@ describeDb("Inventory stock reservation handshake", () => {
 
   it.each(writers.map(([name, write, setup]) => ({ name, write, setup })))(
     "$name: abort-first, terminal-first, unknown and enrollment omission",
-    async ({ write, setup }) => {
+    async ({ name, write, setup }) => {
       await setup?.();
       const first = await prepare();
       await write();
@@ -601,7 +591,15 @@ describeDb("Inventory stock reservation handshake", () => {
       await setup?.();
       const unknown = await prepare(randomUUID(), false);
       const before = await eventCount();
-      await expect(write()).rejects.toBeInstanceOf(InventoryStockChangePending);
+      const refused = await write().then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      if (name === "offline sale batch") {
+        // Its form must keep the key, so the pending change reaches the route as an unconfirmed sale.
+        expect(refused).toMatchObject({ name: "InventoryOfflineSaleUnconfirmedError", reason: "stock-changing" });
+        expect((refused as Error).cause).toBeInstanceOf(InventoryStockChangePending);
+      } else expect(refused).toBeInstanceOf(InventoryStockChangePending);
       expect(await eventCount()).toBe(before);
       expect((await authority.status("inventory.item-inv_stock"))?.status).not.toBe("APPLIED");
       // Named omission switch: bypass this writer's shared physical fence, not a modeled callback.

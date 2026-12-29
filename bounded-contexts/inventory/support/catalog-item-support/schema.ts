@@ -54,12 +54,14 @@ CREATE TABLE IF NOT EXISTS inventory_catalog_dimension_options (
   code text NOT NULL DEFAULT '',
   label_i18n jsonb NOT NULL DEFAULT '{"defaultLocale":"en","values":{}}'::jsonb,
   label text NOT NULL DEFAULT '',
+  applies_when jsonb NOT NULL DEFAULT '[]'::jsonb,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
 ALTER TABLE inventory_catalog_dimension_options
   ADD COLUMN IF NOT EXISTS label_i18n jsonb NOT NULL DEFAULT '{"defaultLocale":"en","values":{}}'::jsonb,
-  ADD COLUMN IF NOT EXISTS label text NOT NULL DEFAULT '';
+  ADD COLUMN IF NOT EXISTS label text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS applies_when jsonb NOT NULL DEFAULT '[]'::jsonb;
 
 CREATE INDEX IF NOT EXISTS inventory_catalog_dimension_options_dimension_idx
   ON inventory_catalog_dimension_options (dimension_id);
@@ -116,6 +118,15 @@ export const inventoryCatalogItemSchemaMigrations: readonly BcSchemaMigration[] 
       "SET LOCAL lock_timeout = '5s';",
       "ALTER TABLE inventory_catalog_items ADD COLUMN IF NOT EXISTS card_variant text NULL;",
       "ALTER TABLE inventory_catalog_items ADD COLUMN IF NOT EXISTS card_number text NULL;",
+    ],
+  },
+  {
+    migrationId: "20261227_inventory_catalog_dimension_option_applies_when",
+    description: "Mirror each Option's applicability; existing rows take none, which means the Option always applies.",
+    statements: [
+      "SET LOCAL lock_timeout = '5s';",
+      `ALTER TABLE inventory_catalog_dimension_options
+  ADD COLUMN IF NOT EXISTS applies_when jsonb NOT NULL DEFAULT '[]'::jsonb`,
     ],
   },
 ];

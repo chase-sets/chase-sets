@@ -10,6 +10,7 @@ import {
   DERIVED_STATUSES,
   deriveStatus,
   deriveTargetDate,
+  graphql,
   ITEMS_QUERY,
   LABELS_QUERY,
   main,
@@ -1172,6 +1173,61 @@ describe("fail-closed configuration", () => {
   });
 });
 
+describe("Project GraphQL transport", () => {
+  const variables = { after: "fixture-cursor" };
+  const html = (status) => new Response("<!DOCTYPE html><p>unsafe diagnostic body</p>", { status });
+
+  it.each([
+    [ITEMS_QUERY, 502],
+    [LABELS_QUERY, 200],
+  ])("retries an HTML response once on a known read", async (query, status) => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(html(status))
+      .mockResolvedValueOnce(Response.json({ data: { node: {} } }));
+    await expect(graphql(query, variables, "synthetic-token", fetch)).resolves.toEqual({ node: {} });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch.mock.calls[1]).toEqual(fetch.mock.calls[0]);
+  });
+
+  it("stops a failed read after one retry and reports only the operation and status", async () => {
+    const fetch = vi.fn().mockImplementation(async () => html(200));
+    await expect(graphql(ITEMS_QUERY, variables, "synthetic-token", fetch)).rejects.toThrow(
+      /^Project GraphQL project items: invalid JSON \(HTTP 200\)$/,
+    );
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["mutation { updateProjectV2ItemFieldValue }", 502],
+    ["mutation { updateProjectV2ItemFieldValue }", 200],
+    [ITEMS_QUERY, 403],
+  ])("does not retry a mutation or an authority refusal", async (query, status) => {
+    const fetch = vi.fn().mockResolvedValue(html(status));
+    await expect(graphql(query, variables, "synthetic-token", fetch)).rejects.toThrow(/Project GraphQL .*HTTP/);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retry a valid GraphQL response with errors and partial data", async () => {
+    const response = Response.json({ data: { node: {} }, errors: [{ message: "unsafe diagnostic body" }] });
+    const fetch = vi.fn().mockResolvedValue(response);
+    await expect(graphql(LABELS_QUERY, variables, "synthetic-token", fetch)).rejects.toThrow(
+      /^Project GraphQL issue labels: missing data or GraphQL errors \(HTTP 200\)$/,
+    );
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("names GitHub's error type once without its message, so a token missing a scope is recognizable", async () => {
+    const denied = { type: "INSUFFICIENT_SCOPES", message: "unsafe diagnostic body" };
+    const errors = [denied, denied, { type: "unsafe diagnostic body" }];
+    const fetch = vi.fn().mockResolvedValue(Response.json({ errors }));
+    await expect(graphql(ITEMS_QUERY, variables, "synthetic-token", fetch)).rejects.toThrow(
+      /^Project GraphQL project items: missing data or GraphQL errors INSUFFICIENT_SCOPES \(HTTP 200\)$/,
+    );
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("authoritative collection completeness", () => {
   it("follows the project item cursor through page two and reconciles totalCount", async () => {
     const first = boardNode({ id: "item-1", number: 1 });
@@ -1299,27 +1355,18 @@ describe("authoritative collection completeness", () => {
   });
 });
 
-// scripts/check-structure/skill-mirror.test.mjs proves .agents and .claude stay
-// byte-identical; this proves the sentence they must both carry actually says
-// the ownership rule, in the repository contract and in both mirrored trees.
 describe("derived board-status ownership contract", () => {
   const backlogModelPath = path.join(repoRoot, "docs", "contributing", "backlog-model.md");
-  const skillContractFiles = [".agents", ".claude"].flatMap((root) =>
-    ["skills/planning/SKILL.md", "skills/planning/references/issue-standard.md", "skills/delivery/SKILL.md"].map(
-      (file) => `${root}/${file}`,
-    ),
-  );
-  const contractFiles = ["docs/contributing/backlog-model.md", ...skillContractFiles];
   const probes = [
     { name: "native Epic projects to Epic", pattern: /a native \*\*Epic\*\* projects to `Epic`/i },
     { name: "tracking-only projects to Tracking", pattern: /`status:tracking-only` projects to `Tracking`/ },
     { name: "Status is never hand-written", pattern: /never hand-written/ },
   ];
 
-  it.each(contractFiles)("%s states every status/authority pair", (file) => {
-    const text = readFileSync(path.join(repoRoot, ...file.split("/")), "utf8").replace(/\s+/g, " ");
+  it("states every status/authority pair", () => {
+    const text = readFileSync(backlogModelPath, "utf8").replace(/\s+/g, " ");
     for (const { name, pattern } of probes) {
-      expect(pattern.test(text), `${file} does not state: ${name}`).toBe(true);
+      expect(pattern.test(text), `backlog model does not state: ${name}`).toBe(true);
     }
   });
 
@@ -1337,12 +1384,10 @@ describe("derived board-status ownership contract", () => {
     expect([...documented].sort()).toEqual([...REQUIRED_STATUS_OPTIONS].sort());
   });
 
-  it("keeps the board's option ids out of the repository contract and both skill trees", () => {
-    for (const file of contractFiles) {
-      const text = readFileSync(path.join(repoRoot, ...file.split("/")), "utf8");
-      for (const optionId of Object.values(LIVE_EXPANDED_OPTION_IDS)) {
-        expect(text.includes(optionId), `${file} embeds board option id ${optionId}`).toBe(false);
-      }
+  it("keeps the board's option ids out of the repository contract", () => {
+    const text = readFileSync(backlogModelPath, "utf8");
+    for (const optionId of Object.values(LIVE_EXPANDED_OPTION_IDS)) {
+      expect(text.includes(optionId), `backlog model embeds board option id ${optionId}`).toBe(false);
     }
   });
 });

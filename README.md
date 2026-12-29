@@ -77,7 +77,7 @@ Each context has its own `README.md` and `GLOSSARY.md` where useful. Treat those
 - `payments` ([README](bounded-contexts/payments/README.md), `@chase-sets/payments`): owned nouns `payment`, `refund`, `wallet-funding`.
 - `platform-operations` ([README](bounded-contexts/platform-operations/README.md), `@chase-sets/platform-operations`): owned nouns `provider-connection`, `projection-operation`, `platform-operation-attention`, `sales-performance-kpi`, `fulfillment-latency-kpi`, `conversion-order-kpi`, `dashboard-read-model`, `ops-dashboard`, `gmv-reconciliation-run`, `offer-economics-summary`, `platform-feedback`, `platform-feedback-prompt`, `public-doc-article-review`, `rate-limit-policy`, `reported-content`, `risk-alert`, `support-request`, `legacy-evidence-inventory`, `platform-remedy-policy`, `remedy-approval`, `seller-compliance-sale`, `seller-compliance-cohort`, `appealable-enforcement-action`.
 - `pricing` ([README](bounded-contexts/pricing/README.md), `@chase-sets/pricing`): owned nouns `market-price`, `market-price-snapshot`, `price-recommendation`, `price-signal`, `trades-tape`, `daily-product-rollup`, `platform-daily-rollup`, `gross-merchandise-value`, `market-state-snapshot`, `repricing-policy`, `repricing-preset`, `authoring-prerequisites`, `repricing-listing-outcome`, `repricing-management-policy`, `repricing-activity`, `repricing-activity-digest`, `digest-window`, `digest-window-member`, `digest-baseline`, `repricing-halt`, `scope-preview`, `repricing-policy-assignment`, `repricing-dry-run`, `bulk-reprice-job`, `market-capture`, `demand-curve`, `condition-ladder`, `pooled-supply`, `buyer-arrival-interval`, `store-win-share`, `sell-time-forecast`, `provider-sale-observation`, `weekly-sale-bucket`, `listing-snapshot`, `listing-ask-depth`, `anonymous-capture-seller-ordinal`, `own-sale-observation`, `economics`, `economics-fact`, `fact-source`, `policy-owned`, `observed-hold`, `observed-turnaround`, `daily-return-hurdle`.
-- `public-presence` ([README](bounded-contexts/public-presence/README.md), `@chase-sets/public-presence`): owned nouns `public-presence`, `waitlist-signup`, `waitlist-referral-code`, `waitlist-referral-link`, `promo-bar-message`, `help-article`, `help-category`, `developer-article`, `public-policy-artifact`.
+- `public-presence` ([README](bounded-contexts/public-presence/README.md), `@chase-sets/public-presence`): owned nouns `public-presence`, `waitlist-signup`, `waitlist-address`, `waitlist-referral-code`, `waitlist-referral-link`, `promo-bar-message`, `help-article`, `help-category`, `developer-article`, `public-policy-artifact`.
 - `settlement` ([README](bounded-contexts/settlement/README.md), `@chase-sets/settlement`): owned nouns `wallet`, `wallet-adjustment`, `payout`, `payout-readiness`, `ledger-entry`, `payout-review-hold`.
 
 ## Deployables
@@ -88,7 +88,7 @@ Deployables are thin composition roots. Business behavior should not live in dep
 
 - `deployables/agent-apps` (`@chase-sets/app-agent-apps`): package scripts `build`, `test`, `test:chromium`, `typecheck`.
 - `deployables/marketplace-seed-testing` (`@chase-sets/marketplace-seed-testing`): package scripts `test:db`, `typecheck`.
-- `deployables/platform-api` (`@chase-sets/app-platform-api`): package scripts `admin-qa-actor-fixtures`, `admin-qa-actor-fixtures:production`, `bootstrap`, `bootstrap:production`, `build`, `dev`, `representative-commerce-state`, `representative-commerce-state:production`, `start`, `start:production`, `test`, `test:db`, `test:db:1`, `test:db:2`, `test:db:3`, `test:db:4`, `test:fast`, `test:unit`, `test:watch`, `typecheck`.
+- `deployables/platform-api` (`@chase-sets/app-platform-api`): package scripts `admin-qa-actor-fixtures`, `admin-qa-actor-fixtures:production`, `bootstrap`, `bootstrap:production`, `build`, `dev`, `representative-commerce-state`, `representative-commerce-state:production`, `start`, `start:production`, `test`, `test:db`, `test:db:1`, `test:db:2`, `test:fast`, `test:unit`, `test:watch`, `typecheck`.
 - `deployables/platform-worker` (`@chase-sets/app-platform-worker`): package scripts `bootstrap`, `bootstrap:production`, `build`, `dev`, `dev:ci`, `start`, `start:production`, `test`, `test:db`, `test:fast`, `test:unit`, `test:watch`, `typecheck`.
 - `deployables/tcgplayer-connector-extension` (`@chase-sets/app-tcgplayer-connector-extension`): package scripts `build`, `build:handoff`, `build:platform`, `pairing-drill:staging`, `test`, `test:chromium`, `test:watch`, `typecheck`.
 - `deployables/tcgplayer-operator-extension` (`@chase-sets/app-tcgplayer-operator-extension`): package scripts `build`, `test`, `test:chromium`, `test:watch`, `typecheck`.
@@ -239,6 +239,14 @@ still be used as a shared fallback:
 
 ```bash
 TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/postgres
+```
+
+CI splits the workspace tests over its jobs by the durations in
+`scripts/workspace-test-duration-hints-v1.json`. When the jobs become uneven,
+refresh them from a finished merge group run that tested every workspace:
+
+```bash
+node scripts/refresh-workspace-test-duration-hints.mjs <Platform PR run id>
 ```
 
 ## Development Workflow

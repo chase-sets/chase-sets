@@ -21,6 +21,19 @@ fn s(v: &str) -> Option<String> {
 }
 
 #[test]
+fn the_recompute_statements_are_the_incumbents() {
+    let incumbent = include_str!("../../../../read-model/projection.ts").replace("\r\n", "\n");
+    for sql in [
+        ORDER_COUNTS_SQL,
+        SHIPMENT_COUNTS_SQL,
+        SUPPORT_COUNTS_SQL,
+        SUMMARY_SQL,
+    ] {
+        assert!(incumbent.contains(&format!("`{sql}`")), "{sql}");
+    }
+}
+
+#[test]
 fn an_order_creation_upserts_and_refreshes_its_seller_at_the_recorded_time() {
     let step = plan(&fact(
         ORDER_CREATED,
@@ -230,7 +243,9 @@ fn the_first_candidate_covering_the_instant_wins_else_the_launch_value() {
     let policy = |days| {
         Outcome::Value(Policy {
             window_days: days,
+            min_display_order_count: 10,
             dispatch_window_hours: 24,
+            buyer_facing_chips_enabled: false,
         })
     };
     assert_eq!(policy::resolve(&rows, Some(200)), policy(30));
@@ -260,17 +275,40 @@ fn decoding_follows_number_coercion_in_field_order() {
     assert_eq!(with("windowDays", json!(30.5)), Outcome::Throw);
     assert_eq!(with("windowDays", Value::Null), Outcome::Throw);
     // Number(true) is 1, in range for the display count and dispatch hours.
-    assert!(matches!(
-        with("minDisplayOrderCount", json!(true)),
-        Outcome::Value(_)
-    ));
-    assert_eq!(
-        with("dispatchWindowHours", json!(true)),
-        Outcome::Value(Policy {
-            window_days: 30,
-            dispatch_window_hours: 1
-        })
-    );
+    let read = Policy {
+        window_days: 30,
+        min_display_order_count: 10,
+        dispatch_window_hours: 24,
+        buyer_facing_chips_enabled: false,
+    };
+    for (key, value, read) in [
+        (
+            "minDisplayOrderCount",
+            json!(true),
+            Policy {
+                min_display_order_count: 1,
+                ..read
+            },
+        ),
+        (
+            "dispatchWindowHours",
+            json!(true),
+            Policy {
+                dispatch_window_hours: 1,
+                ..read
+            },
+        ),
+        (
+            "buyerFacingChipsEnabled",
+            json!(true),
+            Policy {
+                buyer_facing_chips_enabled: true,
+                ..read
+            },
+        ),
+    ] {
+        assert_eq!(with(key, value), Outcome::Value(read), "{key}");
+    }
     assert_eq!(with("windowDays", json!({})), Outcome::Throw);
     assert_eq!(with("windowDays", json!("30")), Outcome::Unknown);
     assert_eq!(with("dispatchWindowHours", json!([24])), Outcome::Unknown);

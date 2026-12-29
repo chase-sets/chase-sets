@@ -65,7 +65,6 @@ describe("tcgplayer-live-export-loopback-production-path", () => {
     await f.fixture.alarm("connector-work");
     expect(server!.claimBodies).toContainEqual({
       capabilities: ["tcgplayer-live-export", "publish", "update", "delist"],
-      readyToShipCanary: true,
     });
     expect(transport(f.fixture.request.mock.calls)).toEqual({ exports: 1, ingests: 1, reports: 1 });
     expect(server!.provider.exports).toBe(1);
@@ -88,7 +87,7 @@ describe("tcgplayer-live-export-loopback-production-path", () => {
     f.fixture.request.mockImplementation(async (...args) => {
       const [input] = args;
       return input instanceof Request && input.url.endsWith("/claim")
-        ? network(new Request(input, { body: JSON.stringify({ readyToShipCanary: true }) }))
+        ? network(new Request(input, { body: JSON.stringify({}) }))
         : network(...args);
     });
     server!.claims.push(syntheticLiveExportClaim());

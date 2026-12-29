@@ -113,6 +113,7 @@ function parseSelectedListingSnapshot(value: unknown) {
   };
 }
 
+/** Older callers still send a title, picture and summary; they are not read, so they can never reach a line. */
 function parseCartLineBody(body: Record<string, unknown>): CheckoutCartAddCommandInput {
   const fulfillment = parseFulfillmentMode(body);
 
@@ -120,16 +121,7 @@ function parseCartLineBody(body: Record<string, unknown>): CheckoutCartAddComman
     type: "add",
     catalogItemId: String(body.catalogItemId ?? ""),
     productId: String(body.productId ?? ""),
-    itemTitle: String(body.itemTitle ?? ""),
-    itemSubtitle: body.itemSubtitle === null || body.itemSubtitle === undefined ? null : String(body.itemSubtitle),
-    itemImageUrl: body.itemImageUrl === null || body.itemImageUrl === undefined ? null : String(body.itemImageUrl),
-    itemImageSrcSet: optionalBodyString(body.itemImageSrcSet),
-    itemImageLoadingUrl: optionalBodyString(body.itemImageLoadingUrl),
-    itemImageLoadingAlt: optionalBodyString(body.itemImageLoadingAlt),
-    itemImageLoadingSrcSet: optionalBodyString(body.itemImageLoadingSrcSet),
     selectedOptions: parseVersionSelection(body.selectedOptions),
-    productSummary:
-      body.productSummary === null || body.productSummary === undefined ? null : String(body.productSummary),
     quantity: Number(body.quantity ?? 0),
     ...fulfillment,
     selectedListingSnapshot: parseSelectedListingSnapshot(body.selectedListingSnapshot),

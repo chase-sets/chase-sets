@@ -3,48 +3,15 @@
   gap: var(--space-6);
   min-width: 0;
 }
-.header {
-  display: grid;
-  gap: var(--space-2);
-  max-width: 48rem;
-  min-width: 0;
-}
-.header p,
 .section p,
 .tight p {
   margin: 0;
   overflow-wrap: anywhere;
 }
-.title {
-  margin: 0;
-  font: 600 1.875rem/1.2 var(--font-display);
-  overflow-wrap: anywhere;
-}
-.part-title {
-  margin: 0;
-  font: 600 1.25rem/1.35 var(--font-display);
-  overflow-wrap: anywhere;
-}
-.sub-title {
-  margin: 0;
-  font-size: 1rem;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-.eyebrow {
-  margin: 0;
-  color: var(--color-text-secondary);
-  font-size: 0.875rem;
-  font-weight: 600;
-}
 .muted {
   color: var(--color-text-secondary);
 }
-.small {
-  color: var(--color-text-secondary);
-  font-size: 0.8125rem;
-  font-weight: 400;
-}
+
 .code {
   font-family: var(--font-mono, monospace);
   font-size: 0.8125rem;
@@ -60,6 +27,10 @@
   display: grid;
   gap: var(--space-2);
   min-width: 0;
+}
+/* The one step a person acts on here. */
+.advice {
+  padding: clamp(var(--space-3), 2.5vw, var(--space-5));
 }
 .section {
   display: grid;
@@ -114,15 +85,6 @@
 }
 .notes:empty {
   display: none;
-}
-
-/* The disclosure's rule is the section's own edge, so it does not draw another. */
-.fold {
-  border-block-end: 0;
-}
-.fold > summary {
-  justify-content: flex-start;
-  min-height: 2.75rem;
 }
 
 /* A fact and its value: stacked on a phone, side by side from 40rem. */

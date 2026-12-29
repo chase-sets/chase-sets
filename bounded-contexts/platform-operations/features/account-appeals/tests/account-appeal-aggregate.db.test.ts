@@ -900,6 +900,24 @@ describeDb("account appeal aggregate DB proof", () => {
       expect((await registryRows()).map((row) => row.conflict_state)).toEqual(Array(5).fill("clear"));
     });
 
+    it("an action taken for any Support Request the platform can hold can be appealed", async () => {
+      const owner = createId("acc");
+      const forRequest = (supportRequestId: string, enforcementActionId: string, streamVersion: number) => {
+        const delivery = identityEnforcement("identity.account.closed", owner, enforcementActionId, streamVersion);
+        const { enforcement } = delivery.data as { enforcement: Record<string, unknown> };
+        return {
+          ...delivery,
+          data: { enforcement: { ...enforcement, reference: { kind: "support-request", supportRequestId } } },
+        };
+      };
+      const actionIds = [createId("enf"), createId("enf")] as const;
+      await deliver(forRequest("sup_9f86d081884c7d659a2feaa0c5", actionIds[0], 2));
+      await deliver(forRequest("sup_seed_active_product_not_received", actionIds[1], 3));
+      for (const actionId of actionIds)
+        expect(await read(actionId, owner)).toMatchObject({ appealableActionId: actionId, ownerAccountId: owner });
+      await expect(deliver(forRequest("sup_1", createId("enf"), 4))).rejects.toThrow("Malformed modern");
+    });
+
     // Drives every handler with legacy and modern shapes. Kills the empty-legacy-row mutant (AC20) and,
     // with a valid createId fixture beside a malformed-id control, the permissive-parser mutant (AC27).
     it("legacy versus modern: exactly-empty Identity and unenriched auto-unlisted payloads produce no row", async () => {

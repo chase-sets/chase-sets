@@ -44,7 +44,6 @@ const browserE2eSystemReadyUrl =
       ? `${publicWebBaseUrl}/health/ready`
       : `${adminWebBaseUrl}/health/ready`;
 const browserE2eEvidenceEnvironment = createBrowserE2eRunEvidenceEnvironment(sandbox);
-browserE2eEvidenceEnvironment.BROWSER_E2E_ADMIN_SHARD = process.env.BROWSER_E2E_ADMIN_SHARD ?? "";
 const marketplaceDesktop = {
   name: "marketplace-chromium",
   // The kept specs that run against the Corten marketplace on the marketplace host. The kept admin specs

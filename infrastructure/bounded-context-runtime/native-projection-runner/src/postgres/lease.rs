@@ -1,5 +1,6 @@
 use super::{
     Applied, Endpoint, Endpoints, Error, Projection, Receipt, Session,
+    clock::Clock,
     member::{Boxed, Member},
     source::Source,
     target::Target,
@@ -106,12 +107,13 @@ fn run<'a>(
         endpoints,
         owner,
         async move |source, target, active, owner_id, token| {
-            let mut target = match Target::new(target, active, member).await {
+            let clock = Clock::new(config.pass_timeout);
+            let mut target = match Target::new(target, active, member, &clock).await {
                 Ok(t) => t.with_source(source),
                 Err(e) => return WorkerLeaseWork::Drained(Err(e)),
             };
-            let r = tokio::time::timeout(
-                config.pass_timeout,
+            let r = tokio::time::timeout_at(
+                clock.backstop(),
                 pass(source, &mut target, owner_id, token, active),
             )
             .await;

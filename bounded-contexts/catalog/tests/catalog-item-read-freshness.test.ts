@@ -45,7 +45,7 @@ function catalogManifest(): CatalogManifest {
 }
 
 // Response census: catalog-items/read-model/queries.ts:182,194,196,214,426,427,588,609;
-// catalog-items/read-model/display-identity.ts:976,993,1099 (authoritative reference history);
+// catalog-items/read-model/display-identity.ts:979,996,1102 (authoritative reference history);
 // alias-equivalence/read-model/queries.ts:268,359; product-contents/read-model/queries.ts:121,140.
 const expectedRoutes = [
   {

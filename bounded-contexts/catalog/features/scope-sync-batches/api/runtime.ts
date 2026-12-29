@@ -1,14 +1,23 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createId } from "@chase-sets/primitives/typed-ids";
-import type {
-  CatalogSyncAcceptedScopeMapping,
-  CatalogSyncProviderParticipationPreview,
-  CatalogSyncScope,
+import {
+  catalogSyncUnitIsFreeToRepeat,
+  type CatalogSyncAcceptedScopeMapping,
+  type CatalogSyncProviderParticipationPreview,
+  type CatalogSyncScope,
 } from "../../source-observations/api/catalog-sync-scope-planner";
 import type { CatalogSyncRun, SourceObservationIntegrationJob } from "../../source-observations/api/runtime";
+import { cardRequestProductLine } from "../../source-observations/api/providers/tcgplayer/sealed-request-coordinates";
 import type { IntegrationJobServices } from "../../source-observations/api/source-observation-runtime-contracts";
-import type { ScopeSyncBatchBudget, ScopeSyncBatchPreview, ScopeSyncBatchSelection } from "../domain/batch";
+import { catalogScopesHoldConflictedMergeCandidates } from "../../source-observations/read-model/queries";
+import { countCatalogSyncScopesAlreadyImported } from "../../source-observations/api/source-observation-settled-sync-units";
+import type {
+  ScopeSyncBatchBudget,
+  ScopeSyncBatchPlannedScope,
+  ScopeSyncBatchPreview,
+  ScopeSyncBatchSelection,
+} from "../domain/batch";
 import { createScopeSyncBatchStore, type ScopeSyncBatchSnapshot } from "../read-model/store";
 import { createScopeSyncBatchConfirmationCheck } from "./count-capture-planner";
 import { resolveHeldSetExport } from "./held-set-resolution";
@@ -50,33 +59,79 @@ export function createScopeSyncBatchRuntime(deps: {
   async function preview(input: {
     selection: ScopeSyncBatchSelection;
     budget?: Partial<ScopeSyncBatchBudget> | null;
+    importAgain?: boolean;
     context: EventStoreContext;
   }): Promise<ScopeSyncBatchPreview> {
-    return (await planner.resolve(input)).preview;
+    const { preview: planned, plans } = await planner.resolve(input);
+    return {
+      ...planned,
+      alreadyImportedScopes: await countCatalogSyncScopesAlreadyImported(
+        deps.db,
+        plans.map((plan) => plan.participationPreview),
+      ),
+    };
   }
 
   async function confirm(input: {
     selection: ScopeSyncBatchSelection;
     budget?: Partial<ScopeSyncBatchBudget> | null;
+    importAgain?: boolean;
+    /** When the confirmed preview was made (its `resolvedAt`). Needed to import again. */
+    previewedAt?: string;
     planFingerprint: string;
     context: EventStoreContext;
   }): Promise<ScopeSyncBatchSnapshot> {
+    if (input.importAgain) {
+      const { planFingerprint, previewedAt, context } = input;
+      if (!previewedAt || !deps.counts) throw new Error("Importing again needs its preview's time and a reservation.");
+      // Before planning, so a repeated confirm is answered even when the plan has changed since. The reservation
+      // looks again under its lock, which is what stops two confirms at the same moment.
+      const started = await store.findImportingAgain({ planFingerprint, previewedAt, context });
+      if (started) return started;
+      const current = await confirmation.resolveConfirmation(input);
+      return create({ ...current, preview: { ...current.preview, confirmedPreviewAt: previewedAt } }, context);
+    }
     const current = await confirmation.resolveConfirmation(input);
     const hasRefresh = current.plans.some((plan) =>
       plan.participationPreview.units.some(
-        (unit) => unit.selected && unit.childExecutionScope?.execution === "extension-set-names",
+        (unit) =>
+          unit.selected &&
+          unit.childExecutionScope !== null &&
+          // Cards are linked to the Items a set has when they are read, so a settled batch does not answer for them.
+          (unit.childExecutionScope.execution === "extension-set-names" ||
+            cardRequestProductLine(unit.unitKey) !== null),
       ),
     );
     const settled = hasRefresh
       ? null
       : await store.findCompletedByFingerprint(current.preview.planFingerprint, input.context);
-    if (settled && (await remainsSettled(settled, input.context))) return settled;
+    if (settled && (await remainsSettled(settled, input.context)) && !(await holdsRecheckableConflicts(current.plans)))
+      return settled;
+    return create(current, input.context);
+  }
+
+  function create(
+    current: Awaited<ReturnType<typeof confirmation.resolveConfirmation>>,
+    context: EventStoreContext,
+  ): Promise<ScopeSyncBatchSnapshot> {
     return (deps.counts?.reserveBatch ?? store.create)({
       batchId: createId("job"),
       preview: current.preview,
       plans: current.plans,
-      context: input.context,
+      context,
     });
+  }
+
+  // A blocked candidate is checked again only when its set is, so a settled batch does not answer for it.
+  async function holdsRecheckableConflicts(plans: readonly ScopeSyncBatchPlannedScope[]): Promise<boolean> {
+    return catalogScopesHoldConflictedMergeCandidates(
+      deps.db,
+      plans
+        .filter((plan) =>
+          plan.participationPreview.units.some((unit) => unit.selected && catalogSyncUnitIsFreeToRepeat(unit)),
+        )
+        .map((plan) => plan.scopeRecordId),
+    );
   }
 
   async function remainsSettled(batch: ScopeSyncBatchSnapshot, context: EventStoreContext): Promise<boolean> {

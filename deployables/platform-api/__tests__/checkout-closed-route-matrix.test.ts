@@ -23,6 +23,7 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createId } from "@chase-sets/primitives/typed-ids";
+import * as inventoryServer from "@chase-sets/inventory/server";
 import * as orderingServer from "@chase-sets/ordering/server";
 import * as paymentsServer from "@chase-sets/payments/server";
 import type { PaymentsPaymentDetail } from "@chase-sets/payments/server";
@@ -183,6 +184,25 @@ function stubOrderingTransport() {
     createCheckoutOrders: create,
   }));
   return { preview, create };
+}
+
+function stubInventoryTransport() {
+  const original = inventoryServer.createInventoryRequestApiClient;
+  const hold = vi.fn<ReturnType<typeof original>["createCheckoutReservation"]>().mockImplementation(async (line) => ({
+    holdId: "hld_synthetic",
+    sellerAccountId: line.sellerAccountId,
+    inventoryItemId: line.inventoryItemId,
+    lineKey: line.lineKey,
+    quantity: line.quantity,
+    expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+    extensionCount: 0,
+    status: "active",
+  }));
+  vi.spyOn(inventoryServer, "createInventoryRequestApiClient").mockImplementation((...args) => ({
+    ...original(...args),
+    createCheckoutReservation: hold,
+  }));
+  return { hold };
 }
 
 function fixture(checkoutServices?: ReturnType<typeof checkoutModule.createServices>, paymentRuntime?: PaymentRuntime) {
@@ -369,10 +389,6 @@ function retainedCartLine(lineId: string): CartLine {
 const syntheticCartLine = {
   catalogItemId: "cat_synthetic",
   productId: "cat_synthetic::",
-  itemTitle: "Synthetic item",
-  itemSubtitle: null,
-  itemImageUrl: null,
-  productSummary: null,
   quantity: 1,
   selectedOptions: [],
   fulfillmentMode: "locked-listing",
@@ -417,11 +433,13 @@ const preservedRoutes = [
     "reconcile",
   ].map((suffix) => `POST /api/marketplace/account/payment-methods/${suffix}`),
   "POST /api/marketplace/account/wallet-fundings",
+  "POST /api/marketplace/account/wallet-fundings/:fundingId/check",
   "POST /api/marketplace/account/wallet-fundings/:fundingId/refunds",
   ...["", "/preview", "/:id/activate", "/:id/clone", "/:id/retire"].map(
     (suffix) => `POST /api/marketplace/admin/postage-policies${suffix}`,
   ),
   "PUT /api/marketplace/admin/postage-policies/:id",
+  "POST /api/marketplace/admin/refunds/:refundId/resume",
   "POST /api/payments/provider/webhooks",
 ];
 
@@ -457,15 +475,11 @@ function syntheticPayment(paymentId: string, orderId: string): PaymentsPaymentDe
     amount: "20.00",
     balance_credit_amount: "0.00",
     processor_amount: "20.00",
-    marketplace_sales_fee_amount: "1.00",
     marketplace_checkout_fee_amount: "0.00",
     marketplace_checkout_fee_policy_version: null,
     marketplace_checkout_fee_quote_fingerprint: null,
     payment_method_category: "card",
     saved_checkout_instrument_id: null,
-    seller_net_amount: "19.00",
-    seller_payout_amount: "19.00",
-    seller_payouts: [],
     currency_code: "usd",
     processor_name: "stripe",
     processor_payment_kind: "checkout-session",
@@ -569,10 +583,8 @@ describe("checkout-closed-agent-rails", () => {
       item_subtotal_amount: "20.00",
       shipping_base_amount: "0.00",
       shipping_discount_amount: "0.00",
-      shipping_allowance_amount: "0.00",
       shipping_overage_amount: "0.00",
       protection_amount: "0.00",
-      protection_allowance_amount: "0.00",
       protection_overage_amount: "0.00",
       shipping_charge_amount: "0.00",
       sales_tax_amount: "0.00",
@@ -584,16 +596,7 @@ describe("checkout-closed-agent-rails", () => {
       tax_provider_quote_reference: null,
       tax_quoted_at: "2026-09-22T00:00:00.000Z",
       total_amount: "20.00",
-      marketplace_sales_fee_amount: "1.00",
-      seller_net_amount: "19.00",
-      seller_item_net_amount: "19.00",
-      seller_payout_amount: "19.00",
-      shipping_allowance_percentage_bps: 0,
-      terms_schedule_id: null,
-      terms_agreement_id: null,
-      terms_resolved_at: "2026-09-22T00:00:00.000Z",
       shipping_destination_snapshot: shippingAddress,
-      shipping_origin_snapshot: shippingAddress,
       status: "pending-payment",
       pending_payment_at: "2026-09-22T00:00:00.000Z",
       payment_deadline_at: null,
@@ -609,8 +612,8 @@ describe("checkout-closed-agent-rails", () => {
       total_quantity: 0,
       item_titles: [],
       lines: [],
-      inventory_holds: [],
       money_timeline: { refunds: [], support_cases: [], refunded_amount: "0.00", currency_code: "usd" },
+      payment_id: null,
     };
     const read = vi.spyOn(f.ordering.orders, "getPurchase").mockResolvedValue(order);
     for (const transport of ["rest", "mcp"] as const) {
@@ -848,6 +851,7 @@ describe("checkout-closed-session-lifecycle", () => {
               terms_resolved_at: "2026-09-22T00:00:00.000Z",
               fee_locks: [],
               available_quantity: 1,
+              unheld_quantity: 1,
               max_units_per_order: null,
               max_units_per_day: null,
               max_units_per_customer_account: null,
@@ -1072,9 +1076,6 @@ describe("checkout-closed-session-lifecycle", () => {
         shippingOption: "standard",
         shippingAddress,
         lines: session.lines,
-        checkoutReservations: [
-          { holdId: "hld_synthetic", sellerAccountId: "acc_seller", inventoryItemId: "inv_synthetic", quantity: 1 },
-        ],
       },
       context,
     );
@@ -1417,6 +1418,7 @@ describe("checkout-closed-session-lifecycle", () => {
     const orderId = createId("ord");
     const paymentId = createId("pay");
     const orders = orderingTransport.create.mockResolvedValue({ orderIds: [orderId] });
+    const { hold } = stubInventoryTransport();
     // The transport boundary returns a synthetic payment receipt; C below separately exercises settlement.
     const payment = vi
       .fn<ReturnType<typeof paymentsServer.createPaymentsRequestApiClient>["createAccountPayment"]>()
@@ -1440,6 +1442,9 @@ describe("checkout-closed-session-lifecycle", () => {
     );
     expect(confirmed.status).toBe(200);
     expect(await confirmed.json()).toMatchObject({ payment_id: paymentId, order_ids: [orderId], status: "confirmed" });
+    expect(hold).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ checkoutSessionId: a, inventoryItemId: "inv_synthetic", quantity: 1 }),
+    );
     expect(orders).toHaveBeenCalledTimes(1);
     expect(payment).toHaveBeenCalledTimes(1);
     const cancelled = await post(

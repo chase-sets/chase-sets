@@ -117,6 +117,8 @@ const mergeCandidateSchema = z.object({
   duplicatePreventionBlocked: z.boolean(),
   // Absent on manifests frozen before set references were told apart.
   referenceOnly: z.boolean().optional(),
+  // Absent on manifests frozen before superseded candidates were told apart.
+  superseded: z.boolean().optional(),
 });
 export type ManifestMergeCandidate = z.infer<typeof mergeCandidateSchema>;
 

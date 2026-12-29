@@ -162,12 +162,14 @@ function normalizeMovedStep(step) {
 // with nothing else in either step changed. Re-pinned again for admin-web's
 // retirement: the admin proxy sends its web paths to platform-api and the
 // Smoke check sets SMOKE_ADMIN_WEB=absent, with nothing else changed.
+// Re-pinned again for the image build's cache: its GitHub cache flags never took
+// effect here, so it reads the native hosts main saved, with nothing else changed.
 const movedStepDigests = [
   "821e2707372b2e0955fb3114f3211c3251da71e5e6690af5a4704d32b9126385",
   "8cb009aa651f1c171e7b62b299b14eddbb54ca04d50b2da369ec8a9330133297",
   "61efddf3e27bb67abd7d4ffcaec081beb94427d67b87fcddf5783ff8324a740d",
   "d60a543648e19b29291831b72b2b8f4bc5767e27fcb192199d551414a8041560",
-  "b33578b86942ee651be4ea3fe99debf3bf3b77bf37fc69c936d27e7f11a3c7c1",
+  "47bf2cfb241245263e3f593740dd46213fc3f66ea3b880f6a66c89f3037b44e7",
   "b070316712e6c36b39175f064f7c78f4b6b2f0a3c9ac15d088919808b227ec9d",
   "b70b5c91979e7a2a0cf20418b9e3a9dd50225d6ba8236bbb52a8e8ff037c70b5",
   "73efa45c685443c83de6bca09f427903ac6374f9ddfe246a873de7125a01c505",
@@ -229,10 +231,16 @@ afterAll(() => {
   rmSync(fixtureRoot, { recursive: true, force: true });
 });
 
-function runProvenance({ target = targetSha, base = baseSha } = {}) {
+// The step waits between attempts to fetch; no test needs to.
+const withoutWaiting = "sleep() { :; }\n";
+/** git, whose fetches with these numbers fail as they do when GitHub refuses a commit for a moment. */
+const refusingFetches = (...numbers) =>
+  `git() { if [ "$1" = fetch ]; then fetches=$((\${fetches:-0} + 1)); case " ${numbers.join(" ")} " in *" $fetches "*) echo "refused $fetches" >&2; return 128;; esac; fi; command git "$@"; }\n`;
+
+function runProvenance({ target = targetSha, base = baseSha, shell = "" } = {}) {
   const workdir = path.join(fixtureRoot, `run-${randomUUID()}`);
   mkdirSync(workdir);
-  const result = spawnSync(bashExecutable(), ["-euo", "pipefail", "-c", provenanceScript], {
+  const result = spawnSync(bashExecutable(), ["-euo", "pipefail", "-c", withoutWaiting + shell + provenanceScript], {
     cwd: workdir,
     encoding: "utf8",
     env: {
@@ -263,6 +271,27 @@ describe("exact-target provenance assertions execute from the real workflow bloc
     expect(result.summary).toContain("The trigger ref and `github.sha` are attribution only");
   });
 
+  it("asks again for a commit that is refused for a moment, and gives up after the third refusal", () => {
+    const recovered = runProvenance({ shell: refusingFetches(1, 2) });
+    expect(recovered.output).toContain("refused 2");
+    expect(recovered.status).toBe(0);
+
+    const refused = runProvenance({ shell: refusingFetches(1, 2, 3) });
+    expect(refused.status).not.toBe(0);
+    expect(refused.output).toContain("refused 3");
+    expect(refused.output).toContain("target_sha could not be fetched from the repository");
+  });
+
+  it("asks three times for the base commit too", () => {
+    const recovered = runProvenance({ shell: refusingFetches(2, 3) });
+    expect(recovered.output).toContain("refused 3");
+    expect(recovered.status).toBe(0);
+
+    const refused = runProvenance({ shell: refusingFetches(2, 3, 4) });
+    expect(refused.status).not.toBe(0);
+    expect(refused.output).toContain("expected_base_sha could not be fetched from the repository");
+  });
+
   it.each([
     ["missing target_sha", { target: "" }, "target_sha is required and cannot be empty."],
     ["malformed target_sha", { target: "A".repeat(40) }, "target_sha must be a lowercase 40-character"],
@@ -278,11 +307,15 @@ describe("exact-target provenance assertions execute from the real workflow bloc
       { base: `${"b".repeat(40)}\n--help` },
       "expected_base_sha must be a lowercase 40-character",
     ],
-    ["nonexistent target_sha object", { target: "e".repeat(40) }, "target_sha object does not exist in the repository"],
+    [
+      "nonexistent target_sha object",
+      { target: "e".repeat(40) },
+      "target_sha could not be fetched from the repository",
+    ],
     [
       "nonexistent expected_base_sha object",
       { base: "d".repeat(40) },
-      "expected_base_sha object does not exist in the repository",
+      "expected_base_sha could not be fetched from the repository",
     ],
     [
       "non-ancestor expected_base_sha",
@@ -368,7 +401,22 @@ describe("exact-target extraction and trigger/caller structure", () => {
       receiverSteps.findIndex((step) => step.name === "Smoke check"),
     );
     expect(receiverSteps.indexOf(nativeHost[0])).toBeLessThan(receiverSteps.indexOf(bootEvidence[0]));
-    expect(receiverSteps).toHaveLength(movedStepDigests.length + 6);
+    // The image build only reads main's saved native hosts, just before it runs.
+    const savedHosts = receiverSteps.filter((step) => String(step.uses).startsWith("actions/cache"));
+    expect(savedHosts).toEqual([
+      {
+        uses: "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25",
+        with: {
+          path: "${{ runner.temp }}/native-hosts",
+          key: "native-hosts-v1-${{ github.sha }}",
+          "restore-keys": "native-hosts-v1-",
+        },
+      },
+    ]);
+    expect(receiverSteps.indexOf(savedHosts[0]) + 1).toBe(
+      receiverSteps.findIndex((step) => step.name === "Build runtime image"),
+    );
+    expect(receiverSteps).toHaveLength(movedStepDigests.length + 7);
   });
 
   const guardIndexIn = (steps) => steps.findIndex(isDockerHubGuardLike);
@@ -476,11 +524,11 @@ describe("exact-target extraction and trigger/caller structure", () => {
     expect(Object.hasOwn(workflow.on, "merge_group")).toBe(true);
     expect(jobId).toBe("compose-preview-smoke");
     expect(job.if).toBe(
-      "!cancelled() && needs['change-scope'].result == 'success' && needs['change-scope'].outputs.compose_preview_smoke_required == 'true' && (needs['change-scope'].outputs.static_required != 'true' ||\n (needs['static-source'].result == 'success' && needs.static.result == 'success')) &&\n(needs['change-scope'].outputs.typecheck_required != 'true' || needs.typecheck.result == 'success')\n",
+      "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.compose_preview_smoke_required == 'true'",
     );
     expect(job.if).not.toContain("outputs.compose_smoke");
     expect(job.if).not.toContain("!contains(github.event.pull_request.labels.*.name, 'preview')");
-    expect(job.needs).toEqual(["change-scope", "static-source", "static", "typecheck"]);
+    expect(job.needs).toEqual(["change-scope"]);
     expect(job.with).toEqual({
       target_sha: "${{ github.sha }}",
       expected_base_sha: "${{ github.event.pull_request.base.sha }}",

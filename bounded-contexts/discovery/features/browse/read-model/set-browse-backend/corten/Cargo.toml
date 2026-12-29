@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 chase-sets-discovery-set-browse = { path = ".." }
-corten = { git = "https://github.com/corten-run/corten", rev = "76f793474eecc7d738db39d80e943f31e69f2f68", package = "corten-run", default-features = false, features = ["json"] }
+corten = { git = "https://github.com/corten-run/corten", rev = "2f476bd75098bb8957d2354a78026ee7531370b4", package = "corten-run", default-features = false, features = ["json"] }
 percent-encoding = "2"
 serde_json = "1"
 

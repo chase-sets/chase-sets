@@ -1,0 +1,23 @@
+{
+  "dir": "bounded-contexts/fulfillment/features/shipments/api/fulfillment-api",
+  "holds": "The native Fulfillment routes read the shipments an account is sent and sends, packing slips, what needs the seller, how an account ships and what comes back to a facility.",
+  "manifest": "467d3f4b51e449c6edc9bd2dc5e0c9a64bbf7239bf95b25f0beb3710c53aef46",
+  "through": [
+    "chase-sets-api-mounts",
+    "chase-sets-event-store",
+    "chase-sets-fulfillment-order-source-runner",
+    "chase-sets-projection-runner"
+  ],
+  "consumers": {
+    "src/actions.rs": "e8018408f65f739a710eb6d4c33d0a2b1e8d5db7e2d1a1a059e1769552ef924d",
+    "src/command_center.rs": "9ca042c63b9f5c111983dac07acd5ee277e4a446da282b310d17472fa9c36007",
+    "src/incumbent_tests.rs": "d6b582b56307fb9224547efd3e32db2fc0dbf3d612ab0416ecc0732dc972c177",
+    "src/lib.rs": "3286ac8c7606aedd3c2f31c1e6371badee8d86c844171d5202357c0260370175",
+    "src/preferences.rs": "f6af40cf97b25c277af53745faed21a1773e29fe4565cad0dd10ec871d316fec",
+    "src/recovery.rs": "bc75fe0212fb6d4a5c0c48e6589e8c92e34ce0b6bbf6f1b19060de2b617ffc09",
+    "src/returns.rs": "490f241e80ab96567bff15f3876633bcd2c85ec77852fb881260be43c9001185",
+    "src/routes.rs": "91fbef477f88f7200617c8ecef4b84acdfc9cfc5a79b556febc68825dffcdec1",
+    "src/setup.rs": "3259c37a05465a362fbef9e33b1e4de8af609bb7674dc6e6a403a12a82bd57e5",
+    "src/shipments.rs": "e14717bd8c5829c1b98e0dc257481de80314869f0608a85fa893c4f2889e8f22"
+  }
+}

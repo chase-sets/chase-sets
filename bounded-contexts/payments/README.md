@@ -42,6 +42,30 @@ Payments terminology is defined in [GLOSSARY.md](./GLOSSARY.md).
 
 Stripe runtime configuration, webhook setup, smoke tests, and incident workflows live in [Money Operations](../../docs/runbooks/money-operations.md).
 
+### Retrying a Payment
+
+`POST /api/marketplace/account/checkout/recover` names a payment after the buyer, orders, currency, wallet credit
+and payment method. If that payment is open, paid or its creation is uncertain, repeating the request finds it.
+If it failed, was refused or was cancelled, the next request starts one new payment named after the one that ended,
+so a buyer can retry while the orders can still be paid and the limits below allow it.
+
+Before Payments starts another payment for orders that already had one, here or through `POST .../account/payments`, it
+closes their declined payments at the processor, because the buyer may still have one of those pages open. If the
+processor cannot say that one is over, the request answers `payment_creation_in_progress`, or `payment_start_ambiguous`
+for a new card confirmed on the page, and starts nothing.
+
+### A Declined New Card
+
+When the processor declines the card entered at **Pay now**, its answer names the payment it made, so Payments attaches
+that payment and records it as failed in the same request. If the answer is lost, the webhook or the scheduled check
+records it the same way. The buyer then sees the failed payment and can retry it. Settlement releases the wallet credit
+from the failed payment's event, and paying again cancels the failed payment without changing why its credit came back.
+An answer that does not name this payment settles nothing: the payment stays uncertain and nothing is sent again.
+
+A declined saved card ends the same way when the webhook or the scheduled check records the decline before the answer is
+handled. When the answer comes first, or the scheduled check gets it by asking again, the payment is recorded as
+rejected (`payments.payment.provider-rejected.v1`). A buyer still waiting for that answer has the request refused.
+
 ### Card-Decline Admission
 
 `POST /api/marketplace/account/payments` and `POST /api/marketplace/account/checkout/recover`
@@ -83,6 +107,9 @@ counter fallback is used.
 3. Payments determines whether a buyer was charged or refunded successfully.
 4. Payments may carry marketplace checkout fees and rebate inputs, but Settlement owns ledger postings.
 5. Self-service purchase cancellation refunds include the cancelled order total plus the allocated Marketplace Checkout Fee.
+6. A processor write that gets no answer has an unknown outcome. Only a refusal from the processor records a failure; everything else is repeated with the same idempotency key.
+7. A refund's id is derived from the cancelled order, support request or remedy it belongs to, so every delivery of that fact names the same refund.
+8. The processor can still capture a payment after it reported a failure, and Payments then records the capture. It waits for an operator instead while the orders have another payment, or when the payment used account balance, which went back to the buyer at the failure.
 
 ## Tests
 

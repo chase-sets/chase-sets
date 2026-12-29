@@ -7,7 +7,7 @@ This runbook covers the kill switches and rollout controls for the push-first pr
 No switch in this runbook removes durable correctness. Disabling any push path leaves intact:
 
 - Exact read-after-write waits: the read-consistency middleware's bounded durable polls against projection checkpoints run unconditionally; wake-before-wait only accelerates them.
-- Fallback polling: the worker `projections` runner group keeps draining every projection group on its poll interval regardless of wake configuration.
+- Fallback polling: the worker keeps polling every projection group regardless of wake configuration. Without wakes, a quiet group can take up to about 5s to notice a new event; see [Push-Wake Operations](./push-wake-operations.md).
 - Durable job and realtime SSE replay: both replay from durable rows/cursors and never depend on a wake being delivered.
 - Recovery: wake intents that nothing consumes are bounded by `expires_at` TTLs and reaped by the `work-signals.cleanup` runner; durable event rows remain the source of truth.
 
@@ -23,6 +23,7 @@ Helm is the flag authority: `infrastructure/helm/platform/runtime-values.json` s
 | `WORKER_PROJECTION_WAKE_RELAY_ENABLED` | `false` | `true` | `true` | Base worker env; `doksStagingWorkerEnvOverrides`; `productionEnvOverrides` |
 | `READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED` | `false` | `false` | `false` | Base API env |
 | `READ_CONSISTENCY_READINESS_NOTIFICATIONS_ENABLED` | `false` | `false` | `false` | Base API env |
+| `READ_CONSISTENCY_HANDLED_EVENTS_ENABLED` | `false` | `true` | `false` | Base API env; `doksStagingApiOverrides`; the native host is given the same value |
 | `REALTIME_WAKE_SIGNAL_ENABLED` | `false` | `false` | `true` | Base API env; `productionEnvOverrides` |
 | `REALTIME_BACKGROUND_MAINTENANCE_ENABLED` | `false` | `false` | `true` | Base API env; `productionEnvOverrides` |
 | `PROJECTION_INLINE_APPLY_ENABLED` | `false` | `true` | `false` | Base API env; `doksStagingApiOverrides.envOverrides` |
@@ -42,6 +43,7 @@ Flags not pinned in Helm use the consuming reader's defaults in every environmen
 | `WORKER_WAKE_DISABLED_PROJECTIONS` | One or more projection groups on the platform-worker | Comma-separated `<target-context>:<projection-name>` keys (registry `affectedProjectionNames` format, e.g. `checkout:checkout.cart-projection`); malformed entries fail worker startup | Unset in Helm; effective default empty list from `deployables/platform-worker/src/config.ts` | Marks the projection disabled in the relay interest index (no new relay fan-out intents) and removes it from the wake scheduler's hosted groups (this worker never wake-runs it) | Fallback polling for the same projection, exact waits, other projections |
 | `READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED` | One environment's platform-api (`api-wait` origin) | Boolean env, default `true` in code and in `deployables/platform-api/.env.example` | Helm base API env in `runtime-values.json`; `false` in every hosted environment | API stops enqueueing exact `api-wait` wake intents before read-after-write waits | The waits themselves: bounded durable polls run unchanged |
 | `READ_CONSISTENCY_READINESS_NOTIFICATIONS_ENABLED` | One environment's platform-api read-after-write wait loop | Boolean env, default `false` | Helm base API env in `runtime-values.json`; `false` in every environment | API LISTENs for checkpoint-ready work-signal notifications to release the next freshness re-check before the poll interval | Durable checkpoint polling, timeout budgets, wake enqueueing |
+| `READ_CONSISTENCY_HANDLED_EVENTS_ENABLED` | One environment's platform-api and its native host | Boolean env, default `false` | Helm base API env in `runtime-values.json`, which the native host is given too; `true` on staging only | A read stops waiting for projections that handle nothing of the write, and wakes only those that do ([rule](../architecture/event-projection-runtime.md#waiting-for-handled-events-only)) | Waits for events a projection handles, reactions and their readers, timeout budgets |
 | `READ_CONSISTENCY_ROUTE_TUNING_JSON` (+ `READ_CONSISTENCY_TIMEOUT_MS`, `READ_CONSISTENCY_POLL_INTERVAL_MS`, `READ_CONSISTENCY_EXACT_DEPENDENCY_MODE`) | One route's wait behavior on platform-api | JSON array of `{mountPath, routePath, timeoutMs, pollIntervalMs, exactDependencyMode}` | Unset in Helm; effective defaults from `deployables/platform-api/src/config.ts`: critical route tuning, timeout `2500` ms, poll `75` ms; `infrastructure/platform-runtime/config-schema.ts` supplies exact dependency mode `enabled` | Tunes per-route wait budget and dependency mode. This is a tuning knob, not a wake kill switch: there is no per-route wake disable (see scope assessment) | Wake enqueueing, polling correctness |
 | `WORKER_WAKE_*` tunables (`WORKER_WAKE_MAX_CONCURRENT_RUNNERS`, `WORKER_WAKE_POLL_INTERVAL_MS`, `WORKER_WAKE_MAX_CLAIMS_PER_RUN`, `WORKER_WAKE_CLAIM_TTL_MS`, `WORKER_WAKE_RETRY_BACKOFF_BASE_MS`/`_MAX_MS`, `WORKER_WAKE_MAX_ATTEMPTS`, `WORK_SIGNAL_CLEANUP_INTERVAL_MS`, `WORKER_WAKE_RELAY_*`) | Worker wake throughput/backoff | Positive numbers | Helm pins max concurrency and statement timeout (values above); other tunables are unset in Helm, with effective defaults from `deployables/platform-worker/src/config.ts` | Throttles wake consumption under pressure without disabling it | Polling, lease single-flight |
 
@@ -87,6 +89,12 @@ Production currently has emission and relay on; staging has emission off and rel
 2. Set the value to exactly `0` — empty or non-numeric values keep the default of `1` by design.
 3. Expect intents in that lane to sit queued until `expires_at` (default 5 minutes) and be reaped by cleanup; the affected projections fall back to poll-bounded freshness.
 
+### Before enabling api-wait wakes
+
+`READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED` is `false` in every hosted environment. Before turning it on, show that the control pool can carry the enqueues. Each one runs in a transaction on the pooled control connection, and if another transaction holds that intent's row it waits up to 2 s (`DEFAULT_WAKE_ENQUEUE_LOCK_TIMEOUT_MS` in `infrastructure/platform-runtime/work-signal-store.ts`) with the connection held. Production has 3 control connections, which worker leases and API readiness also use, so a few blocked enqueues can hold up both.
+
+READ_CONSISTENCY_READINESS_NOTIFICATIONS_ENABLED is also off. Before turning it on, make the API stop the checkpoint-readiness listener at shutdown. Today nothing stops it, so its connection stays checked out and shutdown waits for the 30 s lifecycle limit. While the direct connection is unavailable, each wait can also take the 5 s connect timeout before it falls back to polling.
+
 ### Disable api-wait wakes
 
 1. Set `READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED=false` in the base API env in `infrastructure/helm/platform/runtime-values.json` (already `false` everywhere), re-render with `node scripts/render-platform-helm-values.mjs`, check with `--check`, and ship through a Platform Deploy.
@@ -115,7 +123,7 @@ Production currently has emission and relay on; staging has emission off and rel
    - Relay: `projection-wake-relay.session.ended` (status `no-enabled-sources` once idle), `projection-wake-relay.fan_out.*`, `projection-wake-relay.listener.*`, `projection-wake-relay.catch_up.*`.
    - Scheduler: `projection-wake.intent.claimed/completed/not_ready/deferred/unknown_target/run_failed/attempts_exhausted`, `work-signals.cleanup.completed`.
    - Controls: `projection-wake.controls.projections_disabled` (worker startup, includes `unknownDisabledProjectionKeys`).
-4. Confirm the invariant: run the [Buy Now Freshness Probe](./guest-buy-now-freshness-probe.md) (`pnpm run guest-buy-now:freshness-probe`) against the affected environment and verify it still reaches pay-ready checkout within the readiness budget on polling alone; cross-check the route audit via the [Projection Freshness Audit runbook](./projection-freshness-audit.md). A rollback that leaves the probe failing is not a completed rollback — keep the release held and escalate per [Push-Wake Operations](./push-wake-operations.md).
+4. Confirm the invariant: run the [Buy Now Freshness Probe](./guest-buy-now-freshness-probe.md) (`pnpm run guest-buy-now:freshness-probe`) against the affected environment and verify it still reaches pay-ready checkout within the readiness budget on polling alone; cross-check the route audit via the [Projection Freshness Audit runbook](./projection-freshness-audit.md). The probe cannot pass in production while checkout is closed; follow its [Production Decision](./guest-buy-now-freshness-probe.md#production-decision-proof-mode) there. Otherwise, a rollback that leaves the probe failing is not a completed rollback — keep the release held and escalate per [Push-Wake Operations](./push-wake-operations.md).
 
 ## Related Documents
 

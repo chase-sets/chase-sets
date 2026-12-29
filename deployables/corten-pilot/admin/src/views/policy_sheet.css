@@ -24,10 +24,6 @@
   align-items: flex-start;
   justify-content: space-between;
 }
-.head h2 {
-  margin: 0;
-  font: 600 1.5rem/1.3 var(--font-display);
-}
 .head p {
   margin: var(--space-1) 0 0;
   color: var(--color-text-secondary);
@@ -49,10 +45,6 @@
   gap: var(--space-3);
   margin-block: var(--space-6);
 }
-.part h3 {
-  margin: 0;
-  font: 600 1.125rem/1.4 var(--font-display);
-}
 .card {
   display: grid;
   gap: var(--space-2);
@@ -68,30 +60,6 @@
 .card > form {
   justify-self: stretch;
 }
-.table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.875rem;
-}
-.table th,
-.table td {
-  text-align: start;
-  padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--color-border);
-}
-
-/* Stacked on a phone, a row is one block: a line between rows, not under each of its cells. */
-@media not (--md) {
-  .table tbody :is(th, td) {
-    padding-block: var(--space-1);
-    border-bottom: 0;
-    white-space: normal;
-  }
-  .table tbody tr:not(:last-child) {
-    border-bottom: 1px solid var(--color-border);
-  }
-}
-
 /* Below the wide breakpoint, the close button is a 44px touch target, as admin-web's controls are. */
 @media not (--wide) {
   .close {

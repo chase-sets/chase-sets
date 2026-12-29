@@ -380,6 +380,8 @@ describe("platform api bootstrap scenario", () => {
       "20261015_subscription_reaction_output_positions",
       "20261022_configuration_epoch_closure",
       "20261028_owner_stream_reservations",
+      "20261228_event_store_redundant_indexes",
+      "20261228_event_store_table_upgrades",
       ...(catalogContext.module.schemaMigrations ?? []).map((migration) => migration.migrationId),
     ].sort();
 

@@ -54,6 +54,9 @@ struct Target {
     incomplete: Option<i64>,
     ambiguous: bool,
     rollback_fails: bool,
+    /// How many more events may start in a page, and alone. None: any number.
+    page_starts: Option<usize>,
+    alone_starts: Option<usize>,
 }
 impl Target {
     fn log(&mut self, msg: impl Into<String>) {
@@ -256,6 +259,22 @@ impl SubscriptionPageTarget<Row> for Target {
     ) -> Result<Option<f64>, Self::Error> {
         unreachable!()
     }
+    fn may_start(&mut self, shared_page: bool) -> bool {
+        assert_eq!(self.tx.is_some(), shared_page);
+        let left = if shared_page {
+            &mut self.page_starts
+        } else {
+            &mut self.alone_starts
+        };
+        match left {
+            None => true,
+            Some(0) => false,
+            Some(left) => {
+                *left -= 1;
+                true
+            }
+        }
+    }
 }
 async fn run(
     db: &mut Target,
@@ -310,10 +329,10 @@ async fn run(
         || true,
         |r| r.stream != "unmatched",
         |e| SubscriptionHandlerFailure {
-            kind: if *e == "bad" {
-                SubscriptionHandlerFailureKind::Permanent
-            } else {
-                SubscriptionHandlerFailureKind::Transient
+            kind: match *e {
+                "bad" => SubscriptionHandlerFailureKind::Permanent,
+                "late" => SubscriptionHandlerFailureKind::OutOfTime,
+                _ => SubscriptionHandlerFailureKind::Transient,
             },
             message: e,
             stack: None,
@@ -329,7 +348,7 @@ fn ready<T>(future: impl Future<Output = T>) -> T {
 }
 
 #[test]
-fn defers_then_claims_then_applies_and_completes_before_a_separate_cursor() {
+fn defers_or_claims_and_applies_in_order_and_completes_before_a_separate_cursor() {
     let mut db = Target::default();
     db.blocked.insert("blocked".into());
     db.store.applied.insert("3".into());
@@ -345,12 +364,12 @@ fn defers_then_claims_then_applies_and_completes_before_a_separate_cursor() {
         [
             "begin",
             "blocked?",
-            "defer 2",
             "claim 1",
+            "page 1",
+            "defer 2",
             "claim 3",
             "lock 3",
             "claim 5",
-            "page 1",
             "page 5",
             "applied 1",
             "applied 5",
@@ -377,10 +396,9 @@ fn transient_page_error_rolls_back_every_effect_before_fresh_individual_transact
         [
             "begin",
             "blocked?",
-            "defer 3",
             "claim 1",
-            "claim 2",
             "page 1",
+            "claim 2",
             "page 2",
             "rollback",
             "begin",
@@ -418,10 +436,8 @@ fn permanent_error_is_not_reexecuted_and_quarantines_before_later_stream_facts()
             "begin",
             "blocked?",
             "claim 1",
-            "claim 2",
-            "claim 3",
-            "claim 4",
             "page 1",
+            "claim 2",
             "page 2",
             "rollback",
             "begin",
@@ -514,6 +530,104 @@ fn partial_cascade_pins_cursor_and_suppresses_idle_tail() {
     assert!(r.cascade_in_progress);
     assert_eq!((r.processed, r.last_checkpointed_global_position), (4, 1));
     assert_eq!(db.cursors, [1]);
+}
+
+#[test]
+fn a_page_out_of_time_keeps_what_it_did_and_leaves_the_rest_untouched() {
+    let page = || rows(1, &["ok", "blocked", "unmatched", "ok", "ok"]);
+    let mut db = Target {
+        page_starts: Some(1),
+        ..Target::default()
+    };
+    db.blocked.insert("blocked".into());
+    // The source is far ahead, and the checkpoint must not settle there.
+    let r = ready(run(&mut db, 0, page(), 90)).unwrap();
+    assert_eq!(
+        db.log,
+        [
+            "begin",
+            "blocked?",
+            "claim 1",
+            "page 1",
+            "defer 2",
+            "applied 1",
+            "commit",
+            "checkpoint 3"
+        ]
+    );
+    assert_eq!(
+        (r.processed, r.last_global_position, r.cascade_in_progress),
+        (3, 3, false)
+    );
+    // The next pass starts at the event the page did not reach.
+    db.page_starts = None;
+    let r = ready(run(&mut db, 3, rows(4, &["ok", "ok"]), 90)).unwrap();
+    assert_eq!((r.processed, r.last_global_position), (2, 90));
+    assert_eq!(db.store.writes, [1, 4, 5]);
+    assert_eq!(db.store.deferred, [2]);
+}
+
+#[test]
+fn an_event_out_of_the_pages_time_gets_the_rest_alone_and_no_failure_is_recorded() {
+    let mut db = Target {
+        page_error: Some("late"),
+        ..Target::default()
+    };
+    let r = ready(run(&mut db, 0, rows(1, &["a", "b", "c"]), 3)).unwrap();
+    assert_eq!(r.last_global_position, 3);
+    assert_eq!(db.store.writes, [1, 2, 3]);
+    assert_eq!(db.log.iter().filter(|s| *s == "rollback").count(), 1);
+    assert!(no_failure(&db));
+}
+
+#[test]
+fn out_of_time_alone_keeps_the_events_before_it_and_no_failure_is_recorded() {
+    let late = || Target {
+        page_error: Some("late"),
+        individual_error: Some("late"),
+        ..Target::default()
+    };
+    let mut db = late();
+    let r = ready(run(&mut db, 0, rows(1, &["a", "b", "c"]), 90)).unwrap();
+    assert_eq!((r.processed, r.last_global_position), (1, 1));
+    assert_eq!(
+        (db.cursors.clone(), db.store.writes.clone()),
+        (vec![1], vec![1])
+    );
+    assert!(no_failure(&db));
+    // Alone from the start, with nothing before it.
+    for page in [&["b"][..], &["b", "c"]] {
+        let mut db = late();
+        assert_eq!(
+            ready(run(&mut db, 1, rows(2, page), 90)),
+            Err(ApplySubscriptionPageError::PageTransaction(
+                PageTransactionError::Handler {
+                    index: 0,
+                    error: "late"
+                }
+            ))
+        );
+        assert_eq!(db.log.last().unwrap(), "rollback");
+        assert_eq!(db.log.iter().filter(|s| *s == "begin").count(), 1);
+        assert!(db.cursors.is_empty() && no_failure(&db));
+    }
+    // No time to start another once its page has rolled back.
+    let mut db = Target {
+        alone_starts: Some(0),
+        ..late()
+    };
+    let r = ready(run(&mut db, 0, rows(1, &["a", "b"]), 90)).unwrap();
+    assert_eq!((r.processed, r.last_global_position), (1, 1));
+    assert!(!db.log.iter().any(|s| s == "individual 2"));
+}
+
+fn no_failure(db: &Target) -> bool {
+    let recorded = |s: &String| {
+        ["transient", "poison", "quarantine", "block "]
+            .iter()
+            .any(|word| s.starts_with(word))
+    };
+    !db.log.iter().any(recorded)
 }
 
 #[test]

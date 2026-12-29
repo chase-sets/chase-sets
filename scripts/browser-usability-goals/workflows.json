@@ -1,0 +1,1114 @@
+{
+  "groups": {
+    "guest": {
+      "who": "A visitor without an account, on a phone.",
+      "workflows": [
+        {
+          "id": "guest-find",
+          "task": "Find the English Base Set Charizard in raw near mint condition and learn the lowest price, who sells it and how many are left.",
+          "pages": ["marketplace:/", "marketplace:/search", "marketplace:/items/{slug}"]
+        },
+        {
+          "id": "guest-narrow",
+          "task": "Narrow the catalog to things that can be bought right now for under $100, sort them by price, then remove the limits again.",
+          "pages": ["marketplace:/search", "marketplace:/categories/{slug}"]
+        },
+        {
+          "id": "guest-browse-sets",
+          "task": "Find every item from one set you pick without typing a search.",
+          "pages": ["marketplace:/sets/{slug}"]
+        },
+        {
+          "id": "guest-seller",
+          "task": "Check whether a seller of that Charizard can be trusted before buying: feedback, what else they sell.",
+          "pages": ["marketplace:/listings/{slug}", "marketplace:/accounts/{slug}"]
+        },
+        {
+          "id": "guest-report-listing",
+          "task": "Report a listing you think is misleading.",
+          "pages": ["marketplace:/listings/{slug}"]
+        },
+        {
+          "id": "guest-checkout",
+          "task": "Buy a card that costs under $100 without making an account, and pay for it.",
+          "pages": [
+            "marketplace:/items/{slug}",
+            "marketplace:/checkout/buy/readiness",
+            "marketplace:/checkout/buy/session/{id}",
+            "marketplace:/checkout/buy/session/{id}/confirmation",
+            "marketplace:/checkout/payments/{id}"
+          ]
+        },
+        {
+          "id": "guest-claim",
+          "task": "After that purchase, turn it into an account so the order shows up in your purchases.",
+          "pages": ["marketplace:/checkout/claim/{id}", "marketplace:/register", "marketplace:/account/purchases"]
+        },
+        {
+          "id": "public-understand",
+          "task": "On the company website, find out what Chase Sets is, whether you can use it today, and what a seller keeps from a $25 sale.",
+          "pages": ["public:/", "public:/faq", "public:/sales-fees"]
+        },
+        {
+          "id": "public-compare",
+          "task": "On the company website, compare the fees with one competitor.",
+          "pages": ["public:/compare/{competitor}"]
+        },
+        {
+          "id": "public-help",
+          "task": "On the company website, find what happens if a card arrives damaged and how long you have to say so.",
+          "pages": [
+            "public:/help",
+            "public:/help/{category}",
+            "public:/help/{category}/{slug}",
+            "public:/order-protection",
+            "public:/refunds-and-returns"
+          ]
+        },
+        {
+          "id": "public-waitlist",
+          "task": "On the company website, ask for early access.",
+          "pages": ["public:/", "public:/welcome"]
+        },
+        {
+          "id": "public-legal",
+          "task": "On the company website, find the privacy policy and how to contact the company.",
+          "pages": [
+            "public:/privacy",
+            "public:/terms",
+            "public:/seller-agreement",
+            "public:/payments-terms",
+            "public:/authenticity-terms",
+            "public:/agent-terms",
+            "public:/contact"
+          ]
+        },
+        {
+          "id": "public-item",
+          "task": "On the company website, follow a card you found through a search engine to the place where you can buy it.",
+          "pages": ["public:/market/{slug}"]
+        },
+        {
+          "id": "public-founders",
+          "task": "On the company website, find what early sellers are promised and whether it applies yet.",
+          "pages": ["public:/founders", "public:/press"]
+        },
+        {
+          "id": "public-developers",
+          "task": "On the company website, find how a program or an AI assistant can use the marketplace.",
+          "pages": ["public:/developers", "public:/developers/{slug}"]
+        }
+      ]
+    },
+    "access": {
+      "who": "A new person who wants an account, first on a phone, then on desktop.",
+      "workflows": [
+        {
+          "id": "access-register-password",
+          "task": "Create an account with a password.",
+          "pages": ["marketplace:/register", "marketplace:/account"]
+        },
+        {
+          "id": "access-register-link",
+          "task": "Create a second account using only your email, without a password.",
+          "pages": ["marketplace:/register", "marketplace:/sign-in/magic"]
+        },
+        {
+          "id": "access-register-passkey",
+          "task": "Create a third account with a passkey, sign out, and sign in again with it.",
+          "pages": ["marketplace:/register", "marketplace:/sign-in"]
+        },
+        {
+          "id": "access-wrong-password",
+          "task": "Try to sign in to the first account with a wrong password, then get in although you 'forgot' it.",
+          "pages": ["marketplace:/sign-in", "marketplace:/sign-in/magic"]
+        },
+        {
+          "id": "access-verify-email",
+          "task": "Get the first account's email verified, opening the link in a browser that is not signed in (another session name).",
+          "pages": ["marketplace:/account", "marketplace:/sign-in", "marketplace:/account/check-details"]
+        },
+        {
+          "id": "access-names",
+          "task": "Change the name other people see, and add your legal name.",
+          "pages": ["marketplace:/account"]
+        },
+        {
+          "id": "access-security",
+          "task": "Add a second way to sign in to the first account, and change its password if that is possible.",
+          "pages": ["marketplace:/account/security"]
+        },
+        {
+          "id": "access-sessions",
+          "task": "Sign in to the first account in a second browser (another session name), then sign that browser out from the first one.",
+          "pages": ["marketplace:/account/sessions", "marketplace:/account/sessions/{id}"]
+        },
+        {
+          "id": "access-team",
+          "task": "Invite the second account to the first account's team so it can only look, accept the invitation as that person, switch between the two accounts, and then remove the person.",
+          "pages": ["marketplace:/account/team", "marketplace:/invite/{id}", "marketplace:/account/select"]
+        },
+        {
+          "id": "access-agreements",
+          "task": "Find which policies you agreed to and when.",
+          "pages": ["marketplace:/account/consents"]
+        },
+        {
+          "id": "access-theme",
+          "task": "Switch the site to light colors and back to following your device.",
+          "pages": ["marketplace:/account"]
+        },
+        {
+          "id": "access-sign-out",
+          "task": "Sign out, and check that the account pages can no longer be opened with Back.",
+          "pages": ["marketplace:/account", "marketplace:/sign-in"]
+        }
+      ]
+    },
+    "buy": {
+      "who": "A buyer on a phone; the first purchase again on desktop.",
+      "workflows": [
+        {
+          "id": "buy-now",
+          "task": "Buy one card you like right away and pay with a test card.",
+          "pages": [
+            "marketplace:/items/{slug}",
+            "marketplace:/checkout/buy/readiness",
+            "marketplace:/checkout/buy/session/{id}",
+            "marketplace:/checkout/buy/session/{id}/confirmation",
+            "marketplace:/account/payments/new",
+            "marketplace:/account/payments/{id}"
+          ]
+        },
+        {
+          "id": "buy-cart",
+          "task": "Put three different items in the cart, change one quantity, remove one, see what it costs delivered, and buy the rest in one go.",
+          "pages": [
+            "marketplace:/account/cart",
+            "marketplace:/checkout/buy/readiness",
+            "marketplace:/checkout/buy/session/{id}",
+            "marketplace:/checkout/buy/session/{id}/confirmation",
+            "marketplace:/account/payments/new",
+            "marketplace:/account/payments/{id}"
+          ]
+        },
+        {
+          "id": "buy-any-seller",
+          "task": "Buy an item without caring which seller it comes from.",
+          "pages": ["marketplace:/account/cart", "marketplace:/items/{slug}"]
+        },
+        {
+          "id": "buy-declined",
+          "task": "Start a purchase, have a test card declined, then pay with one that works.",
+          "pages": ["marketplace:/account/payments/new", "marketplace:/account/payments/{id}"]
+        },
+        {
+          "id": "buy-leave-return",
+          "task": "Start a purchase, leave before paying, and come back to it from your purchases to pay.",
+          "pages": [
+            "marketplace:/account/purchases",
+            "marketplace:/account/purchases/{id}",
+            "marketplace:/account/payments/new",
+            "marketplace:/account/payments/{id}"
+          ]
+        },
+        {
+          "id": "buy-cancel",
+          "task": "Cancel a purchase you have just paid for and find out what happens to the money.",
+          "pages": ["marketplace:/account/purchases/{id}"]
+        },
+        {
+          "id": "buy-order-status",
+          "task": "Find what you bought, what it cost with shipping and tax, and when it will arrive.",
+          "pages": [
+            "marketplace:/account/purchases",
+            "marketplace:/account/purchases/{id}",
+            "marketplace:/account/shipments/{id}"
+          ]
+        },
+        {
+          "id": "buy-refused-address",
+          "task": "Try to have something sent to a PO box, then to a normal US address.",
+          "pages": ["marketplace:/checkout/buy/session/{id}", "marketplace:/account/shipping-addresses"]
+        },
+        {
+          "id": "buy-save-card",
+          "task": "Save a payment card for next time, buy something with it, then remove it.",
+          "pages": ["marketplace:/account/payment-methods"]
+        },
+        {
+          "id": "buy-sold-out",
+          "task": "Try to buy more of an item than there is.",
+          "pages": ["marketplace:/items/{slug}", "marketplace:/account/cart"]
+        },
+        {
+          "id": "buy-many",
+          "task": "You have a written list of six cards. Put all of them in the cart in one go.",
+          "pages": ["marketplace:/search", "marketplace:/search/cart"]
+        }
+      ]
+    },
+    "offers": {
+      "who": "A buyer on desktop; the first two on a phone.",
+      "workflows": [
+        {
+          "id": "offer-make",
+          "task": "Offer less than the lowest price for a card, so that a seller could accept it.",
+          "pages": ["marketplace:/items/{slug}", "marketplace:/checkout/buy/session/{id}"]
+        },
+        {
+          "id": "offer-find-change",
+          "task": "Find your offer again and see what it still needs. Then stop it for a while, start it again, and finally withdraw it.",
+          "pages": ["marketplace:/account/offers/submitted", "marketplace:/account/offers/submitted/{id}"]
+        },
+        {
+          "id": "offer-automatic",
+          "task": "Make an offer whose price follows the market but never goes above a limit you choose, then change the limit.",
+          "pages": ["marketplace:/account/offers/submitted/{id}"]
+        },
+        {
+          "id": "offer-away",
+          "task": "Tell the site you are away for a week, look at what that does to your offers, then come back.",
+          "pages": ["marketplace:/account"]
+        },
+        {
+          "id": "watch-price",
+          "task": "Get told when a card drops below a price you name. Then change that price, and stop watching.",
+          "pages": ["marketplace:/items/{slug}", "marketplace:/account/notifications"]
+        },
+        {
+          "id": "save-list",
+          "task": "Save two cards to a list and find the list again.",
+          "pages": ["marketplace:/items/{slug}"]
+        },
+        {
+          "id": "alerts-read",
+          "task": "Read your notifications and mark them read.",
+          "pages": ["marketplace:/account/notifications"]
+        },
+        {
+          "id": "alerts-settings",
+          "task": "Stop emails about shipments but keep what you see on the site.",
+          "pages": ["marketplace:/account/notifications"]
+        },
+        {
+          "id": "agent-connect",
+          "task": "Find out how an AI assistant could shop for you and what it would be allowed to do.",
+          "pages": [
+            "marketplace:/account/agents",
+            "marketplace:/account/agents/{id}",
+            "marketplace:/account/agents/consent",
+            "marketplace:/ucp/oauth/authorize"
+          ]
+        },
+        {
+          "id": "wallet-add",
+          "task": "Add $50 to your balance to spend later.",
+          "pages": ["marketplace:/account/desk/money/add", "marketplace:/account/desk/money/add/{id}"]
+        }
+      ]
+    },
+    "after": {
+      "who": "A buyer with past orders. Phone first, the last three on desktop.",
+      "workflows": [
+        {
+          "id": "after-find-order",
+          "task": "Find your past purchases and see the status of each.",
+          "pages": ["marketplace:/account/purchases", "marketplace:/account/purchases/{id}"]
+        },
+        {
+          "id": "after-verify",
+          "task": "Your email is not verified. Get it verified.",
+          "pages": ["marketplace:/account", "marketplace:/sign-in"]
+        },
+        {
+          "id": "after-review",
+          "task": "Leave a review for an order that was delivered, or find out exactly why you can't.",
+          "pages": ["marketplace:/account/purchases/{id}/review"]
+        },
+        {
+          "id": "after-review-edit",
+          "task": "Find the reviews you wrote and received; reply to one or report one that is unfair.",
+          "pages": [
+            "marketplace:/account/reviews",
+            "marketplace:/account/reviews/{id}",
+            "marketplace:/account/reviews/written",
+            "marketplace:/account/reviews/received"
+          ]
+        },
+        {
+          "id": "after-problem",
+          "task": "Report that a card arrived damaged, with a photo.",
+          "pages": ["marketplace:/account/purchases/{id}", "marketplace:/account/support"]
+        },
+        {
+          "id": "after-support-follow",
+          "task": "Find the request you just sent, add more information, and find out what happens next and by when.",
+          "pages": ["marketplace:/account/support", "marketplace:/account/support/{id}"]
+        },
+        {
+          "id": "after-address-add",
+          "task": "Add two shipping addresses, make the second the default, correct a typo in the first, then remove the first.",
+          "pages": ["marketplace:/account/shipping-addresses"]
+        },
+        {
+          "id": "after-late",
+          "task": "One of your orders has not arrived. Find where it is and what you can do.",
+          "pages": [
+            "marketplace:/account/shipments",
+            "marketplace:/account/shipments/{id}",
+            "marketplace:/account/support"
+          ]
+        },
+        {
+          "id": "after-seller-contact",
+          "task": "Find out how to ask the seller something about an order.",
+          "pages": ["marketplace:/account/purchases/{id}"]
+        },
+        {
+          "id": "after-feedback",
+          "task": "Tell Chase Sets what you think of the site.",
+          "pages": ["marketplace:/account/support"]
+        }
+      ]
+    },
+    "stock": {
+      "who": "A card shop owner on desktop; the first three on a phone too.",
+      "workflows": [
+        {
+          "id": "stock-location",
+          "task": "Add a second place where you keep cards, correct its name, and then stop using it.",
+          "pages": ["marketplace:/account/inventory/locations"]
+        },
+        {
+          "id": "stock-add-one",
+          "task": "Add three near mint raw copies of a card you pick, with what you paid.",
+          "pages": ["marketplace:/account/inventory"]
+        },
+        {
+          "id": "stock-count-set",
+          "task": "Count ten cards of one set into stock quickly.",
+          "pages": ["marketplace:/account/inventory/add"]
+        },
+        {
+          "id": "stock-import",
+          "task": "Bring stock in from a spreadsheet: get the template, fill in three rows (one of them wrong on purpose), import it, and fix the wrong row.",
+          "pages": ["marketplace:/account/inventory/imports", "marketplace:/account/inventory/imports/{batch}"]
+        },
+        {
+          "id": "stock-export",
+          "task": "Get your whole stock as a file.",
+          "pages": ["marketplace:/account/inventory/imports"]
+        },
+        {
+          "id": "stock-search",
+          "task": "Find one card in your stock by name and correct its quantity.",
+          "pages": ["marketplace:/account/inventory", "marketplace:/account/inventory/items/{id}"]
+        },
+        {
+          "id": "stock-hold",
+          "task": "Set one copy aside so nobody can buy it, then free it again.",
+          "pages": ["marketplace:/account/inventory/items/{id}"]
+        },
+        {
+          "id": "stock-offline-sale",
+          "task": "Record that you sold one copy at a card show.",
+          "pages": ["marketplace:/account/inventory"]
+        },
+        {
+          "id": "stock-list-all",
+          "task": "Put everything that is in stock but not for sale on sale in one step.",
+          "pages": ["marketplace:/account/inventory/unlisted"]
+        },
+        {
+          "id": "stock-switch",
+          "task": "You are moving from another marketplace. Find out how to bring your listings over and start.",
+          "pages": ["marketplace:/account/inventory/switching"]
+        },
+        {
+          "id": "stock-returned",
+          "task": "Deal with an item that came back from a buyer.",
+          "pages": ["marketplace:/account/inventory/restock-decisions"]
+        }
+      ]
+    },
+    "listings": {
+      "who": "A card shop owner on a phone; the last three on desktop.",
+      "workflows": [
+        {
+          "id": "listing-create",
+          "task": "Put one card up for sale with a price, with two photos.",
+          "pages": ["marketplace:/account/listings/new", "marketplace:/items/{slug}"]
+        },
+        {
+          "id": "listing-price",
+          "task": "Change its price and see what you will be paid.",
+          "pages": ["marketplace:/account/listings/{id}"]
+        },
+        {
+          "id": "listing-quantity",
+          "task": "Change how many are for sale.",
+          "pages": ["marketplace:/account/listings/{id}"]
+        },
+        {
+          "id": "listing-pause",
+          "task": "Take it off sale for now, then put it back.",
+          "pages": ["marketplace:/account/listings/{id}"]
+        },
+        {
+          "id": "listing-photo",
+          "task": "Replace one of its photos and describe it.",
+          "pages": ["marketplace:/account/listings/{id}"]
+        },
+        {
+          "id": "listing-withdraw",
+          "task": "Remove it for good.",
+          "pages": ["marketplace:/account/listings/{id}"]
+        },
+        {
+          "id": "listing-find",
+          "task": "Among all your listings find the ones that are paused and why.",
+          "pages": ["marketplace:/account/listings"]
+        },
+        {
+          "id": "listing-bulk",
+          "task": "Change the price of several listings at once, then pause two at once.",
+          "pages": ["marketplace:/account/listings"]
+        },
+        {
+          "id": "sell-list",
+          "task": "Sell two cards you own to buyers who already have open offers.",
+          "pages": [
+            "marketplace:/account/sell-list",
+            "marketplace:/account/desk/offers",
+            "marketplace:/checkout/sell/session/{id}",
+            "marketplace:/checkout/sell/session/{id}/confirmation"
+          ]
+        },
+        {
+          "id": "offer-accept",
+          "task": "Look at the offers waiting for you, judge which is worth taking, and accept one.",
+          "pages": ["marketplace:/account/offers/matches", "marketplace:/account/offers/matches/{id}"]
+        },
+        {
+          "id": "earn-estimate",
+          "task": "Before listing a $40 card, find what you would be paid after fees.",
+          "pages": ["marketplace:/account/listings/new", "marketplace:/items/{slug}"]
+        }
+      ]
+    },
+    "ship": {
+      "who": "A card shop owner fulfilling orders on desktop; packing on a phone.",
+      "workflows": [
+        {
+          "id": "ship-get-order",
+          "task": "As the buyer, buy two different items from the shop so there is something to ship.",
+          "pages": [
+            "marketplace:/items/{slug}",
+            "marketplace:/checkout/buy/readiness",
+            "marketplace:/checkout/buy/session/{id}",
+            "marketplace:/checkout/buy/session/{id}/confirmation"
+          ]
+        },
+        {
+          "id": "ship-what-today",
+          "task": "As the shop, find what has to be shipped today and in which order.",
+          "pages": ["marketplace:/account/desk", "marketplace:/account/sales/shipments"]
+        },
+        {
+          "id": "ship-pick",
+          "task": "Get the list of cards to take off the shelf for several orders from your other sales channels at once.",
+          "pages": ["marketplace:/account/sales/shipments/pick-list"]
+        },
+        {
+          "id": "ship-pack",
+          "task": "Pack one order, confirming each card.",
+          "pages": ["marketplace:/account/sales/shipments/{id}/packing"]
+        },
+        {
+          "id": "ship-label",
+          "task": "Buy a shipping label for it, and print the label and the packing slip.",
+          "pages": ["marketplace:/account/sales/shipments/{id}", "marketplace:/account/sales/shipments/packing-slips"]
+        },
+        {
+          "id": "ship-sent",
+          "task": "Mark it as sent, and see what the buyer sees now.",
+          "pages": ["marketplace:/account/sales/shipments/{id}", "marketplace:/account/shipments/{id}"]
+        },
+        {
+          "id": "ship-delivered",
+          "task": "Get an order to delivered, and check what the buyer sees and can do.",
+          "pages": ["marketplace:/account/sales/shipments/{id}", "marketplace:/account/shipments/{id}"]
+        },
+        {
+          "id": "ship-void",
+          "task": "You bought a label by mistake. Undo it.",
+          "pages": ["marketplace:/account/sales/shipments/{id}"]
+        },
+        {
+          "id": "ship-exception",
+          "task": "An order in the shop has a shipping problem. Find it and solve it.",
+          "pages": ["marketplace:/account/sales/shipments", "marketplace:/account/sales/shipments/{id}"]
+        },
+        {
+          "id": "ship-cancel-sale",
+          "task": "Cancel a sale you can't fulfil and find out what it means for you and the buyer.",
+          "pages": ["marketplace:/account/sales", "marketplace:/account/sales/{id}"]
+        },
+        {
+          "id": "ship-return",
+          "task": "Find out what a seller has to do when a buyer returns something.",
+          "pages": ["marketplace:/account/support/{id}"]
+        },
+        {
+          "id": "ship-many",
+          "task": "Buy labels for several orders from your other sales channels at once, fix an address that was refused, and print all the paperwork together.",
+          "pages": [
+            "marketplace:/account/sales/shipments/postage",
+            "marketplace:/account/sales/shipments/postage/address",
+            "marketplace:/account/sales/shipments/postage/documents",
+            "marketplace:/account/sales/shipments/postage/labels"
+          ]
+        },
+        {
+          "id": "ship-channel-return",
+          "task": "A buyer on another marketplace wants to send an order back. Get them a label for it, and find out what it costs you.",
+          "pages": [
+            "marketplace:/account/sales/shipments/postage/return-label",
+            "marketplace:/account/sales/shipments/postage/documents"
+          ]
+        },
+        {
+          "id": "ship-postage-settings",
+          "task": "Tell the site which packages you use and what they weigh, so labels are right without typing.",
+          "pages": ["marketplace:/account/sales/shipments/postage/settings"]
+        },
+        {
+          "id": "ship-review-buyer",
+          "task": "Review the buyer of an order that was delivered.",
+          "pages": ["marketplace:/account/sales/{id}/review"]
+        }
+      ]
+    },
+    "prices": {
+      "who": "A card shop owner on desktop.",
+      "workflows": [
+        {
+          "id": "price-rule",
+          "task": "Let prices follow the market but never go below a floor you choose, for one game or category.",
+          "pages": ["marketplace:/account/desk/repricing", "marketplace:/account/desk/repricing/{id}"]
+        },
+        {
+          "id": "price-dry-run",
+          "task": "See what that rule would change before it changes anything.",
+          "pages": ["marketplace:/account/desk/repricing/{id}"]
+        },
+        {
+          "id": "price-activity",
+          "task": "Find which prices changed lately, and why one did not.",
+          "pages": ["marketplace:/account/desk/repricing"]
+        },
+        {
+          "id": "price-stop",
+          "task": "Stop all automatic price changes at once, then allow them again.",
+          "pages": ["marketplace:/account/desk/repricing"]
+        },
+        {
+          "id": "price-health",
+          "task": "Find out whether your pricing works and what to do about it.",
+          "pages": ["marketplace:/account/desk/pricing-health", "marketplace:/account/repricing"]
+        },
+        {
+          "id": "price-bulk-file",
+          "task": "Change many prices with a file: get it, change two prices, upload, check, apply.",
+          "pages": ["marketplace:/account/bulk-reprice"]
+        },
+        {
+          "id": "price-turnaround",
+          "task": "Find which stock sells slowly.",
+          "pages": ["marketplace:/account/desk/turnaround"]
+        },
+        {
+          "id": "channel-overview",
+          "task": "Find which other marketplaces are connected and whether anything is wrong.",
+          "pages": ["marketplace:/account/channels"]
+        },
+        {
+          "id": "channel-manual-sync",
+          "task": "Bring your TCGplayer shop up to date by hand with the files the site gives you, as far as you can go.",
+          "pages": ["marketplace:/account/channels/{id}"]
+        },
+        {
+          "id": "channel-tcg-listings",
+          "task": "Check which of your TCGplayer listings do not match a product here.",
+          "pages": ["marketplace:/account/inventory/tcgplayer-listings"]
+        },
+        {
+          "id": "channel-ebay",
+          "task": "Start connecting eBay and find what you would need.",
+          "pages": ["marketplace:/account/channels/ebay"]
+        },
+        {
+          "id": "channel-orders-check",
+          "task": "Find orders from another marketplace that need checking.",
+          "pages": ["marketplace:/account/channels/{id}", "marketplace:/account/channels/ebay"]
+        },
+        {
+          "id": "channel-publish",
+          "task": "Choose what of your stock is offered on another marketplace, and what buyers there are told when it ships.",
+          "pages": ["marketplace:/account/channels/publication", "marketplace:/account/channels/publication/{id}"]
+        },
+        {
+          "id": "channel-differences",
+          "task": "Another marketplace shows a different quantity than your stock. Find it and settle it.",
+          "pages": ["marketplace:/account/channels/{id}/differences"]
+        },
+        {
+          "id": "channel-ebay-listings",
+          "task": "Match your existing eBay listings to your stock, add the graded cards you don't have here yet, give those without a custom label one, and put new ones there.",
+          "pages": [
+            "marketplace:/account/channels/ebay/{id}/listings",
+            "marketplace:/account/channels/ebay/{id}/labels",
+            "marketplace:/account/channels/ebay/{id}/stock",
+            "marketplace:/account/channels/ebay/{id}/new-listings"
+          ]
+        },
+        {
+          "id": "price-past-sales",
+          "task": "Bring your past sales from another marketplace, so that your numbers go further back.",
+          "pages": ["marketplace:/account/sales/history"]
+        }
+      ]
+    },
+    "money": {
+      "who": "A card shop owner on a phone; the payout again on desktop.",
+      "workflows": [
+        {
+          "id": "money-balance",
+          "task": "Find how much money you have, how much you can take out now, and why the rest has to wait.",
+          "pages": ["marketplace:/account/desk/money"]
+        },
+        {
+          "id": "money-setup",
+          "task": "Set up where payouts go.",
+          "pages": ["marketplace:/account/desk/settings"]
+        },
+        {
+          "id": "money-payout",
+          "task": "Take $10 out.",
+          "pages": ["marketplace:/account/desk/money/withdraw"]
+        },
+        {
+          "id": "money-payout-status",
+          "task": "Find when that money arrives and look at an older payout that failed.",
+          "pages": ["marketplace:/account/desk/money", "marketplace:/account/desk/payouts/{id}"]
+        },
+        {
+          "id": "money-earnings",
+          "task": "Find what you earned this month after fees, and get it as a file for your accountant.",
+          "pages": ["marketplace:/account/sales/earnings"]
+        },
+        {
+          "id": "money-one-sale",
+          "task": "For one sale, explain every deduction between the price and what you got.",
+          "pages": ["marketplace:/account/sales/{id}"]
+        },
+        {
+          "id": "money-correction",
+          "task": "Find why your balance has an entry that is not a sale.",
+          "pages": ["marketplace:/account/desk/money"]
+        },
+        {
+          "id": "team-invite",
+          "task": "Invite a helper who may ship orders but not touch money, then take the invitation back.",
+          "pages": ["marketplace:/account/team"]
+        },
+        {
+          "id": "team-away",
+          "task": "Close the shop for a week from tomorrow, check what buyers see, and open it again.",
+          "pages": ["marketplace:/account"]
+        },
+        {
+          "id": "team-limits",
+          "task": "Limit how many orders you take per day.",
+          "pages": ["marketplace:/account"]
+        },
+        {
+          "id": "shop-profile",
+          "task": "See your shop as buyers see it.",
+          "pages": ["marketplace:/accounts/{slug}"]
+        },
+        {
+          "id": "shop-reviews",
+          "task": "Answer a review you received.",
+          "pages": ["marketplace:/account/reviews/received", "marketplace:/account/reviews/{id}"]
+        },
+        {
+          "id": "shop-shipping-setup",
+          "task": "Find how labels are paid for in your shop and change it.",
+          "pages": ["marketplace:/sell/shipping-setup"]
+        }
+      ]
+    },
+    "admin-people": {
+      "who": "Staff who support people and money, on desktop.",
+      "workflows": [
+        {
+          "id": "admin-find-person",
+          "task": "A seller writes in and you have only the shop's name. Find the account, who works in it and whether each can sign in.",
+          "pages": [
+            "admin:/access",
+            "admin:/access/accounts",
+            "admin:/access/accounts/{id}",
+            "admin:/access/users",
+            "admin:/access/users/{id}",
+            "admin:/access/memberships",
+            "admin:/access/memberships/{id}"
+          ]
+        },
+        {
+          "id": "admin-invite",
+          "task": "Invite someone to that account, send the invitation again, then cancel it.",
+          "pages": ["admin:/access/accounts/{id}", "admin:/access/invitations", "admin:/access/invitations/{id}"]
+        },
+        {
+          "id": "admin-suspend",
+          "task": "Suspend an account that belongs to a test person, then allow it again.",
+          "pages": ["admin:/access/accounts/{id}"]
+        },
+        {
+          "id": "admin-shipping",
+          "task": "Shipping was turned off for a seller, and the reason for it is settled. Turn it on again for the label choice they saved, and say why.",
+          "pages": ["admin:/access/accounts/{id}"]
+        },
+        {
+          "id": "admin-sessions",
+          "task": "End a person's old sign-in.",
+          "pages": ["admin:/access/sessions", "admin:/access/sessions/{id}"]
+        },
+        {
+          "id": "admin-api-key",
+          "task": "Find a key that was revoked, and whose it was.",
+          "pages": ["admin:/access/api-keys", "admin:/access/api-keys/{id}"]
+        },
+        {
+          "id": "admin-case",
+          "task": "Work the support case that is due soonest: read it, add a note, answer the buyer, decide it.",
+          "pages": ["admin:/support", "admin:/support/requests", "admin:/support/requests/{id}"]
+        },
+        {
+          "id": "admin-lookup",
+          "task": "You only have an order reference from a buyer. Find everything about it.",
+          "pages": ["admin:/support/reference-lookup"]
+        },
+        {
+          "id": "admin-reported",
+          "task": "Decide on content that somebody reported.",
+          "pages": ["admin:/support/reported-content", "admin:/support/reported-content/{target_type}/{target_id}"]
+        },
+        {
+          "id": "admin-risk",
+          "task": "Work through a risk alert.",
+          "pages": ["admin:/support/risk-alerts", "admin:/support/risk-alerts/{alert_id}"]
+        },
+        {
+          "id": "admin-feedback",
+          "task": "Read what users said, mark one as handled, and export the rest.",
+          "pages": [
+            "admin:/support/platform-feedback",
+            "admin:/support/platform-feedback/{id}",
+            "admin:/support/customer-feedback/attention"
+          ]
+        },
+        {
+          "id": "admin-wallet",
+          "task": "Give a seller $5 as a correction, with a second look before it counts, and find it in their balance.",
+          "pages": ["admin:/commerce/wallet-workbench/{id}"]
+        },
+        {
+          "id": "admin-postage",
+          "task": "Change one postage rule: copy the current policy, change it, preview it, make it active.",
+          "pages": ["admin:/commerce/postage-policies", "admin:/commerce/postage-policies/{id}"]
+        },
+        {
+          "id": "admin-terms",
+          "task": "Give one seller a lower sales fee from tomorrow.",
+          "pages": ["admin:/commerce/terms"]
+        },
+        {
+          "id": "admin-payouts",
+          "task": "Find failed payouts and what can be done.",
+          "pages": ["admin:/commerce", "admin:/commerce/payout-operations", "admin:/commerce/money-health"]
+        },
+        {
+          "id": "admin-return",
+          "task": "Receive a returned parcel and record what was in it.",
+          "pages": ["admin:/commerce/return-intake"]
+        },
+        {
+          "id": "admin-recovered",
+          "task": "Decide what happens to items that Chase Sets got back.",
+          "pages": ["admin:/commerce/recovered-items"]
+        }
+      ]
+    },
+    "admin-catalog": {
+      "who": "A catalog editor on desktop.",
+      "workflows": [
+        {
+          "id": "catalog-find",
+          "task": "Find the English Base Set Charizard and its number, rarity and picture.",
+          "pages": ["admin:/catalog", "admin:/catalog/catalog-items", "admin:/catalog/catalog-items/{id}"]
+        },
+        {
+          "id": "catalog-field",
+          "task": "Create a new detail that items can have, for example 'Signed by', and make it usable.",
+          "pages": ["admin:/catalog/fields", "admin:/catalog/fields/{id}"]
+        },
+        {
+          "id": "catalog-dimension",
+          "task": "Create a choice buyers can make, for example 'Size' with three options in the right order.",
+          "pages": [
+            "admin:/catalog/dimensions",
+            "admin:/catalog/dimensions/{id}",
+            "admin:/catalog/dimensions/{id}/options/{option_id}"
+          ]
+        },
+        {
+          "id": "catalog-blueprint",
+          "task": "Model a T-shirt: something with a size and a signed-by detail that can be sold.",
+          "pages": [
+            "admin:/catalog/blueprints",
+            "admin:/catalog/blueprints/{id}",
+            "admin:/catalog/blueprints/{id}/dimension-rules",
+            "admin:/catalog/blueprints/{id}/field-rules",
+            "admin:/catalog/blueprints/{id}/product-resolution-rules"
+          ]
+        },
+        {
+          "id": "catalog-item",
+          "task": "Create one T-shirt item from that model, put it in a category, add a picture address, and publish it. Then find it as a shopper in app marketplace.",
+          "pages": [
+            "admin:/catalog/catalog-items",
+            "admin:/catalog/catalog-items/{id}",
+            "admin:/catalog/catalog-items/{id}/blueprint",
+            "admin:/catalog/catalog-items/{id}/categories",
+            "admin:/catalog/catalog-items/{id}/fields",
+            "admin:/catalog/catalog-items/{id}/publish",
+            "marketplace:/search",
+            "marketplace:/items/{slug}"
+          ]
+        },
+        {
+          "id": "catalog-item-edit",
+          "task": "Correct its title and add a tag.",
+          "pages": ["admin:/catalog/catalog-items/{id}"]
+        },
+        {
+          "id": "catalog-item-archive",
+          "task": "Take it out of the shop again.",
+          "pages": ["admin:/catalog/catalog-items/{id}"]
+        },
+        {
+          "id": "catalog-category",
+          "task": "Create a category below an existing one, rename it, and remove it.",
+          "pages": ["admin:/catalog/categories", "admin:/catalog/categories/{id}"]
+        },
+        {
+          "id": "catalog-reference",
+          "task": "Add a new set to the reference data with its code and release date.",
+          "pages": [
+            "admin:/catalog/reference-types",
+            "admin:/catalog/reference-types/{id}",
+            "admin:/catalog/reference-records",
+            "admin:/catalog/reference-records/new",
+            "admin:/catalog/reference-records/{id}",
+            "admin:/catalog/reference-records/{id}/edit"
+          ]
+        },
+        {
+          "id": "catalog-bulk",
+          "task": "Change several draft or test records at once.",
+          "pages": [
+            "admin:/catalog/catalog-items/bulk",
+            "admin:/catalog/catalog-items/drafts",
+            "admin:/catalog/blueprints/bulk",
+            "admin:/catalog/categories/bulk",
+            "admin:/catalog/components/bulk",
+            "admin:/catalog/dimensions/bulk",
+            "admin:/catalog/fields/bulk",
+            "admin:/catalog/reference-records/bulk",
+            "admin:/catalog/reference-types/bulk"
+          ]
+        },
+        {
+          "id": "catalog-provider",
+          "task": "Find whether card data can be imported right now and what is waiting for a decision.",
+          "pages": [
+            "admin:/catalog/integrations",
+            "admin:/catalog/integrations/health",
+            "admin:/catalog/integrations/governance",
+            "admin:/catalog/integrations/settings"
+          ]
+        },
+        {
+          "id": "catalog-candidate",
+          "task": "Take one decision about an imported record that waits for review.",
+          "pages": [
+            "admin:/catalog/integrations",
+            "admin:/catalog/integrations/evidence/{id}",
+            "admin:/catalog/source-observations/{id}",
+            "admin:/catalog/scopes/attention/review"
+          ]
+        },
+        {
+          "id": "catalog-coverage",
+          "task": "Find which set is missing cards.",
+          "pages": ["admin:/catalog/scope-coverage", "admin:/catalog/scope-coverage/{id}"]
+        },
+        {
+          "id": "catalog-component",
+          "task": "Two models share the same details. Define the details once and use them in both.",
+          "pages": [
+            "admin:/catalog/components",
+            "admin:/catalog/components/{id}",
+            "admin:/catalog/components/{id}/dimension-rules",
+            "admin:/catalog/components/{id}/field-rules",
+            "admin:/catalog/blueprints/{id}/components"
+          ]
+        },
+        {
+          "id": "catalog-titles",
+          "task": "Change how the title of a kind of item is put together, and check it on one item.",
+          "pages": ["admin:/catalog/display-templates", "admin:/catalog/display-templates/{id}"]
+        },
+        {
+          "id": "catalog-contents",
+          "task": "A box holds other items. Record what is in it.",
+          "pages": ["admin:/catalog/catalog-items/{id}/contents"]
+        },
+        {
+          "id": "catalog-scopes",
+          "task": "Find a set whose card data should be imported, look at what an import would bring, and propose a set that is missing.",
+          "pages": [
+            "admin:/catalog/scopes",
+            "admin:/catalog/scopes/{id}",
+            "admin:/catalog/scopes/proposed",
+            "admin:/catalog/scopes/sync-batches",
+            "admin:/catalog/integrations/import-preview"
+          ]
+        },
+        {
+          "id": "catalog-provider-profile",
+          "task": "Look at how one provider's data is turned into items, and prepare a change without making it active.",
+          "pages": ["admin:/catalog/providers/{key}"]
+        }
+      ]
+    },
+    "admin-platform": {
+      "who": "Staff who run growth and the platform, on desktop; the first two on a tablet.",
+      "workflows": [
+        {
+          "id": "growth-announcement",
+          "task": "Announce free shipping week on the public site for this week, check it on app `public`, then take it down.",
+          "pages": ["admin:/growth", "admin:/growth/promo-bar", "public:/"]
+        },
+        {
+          "id": "growth-waitlist",
+          "task": "Find who asked for early access and get the list as a file.",
+          "pages": ["admin:/growth/waitlist", "admin:/growth/waitlist/export"]
+        },
+        {
+          "id": "growth-shopping",
+          "task": "Find which listings are kept out of Google Shopping and why.",
+          "pages": ["admin:/growth/google-shopping"]
+        },
+        {
+          "id": "growth-campaigns",
+          "task": "Find which campaign brought the most visitors.",
+          "pages": ["admin:/growth/campaign-analytics"]
+        },
+        {
+          "id": "platform-attention",
+          "task": "Find what needs a human now and work on the most severe item.",
+          "pages": ["admin:/", "admin:/platform/operations-attention"]
+        },
+        {
+          "id": "platform-policy",
+          "task": "Change how many hours support has for a damaged-product case, starting next month.",
+          "pages": ["admin:/platform/policy-console", "admin:/platform/policy-console/{policy_key}"]
+        },
+        {
+          "id": "platform-evidence",
+          "task": "Find which photos a seller must add for an expensive card, and change nothing.",
+          "pages": ["admin:/platform/listing-evidence-policy"]
+        },
+        {
+          "id": "platform-projections",
+          "task": "Find whether any data view is behind, and rebuild one that is safe to rebuild.",
+          "pages": ["admin:/platform", "admin:/platform/projections", "admin:/platform/projections/reference"]
+        },
+        {
+          "id": "platform-connections",
+          "task": "Find whether every outside service has working credentials.",
+          "pages": ["admin:/platform/provider-connections"]
+        },
+        {
+          "id": "platform-numbers",
+          "task": "Report the sales value and number of trades of the last 30 days.",
+          "pages": ["admin:/platform/insights/ops-dashboard"]
+        },
+        {
+          "id": "platform-offers",
+          "task": "Find how the offers business is doing.",
+          "pages": ["admin:/platform/insights/offer-economics"]
+        },
+        {
+          "id": "platform-ebay-deletion",
+          "task": "An eBay user asked to have their data deleted. Find how that is handled and its status.",
+          "pages": ["admin:/support/ebay-account-deletion"]
+        },
+        {
+          "id": "platform-csat",
+          "task": "Find how satisfied buyers were with support and export it.",
+          "pages": ["admin:/support/csat"]
+        }
+      ]
+    }
+  },
+  "pagesWithoutWorkflow": {
+    "marketplace:/account/payouts": "An older address that leads to the page that replaced it.",
+    "marketplace:/account/payouts/{id}": "An older address that leads to the page that replaced it.",
+    "marketplace:/account/payouts/setup": "An older address that leads to the page that replaced it.",
+    "marketplace:/account/product-alerts": "An older address that leads to the page that replaced it.",
+    "marketplace:/account/settlement": "An older address that leads to the page that replaced it.",
+    "marketplace:/account/wallet/adjustments/{reference}": "An older address that leads to the page that replaced it.",
+    "marketplace:/account/cart/delivered": "A part of a page, read again by itself.",
+    "marketplace:/account/channels/{id}/extension-pairing": "A part of a page, read again by itself.",
+    "marketplace:/account/desk/money/add/{id}/status": "A part of a page, read again by itself.",
+    "marketplace:/account/payments/{id}/status": "A part of a page, read again by itself.",
+    "marketplace:/checkout/payments/{id}/status": "A part of a page, read again by itself.",
+    "marketplace:/search/suggest": "A part of a page, read again by itself.",
+    "marketplace:/fake-cdn/assets/{name}": "A file or answer for a browser or search engine, not a page.",
+    "marketplace:/offline": "A file or answer for a browser or search engine, not a page.",
+    "marketplace:/api/auth/social/{provider}/{step}": "A step of signing in or connecting that sends the person on.",
+    "marketplace:/channels/ebay/callback": "A step of signing in or connecting that sends the person on.",
+    "marketplace:/channels/ebay/declined": "A step of signing in or connecting that sends the person on.",
+    "admin:/catalog/sign-in": "An older address that leads to the page that replaced it.",
+    "admin:/commerce/terms/accounts/{account_id}/agreements/new": "An older address that leads to the page that replaced it.",
+    "admin:/commerce/terms/agreements": "An older address that leads to the page that replaced it.",
+    "admin:/commerce/terms/agreements/{id}": "An older address that leads to the page that replaced it.",
+    "admin:/commerce/terms/schedules": "An older address that leads to the page that replaced it.",
+    "admin:/commerce/terms/schedules/{id}": "An older address that leads to the page that replaced it.",
+    "admin:/offline": "A file or answer for a browser or search engine, not a page.",
+    "admin:/support/platform-feedback/export": "A file or answer for a browser or search engine, not a page.",
+    "admin:/support/requests/{id}/attachments/{attachment}": "A file or answer for a browser or search engine, not a page.",
+    "admin:/access/account-select": "Signing in to the admin site, which every admin workflow starts with.",
+    "admin:/access/sign-in": "Signing in to the admin site, which every admin workflow starts with.",
+    "admin:/access/sign-in/magic": "Signing in to the admin site, which every admin workflow starts with.",
+    "admin:/api/auth/admin/pilot/social/google/start": "A step of signing in or connecting that sends the person on.",
+    "admin:/api/auth/social/{provider}/{step}": "A step of signing in or connecting that sends the person on.",
+    "public:/buyer-protection": "An older address that leads to the page that replaced it.",
+    "public:/seller-fees": "An older address that leads to the page that replaced it."
+  }
+}

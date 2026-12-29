@@ -54,7 +54,7 @@ export const agentConnectorTermsPolicyArtifact: PublicPolicyArtifact<
         productTruthRefs: [
           "docs/architecture/ucp-agent-commerce.md:5-21,59-63",
           "docs/api/agent-connectors.md:3-10",
-          "infrastructure/platform-runtime/mcp-contracts.ts:100-117,137-147",
+          "infrastructure/platform-runtime/mcp-contracts.ts:102-119,139-149",
         ],
         openQuestions: [
           "How should qualified counsel define the parties, covered automation, and document precedence without implying that every API, tool, or resource is available?",
@@ -82,7 +82,7 @@ export const agentConnectorTermsPolicyArtifact: PublicPolicyArtifact<
           "State the shipped Account and permission attribution boundary while leaving the extent of principal responsibility and liability unresolved.",
         decisionRefs: [6817, 7223],
         productTruthRefs: [
-          "infrastructure/platform-runtime/mcp-contracts.ts:166-192,262-297",
+          "infrastructure/platform-runtime/mcp-contracts.ts:168-194,264-299",
           "bounded-contexts/public-presence/features/developer-portal/domain/articles/agent-authentication.en.md:22-24,50-60,75-77",
           "bounded-contexts/identity/GLOSSARY.md:168-218",
         ],
@@ -107,7 +107,7 @@ export const agentConnectorTermsPolicyArtifact: PublicPolicyArtifact<
         productTruthRefs: [
           "docs/api/agent-connectors.md:18",
           "bounded-contexts/public-presence/features/developer-portal/domain/articles/agent-authentication.en.md:24-60",
-          "infrastructure/platform-runtime/mcp-contracts.ts:156-190",
+          "infrastructure/platform-runtime/mcp-contracts.ts:158-192",
         ],
         openQuestions: [
           "What credential-protection duties and consequences for attempting unauthorized access should qualified counsel state, and how should those terms avoid guaranteeing a broader surface than the implementation provides?",
@@ -151,7 +151,7 @@ export const agentConnectorTermsPolicyArtifact: PublicPolicyArtifact<
           "Bound the current data proposition to returned documented tool data and leave downstream-use restrictions to counsel.",
         decisionRefs: [7223],
         productTruthRefs: [
-          "infrastructure/platform-runtime/mcp-contracts.ts:100-117,137-147",
+          "infrastructure/platform-runtime/mcp-contracts.ts:102-119,139-149",
           "docs/architecture/ucp-agent-commerce.md:29-31,35-46,61-63",
           "bounded-contexts/public-presence/features/developer-portal/domain/articles/agent-authentication.en.md:58-73",
         ],
@@ -176,7 +176,7 @@ export const agentConnectorTermsPolicyArtifact: PublicPolicyArtifact<
         decisionRefs: [7223],
         productTruthRefs: [
           "docs/architecture/ucp-agent-commerce.md:17-21,48-75,83-89",
-          "infrastructure/platform-runtime/mcp-contracts.ts:156-236",
+          "infrastructure/platform-runtime/mcp-contracts.ts:158-238",
           "infrastructure/platform-runtime/agent-guardrails.ts:208-319",
         ],
         openQuestions: [
@@ -200,7 +200,7 @@ export const agentConnectorTermsPolicyArtifact: PublicPolicyArtifact<
         decisionRefs: [6817, 7223],
         productTruthRefs: [
           "docs/architecture/ucp-agent-commerce.md:11-15,83-87",
-          "infrastructure/platform-runtime/mcp-contracts.ts:156-236",
+          "infrastructure/platform-runtime/mcp-contracts.ts:158-238",
           "infrastructure/platform-runtime/agent-guardrails.ts:181-319",
         ],
         openQuestions: [

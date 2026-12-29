@@ -24,7 +24,7 @@ import {
 
 const sellerAttentionQueueOutputSchema = objectSchema(
   {
-    items: arrayProperty("Seller Desk work ordered by the canonical attention policy.", {
+    items: arrayProperty("Seller Desk work ordered by the canonical attention policy. At most the first 100 items.", {
       type: "object",
       description: "One account-owned item that needs seller attention.",
       additionalProperties: true,
@@ -63,7 +63,8 @@ const sellerAttentionQueueOutputSchema = objectSchema(
     }),
     rollup: {
       type: "object",
-      description: "Counts derived from the returned items.",
+      description:
+        "Counts of the work that could be read, including items past the first 100. An unavailable source counts as 0.",
       additionalProperties: true,
       required: ["total", "bySeverity", "bySource"],
       properties: {
@@ -80,7 +81,12 @@ const sellerAttentionQueueOutputSchema = objectSchema(
       properties: {
         id: stringProperty("Attention source identifier."),
         status: stringProperty("Source availability.", ["available", "unavailable"]),
-        itemCount: integerProperty("Items contributed by the source."),
+        itemCount: integerProperty("Items the source has."),
+        reason: stringProperty("Why the source is unavailable."),
+        reasonCode: stringProperty(
+          "Present when the source is unavailable: the caller has no permission to view it, or reading it failed and can be tried again.",
+          ["permission-required", "read-failed"],
+        ),
       },
     }),
     degraded: booleanProperty("Whether any attention source was unavailable."),
@@ -542,7 +548,7 @@ export const marketplaceService = {
         "marketplace",
         "get-seller-attention-queue",
         "Get Seller Attention Queue",
-        "Read the same aggregated, work-ordered attention queue used by the Seller Desk home.",
+        "Read the seller's attention queue in the Seller Desk's order. Work the caller has no permission to view is left out, and its source is reported as unavailable.",
         "listings.view",
         objectSchema({ accountId: stringProperty("Authenticated seller account scope.") }, ["accountId"]),
         "seller-attention-queue",
@@ -684,7 +690,10 @@ export const marketplaceService = {
           ["accountId"],
         ),
         "listing",
-        ["Use before listing price or publication changes."],
+        [
+          "Use before listing price or publication changes.",
+          "catalog_picture is the catalog's reference picture of the item, never a photo of the seller's item. The seller's own photos are in evidence.",
+        ],
       ),
       availability: "available",
     },
@@ -705,7 +714,10 @@ export const marketplaceService = {
           ["accountId"],
         ),
         "seller-insights",
-        ["Use before repricing, listing maintenance, or seller workflow recommendations."],
+        [
+          "Use before repricing, listing maintenance, or seller workflow recommendations.",
+          "catalog_picture is the catalog's reference picture of the item, never a photo of the seller's item. The seller's own photos are in evidence.",
+        ],
       ),
       availability: "available",
     },

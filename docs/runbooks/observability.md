@@ -45,8 +45,8 @@ The application must continue serving traffic if telemetry export is unavailable
 
 ## Signals
 
-- Traces: Hono requests, Node HTTP/fetch/pg auto-instrumentation, event-store operations, projection/subscription runs, and worker loops.
-- Metrics: request count/duration, event-store operation count/duration, projection/subscription run count/duration, worker run count/duration, read-after-write projection freshness count/duration/pending lag, post-write consistency outcome counts, Catalog integration option-query/job counts, and UCP operation/security/idempotency counts.
+- Traces: Hono requests, Node HTTP/fetch/pg auto-instrumentation, and event-store operations. A database query gets a span only inside one of those, so the worker's own queries get none.
+- Metrics: request count/duration, event-store operation count/duration, whether a worker is trying to complete a pass of each projection group and when the group last progressed, read-after-write projection freshness count/duration/pending lag, post-write consistency outcome counts, Catalog integration option-query/job counts, and UCP operation/security/idempotency counts.
 - Logs: JSON stdout with `traceId` and `spanId` when an active span exists. The shared logger also exports sanitized structured logs to OTLP `/v1/logs` when observability is enabled. Local dev can also mirror logs to JSONL when `LOG_FILE_PATH` is set so the Collector can tail them into Loki.
 
 Do not log request bodies, cookies, authorization headers, provider secrets, emails, addresses, card data, or raw customer payloads.
@@ -59,14 +59,15 @@ When replacing a file-provisioned Grafana alert rule UID, keep a matching `delet
 Starter alerts intentionally stay low-noise:
 
 - elevated API 5xx rate;
-- projection or subscription failures;
+- projections and reactions that keep trying without progress ([Stalled Pass Alert](./projection-operations.md#stalled-pass-alert));
 - Checkout projection freshness p95/p99 SLO breaches;
 - Checkout projection freshness timeout-rate breaches;
 - missing read-after-write receipt or target-context regressions for critical Checkout session reads;
 - target-context fallback on critical Checkout session reads when no documented rollback is active;
 - pending projection freshness rows with sanitized last-error presence;
 - UCP signature verification failures;
-- UCP idempotency conflicts.
+- UCP idempotency conflicts;
+- no worker running projections in staging or in production ([Missing Worker Alert](./projection-operations.md#missing-worker-alert)).
 
 Add SLO burn-rate alerts only after production traffic establishes realistic latency and availability baselines.
 
@@ -92,8 +93,6 @@ Use Grafana for telemetry questions: request rates, latency, projection freshnes
 - Production Projection Wake Pipeline dashboard: `https://grafana.chasesets.com/d/chase-sets-projection-wake-pipeline/projection-wake-pipeline`
 - Production Catalog Integration Control Plane dashboard: `https://grafana.chasesets.com/d/chase-sets-catalog-control-plane/catalog-integration-control-plane`
 - Production Projection Operations: `https://admin.chasesets.com/platform/projections`
-
-For an authorized read-only production web memory observation, after the workflow lands the host dispatches `gh workflow run platform-production-memory-probe.yml --repo chase-sets/chase-sets --ref main -f confirm="capture production web memory"`. This independent, protected-production workflow reads only the fixed marketplace/public-web inventory, kubelet summaries, selected-pod event context and 15-minute Prometheus history; its existing credentials remain powerful, not read-only credentials. Bind the exact dispatch by workflow, SHA, time and actor, then its run ID/attempt and executed `capture` job / `collect` step; refuse ambiguous or latest-green selection. Download `production-memory-probe-<run-id>-<attempt>` and logs before inspection, hash `capture.json`, reconcile its tooling SHA/run/attempt with the executed job, and record observed image digests, capture start/end, completeness, risk flags and unknown reasons. The public-safe artifact retains no raw provider output; retention is 14 days. A missing current identity, limit, usage, Kubernetes API failure or exhausted bound is incomplete and exits nonzero while preserving validated observations; missing history, termination or event context is explicitly unknown, never safety. `near` means at least 80% of a positive limit; below-threshold or zero usage is not health, young-container `startedAt` matters, and expired or garbage-collected eviction evidence is unknown. History without exact instance identity is unavailable, and the 15-minute maximum is not a longer-term peak. Immediately report near-limit/OOM flags to the host without remediation. The host's post-landing capture and artifact check, not fixtures, endpoint existence or an enclosing green run, admits investigation; retain the capture-time projection and recapture if investigation starts over 24 hours after capture or after a later production deploy. A missing credential/read/environment admission returns its named gap without alternate credentials or privilege expansion; cleanup deletes the temporary 0600 kubeconfig (doctl token lifetime is 900 seconds, deletion is not revocation).
 
 Grafana access requirements:
 
@@ -170,11 +169,15 @@ count by (deployment_environment, k8s_cluster_name) (kube_node_status_condition{
 
 Also query one application metric, log stream, and trace from each environment using `deployment_environment` / `deployment.environment`. Test the provisioned email contact path once with an `environment=staging` test alert and once with `environment=production`; retain the Grafana notification result and SMTP acceptance timestamp without recording recipient addresses or credentials.
 
+The scrape keeps the `deployment_environment` that each environment's collector sent (`honor_labels` in `prometheus.yml`). On the shared host, a change to that file takes effect only after `docker compose restart prometheus`, because `docker compose up -d` does not restart a container when only a mounted file changed. Samples stored before `honor_labels` was applied carry the environment as `exported_deployment_environment` and `deployment_environment="shared"`.
+
 ### Shared Host Reconciliation
 
-The retained host is Droplet `577048531` with volume `chase-sets-observability-data`. Its Terraform lifecycle ignores first-boot `user_data` so a config change cannot replace the host. Reconcile `/opt/chase-sets-observability` in place over the approved SSH path, preserve the existing `.env` and Caddy tokens, validate `docker compose config`, then run `docker compose up -d --remove-orphans`. Confirm the diagnostics endpoint and Grafana health after every reconciliation.
+The retained host is Droplet `577048531` with volume `chase-sets-observability-data`. Its Terraform lifecycle ignores first-boot `user_data` so a config change cannot replace the host. Reconcile `/opt/chase-sets-observability` in place over the approved SSH path, preserve the existing `.env` and Caddy tokens, validate `docker compose config`, then run `docker compose up -d --remove-orphans`. That command does not restart a container when only a mounted file changed, and Grafana reads alert rules only when it starts. After changing files under `grafana/provisioning`, also run `docker compose restart grafana`. Confirm the diagnostics endpoint and Grafana health after every reconciliation, and that Grafana's alert rule list shows each new or changed rule.
 
-Before planning `observability/shared.tfstate`, migrate the retained production resources and their production DNS records from the old production state, then import the three staging DNS records into the shared state. Pull and archive both source states before any state move. A shared-state plan is acceptable only when it retains Droplet `577048531`, retains its volume, changes staging aliases in place to the survivor address, and contains no replacement, detach, or deletion beyond an explicitly authorized post-acceptance cleanup.
+No workflow updates this host. Merging or releasing a rule change leaves the running rules as they were until an operator does this.
+
+`observability/shared.tfstate` holds the retained production resources, their production DNS records and the three staging DNS records. A shared-state plan is acceptable only when it retains Droplet `577048531`, retains its volume, changes staging aliases in place to the survivor address, and contains no replacement, detach, or deletion beyond an explicitly authorized post-acceptance cleanup.
 
 After live telemetry and alert proof is complete, delete only the authorized staging Droplet and its attached staging volume, and verify backups are disabled on the survivor. If state access, SMTP credentials, recipient selection, or an API scope blocks proof, do not alter either stack; leave the remaining action on #4051 with the exact blocker.
 
@@ -184,10 +187,10 @@ Post-write consistency metrics use `chase_sets_post_write_consistency_events_tot
 
 ## Projection Freshness Queries
 
-Use the `Projection Freshness` dashboard first during guest Buy Now or other read-after-write incidents. These starter PromQL queries match the #1075 SLO contract:
+Use the `Projection Freshness` dashboard first during guest Buy Now or other read-after-write incidents. These starter PromQL queries match the #1075 SLO contract. The collector appends the unit to exported names, so a histogram recorded as `..._ms` is queried as `..._ms_milliseconds_bucket`:
 
 ```promql
-histogram_quantile(0.95, sum by (le) (rate(chase_sets_projection_freshness_wait_duration_ms_bucket{route_path="/account/checkout-sessions/:sessionId",target_context="checkout",projection="checkout.session-projection",source_context="checkout",outcome="fresh"}[30m])))
+histogram_quantile(0.95, sum by (le) (rate(chase_sets_projection_freshness_wait_duration_ms_milliseconds_bucket{route_path="/account/checkout-sessions/:sessionId",target_context="checkout",projection="checkout.session-projection",source_context="checkout",outcome="fresh"}[30m])))
 ```
 
 ```promql

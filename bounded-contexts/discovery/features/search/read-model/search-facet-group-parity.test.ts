@@ -23,20 +23,18 @@ function fixture(
   summaries: readonly ReturnType<typeof summary>[],
   empty: readonly string[] = [],
 ) {
+  const rows = (id: string) =>
+    empty.includes(id)
+      ? []
+      : [
+          { id: "chosen", label: "Chosen", count: 0 },
+          { id: "other", label: "Other", count: 3 },
+        ];
   return {
     name,
     request,
-    summaries,
-    returned: summaries.map(({ kind, id }) => ({
-      kind,
-      id,
-      rows: empty.includes(id)
-        ? []
-        : [
-            { id: "chosen", label: "Chosen", count: 0 },
-            { id: "other", label: "Other", count: 3 },
-          ],
-    })),
+    summaries: summaries.map((row) => ({ ...row, top_values: rows(row.id) })),
+    returned: summaries.map(({ kind, id }) => ({ kind, id, rows: rows(id) })),
   };
 }
 
@@ -67,6 +65,15 @@ const fixtures = [
     { fieldFilters: many.map(({ id }) => ({ fieldId: id, value: "chosen" })) },
     [...many, summary("reference", "another", "Series")],
   ),
+  fixture(
+    "a dimension's options are read apart while another option is selected; other groups are not",
+    { dimensionFilters: [{ dimensionId: "form", optionId: "raw" }] },
+    [summary("dimension", "form"), summary("dimension", "grade"), summary("reference", "set"), summary("field", "sku")],
+  ),
+  fixture("stock alone reads every dimension's options apart", { inStock: true }, [
+    summary("dimension", "form"),
+    summary("reference", "set"),
+  ]),
   fixture("labels and then ids use the incumbent locale; exact collation ties retain input order", {}, [
     summary("field", "zz", "Zulu"),
     summary("field", "ab", "Accent"),
@@ -107,8 +114,10 @@ async function observe(input: Fixture): Promise<Result> {
       if (canonical.startsWith("SELECT * FROM ( SELECT 'field'::text AS kind,")) {
         return { rows: [...input.summaries] as Row[] };
       }
-      if (canonical.startsWith("WITH facet_values AS (")) {
-        const idColumn = /^WITH facet_values AS \( SELECT facet\.value->>'[^']+' AS (\w+),/.exec(canonical)?.[1];
+      if (/^WITH (facet_values|catalog_options) AS /.test(canonical)) {
+        const idColumn = canonical.startsWith("WITH catalog_options")
+          ? "option_id"
+          : /^WITH facet_values AS \( SELECT facet\.value->>'[^']+' AS (\w+),/.exec(canonical)?.[1];
         assert(idColumn, input.name);
         const kind = columns[idColumn];
         const id = bindings.at(-2);
@@ -181,52 +190,50 @@ function compare(actual: readonly Result[], expected: readonly Result[]) {
 }
 
 it("selects before capping, then orders for output without replacing empty groups", async () => {
-  const [capped, selected, ties, empty, icu4x, systemIcu] = await incumbentGroups();
-  assert(capped && selected && ties && empty && icu4x && systemIcu);
-  expect(capped.reads).toHaveLength(10);
-  expect(capped.reads.slice(0, 2)).toEqual([
+  const [capped, selected, dimensions, stocked, ties, empty, icu4x, systemIcu] = await incumbentGroups();
+  assert(capped && selected && dimensions && stocked && ties && empty && icu4x && systemIcu);
+  const ids = ({ facets }: Result) => facets.map(({ id }) => id);
+  // Only a selected group is read apart. One of the ten chosen has no values and is not replaced.
+  expect(capped.reads).toEqual([
     ["reference", "low"],
     ["field", "cross"],
   ]);
-  expect(capped.reads.slice(2, 5)).toEqual([
-    ["field", "high"],
-    ["field", "medium"],
-    ["field", "third"],
-  ]);
   expect(capped.facets).toHaveLength(9);
-  expect(capped.facets[0]?.id).toBe("medium");
+  expect(ids(capped).slice(0, 2)).toEqual(["medium", "third"]);
+  expect(ids(capped)).not.toContain("high");
+  expect(dimensions.reads).toEqual([
+    ["dimension", "form"],
+    ["dimension", "grade"],
+  ]);
+  expect(ids(dimensions)).toHaveLength(4);
+  expect(stocked.reads).toEqual([["dimension", "form"]]);
   expect(capped.facets.find(({ id, kind }) => id === "cross" && kind === "field")?.values[0]?.selected).toBe(true);
   expect(capped.facets.find(({ id, kind }) => id === "cross" && kind === "reference")?.values[0]?.selected).toBe(false);
   expect(selected.reads).toHaveLength(12);
   expect(selected.reads.some(([, id]) => id === "another")).toBe(false);
-  expect(ties.reads.slice(0, 2)).toEqual([
-    ["field", "more-coverage"],
-    ["field", "more-distinct"],
-  ]);
-  const rankCase = fixtures[2];
+  expect(ties.reads).toEqual([]);
+  expect(ids(ties).slice(0, 2)).toEqual(["more-coverage", "more-distinct"]);
+  const rankCase = fixtures[4];
   assert(rankCase);
   const localeRanks = ranks(rankCase);
   const byteRanks = ranks(rankCase, (left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right)));
   expect(localeRanks["e\u0301"]).toBe(localeRanks["é"]);
   assert.notDeepEqual(localeRanks, byteRanks);
-  expect(ties.reads.filter(([, id]) => id === "é" || id === "e\u0301")).toEqual([
-    ["field", "e\u0301"],
-    ["field", "é"],
-  ]);
+  expect(ids(ties).filter((id) => id === "é" || id === "e\u0301")).toEqual(["e\u0301", "é"]);
   expect(empty).toEqual({ reads: [], facets: [] });
   for (const [outcome, id] of [
     [icu4x, "node-first"],
     [systemIcu, "new-unicode-letter"],
   ] as const) {
-    expect(outcome.reads).toHaveLength(10);
-    expect(outcome.reads.at(-1)).toEqual(["field", id]);
+    expect(outcome.facets).toHaveLength(10);
+    expect(outcome.facets.at(-1)?.id).toBe(id);
   }
 });
 
 it("refuses cap, backfill, collation-tie and read-order regressions", async () => {
   const oracle = await incumbentGroups();
   compare(oracle, oracle);
-  const [capped, selected, ties] = oracle;
+  const [capped, selected, , , ties] = oracle;
   assert(capped && selected && ties);
   const reject = (index: number, result: Result) =>
     assert.throws(() =>
@@ -237,7 +244,7 @@ it("refuses cap, backfill, collation-tie and read-order regressions", async () =
     );
   reject(1, { ...selected, reads: selected.reads.slice(0, 10) });
   reject(0, { ...capped, reads: [...capped.reads, ["field", "plain-4"]] });
-  reject(2, { ...ties, reads: [...ties.reads].sort((a, b) => Buffer.compare(Buffer.from(a[1]), Buffer.from(b[1]))) });
+  reject(4, { ...ties, facets: [...ties.facets].sort((a, b) => Buffer.compare(Buffer.from(a.id), Buffer.from(b.id))) });
   reject(0, { ...capped, facets: [...capped.facets].reverse() });
 
   const pairs = collationPairs();

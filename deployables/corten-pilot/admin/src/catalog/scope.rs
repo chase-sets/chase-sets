@@ -9,6 +9,7 @@
 //! | `POST /catalog/scopes/{id}/coverage` | a mapping's accept, reject or revoke, or Accept all available |
 //! | `POST /catalog/scopes/{id}/coverage/propose` | Propose mapping (and accept it) |
 //! | `POST /catalog/scopes/{id}/publish` | Confirm canonical record |
+//! | `POST /catalog/scopes/{id}/review-jobs/{job_id}/cancel` | a candidate review job's cancel |
 //! | `POST /catalog/scopes/{id}/aliases` | an edition's alias candidate: accept, reject, revoke or defer |
 //!
 //! The scope, with its language editions and journey as the Catalog API composes them, is the
@@ -36,9 +37,9 @@ use serde_json::{Value, json};
 use super::{
     Sent,
     api::{
-        AliasCandidate, Catalog as _, Coverage, EditionLinkState, EditionSummary, JourneyCondition, JourneyOverview,
-        JourneyStage, JourneyStageKey, JourneyStageStatus, Kind, ReviewJob, ReviewJobs, ScopeJourney, ScopeRecord, Written,
-        under,
+        AliasCandidate, CandidateCounts, Catalog as _, Coverage, EditionLinkState, EditionSummary, JourneyCondition,
+        JourneyOverview, JourneyStage, JourneyStageKey, JourneyStageStatus, Kind, ReviewJob, ReviewJobs, ScopeJourney,
+        ScopeRecord, Written, under,
     },
     attention::AliasDone,
     command,
@@ -76,8 +77,8 @@ pub mod url {
         AliasRejected,
         AliasRevoked,
         AliasDeferred,
-        /// A command from the import-to-promotion section the API accepted, or the job it
-        /// cancelled (the daily workbench's words, `daily::Ran`).
+        /// A command from the import-to-promotion section the API accepted, or the import or
+        /// candidate review job cancelled (the daily workbench's words, `daily::Ran`).
         Queued,
         Cancelled,
     }
@@ -172,6 +173,12 @@ pub mod url {
         pub via: ViaQuery,
     }
 
+    #[route("/catalog/scopes/{id}/review-jobs/{job_id}/cancel", post = crate::catalog::scope::cancel_review_job)]
+    pub struct ScopeReviewJobCancel<'a> {
+        pub id: &'a str,
+        pub job_id: &'a str,
+    }
+
     /// An alias candidate's command (`alias.accept`, `alias.reject`, `alias.revoke`,
     /// `alias.defer`), its hash, and the reason a reject or revoke needs. `picked` are the boxes
     /// checked in the all-scopes review's bulk bar, one hash each, read with `alias_hashes`.
@@ -257,7 +264,11 @@ pub struct Journey {
     pub stages: Vec<Stage>,
     pub editions: usize,
     pub linked: usize,
+    /// Alias candidates that would link another language edition.
     pub pending: usize,
+    /// The scope's cards; none when the Catalog API does not count them yet.
+    pub cards: Option<CandidateCounts>,
+    pub complete: bool,
     pub promotion: Promotion,
     pub sync: Sync,
 }
@@ -282,7 +293,7 @@ pub struct Edition {
     pub accepted: Vec<AliasCandidate>,
 }
 
-/// The candidate review jobs: active, the latest failed, and a page of completed ones.
+/// The candidate review jobs: active, the latest failed or cancelled, and a page of completed ones.
 #[derive(Clone, Debug, Serialize, ToJson)]
 pub struct Jobs {
     pub active: Vec<ReviewJob>,
@@ -392,6 +403,8 @@ impl From<JourneyOverview> for Journey {
             editions: overview.edition_count,
             linked: overview.linked_edition_count,
             pending: overview.pending_candidate_count,
+            cards: overview.cards,
+            complete: overview.complete,
             promotion: overview.promotion_readiness,
             sync: overview.sync_freshness,
         }
@@ -740,6 +753,19 @@ pub(crate) async fn publish(
     answer(&req, &staff.viewer, &config, &headers, &id, sent, ScopeDone::CanonicalConfirmed, None, via).await
 }
 
+/// Cancels a candidate review job: the candidate in progress finishes and no later one starts.
+pub(crate) async fn cancel_review_job(
+    req: Req,
+    corten::Caller(staff): corten::Caller<Staff<CatalogAccess>>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Params(route): Params<crate::catalog::scope::url::ScopeReviewJobCancel<'_>>,
+) -> HtmlResult {
+    let rest = format!("/merge-candidate-bulk-jobs{}", under(&route.job_id, &["cancel"]));
+    let sent = command(&caller(&config, &headers, None), Method::POST, Kind::SourceObservations, &rest, None).await;
+    answer(&req, &staff.viewer, &config, &headers, &route.id, sent, ScopeDone::Cancelled, None, Via::Scope).await
+}
+
 /// An alias candidate's command (`handleAliasReviewCommand`). Defer writes nothing (the candidate
 /// stays pending), so it only says so.
 pub(crate) async fn aliases(
@@ -848,6 +874,7 @@ mod tests {
                 { "key": "jobs", "status": "complete" }, { "key": "candidates", "status": "current" },
                 { "key": "promotion", "status": "complete" },
             ], "editionCount": 2, "linkedEditionCount": 1, "pendingCandidateCount": 1,
+              "cards": { "total": 5, "ready": 1, "blocked": 2, "stale": 0, "promoted": 2 }, "complete": false,
               "promotionReadiness": "live", "syncFreshness": "fresh" },
         }))
         .unwrap()
@@ -865,9 +892,23 @@ mod tests {
         let journey = Journey::from(overview);
         assert_eq!((journey.condition, journey.editions, journey.linked, journey.pending), (Condition::Conflict, 2, 1, 1));
         assert_eq!((journey.promotion, journey.sync), (Promotion::Live, Sync::Fresh));
+        assert_eq!(journey.cards, Some(CandidateCounts { total: 5, ready: 1, blocked: 2, stale: 0, promoted: 2 }));
+        assert!(!journey.complete);
         let stages: Vec<(StageKey, StageStatus)> = journey.stages.iter().map(|s| (s.key, s.status)).collect();
         assert_eq!(stages[3], (StageKey::Candidates, StageStatus::Current));
         assert_eq!(stages.len(), 5);
+    }
+
+    /// During a release the page can read a Catalog API that does not count the cards yet.
+    #[test]
+    fn a_journey_without_card_counts_still_reads() {
+        let overview: JourneyOverview = serde_json::from_value(serde_json::json!({
+            "condition": "ready", "stages": [], "editionCount": 1, "linkedEditionCount": 1,
+            "pendingCandidateCount": 0, "promotionReadiness": "live", "syncFreshness": "fresh",
+        }))
+        .unwrap();
+        let journey = Journey::from(overview);
+        assert_eq!((journey.cards, journey.complete), (None, false));
     }
 
     #[test]

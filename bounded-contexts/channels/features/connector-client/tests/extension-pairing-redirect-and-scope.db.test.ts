@@ -189,6 +189,7 @@ describeDb("extension-pairing-redirect-and-scope", () => {
       reason: "work",
       pairing: 1,
       authority: expect.any(Function),
+      observe: expect.any(Function),
     });
     const workInput = vi.mocked(f.ports.transport.coordinate!).mock.calls[0][0];
     expect(await workInput.authority!()).toBe("paired-idle");

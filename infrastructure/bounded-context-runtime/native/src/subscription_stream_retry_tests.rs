@@ -315,6 +315,7 @@ fn retry(db: &mut Db<'_>, run: Run<'_>) -> Retry {
                 kind: match *error {
                     "poison" => SubscriptionHandlerFailureKind::Permanent,
                     "budget" => SubscriptionHandlerFailureKind::TransactionBudgetExceeded,
+                    "late" => SubscriptionHandlerFailureKind::OutOfTime,
                     _ => SubscriptionHandlerFailureKind::Transient,
                 },
                 message: "category mutation rejected",
@@ -548,6 +549,37 @@ fn an_incomplete_cascade_or_the_deadline_stops_with_the_stream_blocked() {
     assert_eq!(result, Ok(retried(Blocked(StillBlocked::Deadline), 1, 1)));
     assert_eq!(db.trace.last().unwrap(), "blocked");
     assert!(!db.trace.contains(&"apply 4".to_owned()));
+}
+
+#[test]
+fn an_event_out_of_time_is_not_recorded_and_blocks_the_stream_again() {
+    let events = [event(3, 10, "Changed"), event(4, 11, "Changed")];
+    let late = Outcome::Fail("late");
+    for (outcomes, state, applied, last) in [
+        (vec![(3, late)], StillBlocked::Transient, 0, "apply 3"),
+        (
+            vec![(3, Outcome::Apply), (4, late)],
+            StillBlocked::Deadline,
+            1,
+            "apply 4",
+        ),
+    ] {
+        let mut db = Db {
+            blocked: vec![Some(row(3, 11))],
+            outcomes: HashMap::from_iter(outcomes),
+            ..Default::default()
+        };
+        let run = Run {
+            events: &events,
+            ..Default::default()
+        };
+        let (result, _) = retry(&mut db, run);
+        assert_eq!(result, Ok(retried(Blocked(state), applied + 1, applied)));
+        assert_eq!(
+            db.trace[db.trace.len() - 3..],
+            [last, "rollback", "blocked"]
+        );
+    }
 }
 
 #[test]

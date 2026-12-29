@@ -103,16 +103,24 @@ export type CheckoutSessionServices = Readonly<{
     }>,
     context: EventStoreContext,
   ) => Promise<CheckoutSessionCreateResult>;
+  /**
+   * The words Checkout's catalog copy gives a product. Refuses a product that is unknown, inactive or
+   * does not match its options, as starting a session for it would.
+   */
+  describeCatalogLine: (
+    params: Readonly<{
+      catalogItemId: string;
+      productId: string;
+      selectedOptions: readonly { dimensionId: string; optionId: string }[];
+    }>,
+  ) => Promise<Readonly<{ itemTitle: string; itemSubtitle: string | null; productSummary: string | null }>>;
   createBuyNow: (
     params: Readonly<{
       accountId: AccountId;
       listingId: string;
       catalogItemId: string;
       productId: string;
-      itemTitle: string;
-      itemSubtitle: string | null;
       selectedOptions: readonly { dimensionId: string; optionId: string }[];
-      productSummary: string | null;
       quantity: number;
       fulfillmentMode?: "optimize" | "locked-listing";
       lockedListingId?: string | null;
@@ -133,10 +141,7 @@ export type CheckoutSessionServices = Readonly<{
       accountId: AccountId;
       catalogItemId: string;
       productId: string;
-      itemTitle: string;
-      itemSubtitle: string | null;
       selectedOptions: readonly { dimensionId: string; optionId: string }[];
-      productSummary: string | null;
       offerPriceAmount: string;
       offerPriceCurrencyCode: string;
       quantity: number;

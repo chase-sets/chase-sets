@@ -79,6 +79,16 @@ export type ResolvedListingTermsSession = Readonly<{
   quote: (amount: string) => ResolvedCommercialTerms;
 }>;
 
+/**
+ * What Commercial Terms has recorded for an account. `wait` means that the record a price would rest on is still to
+ * come: `account-terms` while the account has no row here, `fee-document` while the schedule or the account's own
+ * agreement states a share that is no whole number.
+ */
+export type RecordedListingTerms =
+  | Readonly<{ kind: "terms"; terms: ResolvedCommercialTerms }>
+  | Readonly<{ kind: "none" }>
+  | Readonly<{ kind: "wait"; reason: "account-terms" | "fee-document" }>;
+
 export type ResolvedPublicStandardCommercialTerms = Readonly<{
   accountType: CommercialAccountType;
   basisAmount: string;
@@ -99,6 +109,14 @@ export type CommercialTermsResolver = Readonly<{
       effectiveAt?: string;
     }>,
   ) => Promise<ResolvedCommercialTerms>;
+  /** For a caller that can wait: never asks Identity for an account that has no row here, unlike the other reads. */
+  resolveRecordedListingTerms: (
+    params: Readonly<{
+      accountId: string;
+      amount: string;
+      effectiveAt?: string;
+    }>,
+  ) => Promise<RecordedListingTerms>;
   resolveOrderTerms: (
     params: Readonly<{
       accountId: string;
@@ -321,13 +339,13 @@ async function resolveListingTermsBasis(
   ]);
 
   assert(schedule || agreement, `No active commercial terms were found for account ${params.accountId}.`);
+  // PostgreSQL returns the window's times as text such as "2026-07-01 14:00:00+00". As text that sorts before every
+  // ISO time on the same day, so the first and last day need the instants.
   const foundersWindowActive =
-    account.founders_window_started_at !== null &&
-    account.founders_window_started_at !== undefined &&
-    account.founders_window_ends_at !== null &&
-    account.founders_window_ends_at !== undefined &&
-    account.founders_window_started_at <= effectiveAt &&
-    account.founders_window_ends_at > effectiveAt;
+    !!account.founders_window_started_at &&
+    !!account.founders_window_ends_at &&
+    instantOf(account.founders_window_started_at, params.accountId) <= instantOf(effectiveAt, params.accountId) &&
+    instantOf(account.founders_window_ends_at, params.accountId) > instantOf(effectiveAt, params.accountId);
   assert(
     !foundersWindowActive ||
       (agreement?.marketplace_sales_fee_percentage_bps === 0 &&
@@ -351,6 +369,12 @@ async function resolveListingTermsBasis(
       schedule?.shipping_allowance_percentage_bps ??
       DEFAULT_SHIPPING_ALLOWANCE_PERCENTAGE_BPS,
   };
+}
+
+function instantOf(value: string, accountId: string): number {
+  const instant = Date.parse(value);
+  assert(!Number.isNaN(instant), `Founders window times are not readable for account ${accountId}.`);
+  return instant;
 }
 
 function quoteFromListingTermsBasis(basis: ListingTermsBasis, rawAmount: string): ResolvedCommercialTerms {
@@ -417,6 +441,46 @@ async function openListingTermsSession(
     resolvedAt: basis.resolvedAt,
     quote: (amount) => quoteFromListingTermsBasis(basis, amount),
   };
+}
+
+class AccountNotRecordedError extends Error {}
+
+const recordedAccountsOnly: CommercialTermsAccountSource = {
+  getAccount: async () => {
+    throw new AccountNotRecordedError();
+  },
+};
+
+async function resolveRecordedTerms(
+  db: PgQueryable,
+  params: Readonly<{
+    accountId: string;
+    amount: string;
+    effectiveAt?: string;
+  }>,
+): Promise<RecordedListingTerms> {
+  let basis: ListingTermsBasis;
+  try {
+    // An id of another form never has terms, so nothing waits for them.
+    commercialTermsAgreementPolicyKey(params.accountId);
+    basis = await resolveListingTermsBasis(db, recordedAccountsOnly, params);
+  } catch (error) {
+    if (error instanceof AccountNotRecordedError) return { kind: "wait", reason: "account-terms" };
+    if (error instanceof CommercialTermsDomainError) return { kind: "none" };
+    if (isUnreadableNumber(error)) return { kind: "wait", reason: "fee-document" };
+    throw error;
+  }
+  try {
+    return { kind: "terms", terms: quoteFromListingTermsBasis(basis, params.amount) };
+  } catch {
+    return { kind: "none" };
+  }
+}
+
+/** PostgreSQL could not read a stored share as a whole number, or it is too large for one. */
+function isUnreadableNumber(error: unknown): boolean {
+  const code = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined;
+  return code === "22P02" || code === "22003";
 }
 
 async function resolvePublicStandardTerms(
@@ -498,6 +562,7 @@ export function createCommercialTermsResolver(
 ): CommercialTermsResolver {
   return {
     resolveListingTerms: (params) => resolveTerms(deps.db, deps.accountSource, params),
+    resolveRecordedListingTerms: (params) => resolveRecordedTerms(deps.db, params),
     resolveOrderTerms: (params) => resolveTerms(deps.db, deps.accountSource, params),
     resolvePublicStandardListingTerms: (params) => resolvePublicStandardTerms(deps.db, params),
     openListingTermsSession: (params) => openListingTermsSession(deps.db, deps.accountSource, params),
@@ -529,6 +594,7 @@ export function createNoopCommercialTermsResolver(): CommercialTermsResolver {
 
   return {
     resolveListingTerms: resolve,
+    resolveRecordedListingTerms: async (params) => ({ kind: "terms", terms: await resolve(params) }),
     resolveOrderTerms: resolve,
     resolvePublicStandardListingTerms: async (params) => {
       const amount = normalizeMoneyAmount(params.amount, {

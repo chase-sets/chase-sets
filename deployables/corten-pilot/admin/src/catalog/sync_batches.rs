@@ -12,8 +12,8 @@
 //! Like admin-web's action, a refused or failed command is the page's banner, the form as it was
 //! sent. A queued or running batch's page is read again every two seconds (admin-web revalidates
 //! on the same interval), with or without JavaScript. The count commands send the browser's
-//! `Origin` and `Sec-Fetch-Site` as admin-web's client does: the API refuses a count command from
-//! another origin. admin-web's staging count-capture steps (the `countCapture` marker, a JSON
+//! `Origin` and `Sec-Fetch-Site`: the API refuses a count command from another origin.
+//! admin-web's staging count-capture steps (the `countCapture` marker, a JSON
 //! protocol for scripts/catalog-staging-count-lifecycle.mjs against admin-web on staging) are not
 //! served here.
 use std::time::Duration;
@@ -103,6 +103,10 @@ pub struct BatchInput {
     pub scrydex_request_limit: String,
     pub provider_failure_threshold: String,
     pub count_cap: String,
+    /// `true` to import again the scopes that are already imported.
+    pub import_again: String,
+    /// When the confirmed preview was made, so a confirm sent twice imports again once.
+    pub previewed_at: String,
     pub plan_fingerprint: String,
     pub quote_id: String,
     pub count_fingerprint: String,
@@ -128,6 +132,11 @@ impl BatchInput {
             count_cap: "0".into(),
             ..Default::default()
         }
+    }
+
+    /// The form for these scopes, by id, with the first form's budget.
+    pub fn for_scopes(ids: &[&str]) -> Self {
+        BatchInput { selection_mode: "ids".into(), scope_record_ids: ids.join(","), ..BatchInput::blank() }
     }
 
     /// The selection the form names (admin-web's `previewRequest`): explicit ids, comma-separated,
@@ -164,6 +173,19 @@ impl BatchInput {
             "creditedProviderRequestLimits": { "scrydex": number(&self.scrydex_request_limit, 0) },
             "providerFailureThreshold": number(&self.provider_failure_threshold, 3),
         })
+    }
+
+    pub fn imports_again(&self) -> bool {
+        self.import_again.trim() == "true"
+    }
+
+    /// What Preview sends, and Confirm with its plan. Importing again is named only when chosen.
+    fn request(&self) -> Value {
+        let mut body = json!({ "selection": self.selection(), "budget": self.budget() });
+        if self.imports_again() {
+            body["importAgain"] = json!(true);
+        }
+        body
     }
 }
 
@@ -282,6 +304,11 @@ pub struct ExcludedScope {
 pub struct Preview {
     pub selection: Selection,
     pub budget: Budget,
+    #[serde(default)]
+    pub import_again: bool,
+    /// Scopes whose every provider unit is already imported; absent from an API that does not say.
+    #[serde(default)]
+    pub already_imported_scopes: Option<u64>,
     pub plan_fingerprint: String,
     #[serde(default)]
     pub confirm_allowed: bool,
@@ -320,6 +347,8 @@ impl Preview {
             scrydex_rate_request_limit: of(&b.provider_request_limits, "scrydex", 0),
             scrydex_request_limit: of(&b.credited_provider_request_limits, "scrydex", 0),
             provider_failure_threshold: b.provider_failure_threshold.to_string(),
+            import_again: if self.import_again { "true".into() } else { String::new() },
+            previewed_at: self.resolved_at.clone(),
             ..Default::default()
         };
         match &self.selection {
@@ -360,6 +389,11 @@ pub struct Unit {
     /// The support-safe reason the unit's last attempt ended, if it failed or was cancelled.
     #[serde(default)]
     pub error_message: Option<String>,
+    /// Provider units its sync covered, and those already imported, whose provider was not asked.
+    #[serde(default)]
+    pub provider_unit_count: u64,
+    #[serde(default)]
+    pub skipped_provider_unit_count: u64,
 }
 
 /// A batch and its units (`ScopeSyncBatchSnapshot`).
@@ -502,13 +536,7 @@ impl Resolution {
     /// Preview resolved sets' fields: the resolved scopes with admin-web's fixed budget.
     pub fn preview_input(&self) -> BatchInput {
         let ids: Vec<&str> = self.resolved.iter().map(|r| r.scope_record_id.as_str()).collect();
-        BatchInput {
-            selection_mode: "ids".into(),
-            scope_record_ids: ids.join(","),
-            tcgdex_request_limit: "1000".into(),
-            scrydex_rate_request_limit: "1000".into(),
-            ..BatchInput::blank()
-        }
+        BatchInput::for_scopes(&ids)
     }
 }
 
@@ -531,7 +559,7 @@ impl Screen {
 }
 
 /// A request to the batch API, with the browser's `Origin` and `Sec-Fetch-Site`, which the count
-/// commands check (admin-web's `createCatalogRequestApiClient` sends both).
+/// commands check.
 fn request(caller: &Caller<'_>, headers: &HeaderMap, method: Method, rest: &str) -> reqwest::RequestBuilder {
     let mut req = caller.request(method, &format!("{PATH}{rest}"), CATALOG);
     for name in [header::ORIGIN.as_str(), "sec-fetch-site"] {
@@ -675,22 +703,23 @@ pub(crate) async fn act(
                 Err(error) => refused(&req, viewer, BatchInput::blank(), error),
             }
         }
-        "preview" => {
-            let body = json!({ "selection": input.selection(), "budget": input.budget() });
-            match post::<Preview>(&caller, &headers, "/preview", Some(body)).await {
-                Ok(preview) => {
-                    let mut screen = Screen::with(form());
-                    screen.preview = Some(preview);
-                    draw(&req, viewer, &screen, StatusCode::OK)
-                }
-                Err(error) => refused(&req, viewer, form(), error),
+        "preview" => match post::<Preview>(&caller, &headers, "/preview", Some(input.request())).await {
+            Ok(preview) => {
+                let mut screen = Screen::with(form());
+                screen.preview = Some(preview);
+                draw(&req, viewer, &screen, StatusCode::OK)
             }
-        }
+            Err(error) => refused(&req, viewer, form(), error),
+        },
         "confirm" => {
             let Some(plan) = required(&input.plan_fingerprint) else {
                 return incomplete(&req, viewer, form(), p.sync_plan_required());
             };
-            let body = json!({ "selection": input.selection(), "budget": input.budget(), "planFingerprint": plan });
+            let mut body = input.request();
+            body["planFingerprint"] = json!(plan);
+            if input.imports_again() {
+                body["previewedAt"] = json!(input.previewed_at);
+            }
             match post::<Batch>(&caller, &headers, "/confirm", Some(body)).await {
                 Ok(batch) => req.redirect(&url::SyncBatches::batch(&batch.batch_id)),
                 Err(error) => refused(&req, viewer, form(), error),

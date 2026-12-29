@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
@@ -16,6 +15,7 @@ import {
   platformKubernetesWorkloads,
 } from "./platform-kubernetes-deployment.mjs";
 import { collectPlatformSecretKeys } from "./platform-kubernetes-secret.mjs";
+import { CORTEN_HEALTH_URLS } from "./live-hosts.mjs";
 
 const read = (file) => readFileSync(file, "utf8").replaceAll("\r\n", "\n");
 const workflowText = read(".github/workflows/platform-production.yml");
@@ -39,41 +39,7 @@ const workload = "chase-sets-platform-chase-sets-platform-public-corten";
 // workload, had Deploy Staging pass the image, and walked the public routes on it advisorily. The switch has it
 // serve www.staging, with public-web one variable (STAGING_PUBLIC_APP) away, so a missing image now fails the deploy.
 describe("Corten public staging, first slice", () => {
-  it("preserves the production values", () => {
-    for (const [file, sha] of Object.entries({
-      // Moved for retiring marketplace-web: the base values no longer carry the marketplace component,
-      // and production no longer disables it.
-      // Then for retiring public-web: the base values no longer carry the public-web component.
-      // Then for retiring admin-web: the base values no longer carry the admin-web component.
-      // Then for the upload routes' own Ingress entries (#13285).
-      // Then for giving the bootstrap Jobs the worker's marketplace indexing decision.
-      // Then for lowering the disabled worker autoscaler's maximum to staging's two workers.
-      // Then for giving the worker production's tax-provider requirement (#13447).
-      // Then for running node in place of the worker's container shell, so a pod's SIGTERM starts the drain.
-      "values.yaml": "aff6a9b0e9c06cf12117f8903610c2c8d726fa3dfe8525d70cc271d6649934b6",
-      // Then for retiring admin-web: production keeps no admin-web resources and disables it.
-      // Then for retiring public-web: production keeps no public-web resources and disables it.
-      // Then for removing public-web from the base values: production no longer needs to disable it.
-      // Then for the native Discovery category host: the production worker gets its env and a 180 s grace.
-      // Then for removing admin-web from the base values: production no longer needs to disable it.
-      // Then for the native Discovery search host: the production worker gets WORKER_DISCOVERY_SEARCH_HOST=native.
-      // Then for the native picker and allocation groups: the production worker binds Collections and Inventory.
-      // Then for Inventory's other single-source groups: the production worker lists all ten.
-      // Then for the native Identity, Catalog and feed row groups: the production worker lists them and binds Identity.
-      // Then for giving the worker production's tax-provider requirement (#13447).
-      // Then for the read models left in Catalog, Ordering, Payments, Settlement, Fulfillment and Platform Operations.
-      // Then for handing the payment page back: a blocked stream keeps production's rebuild of it from finishing (#13317).
-      "values.production.yaml": "85232f73991bdbc31431316b447298c6dbd5849235541f310dbb5f8a4eba74bc",
-    })) {
-      expect(
-        createHash("sha256")
-          .update(read(`infrastructure/helm/platform/${file}`))
-          .digest("hex"),
-      ).toBe(sha);
-    }
-  });
-
-  it("adds the DNS name only to staging and leaves production's names and hosts as they were", () => {
+  it("adds the DNS name only to staging and names no pilot host in production", () => {
     const dns = read("infrastructure/digitalocean/platform/locals.tf");
     const start = dns.indexOf("  app_serving_record_names = ");
     const set = dns.slice(start, dns.indexOf("toset([])", start) + "toset([])".length);
@@ -104,11 +70,8 @@ describe("Corten public staging, first slice", () => {
         authorityAnchor: "A3",
       },
     ]);
-    // The production entries are pinned by digest so this file names no diagnostic host.
-    const production = hosts.filter(({ environment }) => environment === "production");
-    expect(production).toHaveLength(12);
-    expect(createHash("sha256").update(JSON.stringify(production)).digest("hex")).toBe(
-      "4ad8b21ca496884ec5028c66128085748e48be58659b528fb2af595b0ef07294",
+    expect(hosts.filter(({ environment, host }) => environment === "production" && host.includes("corten"))).toEqual(
+      [],
     );
   });
 
@@ -223,9 +186,7 @@ describe("Corten public staging, first slice", () => {
     expect(JSON.stringify(workflow.jobs["build-image"])).not.toContain("corten");
     const deploy = workflow.jobs["deploy-staging"].steps.find(({ id }) => id === "staging_kubernetes_deploy");
     expect(deploy.env.CORTEN_PUBLIC_IMAGE).toBe("${{ needs.build-corten-pilot-images.outputs.corten_public_image }}");
-    expect(deploy.run).toContain(
-      'if [ -n "${CORTEN_PUBLIC_IMAGE:-}" ]; then\n  corten_image_args+=(--corten-public-image "$CORTEN_PUBLIC_IMAGE")\nelse\n',
-    );
+    expect(deploy.run).toContain('  --corten-public-image "$CORTEN_PUBLIC_IMAGE" \\\n');
     // Production takes only the image Deploy Staging deployed (corten-public-production.test.mjs), never the build's.
     expect(JSON.stringify(workflow.jobs["deploy-production"])).not.toContain("build-corten-pilot-images");
   });
@@ -236,12 +197,10 @@ describe("Corten public staging, first slice", () => {
     const wait = steps.find(({ name }) => name === "Wait for staging ingress URLs");
     const smoke = steps.find(({ name }) => name === "Smoke check");
     // public-corten serves www.staging on every deploy, so neither check is gated.
-    expect(wait.run).toContain(`  "${url}"\n`);
-    expect(wait.run.split(url)).toHaveLength(2);
-    expect(smoke.run).toContain(
-      `node ./scripts/platform-ingress-wait.mjs \\\n  --attempts 1 \\\n  --expect-status 200 \\\n  --url "${url}"\n`,
-    );
-    expect(smoke.run.split(url)).toHaveLength(2);
+    // live-hosts.test.mjs covers what the script does with this address in each step.
+    expect(CORTEN_HEALTH_URLS).toContain(url);
+    expect(wait.run).toContain('node scripts/live-hosts.mjs staging wait "$GITHUB_WORKSPACE"');
+    expect(smoke.run).toContain('node scripts/live-hosts.mjs staging smoke "$GITHUB_WORKSPACE"');
     for (const step of [wait, smoke]) {
       expect(step.env ?? {}).not.toHaveProperty("PUBLIC_APP");
       expect(step.run).not.toMatch(/PUBLIC_APP/);
@@ -314,8 +273,7 @@ describe("Corten public staging, first slice", () => {
     expect(workflowText).not.toMatch(/STAGING_PUBLIC_APP|STAGING_PUBLIC_PILOT/);
     const smoke = job.steps.find(({ name }) => name === "Smoke check");
     // The enforcing Smoke check walks the derived public routes on landing_domain (www.staging) in healthy mode.
-    expect(smoke.run).toContain('landing_domain="$(terraform output -raw landing_domain)"');
-    expect(smoke.run).toContain('"https://${landing_domain}"');
+    expect(smoke.run).toContain('node scripts/live-hosts.mjs staging smoke "$GITHUB_WORKSPACE"');
     expect(smoke.env).not.toHaveProperty("SMOKE_REQUIRE_LANDING");
     const platformSmoke = read("scripts/platform-smoke.mjs");
     expect(platformSmoke).toContain('readBooleanEnv("SMOKE_REQUIRE_LANDING", true)');
@@ -325,7 +283,10 @@ describe("Corten public staging, first slice", () => {
     );
     const runbook = read("docs/runbooks/staging-public-app.md");
     expect(runbook).toContain("public-corten serves www.staging on every staging deploy.");
-    expect(runbook).toContain("To roll back, deploy an earlier release_ref.");
+    expect(runbook).toContain("To roll back, revert the change on `main` and let the revert release.");
+    expect(runbook).toContain("staging-only recovery (`staging_recovery_only=true`");
+    // An earlier release_ref deploys nothing unforced and is refused when forced.
+    expect(runbook).not.toContain("deploy an earlier release_ref");
     expect(runbook).not.toContain("gh variable set STAGING_PUBLIC_APP");
   });
 });

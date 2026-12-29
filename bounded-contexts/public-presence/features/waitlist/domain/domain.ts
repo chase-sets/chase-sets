@@ -12,19 +12,18 @@ import {
   normalizeWaitlistInventorySize,
   normalizeWaitlistStoreUrl,
   PublicPresenceDomainError,
-  stableWaitlistSignupId,
   type WaitlistGame,
   type WaitlistInterest,
   type WaitlistInventorySize,
   type WaitlistCommerceIntent,
   type WaitlistSource,
 } from "./common";
+import { isSyntheticWaitlistEmail } from "./synthetic-signup";
 
 /**
- * Wave-1 cohort quality signals, captured only when a signup expresses
- * sell/both intent. Never a condition of joining the waitlist -- every field
- * is optional and normalizes to its "unset" value rather than rejecting the
- * signup, matching `marketingConsentAcceptedAt`'s optional-consent shape.
+ * Wave-1 cohort quality signals, captured only when a signup expresses sell/both intent. Never a
+ * condition of joining the waitlist -- every field is optional and normalizes to its "unset" value
+ * rather than rejecting the signup, matching `marketingConsentAcceptedAt`'s optional-consent shape.
  */
 export type WaitlistCohortQuality = Readonly<{
   games: readonly WaitlistGame[];
@@ -74,6 +73,7 @@ function normalizeCohortQuality(
   };
 }
 
+/** What a signup's own events say about it. */
 export type WaitlistSignupState = Readonly<{
   signupId: string | null;
   email: string | null;
@@ -121,13 +121,15 @@ export const initialWaitlistSignupState: WaitlistSignupState = {
 
 export type RecordWaitlistSignupCommand = Readonly<{
   type: "RecordWaitlistSignup";
+  /** The new signup's id. */
+  signupId: string;
   email: string;
   role: string;
   interests: readonly string[];
   /** Optional consent to additional product updates beyond early-access notifications. Early-access consent is implied by signing up and is not user-optional. */
   marketingConsentAcceptedAt: string | null;
   source: WaitlistSource;
-  /** Referral code (the referring signup's id) captured from the inbound `?ref=` link, if any. Ignored on updates to an existing signup and when it equals the signer-upper's own id. */
+  /** Referral code (the referring signup's id) captured from the inbound `?ref=` link, if any. Ignored when it equals the signer-upper's own id. */
   referredBySignupId?: string | null;
   /** Wave-1 cohort quality signals; see {@link WaitlistCohortQuality}. Ignored (and re-derived as empty) for buy-only signups. */
   games?: readonly string[];
@@ -160,8 +162,15 @@ export type AdmitWaitlistSignupCommand = Readonly<{
   admittedAt: string;
 }>;
 
+/** Turns the optional product updates off. Joining again never turns them on. */
+export type WithdrawWaitlistMarketingConsentCommand = Readonly<{
+  type: "WithdrawWaitlistMarketingConsent";
+  withdrawnAt: string;
+}>;
+
 export type WaitlistSignupCommand =
   | RecordWaitlistSignupCommand
+  | WithdrawWaitlistMarketingConsentCommand
   | ProvideWaitlistCohortQualityCommand
   | AdmitWaitlistSignupCommand;
 
@@ -253,8 +262,9 @@ export const decideWaitlistSignup: AggregateDecider<WaitlistSignupState, Waitlis
 ) => {
   switch (command.type) {
     case "RecordWaitlistSignup": {
+      assert(state.signupId === null, "This signup has already been recorded.");
       const email = normalizeEmail(command.email);
-      const signupId = stableWaitlistSignupId(email);
+      const signupId = command.signupId;
       const role = normalizeWaitlistCommerceIntent(command.role);
       const interests = normalizeWaitlistInterests(command.interests);
       const recordedAt = ensureIsoTimestamp(command.recordedAt, "Waitlist signup must record a timestamp.");
@@ -265,25 +275,6 @@ export const decideWaitlistSignup: AggregateDecider<WaitlistSignupState, Waitlis
         ? ensureIsoTimestamp(command.marketingConsentAcceptedAt, "Marketing consent must record a timestamp.")
         : null;
       const cohortQuality = normalizeCohortQuality(role, command);
-
-      if (state.signupId !== null) {
-        return [
-          {
-            type: "public-presence.waitlist-signup.updated",
-            data: {
-              signupId: state.signupId,
-              email,
-              role,
-              interests,
-              emailConsentAcceptedAt,
-              marketingConsentAcceptedAt,
-              source: normalizeSource(command.source),
-              cohortQuality,
-              updatedAt: recordedAt,
-            },
-          },
-        ];
-      }
 
       const referralCandidate = normalizeReferralCode(command.referredBySignupId ?? null);
       // Self-referral (a signer-upper's own code somehow arriving as their
@@ -304,6 +295,33 @@ export const decideWaitlistSignup: AggregateDecider<WaitlistSignupState, Waitlis
             referredBySignupId,
             cohortQuality,
             recordedAt,
+          },
+        },
+      ];
+    }
+    case "WithdrawWaitlistMarketingConsent": {
+      const updatedAt = ensureIsoTimestamp(command.withdrawnAt, "Withdrawing consent must record a timestamp.");
+      const { signupId, email, role, source, emailConsentAcceptedAt } = state;
+      assert(
+        signupId !== null && email !== null && role !== null && source !== null && emailConsentAcceptedAt !== null,
+        "Join the waitlist before withdrawing consent.",
+      );
+      if (state.marketingConsentAcceptedAt === null) {
+        return [];
+      }
+      return [
+        {
+          type: "public-presence.waitlist-signup.updated",
+          data: {
+            signupId,
+            email,
+            role,
+            interests: [...state.interests],
+            emailConsentAcceptedAt,
+            marketingConsentAcceptedAt: null,
+            source,
+            cohortQuality: state.cohortQuality,
+            updatedAt,
           },
         },
       ];
@@ -353,6 +371,7 @@ export const decideWaitlistSignup: AggregateDecider<WaitlistSignupState, Waitlis
     }
     case "AdmitWaitlistSignup": {
       assert(state.signupId !== null && state.email !== null, "Join the waitlist before beta admission.");
+      assert(!isSyntheticWaitlistEmail(state.email), "A release check's own signup cannot be admitted to a wave.");
       const admittedAt = ensureIsoTimestamp(command.admittedAt, "Beta admission must record a timestamp.");
       assert([1, 2, 3].includes(command.waveNumber), "Beta admission wave must be 1, 2, or 3.");
       assert(command.invitationId.trim().length > 0, "Beta invitation id is required.");

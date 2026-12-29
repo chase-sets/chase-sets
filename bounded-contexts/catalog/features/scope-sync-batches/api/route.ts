@@ -281,6 +281,8 @@ export function scopeSyncBatchRoutes(services: ScopeSyncBatchServices, capture: 
         );
   });
 
+  // Stops the batch's imports only. A candidate promotion is its own job:
+  // POST /source-observations/merge-candidate-bulk-jobs/:jobId/cancel.
   app.post("/:batchId/cancel", async (c) => {
     const batch = await services.cancel({ batchId: c.req.param("batchId"), context: c.get("context") });
     return batch
@@ -319,11 +321,15 @@ export function scopeSyncBatchRoutes(services: ScopeSyncBatchServices, capture: 
 export function parsePreviewRequest(input: unknown): {
   selection: ScopeSyncBatchSelection;
   budget?: Partial<ScopeSyncBatchBudget> | null;
+  importAgain: boolean;
 } {
   const body = record(input, t("catalog.features.scopeSyncBatches.api.route.request.body.required"));
+  if (body.importAgain !== undefined && typeof body.importAgain !== "boolean")
+    throw new Error(t("catalog.features.scopeSyncBatches.api.route.import.again.invalid"));
   return {
     selection: parseSelection(body.selection),
     budget: optionalRecord(body.budget) as Partial<ScopeSyncBatchBudget>,
+    importAgain: body.importAgain === true,
   };
 }
 
@@ -334,7 +340,16 @@ export function parseConfirmRequest(input: unknown) {
     body.planFingerprint,
     t("catalog.features.scopeSyncBatches.api.route.plan.fingerprint.required"),
   );
-  return { ...request, planFingerprint };
+  // The plan fingerprint is the same for every preview of an unchanged plan, so the preview's time tells a repeated
+  // confirm from a new choice to import again.
+  const previewedAt = request.importAgain ? Date.parse(optionalString(body.previewedAt) ?? "") : undefined;
+  if (Number.isNaN(previewedAt))
+    throw new Error(t("catalog.features.scopeSyncBatches.api.route.previewed.at.required"));
+  return {
+    ...request,
+    planFingerprint,
+    previewedAt: previewedAt === undefined ? undefined : new Date(previewedAt).toISOString(),
+  };
 }
 
 export function parseSelection(input: unknown): ScopeSyncBatchSelection {

@@ -10,6 +10,16 @@ import {
   type LegacyProgress,
 } from "../domain/legacy-listings";
 import { readEbayProviderJson } from "./provider";
+import {
+  EbayAnswerRefused,
+  EbayAnswerStopped,
+  errorNumbers,
+  failed,
+  identifier,
+  kind,
+  named,
+  shape,
+} from "./provider-answers";
 import { EbaySetupAuthenticationDenied } from "./setup-listing";
 
 // A POST to a fixed eBay address. The status is returned so a caller can tell a
@@ -54,12 +64,16 @@ const listingFields = `
       pricingTerms { fixedPrice { original { value currency } } }
     }
   }`;
-// The refusal types are selected by name only: SellerListingSearchInvalidPageCursorError
-// has no errorCode field, and the census never needs the refusal's wording.
+// Checked against https://developer.ebay.com/develop/api/spec/listing.graphqls. A GraphQL
+// server answers a query its schema does not allow with errors and no data. What eBay refuses
+// is asked for by type name only: the census never needs the wording.
 export const activeListingsQuery = `query ChaseSetsActiveListings($input: SellerActiveListingSearchInput) {
   sellerListingSearch {
-    activeListings(input: $input) {
+    activeListings(searchInput: $input) {
       __typename
+      ... on SellerListingSearchInvalidInput {
+        validationErrors { __typename }
+      }
       ... on SellerListings {
         listings {
           listingId
@@ -103,49 +117,75 @@ export async function postEbayJson(
     await response.body?.cancel();
     throw new EbaySetupAuthenticationDenied();
   }
-  return {
-    status: response.status,
-    body: response.body ? await readEbayProviderJson(response, 1048576, true) : null,
-  };
+  try {
+    return {
+      status: response.status,
+      body: response.body ? await readEbayProviderJson(response, 1048576, true) : null,
+    };
+  } catch {
+    throw new EbayAnswerRefused("invalid-provider-response", response.status, []);
+  }
 }
 
 // A census that may simply be unfinished (a moving cursor, a busy server) is
 // retried; an answer in a shape Chase Sets does not recognize is not, because
-// the same request would read the same way again.
-function incomplete(): never {
-  throw new EbaySetupError("incomplete");
+// the same request would read the same way again. Both say which part of the answer
+// stopped it, in words that never hold a seller's values.
+function incomplete(part: string, found: string): never {
+  throw new EbayAnswerStopped("incomplete", part, found);
 }
-function unreadable(): never {
-  throw new EbaySetupError("legacy-unreadable");
+function unreadable(part: string, value: unknown): never {
+  throw new EbayAnswerStopped("legacy-unreadable", part, kind(value));
 }
-function record(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) unreadable();
+function misshapen(part: string, found: string): never {
+  throw new EbayAnswerStopped("legacy-unreadable", part, found);
+}
+// What eBay refused: its codes, and where in the query. Its wording may quote the seller.
+function refusals(body: unknown) {
+  const errors = body && typeof body === "object" ? Reflect.get(body, "errors") : null;
+  if (!Array.isArray(errors)) return "no errors named";
+  return errors
+    .slice(0, 5)
+    .map((error) => {
+      const row = (error && typeof error === "object" ? error : {}) as Record<string, unknown>;
+      const extensions = (row.extensions && typeof row.extensions === "object" ? row.extensions : {}) as object;
+      const codes = ["code", "errorCode", "classification", "category"]
+        .map((key) => Reflect.get(extensions, key))
+        .filter((code) => typeof code === "string")
+        .map(named);
+      const id = count(row.errorId) ?? count(Reflect.get(extensions, "errorId"));
+      const path = Array.isArray(row.path) ? row.path.slice(0, 12).map((step) => count(step) ?? named(step)) : [];
+      const [place] = Array.isArray(row.locations) ? row.locations : [];
+      const line = place && typeof place === "object" ? count(Reflect.get(place, "line")) : null;
+      return [...codes, ...(id === null ? [] : [id]), path.join("."), line === null ? "" : "line " + line]
+        .filter((word) => word !== "")
+        .join(" ");
+    })
+    .join("; ");
+}
+function record(part: string, value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) unreadable(part, value);
   return value as Record<string, unknown>;
 }
 // GraphQL answers exactly the fields the query selects. Any other key, or a
 // missing one, is a schema Chase Sets has not read and nothing is inferred from it.
-function fields(value: unknown, keys: readonly string[]): Record<string, unknown> {
-  const row = record(value);
-  const present = Object.keys(row);
-  if (present.length !== keys.length || !keys.every((key) => Object.hasOwn(row, key))) unreadable();
+function fields(part: string, value: unknown, keys: readonly string[]): Record<string, unknown> {
+  const row = record(part, value);
+  const missing = keys.filter((key) => !Object.hasOwn(row, key));
+  const other = Object.keys(row).filter((key) => !keys.includes(key));
+  if (missing.length || other.length) misshapen(part, `without [${missing}], with [${other.slice(0, 10).map(named)}]`);
   return row;
 }
-function nullable(value: unknown, keys: readonly string[]): Record<string, unknown> | null {
-  return value === null ? null : fields(value, keys);
+function nullable(part: string, value: unknown, keys: readonly string[]): Record<string, unknown> | null {
+  return value === null ? null : fields(part, value, keys);
 }
-function text(value: unknown, limit: number) {
+function text(part: string, value: unknown, limit: number) {
   if (typeof value !== "string" || !value.trim() || value.length > limit || /[\u0000-\u001f]/u.test(value))
-    unreadable();
+    unreadable(part, value);
   return value;
 }
-function optionalText(value: unknown, limit: number) {
-  return value === null ? null : text(value, limit);
-}
-// A label in a move answer: absent or malformed reads as null, never as moved.
-function label(value: unknown, limit: number) {
-  return typeof value === "string" && value.trim() && value.length <= limit && !/[\u0000-\u001f]/u.test(value)
-    ? value
-    : null;
+function optionalText(part: string, value: unknown, limit: number) {
+  return value === null ? null : text(part, value, limit);
 }
 function count(value: unknown) {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
@@ -157,20 +197,29 @@ function hash(value: string) {
 // Trading card condition descriptors: grader 27501, grade 27502, certificate
 // 27503, and 40001 for the condition of an ungraded card.
 function grading(entries: unknown) {
-  if (entries === null) unreadable();
-  if (!Array.isArray(entries) || entries.length > 32) unreadable();
+  if (!Array.isArray(entries) || entries.length > 32) unreadable("conditionDescriptors", entries);
   const found = new Map<string, string | null>();
   for (const entry of entries) {
-    const row = fields(entry, ["conditionDescriptor", "conditionDescriptorValues", "additionalInformation"]);
-    const id = text(fields(row.conditionDescriptor, ["conditionDescriptorId"]).conditionDescriptorId, 16);
-    if (found.has(id)) unreadable();
+    const row = fields("conditionDescriptors", entry, [
+      "conditionDescriptor",
+      "conditionDescriptorValues",
+      "additionalInformation",
+    ]);
+    const descriptor = fields("conditionDescriptor", row.conditionDescriptor, ["conditionDescriptorId"]);
+    const id = text("conditionDescriptorId", descriptor.conditionDescriptorId, 16);
+    if (found.has(id)) misshapen("conditionDescriptorId", "given twice");
     const values = row.conditionDescriptorValues;
-    if (values !== null && (!Array.isArray(values) || values.length > 32)) unreadable();
+    if (values !== null && (!Array.isArray(values) || values.length > 32))
+      unreadable("conditionDescriptorValues", values);
     const ids = (values ?? []).map((value) =>
-      text(fields(value, ["conditionDescriptorValueId"]).conditionDescriptorValueId, 32),
+      text(
+        "conditionDescriptorValueId",
+        fields("conditionDescriptorValues", value, ["conditionDescriptorValueId"]).conditionDescriptorValueId,
+        32,
+      ),
     );
     const information = row.additionalInformation;
-    if (information !== null && typeof information !== "string") unreadable();
+    if (information !== null && typeof information !== "string") unreadable("additionalInformation", information);
     const value =
       id === "27503"
         ? information !== null &&
@@ -199,12 +248,13 @@ function grading(entries: unknown) {
 
 // eBay's Decimal may serialize as a string or a number; anything else is unread.
 function price(value: unknown) {
-  const terms = fields(value, ["fixedPrice"]);
-  const fixed = nullable(terms.fixedPrice, ["original"]);
+  const terms = fields("pricingTerms", value, ["fixedPrice"]);
+  const fixed = nullable("fixedPrice", terms.fixedPrice, ["original"]);
   if (!fixed) return null;
-  const original = fields(fixed.original, ["value", "currency"]);
-  if (typeof original.value !== "number" && typeof original.value !== "string") unreadable();
-  if (typeof original.currency !== "string") unreadable();
+  const original = fields("fixedPrice.original", fixed.original, ["value", "currency"]);
+  if (typeof original.value !== "number" && typeof original.value !== "string")
+    unreadable("fixedPrice.original.value", original.value);
+  if (typeof original.currency !== "string") unreadable("fixedPrice.original.currency", original.currency);
   const amount = String(original.value);
   return original.currency === "USD" && /^\d+(?:\.\d{1,2})?$/u.test(amount) ? amount : null;
 }
@@ -220,43 +270,39 @@ const listingKeys = [
 ];
 
 function parseListing(value: unknown): EbayLegacyListing {
-  const reference = fields(value, ["listingId", "listing"]);
-  const listingId = text(reference.listingId, 64);
+  const reference = fields("listings", value, ["listingId", "listing"]);
+  const listingId = text("listingId", reference.listingId, 64);
   // Another ListingV2 member, or a listing eBay could not resolve, is not read as absent.
-  const listing = fields(reference.listing, listingKeys);
-  if (
-    (listing.__typename !== "SingleSkuListing" && listing.__typename !== "VariationListing") ||
-    listing.listingId !== listingId ||
-    !Array.isArray(listing.items) ||
-    !listing.items.length ||
-    listing.items.length > 250
-  )
-    unreadable();
+  const listing = fields("listing", reference.listing, listingKeys);
+  if (listing.__typename !== "SingleSkuListing" && listing.__typename !== "VariationListing")
+    misshapen("listing", named(listing.__typename));
+  if (listing.listingId !== listingId) misshapen("listing.listingId", "another listing");
+  if (!Array.isArray(listing.items)) unreadable("items", listing.items);
+  if (!listing.items.length || listing.items.length > 250) misshapen("items", listing.items.length + " items");
   const hold = listing.listingOnHoldPolicies;
-  if (hold !== null) fields(hold, ["__typename"]);
-  const terms = fields(listing.listingTerms, ["listingFormat", "lotSize"]);
-  const product = fields(listing.sellerProduct, ["title", "itemCondition"]);
-  const condition = nullable(product.itemCondition, ["conditionDescriptors"]);
+  if (hold !== null) fields("listingOnHoldPolicies", hold, ["__typename"]);
+  const terms = fields("listingTerms", listing.listingTerms, ["listingFormat", "lotSize"]);
+  const product = fields("sellerProduct", listing.sellerProduct, ["title", "itemCondition"]);
+  const condition = nullable("itemCondition", product.itemCondition, ["conditionDescriptors"]);
   const graded = condition
     ? grading(condition.conditionDescriptors)
     : { condition: null, certificate: null, graded: "none" as const };
   const title = product.title;
-  if (title !== null && typeof title !== "string") unreadable();
+  if (title !== null && typeof title !== "string") unreadable("title", title);
   const single = listing.items.length === 1;
   const items = listing.items.map((entry): EbayLegacyItem => {
-    const item = fields(entry, ["sku", "itemSellerProduct", "itemTerms"]);
-    if (item.sku !== null && (typeof item.sku !== "string" || item.sku.length > 1024)) unreadable();
+    const item = fields("items", entry, ["sku", "itemSellerProduct", "itemTerms"]);
+    if (item.sku !== null && (typeof item.sku !== "string" || item.sku.length > 1024)) unreadable("sku", item.sku);
     const sku = typeof item.sku === "string" && item.sku.trim() ? item.sku : null;
-    const identifiers = nullable(nullable(item.itemSellerProduct, ["productIdentifiers"])?.productIdentifiers ?? null, [
-      "ebayProduct",
-    ]);
-    const ebayProduct = nullable(identifiers?.ebayProduct ?? null, ["productId"]);
-    const itemTerms = fields(item.itemTerms, ["availability", "pricingTerms"]);
-    const available = fields(itemTerms.availability, ["quantityAvailable"]).quantityAvailable;
-    if (available !== null && count(available) === null) unreadable();
+    const about = nullable("itemSellerProduct", item.itemSellerProduct, ["productIdentifiers"]);
+    const identifiers = nullable("productIdentifiers", about?.productIdentifiers ?? null, ["ebayProduct"]);
+    const ebayProduct = nullable("ebayProduct", identifiers?.ebayProduct ?? null, ["productId"]);
+    const itemTerms = fields("itemTerms", item.itemTerms, ["availability", "pricingTerms"]);
+    const available = fields("availability", itemTerms.availability, ["quantityAvailable"]).quantityAvailable;
+    if (available !== null && count(available) === null) unreadable("quantityAvailable", available);
     return {
       variation: sku && hash(sku),
-      product: ebayProduct && text(ebayProduct.productId, 64),
+      product: ebayProduct && text("productId", ebayProduct.productId, 64),
       quantity: available as number | null,
       priceUsd: price(itemTerms.pricingTerms),
       // A slab's descriptors describe one card, never every variation.
@@ -274,10 +320,10 @@ function parseListing(value: unknown): EbayLegacyListing {
             .replace(/[\u0000-\u001f]/gu, " ")
             .trim()
             .slice(0, 160) || null,
-    format: text(terms.listingFormat, 32),
-    marketplace: text(listing.marketplace, 32),
+    format: text("listingFormat", terms.listingFormat, 32),
+    marketplace: text("marketplace", listing.marketplace, 32),
     onHold: hold !== null,
-    lotSize: terms.lotSize === null ? null : (count(terms.lotSize) ?? unreadable()),
+    lotSize: terms.lotSize === null ? null : (count(terms.lotSize) ?? unreadable("lotSize", terms.lotSize)),
     items,
   };
 }
@@ -299,11 +345,34 @@ export async function discoverLegacyListings(
   signal: AbortSignal,
   progress?: Progress,
 ): Promise<EbayLegacyListing[]> {
+  let page = 0;
+  try {
+    return await readEveryPage(post, grant, signal, progress, (asked) => (page = asked));
+  } catch (error) {
+    if (error instanceof EbayAnswerStopped)
+      console.warn("[channels] a seller's eBay listings could not be read", {
+        code: error.code,
+        page,
+        part: error.part,
+        found: error.found.slice(0, 500),
+      });
+    throw error;
+  }
+}
+
+async function readEveryPage(
+  post: EbayPost,
+  grant: EbayGrant,
+  signal: AbortSignal,
+  progress: Progress | undefined,
+  asking: (page: number) => void,
+): Promise<EbayLegacyListing[]> {
   let state: LegacyProgress = progress?.resume ?? { cursor: null, page: 0, total: null, done: false, listings: [] };
   const seen = new Map(state.listings.map((listing) => [listing.listingId, JSON.stringify(listing)]));
   while (!state.done) {
     signal.throwIfAborted();
-    if (state.page >= maximumLegacyPages) incomplete();
+    asking(state.page);
+    if (state.page >= maximumLegacyPages) incomplete("pagination", "too many pages");
     const input =
       state.page === 0
         ? { pagination: { maxPageSize: pageSize } }
@@ -315,50 +384,62 @@ export async function discoverLegacyListings(
       { query: activeListingsQuery, variables: { input } },
       signal,
     );
-    if (response.status === 429 || response.status >= 500) incomplete();
-    if (response.status !== 200) unreadable();
-    const body = record(response.body);
+    if (response.status === 429 || response.status >= 500) incomplete("status", String(response.status));
+    if (response.status !== 200) misshapen("status", response.status + ": " + refusals(response.body));
+    const body = record("body", response.body);
     // GraphQL reports refusals, including rate limits, as errors beside the data.
-    if (Object.hasOwn(body, "errors")) unreadable();
-    if (!Object.keys(body).every((key) => key === "data" || key === "extensions")) unreadable();
-    const search = fields(fields(body.data, ["sellerListingSearch"]).sellerListingSearch, ["activeListings"]);
-    const result = record(search.activeListings);
-    if (result.__typename === "SellerListingSearchInvalidPageCursorError") {
-      fields(result, ["__typename"]);
-      if (state.page === 0) unreadable();
+    if (Object.hasOwn(body, "errors")) misshapen("errors", refusals(body));
+    const { extensions: _, ...answer } = body;
+    const search = fields("data", fields("body", answer, ["data"]).data, ["sellerListingSearch"]).sellerListingSearch;
+    const result = record("activeListings", fields("sellerListingSearch", search, ["activeListings"]).activeListings);
+    if (result.__typename === "SellerListingSearchInvalidInput") {
+      const { validationErrors } = fields("activeListings", result, ["__typename", "validationErrors"]);
+      if (!Array.isArray(validationErrors)) unreadable("validationErrors", validationErrors);
+      const refused = validationErrors.map((error) => fields("validationErrors", error, ["__typename"]).__typename);
+      const expired =
+        refused.length > 0 && refused.every((name) => name === "SellerListingSearchInvalidPageCursorError");
+      if (state.page === 0 || !expired) misshapen("validationErrors", refused.map(named).join(", "));
       // An expired cursor starts the census again; it never skips ahead.
       await progress?.save({ cursor: null, page: 0, total: null, done: false, listings: [] });
-      incomplete();
+      incomplete("pageCursor", "expired");
     }
-    fields(result, ["__typename", "listings", "pagination"]);
-    if (result.__typename !== "SellerListings") unreadable();
+    if (result.__typename !== "SellerListings") misshapen("activeListings", named(result.__typename));
+    fields("activeListings", result, ["__typename", "listings", "pagination"]);
     const page = result.listings ?? [];
-    if (!Array.isArray(page) || page.length > pageSize) unreadable();
+    if (!Array.isArray(page)) unreadable("listings", page);
+    if (page.length > pageSize) misshapen("listings", page.length + " listings");
     const listings = state.listings.slice();
     if (result.pagination === null) {
       // eBay omits pagination only when the seller has no active listings.
-      if (page.length || state.page > 0) incomplete();
+      if (page.length || state.page > 0) incomplete("pagination", "null");
       state = { cursor: null, page: 1, total: 0, done: true, listings };
     } else {
-      const pagination = fields(result.pagination, ["nextCursor", "totalElements"]);
+      const pagination = fields("pagination", result.pagination, ["nextCursor", "totalElements"]);
       // A null total means eBay does not know it, which is not a census.
-      const total = count(pagination.totalElements) ?? unreadable();
-      const next = optionalText(pagination.nextCursor, 2048);
-      if (total > maximumLegacyListings || (state.total !== null && total !== state.total)) incomplete();
+      const total = count(pagination.totalElements) ?? unreadable("totalElements", pagination.totalElements);
+      const next = optionalText("nextCursor", pagination.nextCursor, 2048);
+      if (total > maximumLegacyListings || (state.total !== null && total !== state.total))
+        incomplete("totalElements", total > maximumLegacyListings ? "too many listings" : "changed between pages");
       for (const entry of page) {
         const listing = parseListing(entry);
         const shape = JSON.stringify(listing);
         const earlier = seen.get(listing.listingId);
         if (earlier !== undefined) {
           // An exact repeat on a later page collapses; a changed one is not a census.
-          if (earlier !== shape) incomplete();
+          if (earlier !== shape) incomplete("listings", "one changed between pages");
           continue;
         }
         seen.set(listing.listingId, shape);
         listings.push(listing);
       }
-      if (listings.length > total) incomplete();
-      if (next === null ? listings.length !== total : !page.length || listings.length >= total) incomplete();
+      if (
+        listings.length > total ||
+        (next === null ? listings.length !== total : !page.length || listings.length >= total)
+      )
+        incomplete(
+          "listings",
+          `${listings.length} of ${total}, ${next === null ? "the last page" : "with more pages"}`,
+        );
       state = { cursor: next, page: state.page + 1, total, done: next === null, listings };
     }
     await progress?.save(state);
@@ -369,10 +450,20 @@ export async function discoverLegacyListings(
 
 export type AdoptionOutcome = { moved: string[]; refused: { listingId: string; errorId: number | null }[] };
 
-function errorId(value: unknown) {
-  if (!Array.isArray(value) || !value.length) return null;
-  const first = value[0];
-  return first && typeof first === "object" ? count(Reflect.get(first, "errorId")) : null;
+// What one listing's part of a move answer says. eBay's contract gives a listing an offer ID only
+// when it moved, whatever came with it, such as a warning:
+// https://developer.ebay.com/api-docs/sell/inventory/resources/listing/methods/bulkMigrateListing
+function moveOutcome(row: Record<string, unknown>, succeeded: boolean): "moved" | "refused" | "unclear" {
+  const status = count(row.statusCode);
+  const items = Array.isArray(row.inventoryItems) ? row.inventoryItems : [];
+  const offered = items.some(
+    (item) => item && typeof item === "object" && identifier(Reflect.get(item, "offerId"), 64) !== null,
+  );
+  if (offered)
+    return (row.statusCode === undefined ? succeeded : status !== null && status >= 200 && status < 300)
+      ? "moved"
+      : "unclear";
+  return status !== null && status >= 400 && status < 500 ? "refused" : "unclear";
 }
 
 // Moves the seller's chosen listings into the Inventory API, five per request.
@@ -386,47 +477,55 @@ export async function migrateEbayListings(
   signal: AbortSignal,
 ): Promise<AdoptionOutcome> {
   const outcome: AdoptionOutcome = { moved: [], refused: [] };
+  const uncertain = (found: object): never => {
+    console.warn("[channels] a move to eBay's Inventory API could not be confirmed", found);
+    throw new EbaySetupError("adoption-uncertain");
+  };
   for (let offset = 0; offset < listingIds.length; offset += adoptionBatch) {
     const batch = listingIds.slice(offset, offset + adoptionBatch);
-    let response: { status: number; body: unknown };
-    try {
-      const body = { requests: batch.map((listingId) => ({ listingId })) };
-      response = await post(migrateUrl(grant), grant.accessToken, body, signal);
-    } catch {
-      throw new EbaySetupError("adoption-uncertain");
-    }
-    if (response.status === 429) {
+    const requests = batch.map((listingId) => ({ listingId }));
+    const response = await post(migrateUrl(grant), grant.accessToken, { requests }, signal).catch((error: unknown) =>
+      uncertain({ part: "request", ...failed(error) }),
+    );
+    const { status, body } = response;
+    if (status === 429) {
       // Rate limited before any move: leave the rest for the seller to retry.
       for (const listingId of listingIds.slice(offset)) outcome.refused.push({ listingId, errorId: null });
       break;
     }
-    if (response.status >= 400 && response.status < 500) {
-      const id =
-        response.body && typeof response.body === "object" ? errorId(Reflect.get(response.body, "errors")) : null;
-      for (const listingId of batch) outcome.refused.push({ listingId, errorId: id });
+    const succeeded = status >= 200 && status < 300;
+    const responses: unknown = body && typeof body === "object" ? Reflect.get(body, "responses") : undefined;
+    const answer = (part: string, found: string, about: unknown = body) =>
+      uncertain({ part, found: found.slice(0, 500), status, errorIds: errorNumbers(about).join(" ") });
+    if (status >= 400 && status < 500 && responses === undefined) {
+      const [id] = errorNumbers(body);
+      for (const listingId of batch) outcome.refused.push({ listingId, errorId: id ?? null });
       continue;
     }
-    if (response.status !== 200 && response.status !== 207) throw new EbaySetupError("adoption-uncertain");
-    try {
-      const responses = record(response.body).responses;
-      if (!Array.isArray(responses) || responses.length !== batch.length) incomplete();
-      const answered = new Set<string>();
-      for (const entry of responses) {
-        const row = record(entry);
-        const listingId = label(row.listingId, 64);
-        if (!listingId || !batch.includes(listingId) || answered.has(listingId)) incomplete();
-        answered.add(listingId);
-        const status = count(row.statusCode);
-        if (status === 200) {
-          const items = row.inventoryItems;
-          if (!Array.isArray(items) || !items.some((item) => label(record(item).offerId, 64))) incomplete();
-          outcome.moved.push(listingId);
-        } else if (status !== null && status >= 400 && status < 500)
-          outcome.refused.push({ listingId, errorId: errorId(row.errors) });
-        else incomplete();
+    if (!succeeded && (status < 400 || status >= 500)) return answer("status", shape(body));
+    if (!Array.isArray(responses)) return answer("responses", shape(body));
+    if (responses.length !== batch.length)
+      return answer("responses", `${responses.length} of ${batch.length} listings`);
+    const answered = new Set<string>();
+    for (const entry of responses as unknown[]) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return answer("responses", kind(entry));
+      const row = entry as Record<string, unknown>;
+      // One listing was asked about, so one answer without its number is about that one.
+      const listingId = row.listingId === undefined && batch.length === 1 ? batch[0]! : identifier(row.listingId, 64);
+      if (!listingId || !batch.includes(listingId) || answered.has(listingId))
+        return answer("listingId", listingId ? "not asked for" : kind(row.listingId), row);
+      answered.add(listingId);
+      const result = moveOutcome(row, succeeded);
+      if (result === "moved") outcome.moved.push(listingId);
+      else if (result === "refused") outcome.refused.push({ listingId, errorId: errorNumbers(row)[0] ?? null });
+      else {
+        const [item] = Array.isArray(row.inventoryItems) ? (row.inventoryItems as unknown[]) : [];
+        return answer(
+          "statusCode",
+          `${count(row.statusCode) ?? kind(row.statusCode)}: ${shape(row)}; item: ${shape(item)}`,
+          row,
+        );
       }
-    } catch {
-      throw new EbaySetupError("adoption-uncertain");
     }
   }
   return outcome;

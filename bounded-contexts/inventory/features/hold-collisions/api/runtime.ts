@@ -13,7 +13,11 @@ import { normalizeMoneyAmount } from "@chase-sets/primitives/money";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { AccountId, EventId, InventoryItemId } from "@chase-sets/primitives/typed-ids";
 import type { InventoryRuntimeDeps } from "../../../support/runtime-support";
-import { InventoryDomainError } from "../../../support/runtime-support/common";
+import {
+  ensureRecordableStock,
+  ensureStockChangeReason,
+  InventoryDomainError,
+} from "../../../support/runtime-support/common";
 import {
   loadInventoryStockHolds,
   validateInventoryItemStockHistory,
@@ -57,6 +61,7 @@ import {
   type InventoryHoldCollisionRecordedEvent,
 } from "../domain/domain";
 import { buildInventoryHoldCollisionProjectionHandlers } from "../read-model/projection";
+import { InventoryOfflineSaleUnconfirmedError, offlineSaleUnconfirmed } from "./offline-sale-outcome";
 
 export type InventoryHoldCollisionResult = InventoryOfflineSaleResult;
 export type { InventoryOfflineSaleResult } from "../../inventory-items/api/contracts";
@@ -132,6 +137,9 @@ export function createInventoryHoldCollisionRuntime(deps: InventoryRuntimeDeps):
 
   return {
     reduceItem: async (params, context) => {
+      // Checked here too: when holds leave nothing to take, the collision is all that gets recorded.
+      ensureRecordableStock(params.requestedQuantity);
+      ensureStockChangeReason(params.reason, params);
       const mode = params.mode ?? "protect-orders";
       const normalizedNote = params.note === undefined ? undefined : normalizeInventoryAdjustmentNote(params.note);
       const offlineSale = normalizeOfflineSaleReduction(params.offlineSale);
@@ -165,39 +173,47 @@ export function createInventoryHoldCollisionRuntime(deps: InventoryRuntimeDeps):
       let claimOwned = false;
 
       if (offlineSale && commandFingerprint) {
-        const existing = await claimInventoryAdjustmentIdempotency<InventoryHoldCollisionPlan>(deps.db, {
-          idempotencyKey: offlineSale.idempotencyKey,
-          accountId: params.accountId,
-          itemId: params.itemId,
-          commandFingerprint,
-          claimGeneration,
-        });
-        if (existing) {
-          if (existing.command_fingerprint !== commandFingerprint) {
-            throw new InventoryDomainError("Inventory adjustment idempotency key was reused for different input.");
-          }
-          const completed = completedOfflineSaleResult(existing, params.requestedQuantity);
-          if (completed) {
-            return completed;
-          }
-          if (existing.status === "completed") {
-            throw new InventoryDomainError("Inventory offline sale idempotency result is incomplete.");
-          }
-          const recovered = await recoverOfflineSaleResult(deps, {
-            existing,
+        try {
+          const existing = await claimInventoryAdjustmentIdempotency<InventoryHoldCollisionPlan>(deps.db, {
             idempotencyKey: offlineSale.idempotencyKey,
-            commandFingerprint,
             accountId: params.accountId,
             itemId: params.itemId,
-            requestedQuantity: params.requestedQuantity,
-            salePriceAmount: offlineSale.salePriceAmount,
-            channel: offlineSale.channel,
-            context,
+            commandFingerprint,
+            claimGeneration,
           });
-          if (recovered) {
-            return recovered;
+          if (existing) {
+            if (existing.command_fingerprint !== commandFingerprint) {
+              throw new InventoryOfflineSaleUnconfirmedError(
+                "Inventory adjustment idempotency key was reused for different input.",
+                { reason: "other-details" },
+              );
+            }
+            const completed = completedOfflineSaleResult(existing, params.requestedQuantity);
+            if (completed) {
+              return completed;
+            }
+            if (existing.status === "completed") {
+              throw new InventoryDomainError("Inventory offline sale idempotency result is incomplete.");
+            }
+            const recovered = await recoverOfflineSaleResult(deps, {
+              existing,
+              idempotencyKey: offlineSale.idempotencyKey,
+              commandFingerprint,
+              accountId: params.accountId,
+              itemId: params.itemId,
+              requestedQuantity: params.requestedQuantity,
+              salePriceAmount: offlineSale.salePriceAmount,
+              channel: offlineSale.channel,
+              context,
+            });
+            if (recovered) {
+              return recovered;
+            }
+            throw new InventoryDomainError("Inventory adjustment idempotency key is already being processed.");
           }
-          throw new InventoryDomainError("Inventory adjustment idempotency key is already being processed.");
+        } catch (error) {
+          // Until this submission owns the key, another one may hold it and may have recorded the sale.
+          throw offlineSaleUnconfirmed(error);
         }
         claimOwned = true;
       }
@@ -433,7 +449,7 @@ export function createInventoryHoldCollisionRuntime(deps: InventoryRuntimeDeps):
                 resultCollision: result.collision,
               });
               if (!completed) {
-                throw new InventoryDomainError(
+                throw new InventoryOfflineSaleUnconfirmedError(
                   "Inventory offline sale idempotency claim was replaced before completion.",
                 );
               }
@@ -449,11 +465,15 @@ export function createInventoryHoldCollisionRuntime(deps: InventoryRuntimeDeps):
         throw new InventoryDomainError("Inventory stock changed while resolving the hold collision.");
       } catch (error) {
         if (claimOwned && offlineSale) {
-          await releaseInventoryAdjustmentIdempotency(deps.db, {
-            idempotencyKey: offlineSale.idempotencyKey,
-            commandFingerprint: commandFingerprint!,
-            claimGeneration,
-          });
+          try {
+            await releaseInventoryAdjustmentIdempotency(deps.db, {
+              idempotencyKey: offlineSale.idempotencyKey,
+              commandFingerprint: commandFingerprint!,
+              claimGeneration,
+            });
+          } catch {
+            // The seller needs the error that stopped the sale, not the failure to release its claim.
+          }
         }
         throw error;
       }

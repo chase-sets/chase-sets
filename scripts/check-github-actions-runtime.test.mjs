@@ -198,21 +198,32 @@ jobs:
 
   const restoreSha = "caa296126883cff596d87d8935842f9db880ef25";
 
-  it.each([
-    "actions/cache/restore",
-    "actions/cache/save",
-    "actions/cache/restore/extra",
-    "digitalocean/action-doctl/unadmitted",
-  ])("rejects unadmitted sub-action %s with the same otherwise-valid SHA and release", (actionName) => {
-    const rootDir = workflowRootWith(workflowUsing(`${actionName}@${restoreSha} # v5.1.0`));
+  it("admits the restore-only cache from its first Node 24 release", () => {
+    const restoring = (release) =>
+      checkGithubActionsRuntime({
+        rootDir: workflowRootWith(workflowUsing(`actions/cache/restore@${restoreSha} # ${release}`)),
+      });
 
-    expect(checkGithubActionsRuntime({ rootDir })).toEqual({
+    expect(restoring("v5.1.0")).toEqual({ passed: true, violations: [] });
+    expect(restoring("v4.3.0")).toEqual({
       passed: false,
-      violations: [
-        expect.stringContaining(`external action '${actionName}' is not in the Node 24 compatibility allowlist`),
-      ],
+      violations: [expect.stringContaining("keep the release comment on v5.0.0 or newer")],
     });
   });
+
+  it.each(["actions/cache/save", "actions/cache/restore/extra", "digitalocean/action-doctl/unadmitted"])(
+    "rejects unadmitted sub-action %s with the same otherwise-valid SHA and release",
+    (actionName) => {
+      const rootDir = workflowRootWith(workflowUsing(`${actionName}@${restoreSha} # v5.1.0`));
+
+      expect(checkGithubActionsRuntime({ rootDir })).toEqual({
+        passed: false,
+        violations: [
+          expect.stringContaining(`external action '${actionName}' is not in the Node 24 compatibility allowlist`),
+        ],
+      });
+    },
+  );
 
   it("accepts only the exact trusted composite Docker Hub guard pin without a release comment", () => {
     const rootDir = workflowRootWith(workflowUsing(`${trustedGuardAction}@${trustedGuardSha}`));

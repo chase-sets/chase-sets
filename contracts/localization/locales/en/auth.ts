@@ -121,12 +121,11 @@ export const authEnglishTranslations = {
   "auth.features.agentGrants.ui.agentConsentPage.invalid.description":
     "Restart the connection from your agent to request consent again.",
   "auth.features.agentGrants.ui.agentGrantListPage.agent": "Agent",
-  "auth.features.agentGrants.ui.agentGrantListPage.scopes": "Scopes",
-  "auth.features.agentGrants.ui.agentGrantListPage.scope.count": "{count} scopes",
+  "auth.features.agentGrants.ui.agentGrantListPage.scopes": "Permissions",
+  "auth.features.agentGrants.ui.agentGrantListPage.scope.count": "{count}",
   "auth.features.agentGrants.ui.agentGrantListPage.spend": "Spend",
   "auth.features.agentGrants.ui.agentGrantListPage.granted": "Connected",
-  "auth.features.agentGrants.ui.agentGrantListPage.no.agents.yet":
-    "No AI assistants are connected yet. Use the instructions below to connect one.",
+  "auth.features.agentGrants.ui.agentGrantListPage.no.agents.yet": "No AI assistants are connected yet.",
   "auth.features.agentGrants.ui.agentGrantListPage.connect.title": "Connect an AI assistant",
   "auth.features.agentGrants.ui.agentGrantListPage.connect.description":
     "Give Claude, ChatGPT, or Gemini access to your account so it can shop, sell, and track orders on your behalf.",
@@ -139,34 +138,35 @@ export const authEnglishTranslations = {
     "In Claude, open Settings > Connectors > Add custom connector.",
   "auth.features.agentGrants.ui.agentGrantListPage.connect.claude.step2": "Paste the connector URL: {url}",
   "auth.features.agentGrants.ui.agentGrantListPage.connect.claude.step3":
-    "Sign in and approve the scopes Claude requests. The connection appears below once complete.",
+    "Sign in and approve the access Claude asks for. It shows up below once it's connected.",
   "auth.features.agentGrants.ui.agentGrantListPage.connect.chatgpt.name": "ChatGPT",
   "auth.features.agentGrants.ui.agentGrantListPage.connect.chatgpt.step1":
     "In ChatGPT, open Settings > Apps & Connectors > Add.",
   "auth.features.agentGrants.ui.agentGrantListPage.connect.chatgpt.step2": "Paste the connector URL: {url}",
   "auth.features.agentGrants.ui.agentGrantListPage.connect.chatgpt.step3":
-    "Sign in and approve the scopes ChatGPT requests. The connection appears below once complete.",
+    "Sign in and approve the access ChatGPT asks for. It shows up below once it's connected.",
   "auth.features.agentGrants.ui.agentGrantListPage.connect.gemini.name": "Gemini",
   "auth.features.agentGrants.ui.agentGrantListPage.connect.gemini.step1":
     "In Gemini, open Extensions and choose to add a connector by URL.",
   "auth.features.agentGrants.ui.agentGrantListPage.connect.gemini.step2": "Paste the connector URL: {url}",
   "auth.features.agentGrants.ui.agentGrantListPage.connect.gemini.step3":
-    "Sign in and approve the scopes Gemini requests. The connection appears below once complete.",
+    "Sign in and approve the access Gemini asks for. It shows up below once it's connected.",
   "auth.features.agentGrants.ui.agentGrantPresentation.no.cap": "No cap",
-  "auth.features.agentGrants.ui.agentGrantPresentation.no.spend.data": "No spending mandate configured yet.",
+  "auth.features.agentGrants.ui.agentGrantPresentation.no.spend.data": "Can't pay for anything",
   "auth.features.agentGrants.ui.agentGrantPresentation.daily.spend.summary": "{spent} / {cap} daily",
   "auth.features.agentGrants.ui.agentGrantPresentation.rail.handoff.only": "Trusted checkout handoff",
   "auth.features.agentGrants.ui.agentGrantPresentation.rail.stored.pm": "Saved payment method",
   "auth.features.agentGrants.ui.agentGrantDetailPage.agent": "Agent",
   "auth.features.agentGrants.ui.agentGrantDetailPage.connected.on": "Connected {date}",
-  "auth.features.agentGrants.ui.agentGrantDetailPage.scopes": "Scopes",
-  "auth.features.agentGrants.ui.agentGrantDetailPage.no.scopes": "This connection has no granted scopes.",
+  "auth.features.agentGrants.ui.agentGrantDetailPage.scopes": "What it can do",
+  "auth.features.agentGrants.ui.agentGrantDetailPage.no.scopes": "This agent has no permissions.",
   "auth.features.agentGrants.ui.agentGrantDetailPage.spend": "Spend",
-  "auth.features.agentGrants.ui.agentGrantDetailPage.no.spend.data": "No spending mandate configured yet.",
+  "auth.features.agentGrants.ui.agentGrantDetailPage.no.spend.data":
+    "It can't pay for anything. You complete every payment yourself.",
   "auth.features.agentGrants.ui.agentGrantDetailPage.spend.today": "Today: {spent} of {cap}",
   "auth.features.agentGrants.ui.agentGrantDetailPage.spend.this.month": "This month: {spent} of {cap}",
   "auth.features.agentGrants.ui.agentGrantDetailPage.spend.per.order.cap": "Per-order limit: {cap}",
-  "auth.features.agentGrants.ui.agentGrantDetailPage.mandate": "Spending mandate",
+  "auth.features.agentGrants.ui.agentGrantDetailPage.mandate": "Spending limits",
   "auth.features.agentGrants.ui.agentGrantDetailPage.mandate.max.per.order": "Max per order",
   "auth.features.agentGrants.ui.agentGrantDetailPage.mandate.daily.cap": "Daily cap",
   "auth.features.agentGrants.ui.agentGrantDetailPage.mandate.monthly.cap": "Monthly cap",
@@ -175,7 +175,7 @@ export const authEnglishTranslations = {
   "auth.features.agentGrants.ui.agentGrantDetailPage.mandate.human.present.required.description":
     "When on, this agent can only complete a purchase while you are actively reviewing it in a trusted checkout.",
   "auth.features.agentGrants.ui.agentGrantDetailPage.mandate.allowed.rails": "Allowed payment methods",
-  "auth.features.agentGrants.ui.agentGrantDetailPage.mandate.save": "Save spending mandate",
+  "auth.features.agentGrants.ui.agentGrantDetailPage.mandate.save": "Save spending limits",
   "auth.features.agentGrants.ui.agentGrantDetailPage.webhook": "Order-update webhook",
   "auth.features.agentGrants.ui.agentGrantDetailPage.webhook.description":
     "Send signed order updates to this agent platform. Use an HTTPS callback or leave it disabled.",
@@ -215,7 +215,7 @@ export const authEnglishTranslations = {
     "This connected agent is not available in your current account.",
   "auth.features.agentGrants.ui.agentGrantDetailPage.revoke.confirm.title": "Revoke connected agent?",
   "auth.features.agentGrants.ui.agentGrantDetailPage.revoke.confirm.description":
-    "{name} immediately loses access to your account. Any purchase it was mid-flow on will fail with an auth error. This cannot be undone.",
+    "{name} immediately loses access to your account. You can still finish a checkout it started. You can't undo this.",
   "auth.features.agentGrants.ui.agentGrantDetailPage.cancel": "Cancel",
   "auth.features.sessions.api.route.forbidden": "Forbidden.",
   "auth.features.sessions.api.route.session.not.found": "Session not found.",
@@ -340,11 +340,36 @@ export const authEnglishTranslations = {
     "Passkey does not match the requested account.",
   "auth.support.apiSupport.passkeyRoutes.passkey.registration.requires.a.user": "Passkey registration requires a user.",
   "auth.support.apiSupport.passkeyRoutes.passkeys.can.only.be.linked.to": "Passkeys can only be linked to your user.",
+  "auth.support.apiSupport.passkeyRoutes.add.crossSite": "This request didn't come from Chase Sets.",
+  "auth.support.apiSupport.passkeyRoutes.add.recentRequired": "Sign in again, then add your passkey right after.",
+  "auth.support.apiSupport.passkeyRoutes.add.sessionRequired": "Only the person signed in can add a passkey.",
+  "auth.support.apiSupport.passkeyRoutes.remove.crossSite": "This request didn't come from Chase Sets.",
+  "auth.support.apiSupport.passkeyRoutes.remove.onlyWay":
+    "This passkey is the only way you can sign in. Set a password, add another passkey, or sign in once with an email link first.",
+  "auth.support.apiSupport.passkeyRoutes.remove.recentRequired": "Sign in again, then remove your passkey right after.",
+  "auth.support.apiSupport.passkeyRoutes.remove.sessionRequired":
+    "Only the person signed in can see or remove their passkeys.",
   "auth.support.apiSupport.passkeyRoutes.sign.in.before.adding.a.passkey":
     "Sign in before adding a passkey to an existing account.",
   "auth.support.apiSupport.passkeyRoutes.unknown.passkey.credential": "Unknown passkey credential.",
+  "auth.support.apiSupport.passwordRoutes.change.conflict":
+    "Your password was changed somewhere else just now. Check it, then try again.",
+  "auth.support.apiSupport.passwordRoutes.change.crossSite": "This request didn't come from Chase Sets.",
+  "auth.support.apiSupport.passwordRoutes.change.currentIncorrect": "That isn't your current password.",
+  "auth.support.apiSupport.passwordRoutes.change.currentRequired":
+    "Enter your current password, or sign in again and change it right after.",
+  "auth.support.apiSupport.passwordRoutes.change.newRequired": "Enter a new password.",
+  "auth.support.apiSupport.passwordRoutes.change.recentRequired": "Sign in again, then set your password right after.",
+  "auth.support.apiSupport.passwordRoutes.change.sessionRequired":
+    "Only the person signed in can change their password.",
+  "auth.support.apiSupport.passwordRoutes.change.unchanged": "Choose a password that isn't your current one.",
+  "auth.support.apiSupport.passwordRoutes.needsConfirmation":
+    "You confirmed your email or phone after you set this password. Sign in with a link or a code, then confirm the password or choose a new one.",
   "auth.support.apiSupport.passwordRoutes.invalid.email.or.password": "Invalid email or password.",
   "auth.support.apiSupport.passwordRoutes.invalid.email.or.password.2": "Invalid email or password.",
+  "auth.support.apiSupport.passwordRules.tooCommon":
+    "That password is too easy to guess. Choose one other people wouldn't think of.",
+  "auth.support.apiSupport.passwordRules.tooShort": "Use at least 12 characters for your password.",
   "auth.support.apiSupport.phoneCodeRoutes.phone.and.code.are.required": "Phone and code are required.",
   "auth.support.apiSupport.phoneCodeRoutes.phone.code.is.invalid.or.has": "Phone code is invalid or has expired.",
   "auth.support.apiSupport.phoneCodeRoutes.phone.is.required": "Phone is required.",
@@ -375,6 +400,7 @@ export const authEnglishTranslations = {
   "auth.support.apiSupport.socialLoginRoutes.user.unavailable": "This user cannot sign in right now.",
   "auth.support.apiSupport.socialLoginRoutes.verified.email.required":
     "This provider did not return a verified email. Use another sign-in method.",
+  "auth.support.apiSupport.support.signInEnded": "This sign-in is no longer valid. Sign in again.",
   "auth.support.apiSupport.support.authentication.required": "Authentication required.",
   "auth.support.apiSupport.support.forbidden": "Forbidden.",
   "auth.support.apiSupport.support.missing.auth.actor": "Missing auth actor.",
@@ -406,7 +432,7 @@ export const authEnglishTranslations = {
   "auth.routes.marketplace.guestPaymentClaim.back.to.purchases": "Back to purchases",
   "auth.routes.marketplace.guestPaymentClaim.payment.marketplace": "Payment | Marketplace",
   "auth.routes.marketplace.guestPaymentClaim.payment.has.not.started": "Your payment has not started.",
-  "auth.routes.marketplace.guestPaymentClaim.payment.not.found": "Payment not found.",
+  "auth.routes.marketplace.guestPaymentClaim.payment.not.found": "Payment not found",
   "auth.routes.marketplace.guestPaymentClaim.payment.not.found.description":
     "We could not find this payment. It may have expired, moved to another account, or already been replaced.",
   "auth.routes.marketplace.guestPaymentClaim.payment.preparing": "Preparing payment",

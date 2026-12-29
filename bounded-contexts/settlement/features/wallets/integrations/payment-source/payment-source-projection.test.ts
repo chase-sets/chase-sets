@@ -1025,6 +1025,72 @@ describe("settlement payment source projection", () => {
       );
     });
 
+    it("debits what the payment's hold reserved at capture: added funds first, once", async () => {
+      const { db } = createDb();
+      const { eventStore } = createInMemoryEventStore();
+      const wallets = createWalletRuntime({
+        eventStore,
+        db,
+        checkpointStore: {} as never,
+        prepaidBalanceEnabled: () => true,
+      });
+      const handlers = buildSettlementPaymentInputProjectionHandlers(db, wallets);
+      const buyer = "acc_buyer" as never;
+      const context = { tenantId: "tnt_test" as never, audit: { performedByUserId: "usr_test" as never } as never };
+      await wallets.creditPrepaidFunding(
+        {
+          accountId: buyer,
+          fundingId: "wfp_1",
+          requestedAmount: "30.00",
+          feeAmount: "1.17",
+          grossAmount: "31.17",
+          currencyCode: "usd",
+          capturedAt: "2026-04-30T00:00:00.000Z",
+        },
+        context,
+      );
+      await wallets.postEntry(
+        {
+          accountId: buyer,
+          ledgerEntryId: "led_earned" as never,
+          kind: "sale",
+          direction: "credit",
+          amount: "40.00",
+          fundsStatus: "available",
+        },
+        context,
+      );
+      await wallets.placeSpendHold(
+        { accountId: buyer, holdId: "hold_balance_credit_pay_1", paymentId: "pay_1" as never, amount: "50.00" },
+        context,
+      );
+      const captured = transportEvent("payments.payment-captured", {
+        paymentId: "pay_1",
+        buyerAccountId: "acc_buyer",
+        balanceCreditAmount: "50.00",
+        currencyCode: "usd",
+        processorStatus: "succeeded",
+        capturedAt: "2026-05-01T00:00:00.000Z",
+        sellerPayouts: [],
+      });
+
+      await handlers["payments.payment-captured"]!(captured);
+      await handlers["payments.payment-captured"]!(captured);
+
+      const state = await wallets.loadWalletState(buyer);
+      expect(state.prepaidBalanceAmount).toBe("0.00");
+      expect(state.availableBalanceAmount).toBe("20.00");
+      expect(state.heldBalanceAmount).toBe("0.00");
+      expect(state.spendHolds).toMatchObject([{ holdId: "hold_balance_credit_pay_1", status: "released" }]);
+      expect(state.entries.filter((entry) => entry.direction === "debit")).toMatchObject([
+        {
+          ledgerEntryId: "led_balance_credit_pay_1",
+          amount: "50.00",
+          prepaidPortions: [{ fundingId: "wfp_1", amount: "30.00" }],
+        },
+      ]);
+    });
+
     it("releases the hold when a payment fails", async () => {
       const { db } = createDb();
       const wallets = walletsWithSpies();

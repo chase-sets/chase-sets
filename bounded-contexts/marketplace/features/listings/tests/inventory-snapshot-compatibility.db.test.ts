@@ -3,11 +3,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Hono } from "hono";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
@@ -69,6 +66,9 @@ const terms: CommercialTermsResolver = {
     agreementId: null,
     resolvedAt: "2026-10-28T12:00:00Z",
   }),
+  resolveRecordedListingTerms: async () => {
+    throw new Error("Unused recorded terms");
+  },
   resolveOrderTerms: async () => {
     throw new Error("Unused order terms");
   },
@@ -81,25 +81,22 @@ const terms: CommercialTermsResolver = {
 };
 
 describeDb("Inventory snapshot PostgreSQL compatibility", () => {
-  let pools: ReturnType<typeof createMultiContextTestPools<"marketplace" | "inventory">>;
+  let snapshots: MultiContextTestSnapshots<"marketplace" | "inventory"> | undefined;
+  let pools: Awaited<ReturnType<MultiContextTestSnapshots<"marketplace" | "inventory">["restore"]>>;
   beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(
-      adminUrl!,
-      ["marketplace", "inventory"],
-      "marketplace_snapshot_10599",
-    );
-    await ensureMultiContextTestDatabases(adminUrl!, urls);
-    pools = createMultiContextTestPools(urls);
+    snapshots = await createMultiContextTestSnapshots(adminUrl!, "marketplace_snapshot_10599", {
+      marketplace: (pool) => bootstrapContextDatabase(marketplaceModule, pool),
+      inventory: async () => undefined,
+    });
   });
   beforeEach(async () => {
-    await resetMultiContextTestSchemas(pools);
-    await bootstrapContextDatabase(marketplaceModule, pools.marketplace);
+    pools = await snapshots!.restore();
     await pools.marketplace.query(
       "INSERT INTO marketplace_catalog_items (catalog_item_id, title, status, product_measure_snapshots) VALUES ('cat_c4', 'Draft card', 'published', $1)",
       [JSON.stringify([draftProductMeasure()])],
     );
   });
-  afterAll(async () => closeMultiContextTestPools(pools));
+  afterAll(async () => snapshots?.close());
   /**
    * Inventory's answer for a raw item the account owns, recorded with the snapshot's selection; the cases that
    * read Inventory's database pass its authority.
@@ -209,6 +206,8 @@ describeDb("Inventory snapshot PostgreSQL compatibility", () => {
 
   it("finds public listing 51 outside the first page but never exposes held or inactive stock", async () => {
     const db = pools.marketplace;
+    await db.query(`INSERT INTO marketplace_account_pages (account_id, display_name, status)
+      SELECT 'acc_' || n, 'Seller ' || n, 'active' FROM generate_series(1, 52) AS n`);
     await db.query(`INSERT INTO marketplace_supply_items
       (item_id, account_id, catalog_catalog_item_id, product_id, storage_location_id, total_quantity)
       SELECT 'inv_' || n, 'acc_' || n, 'cat_c4', 'cat_c4::', 'loc_' || n, 1

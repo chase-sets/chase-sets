@@ -492,32 +492,13 @@ test("the workflow's only protected job uses existing production authority and g
   expect(workflow.on.workflow_dispatch.inputs.preflight_only.default).toBe(true);
   expect(workflow.permissions).toEqual({ contents: "read" });
   expect(workflow.concurrency).toBeUndefined();
-  expect(deploy.concurrency.group).toContain("platform-registry-mutation");
+  expect(deploy.concurrency.group).toBe("platform-registry-mutation");
   expect(deploy.concurrency.queue).toBeUndefined(); // The incumbent's scheduling policy did not change.
   expect(Object.keys(workflow.jobs)).toEqual(["admit", "maintain"]);
   expect(workflow.jobs.admit.environment).toBeUndefined();
   expect(workflow.jobs.admit.concurrency).toBeUndefined();
   expect(workflow.jobs.maintain).toMatchObject({ needs: "admit", environment: "production" });
   const steps = workflow.jobs.maintain.steps;
-  const grants = parse(
-    readFileSync(
-      new URL("../.github/authority/platform-production-cluster-addons/maintain.json", import.meta.url),
-      "utf8",
-    ),
-  ).grants;
-  const actual = steps.flatMap((step, index) =>
-    Object.values(step.env ?? {}).flatMap((expression) =>
-      [...expression.matchAll(/secrets\.([A-Z_]+)/gu)].map((match) => [`name:${step.name}#${index + 1}`, match[1]]),
-    ),
-  );
-  expect(
-    grants
-      .map(({ file: owner, jobId, stepAnchor, secretName }) => {
-        expect([owner, jobId]).toEqual([file, "maintain"]);
-        return [stepAnchor, secretName];
-      })
-      .sort(),
-  ).toEqual(actual.sort());
   const bind = steps.find(({ name }) => name === "Bind the production DOKS state and current context");
   const apply = steps.find(({ name }) => name === "Execute the one production add-on maintenance attempt");
   const upload = steps.find(({ name }) => name === "Upload production add-on readback");

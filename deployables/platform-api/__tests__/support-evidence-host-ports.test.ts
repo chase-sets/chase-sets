@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
+import { module as marketplaceModule } from "@chase-sets/marketplace";
 import { module as platformOperationsModule } from "@chase-sets/platform-operations";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
 import { createPlatformApiHost } from "../src/app";
 import { closePlatformApiPools, createPlatformApiPools } from "../src/database-pools";
+import { createImageWorkLine } from "../src/image-work-line";
 
 /**
  * The registry forwards only the host ports a context declares, so a port that main.ts supplies but
@@ -34,6 +36,36 @@ describe("support evidence host ports", () => {
       expect(create).toHaveBeenCalledWith(
         expect.anything(),
         expect.objectContaining({ supportEvidenceAttachmentStorage, supportEvidenceCanonicalizer }),
+        expect.anything(),
+      );
+    } finally {
+      create.mockRestore();
+      await closePlatformApiPools(pools);
+    }
+  });
+
+  it("forwards the shared image work line from the real host to Marketplace", async () => {
+    const pools = createPlatformApiPools({
+      runtimeProfile: "public",
+      sharedDatabaseUrl: "postgresql://localhost/shared",
+      contextDatabaseUrls: {},
+      port: 6182,
+    });
+    const create = vi.spyOn(marketplaceModule, "createServices");
+    const listingPhotoImageWork = createImageWorkLine();
+    try {
+      createPlatformApiHost({
+        runtimeProfile: "public",
+        pools,
+        hostPorts: {
+          capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" },
+          processorGateway: createFakePaymentProcessorGateway(),
+          listingPhotoImageWork,
+        },
+      });
+      expect(create).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ listingPhotoImageWork }),
         expect.anything(),
       );
     } finally {

@@ -89,15 +89,14 @@ const platformOperationsSourceModule: BcApiModule<Record<string, never>, PgTrans
 };
 
 // Three ways a receipted access workspace read can meet an Identity write:
-// polling-only is the composition with no wake gateway, which reproduces the
-// timeout; the two wake-before-wait cases are the API default, once with the
-// write already applied by an ordinary worker pass (only projections the write
-// did not touch are behind) and once before any worker has run (the write's own
-// projection is behind too).
+// polling-only is the composition with no wake gateway, after an ordinary worker
+// pass over every group; the two wake-before-wait cases are the API default,
+// once with the write applied but the projections it did not touch still behind,
+// and once before any worker has run (the write's own projection is behind too).
 const variants = [
-  { name: "polling-only, write applied", wakeBeforeWait: false, drainAfterWrite: true },
-  { name: "wake-before-wait, write applied", wakeBeforeWait: true, drainAfterWrite: true },
-  { name: "wake-before-wait, write not yet applied", wakeBeforeWait: true, drainAfterWrite: false },
+  { name: "polling-only, write applied and idle tails saved", wakeBeforeWait: false, afterWrite: "ordinary pass" },
+  { name: "wake-before-wait, write applied", wakeBeforeWait: true, afterWrite: "apply only" },
+  { name: "wake-before-wait, write not yet applied", wakeBeforeWait: true, afterWrite: "nothing" },
 ] as const;
 
 describeDb("Identity receipted access workspace read", () => {
@@ -121,7 +120,7 @@ describeDb("Identity receipted access workspace read", () => {
     if (pools) await closeMultiContextTestPools(pools);
   });
 
-  it.each(variants)("$name", async ({ name, wakeBeforeWait, drainAfterWrite }) => {
+  it.each(variants)("$name", async ({ name, wakeBeforeWait, afterWrite }) => {
     const trace: Array<{ kind: string; elapsedMs: number; event: unknown }> = [];
     const startedAt = performance.now();
     const record = (kind: string, event: unknown) => {
@@ -161,9 +160,10 @@ describeDb("Identity receipted access workspace read", () => {
     const controlPlane = createPostgresPlatformControlPlane(pools.control);
     const workers = projectionGroups.map((group) => ({ group, runner: createProjectionGroupWorkerRunner(group) }));
 
-    // An ordinary leased worker pass to applicable-work quiescence, without
-    // idle settlement: projections with no applicable event stay where they were.
-    const ordinaryDrain = async () => {
+    // Leased worker passes to applicable-work quiescence. An ordinary pass also
+    // saves the checkpoint of a projection with no applicable event; "apply only"
+    // leaves those where they were.
+    const drain = async (mode: "ordinary pass" | "apply only") => {
       let processed: number;
       do {
         processed = 0;
@@ -176,7 +176,8 @@ describeDb("Identity receipted access workspace read", () => {
               ttlMs: 30_000,
               renewIntervalMs: 10_000,
             },
-            async (runContext) => runner.runOnce(runContext),
+            async (runContext) =>
+              runner.runOnce(mode === "ordinary pass" ? runContext : { ...runContext, settleIdleCheckpoints: false }),
           );
           if (!outcome.acquired) throw new Error(`Fixture worker could not acquire ${runner.name}.`);
           processed += outcome.result.processed;
@@ -209,7 +210,7 @@ describeDb("Identity receipted access workspace read", () => {
       accountId: actor.accountId,
       roleKey: "owner",
     });
-    await ordinaryDrain();
+    await drain("apply only");
 
     const signals = createPostgresWorkSignalStore(pools.control, {
       ...(wakeBeforeWait ? { readConsistencyGateway: {} } : {}),
@@ -259,7 +260,7 @@ describeDb("Identity receipted access workspace read", () => {
     });
     app.use("/api/identity/*", async (c, next) => {
       await next();
-      if (drainAfterWrite && c.req.method === "POST" && c.res.status < 400) await ordinaryDrain();
+      if (afterWrite !== "nothing" && c.req.method === "POST" && c.res.status < 400) await drain(afterWrite);
     });
     app.route("/api/identity", buildIdentityApi(services));
     const checkpoints = async () =>
@@ -318,20 +319,6 @@ describeDb("Identity receipted access workspace read", () => {
         }),
       );
 
-      const pendingProjections = (body: unknown) =>
-        ((body as { error?: { pending?: Array<{ projectionName: string }> } }).error?.pending ?? []).map(
-          (pending) => pending.projectionName,
-        );
-      if (!wakeBeforeWait) {
-        // The reproduction: the write is applied, yet the read waits out its
-        // budget on projections the invitation did not change.
-        expect(hub.status).toBe(503);
-        expect(hub.body).toMatchObject({ error: { code: "projection_freshness_timeout" } });
-        expect(pendingProjections(hub.body).length).toBeGreaterThan(0);
-        expect(pendingProjections(hub.body)).not.toContain("identity-invitation-projection");
-        return;
-      }
-
       expect(hub.status, JSON.stringify(hub.body)).toBe(200);
       expect(hub.elapsedMs).toBeLessThan(2_500);
       expect(hub.body).toMatchObject({
@@ -340,6 +327,14 @@ describeDb("Identity receipted access workspace read", () => {
       });
       const receiptAudits = audits.filter((audit) => audit.readAfterWriteHeaderPresent);
       expect(receiptAudits[0]).toMatchObject({ outcome: "fresh" });
+      if (!wakeBeforeWait) {
+        // Nothing can wake a worker here, so the read is fresh only because the
+        // pass also saved the projections the invitation did not change.
+        expect(receiptAudits[0]).toMatchObject({ wakeRequestCount: 0 });
+        expect(intents.rows).toEqual([]);
+        expect(afterRead).toEqual(beforeRead);
+        return;
+      }
       expect(receiptAudits[0]!.wakeRequestCount).toBeGreaterThan(0);
       expect(trace.some((entry) => entry.kind === "completed")).toBe(true);
       expect(intents.rows.every((intent) => intent.last_error === null)).toBe(true);

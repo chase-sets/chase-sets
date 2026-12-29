@@ -309,7 +309,11 @@ function stagingQualificationTransport({ defect = null, incident = null } = {}) 
     head_sha: fixture.releaseCommit,
     event: "workflow_dispatch",
     status: "completed",
-    conclusion: "success",
+    conclusion: defect?.startsWith("cancelled-staging-")
+      ? "cancelled"
+      : defect === "failed-staging-with-fresh-artifact"
+        ? "failure"
+        : "success",
     created_at: "2026-07-21T10:30:00.000Z",
     updated_at: fixture.checkedAt,
   };
@@ -474,7 +478,7 @@ function stagingQualificationTransport({ defect = null, incident = null } = {}) 
         );
       }
       const artifacts =
-        defect === "omitted-staging-artifact"
+        defect === "omitted-staging-artifact" || defect === "cancelled-staging-without-artifact"
           ? []
           : defect === "duplicate-artifact"
             ? [artifact, { ...artifact, id: 702 }]
@@ -1102,9 +1106,6 @@ describe("canonical advisory collection", () => {
       new URL("../.github/workflows/platform-staging-advisory-evidence.yml", import.meta.url),
       "utf8",
     );
-    expect(producer).toContain(
-      'schemaVersion:"staging-advisory-evidence/v2",checkedAt:$checkedAt,releaseCommit:$releaseCommit,platformImage:$platformImage,platformImageDigest:$platformImageDigest',
-    );
     expect(producer).toContain("name: staging-advisory-evidence-${{ github.run_id }}-${{ github.run_attempt }}");
     expect(producer).toContain("artifacts/staging-advisory-evidence/summary.json");
     expect(producer).toContain("artifacts/hosted-responsive-evidence");
@@ -1165,6 +1166,28 @@ describe("canonical advisory collection", () => {
     expect(ledger).toContain(`/actions/artifacts/${real.artifact.id}/zip`);
     expect(result.markdown).toContain("qualification:staging:orphan-unknown-freshness");
     expect(result.record.qualification.metrics.staging).toMatchObject({ catches: 0, denominator: 0, orphans: 1 });
+  });
+
+  it.each(["cancelled-staging-without-artifact", "cancelled-staging-with-fresh-artifact"])(
+    "does not qualify %s",
+    async (defect) => {
+      const fixture = stagingQualificationTransport({ defect });
+      const { record, markdown } = await collect(fixture);
+      expect(record.qualification.stagingJoins.some((entry) => entry.status === "joined")).toBe(false);
+      expect(record.qualification).toMatchObject({
+        status: "partial",
+        stagingEvidence: [],
+        metrics: { staging: { denominator: 0, catches: 0 } },
+      });
+      expect(record.qualification.reasons).toContain("qualification:staging:7000/1:cancelled");
+      expect(markdown).toContain("qualification:staging:7000/1:cancelled");
+      expect(fixture.ledger.some(({ path }) => path === "/actions/runs/7000/artifacts")).toBe(false);
+    },
+  );
+
+  it("still collects a fresh staging window when a separate advisory phase failed", async () => {
+    const { record } = await collect(stagingQualificationTransport({ defect: "failed-staging-with-fresh-artifact" }));
+    expect(record.qualification.stagingJoins[0].status).toBe("joined");
   });
 
   it("staging source refuses unsafe archives, incomplete artifacts and nonexecuted deployment authority", async () => {
@@ -3325,6 +3348,7 @@ describe("delivery-health/v1", () => {
       openMutationCircuitCount: 1,
       rootCauseDistribution: { "staging-dns": 1, unknown: 1 },
       meanTimeToRecoverySeconds: 600,
+      detectionSeconds: { sampleCount: 1, p90: 120 },
     });
     expect(result.record.slis).toContainEqual(
       expect.objectContaining({ id: "open-mutation-circuit", status: "breaching", severity: "p0" }),
@@ -3858,6 +3882,7 @@ describe("ephemeral verification release assurance", () => {
         lane: "production",
         state: scenario === "unknown" ? "unrecognized" : "holding",
         firstObservedAt: "2026-07-16T09:00:00.000Z",
+        thresholdCrossing: { observedAt: "2026-07-16T09:00:00.000Z", detectedAt: "2026-07-16T09:10:00.000Z" },
       }),
     };
     if (scenario === "duplicate-marker") valid.body += valid.body;
@@ -3903,10 +3928,133 @@ describe("ephemeral verification release assurance", () => {
       status: expected,
       value: expected === "insufficient-data" ? null : scenario === "valid" ? 1 : 0,
     });
+    // The same evidence decides whether the time to notice a repeat is known. Without a repeat there is none.
+    const detection = record.slis.find(({ id }) => id === "repeated-failure-detection");
+    expect(detection.status).toBe(scenario === "valid" ? "breaching" : "insufficient-data");
+    if (scenario === "valid") expect(detection).toMatchObject({ value: 600, sample: 1 });
     expect(record.windows.rolling24h.failureSignatures.sourceCount).toBe(0);
     expect(record.completeness.mutationCircuits.status).toBe(expected === "insufficient-data" ? "partial" : "complete");
     expect(markdown.includes("Incomplete mutation-circuit evidence")).toBe(expected === "insufficient-data");
   });
+
+  it.each([
+    ["a staging failure no circuit recorded", {}, "insufficient-data", null],
+    ["the same failure once recorded", { circuit: "observed" }, "passing", 0],
+    ["a known hold beside an unrecorded failure", { circuit: "holding", circuitJob: 1 }, "breaching", 1],
+    ["a failure before any deploy stage", { job: "Build Release Image" }, "passing", 0],
+    ["a failed run without readable jobs", { noJobs: true }, "insufficient-data", null],
+    ["a cancelled run whose first attempt failed", { run: "cancelled", attempt: 3 }, "insufficient-data", null],
+    ["the same first attempt once recorded", { run: "cancelled", attempt: 3, circuit: "observed" }, "passing", 0],
+    ["a failed attempt that is being run again", { run: null, attempt: 2 }, "insufficient-data", null],
+    ["a failed attempt that a later one passed", { run: "success", attempt: 2, passed: true }, "passing", 0],
+    ["a stage that timed out", { stage: "timed_out" }, "insufficient-data", null],
+    [
+      "a stage stopped at its time limit",
+      { run: "cancelled", stage: "cancelled", ran: 180 },
+      "insufficient-data",
+      null,
+    ],
+    ["a stage stopped by a person", { run: "cancelled", stage: "cancelled", ran: 20 }, "passing", 0],
+    ["a run cancelled while it waited", { run: "cancelled", noJobs: true }, "passing", 0],
+    ["a cancelled run whose jobs cannot be read", { run: "cancelled", jobsRefused: true }, "insufficient-data", null],
+    ["three later deploys", { later: "success" }, "passing", 0],
+    ["three later runs that deployed nothing", { later: "skipped" }, "insufficient-data", null],
+    ["an unreadable deploy history", { refused: true }, "insufficient-data", null],
+  ])(
+    "counts no open mutation circuits only when recent deploy failures are recorded: %s",
+    async (_label, c, status, value) => {
+      const repository = "chase-sets/chase-sets";
+      const later = c.later
+        ? [0, 1, 2].map((index) => deployRun(701 + index, "success", { run_started_at: iso(40 - index) }))
+        : [];
+      const deploys = [
+        deployRun(700, c.run === undefined ? "failure" : c.run, {
+          run_started_at: iso(50),
+          run_attempt: c.attempt ?? 1,
+          status: c.run === null ? "in_progress" : "completed",
+        }),
+        ...later,
+      ];
+      const job = (runId, id, name, conclusion) => ({ id, name, conclusion, run_id: runId, run_attempt: 1, steps: [] });
+      const circuit = c.circuit && {
+        number: 9020,
+        title: "[Delivery circuit] staging: Deploy Staging / Apply [0123456789ab]",
+        state: "open",
+        updated_at: iso(30),
+        body: renderCircuitMarker({
+          schemaVersion: "delivery-failure-signature/v1",
+          lane: "staging",
+          state: c.circuit,
+          firstObservedAt: iso(40),
+          observations: [{ runId: 700, runAttempt: 1, jobId: c.circuitJob ?? 7001, observedAt: iso(40) }],
+        }),
+      };
+      const measured = {
+        number: 9021,
+        title: "[Delivery circuit] merge-group: Unit Tests / Test [abcdef012345]",
+        state: "closed",
+        updated_at: iso(30),
+        body: renderCircuitMarker({
+          schemaVersion: "delivery-failure-signature/v1",
+          lane: "merge-group",
+          state: "recovered",
+          thresholdCrossing: { observedAt: iso(40), detectedAt: iso(40) },
+          observations: [],
+        }),
+      };
+      const client = collectorClient({ archive: undefined, withArtifact: false });
+      const { paginate, jsonPage } = client;
+      client.jsonPage = async (path) => {
+        if (!String(path).includes("platform-production.yml")) return jsonPage.call(client, path);
+        if (c.refused) throw new Error("collection_incomplete");
+        return { payload: { total_count: deploys.length, workflow_runs: deploys }, headers: new Headers() };
+      };
+      client.paginate = async (path, select, paging) => {
+        if (String(path).includes("platform-production.yml")) return deploys;
+        if (paging?.source === "delivery-failure-signatures") return circuit ? [circuit, measured] : [measured];
+        if (circuit && paging?.source === "open-delivery-circuit-titles") return [circuit];
+        const runId = Number(String(path).match(/\/actions\/runs\/(7\d\d)\/jobs/)?.[1]);
+        if (runId === 700) {
+          if (c.jobsRefused) throw new Error("collection_incomplete");
+          if (c.noJobs) return [];
+          const failed = {
+            ...job(700, 7001, c.job ?? "Deploy Staging", c.stage ?? "failure"),
+            started_at: "2026-07-17T08:00:00.000Z",
+            completed_at: new Date(Date.parse("2026-07-17T08:00:00.000Z") + (c.ran ?? 5) * 60_000).toISOString(),
+          };
+          const passed = { ...job(700, 7002, "Deploy Staging", "success"), run_attempt: 2 };
+          return c.passed ? [failed, passed] : [failed];
+        }
+        if (runId)
+          return [
+            job(runId, runId * 10, "Deploy Staging", c.later),
+            job(runId, runId * 10 + 1, "Deploy Production", c.later),
+          ];
+        return paginate(path, select, paging);
+      };
+      const { record } = await collectDeliveryHealth(
+        {
+          repository,
+          checkedAt: "2026-07-18T12:00:00.000Z",
+          publicationMode: "hourly",
+          updateIssues: false,
+          fetchImpl: async () => new Response(),
+        },
+        { policy, client },
+      );
+      expect(record.slis.find(({ id }) => id === "open-mutation-circuit")).toMatchObject({ status, value });
+      // A deploy failure no circuit recorded may hide a repeat, so the time to notice one is unknown as well.
+      expect(record.slis.find(({ id }) => id === "repeated-failure-detection")).toMatchObject({
+        status: status === "insufficient-data" ? status : "passing",
+        sample: 1,
+      });
+      expect(record.completeness.mutationCircuits.reasons).toEqual(
+        status !== "insufficient-data"
+          ? []
+          : [c.refused ? "deploy-history-incomplete" : "unrecorded-deploy-failure:700"],
+      );
+    },
+  );
 
   it("reads the canonical record without rejecting a large sibling payload", () => {
     const archive = buildZip([
@@ -4135,14 +4283,28 @@ describe("canonical SLI issues", () => {
       sli: "merge-group-success",
     });
   });
+
+  it.each([undefined, null, { name: "Slice", is_enabled: true }, { name: "Bug", is_enabled: false }])(
+    "fails when the created issue comes back with type %j",
+    async (type) => {
+      const client = { paginate: async () => [], json: vi.fn(async () => ({ number: 57, type })) };
+      const record = {
+        generatedAt: "2026-07-18T12:00:00.000Z",
+        completeness: { status: "complete" },
+        slis: [sli("merge-group-success", "breaching")],
+      };
+      await expect(publishSliIssues({ client, repository: "chase-sets/chase-sets", record })).rejects.toThrow(
+        "ISSUE_CREATION_TYPE_MISMATCH",
+      );
+      expect(client.json.mock.calls).toMatchObject([["/issues", { method: "POST", body: { type: "Bug" } }]]);
+    },
+  );
 });
 
 // Advisory qualification evidence feeds no target, so only the targets that need the whole report hold.
 function withWholeReportTargetsSuppressed(slis) {
   return slis.map((target) =>
-    ["ephemeral-verification-success", "repeated-failure-detection"].includes(target.id)
-      ? { ...target, status: "insufficient-data" }
-      : target,
+    target.id === "ephemeral-verification-success" ? { ...target, status: "insufficient-data" } : target,
   );
 }
 
@@ -4279,7 +4441,7 @@ function representativeSource() {
         firstObservedAt: iso(180),
         lastObservedAt: iso(120),
         canonicalIssueNumber: 5500,
-        canonicalIssueCreatedAt: iso(118),
+        thresholdCrossing: { observedAt: iso(120), detectedAt: iso(118) },
         observations: [
           { observedAt: iso(180), candidateSha: "a".repeat(40) },
           { observedAt: iso(120), candidateSha: "b".repeat(40) },

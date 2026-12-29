@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Hono } from "hono";
+import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
@@ -18,6 +19,12 @@ import type {
 } from "../../source-observations/api/runtime";
 import type { CatalogAttentionItemKind } from "../read-model/attention-item";
 import { catalogAliasEquivalenceSchemaSql } from "../../alias-equivalence/read-model/schema";
+import { catalogBlueprintSchemaSql } from "../../blueprints/read-model/schema";
+import { createCatalogItemRuntime } from "../../catalog-items/api/runtime";
+import { listCatalogItems } from "../../catalog-items/read-model/queries";
+import { catalogCatalogItemSchemaSql } from "../../catalog-items/read-model/schema";
+import { catalogFieldSchemaSql } from "../../fields/read-model/schema";
+import { catalogReferenceDataSchemaSql } from "../../reference-data/read-model/schema";
 import { catalogAttentionDismissalSchemaSql } from "../read-model/dismissal-schema";
 import type { CatalogAttentionQueueReadModel } from "./contracts";
 import { catalogAttentionQueueRoutes } from "./route";
@@ -38,7 +45,8 @@ const LATER = "2026-07-09T14:00:00.000Z";
 const EXPIRED = "2026-07-09T11:00:00.000Z";
 
 // Hand-made source tables with the columns the queue reads (plus the existing
-// columns of the three earlier tables), and the real dismissal schema.
+// columns of the three earlier tables), and the real item, blueprint, field,
+// reference and dismissal schemas.
 const queueSchemaSql = `
 CREATE TABLE catalog_provider_scope_mappings (
   mapping_id text PRIMARY KEY, scope_record_id text NOT NULL, provider_key text NOT NULL, unit_key text NOT NULL,
@@ -63,6 +71,10 @@ CREATE TABLE catalog_merge_candidates (
 CREATE TABLE catalog_merge_candidate_observations (
   candidate_id text NOT NULL, observation_id text NOT NULL, PRIMARY KEY (candidate_id, observation_id)
 );
+${catalogCatalogItemSchemaSql}
+${catalogBlueprintSchemaSql}
+${catalogFieldSchemaSql}
+${catalogReferenceDataSchemaSql}
 ${catalogAttentionDismissalSchemaSql}`;
 
 // Row ids are `prefix` plus a zero-padded ordinal, or plus md5(ordinal) for a
@@ -123,7 +135,8 @@ async function seedScopes(db: PgQueryable, seed: Seed, lifecycleStatus = "active
   );
 }
 
-async function seedMerges(db: PgQueryable, seed: Seed, status: string) {
+// A stale candidate keeps its observations unless a repeat import superseded it.
+async function seedMerges(db: PgQueryable, seed: Seed, status: string, superseded = false) {
   await db.query(
     `INSERT INTO catalog_merge_candidates
      SELECT ${seedId(seed)}, 'scope-1', $4, NULL,
@@ -132,6 +145,95 @@ async function seedMerges(db: PgQueryable, seed: Seed, status: string) {
             ${seedAt(seed)}, ${seedAt(seed)}, CASE WHEN $4 = 'stale' THEN ${seedAt(seed)} ELSE NULL END
      FROM generate_series(1, $3) AS n`,
     [seed.prefix, seed.start, seed.count, status],
+  );
+  if (status !== "stale" || superseded) return;
+  await db.query(
+    `INSERT INTO catalog_merge_candidate_observations
+     SELECT candidate_id, 'obs-kept' FROM catalog_merge_candidates WHERE candidate_id LIKE $1`,
+    [`${seed.prefix}%`],
+  );
+}
+
+const RARITY = "fld_rarity";
+const NUMBER = "fld_number";
+
+// Two active blueprints and an inactive one, which all require a rarity and a number,
+// one that requires nothing, and three sets. "50%_off" holds both LIKE wildcards.
+async function seedMissingFieldWorld(db: PgQueryable) {
+  await db.query(
+    "INSERT INTO catalog_fields (field_id, key, name) VALUES ($1, 'rarity', 'Rarity'), ($2, 'number', '')",
+    [RARITY, NUMBER],
+  );
+  const required = JSON.stringify([
+    { fieldId: RARITY, required: true },
+    { fieldId: NUMBER, required: true },
+    { fieldId: "fld_artist", required: false },
+  ]);
+  await db.query(
+    `INSERT INTO catalog_blueprints (blueprint_id, key, name, status, field_rules) VALUES
+       ('bp_card', 'card', 'Trading Card', 'active', $1), ('bp_promo', 'promo', 'Promo Card', 'active', $1),
+       ('bp_draft', 'draft', 'Unfinished', 'draft', $1), ('bp_free', 'free', 'Anything', 'active', '[]')`,
+    [required],
+  );
+  await db.query(
+    `INSERT INTO catalog_reference_records (reference_record_id, type_key, key, name) VALUES
+       ('set_a', 'set', 'a', 'Evolving Skies'), ('set_b', 'set', 'b', '50%_off'), ('exp_c', 'expansion', 'c', 'Fossil')`,
+  );
+}
+
+type DraftSeed = Readonly<{
+  id: string;
+  has?: readonly string[];
+  set?: string;
+  expansion?: string;
+  blueprintId?: string | null;
+  status?: string;
+  subtitle?: string;
+  source?: "product" | "item" | null;
+  updatedAt?: string;
+}>;
+
+// One Catalog Item with the same facts in the item table and both operator pages.
+async function seedItem(db: PgQueryable, seed: DraftSeed) {
+  const reference = (referenceId: string) => ({ kind: "reference", referenceId });
+  const fieldValues = JSON.stringify([
+    ...(seed.has ?? []).map((fieldId) => ({ fieldId, value: "x" })),
+    ...(seed.expansion ? [{ fieldId: catalogSeedIds.fields.expansion, value: reference(seed.expansion) }] : []),
+    ...(seed.set ? [{ fieldId: catalogSeedIds.fields.set, value: reference(seed.set) }] : []),
+  ]);
+  const values = [
+    seed.id,
+    seed.subtitle ?? null,
+    seed.blueprintId === undefined ? "bp_card" : seed.blueprintId,
+    seed.status ?? "draft",
+    seed.updatedAt ?? "2026-07-05T00:00:00Z",
+  ];
+  for (const table of ["catalog_items", "catalog_admin_catalog_item_detail_pages"]) {
+    await db.query(
+      `INSERT INTO ${table} (catalog_item_id, title, subtitle, blueprint_id, status, updated_at, field_values)
+       VALUES ($1, $1, $2, $3, $4, $5, $6)`,
+      [...values, fieldValues],
+    );
+  }
+  await db.query(
+    `INSERT INTO catalog_admin_catalog_item_list_pages (catalog_item_id, title, subtitle, blueprint_id, status, updated_at)
+     VALUES ($1, $1, $2, $3, $4, $5)`,
+    values,
+  );
+  if (seed.source === null) return;
+  await db.query(
+    `INSERT INTO ${seed.source === "item" ? "catalog_external_catalog_item_references" : "catalog_external_product_references"}
+       (provider_key, external_key, catalog_item_id) VALUES ('tcgdex', $1, $1)`,
+    [seed.id],
+  );
+}
+
+// What an operator reads for each missing-field item: its key, count and link.
+function missingFields(queue: CatalogAttentionQueueReadModel): Record<string, unknown> {
+  return Object.fromEntries(
+    queue.items
+      .filter((item) => item.kind === "missing-required-field")
+      .map((item) => [item.itemKey.replace("missing-required-field:", ""), item.detailParams.count]),
   );
 }
 
@@ -339,11 +441,12 @@ describeDb("catalog attention queue PostgreSQL sources", () => {
     await park(db, "unmapped-scope:map-p0002", DEFER_UNTIL);
     await seedMappings(db, { prefix: "map-x-accepted", count: 1, start: "2026-06-01T00:00:00Z" }, "accepted");
     await seedMappings(db, { prefix: "map-x-rejected", count: 1, start: "2026-06-01T00:00:00Z" }, "rejected");
-    // Merge candidates: 201 per queue status, one parked conflict, and every other status.
+    // Merge candidates: 201 per queue status, one parked conflict, one superseded, and every other status.
     await seedMerges(db, { prefix: "merge-c", count: 201, start: "2026-06-01T00:00:00Z" }, "has-conflicts");
     await seedMerges(db, { prefix: "merge-s", count: 201, start: "2026-06-01T00:00:00Z" }, "stale");
     await seedMerges(db, { prefix: "merge-p", count: 1, start: "2026-06-01T00:00:00Z" }, "has-conflicts");
     await park(db, "merge-conflict:merge-p0001");
+    await seedMerges(db, { prefix: "merge-x-superseded", count: 1, start: "2026-06-01T00:00:00Z" }, "stale", true);
     for (const status of ["ready", "promoted", "deferred", "rejected"]) {
       await seedMerges(db, { prefix: `merge-x-${status}`, count: 1, start: "2026-06-01T00:00:00Z" }, status);
     }
@@ -373,6 +476,7 @@ describeDb("catalog attention queue PostgreSQL sources", () => {
       "import-job": 0,
       "alias-candidate": 201,
       "stale-scope-sync": 201,
+      "missing-required-field": 0,
     });
     expect(summary.counts.bySeverity).toEqual({ critical: 201, warning: 603, info: 201 });
     expect(summary.counts.total).toBe(1005);
@@ -554,5 +658,136 @@ describeDb("catalog attention queue PostgreSQL sources", () => {
     const statuses = merge.keys.map((key) => (key.startsWith("merge-conflict:merge-t-c-") ? "c" : "s"));
     expect(statuses.indexOf("s")).toBe(201);
     expect(statuses.lastIndexOf("c")).toBe(200);
+  });
+
+  it("names each required field that provider drafts lack, once per blueprint and set with the number of drafts", async () => {
+    const db = pools!.catalog;
+    await seedMissingFieldWorld(db);
+    await seedItem(db, { id: "a1", set: "set_a", has: [NUMBER], updatedAt: "2026-07-03T00:00:00Z" });
+    // The same gap beside another optional field is the same line, not a second one.
+    await seedItem(db, { id: "a2", set: "set_a", has: [NUMBER, "fld_artist"], source: "item" });
+    await seedItem(db, { id: "a3", set: "set_a" });
+    await seedItem(db, { id: "a4", set: "set_a", has: [NUMBER], blueprintId: "bp_promo" });
+    // A set wins over the expansion beside it; an expansion stands in for a missing set.
+    await seedItem(db, { id: "a5", set: "set_a", expansion: "exp_c", has: [NUMBER] });
+    await seedItem(db, { id: "c1", expansion: "exp_c", has: [RARITY] });
+    await seedItem(db, { id: "n1", has: [RARITY] });
+    await seedItem(db, { id: "n2", set: "set_unknown", has: [RARITY] });
+    // None of these is a provider draft that only lacks a field.
+    await seedItem(db, { id: "x-complete", set: "set_a", has: [RARITY, NUMBER] });
+    await seedItem(db, { id: "x-active", set: "set_a", status: "active" });
+    await seedItem(db, { id: "x-archived", set: "set_a", status: "archived" });
+    await seedItem(db, { id: "x-removed", set: "set_a", status: "removed" });
+    await seedItem(db, { id: "x-operator", set: "set_a", source: null });
+    await seedItem(db, { id: "x-no-blueprint", set: "set_a", blueprintId: null });
+    await seedItem(db, { id: "x-draft-blueprint", set: "set_a", blueprintId: "bp_draft" });
+    await seedItem(db, { id: "x-nothing-required", set: "set_a", blueprintId: "bp_free" });
+
+    const queue = await getQueue(queueApp(db));
+    expect(missingFields(queue)).toEqual({
+      "bp_card:set_a:fld_rarity": 4,
+      "bp_card:set_a:fld_number": 1,
+      "bp_promo:set_a:fld_rarity": 1,
+      "bp_card:exp_c:fld_number": 1,
+      "bp_card:no-set:fld_number": 2,
+    });
+    expect(queue.counts.byKind["missing-required-field"]).toBe(5);
+    expect(queue.counts.bySeverity.warning).toBe(5);
+    const rarity = queue.items.find((item) => item.itemKey === "missing-required-field:bp_card:set_a:fld_rarity")!;
+    expect(rarity).toMatchObject({
+      titleParams: { field: "Rarity", set: "Evolving Skies" },
+      detailParams: { blueprint: "Trading Card", count: 4 },
+      observedAt: "2026-07-03T00:00:00.000000Z",
+    });
+    // A field without a name is named as the publish preview names it.
+    const number = queue.items.find((item) => item.itemKey === "missing-required-field:bp_card:exp_c:fld_number")!;
+    expect(number.titleParams).toEqual({ field: "unnamed field (fld_number)", set: "Fossil" });
+  });
+
+  it("drops a draft from the count once it is complete, published or removed", async () => {
+    const db = pools!.catalog;
+    await seedMissingFieldWorld(db);
+    for (const id of ["a1", "a2", "a3", "a4"]) await seedItem(db, { id, set: "set_a", has: [NUMBER] });
+    const app = queueApp(db);
+    const counted = async () => missingFields(await getQueue(app))["bp_card:set_a:fld_rarity"];
+    expect(await counted()).toBe(4);
+
+    // Either of the item's two pages may show the change first.
+    await db.query(`UPDATE catalog_admin_catalog_item_list_pages SET status = 'active' WHERE catalog_item_id = 'a4'`);
+    expect(await counted()).toBe(3);
+    await db.query(`UPDATE catalog_items SET status = 'active' WHERE catalog_item_id = 'a1'`);
+    expect(await counted()).toBe(2);
+    await db.query(`DELETE FROM catalog_items WHERE catalog_item_id = 'a2'`);
+    expect(await counted()).toBe(1);
+    await db.query(
+      `UPDATE catalog_items SET field_values = field_values || '[{"fieldId":"fld_rarity","value":"Rare"}]'::jsonb
+       WHERE catalog_item_id = 'a3'`,
+    );
+    const done = await getQueue(app);
+    expect(missingFields(done)).toEqual({});
+    expect(done.empty).toBe(true);
+  });
+
+  it("parks one missing field at a time and brings a deferred one back", async () => {
+    const db = pools!.catalog;
+    await seedMissingFieldWorld(db);
+    await seedItem(db, { id: "a1", set: "set_a" });
+    await seedItem(db, { id: "c1", expansion: "exp_c" });
+    await park(db, "missing-required-field:bp_card:set_a:fld_rarity");
+    await park(db, "missing-required-field:bp_card:exp_c:fld_number", DEFER_UNTIL);
+
+    const now = await getQueue(queueApp(db));
+    expect(missingFields(now)).toEqual({ "bp_card:set_a:fld_number": 1, "bp_card:exp_c:fld_rarity": 1 });
+    expect(now.counts.byKind["missing-required-field"]).toBe(2);
+    const later = await getQueue(queueApp(db, { generatedAt: LATER }));
+    expect(later.counts.byKind["missing-required-field"]).toBe(3);
+  });
+
+  it("counts exactly the drafts the publish preview refuses for a missing field, and links to a list that holds them", async () => {
+    const db = pools!.catalog;
+    await seedMissingFieldWorld(db);
+    await seedItem(db, { id: "a1", set: "set_a", has: [NUMBER], subtitle: "evolving skies #1" });
+    await seedItem(db, { id: "a2", set: "set_a", has: [NUMBER], subtitle: "Evolving Skies #2" });
+    await seedItem(db, { id: "a3", set: "set_a", has: [RARITY, NUMBER], subtitle: "Evolving Skies #3" });
+    await seedItem(db, { id: "b1", set: "set_b", has: [RARITY], subtitle: "50%_off #1" });
+    await seedItem(db, { id: "b2", set: "set_b", has: [RARITY], subtitle: "50 cents off" });
+    await seedItem(db, { id: "c1", expansion: "exp_c", has: [RARITY], subtitle: "Fossil #1" });
+    await seedItem(db, { id: "n1" });
+    const ids = ["a1", "a2", "a3", "b1", "b2", "c1", "n1"];
+
+    const { previewBulkPublish } = createCatalogItemRuntime({ db } as object as CatalogRuntimeDeps);
+    const refused = (await previewBulkPublish({ mode: "ids", ids })).candidates.filter((candidate) =>
+      candidate.reason?.startsWith("Missing required field values"),
+    );
+    const refusedFor = (name: string) => refused.filter((candidate) => candidate.reason!.includes(name)).length;
+
+    const items = (await getQueue(queueApp(db))).items;
+    const count = (fieldId: string) =>
+      items
+        .filter((item) => item.itemKey.endsWith(fieldId))
+        .reduce((sum, item) => sum + Number(item.detailParams.count), 0);
+    expect(refused).toHaveLength(6);
+    expect(count(RARITY)).toBe(refusedFor("Rarity"));
+    expect(count(NUMBER)).toBe(refusedFor("unnamed field (fld_number)"));
+
+    const listed = await Promise.all(
+      items.map(async (item) => {
+        const query = Object.fromEntries(new URL(item.resolution.href!, "http://admin.test").searchParams);
+        const list = await listCatalogItems(db, query);
+        return [
+          item.itemKey.replace("missing-required-field:bp_card:", ""),
+          query.search,
+          list.items.map((row) => row.title),
+        ];
+      }),
+    );
+    expect(listed.sort(([a], [b]) => String(a).localeCompare(String(b)))).toEqual([
+      ["exp_c:fld_number", "Fossil", ["c1"]],
+      ["no-set:fld_number", undefined, ["a1", "a2", "b1", "b2", "c1", "n1"]],
+      ["no-set:fld_rarity", undefined, ["a1", "a2", "b1", "b2", "c1", "n1"]],
+      ["set_a:fld_rarity", "Evolving Skies", ["a1", "a2"]],
+      // One draft's title does not say its set, so the link leaves the name out.
+      ["set_b:fld_number", undefined, ["a1", "a2", "b1", "b2", "c1", "n1"]],
+    ]);
   });
 });

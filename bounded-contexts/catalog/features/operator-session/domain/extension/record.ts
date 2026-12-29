@@ -3,10 +3,12 @@ import {
   isEnvironment,
   isGrant,
   isInstant,
+  isOperatorFailures,
   operatorOutcomes,
   operatorStates,
   safeInteger,
   type OperatorEnvironment,
+  type OperatorFailure,
   type OperatorOutcome,
   type OperatorState,
 } from "./protocol";
@@ -25,6 +27,22 @@ export type OperatorRecord = {
   lastOutcome: OperatorOutcome | null;
 };
 export const operatorRecordKey = (environment: OperatorEnvironment) => `catalog.operator-session.${environment}`;
+// Kept beside the pairing record: a released extension refuses a pairing record with fields it does not know.
+export type OperatorFailureRecord = {
+  schemaVersion: 1;
+  profileRevision: number;
+  failures: readonly OperatorFailure[];
+};
+export const operatorFailureKey = (environment: OperatorEnvironment) =>
+  `catalog.operator-session-failures.${environment}`;
+export function isOperatorFailureRecord(value: unknown): value is OperatorFailureRecord {
+  return (
+    closed(value, ["schemaVersion", "profileRevision", "failures"]) &&
+    value.schemaVersion === 1 &&
+    safeInteger(value.profileRevision) &&
+    isOperatorFailures(value.failures)
+  );
+}
 export function emptyOperatorRecord(environment: OperatorEnvironment): OperatorRecord {
   return {
     schemaVersion: 1,

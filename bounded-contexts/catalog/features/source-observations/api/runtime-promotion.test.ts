@@ -1341,6 +1341,72 @@ describe("source observation runtime: promotion and reapply", () => {
     expect(harness.appendedSourceEvents).toEqual([]);
   });
 
+  it("promotes a Lorcana card without a picture when its address is not on a known picture host", async () => {
+    const harness = createChangedObservationRefreshHarness({
+      providerKey: "lorcanajson",
+      externalKey: "card:TFC:41",
+      sourceUrl: "https://lorcanajson.org/files/current/en/sets/setdata.TFC.json",
+      sourceProfileKey: "lorcana-card-reference-data",
+      sourceProfileVersion: "2026.06.23",
+      sourceMappingFingerprint: "fingerprint:lorcanajson:lorcana-card:2026.06.23",
+      status: "observed",
+      promotedCatalogItemId: null,
+      normalized: lorcanaCardPrintObservation({
+        imageUrls: ["https://tcgplayer-cdn.tcgplayer.com/product/1005010_200w.jpg"],
+      }),
+    });
+    const services = createSourceObservationRuntime(harness.deps, harness.items, harness.referenceData);
+    const originalFetch = globalThis.fetch;
+    const fetcher = vi.fn<typeof globalThis.fetch>();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    globalThis.fetch = fetcher;
+    const result = await services.promoteObservation({ observationId: "obs_changed", context }).finally(() => {
+      globalThis.fetch = originalFetch;
+    });
+    const logged = warn.mock.calls.map(([line]) => String(line));
+    warn.mockRestore();
+
+    expect(result.catalogItemId).toMatch(/^cat_/);
+    expect(fetcher).not.toHaveBeenCalled();
+    const commands = harness.itemCommands.map((entry) => entry.command);
+    expect(commands).toContainEqual({ type: "SetCatalogItemImageUrls", imageUrls: [] });
+    expect(commands).toContainEqual({ type: "SetCatalogItemProductAssetSets", productAssetSets: [] });
+    expect(JSON.stringify(commands)).not.toContain("tcgplayer-cdn");
+    expect(logged.filter((line) => line.includes("PictureHostRefusedError"))).toHaveLength(1);
+    expect(logged.join()).not.toContain("tcgplayer-cdn");
+  });
+
+  it("refreshes a Lorcana card without touching its picture when the new address is on no known picture host", async () => {
+    const harness = createChangedObservationRefreshHarness({
+      providerKey: "lorcanajson",
+      externalKey: "card:TFC:41",
+      sourceUrl: "https://lorcanajson.org/files/current/en/sets/setdata.TFC.json",
+      sourceProfileKey: "lorcana-card-reference-data",
+      sourceProfileVersion: "2026.06.23",
+      sourceMappingFingerprint: "fingerprint:lorcanajson:lorcana-card:2026.06.23",
+      status: "changed",
+      normalized: lorcanaCardPrintObservation({
+        imageUrls: ["https://api.lorcana.ravensburger.com/images/en/set1/1_synthetic.jpg"],
+      }),
+    });
+    const services = createSourceObservationRuntime(harness.deps, harness.items, harness.referenceData);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    const result = await services.promoteObservation({ observationId: "obs_changed", context });
+    const logged = warn.mock.calls.map(([line]) => String(line));
+    warn.mockRestore();
+
+    expect(result.catalogItemId).toBe("cat_existing");
+    const types = harness.itemCommands.map((entry) => entry.command.type);
+    expect(types).toContain("ReviseCatalogItemMetadata");
+    expect(types).not.toContain("SetCatalogItemImageUrls");
+    expect(types).not.toContain("SetCatalogItemProductAssetSets");
+    expect(harness.appendedSourceEvents).toContainEqual(
+      expect.objectContaining({ eventType: "catalog.source-observation.promoted" }),
+    );
+    expect(logged.filter((line) => line.includes("PictureHostRefusedError"))).toHaveLength(1);
+  });
+
   it("reuses a partially promoted TCGdex draft Catalog Item when retrying an observed Source Observation", async () => {
     const harness = createChangedObservationRefreshHarness({
       status: "observed",
@@ -1977,6 +2043,7 @@ describe("source observation runtime: promotion and reapply", () => {
             publicUrl: `https://assets.chasesets.test/${input.key}`,
           };
         },
+        getObject: async () => null,
       },
     });
     const services = createSourceObservationRuntime(harness.deps, harness.items, harness.referenceData);

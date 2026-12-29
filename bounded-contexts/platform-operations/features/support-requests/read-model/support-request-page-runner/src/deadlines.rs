@@ -1,13 +1,14 @@
 //! `sweepSupportRequestDeadlines`: what each case whose time has come gets, as
 //! the domain decides it again from the case's own stream
 //! (`evolveSupportRequest` and `decideSupportRequest` in `domain.ts`).
-use crate::remedy::auto_close;
+use crate::remedy::{approve, authorize, auto_close, request, reserve, waive, workflow_remedy};
 use crate::resolution::normalize;
 use crate::value::{Js, NULL, is, list, member, nullish, object, same, truthy};
 use crate::{
-    AFFECTED, CANCELLED, CLOSED, ESCALATED, EVENT_TYPES, EVIDENCE, OFFER_ACCEPTED, OFFER_DECLINED,
-    OPENED, REMEDY_AUTHORIZED, REMEDY_COMPLETED, RESOLVED, RESPONSE, RESPONSE_REMINDER,
-    RETURN_DELIVERED, RETURN_DISPUTED, RETURN_RELEASED, REVIEW_REMINDER, Stop,
+    AFFECTED, CANCELLED, CLOSED, CORRECTION_REQUESTED, EFFECT_RECORDED, EFFECT_WAIVED, ESCALATED,
+    EVENT_TYPES, EVIDENCE, OFFER_ACCEPTED, OFFER_DECLINED, OPENED, REMEDY_APPROVED,
+    REMEDY_AUTHORIZED, REMEDY_COMPLETED, REMEDY_PROPOSED, RESOLVED, RESPONSE, RESPONSE_REMINDER,
+    RETRY_REQUESTED, RETURN_DELIVERED, RETURN_DISPUTED, RETURN_RELEASED, REVIEW_REMINDER, Stop,
 };
 use chase_sets_projection_runner::{Fact, js, time};
 use serde_json::{Value, json};
@@ -22,10 +23,19 @@ const UNPAGED: [&str; 2] = [
 ];
 const WAITING_ON_SELLER: &str = "waiting-on-seller";
 const READY: &str = "ready-for-support";
+const AWAITING_DELIVERY: &str = "awaiting-return-delivery";
 const AWAITING_INSPECTION: &str = "awaiting-return-inspection";
 const RETURN_FOR_REFUND: &str = "return-for-refund";
 /// `returnFlowPolicy.highValueReviewThresholdAmount`.
 const HIGH_VALUE_CENTS: i64 = 25_000;
+/// A proposal in one of these can still become the case's remedy
+/// (`remedyProposalPending`).
+const PENDING: [&str; 3] = ["reservation-pending", "approval-pending", "approved"];
+/// `returnFlowPolicy.returnRefundInspectionWindowHours`.
+const INSPECTION_HOURS: i64 = 120;
+/// `returnFlowPolicy.returnDeliveryLateAfterHours`.
+const LATE_AFTER_HOURS: i64 = 24;
+const HOUR: i64 = 60 * 60 * 1000;
 /// `MONEY_AMOUNT_MAX_CENTS`.
 const MAX_CENTS: i64 = 999_999_999_999;
 
@@ -219,6 +229,10 @@ struct Case<'a> {
     /// The remedy's id and whether it is completed. A fact or a waiver never
     /// changes that: only `remedy-completed.v1` completes one.
     remedy: Option<(Js<'a>, bool)>,
+    /// The workflow of the last proposal, null without one.
+    approval: Value,
+    /// The keys of the effect facts that were not the case's own remedy's.
+    deferred: Vec<Js<'a>>,
 }
 
 const EMPTY: &Value = &Value::Array(Vec::new());
@@ -245,6 +259,8 @@ impl<'a> Case<'a> {
             gate: "",
             release_due: null,
             remedy: None,
+            approval: Value::Null,
+            deferred: Vec::new(),
         }
     }
 
@@ -304,7 +320,7 @@ impl<'a> Case<'a> {
                     })?;
                 self.status = "resolved";
                 self.gate = if is(kept.get("resolutionType"), RETURN_FOR_REFUND) {
-                    "awaiting-return-delivery"
+                    AWAITING_DELIVERY
                 } else {
                     ""
                 };
@@ -319,7 +335,43 @@ impl<'a> Case<'a> {
             }
             RETURN_DISPUTED => self.gate = "return-condition-disputed",
             RETURN_RELEASED => self.gate = "return-refund-released",
-            REMEDY_AUTHORIZED => self.remedy = Some((of("remedyId"), false)),
+            REMEDY_PROPOSED => self.approval = of("workflow").unwrap_or(NULL).clone(),
+            REMEDY_APPROVED | RETRY_REQUESTED | CORRECTION_REQUESTED => {
+                if self.proposes(of("remedyId"))? {
+                    let approval = Some(&self.approval);
+                    self.follow(match fact.kind.as_str() {
+                        REMEDY_APPROVED => approve(approval, of("approval"))?,
+                        kind => {
+                            request(approval, Some(&fact.payload), kind == CORRECTION_REQUESTED)?
+                        }
+                    });
+                }
+            }
+            REMEDY_AUTHORIZED => {
+                self.remedy = Some((of("remedyId"), false));
+                if truthy(Some(&self.approval)) {
+                    self.follow(authorize(Some(&self.approval), of("occurredAt"))?);
+                }
+            }
+            EFFECT_RECORDED => {
+                let (id, effect) = (of("remedyId"), of("fact"));
+                if !self.remedies(id) {
+                    let key = member(effect, "idempotencyKey")?;
+                    if self.deferred.iter().any(|known| same(*known, key)) {
+                        return Ok(());
+                    }
+                    self.deferred.push(key);
+                }
+                if self.proposes(id)? {
+                    self.follow(reserve(Some(&self.approval), effect)?);
+                }
+            }
+            EFFECT_WAIVED => {
+                let id = of("remedyId");
+                if self.remedies(id) && self.proposes(id)? {
+                    self.follow(waive(Some(&self.approval), of("waiver"))?);
+                }
+            }
             REMEDY_COMPLETED => {
                 if let Some((id, completed)) = &mut self.remedy {
                     *completed |= same(*id, of("remedyId"));
@@ -329,6 +381,29 @@ impl<'a> Case<'a> {
             kind => check(EVENT_TYPES.contains(&kind) || UNPAGED.contains(&kind))?,
         }
         Ok(())
+    }
+
+    /// Whether the case's remedy has this id.
+    fn remedies(&self, id: Js<'_>) -> bool {
+        same(self.remedy.and_then(|(own, _)| own), id)
+    }
+
+    /// Whether the last proposal is for this remedy.
+    fn proposes(&self, id: Js<'_>) -> Result<bool, Stop> {
+        Ok(same(workflow_remedy(Some(&self.approval))?, id))
+    }
+
+    /// The workflow a fact leaves, or None where it changes nothing.
+    fn follow(&mut self, next: Option<Value>) {
+        if let Some(next) = next {
+            self.approval = next;
+        }
+    }
+
+    /// `assertRefundWaitsForNoRemedy`.
+    fn without_remedy(&self) -> Result<(), Halt> {
+        let status = self.approval.get("status");
+        check(self.remedy.is_none() && !PENDING.iter().any(|pending| is(status, pending)))
     }
 
     fn opened(&self) -> Result<(), Halt> {
@@ -519,12 +594,37 @@ impl<'a> Case<'a> {
         Ok((CLOSED, payload))
     }
 
+    /// `RecordCarrierReturnDelivery`. A delivery that is known late gives the
+    /// seller the whole window from now on.
+    fn deliver(&self, at: &str, now: &str) -> Result<Event, Halt> {
+        self.opened()?;
+        check(self.gate == AWAITING_DELIVERY)?;
+        self.without_remedy()?;
+        let (delivered, recorded) = (millis(at)?, millis(now)?);
+        let start = if recorded > delivered + LATE_AFTER_HOURS * HOUR {
+            recorded
+        } else {
+            delivered
+        };
+        let due = time::iso(start + INSPECTION_HOURS * HOUR).ok_or(Stop::Time)?;
+        let payload = object(&[
+            ("supportRequestId", self.id),
+            ("orderId", self.order),
+            ("deliveredAt", Some(&json!(at))),
+            ("returnRefundReleaseDueAt", Some(&json!(due))),
+            ("recordedByAccountId", Some(NULL)),
+            ("recordedByRole", Some(NULL)),
+        ]);
+        Ok((RETURN_DELIVERED, payload))
+    }
+
     /// `ReleaseReturnRefund` by nobody. Times compare as text.
     fn release(&self, now: &str) -> Result<Event, Halt> {
         self.opened()?;
         check(self.gate == AWAITING_INSPECTION)?;
         let due = self.release_due.and_then(Value::as_str);
         check(due.is_some_and(|due| now >= due))?;
+        self.without_remedy()?;
         let payload = object(&[
             ("supportRequestId", self.id),
             ("orderId", self.order),
@@ -587,12 +687,16 @@ pub enum Step {
     RemindSupport,
     Overdue,
     Close,
+    /// The carrier delivered the return.
+    Delivered {
+        /// The label row's time, as `toISOString` writes it.
+        at: String,
+    },
     Release,
 }
 
 /// The whole hours between two times of a page, as `Math.round` has them.
 pub fn hours(opened: &str, due: &str) -> Result<i64, Stop> {
-    const HOUR: i64 = 60 * 60 * 1000;
     Ok((millis(due)? - millis(opened)? + HOUR / 2).div_euclid(HOUR))
 }
 
@@ -619,6 +723,7 @@ pub fn decide(history: &[Fact], step: &Step, now: &str) -> Result<Option<Event>,
         Step::RemindSupport => case.remind_support(now).map(Some),
         Step::Overdue => case.escalate("Support deadline reached.", now),
         Step::Close => case.close(now).map(Some),
+        Step::Delivered { at } => case.deliver(at, now).map(Some),
         Step::Release => case.release(now).map(Some),
     });
     match decided {

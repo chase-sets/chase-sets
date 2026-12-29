@@ -9,7 +9,7 @@
 //! | `GET /catalog/blueprints/live?...` | the list's rows, again on each change (`<corten-live>`) |
 //! | `GET /catalog/blueprints/bulk?...`, `POST .../bulk/confirm?...` | a bulk change's preview; starts it |
 //! | `GET /catalog/blueprints/{id}`, `POST .../edit`, `.../lifecycle` | the blueprint; revise it; its status |
-//! | `POST /catalog/blueprints/{id}/components`, `.../components/{component_id}/detach` | attach or detach a component |
+//! | `GET`, `POST /catalog/blueprints/{id}/components`, `POST .../components/{component_id}/detach` | attach (its dialog drawn when opened) or detach a component |
 //! | `GET /catalog/blueprints/{id}/field-rules`, `.../dimension-rules`, `.../product-resolution-rules` | a Set dialog (drawn when opened); `POST` sets |
 //!
 //! A Set replaces every rule of its kind with the rows it sends. Its dialog starts from the
@@ -26,7 +26,7 @@ use super::{
     api::{Blueprint, BlueprintDetail, BlueprintRules, Catalog as _, Kind, Written, under},
     bulk, command, confirm, filter_query, follow,
     form::{ActionInput, AttachInput, BlueprintInput, BulkInput, DimensionRulesInput, FieldRulesInput, OrderInput},
-    list_query, manages, not_offered, preview, receipt, screen,
+    list_query, manages, not_offered, preview, receipt, records, screen,
     views::{self, BlueprintForms, Draft, Previewed, Set, SetRules, ids},
 };
 use crate::{
@@ -140,7 +140,7 @@ pub mod url {
         pub id: &'a str,
     }
 
-    #[route("/catalog/blueprints/{id}/components", post = attach)]
+    #[route("/catalog/blueprints/{id}/components", get = attach_dialog, post = attach)]
     pub struct Attach<'a> {
         pub id: &'a str,
     }
@@ -221,20 +221,18 @@ async fn page_list(
     create: Option<Draft<BlueprintInput>>,
     preview: Option<Previewed<'_>>,
 ) -> HtmlResult {
-    let receipt = Receipt::from_param(notice.after_write.as_deref());
-    let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
+    let caller = config.platform.caller(headers, config.proto, None);
     let page = query.page.unwrap_or(1).max(1);
     let list = match caller.list::<Blueprint>(Kind::Blueprints, &api_query(query, page)).await {
         Ok(list) => list,
-        Err(error) => return read_failed(req, error, receipt.is_some()),
+        Err(error) => return read_failed(req, error, false),
     };
     let mut screen = screen(list, page);
     screen.preview = preview.and_then(|shown| shown.preview.cloned());
     screen.job = follow(&caller, notice.job.as_deref()).await;
     let t: Cat = req.t();
     let bulk = bulk(viewer, t, Kind::Blueprints, notice.job.is_some(), preview, screen.job.as_ref());
-    let notice = notice.done.map(|done| done.blueprint(t));
-    let view = views::blueprint_list(t, req.t(), query, &screen, create, notice, bulk);
+    let view = views::blueprint_list(t, req.t(), query, &screen, create, bulk);
     req.screen(
         &screen,
         html! {
@@ -284,8 +282,7 @@ async fn create(
     let caller = config.platform.caller(&headers, config.proto, None);
     let errors = match command(&caller, Method::POST, Kind::Blueprints, "", Some(&input.body(true))).await {
         Sent::Written(written) => {
-            let notice = url::ListNotice { after_write: receipt(&written), done: Some(Done::Created), job: None };
-            return req.redirect(&url::Blueprints { query, notice });
+            return to_blueprint(&req, &input.blueprint_id, &written, Done::Created);
         }
         Sent::Refused(errors) => errors,
         Sent::Denied(denied) => return denied.answer(&req),
@@ -443,6 +440,23 @@ async fn lifecycle(
     refused_on_page(&req, &staff.viewer, &config, &headers, &id, &errors, form, forms).await
 }
 
+async fn attach_dialog(
+    req: Req,
+    corten::Caller(staff): corten::Caller<Staff<CatalogAccess>>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Params(route): Params<crate::catalog::blueprints::url::Attach<'_>>,
+) -> HtmlResult {
+    let id = route.id;
+    let components = records(&config.platform.caller(&headers, config.proto, None), Kind::Components, req.t()).await;
+    let draft = Draft::new(AttachInput::default());
+    if let Some(script) = req.action() {
+        return script.patch(views::AttachDialog { t: req.t(), p: req.t(), id: &id, form: &draft, components: &components });
+    }
+    let forms = BlueprintForms { attach: Some((draft, components)), ..Default::default() };
+    blueprint_page(&req, &staff.viewer, &config, &headers, &id, &After::default(), forms).await
+}
+
 async fn attach(
     req: Req,
     corten::Caller(staff): corten::Caller<Staff<CatalogAccess>>,
@@ -452,6 +466,7 @@ async fn attach(
     Form(input): Form<AttachInput>,
 ) -> HtmlResult {
     let id = route.id;
+    let caller = config.platform.caller(&headers, config.proto, None);
     let component_id = input.component_id.trim();
     let errors = if component_id.is_empty() {
         // The id is the address's last segment: without one there is no command to send.
@@ -459,7 +474,6 @@ async fn attach(
         errors.add(AttachInput::FIELDS.component_id, req.t::<Pilot>().check_required());
         errors
     } else {
-        let caller = config.platform.caller(&headers, config.proto, None);
         match command(&caller, Method::POST, Kind::Blueprints, &under(&id, &["components", component_id]), None).await {
             Sent::Written(written) => return to_blueprint(&req, &id, &written, Done::ComponentAttached),
             Sent::Refused(errors) => errors,
@@ -468,8 +482,10 @@ async fn attach(
     };
     let draft = Draft { input, errors };
     let action = url::Attach { id: &id }.href();
-    let form = views::AttachForm { t: req.t(), id: ids::ATTACH, action: &action, form: &draft };
-    let forms = BlueprintForms { attach: Some(draft.clone()), ..Default::default() };
+    let components = records(&caller, Kind::Components, req.t()).await;
+    let (t, p) = (req.t(), req.t());
+    let form = views::AttachForm { t, p, id: ids::ATTACH, action: &action, form: &draft, components: &components };
+    let forms = BlueprintForms { attach: Some((draft.clone(), components.clone())), ..Default::default() };
     refused_on_page(&req, &staff.viewer, &config, &headers, &id, &draft.errors, form, forms).await
 }
 
@@ -514,16 +530,22 @@ async fn open_set(
         Ok(blueprint) => BlueprintRules::from(&blueprint),
         Err(error) => return read_failed(req, error, receipt.is_some()),
     };
+    let lists = config.platform.caller(headers, config.proto, None);
     let set = match which {
-        Set::Fields => SetRules::Fields(Draft::new(FieldRulesInput::of(&rules.field_rules))),
-        Set::Dimensions => SetRules::Dimensions(Draft::new(DimensionRulesInput::of(&rules.dimension_rules))),
+        Set::Fields => {
+            SetRules::Fields(Draft::new(FieldRulesInput::of(&rules.field_rules)), records(&lists, Kind::Fields, req.t()).await)
+        }
+        Set::Dimensions => SetRules::Dimensions(
+            Draft::new(DimensionRulesInput::of(&rules.dimension_rules)),
+            records(&lists, Kind::Dimensions, req.t()).await,
+        ),
         Set::Order => SetRules::Order(Draft::new(OrderInput::of(&rules.canonical_dimension_order))),
     };
     if let Some(script) = req.action() {
         let (t, p) = (req.t(), req.t());
         return match &set {
-            SetRules::Fields(form) => script.patch(views::FieldRulesDialog { t, p, id, form }),
-            SetRules::Dimensions(form) => script.patch(views::DimensionRulesDialog { t, p, id, form }),
+            SetRules::Fields(form, fields) => script.patch(views::FieldRulesDialog { t, p, id, form, fields }),
+            SetRules::Dimensions(form, dimensions) => script.patch(views::DimensionRulesDialog { t, p, id, form, dimensions }),
             SetRules::Order(form) => script.patch(views::OrderDialog { t, p, id, form }),
         };
     }
@@ -580,10 +602,13 @@ async fn set_field_rules(
 ) -> HtmlResult {
     let id = route.id;
     let action = url::FieldRules::of(&id).href();
+    let caller = config.platform.caller(&headers, config.proto, None);
+    let (t, p) = (req.t(), req.t());
     if let Some(next) = input.rerowed() {
         let draft = Draft::new(next);
-        let form = views::FieldRulesForm { t: req.t(), id: ids::SET_FIELDS, action: &action, form: &draft };
-        let forms = BlueprintForms { set: Some(SetRules::Fields(draft.clone())), ..Default::default() };
+        let fields = records(&caller, Kind::Fields, req.t()).await;
+        let form = views::FieldRulesForm { t, p, id: ids::SET_FIELDS, action: &action, form: &draft, fields: &fields };
+        let forms = BlueprintForms { set: Some(SetRules::Fields(draft.clone(), fields.clone())), ..Default::default() };
         return redraw(&req, &staff.viewer, &config, &headers, &id, form, forms).await;
     }
     let errors = match put_rules(&config, &headers, &id, "fields", &input.body()).await {
@@ -592,8 +617,9 @@ async fn set_field_rules(
         Sent::Denied(denied) => return denied.answer(&req),
     };
     let draft = Draft { input, errors };
-    let form = views::FieldRulesForm { t: req.t(), id: ids::SET_FIELDS, action: &action, form: &draft };
-    let forms = BlueprintForms { set: Some(SetRules::Fields(draft.clone())), ..Default::default() };
+    let fields = records(&caller, Kind::Fields, req.t()).await;
+    let form = views::FieldRulesForm { t, p, id: ids::SET_FIELDS, action: &action, form: &draft, fields: &fields };
+    let forms = BlueprintForms { set: Some(SetRules::Fields(draft.clone(), fields.clone())), ..Default::default() };
     refused_on_page(&req, &staff.viewer, &config, &headers, &id, &draft.errors, form, forms).await
 }
 
@@ -607,20 +633,31 @@ async fn set_dimension_rules(
 ) -> HtmlResult {
     let id = route.id;
     let action = url::DimensionRules::of(&id).href();
+    let caller = config.platform.caller(&headers, config.proto, None);
+    let (t, p) = (req.t(), req.t());
     if let Some(next) = input.rerowed() {
         let draft = Draft::new(next);
-        let form = views::DimensionRulesForm { t: req.t(), id: ids::SET_DIMENSIONS, action: &action, form: &draft };
-        let forms = BlueprintForms { set: Some(SetRules::Dimensions(draft.clone())), ..Default::default() };
+        let dimensions = records(&caller, Kind::Dimensions, req.t()).await;
+        let form =
+            views::DimensionRulesForm { t, p, id: ids::SET_DIMENSIONS, action: &action, form: &draft, dimensions: &dimensions };
+        let set = SetRules::Dimensions(draft.clone(), dimensions.clone());
+        let forms = BlueprintForms { set: Some(set), ..Default::default() };
         return redraw(&req, &staff.viewer, &config, &headers, &id, form, forms).await;
     }
-    let errors = match put_rules(&config, &headers, &id, "dimensions", &input.body()).await {
+    let stored = match caller.get::<BlueprintDetail>(Kind::Blueprints, &id).await {
+        Ok(blueprint) => BlueprintRules::from(&blueprint).dimension_rules,
+        Err(error) => return read_failed(&req, error, false),
+    };
+    let errors = match put_rules(&config, &headers, &id, "dimensions", &input.body(&stored)).await {
         Sent::Written(written) => return to_blueprint(&req, &id, &written, Done::DimensionRulesSet),
         Sent::Refused(errors) => errors,
         Sent::Denied(denied) => return denied.answer(&req),
     };
     let draft = Draft { input, errors };
-    let form = views::DimensionRulesForm { t: req.t(), id: ids::SET_DIMENSIONS, action: &action, form: &draft };
-    let forms = BlueprintForms { set: Some(SetRules::Dimensions(draft.clone())), ..Default::default() };
+    let dimensions = records(&caller, Kind::Dimensions, req.t()).await;
+    let form =
+        views::DimensionRulesForm { t, p, id: ids::SET_DIMENSIONS, action: &action, form: &draft, dimensions: &dimensions };
+    let forms = BlueprintForms { set: Some(SetRules::Dimensions(draft.clone(), dimensions.clone())), ..Default::default() };
     refused_on_page(&req, &staff.viewer, &config, &headers, &id, &draft.errors, form, forms).await
 }
 
@@ -687,7 +724,7 @@ async fn confirm_bulk(
     let caller = config.platform.caller(&headers, config.proto, None);
     let (errors, preview) = match confirm(&req, &caller, Kind::Blueprints, &input, selection_filter(&query)).await {
         Confirming::Started(job) => {
-            let notice = url::ListNotice { job: Some(job.job_id), ..Default::default() };
+            let notice = url::ListNotice { job: Some(job.job_id) };
             return req.redirect(&url::Blueprints { query, notice });
         }
         Confirming::Refused(errors, preview) => (errors, preview),

@@ -117,7 +117,11 @@ export async function seedCatalogDatabase(
   }
 
   if (shouldSeedScenarioData) {
-    await productMeasureServices.productMeasures.resolveAllCatalogItemMeasures(seedContext);
+    // The reaction publishes the items this seed publishes; this is for changed Blueprints and profiles.
+    const { failed, lastError } = await productMeasureServices.productMeasures.sweepProductMeasures(seedContext);
+    if (failed > 0) {
+      throw new Error(`The measures of ${failed} Catalog Item(s) could not be published. Latest: ${lastError}`);
+    }
   }
 
   await assertCatalogIntegrationSeedComplete(services.db);

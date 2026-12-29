@@ -515,6 +515,48 @@ describeDb("seller-options readiness against the checkout read model", () => {
     expect(snapshot.fulfillmentGroups.map((group) => group.sellerAccountId).sort()).toEqual(["acc_blue", "acc_red"]);
   });
 
+  it("shows the catalog's picture, or none, on every line once it has the item's row, and the stored picture until then", async () => {
+    await seedReadModel([seededLine({ line_id: "cli_blank" }), seededLine({ line_id: "cli_stored" })], []);
+    await pool.query(
+      `UPDATE checkout_cart_line_pages
+       SET item_image_url = 'https://catalog.example.test/stored.jpg', item_image_srcset = NULL
+       WHERE line_id = 'cli_stored'`,
+    );
+    const pictures = async () =>
+      Object.fromEntries(
+        (await listCartLines(pool, buyerAccountId)).map((line) => [
+          line.line_id,
+          [line.item_image_url, line.item_image_srcset, line.item_image_loading_url, line.item_image_loading_alt],
+        ]),
+      );
+
+    // Before the picture arrives, a blank line stays blank and is still listed.
+    expect(await pictures()).toEqual({
+      cli_blank: [null, null, null, null],
+      cli_stored: ["https://catalog.example.test/stored.jpg", null, null, null],
+    });
+
+    await pool.query(
+      `INSERT INTO checkout_catalog_item_pictures (catalog_item_id, asset_url, asset_srcset, fallback_url, fallback_alt)
+       VALUES ('cat_charizard', 'https://catalog.example.test/one.webp', 'https://catalog.example.test/one.webp 160w',
+               'https://catalog.example.test/back.webp', 'Card back')`,
+    );
+
+    const current = [
+      "https://catalog.example.test/one.webp",
+      "https://catalog.example.test/one.webp 160w",
+      "https://catalog.example.test/back.webp",
+      "Card back",
+    ];
+    expect(await pictures()).toEqual({ cli_blank: current, cli_stored: current });
+
+    // A row without a picture means the catalog has none, so the stored one must not come back.
+    await pool.query("UPDATE checkout_catalog_item_pictures SET asset_url = NULL, asset_srcset = NULL");
+    await pool.query("UPDATE checkout_catalog_item_pictures SET fallback_url = NULL, fallback_alt = NULL");
+    const none = [null, null, null, null];
+    expect(await pictures()).toEqual({ cli_blank: none, cli_stored: none });
+  });
+
   it("executes the production union query with Account whole-row precedence and distinct same-product lines", async () => {
     const anonymousCartId = "anon_postgres_union";
     await seedReadModel(
@@ -648,6 +690,33 @@ describeDb("seller-options readiness against the checkout read model", () => {
     );
     expect(during).toEqual(before);
     expect(after).toEqual(before);
+  });
+
+  it("offers nothing of a suspended or closed seller and stops a line locked to one", async () => {
+    await seedReadModel(
+      [seededLine()],
+      [
+        seededOption({ listing_id: "lst_dear", price_amount: "30.00", seller_account_id: "acc_gone" }),
+        seededOption({ listing_id: "lst_other", price_amount: "35.00", seller_account_id: "acc_other" }),
+      ],
+      [
+        { account_id: "acc_gone", display_name: "Gone", slug: "gone" },
+        { account_id: "acc_other", display_name: "Other", slug: "other" },
+      ],
+    );
+    const offered = async () =>
+      (await listCartLines(pool, buyerAccountId))[0]?.seller_options.map((option) => option.listing_id);
+    expect(await offered()).toEqual(["lst_dear", "lst_other"]);
+
+    for (const status of ["suspended", "closed"]) {
+      await pool.query("UPDATE checkout_seller_accounts SET status = $1 WHERE account_id = 'acc_gone'", [status]);
+      expect(await offered()).toEqual(["lst_other"]);
+      expect(createCartReadinessSnapshot(await listCartLines(pool, buyerAccountId)).status).not.toBe("ready");
+    }
+
+    await pool.query("UPDATE checkout_seller_accounts SET status = 'active' WHERE account_id = 'acc_gone'");
+    expect(await offered()).toEqual(["lst_dear", "lst_other"]);
+    expect(createCartReadinessSnapshot(await listCartLines(pool, buyerAccountId)).status).toBe("ready");
   });
 
   it("ties discovery add-to-cart selection to a ready, optimization-bearing snapshot through one SQL source", async () => {

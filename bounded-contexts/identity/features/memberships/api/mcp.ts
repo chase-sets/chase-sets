@@ -1,3 +1,4 @@
+import { actsAsPlatformAdmin } from "@chase-sets/auth-context";
 import { createActorEventStoreContext, type ResolvedActor } from "@chase-sets/platform-runtime/auth";
 import {
   readMcpStringArgument,
@@ -15,6 +16,7 @@ import {
   type RoleAssignmentAuthority,
 } from "../../../support/runtime-support/common";
 import type { AccountServices } from "../../accounts/api/runtime";
+import { membershipForReader, membershipReader } from "./reader";
 import type { MembershipServices } from "./runtime";
 
 export type MembershipMcpHandlers = Readonly<{
@@ -67,7 +69,7 @@ function mutationResult(id: string, result: { version: number; state: Readonly<{
 }
 
 function canManageMembership(actor: ResolvedActor, accountId: string) {
-  return actor.roleKey === PLATFORM_ADMIN_ROLE_KEY || actor.accountId === accountId;
+  return actsAsPlatformAdmin(actor) || actor.accountId === accountId;
 }
 
 function requireManageableMembership(
@@ -118,10 +120,11 @@ export function createMembershipMcpHandlers(
     const membershipId = readMcpTypedIdArgument(args, "membershipId", "mbr");
     const membership = await services.getMembership(membershipId);
     if (!membership) throw new Error("Membership not found.");
-    if (!canManageMembership(scopedActor, membership.account_id)) {
-      throw new Error("The authenticated actor cannot view this membership.");
-    }
-    return membership;
+    const seen = canManageMembership(scopedActor, membership.account_id)
+      ? membershipForReader(membershipReader(scopedActor), membership)
+      : null;
+    if (!seen) throw new Error("The authenticated actor cannot view this membership.");
+    return seen;
   };
 
   const getMembership: McpToolHandler = async ({ actor, arguments: args }) => loadMembershipForRead(actor, args);
@@ -129,14 +132,15 @@ export function createMembershipMcpHandlers(
   const listMembershipItems: McpToolHandler = async ({ actor, arguments: args }) => {
     const scopedActor = requireViewer(actor);
     const result = await services.listMemberships({
-      ...(scopedActor.roleKey === PLATFORM_ADMIN_ROLE_KEY
+      ...(actsAsPlatformAdmin(scopedActor)
         ? { search: optionalString(args, "search") }
         : { accountId: scopedActor.accountId }),
       status: optionalString(args, "status"),
       limit: optionalInteger(args, "limit"),
       offset: optionalInteger(args, "offset"),
+      reader: membershipReader(scopedActor),
     });
-    return { items: result.items, total: result.total, count: result.items.length };
+    return { items: result.items, total: result.total, count: result.items.length, withheld: result.withheld };
   };
 
   const changeMembershipRole: McpToolHandler = async ({ actor, arguments: args }) => {

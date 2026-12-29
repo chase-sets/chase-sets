@@ -22,7 +22,11 @@ import { seedManualSyncScenario } from "../../manual-sync/api/seed";
 import { tcgplayerSaleKey } from "../../tcgplayer-orders/domain/contracts";
 import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
 import { createFulfillmentObservationRuntime, readAcceptedReadyToShipMembership } from "../api/runtime";
-import { listReadyChannelPickOrders, readReadyChannelPickSales } from "../read-model/pick-sales";
+import {
+  listReadyChannelPickOrders,
+  listUnshippedChannelOrders,
+  readReadyChannelPickSales,
+} from "../read-model/pick-sales";
 import {
   composeChannelOrderFulfillmentInbound,
   acceptedReadyToShipReferenceLimit,
@@ -84,10 +88,11 @@ describeDb("accepted RTS owner", () => {
 
   it("returns the exact accepted sale SKU and shortage only until ready membership ends", async () => {
     await accept();
-    expect(await listReadyChannelPickOrders(pools.channels, "account-1")).toEqual([
-      { connectionId: "connection-1", providerKey: "tcgplayer", externalOrderReference: reference },
-    ]);
+    const order = { connectionId: "connection-1", providerKey: "tcgplayer", externalOrderReference: reference };
+    expect(await listReadyChannelPickOrders(pools.channels, "account-1")).toEqual([order]);
+    expect(await listUnshippedChannelOrders(pools.channels, "account-1")).toEqual([order]);
     expect(await listReadyChannelPickOrders(pools.channels, "other")).toEqual([]);
+    expect(await listUnshippedChannelOrders(pools.channels, "other")).toEqual([]);
     const line = fulfillmentFixture().lines[0]!;
     const request = {
       connectionId: "connection-1",
@@ -112,6 +117,7 @@ describeDb("accepted RTS owner", () => {
     await admit(status("Shipped - In Transit"));
     await runtime().interpretConnection("connection-1");
     expect(await listReadyChannelPickOrders(pools.channels, "account-1")).toEqual([]);
+    expect(await listUnshippedChannelOrders(pools.channels, "account-1")).toEqual([]);
     expect(await read()).toEqual([null, null, null, null]);
   });
 
@@ -229,6 +235,22 @@ describeDb("accepted RTS owner", () => {
       await pools.channels.query(`UPDATE channel_connections SET bindings='[{"storageLocationId":"location-1"}]'`);
       await due();
       expect(await accepted()).toMatchObject([{ externalOrderReference: "nowhere" }]);
+    });
+
+    it("goes on after a connection that keeps failing", async () => {
+      await pools.channels.query(`INSERT INTO channel_connections
+        (connection_id,account_id,provider_key,environment,status,created_at,created_at_instant,bindings,projection_updated_at,last_stream_version)
+        VALUES ('connection-0','account-1','tcgplayer','sandbox','active',now(),now(),'[]',now(),1)`);
+      await pools.channels.query("INSERT INTO channel_fulfillment_consumer VALUES ('connection-0','not-a-cursor')");
+      await seedListing({ Condition: "Near Mint" });
+      await admit(unlinked("behind"), minutesAgo(31));
+      const worker = runtime();
+      await expect(worker.interpretDueConnections()).rejects.toThrow();
+      expect(await accepted()).toEqual([]);
+      await worker.interpretDueConnections();
+      expect(await accepted()).toMatchObject([{ externalOrderReference: "behind" }]);
+      // The round still comes back to it.
+      await expect(worker.interpretDueConnections()).rejects.toThrow();
     });
   });
 

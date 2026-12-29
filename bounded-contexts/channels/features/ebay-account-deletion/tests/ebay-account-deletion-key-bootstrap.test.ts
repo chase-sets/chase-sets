@@ -110,6 +110,15 @@ describe("ebay-account-deletion-key-bootstrap", () => {
     expect((await response).status).toBe(503);
     expect(fixture.recordReceipt).not.toHaveBeenCalled();
   });
+  it("refuses a notice whose header names another digest than the fetched and the cached key", async () => {
+    const fixture = signedApp({}, keyFetcher(syntheticKey().publicKey, "SHA256"));
+    for (const keyFetch of ["succeeded", "not-attempted"]) {
+      expect((await post(fixture.app)).status).toBe(412);
+      expect(fixture.record.mock.lastCall?.[0]).toMatchObject({ keyFetch, signatureRefusal: "digest-mismatch" });
+    }
+    expect(fixture.fetcher).toHaveBeenCalledTimes(2);
+    expect(fixture.recordReceipt).not.toHaveBeenCalled();
+  });
   it.each(["mint-oversize", "key-oversize", "key-algorithm", "key-digest", "key-invalid", "mint-expiry"])(
     "rejects %s without receipts",
     async (failure) => {
@@ -123,7 +132,7 @@ describe("ebay-account-deletion-key-bootstrap", () => {
         if (!mint && failure.startsWith("key-"))
           return Response.json({
             algorithm: failure === "key-algorithm" ? "RSA" : "ECDSA",
-            digest: failure === "key-digest" ? "sha1" : "sha256",
+            digest: failure === "key-digest" ? "SHA512" : "SHA1",
             key: failure === "key-invalid" ? "bad" : syntheticKey().publicKey,
           });
         return good(url, init);
@@ -134,10 +143,10 @@ describe("ebay-account-deletion-key-bootstrap", () => {
     },
   );
   it.each([
-    ["lowercase algorithm", "ecdsa", "sha256"],
-    ["EC algorithm", "EC", "sha256"],
-    ["uppercase digest", "ECDSA", "SHA256"],
-    ["hyphenated digest", "ECDSA", "SHA-256"],
+    ["lowercase algorithm", "ecdsa", "SHA1"],
+    ["EC algorithm", "EC", "SHA1"],
+    ["lowercase digest", "ECDSA", "sha1"],
+    ["hyphenated digest", "ECDSA", "SHA-1"],
   ])("accepts %s key identifiers", async (_label, algorithm, digest) => {
     const fetcher = vi.fn<typeof fetch>(async (url, init) => {
       if (String(url).includes("/oauth2/token"))

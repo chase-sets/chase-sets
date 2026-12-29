@@ -1,9 +1,13 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { hasPermission, type ResolvedActor } from "@chase-sets/platform-runtime/auth";
+import { membershipReader } from "../../memberships/api/reader";
 import {
   getAccessHome,
   getAccountAccessHub,
   getUserAccountLink,
+  type AccessHomeQuery,
   type AccountAccessHubFocus,
+  type AccountAccessHubReader,
 } from "../read-model/queries";
 
 /** The longest record ID a workspace read is focused on; anything longer names no record. */
@@ -37,10 +41,19 @@ export function accountAccessHubFocus(
   };
 }
 
+/** What an actor may see of the people in an account's workspace. */
+export function accountAccessHubReader(actor: ResolvedActor): AccountAccessHubReader {
+  return {
+    ...membershipReader(actor),
+    apiKeys: hasPermission(actor, "security.manage"),
+  };
+}
+
 export function createAccessHubRuntime(deps: Readonly<{ db: PgQueryable }>) {
   return {
-    getHome: (params?: Parameters<typeof getAccessHome>[1]) => getAccessHome(deps.db, params),
-    getAccount: (accountId: string, focus?: AccountAccessHubFocus) => getAccountAccessHub(deps.db, accountId, focus),
+    getHome: (params: AccessHomeQuery & Readonly<{ reader: AccountAccessHubReader }>) => getAccessHome(deps.db, params),
+    getAccount: (accountId: string, reader: AccountAccessHubReader, focus?: AccountAccessHubFocus) =>
+      getAccountAccessHub(deps.db, accountId, reader, focus),
     getUserAccountLink: (userId: string) => getUserAccountLink(deps.db, userId),
   };
 }

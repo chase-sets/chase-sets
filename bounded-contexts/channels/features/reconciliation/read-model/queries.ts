@@ -146,13 +146,14 @@ export async function readChannelReconciliationMetrics(
 
 export async function readPendingHealthObservations(
   db: PgQueryable,
-  input: Readonly<{ limit?: number }>,
+  input: Readonly<{ limit?: number; exceptConnectionIds?: readonly string[] }>,
 ): Promise<readonly ChannelHealthObservationV1[]> {
   const limit = input.limit ?? 100;
   const result = await db.query<{ payload: ChannelHealthObservationV1 }>(
     `SELECT payload FROM channel_reconciliation_health_observations
-     WHERE consumed_at IS NULL ORDER BY occurred_at,source_work_id,source_attempt,result_ordinal LIMIT $1`,
-    [limit],
+     WHERE consumed_at IS NULL AND NOT (payload->>'connectionId' = ANY($2::text[]))
+     ORDER BY occurred_at,source_work_id,source_attempt,result_ordinal LIMIT $1`,
+    [limit, input.exceptConnectionIds ?? []],
   );
   return result.rows.map((row) => row.payload);
 }

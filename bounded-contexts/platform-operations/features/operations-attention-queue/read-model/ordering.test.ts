@@ -110,6 +110,7 @@ describe("OPERATIONS_ATTENTION_SOURCES deep links", () => {
     "support-operations": "support",
     "platform-feedback": "support",
     "reported-content": "support",
+    "support-reference-lookup": "support",
   } as const;
   const entityIds: Readonly<Record<string, readonly string[]>> = {
     "reported-content-response": ["listing:lst_1", "incomplete"],

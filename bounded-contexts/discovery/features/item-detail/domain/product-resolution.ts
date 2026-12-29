@@ -1,4 +1,6 @@
+import { getApplicableProductSelectionOptions } from "@chase-sets/product-selection";
 import type { ProductDimension, ProductSchema } from "../../../support/client-support/contracts";
+import { DiscoveryDomainError } from "../../../support/runtime-support/domain-error";
 
 type ProductOptionChoice = ProductDimension["allowedOptions"][number];
 
@@ -64,6 +66,20 @@ export function getOrderedActiveDimensions(
   return getOrderedDimensions(schema).filter((dimension) => isDimensionActive(dimension, selections));
 }
 
+/** The first active dimension whose chosen option does not apply beside the other choices. */
+function findInapplicableSelection(
+  schema: ProductSchema,
+  selections: Record<string, string>,
+): ProductDimension | undefined {
+  return getOrderedActiveDimensions(schema, selections).find((dimension) => {
+    const isSelected = (option: ProductOptionChoice) => option.optionId === selections[dimension.dimensionId];
+    return (
+      dimension.allowedOptions.some(isSelected) &&
+      !getApplicableProductSelectionOptions(dimension, selections).some(isSelected)
+    );
+  });
+}
+
 export function normalizeProductSearchOptionsForSchema(
   schema: ProductSchema,
   selections: Record<string, string>,
@@ -78,7 +94,9 @@ export function normalizeProductSearchOptionsForSchema(
       continue;
     }
 
-    const allowedOptionIds = dimension.allowedOptions.map((option) => option.optionId);
+    const allowedOptionIds = getApplicableProductSelectionOptions(dimension, nextSelections).map(
+      (option) => option.optionId,
+    );
     const selectedOptionId = nextSelections[dimension.dimensionId];
 
     if (selectedOptionId !== undefined && allowedOptionIds.includes(selectedOptionId)) {
@@ -100,6 +118,10 @@ export function normalizeSelectedOptionssForSchema(
 
 export function isProductSelectionComplete(schema: ProductSchema, selections: Record<string, string>): boolean {
   const normalizedSelections = normalizeProductSearchOptionsForSchema(schema, selections);
+
+  if (findInapplicableSelection(schema, normalizedSelections)) {
+    return false;
+  }
 
   return getOrderedActiveDimensions(schema, normalizedSelections).every((dimension) => {
     if (!dimension.required) {
@@ -143,12 +165,12 @@ export function createDiscoveryProductDescriptor(
 }> {
   const catalogItemId = input.catalogItemId.trim();
   if (!catalogItemId) {
-    throw new Error("Catalog item id is required.");
+    throw new DiscoveryDomainError("Catalog item id is required.");
   }
 
   if (!input.productSchema || input.productSchema.dimensions.length === 0) {
     if (input.selection.length > 0) {
-      throw new Error("Selection is not allowed for this catalog item.");
+      throw new DiscoveryDomainError("Selection is not allowed for this catalog item.");
     }
 
     return {
@@ -157,14 +179,22 @@ export function createDiscoveryProductDescriptor(
     };
   }
 
-  const normalizedSelection = normalizeProductSearchOptionsForSchema(
-    input.productSchema,
-    Object.fromEntries(input.selection.map((entry) => [entry.dimensionId.trim(), entry.optionId.trim()])),
+  const selections = Object.fromEntries(
+    input.selection.map((entry) => [entry.dimensionId.trim(), entry.optionId.trim()]),
   );
+  const normalizedSelection = normalizeProductSearchOptionsForSchema(input.productSchema, selections);
+  const inapplicable =
+    findInapplicableSelection(input.productSchema, selections) ??
+    findInapplicableSelection(input.productSchema, normalizedSelection);
+  if (inapplicable) {
+    throw new DiscoveryDomainError(
+      `Selection must use an option for ${inapplicable.dimensionName} that applies to the other options.`,
+    );
+  }
 
   for (const dimension of getOrderedActiveDimensions(input.productSchema, normalizedSelection)) {
     if (dimension.required && normalizedSelection[dimension.dimensionId] === undefined) {
-      throw new Error(`Selection must include ${dimension.dimensionName}.`);
+      throw new DiscoveryDomainError(`Selection must include ${dimension.dimensionName}.`);
     }
   }
 

@@ -3,6 +3,7 @@ import type { ClaimedOperationReservation } from "../../outbound-sync/domain/con
 import type { ChannelInventorySnapshotRow } from "../domain/contracts";
 import {
   composeTcgplayerReservation,
+  linkedTcgplayerExternalKeys,
   planStagedImportBatches,
   tcgplayerExternalListingId,
 } from "../domain/composition";
@@ -211,6 +212,67 @@ describe("tcgplayer-member-outcomes-and-field-provenance", () => {
     });
   });
 
+  it("composes the same batch from only the linked SKUs' rows as from the whole snapshot", () => {
+    const pick = seededPicker(13_792);
+    const conditions = [null, "", "Near Mint", "Lightly Played"];
+    const outcomes = new Set<string>();
+    for (let round = 0; round < 200; round += 1) {
+      const basisRows = Array.from({ length: pick(40) }, (_, index): ChannelInventorySnapshotRow => {
+        const row = basis(`product:${pick(20)}`, pick(4), 25 + pick(3), conditions[pick(4)]);
+        return {
+          ...row,
+          rowNumber: index + 2,
+          pendingQuantityDelta: pick(12) === 0 ? 1 : 0,
+          priceAmountMinor: pick(12) === 0 ? null : row.priceAmountMinor,
+          referenceColumns: { ...row.referenceColumns, Title: `synthetic-title-${index}` },
+        };
+      });
+      const operations = Array.from({ length: 1 + pick(12) }, (_, index) =>
+        operation(`op-${index}`, `listing-${index}`, `channel-listing-${index}`, index, 1, pick(4), 25 + pick(3)),
+      );
+      const externalListingIds = new Map<string, string | null>();
+      for (const { channelListingId } of operations) {
+        const kind = pick(10);
+        if (kind === 0) continue;
+        externalListingIds.set(
+          channelListingId,
+          kind === 1
+            ? null
+            : kind === 2
+              ? "ebay-listing-1"
+              : tcgplayerExternalListingId(`product:${pick(24)}`, conditions[pick(4)] ?? null),
+        );
+      }
+      const compose = (rows: readonly ChannelInventorySnapshotRow[]) =>
+        composeTcgplayerReservation({
+          runId: "run-synthetic",
+          reservation: { ...reservation, operations },
+          basisSnapshotId: "snapshot-staged",
+          basisSnapshotGeneration: 7,
+          basisRows: rows,
+          header: ["TCGplayer Id", "Condition", "Title", "Total Quantity", "Add to Quantity", "TCG Marketplace Price"],
+          externalListingIds,
+          profile: tcgplayerProfile,
+          maxRowsPerBatch: 500,
+        });
+      const externalKeys = linkedTcgplayerExternalKeys(externalListingIds.values());
+      expect(new Set(externalKeys).size).toBe(externalKeys.length);
+      const whole = compose(basisRows);
+      expect(compose(basisRows.filter((row) => externalKeys.includes(row.externalKey)))).toEqual(whole);
+      for (const member of whole.members) outcomes.add(member.refusalReason ?? member.memberKind);
+    }
+    expect([...outcomes].sort()).toEqual([
+      "already-satisfied",
+      "composed",
+      "condition-identity-ambiguous",
+      "price-unresolvable",
+      "provider-product-reference-unlinked",
+      "provider-reference-wrong-family",
+      "staged-basis-row-absent",
+      "staged-pending-delta-unknown",
+    ]);
+  });
+
   it("returns zero or one batch and refuses over-cap reservation residue", () => {
     expect(planStagedImportBatches({ runId: "r", reservationId: "q", header: [], members: [] })).toEqual([]);
     expect(() =>
@@ -309,6 +371,15 @@ function operation(
     payloadDigest: digest,
     sourceOccurredAt: "2026-09-09T00:00:00Z",
     enqueuedAt: "2026-09-09T00:00:01Z",
+  };
+}
+
+/** Repeatable pseudo-random integers below a bound, so a failing round can be replayed. */
+function seededPicker(seed: number): (bound: number) => number {
+  let state = seed;
+  return (bound) => {
+    state = (Math.imul(state, 1_103_515_245) + 12_345) >>> 0;
+    return (state >>> 16) % bound;
   };
 }
 

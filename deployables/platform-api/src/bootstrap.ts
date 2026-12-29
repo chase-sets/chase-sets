@@ -108,30 +108,6 @@ export async function bootstrap(args: readonly string[] = []) {
               email: platformAdmin.email,
               displayName: platformAdmin.displayName,
               accountName: platformAdmin.accountName,
-              ...(platformAdmin.userId
-                ? { userId: platformAdmin.userId as Parameters<typeof bootstrapPlatformAdminIdentity>[1]["userId"] }
-                : {}),
-              ...(platformAdmin.accountId
-                ? {
-                    accountId: platformAdmin.accountId as Parameters<
-                      typeof bootstrapPlatformAdminIdentity
-                    >[1]["accountId"],
-                  }
-                : {}),
-              ...(platformAdmin.membershipId
-                ? {
-                    membershipId: platformAdmin.membershipId as Parameters<
-                      typeof bootstrapPlatformAdminIdentity
-                    >[1]["membershipId"],
-                  }
-                : {}),
-              ...(platformAdmin.credentialId
-                ? {
-                    credentialId: platformAdmin.credentialId as Parameters<
-                      typeof bootstrapPlatformAdminIdentity
-                    >[1]["credentialId"],
-                  }
-                : {}),
             });
           });
 

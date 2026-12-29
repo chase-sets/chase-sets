@@ -755,10 +755,17 @@ export function createEventCorePostgresMock() {
       };
     },
     withPgTransaction: async (_pool: object, work: (client: object) => Promise<unknown>) => work(_pool),
+    // Same rule as the real one: only a double that names no command at all may pass without COMMIT.
+    assertPgCommitted: (answer: { command?: string | null } | undefined) => {
+      if (answer?.command !== undefined && answer.command !== "COMMIT") {
+        throw new Error(`PostgreSQL answered COMMIT with ${answer.command}`);
+      }
+    },
     readGapSafeEventStoreHead: async (pool: MockPool) => {
       const result = await pool.query("SELECT pg_sequence_last_value('event_store_events') AS head");
       return String(result.rows[0]?.head ?? "0");
     },
+    gapSafeHeadSql: () => "SELECT pg_sequence_last_value('event_store_events') AS head",
     runInProjectionCascadeContext: <T>(_controller: unknown, work: () => T): T => work(),
     getProjectionCascadeController: () => undefined,
     runBoundedProjectionCascade: async (

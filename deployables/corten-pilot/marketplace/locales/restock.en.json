@@ -11,7 +11,7 @@
   "queue.source.shipment.returned": "Shipment returned",
   "queue.title": "Returned stock",
   "queue.view.ledger": "View stock history",
-  "queue.view.order": "View order {orderId}",
+  "queue.view.order": "View order",
   "queue.write.off": "Write off",
   "route.description": "Decide whether each returned item goes back in stock.",
   "route.title": "Returned stock | Marketplace",

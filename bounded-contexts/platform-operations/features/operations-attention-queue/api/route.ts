@@ -10,6 +10,9 @@ import {
 import {
   canViewOperationsAttentionSource,
   mapBlockedStreamsToItems,
+  mapOrdersPastPaymentDeadlineToItems,
+  mapPaymentFraudSignalsToItems,
+  paymentFraudSignalsIncompleteItem,
   mapPlatformFeedbackToItems,
   mapPoisonEventsToItems,
   mapSupportRequestsToItems,
@@ -27,10 +30,23 @@ import type { PlatformOperationsServices } from "../../../support/runtime-suppor
 
 type OperationsAttentionServices = Pick<
   PlatformOperationsServices,
-  "supportRequests" | "platformFeedback" | "reportedContent" | "operationsAttentionRuntimeReads"
+  | "supportRequests"
+  | "platformFeedback"
+  | "reportedContent"
+  | "operationsAttentionRuntimeReads"
+  | "listOrdersPastPaymentDeadline"
+  | "listPaymentFraudSignals"
 >;
 
 const QUEUE_READ_LIMIT = 100;
+// Ordering checks overdue orders every minute and settles most of them within a few passes.
+const ORDER_PAYMENT_SETTLING_MS = 15 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+// Nothing resolves a fraud warning or a closed review here, so each leaves the queue after two weeks. An open
+// review stays until it closes; one still open after ninety days most likely closed without a word.
+const FRAUD_SIGNAL_MS = 14 * DAY_MS;
+const OPEN_FRAUD_REVIEW_MS = 90 * DAY_MS;
+const FRAUD_SIGNALS_PER_KIND = 200;
 
 function collectPoisonEvents(
   snapshot: Readonly<{ blockedProjections: ProjectionOperationsSnapshot["blockedProjections"] }>,
@@ -170,6 +186,35 @@ function sourceFor(
           );
         },
       };
+    case "order-payment-overdue":
+      return {
+        id,
+        load: async (context) => {
+          if (!services.listOrdersPastPaymentDeadline) return notMounted();
+          const result = await services.listOrdersPastPaymentDeadline({
+            deadlineBefore: new Date(Date.parse(context.now) - ORDER_PAYMENT_SETTLING_MS).toISOString(),
+            limit: QUEUE_READ_LIMIT,
+          });
+          return loaded(mapOrdersPastPaymentDeadlineToItems(result.items, context), result.total);
+        },
+      };
+    case "payment-fraud-signal":
+      return {
+        id,
+        load: async (context) => {
+          if (!services.listPaymentFraudSignals) return notMounted();
+          const now = Date.parse(context.now);
+          const result = await services.listPaymentFraudSignals({
+            receivedAfter: new Date(now - FRAUD_SIGNAL_MS).toISOString(),
+            openReviewAfter: new Date(now - OPEN_FRAUD_REVIEW_MS).toISOString(),
+            perKind: FRAUD_SIGNALS_PER_KIND,
+          });
+          const items = mapPaymentFraudSignalsToItems(result.items, context);
+          return result.complete
+            ? loaded(items, items.length)
+            : loaded([...items, paymentFraudSignalsIncompleteItem(context)], "unknown");
+        },
+      };
     case "platform-feedback-unreviewed":
       return {
         id,
@@ -212,8 +257,12 @@ export function createOperationsAttentionRoutes(services: OperationsAttentionSer
       return wakeStatusPromise;
     };
 
-    const sources = OPERATIONS_ATTENTION_SOURCES.filter(({ id }) =>
-      canViewOperationsAttentionSource(id, actor.permissions),
+    const sources = OPERATIONS_ATTENTION_SOURCES.filter(
+      ({ id }) =>
+        canViewOperationsAttentionSource(id, actor.permissions) &&
+        // A host without Ordering has no orders to list, and one without Payments no fraud signals.
+        (id !== "order-payment-overdue" || services.listOrdersPastPaymentDeadline !== undefined) &&
+        (id !== "payment-fraud-signal" || services.listPaymentFraudSignals !== undefined),
     ).map(({ id }) => sourceFor(id, services, blockedProjections, wakeStatus));
     const queue = await aggregateOperationsAttentionQueue(sources, { now } satisfies OperationsAttentionContext);
     return c.json(queue);

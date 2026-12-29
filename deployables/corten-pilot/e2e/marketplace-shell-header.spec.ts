@@ -538,6 +538,37 @@ test.describe("marketplace shell search-row collapse (#5709)", () => {
     await expect(page.locator(`[data-search-row-state="collapsed"]`)).toHaveCount(1);
   });
 
+  test("keeps the search row folded when a new layout moves the page @marketplace-browse", async ({ page }) => {
+    await openAtViewport(page, itemRoutePath, phoneViewport);
+    await waitForSearchRowPhase(page, "expanded");
+    await driveDownwardPastFloor(page);
+    await waitForSearchRowPhase(page, "collapsed");
+
+    // A part above the reader comes and goes. The browser keeps what they read in place, so the page
+    // scrolls by itself: down, then up by more than DIRECTION_DELTA.
+    await installSearchRowObservation(page);
+    await page.evaluate(async () => {
+      const frames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const part = document.createElement("div");
+      part.style.height = "80px";
+      document.querySelector("main")!.prepend(part);
+      await frames();
+      part.remove();
+      await frames();
+    });
+    const observation = await drainSearchRowObservation(page);
+    expect(Math.max(...observation.scrollSamples), "the page must have moved by itself").toBeGreaterThan(
+      COLLAPSE_FLOOR + 104 + DIRECTION_DELTA,
+    );
+    expect(observation.scrollSamples.at(-1), "and back up, as a reader turning back would").toBe(COLLAPSE_FLOOR + 104);
+    expect(observation.mutations).toEqual([]);
+    expect(observation.endState).toBe("collapsed");
+
+    // The reader turning back still opens it.
+    await scrollWindowTo(page, (await currentScrollY(page)) - DIRECTION_DELTA - 8);
+    await waitForSearchRowPhase(page, "expanded");
+  });
+
   test("fails the search-row observation when a transient full-page shim changes state during capture @marketplace-browse", async ({
     page,
   }, testInfo) => {

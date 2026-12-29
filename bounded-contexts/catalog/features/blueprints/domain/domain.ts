@@ -260,17 +260,25 @@ export const decideBlueprint: AggregateDecider<BlueprintState, BlueprintCommand,
           },
         },
       ];
-    case "SetBlueprintDimensions":
-      requireMutableBlueprint(state);
+    case "SetBlueprintDimensions": {
+      if (state.status !== "active") {
+        requireMutableBlueprint(state);
+      }
+      const dimensionRules = normalizeDimensionRules(command.dimensionRules);
+      assert(
+        state.status === "draft" || onlyAddsAllowedOptions(state.dimensionRules, dimensionRules),
+        "An active blueprint can only allow more options of its dimensions.",
+      );
 
       return [
         {
           type: "catalog.blueprint.dimensions-set",
           data: {
-            dimensionRules: normalizeDimensionRules(command.dimensionRules),
+            dimensionRules,
           },
         },
       ];
+    }
     case "SetBlueprintProductResolutionRules": {
       requireMutableBlueprint(state);
       const canonicalDimensionOrder = [...command.canonicalDimensionOrder];
@@ -302,6 +310,10 @@ export const decideBlueprint: AggregateDecider<BlueprintState, BlueprintCommand,
         ),
         "Published blueprints require a canonical order for every dimension.",
       );
+      assert(
+        state.dimensionRules.every((rule) => rule.allowedOptionIds.length > 0),
+        "Published blueprints require at least one allowed option for every dimension.",
+      );
 
       return [
         {
@@ -321,7 +333,10 @@ export const decideBlueprint: AggregateDecider<BlueprintState, BlueprintCommand,
       ];
     case "ArchiveBlueprint":
       requireCreatedBlueprint(state);
-      assert(state.status === "deprecated", "Only deprecated blueprints can be archived.");
+      assert(
+        state.status === "draft" || state.status === "deprecated",
+        "Only draft or deprecated blueprints can be archived.",
+      );
 
       return [
         {
@@ -420,6 +435,34 @@ export function onlyMakesFieldsOptional(
     new Set(next.map((rule) => rule.fieldId)).size === next.length &&
     next.every((rule) => required.has(rule.fieldId) && (!rule.required || required.get(rule.fieldId))) &&
     next.some((rule) => rule.required !== required.get(rule.fieldId))
+  );
+}
+
+/**
+ * Every product there is keeps its identity, so an active blueprint can take the change. Both lists
+ * are normalized. A rule without options allows all of them, so naming some would take others away.
+ * An older event does not say that a dimension is optional.
+ */
+function onlyAddsAllowedOptions(
+  current: readonly BlueprintDimensionRule[],
+  next: readonly BlueprintDimensionRule[],
+): boolean {
+  const addsNoneOrMore = (was: BlueprintDimensionRule, rule: BlueprintDimensionRule) =>
+    was.allowedOptionIds.length === 0
+      ? rule.allowedOptionIds.length === 0
+      : was.allowedOptionIds.every((optionId) => rule.allowedOptionIds.includes(optionId));
+  return (
+    next.length === current.length &&
+    next.every((rule, index) => {
+      const was = current[index];
+      return (
+        rule.dimensionId === was.dimensionId &&
+        rule.required === Boolean(was.required) &&
+        JSON.stringify(rule.appliesWhen) === JSON.stringify(was.appliesWhen) &&
+        addsNoneOrMore(was, rule)
+      );
+    }) &&
+    next.some((rule, index) => rule.allowedOptionIds.length > current[index].allowedOptionIds.length)
   );
 }
 

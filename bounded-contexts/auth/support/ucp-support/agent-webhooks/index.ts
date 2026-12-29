@@ -29,11 +29,14 @@ export {
 } from "./agent-webhook-outbox";
 export {
   AGENT_WEBHOOK_ORDER_SCOPE,
+  agentWebhookLoopbackAllowed,
   agentWebhookRegistrationSchemaSql,
+  isAcceptedAgentWebhookCallbackUrl,
   parseWebhookConfiguration,
   parseWebhookRegistration,
   resolveAgentWebhookSigningSecret,
   resolveAgentWebhookTargets,
+  type AgentWebhookCallbackPolicy,
   type AgentWebhookTarget,
   type ParsedWebhookConfiguration,
   type ParsedWebhookRegistration,
@@ -45,12 +48,14 @@ export {
   type AgentWebhookProjectorDeps,
 } from "./agent-webhook-projector";
 export {
+  AGENT_WEBHOOK_DESTINATION_REFUSED,
   createAgentWebhookDispatcher,
-  createFetchAgentWebhookSender,
+  createPinnedAgentWebhookSender,
   defaultAgentWebhookRetryDelayMs,
   type AgentWebhookDispatcher,
   type AgentWebhookDispatcherOptions,
   type AgentWebhookSender,
+  type AgentWebhookSenderOptions,
   type AgentWebhookSendRequest,
   type AgentWebhookSendResult,
 } from "./agent-webhook-dispatcher";

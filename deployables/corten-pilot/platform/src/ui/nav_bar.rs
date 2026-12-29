@@ -1,4 +1,4 @@
-// corten ui 0.1.0: nav_bar 1641ae222473aca5
+// corten ui 0.7.0: nav_bar 68234c72103c8f08
 //! The bar across the top of every page: the app's name, the links to its sections and actions at
 //! the end, as the classes of the `<header>` and the elements you write in it. Write the links
 //! with `req.nav`, `req.nav_section` or `req.nav_of`: they mark this page's link
@@ -43,7 +43,7 @@
 //! app's beside its look that sets `--foreground`, `--accent`, `--accent-foreground` and `--ring`
 //! from the bar's pair, keeping `--accent` and `--accent-foreground` at least 4.5:1 (on a pair that
 //! only just passes, swap the two on hover rather than mixing), and for an `Outline` one
-//! `--background` (its fill, the bar's `--card`) and `--input` (its border) too. On the button itself, not the actions around it: a menu the
+//! `--input` (its border) too. On the button itself, not the actions around it: a menu the
 //! actions hold is drawn on `--popover` and keeps the page's colors.
 use corten::prelude::*;
 

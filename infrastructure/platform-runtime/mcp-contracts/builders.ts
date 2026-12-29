@@ -132,6 +132,7 @@ export const CORE_MCP_SERVICE_IDS = [
   "auth",
   "authenticity",
   "catalog",
+  "channels",
   "checkout",
   "commercial-terms",
   "discovery",

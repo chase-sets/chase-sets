@@ -245,6 +245,12 @@ export type SetCatalogItemTagsCommand = Readonly<{
   tags: readonly string[];
 }>;
 
+/** Adds to the tags the item has by then. */
+export type MergeCatalogItemTagsCommand = Readonly<{
+  type: "MergeCatalogItemTags";
+  tags: readonly string[];
+}>;
+
 export type SetCatalogItemImageUrlsCommand = Readonly<{
   type: "SetCatalogItemImageUrls";
   imageUrls: readonly string[];
@@ -320,6 +326,7 @@ export type CatalogItemCommand =
   | RecordCatalogItemDisplayIdentityCommand
   | RecordCatalogItemAliasesCommand
   | SetCatalogItemTagsCommand
+  | MergeCatalogItemTagsCommand
   | SetCatalogItemImageUrlsCommand
   | SetCatalogItemProductAssetSetsCommand
   | SetCatalogItemImageFallbackCommand
@@ -630,9 +637,24 @@ export const decideCatalogItem: AggregateDecider<CatalogItemState, CatalogItemCo
       requireCreatedItem(state);
       assert(state.status === "draft", "Only draft items can be published.");
       assert(state.blueprintId !== null, "Items require a blueprint before publish.");
-      assertCurrentPublicationDisplayIdentity(state, command.displayIdentity);
+      const displayIdentity = assertCurrentPublicationDisplayIdentity(state, command.displayIdentity);
 
       return [
+        // An item made by hand has its own id for a title. Everyone who shows it learns its name from this
+        // event, before it is on sale. An item with a title of its own is left as it is.
+        ...(resolveCatalogItemTitle(state) === state.id
+          ? [
+              {
+                type: "catalog.catalog-item.display-identity-resolved" as const,
+                data: normalizeDisplayIdentityResolvedData({
+                  ...displayIdentity,
+                  type: "RecordCatalogItemDisplayIdentity",
+                  title: displayIdentity.resolvedTitle,
+                  subtitle: displayIdentity.resolvedSubtitle,
+                }),
+              },
+            ]
+          : []),
         {
           type: "catalog.catalog-item.published",
           data: {
@@ -680,6 +702,7 @@ export const decideCatalogItem: AggregateDecider<CatalogItemState, CatalogItemCo
       ];
     }
     case "SetCatalogItemTags":
+    case "MergeCatalogItemTags":
       requireCreatedItem(state);
       assertCatalogItemCanBeModified(state);
 
@@ -687,7 +710,9 @@ export const decideCatalogItem: AggregateDecider<CatalogItemState, CatalogItemCo
         {
           type: "catalog.catalog-item.tags-set",
           data: {
-            tags: normalizeTags(command.tags),
+            tags: normalizeTags(
+              command.type === "MergeCatalogItemTags" ? [...state.tags, ...command.tags] : command.tags,
+            ),
           },
         },
       ];
@@ -746,6 +771,7 @@ export const decideCatalogItem: AggregateDecider<CatalogItemState, CatalogItemCo
         externalKey: command.externalKey,
         selectedOptions: command.selectedOptions ?? [],
       });
+      assertReadsUnlikeOthers(state.externalProductReferences, reference);
 
       return [
         {
@@ -766,6 +792,7 @@ export const decideCatalogItem: AggregateDecider<CatalogItemState, CatalogItemCo
       ) {
         return [];
       }
+      assertReadsUnlikeOthers(state.externalCatalogItemReferences, reference);
 
       return [
         {
@@ -844,7 +871,7 @@ export const decideCatalogItem: AggregateDecider<CatalogItemState, CatalogItemCo
     }
     case "ArchiveCatalogItem":
       requireCreatedItem(state);
-      assert(state.status === "active", "Only active items can be archived.");
+      assert(state.status === "draft" || state.status === "active", "Only draft or active items can be archived.");
 
       return [
         {
@@ -1025,7 +1052,7 @@ function requireCreatedItem(state: CatalogItemState): void {
 function assertCurrentPublicationDisplayIdentity(
   state: CatalogItemState,
   evidence: CatalogItemPublicationDisplayIdentityEvidence | undefined,
-): void {
+): CatalogItemPublicationDisplayIdentityEvidence {
   assert(evidence?.readiness === "current-resolved", "Catalog Item requires a current resolved display identity.");
   assert(evidence.catalogItemId === state.id, "Catalog Item display identity belongs to a different item.");
   assert(
@@ -1066,6 +1093,7 @@ function assertCurrentPublicationDisplayIdentity(
       JSON.stringify([...state.categoryIds].sort((left, right) => left.localeCompare(right))),
     "Catalog Item display identity category inputs are outdated.",
   );
+  return evidence;
 }
 
 function assertCatalogItemCanBeModified(state: CatalogItemState): void {
@@ -1318,6 +1346,32 @@ function normalizeSelectedOptions(
   return normalized;
 }
 
+/** A provider and its key as one text. Unlike the two joined by a colon, it is the same for no other pair. */
+function referencePair(reference: CatalogExternalCatalogItemReference): string {
+  return JSON.stringify([reference.providerKey, reference.externalKey]);
+}
+
+/**
+ * Imports, reviews and earlier releases know a reference by its provider and key joined by a colon,
+ * so an item takes no two that read the same that way. This is a rule for a new link only: an item
+ * that already holds two can be read, and one of them can be unlinked.
+ */
+function assertReadsUnlikeOthers(
+  held: readonly CatalogExternalCatalogItemReference[],
+  { providerKey, externalKey }: CatalogExternalCatalogItemReference,
+): void {
+  const joined = `${providerKey}:${externalKey}`;
+  const other = held.find(
+    (reference) =>
+      reference.providerKey !== providerKey && `${reference.providerKey}:${reference.externalKey}` === joined,
+  );
+  assert(
+    other === undefined,
+    `This item already has a reference with provider "${other?.providerKey}" and key "${other?.externalKey}". ` +
+      `Together they read "${joined}", like this one. Unlink that one first.`,
+  );
+}
+
 function normalizeExternalProductReferences(
   references: readonly CatalogExternalProductReference[],
 ): CatalogExternalProductReference[] {
@@ -1329,11 +1383,7 @@ function normalizeExternalProductReferences(
         : left.providerKey.localeCompare(right.providerKey),
     );
 
-  ensureUniqueBy(
-    normalized,
-    (reference) => `${reference.providerKey}:${reference.externalKey}`,
-    "External product references must be unique per provider and key.",
-  );
+  ensureUniqueBy(normalized, referencePair, "External product references must be unique per provider and key.");
 
   return normalized;
 }
@@ -1349,11 +1399,7 @@ function normalizeExternalCatalogItemReferences(
         : left.providerKey.localeCompare(right.providerKey),
     );
 
-  ensureUniqueBy(
-    normalized,
-    (reference) => `${reference.providerKey}:${reference.externalKey}`,
-    "External catalog item references must be unique per provider and key.",
-  );
+  ensureUniqueBy(normalized, referencePair, "External catalog item references must be unique per provider and key.");
 
   return normalized;
 }

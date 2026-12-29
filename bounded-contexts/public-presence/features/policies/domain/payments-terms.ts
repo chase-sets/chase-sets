@@ -85,10 +85,10 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
           "Connected Account Agreement, without naming the selected agreement type or its mechanics.",
         decisionRefs: [5685, 5924, 5923],
         productTruthRefs: [
-          "infrastructure/stripe-payments/index.ts:1980-2000",
-          "infrastructure/stripe-connect/index.ts:1100-1160",
-          "infrastructure/stripe-connect/index.ts:879-917 (embedded Account Session onboarding surface)",
-          "infrastructure/stripe-connect/index.ts:991-1010 (hosted Account Link onboarding surface)",
+          "infrastructure/stripe-payments/index.ts:1984-2004",
+          "infrastructure/stripe-connect/index.ts:997-1053",
+          "infrastructure/stripe-connect/index.ts:805-893 (embedded Account Session onboarding surface)",
+          "infrastructure/stripe-connect/index.ts:977-1008 (hosted Account Link onboarding surface)",
           "bounded-contexts/settlement/features/payout-readiness/ui/payout-setup-page.tsx:56-102",
         ],
         openQuestions: [
@@ -101,7 +101,7 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
             assertion:
               "Chase Sets does not submit a platform tos_acceptance attestation on a seller's behalf; Stripe's " +
               "own managed onboarding UI presents and captures the applicable Connected Account Agreement.",
-            evidenceRef: "infrastructure/stripe-connect/index.ts:879-917,991-1010",
+            evidenceRef: "infrastructure/stripe-connect/index.ts:805-893,977-1008",
           },
         ],
       },
@@ -124,7 +124,7 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
         decisionRefs: [5685],
         productTruthRefs: [
           ...paymentChargeTimingAndCaptureProductTruthRefs,
-          "bounded-contexts/checkout/features/sessions/api/route.ts:1431-1476",
+          "bounded-contexts/checkout/features/sessions/api/route.ts:1430-1519",
         ],
         openQuestions: [
           "What, if anything, may the policy say about the descriptor a card or bank statement will display? Sending a suffix does not establish issuer display.",
@@ -143,7 +143,7 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
             assertion:
               "Checkout creates and records Orders before requesting Payment; neither Order creation nor Payment creation proves nonzero capture.",
             evidenceRef:
-              "bounded-contexts/checkout/features/sessions/api/route.ts:1431-1476; bounded-contexts/payments/features/payments/domain/domain.ts:1602-1616",
+              "bounded-contexts/checkout/features/sessions/api/route.ts:1430-1519; bounded-contexts/payments/features/payments/domain/domain.ts:1684-1698",
           },
         ],
         canonicalClaims: [
@@ -176,7 +176,7 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
         productTruthRefs: [
           "bounded-contexts/settlement/GLOSSARY.md:125-133",
           "bounded-contexts/settlement/features/payouts/domain/reason-codes.ts",
-          "bounded-contexts/settlement/features/payout-readiness/api/runtime.ts:610-635",
+          "bounded-contexts/settlement/features/payout-readiness/api/runtime.ts:611-636",
         ],
         openQuestions: [agreementSpecificGateOpenQuestion],
         assumptions: [
@@ -185,7 +185,7 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
             assertion:
               "Chase Sets already models a payout-readiness status distinguishing account clearance, " +
               "outstanding provider requirements, and active holds, without publishing a numeric clearance SLA.",
-            evidenceRef: "bounded-contexts/settlement/features/payout-readiness/api/runtime.ts:610-635",
+            evidenceRef: "bounded-contexts/settlement/features/payout-readiness/api/runtime.ts:611-636",
           },
         ],
       },
@@ -212,8 +212,8 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
         decisionRefs: [7818, 7819],
         productTruthRefs: [
           "bounded-contexts/settlement/features/payouts/domain/payout-policy.ts (settlement.payout-fee; quotePayoutFee)",
-          "bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts:883-918 (Settlement net payout and Payout Fee Ledger Entry posting)",
-          "bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts:302-354 (commitPayoutRequest monthly fee determination)",
+          "bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts:943-976 (Settlement net payout and Payout Fee Ledger Entry posting)",
+          "bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts:334-394 (commitPayoutRequest monthly fee determination)",
           "bounded-contexts/settlement/features/payouts/ui/payout-request-panel.tsx (fee preview before confirmation)",
         ],
         openQuestions: [
@@ -343,8 +343,8 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
           "asserting a verification SLA or which party bears requirement-collection responsibility.",
         decisionRefs: [5685],
         productTruthRefs: [
-          "infrastructure/stripe-connect/index.ts:390-425",
-          "bounded-contexts/settlement/features/payout-readiness/api/runtime.ts:610-635",
+          "infrastructure/stripe-connect/index.ts:311-357",
+          "bounded-contexts/settlement/features/payout-readiness/api/runtime.ts:611-636",
         ],
         openQuestions: [],
         assumptions: [
@@ -353,7 +353,7 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
               "Stripe's onboarding requirement set already groups identity, business, banking, and agreement " +
               "information Stripe requires before payouts activate, and Chase Sets surfaces that state without " +
               "performing the verification itself.",
-            evidenceRef: "infrastructure/stripe-connect/index.ts:390-425",
+            evidenceRef: "infrastructure/stripe-connect/index.ts:311-357",
           },
         ],
       },
@@ -454,17 +454,29 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
         "does not erase obligations that arose before that point. Amounts you owe Chase Sets, and any amount " +
         "tied to an open dispute, chargeback, hold, or legal process, continue to apply after termination, and " +
         "Chase Sets may continue to hold, apply, or offset available funds toward those obligations to the " +
-        "extent the Terms of Service already authorize. The provisions of this document that by their nature " +
-        "should survive termination — including your payment obligations, Chase Sets' processor pass-through " +
-        "role, and the dispute-related terms above — continue after your access to Payments features ends.",
+        "extent the Terms of Service already authorize. Chase Sets does not close your account at your request " +
+        "while its Wallet holds money, owes money, or has a payment, refund, or dispute that is not finished, so " +
+        "first withdraw or spend what is in it and pay what you owe; if Chase Sets closes your account as an " +
+        "enforcement action, what remains in the Wallet is settled under the Terms of Service. The provisions of " +
+        "this document that by their nature should survive termination — including your payment obligations, " +
+        "Chase Sets' processor pass-through role, and the dispute-related terms above — continue after your " +
+        "access to Payments features ends.",
       reviewStatus: "counsel-required",
       reviewManifest: {
         scopeNote:
           "State standard survival-of-obligations language tied to the Terms of Service's existing suspension, " +
-          "closure, and hold posture, without restating the sibling Wallet terms.",
+          "closure, and hold posture, and state that an account is not closed at its own request until its " +
+          "Wallet is empty and settled, without restating the sibling Wallet terms.",
         decisionRefs: [],
-        productTruthRefs: [],
-        openQuestions: [],
+        productTruthRefs: [
+          "bounded-contexts/identity/features/accounts/api/account-closure.ts:66-104",
+          "bounded-contexts/settlement/features/wallets/read-model/closed-account-balances.ts:19-48",
+        ],
+        openQuestions: [
+          "How what remains in the Wallet after an enforcement closing is paid out, including added funds that " +
+            "the processor no longer refunds to the card, is a counsel question; this draft only points to the " +
+            "Terms of Service.",
+        ],
         assumptions: [
           {
             assertion:
@@ -488,7 +500,9 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
         "and on other features that draw on your Wallet balance. You may request a refund of the unspent " +
         "portion of your Prepaid Balance back to the card used to add it at any time within the refund window " +
         "Stripe's processor rules allow; the processing fee charged when you added the funds is not part of " +
-        "that refund. Withdrawing older unspent Prepaid Balance to a bank account is not available in this " +
+        "that refund. If the processor confirms that a refund was refused or failed, its unspent amount returns " +
+        "to your Prepaid Balance and is available to spend once that return is recorded, subject to other " +
+        "holds. Withdrawing older unspent Prepaid Balance to a bank account is not available in this " +
         "version; Chase Sets may enable a bank-withdrawal option in the future, subject to conditions Chase " +
         "Sets discloses when that option becomes available, and an amount that remains past the refund-to-card " +
         "window stays spendable in the meantime. If a card charge that added funds is later disputed and the " +
@@ -516,13 +530,18 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
           "Stripe/counsel position, without describing Prepaid Balance as Marketplace Credit, and without " +
           "resolving the sibling Wallet's separate, still-unresolved corpus-wide wallet-no-interest claim, " +
           "which governs the general Wallet ledger balance (terms-of-service.ts), not the ruled Prepaid " +
-          "Balance product term stated here.",
-        decisionRefs: [7807, 7808, 5678, 9039],
+          "Balance product term stated here. State that a refund the processor confirms as refused or failed " +
+          "returns to the Prepaid Balance, without promising card arrival, a refund-window duration or " +
+          "unlimited eligibility.",
+        decisionRefs: [7807, 7808, 5678, 9039, 4388],
         productTruthRefs: [
           "bounded-contexts/commercial-terms/features/checkout-processing-fee/domain/policy.ts:42-53",
           "bounded-contexts/identity/features/accounts/api/wallet-funding-eligibility.ts:6-23",
-          "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:42-46",
-          "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:102-131",
+          "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:78-82",
+          "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:244-283",
+          "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:450-479",
+          "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:499-516",
+          "bounded-contexts/settlement/features/wallets/domain/domain.ts:1580-1649",
         ],
         openQuestions: [
           "Bank withdrawal of older unspent Prepaid Balance is parked: it stays gated behind a written Stripe " +
@@ -531,8 +550,10 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
             "https://github.com/chase-sets/chase-sets/issues/7807#issuecomment-5625822930). This draft does " +
             "not assert when, or under what conditions, that option will become available.",
           "The exact duration of the processor refund window Stripe permits for a card is not yet confirmed by " +
-            "repository evidence; this draft states only that a refund is available within whatever window the " +
-            "processor's own rules allow, pending the wallet funding lifecycle probe's confirmed value.",
+            "repository evidence and is not predicted: a withdrawal submits the refund and records the " +
+            "processor's outcome (#4388, " +
+            "https://github.com/chase-sets/chase-sets/issues/4388#issuecomment-6158407369). This draft states " +
+            "only that a refund is available within whatever window the processor's own rules allow.",
           "ADR 0020:29 and settlement/GLOSSARY.md:158 " +
             "still define Marketplace Credit as 'promotional or prepaid'; #7807 rules 'prepaid' struck by a " +
             "separate Prepaid Balance ADR that has not yet landed. This draft does not restate Marketplace " +

@@ -4,14 +4,14 @@ title: Payment problems
 description: What to do about a declined payment, a charge you do not recognize, a wrong or duplicate charge, and how payment issues are handled.
 audience: buyer
 category: buying
-reviewedAt: "2026-07-13"
+reviewedAt: "2026-12-27"
 citedPolicies: []
 relatedFlows: ["payment-problem"]
 claimCategories: ["protection"]
 promiseTable:
-  - claim: Refunds are always returned to the original payment and can never exceed the amount actually paid.
+  - claim: A refund goes first to the card or bank account charged, then to the wallet balance used on the order, and can never exceed the amount actually paid.
     issues: ["#3560"]
-    tests: ["bounded-contexts/payments/features/payments/domain/domain.test.ts", "bounded-contexts/payments/features/refunds/api/runtime.test.ts"]
+    tests: ["bounded-contexts/payments/features/payments/domain/domain.test.ts", "bounded-contexts/payments/features/payments/domain/balance-credit-refund.test.ts", "bounded-contexts/payments/features/refunds/api/runtime.test.ts"]
   - claim: Order problems open structured support cases that stamp a response deadline at open time and route to support when they need review.
     issues: ["#3722", "#4288"]
     tests: ["bounded-contexts/platform-operations/features/support-requests/domain/domain.test.ts", "bounded-contexts/platform-operations/features/support-requests/api/runtime.test.ts"]
@@ -35,13 +35,13 @@ If your issue is instead about the item — it never arrived, arrived damaged, o
 
 ## What to include
 
-A payment problem asks you to attach the charge reference or the payment error you saw, plus a refund reference if your question is about a refund. Those details let support and the payment team trace the exact charge without a back-and-forth.
+You can open a payment problem without a reference. After you open it, the case asks for the charge reference or the payment error you saw, or a refund reference if your question is about a refund. One of these is enough, and it helps support and the payment team trace the exact charge.
 
 ## How it is handled
 
 A payment problem is an urgent case that goes straight to support and the payment team — it does not wait on the seller, because the seller does not control the charge. Payments and refunds run through the payment provider, so support works from the provider's record of your charge rather than a manual guess.
 
-Every refund is returned to the original payment method and is capped at what was actually paid; there is no way for refunds to add up to more than your charge. Card holds that never became a completed charge are released by your bank on its own schedule.
+A refund goes first to the card or bank account you paid with, up to what was charged there. If you also used wallet balance on the order, the rest goes back to that balance. Refunds can't add up to more than you paid. Card holds that never became a completed charge are released by your bank on its own schedule.
 
 ## Recognizing a real charge
 

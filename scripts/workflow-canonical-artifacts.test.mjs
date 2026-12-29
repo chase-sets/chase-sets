@@ -3,7 +3,6 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parse } from "yaml";
 
 import { gitListingOptions } from "./lib/git-listing.mjs";
 import {
@@ -31,25 +30,6 @@ function debtKey({ workflowFile, outPath, uploadPath, kind }) {
 }
 
 describe("workflow canonical artifact guard (#5952)", () => {
-  it("keeps the real Linux timeout verifier path-filtered, bounded and nongoverning", () => {
-    const source = readFileSync(".github/workflows/browser-boundary-timeout-verifier.yml", "utf8");
-    const workflow = parse(source);
-    expect(Object.keys(workflow.on)).toEqual(["pull_request"]);
-    expect(workflow.on.pull_request.paths).toContain("scripts/provider-browser-install-*.mjs");
-    const job = workflow.jobs.timeout;
-    expect(job["runs-on"]).toBe("ubuntu-24.04");
-    expect(job["timeout-minutes"]).toBe(15);
-    expect(job.env.INSTALLER_TIMEOUT_SECONDS).toBe("600");
-    const timeout = job.steps.find((step) => step.id === "timeout");
-    expect(timeout.run).toBe("node scripts/provider-browser-install-timeout-verifier.mjs");
-    expect(job.steps.find((step) => step.id === "controls").if).toBe("steps.timeout.outcome == 'success'");
-    const guard = job.steps.at(-1);
-    expect(guard.if).toBe("always()");
-    expect(guard.run).toContain('test "$TIMEOUT_PROVEN" = true');
-    expect(guard.run).toContain('test "$CONTROLS_OUTCOME" = skipped');
-    expect(checkWorkflowCanonicalArtifacts(source).violations).toEqual([]);
-  });
-
   it("parses both supported CLI output forms used by executable producers", () => {
     expect(
       literalOutPaths(`node ./producer.mjs --out evidence/split.json
@@ -158,45 +138,6 @@ node ./producer.mjs --out="\${GITHUB_WORKSPACE}/evidence/equals.json"`),
     },
   );
 
-  it("guards the nongoverning browser-boundary diagnostic summary as one exact fail-closed payload (#9259)", () => {
-    const file = ".github/workflows/browser-boundary-diagnostics.yml";
-    const workflow = readFileSync(resolve(file), "utf8");
-    const outPath = "artifacts/browser-boundary-diagnostics/summary.json";
-
-    const result = checkWorkflowCanonicalArtifacts(workflow, { workflowFile: file });
-    expect(result.violations).toEqual([]);
-    expect(result.surfaces).toEqual([
-      expect.objectContaining({
-        outPath,
-        uploadPath: outPath,
-        missingFileBehavior: "error",
-        explicitlyValidated: true,
-      }),
-    ]);
-
-    // Missing or partial evidence cannot hide behind a directory or a lenient upload.
-    for (const [mutant, expected] of [
-      [workflow.replace("if-no-files-found: error", "if-no-files-found: warn"), ["if-no-files-found=warn"]],
-      [
-        workflow
-          .replace(`path: ${outPath}`, "path: artifacts/browser-boundary-diagnostics")
-          .replace(`test -s ${outPath}`, "true"),
-        ["can be nonempty while canonical payload"],
-      ],
-      [
-        workflow
-          .replace(`path: ${outPath}`, "path: artifacts/browser-boundary-diagnostics")
-          .replace(`test -s ${outPath}`, "true")
-          .replace("if-no-files-found: error", "if-no-files-found: ignore"),
-        ["if-no-files-found=ignore", "can be nonempty while canonical payload"],
-      ],
-    ]) {
-      const broken = checkWorkflowCanonicalArtifacts(mutant, { workflowFile: file });
-      expect(broken.passed).toBe(false);
-      expect(broken.violations).toEqual(expected.map((text) => expect.stringContaining(text)));
-    }
-  });
-
   it("arbitrary-path negative runs through real discovery and reports the scanned/total surface", () => {
     const root = mkdtempSync(join(tmpdir(), "workflow-artifact-guard-"));
     try {
@@ -300,12 +241,6 @@ jobs:
           }),
         ),
         expect.objectContaining({
-          workflowFile: ".github/workflows/browser-boundary-diagnostics.yml",
-          outPath: "artifacts/browser-boundary-diagnostics/summary.json",
-          missingFileBehavior: "error",
-          explicitlyValidated: true,
-        }),
-        expect.objectContaining({
           workflowFile: ".github/workflows/platform-production.yml",
           outPath: "artifacts/release-health/production-kubernetes-deployment-transition.json",
         }),
@@ -327,13 +262,6 @@ jobs:
             }),
           ),
         ),
-        expect.objectContaining({
-          workflowFile: ".github/workflows/backlog-roadmap-status.yml",
-          outPath: "artifacts/roadmap-refined-inventory-authority/roadmap-refined-inventory-authority-probe.json",
-          uploadPath: "artifacts/roadmap-refined-inventory-authority/roadmap-refined-inventory-authority-probe.json",
-          missingFileBehavior: "error",
-          explicitlyValidated: true,
-        }),
       ]),
     );
 

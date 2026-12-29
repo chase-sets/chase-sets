@@ -1,4 +1,5 @@
 import type { AggregateDecider, AggregateEvolver } from "@chase-sets/event-core";
+import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 import type { CsatOutcomeFactV1 } from "./outcome-fact";
 import {
   customerFeedbackEventSchemaVersion,
@@ -792,5 +793,5 @@ function messageOf(error: unknown): string {
 }
 
 function assertNever(value: never): never {
-  throw new Error(`Unsupported invitation command or event: ${JSON.stringify(value)}.`);
+  throw new Error(unhandledVariantMessage(value));
 }

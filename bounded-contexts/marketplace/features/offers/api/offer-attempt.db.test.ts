@@ -1,10 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
@@ -17,6 +14,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createNoopCommercialTermsResolver } from "@chase-sets/commercial-terms/server";
 import { module as marketplaceModule } from "../../../index";
 import { createMarketplaceOfferRuntime } from "./runtime";
+import { uncheckedOfferOrderAdmission } from "../tests/unchecked-order-admission";
 import { createBuyerOfferPolicyRuntime } from "../../offer-policy/api/runtime";
 import { createMarketplaceAttempt, hashMarketplaceRequest } from "../../mutation-recovery/api/attempt";
 import { offerAttemptResultSchema } from "./attempt-result";
@@ -58,16 +56,16 @@ dbDescribe("Offer attempt first results on PostgreSQL", () => {
   afterEach(() => {
     vi.useRealTimers();
   });
+  let snapshots: MultiContextTestSnapshots<"marketplace"> | undefined;
   let pools: Readonly<Record<"marketplace", PgTransactionalPool>>;
   let store: EventStore;
   beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(url!, ["marketplace"], "marketplace_offer_attempts");
-    await ensureMultiContextTestDatabases(url!, urls);
-    pools = createMultiContextTestPools(urls);
+    snapshots = await createMultiContextTestSnapshots(url!, "marketplace_offer_attempts", {
+      marketplace: (pool) => bootstrapContextDatabase(marketplaceModule, pool),
+    });
   });
   beforeEach(async () => {
-    await resetMultiContextTestSchemas(pools);
-    await bootstrapContextDatabase(marketplaceModule, pools.marketplace);
+    pools = await snapshots!.restore();
     store = createPostgresEventStore({ pool: pools.marketplace });
     await pools.marketplace.query(
       "INSERT INTO marketplace_catalog_items(catalog_item_id,title,status) VALUES ('cat_one','Item','active')",
@@ -77,13 +75,12 @@ dbDescribe("Offer attempt first results on PostgreSQL", () => {
        VALUES ('acc_buyer', 'Buyer', 'active'), ('acc_seller', 'Seller', 'active')`,
     );
   });
-  afterAll(async () => {
-    if (pools) await closeMultiContextTestPools(pools);
-  });
+  afterAll(async () => snapshots?.close());
 
   function runtime(eventStore = store) {
     return createMarketplaceOfferRuntime({
       eventStore,
+      offerOrderAdmission: uncheckedOfferOrderAdmission,
       db: pools.marketplace,
       checkpointStore: createPostgresProjectionStore({ db: pools.marketplace }),
       commercialTermsResolver: createNoopCommercialTermsResolver(),
