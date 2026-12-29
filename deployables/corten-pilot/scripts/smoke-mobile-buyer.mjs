@@ -2989,6 +2989,17 @@ async function reviewsAndSignIn(js, theme, forcedColors = "none") {
   await look([["payment-methods", "/account/payment-methods", "Payment methods"]]);
   await as("card_none");
   await look([["payment-methods-empty", "/account/payment-methods", "Payment methods"]]);
+  // A return is followed on its case: the buyer's label and the day to ship by come first.
+  await as("case_ended");
+  await look([
+    ["support-return-send", "/account/support/sup_send", /\S/],
+    ["support-return-back", "/account/support/sup_back", /\S/],
+  ]);
+  await visit(page, "/account/support/sup_send");
+  const label = main.getByRole("link", { name: "Open return label", exact: true });
+  await expect(label).toHaveCount(1);
+  const box = await label.boundingBox();
+  assert(box && box.height >= 44 && box.y + box.height <= 844, "the return label is on a phone's first screen");
   await page.context().close();
 }
 
