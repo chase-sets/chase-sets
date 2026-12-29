@@ -205,6 +205,7 @@
       "eventTypes": [
         "support.support-request.opened",
         "support.support-request.resolved",
+        "support.support-request.return-decided",
         "support.support-request.closed",
         "support.support-request.cancelled"
       ],

@@ -348,6 +348,7 @@
         "support.support-request.resolved": "<function>",
         "support.support-request.return-delivered": "<function>",
         "support.support-request.return-condition-disputed": "<function>",
+        "support.support-request.return-decided": "<function>",
         "support.support-request.return-refund-released": "<function>",
         "support.support-request.refund-released.v1": "<function>"
       },
@@ -361,6 +362,7 @@
         "support.support-request.resolved",
         "support.support-request.return-delivered",
         "support.support-request.return-condition-disputed",
+        "support.support-request.return-decided",
         "support.support-request.return-refund-released",
         "support.support-request.refund-released.v1"
       ],
@@ -636,6 +638,7 @@
         "support.support-request.resolved": "<function>",
         "support.support-request.return-delivered": "<function>",
         "support.support-request.return-condition-disputed": "<function>",
+        "support.support-request.return-decided": "<function>",
         "support.support-request.return-refund-released": "<function>",
         "support.support-request.refund-released.v1": "<function>"
       },
@@ -643,6 +646,7 @@
         "support.support-request.resolved",
         "support.support-request.return-delivered",
         "support.support-request.return-condition-disputed",
+        "support.support-request.return-decided",
         "support.support-request.return-refund-released",
         "support.support-request.refund-released.v1"
       ],

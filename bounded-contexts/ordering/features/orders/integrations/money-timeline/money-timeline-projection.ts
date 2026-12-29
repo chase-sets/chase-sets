@@ -1,4 +1,7 @@
-import type { ChaseSetsEventPayloads } from "@chase-sets/event-core/public-event-payloads";
+import type {
+  ChaseSetsEventPayloads,
+  SupportRequestReturnDecidedPayload,
+} from "@chase-sets/event-core/public-event-payloads";
 import { defineProjectorHandlers, type ProjectorHandlerMap } from "@chase-sets/event-core/projector";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 
@@ -186,6 +189,28 @@ export function buildOrderingMoneyTimelineProjectionHandlers(db: PgQueryable): P
         ],
       );
     },
+    ...defineProjectorHandlers<Pick<ChaseSetsEventPayloads, "support.support-request.return-decided">>({
+      "support.support-request.return-decided": async (event) => {
+        const { data } = event;
+        const refundsNothing = data.outcome === "none";
+        await db.query(
+          `UPDATE ordering_order_support_money_pages
+         SET refund_amount = COALESCE($2, refund_amount),
+             active_hold = CASE WHEN $3 THEN FALSE ELSE active_hold END,
+             released_at = CASE WHEN $3 THEN $4 ELSE released_at END,
+             last_stream_version = $5
+         WHERE support_request_id = $1
+           AND last_stream_version < $5`,
+          [
+            data.supportRequestId,
+            refundsNothing ? "0.00" : data.refundAmount,
+            refundsNothing,
+            data.decidedAt,
+            event.streamVersion,
+          ],
+        );
+      },
+    }),
     "support.support-request.closed": async (event) => {
       const data = event.data as { supportRequestId: string; closedAt: string };
       await db.query(

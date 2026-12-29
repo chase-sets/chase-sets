@@ -2,6 +2,7 @@ import type { ProjectorHandlerMap } from "@chase-sets/event-core/projector";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PaymentId } from "@chase-sets/primitives/typed-ids";
+import type { SupportRequestReturnDecidedPayload } from "@chase-sets/event-core/public-event-payloads";
 import { normalizeSupportRequestRefundReleasedV1 } from "@chase-sets/event-core/platform-coverage-facts";
 import type { RefundId } from "../../../../support/runtime-support/common";
 import type { RefundServices } from "../../api/runtime";
@@ -24,6 +25,7 @@ import {
   centsToMoneyAmount,
   compareMoneyAmounts,
   normalizeMoneyAmount,
+  tryMoneyToCents,
 } from "@chase-sets/primitives/money";
 // `cancel-order` is intentionally excluded: it is driven through order
 // cancellation (ordering emits `ordering.order.cancelled`, which the
@@ -533,6 +535,116 @@ function supportRequestIdOf(event: Readonly<{ data: unknown }>): string {
   throw new Error("The support event names no support request.");
 }
 
+function isSupportReturnDecision(data: unknown): data is SupportRequestReturnDecidedPayload {
+  const keys = ["supportRequestId", "orderId", "outcome", "decidedAt"] as const;
+  return (
+    typeof data === "object" &&
+    data !== null &&
+    keys.every((key) => key in data && typeof (data as Record<string, unknown>)[key] === "string")
+  );
+}
+
+/** Support's decision on a return. Whether its amount can be refunded is checked where it is used. */
+function supportReturnDecisionOf({ data }: Readonly<{ data: unknown }>): SupportRequestReturnDecidedPayload {
+  if (isSupportReturnDecision(data)) return data;
+  throw new Error("The support decision on a return does not say what was decided for which order.");
+}
+
+/**
+ * Refunds a return that came back, once. `amount` is what support decided the buyer receives, or null for
+ * everything the return is worth. Neither is ever more than the order still has to refund.
+ */
+async function refundReturn(
+  db: PgQueryable,
+  refunds: RefundServices,
+  event: RefundEffectDecisionEvent,
+  data: Readonly<{ supportRequestId: string; orderId: string; releasedAt: string; amount: string | null }>,
+): Promise<void> {
+  const existing = await db.query<{
+    requested_amount: string | null;
+    return_shipping_deduction_amount: string;
+    resolution_type: string;
+  }>(
+    `SELECT requested_amount::text AS requested_amount,
+            return_shipping_deduction_amount::text AS return_shipping_deduction_amount,
+            resolution_type
+     FROM payments_support_refund_effects
+     WHERE support_request_id = $1
+       AND status IN ('return-received', 'return-condition-disputed')`,
+    [data.supportRequestId],
+  );
+  const pending = existing.rows[0];
+  if (!pending || !pending.requested_amount) {
+    // Already released (replay), never claimed, or nothing was pending;
+    // idempotent no-op either way.
+    return;
+  }
+
+  const order = await readOrderForSupportRefund(db, refunds, data.orderId);
+  if (!order) {
+    await db.query(
+      `UPDATE payments_support_refund_effects
+       SET status = 'failed',
+           failure_message = $2,
+           updated_at = $3
+       WHERE support_request_id = $1`,
+      [data.supportRequestId, "Captured payment was not found when the return refund released.", data.releasedAt],
+    );
+    return;
+  }
+  const { payment, orderInput } = order;
+
+  // Re-derive the safe-to-refund amount against live payment state: the
+  // promised amount was capped once already at resolution time, but
+  // other refunds on this order may have landed while the return was in
+  // transit, so cap it again before ever calling issueRefund.
+  const remainingOrderAmount = remainingRefundableOrderAmount(payment, data.orderId, orderInput.total_amount);
+  const grossAmount = minMoney(pending.requested_amount, remainingOrderAmount);
+  const returnShippingDeduction = pending.return_shipping_deduction_amount ?? "0.00";
+  const refundable = clampMoneyDifference(grossAmount, returnShippingDeduction);
+  // An amount support decided is what the buyer receives, so the label is not taken off it again.
+  const amount = data.amount === null ? refundable : minMoney(data.amount, refundable);
+
+  if (compareMoney(amount, "0.00") <= 0) {
+    await db.query(
+      `UPDATE payments_support_refund_effects
+       SET status = 'skipped',
+           failure_message = $2,
+           updated_at = $3
+       WHERE support_request_id = $1`,
+      [
+        data.supportRequestId,
+        "Order had no remaining refundable amount when the return refund released.",
+        data.releasedAt,
+      ],
+    );
+    return;
+  }
+
+  const claimed = await claimReturnRefundRelease(db, {
+    supportRequestId: data.supportRequestId,
+    refundId: refundIdForSupportRequest(data.supportRequestId) as RefundId,
+    now: data.releasedAt,
+  });
+  if (!claimed) {
+    return;
+  }
+
+  await issueClaimedRefund(db, refunds, {
+    supportRequestId: data.supportRequestId,
+    paymentId: payment.payment_id,
+    refundId: claimed,
+    orderId: data.orderId,
+    amount,
+    reason:
+      data.amount === null
+        ? `Support ${data.supportRequestId}: return refund released after inspection window.`
+        : `Support ${data.supportRequestId}: part of the return refund, as support decided.`,
+    capToRemainingRefundable: true,
+    context: { tenantId: event.tenantId, audit: event.audit, trace: event.trace },
+  });
+}
+
 /** The decisions a support request's events make about its refund, by event type. They are made in the order the events were recorded. */
 function supportRefundDecisions(
   db: PgQueryable,
@@ -758,89 +870,48 @@ function supportRefundDecisions(
       );
     },
     "support.support-request.return-refund-released": async (event) => {
-      const data = event.data as {
-        supportRequestId: string;
-        orderId: string;
-        releasedAt: string;
-      };
-
-      const existing = await db.query<{
-        requested_amount: string | null;
-        return_shipping_deduction_amount: string;
-        resolution_type: string;
-      }>(
-        `SELECT requested_amount::text AS requested_amount,
-                return_shipping_deduction_amount::text AS return_shipping_deduction_amount,
-                resolution_type
-         FROM payments_support_refund_effects
-         WHERE support_request_id = $1
-           AND status IN ('return-received', 'return-condition-disputed')`,
-        [data.supportRequestId],
-      );
-      const pending = existing.rows[0];
-      if (!pending || !pending.requested_amount) {
-        // Already released (replay), never claimed, or nothing was pending;
-        // idempotent no-op either way.
-        return;
-      }
-
-      const order = await readOrderForSupportRefund(db, refunds, data.orderId);
-      if (!order) {
+      const data = event.data as { supportRequestId: string; orderId: string; releasedAt: string };
+      await refundReturn(db, refunds, event, { ...data, amount: null });
+    },
+    "support.support-request.return-decided": async (event) => {
+      const data = supportReturnDecisionOf(event);
+      // The release that is recorded with a full refund makes it.
+      if (data.outcome === "full") return;
+      if (data.outcome === "none") {
         await db.query(
           `UPDATE payments_support_refund_effects
-           SET status = 'failed',
-               failure_message = $2,
-               updated_at = $3
-           WHERE support_request_id = $1`,
-          [data.supportRequestId, "Captured payment was not found when the return refund released.", data.releasedAt],
+           SET status = 'declined',
+               failure_message = NULL,
+               updated_at = $2
+           WHERE support_request_id = $1
+             AND status IN ('return-received', 'return-condition-disputed')`,
+          [data.supportRequestId, data.decidedAt],
         );
         return;
       }
-      const { payment, orderInput } = order;
-
-      // Re-derive the safe-to-refund amount against live payment state: the
-      // promised amount was capped once already at resolution time, but
-      // other refunds on this order may have landed while the return was in
-      // transit, so cap it again before ever calling issueRefund.
-      const remainingOrderAmount = remainingRefundableOrderAmount(payment, data.orderId, orderInput.total_amount);
-      const grossAmount = minMoney(pending.requested_amount, remainingOrderAmount);
-      const returnShippingDeduction = pending.return_shipping_deduction_amount ?? "0.00";
-      const amount = clampMoneyDifference(grossAmount, returnShippingDeduction);
-
-      if (compareMoney(amount, "0.00") <= 0) {
+      const cents = data.outcome === "part" ? tryMoneyToCents(String(data.refundAmount ?? "")) : null;
+      if (cents === null || cents <= 0n) {
+        // Guessing an amount could refund too much, so the refund waits for an operator.
         await db.query(
           `UPDATE payments_support_refund_effects
-           SET status = 'skipped',
+           SET status = 'manual-review',
                failure_message = $2,
                updated_at = $3
-           WHERE support_request_id = $1`,
+           WHERE support_request_id = $1
+             AND status IN ('return-received', 'return-condition-disputed')`,
           [
             data.supportRequestId,
-            "Order had no remaining refundable amount when the return refund released.",
-            data.releasedAt,
+            "Support's decision on the return names no amount that can be refunded.",
+            data.decidedAt,
           ],
         );
         return;
       }
-
-      const claimed = await claimReturnRefundRelease(db, {
+      await refundReturn(db, refunds, event, {
         supportRequestId: data.supportRequestId,
-        refundId: refundIdForSupportRequest(data.supportRequestId) as RefundId,
-        now: data.releasedAt,
-      });
-      if (!claimed) {
-        return;
-      }
-
-      await issueClaimedRefund(db, refunds, {
-        supportRequestId: data.supportRequestId,
-        paymentId: payment.payment_id,
-        refundId: claimed,
         orderId: data.orderId,
-        amount,
-        reason: `Support ${data.supportRequestId}: return refund released after inspection window.`,
-        capToRemainingRefundable: true,
-        context: { tenantId: event.tenantId, audit: event.audit, trace: event.trace },
+        releasedAt: data.decidedAt,
+        amount: centsToMoneyAmount(cents),
       });
     },
   };
@@ -914,5 +985,6 @@ export function buildPaymentsSupportRefundEffectHandlers(
     "support.support-request.return-delivered": ofRequest("support.support-request.return-delivered"),
     "support.support-request.return-condition-disputed": ofRequest("support.support-request.return-condition-disputed"),
     "support.support-request.return-refund-released": ofRequest("support.support-request.return-refund-released"),
+    "support.support-request.return-decided": ofRequest("support.support-request.return-decided"),
   };
 }

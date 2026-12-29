@@ -62,6 +62,7 @@ import {
   type SupportRequestState,
 } from "../domain/domain";
 import { getSupportFlowDefinition, supportFlowCatalog, type SupportFlowDefinition } from "../domain/flow-catalog";
+import { projectReturnDecision } from "../domain/return-decision";
 import { sellerSilenceResponsibilityFact } from "../domain/responsibility";
 import { resolveSupportFlowDeadlineHours, supportDeadlinePolicy } from "../domain/support-deadline-policy";
 import { normalizeRemedyAuthorization } from "../domain/remedy";
@@ -512,6 +513,13 @@ export type SupportRequestServices = Readonly<{
     supportRequestId: string,
     now?: string,
   ) => ReturnType<typeof getSupportOperationsRequest>;
+  /**
+   * The seller's objection to a returned item and support's decision on it. `party` is the account that
+   * asks, or null for support. Null when the case does not exist or is not the party's.
+   */
+  getReturnDecision: (
+    params: Readonly<{ supportRequestId: string; party: string | null }>,
+  ) => Promise<ReturnType<typeof projectReturnDecision>>;
   /** The remedy choices and actions the active policy offers this actor on a support request. */
   describeSupportRemedyOffer: (
     supportRequest: SupportRemedyOfferRequest,
@@ -624,6 +632,8 @@ function selectAffectedLineItems(
     return lineItem;
   });
 }
+
+const supportRequestIdPattern = /^sup_[A-Za-z0-9_-]{1,80}$/;
 
 async function requireAccountSupportRequest(db: PgQueryable, supportRequestId: string, accountId: string) {
   const supportRequest = await findAccountSupportRequestRecord(db, supportRequestId, accountId);
@@ -995,7 +1005,7 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
     actor: ResolvedActor | null,
     action: EvidenceAccessAction,
   ) {
-    if (!/^sup_[A-Za-z0-9_-]{1,80}$/.test(supportRequestId)) throw new EvidenceAccessError(404);
+    if (!supportRequestIdPattern.test(supportRequestId)) throw new EvidenceAccessError(404);
     let state = initialSupportRequestState;
     let authorityUnavailable = false;
     if (!isRefusedForAnyCase(action, actor)) {
@@ -2319,6 +2329,16 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
     getAccountSupportRequest: (supportRequestId, accountId) =>
       getAccountSupportRequest(deps.db, supportRequestId, accountId),
     getSupportOperationsRequest: (supportRequestId, now) => getSupportOperationsRequest(deps.db, supportRequestId, now),
+    getReturnDecision: async ({ supportRequestId, party }) => {
+      if (!supportRequestIdPattern.test(supportRequestId)) return null;
+      const events = await readCompleteStream(deps.eventStore, {
+        streamId: `support.support-request-${supportRequestId}`,
+      });
+      return projectReturnDecision(
+        events.map((event) => createPassthroughDomainEventCodec<SupportRequestEvent>().decode(event)),
+        party,
+      );
+    },
     describeSupportRemedyOffer: async (supportRequest, actor) => {
       const { value: policy, version: policyVersion } = await resolvePlatformRemedyPolicy();
       return describeSupportRemedyOffer({

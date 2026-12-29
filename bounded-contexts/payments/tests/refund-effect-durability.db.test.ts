@@ -1284,6 +1284,124 @@ describe("refund reservations survive a processor that fails or does not answer 
     expect(await errors(cancellationKey)).toEqual({ poison: [], blocked: [] });
   });
 
+  describe("support's decision on a return its seller objected to", () => {
+    const orderId = "ord_synthetic_return_decided";
+    const supportRequestId = "sup_synthetic_return_decided";
+    const refundId = refundIdForSupportRequest(supportRequestId);
+    const later = "2026-10-06T12:00:00.000Z";
+    const report = (type: string, payload: JsonObject) =>
+      append("platform-operations", "support.support-request-synthetic_return_decided", [
+        { eventType: `support.support-request.${type}`, payload: { supportRequestId, orderId, ...payload } },
+      ]);
+    const decided = (outcome: string, refundAmount: JsonObject[string]) =>
+      report("return-decided", {
+        outcome,
+        refundAmount,
+        reason: "The photos show a new crease.",
+        decidedAt: later,
+        decidedByAccountId: "acc_synthetic_support",
+      });
+    const sent = () => sends.map((send) => [send.refundId, send.amount]);
+
+    /** A return for refund of a 20.00 order that came back, with what the buyer pays for its label. */
+    async function returned(buyerPostageCents = 0, objected = true) {
+      await prepareOrder(orderId, "20.00");
+      const mounted = mount();
+      await report("resolved", {
+        resolution: { resolutionType: "return-for-refund", refundAmount: null, summary: "Return it.", resolvedAt: now },
+      });
+      await mounted.pass("support");
+      const returnShipmentId = "rsh_synthetic_return_decided";
+      await append("fulfillment", "fulfillment.return-shipment-synthetic_return_decided", [
+        {
+          eventType: "fulfillment.return-shipment.requested.v2",
+          payload: { returnShipmentId, supportRequestId, costPayer: "buyer", requestedAt: now },
+        },
+        {
+          eventType: "fulfillment.return-shipment.label-ready.v1",
+          payload: {
+            returnShipmentId,
+            postageAmountCents: buyerPostageCents,
+            postageCurrency: "usd",
+            readyAt: now,
+          },
+        },
+      ]);
+      await mounted.runner("payments-support-refund-effect:fulfillment:v1").runOnce();
+      await report("return-delivered", { deliveredAt: now, returnRefundReleaseDueAt: later });
+      if (objected) await report("return-condition-disputed", { disputedAt: now, reason: "It came back creased." });
+      await mounted.pass("support");
+      return mounted;
+    }
+
+    it.each([
+      ["what support decided, postage included", "7.50", "7.50"],
+      ["no more than the return can pay after the buyer's label", "19.00", "16.00"],
+    ])("sends the buyer %s", async (_what, amount, expected) => {
+      const { pass } = await returned(400);
+      await decided("part", amount);
+      await pass("support");
+      expect(sent()).toEqual([[refundId, expected]]);
+      expect(await supportEffect(orderId)).toMatchObject({ status: "refund-requested", requested_amount: expected });
+
+      // The decision again, and the refund of a release that comes after it, send nothing more.
+      await decided("part", amount);
+      await report("return-refund-released", { releasedAt: later });
+      await pass("support");
+      expect(sent()).toHaveLength(1);
+      expect(await errors(supportKey)).toEqual({ poison: [], blocked: [] });
+    });
+
+    it("leaves a full refund to the release that comes with it", async () => {
+      const { pass } = await returned(400);
+      await decided("full", "16.00");
+      await pass("support");
+      expect(sent()).toEqual([]);
+      await report("return-refund-released", { releasedAt: later });
+      await pass("support");
+      expect(sent()).toEqual([[refundId, "16.00"]]);
+    });
+
+    it("refunds nothing when support decides against a refund, whatever comes after it", async () => {
+      const { pass } = await returned();
+      await decided("none", null);
+      await decided("none", null);
+      await report("return-refund-released", { releasedAt: later });
+      await pass("support");
+      expect(sent()).toEqual([]);
+      expect(await supportEffect(orderId)).toMatchObject({ status: "declined", failure_message: null });
+      expect(await errors(supportKey)).toEqual({ poison: [], blocked: [] });
+    });
+
+    it.each([
+      ["part", null],
+      ["part", "0.00"],
+      ["part", "-3.00"],
+      ["part", "seven"],
+      ["half", "7.50"],
+    ])("asks an operator instead of refunding for %s of %s", async (outcome, amount) => {
+      const { pass } = await returned();
+      await decided(outcome, amount);
+      await pass("support");
+      expect(sent()).toEqual([]);
+      expect(await supportEffect(orderId)).toMatchObject({
+        status: "manual-review",
+        failure_message: "Support's decision on the return names no amount that can be refunded.",
+      });
+      expect(await errors(supportKey)).toEqual({ poison: [], blocked: [] });
+    });
+
+    it("ignores a decision on a refund that was already released", async () => {
+      const { pass } = await returned(0, false);
+      await report("return-refund-released", { releasedAt: later });
+      await decided("none", null);
+      await decided("part", "3.00");
+      await pass("support");
+      expect(sent()).toEqual([[refundId, "20.00"]]);
+      expect(await supportEffect(orderId)).toMatchObject({ status: "refund-requested", requested_amount: "20.00" });
+    });
+  });
+
   /** The refunds recorded on the order's payment, with what each returned to wallet balance. */
   async function recordedRefunds(orderId: string) {
     const result = await pools.payments.query<{ refund_id: string; amount: string; wallet: string | null }>(

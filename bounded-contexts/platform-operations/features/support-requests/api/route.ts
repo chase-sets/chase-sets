@@ -207,6 +207,28 @@ function attachmentRefusalMessage(error: unknown): string {
 export function createAccountSupportRequestRoutes(services: SupportRequestServices) {
   const app = new Hono<SupportApiEnv>();
 
+  /** What the seller said about a returned item and what support decided, for support or for one of the parties. */
+  async function readReturnDecision(c: Context<SupportApiEnv>, permission: "support.view" | "support.platform.view") {
+    const access = requireSupportAccess(c, permission);
+    if (access.response) return access.response;
+    c.header("cache-control", "private, no-store");
+    const read = await services.getReturnDecision({
+      supportRequestId: c.req.param("id") ?? "",
+      party: permission === "support.view" ? access.actor.accountId : null,
+    });
+    return read
+      ? c.json(read)
+      : c.json(
+          {
+            error: {
+              code: "not_found",
+              message: t("support.features.support_requests.api.route.support_request.not.found"),
+            },
+          },
+          404,
+        );
+  }
+
   app.post("/participant-attempts/:attemptId/attachments", async (c) => {
     const access = requireSupportAccess(c, "support.manage");
     if (access.response) return access.response;
@@ -449,6 +471,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
       flowType: c.req.query("flowType") || undefined,
       contested: c.req.query("contested") === "true" || undefined,
       overdue: c.req.query("overdue") === "true" || undefined,
+      returnStep: c.req.query("returnStep") || undefined,
     });
     return c.json({ items: result.items, total: result.total, count: result.items.length });
   });
@@ -695,6 +718,10 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
       return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
     }
   });
+
+  app.get("/ops/:id/return-decision", (c) => readReturnDecision(c, "support.platform.view"));
+
+  app.get("/:id/return-decision", (c) => readReturnDecision(c, "support.view"));
 
   app.post("/ops/:id/return-refund/release", async (c) => {
     const access = requireSupportAccess(c, "support.platform.manage");
