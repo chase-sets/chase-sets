@@ -3,7 +3,7 @@
 // another is named) and every crate in its Cargo path-dependency closure (normal, dev and build, on
 // every target), each directory copied file for file as `COPY <crate>/ <crate>/` would. The host build
 // (and the worker host's build id) then sees exactly those files, and a new path dependency needs only
-// its Cargo.toml entry and its .dockerignore allowlist, not another Dockerfile line.
+// its Cargo.toml entry, not another Dockerfile line.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
@@ -29,7 +29,9 @@ function contextRelative(root, absolute, what) {
   try {
     resolved = realpathSync(absolute);
   } catch {
-    throw new Error(`${what} is not in the build context (${absolute}); re-include its Rust inputs in .dockerignore.`);
+    throw new Error(
+      `${what} is not in the build context (${absolute}); check .dockerignore and the roots the Dockerfile stage mounts.`,
+    );
   }
   const relative = path.relative(root, resolved);
   if (relative === "" || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {

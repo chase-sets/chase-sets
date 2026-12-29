@@ -10,6 +10,16 @@ import {
   type LegacyProgress,
 } from "../domain/legacy-listings";
 import { readEbayProviderJson } from "./provider";
+import {
+  EbayAnswerRefused,
+  EbayAnswerStopped,
+  errorNumbers,
+  failed,
+  identifier,
+  kind,
+  named,
+  shape,
+} from "./provider-answers";
 import { EbaySetupAuthenticationDenied } from "./setup-listing";
 
 // A POST to a fixed eBay address. The status is returned so a caller can tell a
@@ -107,40 +117,28 @@ export async function postEbayJson(
     await response.body?.cancel();
     throw new EbaySetupAuthenticationDenied();
   }
-  return {
-    status: response.status,
-    body: response.body ? await readEbayProviderJson(response, 1048576, true) : null,
-  };
+  try {
+    return {
+      status: response.status,
+      body: response.body ? await readEbayProviderJson(response, 1048576, true) : null,
+    };
+  } catch {
+    throw new EbayAnswerRefused("invalid-provider-response", response.status, []);
+  }
 }
 
 // A census that may simply be unfinished (a moving cursor, a busy server) is
 // retried; an answer in a shape Chase Sets does not recognize is not, because
 // the same request would read the same way again. Both say which part of the answer
 // stopped it, in words that never hold a seller's values.
-class CensusStopped extends EbaySetupError {
-  constructor(
-    code: "incomplete" | "legacy-unreadable",
-    public readonly part: string,
-    public readonly found: string,
-  ) {
-    super(code);
-  }
-}
 function incomplete(part: string, found: string): never {
-  throw new CensusStopped("incomplete", part, found);
+  throw new EbayAnswerStopped("incomplete", part, found);
 }
 function unreadable(part: string, value: unknown): never {
-  throw new CensusStopped("legacy-unreadable", part, kind(value));
+  throw new EbayAnswerStopped("legacy-unreadable", part, kind(value));
 }
 function misshapen(part: string, found: string): never {
-  throw new CensusStopped("legacy-unreadable", part, found);
-}
-function kind(value: unknown) {
-  return value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
-}
-// A name from eBay's schema. Anything that does not look like one is not repeated.
-function named(value: unknown) {
-  return typeof value === "string" && /^[A-Za-z_][A-Za-z0-9_]{0,79}$/u.test(value) ? value : "unnamed";
+  throw new EbayAnswerStopped("legacy-unreadable", part, found);
 }
 // What eBay refused: its codes, and where in the query. Its wording may quote the seller.
 function refusals(body: unknown) {
@@ -188,12 +186,6 @@ function text(part: string, value: unknown, limit: number) {
 }
 function optionalText(part: string, value: unknown, limit: number) {
   return value === null ? null : text(part, value, limit);
-}
-// A label in a move answer: absent or malformed reads as null, never as moved.
-function label(value: unknown, limit: number) {
-  return typeof value === "string" && value.trim() && value.length <= limit && !/[\u0000-\u001f]/u.test(value)
-    ? value
-    : null;
 }
 function count(value: unknown) {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
@@ -357,7 +349,7 @@ export async function discoverLegacyListings(
   try {
     return await readEveryPage(post, grant, signal, progress, (asked) => (page = asked));
   } catch (error) {
-    if (error instanceof CensusStopped)
+    if (error instanceof EbayAnswerStopped)
       console.warn("[channels] a seller's eBay listings could not be read", {
         code: error.code,
         page,
@@ -458,10 +450,20 @@ async function readEveryPage(
 
 export type AdoptionOutcome = { moved: string[]; refused: { listingId: string; errorId: number | null }[] };
 
-function errorId(value: unknown) {
-  if (!Array.isArray(value) || !value.length) return null;
-  const first = value[0];
-  return first && typeof first === "object" ? count(Reflect.get(first, "errorId")) : null;
+// What one listing's part of a move answer says. eBay's contract gives a listing an offer ID only
+// when it moved, whatever came with it, such as a warning:
+// https://developer.ebay.com/api-docs/sell/inventory/resources/listing/methods/bulkMigrateListing
+function moveOutcome(row: Record<string, unknown>, succeeded: boolean): "moved" | "refused" | "unclear" {
+  const status = count(row.statusCode);
+  const items = Array.isArray(row.inventoryItems) ? row.inventoryItems : [];
+  const offered = items.some(
+    (item) => item && typeof item === "object" && identifier(Reflect.get(item, "offerId"), 64) !== null,
+  );
+  if (offered)
+    return (row.statusCode === undefined ? succeeded : status !== null && status >= 200 && status < 300)
+      ? "moved"
+      : "unclear";
+  return status !== null && status >= 400 && status < 500 ? "refused" : "unclear";
 }
 
 // Moves the seller's chosen listings into the Inventory API, five per request.
@@ -475,49 +477,55 @@ export async function migrateEbayListings(
   signal: AbortSignal,
 ): Promise<AdoptionOutcome> {
   const outcome: AdoptionOutcome = { moved: [], refused: [] };
+  const uncertain = (found: object): never => {
+    console.warn("[channels] a move to eBay's Inventory API could not be confirmed", found);
+    throw new EbaySetupError("adoption-uncertain");
+  };
   for (let offset = 0; offset < listingIds.length; offset += adoptionBatch) {
     const batch = listingIds.slice(offset, offset + adoptionBatch);
-    let response: { status: number; body: unknown };
-    try {
-      const body = { requests: batch.map((listingId) => ({ listingId })) };
-      response = await post(migrateUrl(grant), grant.accessToken, body, signal);
-    } catch {
-      throw new EbaySetupError("adoption-uncertain");
-    }
-    if (response.status === 429) {
+    const requests = batch.map((listingId) => ({ listingId }));
+    const response = await post(migrateUrl(grant), grant.accessToken, { requests }, signal).catch((error: unknown) =>
+      uncertain({ part: "request", ...failed(error) }),
+    );
+    const { status, body } = response;
+    if (status === 429) {
       // Rate limited before any move: leave the rest for the seller to retry.
       for (const listingId of listingIds.slice(offset)) outcome.refused.push({ listingId, errorId: null });
       break;
     }
-    if (response.status >= 400 && response.status < 500) {
-      const id =
-        response.body && typeof response.body === "object" ? errorId(Reflect.get(response.body, "errors")) : null;
-      for (const listingId of batch) outcome.refused.push({ listingId, errorId: id });
+    const succeeded = status >= 200 && status < 300;
+    const responses: unknown = body && typeof body === "object" ? Reflect.get(body, "responses") : undefined;
+    const answer = (part: string, found: string, about: unknown = body) =>
+      uncertain({ part, found: found.slice(0, 500), status, errorIds: errorNumbers(about).join(" ") });
+    if (status >= 400 && status < 500 && responses === undefined) {
+      const [id] = errorNumbers(body);
+      for (const listingId of batch) outcome.refused.push({ listingId, errorId: id ?? null });
       continue;
     }
-    if (response.status !== 200 && response.status !== 207) throw new EbaySetupError("adoption-uncertain");
-    try {
-      const responses = record("body", response.body).responses;
-      if (!Array.isArray(responses) || responses.length !== batch.length) incomplete("responses", kind(responses));
-      const answered = new Set<string>();
-      for (const entry of responses) {
-        const row = record("responses", entry);
-        const listingId = label(row.listingId, 64);
-        if (!listingId || !batch.includes(listingId) || answered.has(listingId))
-          incomplete("listingId", "not asked for");
-        answered.add(listingId);
-        const status = count(row.statusCode);
-        if (status === 200) {
-          const items = row.inventoryItems;
-          if (!Array.isArray(items) || !items.some((item) => label(record("inventoryItems", item).offerId, 64)))
-            incomplete("inventoryItems", "no offer");
-          outcome.moved.push(listingId);
-        } else if (status !== null && status >= 400 && status < 500)
-          outcome.refused.push({ listingId, errorId: errorId(row.errors) });
-        else incomplete("statusCode", String(status));
+    if (!succeeded && (status < 400 || status >= 500)) return answer("status", shape(body));
+    if (!Array.isArray(responses)) return answer("responses", shape(body));
+    if (responses.length !== batch.length)
+      return answer("responses", `${responses.length} of ${batch.length} listings`);
+    const answered = new Set<string>();
+    for (const entry of responses as unknown[]) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return answer("responses", kind(entry));
+      const row = entry as Record<string, unknown>;
+      // One listing was asked about, so one answer without its number is about that one.
+      const listingId = row.listingId === undefined && batch.length === 1 ? batch[0]! : identifier(row.listingId, 64);
+      if (!listingId || !batch.includes(listingId) || answered.has(listingId))
+        return answer("listingId", listingId ? "not asked for" : kind(row.listingId), row);
+      answered.add(listingId);
+      const result = moveOutcome(row, succeeded);
+      if (result === "moved") outcome.moved.push(listingId);
+      else if (result === "refused") outcome.refused.push({ listingId, errorId: errorNumbers(row)[0] ?? null });
+      else {
+        const [item] = Array.isArray(row.inventoryItems) ? (row.inventoryItems as unknown[]) : [];
+        return answer(
+          "statusCode",
+          `${count(row.statusCode) ?? kind(row.statusCode)}: ${shape(row)}; item: ${shape(item)}`,
+          row,
+        );
       }
-    } catch {
-      throw new EbaySetupError("adoption-uncertain");
     }
   }
   return outcome;

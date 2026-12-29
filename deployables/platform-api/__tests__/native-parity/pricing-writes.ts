@@ -5,6 +5,7 @@ import { strike, type Caught } from "./collections-failures";
 import type { Ask } from "./compare";
 import type { Side } from "./databases";
 import { committing, inserted } from "./identity-attempts";
+import { preset, scoped } from "./pricing-drafts";
 import { dryRuns } from "./pricing-dry-runs";
 import { health } from "./pricing-health";
 import { jobPath, recommendation, recommendations } from "./pricing-recommendations";
@@ -41,6 +42,8 @@ export async function writers(bench: Bench) {
     ["POST", dismiss, 400],
     ["POST", publish(999), 400],
     ["POST", dryRuns, 400],
+    ["POST", preset, 400],
+    ["POST", scoped, 400],
     ["POST", `${health}/${id("rpp", 999)}/compute`, 404],
     ["POST", `${health}/${id("rpp", 999)}/compare`, 400],
   ]);

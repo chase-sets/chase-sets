@@ -26,6 +26,7 @@ import {
 } from "./inventory-reads";
 import { unlogged as whyIt } from "./inventory-adjustments";
 import { unlogged } from "./inventory-locations";
+import { unlogged as soldTo } from "./inventory-offline-sales";
 import { costEvents, stockEvents } from "./inventory-receipts";
 import { card, cards, item, raw } from "./inventory-words";
 import * as reads from "./payments-reads";
@@ -322,6 +323,7 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["inventory_recovered_item_audit", "event_id"],
     ["inventory_recovered_item_values", "recovery_id"],
     ["inventory_mutation_attempts", "attempt_key"],
+    ["inventory_item_adjustment_idempotency", "idempotency_key"],
     ["inventory_import_batches", "batch_id"],
     ["inventory_import_batch_rows", "row_id"],
     ["inventory_import_batch_jobs", "job_id"],
@@ -356,9 +358,10 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["what was exported", hosts.exported(), "/api/inventory/import-batches/{id}"],
     ["what was exported of changes", hosts.exported(), "/api/inventory/storage-locations/{id}"],
     ["what was exported of stock", hosts.exported(), "/api/inventory/items/{id}/adjustments"],
+    ["what was exported of sales", hosts.exported(), "/api/inventory/items/{id}/offline-sales"],
   ] as const) {
     compare.note(name, text.includes(word) ? null : `do not hold ${word}`);
-    for (const secret of [...fixture.secrets, ...unspoken, ...unlogged, ...whyIt])
+    for (const secret of [...fixture.secrets, ...unspoken, ...unlogged, ...whyIt, ...soldTo])
       compare.note(name, text.includes(secret) ? `hold ${secret.slice(0, 12)}` : null);
   }
 }
