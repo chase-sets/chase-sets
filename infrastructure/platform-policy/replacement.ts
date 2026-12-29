@@ -20,7 +20,6 @@ import {
   type PolicyDocumentEvent,
 } from "./domain";
 import { policyDocumentStreamId } from "./policy-document-stream";
-import { readActivePolicyWindows } from "./queries";
 
 export type ReplacePolicyDocumentParams<Value> = Omit<CreatePolicyDocumentParams<Value>, "documentId"> &
   Readonly<{
@@ -144,6 +143,61 @@ export async function replacePolicyDocument<Value>(
     throw error;
   }
   return { documentId, version: 1 };
+}
+
+type ActivePolicyWindow = Readonly<{
+  documentId: string;
+  value: unknown;
+  effectiveFrom: string;
+  effectiveUntil: string | null;
+  streamVersion: number;
+}>;
+
+/**
+ * The policy's active documents, and how many of its recorded revisions were active. That count only grows, and it
+ * grows with every document put in force. Both come from one statement, so they describe the same moment.
+ */
+async function readActivePolicyWindows(
+  db: PgQueryable,
+  policyKey: string,
+): Promise<Readonly<{ activeRevisions: string; windows: readonly ActivePolicyWindow[] }>> {
+  const result = await db.query<
+    Readonly<{
+      active_revisions: string;
+      document_id: string | null;
+      value: unknown;
+      effective_from: string | Date;
+      effective_until: string | Date | null;
+      stream_version: string;
+    }>
+  >(
+    `SELECT revisions.active_revisions, document.document_id, document.value, document.effective_from,
+            document.effective_until, document.stream_version::text
+     FROM (
+       SELECT count(*)::text AS active_revisions
+       FROM platform_policy_document_history
+       WHERE policy_key = $1 AND status = 'active'
+     ) AS revisions
+     LEFT JOIN platform_policy_documents AS document
+       ON document.policy_key = $1 AND document.status = 'active'`,
+    [policyKey],
+  );
+  return {
+    activeRevisions: result.rows[0]?.active_revisions ?? "0",
+    windows: result.rows.flatMap((row) =>
+      row.document_id === null
+        ? []
+        : [
+            {
+              documentId: row.document_id,
+              value: row.value,
+              effectiveFrom: new Date(row.effective_from).toISOString(),
+              effectiveUntil: row.effective_until === null ? null : new Date(row.effective_until).toISOString(),
+              streamVersion: Number(row.stream_version),
+            },
+          ],
+    ),
+  };
 }
 
 type Window = Readonly<{ effectiveFrom: string; effectiveUntil: string | null }>;

@@ -186,7 +186,7 @@ fn the_typescript_is_the_one_this_follows() {
             POLICIES,
             "const policyDocumentColumns =",
             "\nexport async function findOverlappingActivePolicyDocument(",
-            0xcd8d_81ca_2b76_bb78,
+            0x0f26_ca16_f87d_2acf,
         ),
         (
             SCHEDULE_ROUTES,

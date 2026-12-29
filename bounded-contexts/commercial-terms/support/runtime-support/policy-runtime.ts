@@ -440,7 +440,6 @@ export function createCommercialTermsPolicyRuntime(
       const result = await commandHandler({ streamId: policyDocumentStreamId(documentId), command, context });
       return { documentId, version: result.version };
     },
-    replacePolicyDocument: (definition, params, context) => replacePolicyDocument(deps, definition, params, context),
     async revisePolicyDocument(definition, documentId, params, context) {
       await assertNoActiveOverlap(deps.db, {
         policyKey: definition.policyKey,
@@ -511,6 +510,7 @@ export function createCommercialTermsPolicyRuntime(
       return { agreementId, version };
     },
     resolvePolicy: resolver.resolvePolicy,
+    replacePolicyDocument: (definition, params, context) => replacePolicyDocument(deps, definition, params, context),
     getPolicyDocument: (documentId) => getPolicyDocument(deps.db, documentId),
     listPolicyDocumentHistory: (documentId) => listPolicyDocumentHistory(deps.db, documentId),
     listPolicyRegistry: () => listPolicyRegistry(deps.db),

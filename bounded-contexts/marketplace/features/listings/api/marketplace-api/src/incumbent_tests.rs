@@ -891,7 +891,7 @@ fn the_typescript_is_the_one_this_follows() {
             DOCUMENTS,
             "export async function getPolicyDocument(",
             "\nexport async function findOverlappingActivePolicyDocument(",
-            0x7d48_0d76_3d35_9751,
+            0x7ef9_05e3_0c51_80cc,
         ),
         (
             RESOLVED,
