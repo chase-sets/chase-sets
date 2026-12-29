@@ -17,6 +17,7 @@ import {
 } from "../../../support/auth-support/store";
 import type { AuthServices } from "../../../support/runtime-support/services";
 import { endOtherSignIns } from "./other-sign-ins";
+import { passwordWeakness, type PasswordWeakness } from "../domain/password-strength";
 import { enqueueSignInMethodChanged } from "./sign-in-method-notice";
 
 /**
@@ -39,7 +40,8 @@ export type PasswordChangeRefusal =
   | "current_password_required"
   | "current_password_incorrect"
   | "new_password_unchanged"
-  | "password_change_conflict";
+  | "password_change_conflict"
+  | PasswordWeakness;
 
 export type PasswordChangeResult =
   | Readonly<{ kind: "refused"; code: PasswordChangeRefusal }>
@@ -92,6 +94,8 @@ export async function changePassword(
 
   const credentialId = stored?.credential_id ?? createId("crd");
   if (!alreadyChanged) {
+    const weakness = passwordWeakness(input.newPassword);
+    if (weakness) return refused(weakness);
     const secretHash = await services.auth.hashPassword(input.newPassword);
     const verifiedHash = stored?.secret_hash ?? null;
     const replaced = await withPgTransaction(

@@ -284,6 +284,49 @@ describe("invitation-acceptance-stage-recovery", () => {
     });
     expect(f.identity.acceptInvitationForUser).not.toHaveBeenCalled();
   });
+  it.each([false, true])(
+    "refuses a first password that is easy to guess before the attempt starts, and goes on with another: %s",
+    async (existing) => {
+      const f = fixture("password", existing);
+      await expect(
+        acceptInvitationAttempt(f.services, f.identity, { ...f.input, password: "short" }, request, context),
+      ).rejects.toMatchObject({ code: "password_too_short" });
+      expect(await readAttempt(f.store, attemptId, context)).toBeNull();
+      expect(Object.values(f.counts).every((count) => count === 0)).toBe(true);
+
+      await expect(acceptInvitationAttempt(f.services, f.identity, f.input, request, context)).resolves.toMatchObject({
+        type: "session-started",
+      });
+    },
+  );
+  it("refuses it when an attempt that has stored no password yet resumes", async () => {
+    const f = fixture("password", true);
+    const append = f.store.appendToStream;
+    const services = {
+      ...f.services,
+      eventStore: {
+        ...f.store,
+        appendToStream: async (input: Parameters<typeof append>[0]) => {
+          if (input.events[0]?.payload.stage === "ceremony-started") throw new Error("synthetic checkpoint fault");
+          return append(input);
+        },
+      },
+    };
+    await expect(acceptInvitationAttempt(services, f.identity, f.input, request, context)).rejects.toThrow();
+    await expect(
+      acceptInvitationAttempt(f.services, f.identity, { ...f.input, password: "short" }, request, context),
+    ).rejects.toMatchObject({ code: "password_too_short" });
+    expect(f.counts.store).toBe(0);
+    await acceptInvitationAttempt(f.services, f.identity, f.input, request, context);
+    expect(f.counts).toMatchObject({ store: 1, session: 1 });
+  });
+  it("takes a stored password that is shorter than a new one may be", async () => {
+    const f = fixture("password", true, true);
+    vi.mocked(f.services.auth.verifyPassword).mockResolvedValue({ valid: true });
+    await expect(
+      acceptInvitationAttempt(f.services, f.identity, { ...f.input, password: "short" }, request, context),
+    ).resolves.toMatchObject({ type: "session-started" });
+  });
   it.each(ATTEMPT_STAGES)(
     "F4 stored-password User resumes after %s without replacing the credential",
     async (stage) => {

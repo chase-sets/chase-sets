@@ -294,7 +294,10 @@ fn refusal(t: SignInMsg, p: Pilot, intent: &str, error: &ApiError) -> (StatusCod
         Refusal::PasskeyRefused => p.sign_in_passkey_refused(),
         Refusal::PasskeyUnconfirmed => p.sign_in_passkey_unconfirmed(),
         Refusal::RateLimited => t.host_rate_limited(),
-        Refusal::PasswordUnconfirmed | Refusal::Failed => t.host_request_failed(),
+        // Nobody chooses a password in admin.
+        Refusal::PasswordUnconfirmed | Refusal::PasswordTooShort | Refusal::PasswordTooCommon | Refusal::Failed => {
+            t.host_request_failed()
+        }
     };
     (refused.status(), message)
 }

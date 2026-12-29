@@ -418,16 +418,54 @@ export function idleHostFingerprint(
   input: Readonly<{ build: string; pools: Readonly<Record<string, HostPool>>; databases: HostDatabases }>,
 ) {
   const { build, pools, databases } = input;
+  if (!BUILD.test(build)) throw unavailable();
+  const line = ["fingerprint v1", `build=${build}`, "check=idle", ...pooledContexts(pools, databases)].join(" ") + "\n";
+  if (line.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(line)) throw unavailable();
+  return line;
+}
+
+function pooledContexts(pools: Readonly<Record<string, HostPool>>, databases: HostDatabases) {
   const contexts = Object.keys(pools).sort();
-  if (!BUILD.test(build) || !contexts.length || !contexts.every((name) => CONTEXT.test(name) && name !== "control"))
-    throw unavailable();
-  const named = contexts.map((name) => {
-    const { server, pool } = pools[name]!;
-    const bound = Object.hasOwn(databases, name) ? databases[name] : undefined;
-    if (!bound || !POOL.test(pool)) throw unavailable();
-    return `${namedDatabase({ ...databases, [name]: { ...bound, server } }, name)}/${pool}`;
-  });
-  const line = ["fingerprint v1", `build=${build}`, "check=idle", ...named].join(" ") + "\n";
+  if (!contexts.length || !contexts.every((name) => CONTEXT.test(name) && name !== "control")) throw unavailable();
+  return contexts.map((name) => pooledDatabase(databases, name, pools[name]!));
+}
+
+function pooledDatabase(databases: HostDatabases, name: string, { server, pool }: HostPool) {
+  const bound = Object.hasOwn(databases, name) ? databases[name] : undefined;
+  if (!bound || !POOL.test(pool)) throw unavailable();
+  return `${namedDatabase({ ...databases, [name]: { ...bound, server } }, name)}/${pool}`;
+}
+
+// A worker's lease owner id, which is one word of the line.
+const OWNER = /^[\x21-\x7e]{1,255}$/u;
+
+/**
+ * The exact fingerprint line the schedule's socket must attest: the build, the worker whose
+ * lease owner id the host admits its passes under, the jobs it leaves to that worker's other
+ * admission, each context it reads as the idle check does, and the pool it publishes through.
+ */
+export function scheduleHostFingerprint(
+  input: Readonly<{
+    build: string;
+    ownerId: string;
+    apart: readonly string[];
+    pools: Readonly<Record<string, HostPool>>;
+    control: HostPool;
+    databases: HostDatabases;
+  }>,
+) {
+  const { build, ownerId, apart, pools, control, databases } = input;
+  if (!BUILD.test(build) || !OWNER.test(ownerId) || !apart.every((job) => JOB_NAME.test(job))) throw unavailable();
+  const line =
+    [
+      "fingerprint v1",
+      `build=${build}`,
+      "check=schedule",
+      `owner=${ownerId}`,
+      `apart=${apart.join(",")}`,
+      ...pooledContexts(pools, databases),
+      pooledDatabase(databases, "control", control),
+    ].join(" ") + "\n";
   if (line.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(line)) throw unavailable();
   return line;
 }
@@ -871,6 +909,98 @@ export function createIdleSocket(path: string | (() => string)): IdlePort {
       return frame.split("\n").slice(0, -2);
     },
   };
+}
+
+/** A schedule that runs while its connection is open. */
+export type ScheduleRun = Readonly<{
+  /** Once the connection has ended, however it did. */
+  ended: Promise<void>;
+  /** Lets the turn under way finish, after which the host ends the connection. */
+  stop: () => void;
+  /** Hangs up, which stops the schedule too. */
+  kill: () => void;
+}>;
+
+/** The native host's schedule of its own groups' passes. */
+export type SchedulePort = Readonly<{
+  attest: (signal: AbortSignal) => Promise<string>;
+  /**
+   * Waits for the turn a group has and keeps the schedule away from it until the returned
+   * function is called. Undefined while the group recovers, or its databases cannot be used.
+   */
+  hold: (fingerprint: string, group: string, signal: AbortSignal) => Promise<(() => void) | undefined>;
+  /**
+   * Schedules the groups that `lines` name. `onLine` gets `started`, `busy` while an earlier
+   * schedule still ends, or `refused`, and after `started` a line for each event.
+   */
+  run: (fingerprint: string, lines: readonly string[], onLine: (line: string) => void) => ScheduleRun;
+}>;
+
+/** A client for the schedule's socket on the native host. */
+export function createScheduleSocket(path: string | (() => string)): SchedulePort {
+  const request = hostConnection(path);
+  const endpoint = typeof path === "function" ? path : () => path;
+  const attested = (fingerprint: string) => {
+    if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
+    return fingerprint;
+  };
+  return {
+    attest: async (signal) => {
+      const frame = await request("fingerprint\n", signal, FINGERPRINT_REQUEST);
+      if (!FINGERPRINT.test(frame)) throw unavailable();
+      return frame;
+    },
+    hold: (fingerprint, group, signal) =>
+      new Promise((resolve, reject) => {
+        // Nothing was sent.
+        if (signal.aborted) throw new ProjectionRequestNotRunError();
+        const settle = (answer: () => void) => {
+          signal.removeEventListener("abort", giveUp);
+          answer();
+        };
+        const connection = conversation(endpoint(), `schedule.hold ${group} ${attested(fingerprint)}`, (line) => {
+          if (line !== "held") connection.kill();
+          settle(() => {
+            if (line === "held") resolve(connection.kill);
+            else if (line === "busy") resolve(undefined);
+            else reject(new ProjectionRequestNotRunError());
+          });
+        });
+        const giveUp = () => connection.kill();
+        signal.addEventListener("abort", giveUp, { once: true });
+        // Whatever ends it before the answer ran nothing.
+        void connection.ended.then(() => settle(() => reject(new ProjectionRequestNotRunError())));
+      }),
+    run: (fingerprint, lines, onLine) => {
+      const text = [`schedule.run ${attested(fingerprint)}`, ...lines.map((line) => line + "\n")].join("");
+      const connection = conversation(endpoint(), text, onLine);
+      return { ended: connection.ended, stop: () => connection.write("stop\n"), kill: connection.kill };
+    },
+  };
+}
+
+// The longest line either side sends names every subscription of one group.
+const LINE_LIMIT = 65_536;
+
+/** A connection that stays open: sends `text`, then reads lines until either side hangs up. */
+function conversation(path: string, text: string, onLine: (line: string) => void) {
+  const socket = net.createConnection({ path });
+  socket.setEncoding("utf8");
+  const kill = () => {
+    socket.destroy();
+  };
+  let rest = "";
+  socket.on("data", (chunk: string) => {
+    const lines = (rest + chunk).split("\n");
+    rest = lines.pop()!;
+    if (rest.length > LINE_LIMIT) return kill();
+    for (const line of lines) if (!socket.destroyed) onLine(line);
+  });
+  // An error ends in close too.
+  socket.on("error", () => {});
+  const ended = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+  socket.write(text);
+  return { ended, kill, write: (line: string) => void (socket.destroyed || socket.write(line)) };
 }
 
 /** One request at a time on a projection's socket; a group of several members' replies may be longer. */

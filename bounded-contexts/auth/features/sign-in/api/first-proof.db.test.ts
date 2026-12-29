@@ -499,6 +499,23 @@ type Answer = Readonly<{ status: number; body: AnswerBody; location: string | nu
     });
   });
 
+  it.each([true, false])(
+    "does not let an invitation replace the earlier password with one that is easy to guess (as one attempt: %s)",
+    async (asAttempt) => {
+      const earlier = await registeredEarlier();
+      const accept = await invited(asAttempt);
+      for (const [weak, code] of [
+        ["short", "password_too_short"],
+        ["password123456", "password_too_common"],
+      ] as const) {
+        expect(await accept(weak)).toMatchObject({ status: 400, body: { error: { code } }, session: null });
+        expect((await passwordSignIn(weak)).session).toBeNull();
+      }
+      await expectOwned(earlier, await accept(CHOSEN), "active");
+      expect((await passwordSignIn(CHOSEN)).status).toBe(200);
+    },
+  );
+
   it("finishes with the next link when ending what came before failed part way", async () => {
     const earlier = await registeredEarlier();
     failIdentity = /agent-grants\/end/;

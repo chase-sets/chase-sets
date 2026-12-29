@@ -220,7 +220,7 @@ fn PasswordForm<'a>(p: Pilot, asks_current: bool, errors: &'a Errors) -> impl Re
                         kind={Kind::Password { refused: errors.has(f.new_password) }}
                         auto="new-password"
                         required={true}
-                        hint={None}
+                        hint={Some(p.sign_in_new_password_hint())}
                         errors={&e}
                     />
                 </FormFields>

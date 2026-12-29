@@ -22,6 +22,11 @@ import { answerSetAsidePassword, applyFirstProof, withFirstProof } from "../../f
 import { InvitationAttemptError } from "../../features/invitation-acceptance/domain/attempt";
 import { invitationAttemptRollout } from "../../features/invitation-acceptance/api/rollout";
 import { enqueueSignInMethodChanged } from "../../features/sign-in/api/sign-in-method-notice";
+import {
+  passwordWeakness,
+  WeakPasswordError,
+  type PasswordWeakness,
+} from "../../features/sign-in/domain/password-strength";
 import type { SignInMethodChange } from "../../features/sign-in/integrations/notifications/notification-intents";
 import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
 import {
@@ -50,6 +55,7 @@ import {
   resolveUnaffirmedRegistrationConsent,
   signInEnded,
   userUnavailable,
+  weakPassword,
   type AuthApiApp,
 } from "./support";
 import { qualifiesForFoundersWindow, screenRegistrationEmailDomain } from "./registration-gates";
@@ -281,6 +287,12 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
     if (invitationDecision.limited) {
       return rateLimitExceededJsonResponse("auth.invitation.accept.identifier", invitationDecision);
     }
+    // Only somebody with a good invitation gets this far, and choosing a better password is no guess at anything.
+    const refuseWeakPassword = (weakness: PasswordWeakness) => {
+      invitationAcceptIpRateLimiter.uncount(publicClientRequestKey(c.req.raw));
+      invitationAcceptIdentifierRateLimiter.uncount(`invitation:${invitationId || "unknown"}`);
+      return c.json(weakPassword(weakness), 400);
+    };
     if (hasAttempt) {
       try {
         const result = await acceptInvitationAttempt(
@@ -309,6 +321,7 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
       } catch (error) {
         if (error instanceof UserUnavailableError) return c.json(userUnavailable(), 403);
         if (error instanceof SignInEndedError) return c.json(signInEnded(), 401);
+        if (error instanceof WeakPasswordError) return refuseWeakPassword(error.code);
         if (error instanceof InvitationAttemptError)
           return c.json(
             { error: { code: error.code, message: t("auth.invitationAttempt.safeRecovery") } },
@@ -376,6 +389,12 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
     const began = { since: await readSignInClock(services.db) };
     const existingUser = await services.identity.getUserByEmail(invitation.email);
     if (isUserUnavailable(existingUser)) return c.json(userUnavailable(), 403);
+    const hasPassword =
+      body.password && existingUser
+        ? (await getPasswordCredentialByUserId(services.db, existingUser.user_id)) !== null
+        : false;
+    const weakness = body.password && !hasPassword ? passwordWeakness(String(body.password)) : null;
+    if (weakness) return refuseWeakPassword(weakness);
     const foundersBetaAccessStartedAt =
       !existingUser && (await qualifiesForFoundersWindow(services, invitation.email))
         ? new Date().toISOString()
@@ -441,7 +460,8 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
     if (firstProof?.outcome === "refused") return c.json(userUnavailable(), 403);
     const evidence = firstProof ?? began;
     if (firstProof && body.password) {
-      await answerSetAsidePassword(services, { userId, password: String(body.password) });
+      const setAsideWeakness = await answerSetAsidePassword(services, { userId, password: String(body.password) });
+      if (setAsideWeakness) return refuseWeakPassword(setAsideWeakness);
     }
 
     const existingPasswordCredential = body.password ? await getPasswordCredentialByUserId(services.db, userId) : null;

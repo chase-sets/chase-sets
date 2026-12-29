@@ -27,6 +27,7 @@ import {
   marketplacePageOrigin,
   type IdentityAuthMutationClient,
 } from "../../../support/api-support/support";
+import { passwordWeakness, WeakPasswordError } from "../../sign-in/domain/password-strength";
 import { enqueueSignInMethodChanged } from "../../sign-in/api/sign-in-method-notice";
 import { ATTEMPT_STAGES, InvitationAttemptError, type AttemptState } from "../domain/attempt";
 import { beginAttempt, checkpoint, readAttempt, withInvitationAttemptLock } from "./attempt-store";
@@ -137,6 +138,12 @@ export async function lookupInvitationAttempt(
   return { type: authority.accepted ? "accepted-reauth-required" : "confirming", attemptId: input.attemptId };
 }
 
+/** Refuses a first password that is too easy to guess. The attempt can go on with another. */
+function requireStrongPassword(password: string) {
+  const weakness = passwordWeakness(password);
+  if (weakness) throw new WeakPasswordError(weakness);
+}
+
 export async function acceptInvitationAttempt(
   services: AuthServices,
   identity: IdentityAuthMutationClient,
@@ -179,7 +186,10 @@ export async function acceptInvitationAttempt(
         context,
       });
       if (proof.outcome === "refused") throw new UserUnavailableError();
-      if (input.password) await answerSetAsidePassword(services, { userId: user.userId, password: input.password });
+      if (input.password) {
+        const weakness = await answerSetAsidePassword(services, { userId: user.userId, password: input.password });
+        if (weakness) throw new WeakPasswordError(weakness);
+      }
       return proof;
     };
     if (state && authority.user && (await isFirstProofUnfinished(services.db, authority.user.userId)))
@@ -193,6 +203,7 @@ export async function acceptInvitationAttempt(
       if (authority.user) firstProof = await proveEmail(authority.user);
       const userId = authority.user?.userId ?? createId("usr");
       const credential = kind === "password" ? await getPasswordCredentialByUserId(services.db, userId) : null;
+      if (kind === "password" && !credential) requireStrongPassword(input.password!);
       state = await beginAttempt(
         services.eventStore,
         {
@@ -276,6 +287,7 @@ export async function acceptInvitationAttempt(
               async (db) => {
                 if (kind === "password") {
                   if (!input.password) throw new InvitationAttemptError("invitation_attempt_ambiguous");
+                  requireStrongPassword(input.password);
                   await upsertPasswordCredential(db, {
                     userId: binding.userId,
                     credentialId: binding.credentialId,
