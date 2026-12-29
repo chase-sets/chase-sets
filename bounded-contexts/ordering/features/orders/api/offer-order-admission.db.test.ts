@@ -190,7 +190,8 @@ describeDb("open order places reserved for Offers being accepted", () => {
       ...shipFromAddress,
       line1: `  ${shipFromAddress.line1} `,
       country: shipFromAddress.country.toLowerCase(),
-      company: "",
+      company: `${shipFromAddress.company} `,
+      line2: "",
     });
     await limit(1);
     const sale = ["lst_one", "lst_other_spelling"].map((listingId) => offer("batch", { listingId }));
