@@ -15,7 +15,8 @@ import {
 
 const LISTING_PHOTO_CACHE_CONTROL = "public, max-age=31536000, immutable";
 // v1 dropped a photo's EXIF orientation without applying it, so only the key tells which stored photos may lie sideways.
-const DISPLAY_NORMALIZATION_VERSION = "trim-alpha-v2";
+// Up to v2 the source was stored without loss and at full size.
+const DISPLAY_NORMALIZATION_VERSION = "trim-alpha-v3";
 
 export const LISTING_PHOTO_VARIANT_SPECS: readonly Readonly<{
   role: Exclude<MarketplaceListingPhotoAssetRole, "source">;
@@ -221,9 +222,10 @@ async function storeVariant(input: {
 // `assertDecodedImageWithinBudget` applied to the reported dimensions.
 const SHARP_INPUT_PIXEL_LIMIT = DEFAULT_LISTING_EVIDENCE_MAX_SOURCE_PIXELS;
 
-// For lossless WebP, quality is how hard the encoder searches, never how the picture looks: every value
-// decodes to the same pixels. 30 gives files the same size as 100 in about half the time on phone photos.
-const LOSSLESS_SEARCH_QUALITY = 30;
+// The largest copy kept of a photo. Lossless WebP, or a copy as large as a 24-megapixel photo, takes more memory to
+// write than an API process has. An opaque photo must stay without alpha for the same reason.
+const STORED_PHOTO_QUALITY = 95;
+const STORED_PHOTO_LONGEST_SIDE = 4032;
 
 const sharpListingPhotoImageProcessor: ListingPhotoImageProcessor = {
   async metadata(body) {
@@ -240,9 +242,14 @@ const sharpListingPhotoImageProcessor: ListingPhotoImageProcessor = {
   async normalizeDisplaySource(body) {
     const { data } = await sharp(body, { limitInputPixels: SHARP_INPUT_PIXEL_LIMIT })
       .autoOrient()
-      .ensureAlpha()
       .trim({ threshold: 8 })
-      .webp({ quality: LOSSLESS_SEARCH_QUALITY, lossless: true })
+      .resize({
+        width: STORED_PHOTO_LONGEST_SIDE,
+        height: STORED_PHOTO_LONGEST_SIDE,
+        fit: "inside",
+        withoutEnlargement: true,
+      })
+      .webp({ quality: STORED_PHOTO_QUALITY })
       .toBuffer({ resolveWithObject: true });
 
     return new Uint8Array(data);
