@@ -171,7 +171,7 @@ const attemptsIn = (step) => (step.run ?? "").split(installCommand).length - 1;
 const attemptSeconds = (attempts) => 605 * attempts + 5 * (attempts - 1);
 
 // Tests below add up the whole job for these two, whose browser steps carry no limit of their own.
-const usesTimedApart = new Set(["E2E Tests (${{ matrix.suite_batch }})", "Deploy Staging"]);
+const usesTimedApart = new Set(["platform-pr.yml/e2e-tests", "platform-production.yml/deploy-staging"]);
 
 function workflowJobs() {
   return readdirSync(".github/workflows")
@@ -192,7 +192,7 @@ function workflowInstallations() {
   );
 }
 
-function installationProblems(job, at) {
+function installationProblems({ where, job, at }) {
   const install = job.steps[at];
   const browsers = install.env?.PLAYWRIGHT_BROWSERS_PATH;
   const uses = job.steps.slice(at + 1).filter((step) => step.env?.PLAYWRIGHT_BROWSERS_PATH);
@@ -215,7 +215,7 @@ function installationProblems(job, at) {
       "must run the installer alone, or it can hide a failure",
     !((install["timeout-minutes"] ?? 0) * 60 >= needed) && `needs ${needed} seconds for its attempts`,
     !(needed + useSeconds + 55 <= job["timeout-minutes"] * 60) && "job limit is too short for the install and its use",
-    !usesTimedApart.has(job.name) &&
+    !usesTimedApart.has(where) &&
       uses.some((step) => !step["timeout-minutes"]) &&
       "a step uses the browser without a limit",
     (!browsers || uses.some((step) => step.env.PLAYWRIGHT_BROWSERS_PATH !== browsers)) &&
@@ -337,9 +337,7 @@ describe("Playwright Chromium installer primitive", () => {
     // request, so a stopped run costs a rerun and leaves nothing behind.
     const accepted = "platform-pr.yml/catalog-uat-synthetic: job limit is too short for the install and its use";
     const found = workflowInstallations();
-    const problems = found.flatMap(({ where, job, at }) =>
-      installationProblems(job, at).map((each) => `${where}: ${each}`),
-    );
+    const problems = found.flatMap((each) => installationProblems(each).map((problem) => `${each.where}: ${problem}`));
     expect(problems).toEqual([accepted]);
     const sites = found.map(({ job, at }) => job.steps[at].env.PLAYWRIGHT_INSTALL_SITE);
     expect(sites.filter((site, position) => sites.indexOf(site) !== position)).toEqual([]);
@@ -372,12 +370,13 @@ describe("Playwright Chromium installer primitive", () => {
       "cache path",
     ],
   ])("rejects %s", (_, breakIt, message) => {
-    const { job, at } = workflowInstallations().find(({ where }) => where.endsWith("/staging-provider-uat"));
+    const found = workflowInstallations().find(({ where }) => where.endsWith("/staging-provider-uat"));
+    const { job, at } = found;
     const install = job.steps[at];
     const use = job.steps.find((step, position) => position > at && step.env?.PLAYWRIGHT_BROWSERS_PATH);
-    expect(installationProblems(job, at)).toEqual([]);
+    expect(installationProblems(found)).toEqual([]);
     breakIt({ job, install, use });
-    expect(installationProblems(job, at)).toEqual([expect.stringContaining(message)]);
+    expect(installationProblems(found)).toEqual([expect.stringContaining(message)]);
   });
 
   it("leaves a staging release its time after two attempts and reports only the last one", () => {
@@ -389,7 +388,8 @@ describe("Playwright Chromium installer primitive", () => {
     const restOfReleaseSeconds = 9530;
     expect(attemptSeconds(2) + restOfReleaseSeconds + 55).toBeLessThanOrEqual(production["timeout-minutes"] * 60);
     install["timeout-minutes"] = 20;
-    expect(installationProblems(production, production.steps.indexOf(install))).toEqual([
+    const where = "platform-production.yml/deploy-staging";
+    expect(installationProblems({ where, job: production, at: production.steps.indexOf(install) })).toEqual([
       "needs 1215 seconds for its attempts",
     ]);
     const classifier = production.steps.find((step) => (step.run ?? "").includes("classify-root-cause"));
