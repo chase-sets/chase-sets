@@ -256,7 +256,7 @@ pub async fn command<K: Kind>(
         keys::give(commands, (&stream, &id), &key, |now| command.decide(now)).await?
     } else {
         let event = command.decide(seen.now.as_ref())?;
-        commands.change(&stream, &id, seen, event).await?
+        commands.change(&stream, &id, seen, [event]).await?
     };
     Ok(Some(Answer::new(status, told)))
 }

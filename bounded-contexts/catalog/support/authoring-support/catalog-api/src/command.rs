@@ -79,7 +79,7 @@ impl Commands<'_> {
     ) -> Result<Value, Stop> {
         let seen = self.look(stream).await?;
         let event = decide(seen.now.as_ref())?;
-        self.change(stream, id, seen, event).await
+        self.change(stream, id, seen, [event]).await
     }
 
     pub async fn look<R: Record>(&self, stream: &str) -> Result<Seen<R>, Stop> {
@@ -93,9 +93,9 @@ impl Commands<'_> {
         stream: &str,
         id: &str,
         seen: Seen<R>,
-        event: Event,
+        events: impl IntoIterator<Item = Event>,
     ) -> Result<Value, Stop> {
-        let stored = self.append(stream, seen.version, [event]).await?;
+        let stored = self.append(stream, seen.version, events).await?;
         self.changed(id, seen, &stored)
     }
 
@@ -109,7 +109,7 @@ impl Commands<'_> {
         self.commits.record(NAME, stored);
         let seen = Seen {
             now: told(seen.now, stored)?,
-            version: seen.version + 1,
+            version: stored.last().map_or(seen.version, |event| event.version),
         };
         seen.answer(id)
     }

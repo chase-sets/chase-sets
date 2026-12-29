@@ -478,10 +478,9 @@ unknown versions report `upgrade-required` with zero writes or deletes, without
 normalizing retained bytes. Revision exhaustion refuses rather than wrapping.
 
 The slice-owned `extension-connector-scope-separation.db.test.ts` composes the
-real Auth connector OAuth service and Channels credential routes. It is listed
-in the unnumbered `test:db` and excluded by `test:unit`; Auth is an existing
-declared dependency used by this test, not a browser-domain dependency. It does
-not import a deployable or add an API/bootstrap test duplicate.
+real Auth connector OAuth service and Channels credential routes. Auth is an
+existing declared dependency used by this test, not a browser-domain dependency.
+It does not import a deployable or add an API/bootstrap test duplicate.
 
 `ChannelsServices.credentials` is server-only. Callers supply their transaction
 executor to create, replace, or rewrap a `ChannelCredentialEnvelope/v1`; custody
@@ -837,7 +836,7 @@ and exception text never enter pairing events or audit rows.
 ## Tests
 
 Run `pnpm --filter @chase-sets/channels run test:watch` for the watch-mode inner
-loop. Use `test:unit` for the finite non-database partition and `test:db` for the
-explicitly enrolled disposable-Postgres suites, including health replay, policy
-revision, generation interleavings, the complete day-after state matrix, and
-manual-sync projection rebuild and seed scenarios.
+loop. Use `test:unit` for the tests that need no database and `test:db` for every
+`*.db.test.ts` file, which need a disposable PostgreSQL. They include health
+replay, policy revision, generation interleavings, the complete day-after state
+matrix, and manual-sync projection rebuild and seed scenarios.

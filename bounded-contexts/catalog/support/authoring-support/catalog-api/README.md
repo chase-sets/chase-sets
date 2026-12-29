@@ -188,13 +188,16 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
 19. A draft is published with a Blueprint in use, a value for each Field that one requires, and what it
     is shown as resolved from what it is now. Otherwise it is 409, and `error.code` says why:
     `publication-precondition` with `missingFieldIds`, whose names the message lists, or `display-identity-degraded`, `-outdated` or
-    `-unavailable` with `missingTokens`. An item that is no draft is 400.
+    `-unavailable` with `missingTokens`. An item that is no draft is 400. One whose title is still its
+    own ID takes the title and subtitle it was resolved to: `display-identity-resolved` is appended
+    just before `published`, in one step.
 20. `expectedVersion` of a publication is a whole number from 0, `any` or `no_stream`, and may be left
     out. Anything else is 400, and so is a body that is null. Another version is 409 `conflict`.
 21. The read of an item and the preview of a publication say what stands in the way of it. What it is
     shown as is `unavailable` when it cannot be worked out, and the rest is answered all the same. The
     preview reads the items and what is stored of how they are shown together, so without either it is
-    500.
+    500. For a draft the read also has `precondition`: null, or the `code` of what publishing would
+    refuse first and the `missing_fields` with their names.
 22. A draft Category, Blueprint or item is archived unless something published uses it (`uses.rs`).
     The refusal names up to three of those. It reads what the projections have applied, so one that was
     published a moment ago may be missed. A change of many leaves drafts as they are.

@@ -370,7 +370,8 @@ fn previews_what_stands_in_the_way_of_publishing() {
     assert_eq!(refused.text("outcome"), "failed");
     assert_eq!(refused.text("reason"), publication::NO_DRAFT);
     assert_eq!(refused.text("reason_code"), "display-identity-degraded");
-    Refused::Unmet(publication::INACTIVE.into()).tell(&mut refused);
+    let inactive = Unmet::new("blueprint-inactive", publication::INACTIVE);
+    Refused::Unmet(inactive).tell(&mut refused);
     assert_eq!(refused.text("reason"), publication::INACTIVE);
     Refused::Unread.tell(&mut refused);
     assert_eq!(refused.text("reason"), publication::FAILED);
@@ -380,12 +381,31 @@ fn previews_what_stands_in_the_way_of_publishing() {
 }
 
 #[test]
+fn tells_what_a_draft_still_needs() {
+    let mut row = row();
+    assert_eq!(row.precondition(), Value::Null);
+    row.fields = json!([]);
+    let missing = json!([{ "field_id": "f_number", "name": "Number" }]);
+    assert_eq!(
+        row.precondition(),
+        json!({ "code": "fields-missing", "missing_fields": missing })
+    );
+    row.rules.status = Some("deprecated".into());
+    assert_eq!(row.precondition()["code"], "blueprint-inactive");
+    row.blueprint = None;
+    assert_eq!(
+        row.precondition(),
+        json!({ "code": "blueprint-missing", "missing_fields": [] })
+    );
+}
+
+#[test]
 fn publishes_only_what_its_page_shows() {
     let rules = row().rules;
     let refusal = |row: &Row, changes: &[(&str, Value)]| command(row, changes, &rules).unwrap_err();
     assert_eq!(command(&row(), &drafted(), &rules), Ok(()));
     let rule = |words: &str| Refused::Rule(words.into());
-    let unmet = |words: &str| Refused::Unmet(words.into());
+    let unmet = |code, words| Refused::Unmet(Unmet::new(code, words));
     assert_eq!(refusal(&row(), &[]), rule(item::UNCREATED));
     let with = |change: &'static str, payload: Value| {
         let mut changes = drafted();
@@ -398,17 +418,18 @@ fn publishes_only_what_its_page_shows() {
     assert_eq!(
         refusal(&row(), &cleared),
         Refused::Unmet(Unmet {
+            code: "fields-missing",
             words: "Missing required field values: Number.".into(),
             missing: vec!["f_number".into()],
         })
     );
     assert_eq!(
         refusal(&row(), &[created()]),
-        unmet(publication::NO_BLUEPRINT)
+        unmet("blueprint-missing", publication::NO_BLUEPRINT)
     );
     assert_eq!(
         command(&row(), &drafted(), &Rules::default()),
-        Err(unmet(publication::INACTIVE))
+        Err(unmet("blueprint-inactive", publication::INACTIVE))
     );
 
     let outdated = Refused::Identity(Readiness::Outdated);
