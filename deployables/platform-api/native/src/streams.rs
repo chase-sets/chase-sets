@@ -283,7 +283,7 @@ impl Reader {
 }
 
 /// Asks whether the caller of a stream may still read it, or answers why that is not known.
-type Look = Box<dyn Fn() -> Pin<Box<dyn Future<Output = Result<bool, String>> + Send>> + Send>;
+type Look = Box<dyn Fn() -> Pin<Box<dyn Future<Output = Result<bool, String>> + Send>> + Send + Sync>;
 
 /// Whether the caller of a stream may still read it. The TypeScript API asks only once.
 struct Watch {
@@ -415,7 +415,8 @@ async fn run(session: &mut Session, command: &Command<'_>) -> Result<Reply, DbEr
             return Ok(Reply::Done);
         }
         Command::CountLeases(keys) => {
-            let rows = session.query(sql, &[of_texts(keys)]).await?;
+            let keys = keys.as_slice();
+            let rows = session.query(sql, &[of_texts(&keys)]).await?;
             let counted = rows.iter().map(|row| {
                 Ok(CounterRow {
                     counter_key: store::column(row, 0)?,
@@ -426,7 +427,10 @@ async fn run(session: &mut Session, command: &Command<'_>) -> Result<Reply, DbEr
         }
         Command::LockCounters(keys)
         | Command::StoreCounters(keys)
-        | Command::DecrementCounters(keys) => session.execute(sql, &[of_texts(keys)]).await?,
+        | Command::DecrementCounters(keys) => {
+            let keys = keys.as_slice();
+            session.execute(sql, &[of_texts(&keys)]).await?
+        }
         Command::CleanupExpired => session.execute(sql, &[]).await?,
         Command::InsertLease {
             lease_id,
@@ -456,7 +460,7 @@ fn of_text<'a, T: store::ToSql + Sync>(text: &'a T) -> Param<'a> {
     (text, Type::TEXT)
 }
 
-fn of_texts<'a, T: store::ToSql + Sync>(texts: &'a T) -> Param<'a> {
+fn of_texts<'a>(texts: &'a &'a [&'a str]) -> Param<'a> {
     (texts, Type::TEXT_ARRAY)
 }
 
