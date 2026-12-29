@@ -1143,7 +1143,8 @@ impl ActionForm {
                 )
             }
             "record-return" => {
-                let body = self.arrival(SystemTime::now(), zone).ok()?.map_or_else(|| json!({}), |at| json!({ "deliveredAt": at }));
+                let body =
+                    self.arrival(SystemTime::now(), zone).ok()?.map_or_else(|| json!({}), |at| json!({ "deliveredAt": at }));
                 (format!("{at}/return-delivery"), body, "return-recorded")
             }
             "release-return-refund" => (format!("{at}/return-refund/release"), json!({}), "return-refund-released"),

@@ -1462,8 +1462,12 @@ fn CaseForm<'a>(
                     <label class={Field}>
                         <span>{t.ops_resolve_evidence_basis()}</span>
                         <select name={f.evidence_basis_type} required>
-                            <option value="operator-finding" selected={!insufficient}>{t.ops_resolve_evidence_basis_operator_finding()}</option>
-                            <option value="insufficient-evidence" selected={insufficient}>{t.ops_resolve_evidence_basis_insufficient_evidence()}</option>
+                            <option value="operator-finding" selected={!insufficient}>
+                                {t.ops_resolve_evidence_basis_operator_finding()}
+                            </option>
+                            <option value="insufficient-evidence" selected={insufficient}>
+                                {t.ops_resolve_evidence_basis_insufficient_evidence()}
+                            </option>
                         </select>
                     </label>
                     <button type="submit" class={primary()}>{t.ops_resolve_submit()}</button>

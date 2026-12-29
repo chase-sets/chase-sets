@@ -9658,8 +9658,7 @@ async fn support_releases_a_returns_refund_or_records_that_the_item_came_back() 
         let today = jiff::Timestamp::now().in_tz(zone).unwrap().date();
         let staff = format!("support-agent; corten-zone={zone}");
         let before = posts().len();
-        let (status, _, html) =
-            pilot.send(post_as(&staff, at, &format!("intent=record-return&arrivedOn={today}"), false)).await;
+        let (status, _, html) = pilot.send(post_as(&staff, at, &format!("intent=record-return&arrivedOn={today}"), false)).await;
         assert_eq!(status, StatusCode::SEE_OTHER, "{zone}: {html}");
         assert_eq!(posts().len(), before + 1);
         assert_eq!(serde_json::from_str::<Value>(&posts().pop().unwrap().body).unwrap(), json!({}), "{zone}");
