@@ -5,6 +5,7 @@ import type { Answers, Ask, Door } from "./compare";
 import { sides, type Side } from "./databases";
 import { bare, chosen, count, failingAsks, goodAsks, refusedAsks, wanted } from "./discovery-alerts";
 import { ownWords } from "./discovery-fixtures";
+import { committing, inserted } from "./identity-attempts";
 import { ago, day, minute } from "./times";
 
 type Row = Readonly<Record<string, unknown>>;
@@ -30,10 +31,12 @@ const keep = ({ at }: Bench, guest: string, body: unknown = kept(), headers: Rea
     body,
   });
 type Intent = Readonly<{ intent_id: string }>;
+const claimOf = (intent: string) => `/account/product-alert-intents/${intent}/claim`;
 const intentOf = (answers: Answers) => (side: Side) => answers[side].json<Intent>().intent_id;
 
 export async function writers(bench: Bench) {
   await everyCaller(bench, "nothing", [["POST", path, 400]]);
+  await everyCaller(bench, "accounts.view", [["POST", claimOf(id("pai", 999)), 400]]);
 }
 
 /** What a guest keeps until they have signed in. */
@@ -167,21 +170,97 @@ async function often(bench: Bench) {
   await compare.same("another address", 201, keep(bench, "anon_busy", kept(), from("203.0.113.8")));
 }
 
-/** What the native host kept, the TypeScript API gives to an account. */
+const claiming = ({ at }: Bench, guest: string, intent: string, caller: CallerName = "owner") =>
+  at(claimOf(intent), caller, { method: "POST", headers: { [guestHeader]: guest } });
+type Claimed = Intent & Readonly<{ claimed_alert_id: string }>;
+const ofAlert = (alert: string) => `stream_id = 'discovery.product-alert-${alert}'`;
+
+/** What a guest kept is given to the account they sign in to, once. */
 async function claimed(bench: Bench) {
   const { compare, at } = bench;
   const guest = "anon_signs_in";
-  const claim = (answers: Answers, caller: CallerName) => (side: Side) =>
-    at(`/account/product-alert-intents/${intentOf(answers)(side)}/claim`, caller, {
-      method: "POST",
-      headers: { [guestHeader]: guest },
-    });
+  const claim =
+    (answers: Answers, caller?: CallerName, as = guest) =>
+    (side: Side) =>
+      claiming(bench, as, intentOf(answers)(side), caller);
   const own = await compare.same("kept to claim", 201, keep(bench, guest));
-  await compare.same("claimed", 200, claim(own, "owner"), { relayed: true });
-  await compare.same("claimed by another", 400, claim(own, "stranger"), { relayed: true });
-  const next = intentOf(await compare.same("kept once it is claimed", 201, keep(bench, guest)));
+  await compare.same("claimed by no guest", 400, (side) =>
+    at(claimOf(intentOf(own)(side)), "owner", { method: "POST" }),
+  );
+  await compare.same("claimed by another guest", 400, claim(own, "owner", "anon_other"));
+  await compare.same("claimed: no such wish", 400, claiming(bench, guest, "'--"));
+  await compare.same("claimed: a wish with a zero", 400, claiming(bench, guest, "pai%00"), { relayed: true });
+
+  const first = await compare.same("claimed", 200, claim(own));
+  for (const door of ["back", "front"] as const) {
+    const again = await compare.same(`claimed again by ${door}`, 200, claim(own), { door });
+    for (const side of sides) {
+      const [was, is] = [first, again].map((answers) => answers[side].json<Claimed>().claimed_alert_id);
+      compare.note(`claimed again by ${door}`, is && is === was ? null : `is another alert on ${side}`);
+    }
+  }
+  await compare.same("claimed by another", 400, claim(own, "stranger"));
+  const next = await compare.same("kept once it is claimed", 201, keep(bench, guest));
   for (const side of sides)
-    compare.note("kept once it is claimed", next(side) === intentOf(own)(side) ? "is the old one" : null);
+    compare.note(
+      "kept once it is claimed",
+      intentOf(next)(side) === intentOf(own)(side) ? "is the old one" : null,
+    );
+
+  // What is refused is still the guest's.
+  const shelve = (status: string) =>
+    everywhere(bench, "UPDATE discovery_item_detail_pages SET status = $1 WHERE catalog_item_id = $2", [
+      status,
+      wanted.card,
+    ]);
+  await shelve("archived");
+  await compare.same("claimed for what is no longer there", 400, claim(next));
+  await compare.same("claimed again for what is no longer there", 200, claim(own));
+  await shelve("active");
+  await compare.same("claimed for what is there again", 200, claim(next), { door: "back" });
+
+  for (const [n, [name, change]] of goodAsks.entries()) {
+    const as = `anon_claims_${n}`;
+    const wish = await compare.same(`kept to claim: ${name}`, 201, keep(bench, as, kept(change)));
+    const door = n % 2 ? "front" : "back";
+    await compare.same(`claimed: ${name}`, 200, claim(wish, "viewer", as), { door });
+  }
+
+  const late = await compare.same("kept too long", 201, keep(bench, "anon_is_late"));
+  await everywhere(bench, `UPDATE ${intents} SET expires_at = $1 WHERE anonymous_owner_id = $2`, [
+    ago(minute),
+    "anon_is_late",
+  ]);
+  await compare.same("claimed too late", 400, claim(late, "owner", "anon_is_late"));
+}
+
+/** The host dies before a wish is given to the account, before its alert is set, or as it is. */
+async function claimedAgain(bench: Bench) {
+  const { compare } = bench;
+  const set = "discovery.product-alert.created";
+  const claims = { table: intents, on: `BEFORE UPDATE ON ${intents}`, when: "NEW.status = 'claimed'" };
+  for (const [n, [name, write, isStored]] of (
+    [
+      ["before it is claimed", claims, false],
+      ["once it is claimed", inserted(set), false],
+      ["as its alert is set", committing(set), true],
+    ] as const satisfies readonly (readonly [string, Caught, boolean])[]
+  ).entries()) {
+    const guest = `anon_loses_${n}`;
+    const wish = (await compare.alone(`kept, ${name}`, "native", keep(bench, guest), "front", 201)).json<Intent>();
+    const all = await count(bench, "event_store_events");
+    const ask = claiming(bench, guest, wish.intent_id);
+    await strike(bench, "discovery", name, ask, write, isStored);
+    for (const door of ["front", "back"] as const) {
+      const { claimed_alert_id: alert } = (
+        await compare.alone(`claimed again, ${name}`, "native", ask, door, 200)
+      ).json<Claimed>();
+      const found = await count(bench, "event_store_events", ofAlert(alert));
+      compare.note(`claimed again, ${name}`, found === 1 ? null : `${found} events`);
+    }
+    const stored = (await count(bench, "event_store_events")) - all;
+    compare.note(`claimed after all, ${name}`, stored === 1 ? null : `stored ${stored}`);
+  }
 }
 
 const crowded = 12;
@@ -220,6 +299,19 @@ export async function crowds(bench: Bench) {
   compare.note("one guest's wishes", refused === 5 ? null : `are refused ${refused} times`);
   const waiting = await count(bench, intents, waits);
   compare.note("one guest's wishes", waiting === 20 ? null : `are ${waiting}`);
+
+  const wish = same[0]!.json<Intent>().intent_id;
+  const all = await count(bench, "event_store_events");
+  const claims = await atOnce(
+    bench,
+    "one wish claimed many times",
+    [200],
+    Array.from({ length: crowded }, () => claiming(bench, one, wish)),
+  );
+  const alerts = new Set(claims.map((answer) => answer.json<Claimed>().claimed_alert_id)).size;
+  compare.note("one wish claimed many times", alerts === 1 ? null : `is ${alerts} alerts`);
+  const set = (await count(bench, "event_store_events")) - all;
+  compare.note("one wish claimed many times", set === 1 ? null : `stored ${set}`);
 }
 
 /** The host dies before what a guest asks for is kept, or as it is, and the guest asks again. */
@@ -256,4 +348,5 @@ export async function failures(bench: Bench) {
       await holds(`${name}, again`, 1);
     }
   }
+  await claimedAgain(bench);
 }

@@ -232,7 +232,6 @@ export async function relayed(bench: Bench) {
     // Without words, which another service would be asked about.
     ["a search", 200, at("/items?tag=mouse&includeTotal=true", "nobody")],
     ["what a job does as it does it", 404, at(`${syncJob("nothing")}/events`, operator)],
-    ["what a guest kept, claimed", 401, at("/account/product-alert-intents/pai_1/claim", "nobody", { method: "POST" })],
     ["a path with a slash at its end", 404, at("/items/charizard/", "nobody")],
     ["no such path", 404, at("/nothing", "nobody")],
     ["a method the path does not have", 404, at("/items/charizard", "nobody", { method: "DELETE" })],

@@ -529,14 +529,8 @@ fn the_typescript_is_the_one_this_follows() {
         (
             ALERTS,
             "export function createProductAlertRuntime(",
-            "\n  const claimCommand = (",
-            0xf2b7_0efd_eed7_608b,
-        ),
-        (
-            ALERTS,
-            "function saveForGuest<T>(",
             "\n  return {\n",
-            0x1d06_ac62_fcd6_cf71,
+            0xb442_803d_ba70_5de7,
         ),
         (
             REFUSALS,
@@ -547,8 +541,8 @@ fn the_typescript_is_the_one_this_follows() {
         (
             ALERTS,
             "    createProductAlert: createAccountProductAlert,",
-            "\n    getAnonymousProductAlertIntent,",
-            0x09c5_419a_9d02_4247,
+            "\n    projectors: [",
+            0x9e2a_6e54_3228_d317,
         ),
         (
             ALERT,
@@ -579,6 +573,12 @@ fn the_typescript_is_the_one_this_follows() {
             "app.post(\"/product-alerts\", ",
             "\n  app.post(",
             0x4d6e_a8f6_be02_4285,
+        ),
+        (
+            ALERT_ROUTES,
+            "app.post(\"/product-alert-intents/:id/claim\"",
+            "\n  app.post(",
+            0x5dab_5dea_5c7a_8012,
         ),
         (
             ALERT_ROUTES,
@@ -748,10 +748,9 @@ const FEATURES: [(&str, &str); 9] = [
 ];
 
 /// The routes that stay with the TypeScript API. README.md says why.
-const LEFT: [(Method, &str); 3] = [
+const LEFT: [(Method, &str); 2] = [
     (Method::GET, "/google-shopping/sync-jobs/{jobId}/events"),
     (Method::GET, "/items"),
-    (Method::POST, "/account/product-alert-intents/{id}/claim"),
 ];
 
 /// A path and its method.

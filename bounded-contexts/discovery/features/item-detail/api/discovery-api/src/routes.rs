@@ -37,6 +37,7 @@ const ALERTS: &str = "/api/marketplace/account/product-alerts";
 const PAUSE: &str = "/api/marketplace/account/product-alerts/{id}/pause";
 const RESUME: &str = "/api/marketplace/account/product-alerts/{id}/resume";
 const DELETE: &str = "/api/marketplace/account/product-alerts/{id}/delete";
+const CLAIM: &str = "/api/marketplace/account/product-alert-intents/{id}/claim";
 const GUEST_ALERTS: &str = "/api/marketplace/guest/product-alert-intents";
 
 const FEED_ROWS: &str = "/api/marketplace/google-shopping/feed-rows";
@@ -149,6 +150,7 @@ pub static CONTEXT: Context = Context {
             change(PAUSE, OWN, OWN_ALERTS),
             change(RESUME, OWN, OWN_ALERTS),
             change(DELETE, OWN, OWN_ALERTS),
+            change(CLAIM, OWN, OWN_ALERTS),
             change(GUEST_ALERTS, Access::Open, NONE),
             change(SYNC, OPERATORS, NO_OPERATOR),
             change(MAINTAIN, OPERATORS, NO_OPERATOR),
@@ -272,6 +274,7 @@ impl Routes {
             REFRESH => {
                 return shopping_jobs::request(db, maker, Work::Diagnostics, call.body).await;
             }
+            CLAIM => return refusal::told(guest_alerts::claim(&alerts, &call).await),
             MAINTAIN => return shopping_jobs::maintain(db, maker, call.body).await,
             ALERTS => alerts.create(call.body).await,
             PAUSE => alerts.change(alert, Change::Pause).await,

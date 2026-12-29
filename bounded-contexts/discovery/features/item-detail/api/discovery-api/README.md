@@ -1,7 +1,7 @@
 # Discovery API
 
 Nineteen reads of items, sets, listings, sellers and categories, of an account's own lists, and of
-what goes to Google Shopping, and eight changes, of Product Alerts and of Google Shopping's jobs, under
+what goes to Google Shopping, and nine changes, of Product Alerts and of Google Shopping's jobs, under
 `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `discovery`. Both use the same
@@ -35,6 +35,7 @@ tables, so requests may be split between them. Nothing here asks another service
 | `POST /account/product-alerts/{id}/pause`     | `alerts.rs`        |
 | `POST /account/product-alerts/{id}/resume`    | `alerts.rs`        |
 | `POST /account/product-alerts/{id}/delete`    | `alerts.rs`        |
+| `POST /account/product-alert-intents/{id}/claim` | `guest_alerts.rs` |
 | `POST /guest/product-alert-intents`           | `guest_alerts.rs`  |
 | `POST /google-shopping/sync-jobs`             | `shopping_jobs.rs` |
 | `POST /google-shopping/maintenance/sync-jobs` | `shopping_jobs.rs` |
@@ -49,9 +50,7 @@ the seven other contexts that share the prefix, and these of Discovery.
    count at a time for the same filters, fresh for a minute and answered for up to ten while the next one
    is counted. The items of a page are always read anew.
 2. `/google-shopping/sync-jobs/{jobId}/events` is a stream.
-3. `POST /account/product-alert-intents/{id}/claim`, with which an account takes over what a guest asked
-   for.
-4. `/items/suggest` while `DISCOVERY_SUGGESTION_READER_ORIGIN` is set. The TypeScript API then asks
+3. `/items/suggest` while `DISCOVERY_SUGGESTION_READER_ORIGIN` is set. The TypeScript API then asks
    the reader at that address.
 
 ## Who may do what
@@ -79,7 +78,11 @@ the seven other contexts that share the prefix, and these of Discovery.
 4. What a guest asks for is a row that is kept for 30 days. Asked for again, the same row is kept for 30
    days more. One guest has at most 20 that wait. The saves of one guest wait for each other in both APIs,
    under one advisory lock and for two seconds at most.
-5. A job of Google Shopping is a row, with its first event and a notice to whoever follows it, in one
+5. The account a guest signs in to claims that row. It then names the account and a new alert, and the
+   alert is set after it. When that does not happen, the row stays claimed, and the same account asking
+   again, at either host, sets the alert under the same name or finds it set. What the Catalog no longer
+   has is refused before, and the guest keeps the row.
+6. A job of Google Shopping is a row, with its first event and a notice to whoever follows it, in one
    transaction. A worker does the rest. Maintenance adds a job only when something is due.
 
 ## Database access

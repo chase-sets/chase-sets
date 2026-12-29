@@ -244,12 +244,17 @@ impl Alerts<'_> {
         Ok(told(StatusCode::CREATED, &id, version, status))
     }
 
-    /// Sets an alert whose stream nobody has begun: `CreateProductAlert`.
     async fn make(&self, id: &str, asked: &Asked) -> Result<(), Stop> {
+        let event = self.creation(id, asked).await?;
+        self.set(id, event).await
+    }
+
+    /// The event that sets an alert, once nothing is wrong with what is asked: `CreateProductAlert`.
+    pub async fn creation(&self, id: &str, asked: &Asked) -> Result<NewEvent, Stop> {
         let product = asked.resolve(self.db, self.collation).await?;
         let (amount, currency) = threshold(asked)?;
         let account = said(Some(self.maker.account()));
-        let event = NewEvent {
+        Ok(NewEvent {
             kind: CREATED,
             payload: json!({
                 "alertId": id,
@@ -263,7 +268,11 @@ impl Alerts<'_> {
                 "thresholdCurrencyCode": currency,
             }),
             metadata: Value::Null,
-        };
+        })
+    }
+
+    /// Sets an alert whose stream nobody has begun.
+    pub async fn set(&self, id: &str, event: NewEvent) -> Result<(), Stop> {
         let mut session = self.session().await?;
         self.maker
             .append(&mut session, &stream(id), 0, event)
@@ -273,7 +282,7 @@ impl Alerts<'_> {
 
     /// What became of an attempt that was made before, or at the same time. Its events are this write's
     /// receipt, so that the page after it reads the alert.
-    async fn made(&self, id: &str) -> Result<Option<(i64, &'static str)>, Stop> {
+    pub async fn made(&self, id: &str) -> Result<Option<(i64, &'static str)>, Stop> {
         let history = read_stream(&mut self.session().await?, &stream(id), usize::MAX).await?;
         let alert = Alert::follow(&history)?;
         let is_own = alert.id.as_deref() == Some(id)

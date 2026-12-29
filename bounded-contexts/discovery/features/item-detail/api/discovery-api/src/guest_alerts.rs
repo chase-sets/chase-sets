@@ -1,17 +1,18 @@
 //! What a guest asks to be told of, kept until they have signed in: `createAnonymousProductAlertIntent`. It
-//! is a row and no event. The TypeScript API lets an account claim it.
+//! is a row and no event. The account they sign in to claims it, and then it is a Product Alert:
+//! `claimAnonymousProductAlertIntent`.
 
 use crate::{
-    alerts::{Asked, options},
+    alerts::{Alerts, Asked, options},
     products::{Chosen, in_order},
     refusal::{Stop, members, text},
 };
 use chase_sets_api_mounts::{Answer, Call, Failed, Limit, Limiter, Limits, rows::unread};
-use chase_sets_event_store::{Param, Pool, Session, Type, column, create_id};
+use chase_sets_event_store::{NewEvent, Param, Pool, Row, Session, Type, column, create_id};
 use chase_sets_projection_runner::{js, postgres::row::node_row, time};
 use discovery_seller_overlay::{collation::EnglishOfferCollation, projection::OfferCollation};
 use http::StatusCode;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const NO_GUEST: &str =
@@ -24,6 +25,9 @@ const NO_CURRENCY: &str = "Price threshold currency is invalid.";
 const HALF: &str = "Price threshold must include both amount and currency.";
 const TOO_MANY: &str =
     "Too many saved Watch alerts. Finish registration or wait before saving another alert.";
+
+const NO_INTENT: &str = "Watch alert was not found. Start a new alert from the item page.";
+const TAKEN: &str = "Watch alert is no longer available. Start a new alert from the item page.";
 
 const GUEST: &str = "x-discovery-anonymous-product-alert-id";
 /// `MAX_ACTIVE_ANONYMOUS_PRODUCT_ALERT_INTENTS`
@@ -53,8 +57,15 @@ const KEEP: &str = "INSERT INTO discovery_anonymous_product_alert_intents \
         product_id, selected_options, product_summary, threshold_amount, \
         threshold_currency_code, expires_at) \
     VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9::numeric, $10, $11::timestamptz)";
+const INTENT: &str = "FROM discovery_anonymous_product_alert_intents \
+    WHERE intent_id = $1 AND anonymous_owner_id = $2";
+const CLAIM: &str = "UPDATE discovery_anonymous_product_alert_intents \
+    SET status = 'claimed', claimed_account_id = $3, claimed_alert_id = $4, claimed_at = now(), \
+        updated_at = now() \
+    WHERE intent_id = $1 AND anonymous_owner_id = $2 AND status = 'active' \
+        AND expires_at > now()";
 /// What a guest is told of it.
-const TOLD: &str = "RETURNING intent_id, anonymous_owner_id, source_path, market_side, \
+const TOLD: &str = "intent_id, anonymous_owner_id, source_path, market_side, \
     catalog_catalog_item_id AS catalog_item_id, product_id, selected_options, product_summary, \
     threshold_amount::text AS threshold_amount, threshold_currency_code, status, \
     claimed_account_id, claimed_alert_id, claimed_at, expires_at, created_at, updated_at";
@@ -86,6 +97,18 @@ fn address(call: &Call) -> String {
     names.find_map(named).unwrap_or_else(|| "local".into())
 }
 
+/// The guest a request says it is from: `requireAnonymousProductAlertOwnerId`.
+fn guest(call: &Call) -> Option<String> {
+    let guest = call.header(GUEST)?;
+    let guest = js::trim(&guest);
+    guest.starts_with("anon_").then(|| guest.to_owned())
+}
+
+fn no_guest() -> Answer {
+    let code = "anonymous_product_alert_required";
+    Answer::error(StatusCode::BAD_REQUEST, code, NO_GUEST)
+}
+
 /// `POST /guest/product-alert-intents`. Who asks and how often is settled before the body is read.
 pub async fn keep(
     db: &Pool,
@@ -94,12 +117,10 @@ pub async fn keep(
     limits: &Limits,
     call: Call,
 ) -> Result<Answer, Stop> {
-    let guest = call.header(GUEST).unwrap_or_default();
-    let guest = js::trim(&guest);
-    if !guest.starts_with("anon_") {
-        let code = "anonymous_product_alert_required";
-        return Ok(Answer::error(StatusCode::BAD_REQUEST, code, NO_GUEST));
-    }
+    let Some(guest) = guest(&call) else {
+        return Ok(no_guest());
+    };
+    let guest = guest.as_str();
     if let Some(seconds) = limiter.limited(limits, &address(&call)).await {
         let code = "anonymous_request_rate_limited";
         let refused = Answer::error(StatusCode::TOO_MANY_REQUESTS, code, TOO_OFTEN);
@@ -149,6 +170,87 @@ pub async fn keep(
     Ok(Answer::new(StatusCode::CREATED, told(intent, collation)?))
 }
 
+/// `POST /account/product-alert-intents/{id}/claim`. The row is claimed first and names the alert,
+/// which is set after it. Whatever stops that, the next try finds the name and sets the alert, or
+/// finds it set. What would be refused is refused while the guest still has what they asked for.
+pub async fn claim(alerts: &Alerts<'_>, call: &Call) -> Result<Answer, Stop> {
+    let Some(guest) = guest(call) else {
+        return Ok(no_guest());
+    };
+    let id = call.params.get("id");
+    let (db, account) = (alerts.db, alerts.maker.account());
+    let read = async || {
+        // No column holds a text with a NUL.
+        if id.contains('\0') {
+            return Ok(None);
+        }
+        let mut session = db.session().await?;
+        session.execute(EXPIRE, &[(&guest, Type::TEXT)]).await?;
+        let of: [Param<'_>; 2] = [(&id, Type::TEXT), (&guest, Type::TEXT)];
+        let found = session.query(&format!("SELECT {TOLD} {INTENT}"), &of);
+        intent(found.await?.first(), alerts.collation)
+    };
+    let mut kept = read().await?.ok_or_else(|| Stop::said(NO_INTENT))?;
+    if kept["status"] == "active" {
+        let alert = create_id("pal");
+        let event = alerts.creation(&alert, &wished(&kept, alerts)?).await?;
+        let of: [Param<'_>; 4] = [
+            (&id, Type::TEXT),
+            (&guest, Type::TEXT),
+            (&account, Type::TEXT),
+            (&alert, Type::TEXT),
+        ];
+        let claimed = {
+            let mut session = db.session().await?;
+            let claimed = session.query(&format!("{CLAIM} RETURNING {TOLD}"), &of);
+            intent(claimed.await?.first(), alerts.collation)?
+        };
+        if let Some(claimed) = claimed {
+            settle(alerts, &alert, event).await?;
+            return Ok(Answer::ok(claimed));
+        }
+        // It expired, or another request was first.
+        kept = read().await?.ok_or_else(|| Stop::said(TAKEN))?;
+    }
+    let is_own = kept["status"] == "claimed" && kept["claimed_account_id"] == account;
+    let alert = kept["claimed_alert_id"].as_str().unwrap_or_default();
+    if !is_own || alert.is_empty() {
+        return Err(Stop::said(TAKEN));
+    }
+    if alerts.made(alert).await?.is_none() {
+        let event = alerts.creation(alert, &wished(&kept, alerts)?).await?;
+        settle(alerts, alert, event).await?;
+    }
+    Ok(Answer::ok(kept))
+}
+
+/// Sets the alert a claimed row names. One that could not be stored may be stored all the same, now
+/// or by another request for the same claim.
+async fn settle(alerts: &Alerts<'_>, alert: &str, event: NewEvent) -> Result<(), Stop> {
+    let Err(stop) = alerts.set(alert, event).await else {
+        return Ok(());
+    };
+    alerts.made(alert).await?.map(|_| ()).ok_or(stop)
+}
+
+/// What a kept row asks for.
+fn wished(intent: &Value, alerts: &Alerts<'_>) -> Result<Asked, Stop> {
+    let asked = json!({
+        "marketSide": intent["market_side"],
+        "catalogItemId": intent["catalog_item_id"],
+        "productId": intent["product_id"],
+        "selectedOptions": intent["selected_options"],
+        "thresholdAmount": intent["threshold_amount"],
+        "thresholdCurrencyCode": intent["threshold_currency_code"],
+    });
+    Asked::of(&asked, alerts.collation)
+}
+
+fn intent(row: Option<&Row>, collation: &EnglishOfferCollation) -> Result<Option<Value>, Stop> {
+    let row = row.map(node_row).transpose().map_err(|_| unread())?;
+    row.map(|row| told(row, collation)).transpose()
+}
+
 /// What a guest asks to keep, once nothing is wrong with it.
 struct Wish<'a> {
     guest: &'a str,
@@ -174,7 +276,9 @@ impl Wish<'_> {
                 (&self.summary, Type::TEXT),
                 (&self.until, Type::TEXT),
             ];
-            session.query(&format!("{AGAIN} {TOLD}"), &again).await?
+            session
+                .query(&format!("{AGAIN} RETURNING {TOLD}"), &again)
+                .await?
         } else {
             if session.query(ACTIVE, &self.of[..1]).await?.len() >= MOST {
                 return Err(Stop::said(TOO_MANY));
@@ -194,7 +298,9 @@ impl Wish<'_> {
                 currency,
                 (&self.until, Type::TEXT),
             ];
-            session.query(&format!("{KEEP} {TOLD}"), &kept).await?
+            session
+                .query(&format!("{KEEP} RETURNING {TOLD}"), &kept)
+                .await?
         };
         let stored = stored.first().map(node_row);
         Ok(stored.and_then(Result::ok).ok_or_else(unread)?)
@@ -235,7 +341,6 @@ mod tests {
     use super::*;
     use chase_sets_api_mounts::{Body, Commits, Params, Query};
     use http::{HeaderMap, HeaderValue};
-    use serde_json::json;
 
     #[test]
     fn an_address_is_the_first_one_named() {
