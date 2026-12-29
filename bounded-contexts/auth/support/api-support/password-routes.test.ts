@@ -24,7 +24,8 @@ const {
   mockUpgradePasswordCredentialHash: vi.fn(),
 }));
 
-vi.mock("../auth-support/store", () => ({
+vi.mock("../auth-support/store", async () => ({
+  ...(await import("../auth-support/test-support")).signInEvidenceFake,
   consumeAccountSelectionToken: mockConsumeAccountSelectionToken,
   getPasswordCredentialByUserId: mockGetPasswordCredentialByUserId,
   upgradePasswordCredentialHash: mockUpgradePasswordCredentialHash,
@@ -65,7 +66,9 @@ function createServices() {
     },
     identity: {
       normalizeEmail: vi.fn((value: string) => value.trim().toLowerCase()),
-      getUserByEmail: vi.fn(async () => ({ user_id: "usr_existing" }) as { user_id: string } | null),
+      getUserByEmail: vi.fn(
+        async () => ({ user_id: "usr_existing", status: "active" }) as { user_id: string; status: string } | null,
+      ),
     },
   };
 }

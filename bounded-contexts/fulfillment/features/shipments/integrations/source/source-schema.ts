@@ -1,3 +1,5 @@
+import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
+
 export const fulfillmentSourceProjectionSchemaSql = `
 CREATE TABLE IF NOT EXISTS fulfillment_account_pages (
   account_id text PRIMARY KEY,
@@ -41,12 +43,16 @@ CREATE TABLE IF NOT EXISTS fulfillment_order_source_lines (
   item_title text NOT NULL,
   item_subtitle text NULL,
   product_summary text NULL,
+  card_variant text NULL,
   quantity integer NOT NULL,
   PRIMARY KEY (order_id, line_id)
 );
 
 CREATE INDEX IF NOT EXISTS fulfillment_order_source_lines_order_idx
   ON fulfillment_order_source_lines (order_id, line_index ASC, line_id ASC);
+
+ALTER TABLE fulfillment_order_source_lines
+  ADD COLUMN IF NOT EXISTS card_variant text NULL;
 
 CREATE TABLE IF NOT EXISTS fulfillment_payment_fraud_review_holds (
   provider_review_id text PRIMARY KEY,
@@ -65,3 +71,14 @@ CREATE INDEX IF NOT EXISTS fulfillment_payment_fraud_review_holds_active_order_i
   ON fulfillment_payment_fraud_review_holds USING gin (order_ids)
   WHERE status = 'opened';
 `;
+
+export const fulfillmentSourceSchemaMigrations: readonly BcSchemaMigration[] = [
+  {
+    migrationId: "20261228_fulfillment_order_source_line_card_variant",
+    description: "Keep which printing of a card was sold on each order line, for packing.",
+    statements: [
+      `ALTER TABLE fulfillment_order_source_lines
+  ADD COLUMN IF NOT EXISTS card_variant text NULL`,
+    ],
+  },
+];

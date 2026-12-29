@@ -339,6 +339,7 @@ describeDb("Auth projection of Identity Capability Grants", () => {
   }
   async function signIn(userId: string, accountId: string) {
     const result = await startInteractiveAuth(auth, {
+      evidence: { since: null },
       userId,
       accountId,
       authenticationMethod: "password",

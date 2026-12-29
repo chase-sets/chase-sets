@@ -1,14 +1,13 @@
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { parseIsoUtcTimestamp } from "@chase-sets/primitives/iso-utc-timestamp";
-import {
-  createPostgresEventStore,
-  type PgQueryable,
-  type PgTransactionalPool,
-  type PostgresEventStore,
-} from "@chase-sets/event-core-postgres";
+import { type PgQueryable, type PgTransactionalPool, type PostgresEventStore } from "@chase-sets/event-core-postgres";
 import { createChannelConnectionRuntime, loadOwned } from "../../connections/api/runtime";
-import { createConnectionEpochs, type ConnectionEpochs } from "../../connections/api/owner-epochs";
+import {
+  createChannelsEventStore,
+  createConnectionEpochs,
+  type ConnectionEpochs,
+} from "../../connections/api/owner-epochs";
 import type {
   ChannelConnectionBinding,
   ChannelStorageLocationAuthorityResolver,
@@ -65,7 +64,7 @@ export function createEbaySellerSetupRuntime(deps: {
   const now = deps.now ?? (() => new Date());
   type Target = { accountId: string; connectionId: string };
   const readerOn = (db: PgQueryable) =>
-    createPostgresEventStore({ pool: { query: db.query.bind(db), connect: deps.db.connect.bind(deps.db) } });
+    createChannelsEventStore({ pool: { query: db.query.bind(db), connect: deps.db.connect.bind(deps.db) } });
   async function requireOpen(store: EventStore, target: Target, environment: string) {
     const { state } = await loadOwned(store, target.accountId, target.connectionId);
     if (

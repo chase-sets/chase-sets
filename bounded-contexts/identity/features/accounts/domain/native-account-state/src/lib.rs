@@ -1,6 +1,6 @@
 //! Identity's `evolveAccount`, for the native reactions that decide over an
 //! account's stream. See the README for what it keeps.
-use chase_sets_reported_content_facts::strict_ulid;
+use chase_sets_reported_content_facts::{strict_ulid, support_request_id};
 use serde_json::{Map, Value};
 
 #[cfg(test)]
@@ -61,13 +61,28 @@ struct Enforcement<'a> {
     request: Option<&'a str>,
 }
 
-/// The parts of `AccountState` a native command reads.
+/// `state.foundersWindow`, with its times as stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Window<'a> {
+    pub started_at: Option<&'a Value>,
+    pub ends_at: Option<&'a Value>,
+}
+
+/// The parts of `AccountState` a native command or read looks at.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Account<'a> {
     /// `state.id` and `state.name` as stored, `None` where that is undefined.
     pub id: Option<&'a Value>,
     pub name: Option<&'a Value>,
+    /// `state.accountType` and `state.displayName`, the same way.
+    pub account_type: Option<&'a Value>,
+    pub display_name: Option<&'a Value>,
     pub status: Status,
+    /// `state.badges`, each once and in order.
+    pub badges: Vec<&'a str>,
+    /// `state.founderNumber`, `None` where that is null.
+    pub founder_number: Option<&'a Value>,
+    pub window: Option<Window<'a>>,
     /// Whether `state.foundersWindow` is set.
     pub founders_window: bool,
     /// Whether `state.badges` holds `founding-account`.
@@ -90,14 +105,16 @@ fn enforcement(data: &Value, status: Status) -> Result<Option<Enforcement<'_>>, 
     if data.as_object().is_some_and(Map::is_empty) {
         return Ok(None);
     }
-    let id = |value: &'_ Value, prefix| value.as_str().is_some_and(|id| strict_ulid(id, prefix));
     let record = &closed(data, &["enforcement"])?["enforcement"];
     let record = closed(
         record,
         &["version", "enforcementActionId", "reason", "reference"],
     )?;
     refuse(record["version"].as_f64() != Some(1.0))?;
-    refuse(!id(&record["enforcementActionId"], "enf"))?;
+    let id = record["enforcementActionId"].as_str();
+    let id = id
+        .filter(|id| strict_ulid(id, "enf"))
+        .ok_or(Refused::Throws)?;
     let allowed: &[&str] = match status {
         Status::Active => &REVERSAL_REASONS,
         Status::Suspended | Status::Closed => &REASONS,
@@ -109,15 +126,14 @@ fn enforcement(data: &Value, status: Status) -> Result<Option<Enforcement<'_>>, 
         reference => {
             let reference = closed(reference, &["kind", "supportRequestId"])?;
             refuse(reference["kind"] != "support-request")?;
-            refuse(!id(&reference["supportRequestId"], "sup"))?;
-            reference["supportRequestId"].as_str()
+            let request = reference["supportRequestId"].as_str();
+            refuse(!request.is_some_and(support_request_id))?;
+            request
         }
     };
     Ok(Some(Enforcement {
         status,
-        id: record["enforcementActionId"]
-            .as_str()
-            .ok_or(Refused::Throws)?,
+        id,
         reason,
         request,
     }))
@@ -128,7 +144,12 @@ impl<'a> Account<'a> {
         Self {
             id,
             name,
+            account_type: None,
+            display_name: None,
             status: Status::Active,
+            badges: Vec::new(),
+            founder_number: None,
+            window: None,
             founders_window: false,
             founding: false,
             last: None,
@@ -172,8 +193,13 @@ pub fn fold<'a>(
         match kind {
             "identity.account.created" => {
                 account = Account::new(data.get("accountId"), data.get("name"));
+                account.account_type = data.get("accountType");
+                account.display_name = data.get("displayName");
             }
-            "identity.account.profile-updated" => account.name = data.get("name"),
+            "identity.account.profile-updated" => {
+                account.name = data.get("name");
+                account.display_name = data.get("displayName");
+            }
             "identity.account.suspended" => account.enforced(data, Status::Suspended)?,
             "identity.account.reactivated" => account.enforced(data, Status::Active)?,
             "identity.account.closed" => account.enforced(data, Status::Closed)?,
@@ -185,9 +211,34 @@ pub fn fold<'a>(
                     return Err(Refused::Unported);
                 }
                 account.founding |= founding(badge);
+                if let Some(badge) = badge.and_then(Value::as_str)
+                    && let Err(at) = account.badges.binary_search(&badge)
+                {
+                    account.badges.insert(at, badge);
+                }
+                if founding(badge)
+                    && let Some(number) = data.get("founderNumber")
+                {
+                    account.founder_number = Some(number).filter(|number| !number.is_null());
+                }
             }
-            "identity.account.badge-removed" => account.founding &= !founding(data.get("badgeKey")),
-            "identity.account.founders-window-opened" => account.founders_window = true,
+            "identity.account.badge-removed" => {
+                let badge = data.get("badgeKey");
+                account.founding &= !founding(badge);
+                account
+                    .badges
+                    .retain(|held| badge.and_then(Value::as_str) != Some(*held));
+                if founding(badge) {
+                    account.founder_number = None;
+                }
+            }
+            "identity.account.founders-window-opened" => {
+                account.founders_window = true;
+                account.window = Some(Window {
+                    started_at: data.get("betaAccessStartedAt"),
+                    ends_at: data.get("foundersWindowEndsAt"),
+                });
+            }
             "identity.account.display-name-redacted" => {}
             _ => return Err(Refused::Throws),
         }

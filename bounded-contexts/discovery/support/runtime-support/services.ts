@@ -64,6 +64,7 @@ export type DiscoveryHostPorts = Readonly<{
     DiscoverySearchRetrievalOptions,
     "recordSearchQuery" | "recordQueryEmbeddingLoad" | "recordSearchRetrievalFailure"
   >;
+  searchFacetCache?: DiscoverySearchRetrievalOptions["facetCache"];
   rateLimitPolicyResolver?: RateLimitRuleResolver;
 }>;
 
@@ -148,6 +149,7 @@ export function createDiscoveryServices(pool: PgTransactionalPool, ports: Discov
       discoverySearchRescueEnabled({
         [DISCOVERY_SEARCH_RESCUE_ENV_VAR]: embeddingConfig?.rescueValue ?? undefined,
       }),
+    facetCache: ports.searchFacetCache,
     recordSearchQuery: ports.searchTelemetry?.recordSearchQuery,
     recordQueryEmbeddingLoad: ports.searchTelemetry?.recordQueryEmbeddingLoad,
     recordSearchRetrievalFailure: ports.searchTelemetry?.recordSearchRetrievalFailure,

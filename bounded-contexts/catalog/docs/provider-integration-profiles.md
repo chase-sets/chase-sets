@@ -40,7 +40,7 @@ Rollback means activating a prior validated profile version and deprecating the 
 
 Retirement is stricter than deprecation. A profile version can be retired only after no Source Observations reference it as either their source profile version or promotion profile version. Retired versions remain readable for historical review but cannot be activated for new imports. This profile lifecycle state is not permission to retain unlaunched legacy control-plane code, product patterns, route/API/client/read-model behavior, tests, fixtures, seeds, screenshots, documentation, runbooks, release notes, operator instructions, flags, aliases, redirects, support-only routes, compatibility shims, or migration shims; retiring those launch-blocking surfaces means complete removal.
 
-Bootstrap seeds static profile rows only as initial or reconciliation data. It preserves admin-authored rows with migration evidence or authoring audit metadata, then verifies that each seeded active provider still has an active persisted row. If an operator edits or retires the seeded active version without activating a replacement, bootstrap fails loudly instead of letting imports fall back to static runtime config.
+Bootstrap seeds static profile rows only as initial or reconciliation data. It preserves admin-authored rows with migration evidence or authoring audit metadata, then verifies that each seeded active provider still has an active persisted row. Only an operator replaces a version an operator activated: while an active row with migration evidence or an authoring audit competes with a built-in version, bootstrap leaves that row active, stores the built-in version as `deprecated` and logs `catalog-provider-profile-built-in-not-activated`. Bootstrap never activates a deprecated admin-authored row by itself. If an operator edits or retires the seeded active version without activating a replacement, bootstrap fails loudly instead of letting imports fall back to static runtime config.
 
 Durable import jobs snapshot provider key, profile key, profile version, ingestion-unit key, lifecycle, connector kind, connector source version, and source mapping fingerprint at enqueue time. Retries and worker handoff reload that snapshotted profile version, so activating a newer version while a job is queued does not change what the queued job writes. Integration reapply jobs snapshot `current-active-profile` mode and the active profile version for the selected profile/unit; direct replay-style reapply uses the Source Observation's original source profile version and fails closed when that metadata is missing or still carries retired `legacy` markers. Legacy Source Observation profile markers are cleanup verification evidence, not a fallback to the active promotion profile.
 
@@ -119,6 +119,15 @@ TCGdex records some printings wrongly for whole sets. The corrections, in `card-
 - A card marked as ordinary only, whose TCGplayer prices name only a holofoil, is a holofoil.
 
 The last two apply only when the prices name a printing and do not tell editions apart. TCGdex repeats those prices for a card's other languages, so they are corrected the same way.
+
+TCGdex also marks a finish when only a special copy of the card has it: a World Championship deck's copy of a holo without foil, stamped with the player's name, or a prize pack's foil copy of a common. Such a finish creates no observation (`specialCopyFinishes`), so the copy is not imported until Catalog can name it. A finish is left out when all of this holds:
+
+- Every version TCGdex details of that finish carries a stamp other than `1st-edition`. Jumbo versions do not count.
+- The card has a version without such a stamp in another finish. A card that is stamped in every finish keeps them all, because the stamped print is the card.
+- TCGplayer's prices do not name that finish.
+- It is not a reverse foil stamped with the set's logo, which is how EX Team Rocket Returns to EX Unseen Forces (`ex7` to `ex10`) print their reverse foils.
+
+The rule reads the stamp only as "special", not by name, because the players' names are open-ended. When it leaves out `Standard Set`, no other variant takes the card's own external key: that key may already belong to an Item made for the special copy. It reads TCGdex's English words, which TCGdex also sends for Japanese and Chinese cards. German, French, Spanish, Italian and Portuguese cards have translated words, so the rule leaves them alone.
 
 Provider option queries are profile-driven. The TCGdex profile declares language,
 Series, and Expansion query aliases, parent value policy, named transport

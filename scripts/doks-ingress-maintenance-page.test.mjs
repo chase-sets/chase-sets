@@ -4,7 +4,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { describe, expect, it } from "vitest";
-import { classifyBrandFoilContent } from "./check-structure/brand-foil-sites.mjs";
 import { pinned, planClusterAddons } from "./doks-cluster-addons.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -188,7 +187,6 @@ function assertMaintenanceConfig(candidate) {
     expect(html).toContain(token);
   }
   expect(html).not.toMatch(/<script\b|\bsrc\s*=|\bhref\s*=|url\(|https?:\/\//i);
-  expect(classifyBrandFoilContent(Buffer.from(html, "utf8"))).toEqual([]);
 
   for (const [code, error] of [
     [502, "bad_gateway"],

@@ -9,7 +9,9 @@ use chase_sets_marketplace_listing_stock_runner::terms::{Account, Policy, Terms}
 use chase_sets_projection_runner::{Fact, Stamped};
 use serde_json::{Value, json};
 
+mod batch;
 mod engine;
+mod stock;
 
 const AT: &str = "2026-12-24T08:00:00.000Z";
 const SELLER: &str = "acc_seller";
@@ -412,9 +414,13 @@ fn a_price_is_quoted_at_the_terms_in_force() {
     // Nobody Commercial Terms knows of yet.
     let nobody = Terms {
         account: None,
-        ..known
+        ..known.clone()
     };
     assert_eq!(quote(&nobody, "20.00"), Err(Decision::Unknown));
+    // A batch refuses the price instead, and answers for a known seller as the terms do.
+    let batched = |terms: &Terms, amount: &str| price::quoted(terms, amount, AT);
+    assert_eq!(batched(&nobody, "20.00"), refused.map(|_| ()));
+    assert_eq!(batched(&known, "20.00"), Ok(()));
 }
 
 /// What the job asks for of an item it never listed.
@@ -586,14 +592,16 @@ fn a_creation_is_refused_in_the_incumbents_words_and_order() {
         ..asked()
     };
     let mut known = Supply {
-        card: json!({ "gradingCompany": "PSA", "grade": "10", "conditionDescriptors": [] }),
+        card: json!({
+            "gradingCompany": "PSA", "grade": "10", "certificationNumber": "12\u{7}34",
+            "conditionDescriptors": [],
+        }),
         address: json!({}),
         ..supply()
     };
     assert_eq!(listed(&asked, &known, &evidence), refused(create::CAP));
     asked.cap = 3;
-    let uncertified = refused(create::UNCERTIFIED);
-    assert_eq!(listed(&asked, &known, &evidence), uncertified);
+    assert_eq!(listed(&asked, &known, &evidence), refused(create::CONTROL));
     known.card = Value::Null;
     assert_eq!(listed(&asked, &known, &evidence), Err(Decision::Unknown));
     known.address = supply().address;
@@ -638,8 +646,13 @@ fn a_certification_number_fits_every_rule_that_matched() {
     );
 
     let refused = |words: &str| Err(Decision::refused(words));
+    // A seller's draft may wait for its number, whatever the rules that matched ask of one.
+    let mut waiting = card(Value::Null);
+    waiting["conditionDescriptors"] = json!(["swirl"]);
     for none in [Value::Null, json!(""), json!(" \n")] {
-        assert_eq!(graded(card(none), &[]), refused(create::UNCERTIFIED));
+        for formats in [&[][..], &[(8, 10)]] {
+            assert_eq!(graded(card(none.clone()), formats), Ok(waiting.clone()));
+        }
     }
     for control in ["12\u{7}34", "\u{85}"] {
         assert_eq!(numbered(control, &[(1, 4)]), refused(create::CONTROL));
@@ -652,7 +665,7 @@ fn a_certification_number_fits_every_rule_that_matched() {
     let mut counted = card("12345678".into());
     counted["population"] = json!({ "populationAtGrade": -1, "populationHigher": null });
     assert_eq!(graded(counted, &[]), refused(create::POPULATION));
-    assert_eq!(graded(json!([]), &[]), refused(create::UNCERTIFIED));
+    assert_eq!(graded(json!([]), &[]), Err(Decision::Unknown));
     assert_eq!(graded(card(json!(12)), &[]), Err(Decision::Unknown));
 }
 
@@ -728,7 +741,7 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN_TS,
             "    case \"CreateListing\": {",
             "    case \"AcceptListingTargetPrice\": {",
-            0x28a7_e779_5701_dad3,
+            0x23ee_9c08_d8cf_60a0,
         ),
         (
             DOMAIN_TS,
@@ -740,13 +753,13 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN_TS,
             "function normalizeCertificationNumber(",
             end,
-            0xb268_4e2f_bca1_df00,
+            0xfdb6_e80b_8339_06d1,
         ),
         (
             DOMAIN_TS,
             "function normalizeGradedCardDetails(",
             end,
-            0xbd2d_0126_11a2_108a,
+            0xeffe_f9d2_f526_ec50,
         ),
         (
             RUNTIME_TS,
@@ -776,7 +789,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME_TS,
             "  async function commitListingCreation(",
             "\n  }\n",
-            0x1b6a_37c9_8d37_f7c1,
+            0xdfda_d5b3_c5cd_02f7,
         ),
         (
             RUNTIME_TS,
@@ -788,7 +801,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME_TS,
             "  async function createListingWithSource(",
             "  async function addListingPhotos(",
-            0xd160_19c6_c56c_04d8,
+            0x847f_f4b0_555b_ab3c,
         ),
         (
             RUNTIME_TS,
@@ -815,6 +828,11 @@ fn the_rules_are_the_incumbent_text() {
             0x75ef_073d_a69d_9309,
         ),
     ];
+    pinned(&pins);
+}
+
+/// Fails where a text between two of a file's has another hash than it is pinned at.
+fn pinned(pins: &[(&str, &str, &str, u64)]) {
     let changed: Vec<_> = pins
         .iter()
         .filter_map(|(text, from, to, pin): &(&str, &str, &str, u64)| {

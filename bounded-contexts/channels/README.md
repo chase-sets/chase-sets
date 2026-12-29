@@ -65,9 +65,15 @@ keeps it closed for ten seconds or longer. The connector's request budget spaces
 requests to each TCGplayer host either way. Every five minutes one order read
 lists only the orders waiting to ship, and their details are read before the
 rest, so a sale waits for neither a long first import nor the hourly pass. A
-connector that does not say `newOrders` keeps listing every order. While automatic
+connector that does not say `newOrders` keeps listing every order. TCGplayer lists
+three months of orders. One that sold here, left that list and was not cancelled,
+delivered or completed is read by its number once a day, at most 25 in a pass,
+until 120 days after its sale. While automatic
 sales are on, a connector that says `shipping` also answers how a waiting order
-ships and where to; one read without that answer is read once more. If the worker crashes before completion, the
+ships and where to; one read without that answer is read once more. A letter can
+carry the buyer's shipped message only to a connector that says
+`letterMessages`; every other connector is handed the same letter without it and
+still marks the order shipped. If the worker crashes before completion, the
 window holds through lease expiry plus at least a minute. Order rereads during
 recovery need a new window. The stricter staged and per-pull request pacing
 still applies within a dispatch.
@@ -228,12 +234,16 @@ composition never invoke this helper; it is not a production entrypoint.
   pause reads through the context-level `connectionHealth` service
 - Channel Reconciliation Runs, Drift Classification and Decisions, Missed-Sale
   Gaps, outbound kill-switch policy, bounded health observations and metrics
+- eBay Listing Looks: what someone changed on eBay itself on a listing Chase Sets
+  manages, and the seller's answer to it
 - Channel Action health-attention generations, independent resolution facts,
   and one shared Seller Desk contribution combining health and manual work
 - The public-key-backed TCGplayer connector extension identity and callback URI
 - Connector Pairing, connection-scoped operation authority, and safe connector request audit
 - Custom labels (SKUs) a seller confirms for eBay listings they already have, each
   sent once in an eBay Sell Feed file and followed until the listing shows it
+- Listing stock: the graded cards in a seller's eBay listings, each added to Inventory
+  with a request for a draft listing once the seller confirms its card, and what became of it
 - Channel Operation Feed claim/report and membership-independent write-only inbound admission
 
 A projection rebuild keeps rows that commands write and no event carries. Tracking
@@ -470,10 +480,9 @@ unknown versions report `upgrade-required` with zero writes or deletes, without
 normalizing retained bytes. Revision exhaustion refuses rather than wrapping.
 
 The slice-owned `extension-connector-scope-separation.db.test.ts` composes the
-real Auth connector OAuth service and Channels credential routes. It is listed
-in the unnumbered `test:db` and excluded by `test:unit`; Auth is an existing
-declared dependency used by this test, not a browser-domain dependency. It does
-not import a deployable or add an API/bootstrap test duplicate.
+real Auth connector OAuth service and Channels credential routes. Auth is an
+existing declared dependency used by this test, not a browser-domain dependency.
+It does not import a deployable or add an API/bootstrap test duplicate.
 
 `ChannelsServices.credentials` is server-only. Callers supply their transaction
 executor to create, replace, or rewrap a `ChannelCredentialEnvelope/v1`; custody
@@ -535,12 +544,13 @@ blocks until someone repairs it. A repeated event does nothing.
 The closure commits the account's row in `channels_ebay_closed_accounts` and
 deletes its authorization attempts, so a start is refused and a late callback finds
 no attempt. The disconnect deletes the grant, refresh schedule, order reads and
-lines, sale links, order attention and new-listing requests, and queued outbound
-work fails as `connection-disconnected`. In the same transaction the closure
+lines, sale links with their listing looks, order attention and new-listing requests,
+and queued outbound work fails as `connection-disconnected`. In the same transaction the closure
 deletes the seller's setup and listing checks and empties the seller identity,
 also for connections that were already disconnected. The custom labels a seller
-asked for go with the next clean-up of `channels.ebay-listing-labels`, about ten
-minutes later. Workers write only against a current binding or a lease they still
+asked for and the lists of graded cards they could add go with the next clean-up of
+`channels.ebay-listing-labels` and `channels.ebay-listing-stock`, about ten minutes
+later. Workers write only against a current binding or a lease they still
 hold, so late work changes nothing.
 
 Any eBay disconnect, by the seller or by closure, also forgets orders that are not
@@ -687,6 +697,14 @@ These TCGplayer records stay:
     difference the seller saw, so it never applies to a newer one. A listing
     leaves the list and the attention count once it is answered or a change to
     it is waiting to be sent.
+    An eBay connection has no such run. `channels.ebay-listing-comparison` reads each
+    managed listing about every six hours instead, up to 50 of one seller a minute, and
+    answers through the same two calls. Two looks in a row must agree before anything is
+    shown, so an edit on eBay that Chase Sets overwrites within those minutes is not
+    reported. A listing that ended on eBay is recorded as a listing check would record
+    it, listed under `ended` while it is still for sale here, and put back only by the
+    seller. One that is up again under another number holds its item back from new
+    listings until the seller's next listing check.
 11. Seller, health, and operator holds block outbound provider work only;
     eligible active/paused inline reconciliation still acquires bounded sales
     through the existing recorder. Its held completion is non-clean, retains
@@ -821,7 +839,7 @@ and exception text never enter pairing events or audit rows.
 ## Tests
 
 Run `pnpm --filter @chase-sets/channels run test:watch` for the watch-mode inner
-loop. Use `test:unit` for the finite non-database partition and `test:db` for the
-explicitly enrolled disposable-Postgres suites, including health replay, policy
-revision, generation interleavings, the complete day-after state matrix, and
-manual-sync projection rebuild and seed scenarios.
+loop. Use `test:unit` for the tests that need no database and `test:db` for every
+`*.db.test.ts` file, which need a disposable PostgreSQL. They include health
+replay, policy revision, generation interleavings, the complete day-after state
+matrix, and manual-sync projection rebuild and seed scenarios.

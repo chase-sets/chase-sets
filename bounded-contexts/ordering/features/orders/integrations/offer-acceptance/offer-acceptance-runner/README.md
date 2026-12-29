@@ -4,7 +4,7 @@ The opt-in `native-postgres` feature runs one leased pass, one leased recovery
 step or an operator's blocked-stream retry of either of Ordering's two offer
 acceptance reactions, on the shared runner's `run_fenced`, `recover_fenced` and
 `retry_fenced`. Both groups are at revision 1, and the native host registers
-each off unless a worker selects it:
+each off unless a worker selects it.
 
 - `ordering-marketplace-offer-acceptance`, the host's `offer-accept`, reads
   Marketplace into Ordering under the lease
@@ -20,26 +20,32 @@ A `marketplace.offer.accepted` fact is kept in
 offer in dollars then becomes the orders the incumbent's
 `createOrdersFromAcceptedOffer` and `createOrdersFromAcceptedOfferBatch` create:
 
-- An offer outside a batch is ordered at once. A batch is ordered by the fact
-  that completes its size. One without a size is ordered by each fact that
-  arrives until the order pages show it, so an offer that arrives after that is
-  never ordered, as with the incumbent. An offer or batch the order pages
-  already show is not ordered again.
-- A `checkout.sell-list.checkout-confirmed` fact ends each batch its line
-  outcomes name as unfinished. `offer-batch-end` records in
-  `ordering_ended_offer_batches` how many offers the sale accepted, leaving out
-  those Ordering holds in another currency, and orders the batch if that many
-  are here. A batch that is whole already, or that has ended before, is left as
-  it is.
-- Both groups take the batch's transaction lock (`lockAcceptedOfferBatch`)
-  before they read its rows, as the incumbents do, so either group may run on
-  either host. The target transaction runs under READ COMMITTED, so a fact that
-  waited for the lock reads what the other committed. A batch fact reads the
-  ended batch's count (`findEndedOfferBatchSize`) after the rows: with more
-  rows than the count the offer is ordered alone, as an offer outside a batch
-  is, with its offer id as the orders' source. Otherwise the count is the
-  batch's size, so whichever of the end and the last acceptance comes last
-  orders the batch.
+- An offer outside a batch is ordered at once. A batch is the recorded offers in
+  dollars of one seller that name one batch id and one size, and an offer that
+  names no size is a batch of one. An id may be used again, for another size or
+  another sale. The fact that brings a batch to its size orders it, with the
+  batch id as the orders' source. An offer beyond that is ordered alone, as an
+  offer outside a batch is, with its offer id as the source.
+- An offer the order pages already show an order for is not ordered again,
+  whatever its batch (`listOrderedAcceptedOffers`): an order from the offer or
+  its batch id, of the same buyer and seller, with a line on its listing whose
+  evidence snapshot was made at the same moment as the offer's. The others of
+  its batch are still ordered together. An offer without that moment is never
+  taken for ordered.
+- A `checkout.sell-list.checkout-confirmed` fact ends the seller's batches of
+  each id its line outcomes name as unfinished. `offer-batch-end` records in
+  `ordering_ended_offer_batches`, under `<seller account>/<batch id>`, how many
+  offers the sale accepted, leaving out those Ordering holds in another
+  currency. It then orders each batch of that id that holds that many and was
+  not whole. It leaves everything as it is when a whole batch holds an offer of
+  the sale, or when the id has ended before for that seller.
+- Both groups take the transaction lock of the batch id
+  (`lockAcceptedOfferBatch`) before they read its rows, as the incumbents do, so
+  either group may run on either host. The target transaction runs under READ
+  COMMITTED, so a fact that waited for the lock reads what the other committed.
+  A batch fact reads the ended batch's count (`findEndedOfferBatchSize`) after
+  the rows. A count smaller than the batch's size takes its place, so whichever
+  of the end and the last acceptance comes last orders the batch.
 - The listing, its item at the version the seller accepted against and that
   item's holds have to be here first. While they are not, a fact less than
   fifteen minutes old holds the whole group, as it does the incumbent's, and an
@@ -48,13 +54,26 @@ offer in dollars then becomes the orders the incumbent's
 - Every offer is checked and priced before anything is claimed: the committed
   listing, its supply, the buyer's purchase limits, and the fee the seller
   accepted, which has to be the one its terms give.
+- A committed listing is already sold, so neither its status nor its seller's
+  counts. One with nothing left to order, or whose inputs never came, is
+  refused with the incumbent's message, which names the listing and why
+  (`explainUnavailableCommittedListing`).
 - Offers then group by buyer and address, and each group by seller and origin.
-  Each order claims a place under its seller's Order Capacity. One seller
-  without room fails the whole fact.
+  Each order claims a place under its seller's Order Capacity, over their cap
+  too (`mayExceedCap`): an accepted offer is a binding sale. The claims count
+  for the carts beside them, which the incumbent refuses at the cap.
 - Each order appends `ordering.order.created` and
   `ordering.order.line-item-amounts-published` at the start of its own stream,
   with the fact's tenant, audit and trace. A claim that reaches a seller's cap
-  appends their `ordering.seller-capacity.reached`.
+  appends their `ordering.seller-capacity.reached`, and one beyond it no more.
+  The places Marketplace reserved for the source in
+  `ordering_offer_order_admissions` become `used` with the claims, also for a
+  seller who has no cap any more.
+
+For single-card blueprints, the plan reads the optional Catalog printing label
+once before claiming stock. A nonblank label is copied unchanged as
+`cardVariant`; missing, unknown, non-text or other-blueprint values leave that
+field out and do not hold the reaction.
 
 The row, the claims, every event and head, the ledger row and the checkpoint
 commit together or not at all. The plan is `src/plan.rs`, `src/order.rs`,
@@ -75,6 +94,9 @@ tax itself.
 - The postage policy and the shipping rates are read in the fact's transaction.
   The incumbent keeps the rates in a cache, so for as long as an entry lives an
   order of its may still carry rates an operator has replaced.
+- Only the refusals of a committed listing carry the incumbent's message in
+  `event_projection_poison_events`. Every other one has the runner's fixed
+  text, as each row of `event_subscription_applications` has.
 - A wait for inputs is reported as a failed pass, `page refused` in the fixture.
   It reads like any other stall until the inputs arrive or the fact is fifteen
   minutes old.
@@ -85,6 +107,8 @@ tax itself.
   stalls the group rather than end a batch JavaScript would name or count by
   its text. An outcome that is null, or outcomes that are no list, quarantine
   the sale's stream as they do the incumbent's. No current source writes any.
+- An offer in a batch whose seller is not text, or a sale that ends one without
+  naming its seller as text, stalls the group. No current source writes either.
 - An id that is not text, or a stored value the plan does not read as
   JavaScript would, stalls the group: a postage policy or a listing's measure
   without its members, or a grading company that is an object. No current source
@@ -109,7 +133,13 @@ clock for the word now. It covers:
 
 - single offers with a trace, in another currency, with every optional member
   left out, by parcel under a capped fee, already ordered, and accepted twice
-- batches over buyers, addresses, sellers and origins, and without a size
+- batches over buyers, addresses and origins, one id used by two sellers, and
+  without a size
+- a batch id used again, with the order pages behind and current: single offers,
+  an offer beyond a batch, two sizes, two sellers, an early end after a single
+  offer and before its own, an end that orders two sizes, another seller's end,
+  an offer whose id is another seller's batch id, one buyer's offers on one
+  listing delivered again, and an end whose row is gone
 - batches whose sale ended, both groups native against both incumbents: the
   part accepted and an offer that arrives later, an end before any offer of
   its batch, an end that counts no offer, the acceptance that completes an
@@ -123,8 +153,13 @@ clock for the word now. It covers:
 - handback in both directions, commit notifications, and a lost recovery marker
   and an operator's rebuild, which order nothing again
 - each input a fact waits for, and the overdue ones, alone and in a batch
-- purchase limits from pages and claims, and a seller at their cap
-- each refusal, a deferred fact, and retries that stay blocked and that order
+- purchase limits from pages and claims, and a seller who reaches their cap and
+  passes it, alone and in a batch, with carts beside them still refused
+- the reserved places those orders use, an expired one and one of a seller with
+  no cap among them, and the ones of another source and of another seller, which
+  stay
+- each refusal with the message of a committed listing's, a deferred fact, and
+  retries that stay blocked and that order
 - a ledger write that fails after the appends and rolls everything back
 - generated offers and batches under a stored postage policy and stored rates
 
@@ -148,8 +183,10 @@ Beside the grants every group needs, the target role of either needs:
 - SELECT, INSERT and UPDATE on `ordering_offer_acceptance_inputs` and
   `ordering_seller_order_capacity_inputs`, and SELECT and INSERT on
   `ordering_seller_open_order_claims` and `ordering_ended_offer_batches`
+- SELECT and UPDATE on `ordering_offer_order_admissions`
 - SELECT on `ordering_market_listing_inputs`, `ordering_inventory_item_inputs`,
   `ordering_inventory_hold_inputs`, `ordering_inventory_pending_hold_claims`,
   `ordering_order_pages`, `ordering_order_line_pages`,
-  `ordering_listing_purchase_limit_claims`, `ordering_postage_policy_pages` and
+  `ordering_listing_purchase_limit_claims`, `ordering_postage_policy_pages`,
+  `ordering_catalog_card_variants` and
   `platform_policy_documents`

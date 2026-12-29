@@ -38,6 +38,7 @@ use super::integrations_page::{
     Banner, Blockers, Cell, Counts, Empty, Evidence, Module, Pairs, Pill, Shell, maybe_when, state_label, when,
 };
 use super::job_status_filter::JobStatusFilter;
+use super::sync_batches::Carried;
 use crate::{
     catalog::{
         api::AliasReview,
@@ -48,6 +49,7 @@ use crate::{
             StageState, SyncInput, SyncRun, UnitInput, UnitState, WorksetUnit, at, with_query,
         },
         integrations,
+        sync_batches::{BatchInput, url::SyncBatches},
         views::AliasReviewPart,
     },
     text::{Cat, Pilot},
@@ -602,12 +604,23 @@ fn SyncModule<'a>(t: Cat, p: Pilot, model: &'a Daily, context: &'a str, manage: 
     let sync = &model.catalog_sync;
     let scope = &sync.scope;
     let none = || p.integrations_sync_not_selected().to_owned();
-    let start = manage && sync_startable(model);
+    // A set that names no form syncs the units of every form it has.
+    let form = match (&scope.product_form, &scope.product_domain) {
+        (Some(form), _) => form.clone(),
+        (None, Some(_)) => p.integrations_sync_form_any().to_owned(),
+        (None, None) => none(),
+    };
+    let startable = manage && sync_startable(model);
+    // A unit that would spend credits is left to a batch. A set with no other unit has nothing to start here.
+    let left_to_batch = sync.preview.units.iter().any(|u| u.needs_credit_limit);
+    let only_batch =
+        left_to_batch && sync.preview.units.iter().filter(|u| u.eligibility == "eligible").all(|u| u.needs_credit_limit);
+    let start = startable && !only_batch;
     let selected = sync.preview.units.iter().filter(|u| u.selected && u.eligibility == "eligible").count();
     let left = [
         (p.integrations_sync_scope(), scope.label.clone()),
         (p.integrations_sync_domain(), scope.product_domain.clone().unwrap_or_else(none)),
-        (p.integrations_sync_form(), scope.product_form.clone().unwrap_or_else(none)),
+        (p.integrations_sync_form(), form),
         (p.integrations_sync_language(), scope.language_code.clone().unwrap_or_else(none)),
     ];
     let right = [
@@ -626,6 +639,12 @@ fn SyncModule<'a>(t: Cat, p: Pilot, model: &'a Daily, context: &'a str, manage: 
     let selected_text = t.wb_sync_selected(selected).to_string();
     let action = at(&daily::url::Sync.href(), context);
     let f = SyncInput::FIELDS;
+    let read_at = jiff::Timestamp::now().to_string();
+    // A batch holds the credits an import spends against a limit; the sync form has none, so the API
+    // refuses a sync that would spend them.
+    let spends = left_to_batch || !estimate.credit_consuming_providers.is_empty();
+    let batch =
+        scope.reference.scope_record_id.as_deref().filter(|_| spends && startable).map(|id| BatchInput::for_scopes(&[id]));
     let status = state_label(&sync.status);
     html! {
         <Module
@@ -640,7 +659,8 @@ fn SyncModule<'a>(t: Cat, p: Pilot, model: &'a Daily, context: &'a str, manage: 
                 <Pairs items={&left} />
                 <Pairs items={&right} />
             </div>
-            if !sync.action.blockers.is_empty() {
+            // With only units for a batch, "choose a unit" would name a step this form does not offer.
+            if !(sync.action.blockers.is_empty() || (only_batch && startable)) {
                 <Blockers t={t} blockers={&sync.action.blockers} />
             }
             <div class={FoilPanel { density: Density::Work }} data-catalog-sync-cost-preview="true">
@@ -702,6 +722,7 @@ fn SyncModule<'a>(t: Cat, p: Pilot, model: &'a Daily, context: &'a str, manage: 
                                         let eligibility = state_label(&unit.eligibility);
                                         let role = state_label(&unit.role);
                                         let requirement = state_label(&unit.requirement);
+                                        let reason = (unit.needs_credit_limit && eligible).then(|| format!("sync-credits-{key}"));
                                         <tr data-catalog-sync-participation-row="true" data-catalog-sync-participation-unit={key}>
                                             <td>
                                                 <CellLabel>{t.wb_sync_table_sync()}</CellLabel>
@@ -715,8 +736,12 @@ fn SyncModule<'a>(t: Cat, p: Pilot, model: &'a Daily, context: &'a str, manage: 
                                                         value={key}
                                                         checked={unit.selected && eligible}
                                                         disabled={!eligible || !start}
+                                                        aria-describedby={reason.as_deref()}
                                                     >
                                                 </Checkbox>
+                                                if let Some(id) = &reason {
+                                                    <small id={id} class={Muted}>{p.integrations_sync_needs_batch()}</small>
+                                                }
                                             </td>
                                             <td>
                                                 <CellLabel>{t.wb_sync_table_provider_unit()}</CellLabel>
@@ -743,6 +768,11 @@ fn SyncModule<'a>(t: Cat, p: Pilot, model: &'a Daily, context: &'a str, manage: 
                             </table>
                         </Table>
                     </div>
+                    <input type="hidden" name={f.previewed_at} value={&read_at}>
+                    <Checkbox label={p.integrations_sync_import_again()}>
+                        <input type="checkbox" name={f.import_again} value="true" disabled={!start}>
+                    </Checkbox>
+                    <small class={Muted}>{p.integrations_sync_import_again_note()}</small>
                 }
                 <div class={Row}>
                     <button
@@ -754,6 +784,25 @@ fn SyncModule<'a>(t: Cat, p: Pilot, model: &'a Daily, context: &'a str, manage: 
                     </button>
                 </div>
             </form>
+            if let Some(batch) = &batch {
+                <form method="post" action={SyncBatches::default().href()} class={Stack} data-catalog-sync-credit-batch>
+                    <p class={Muted}>{p.integrations_sync_batch_credits()}</p>
+                    <Carried input={batch} />
+                    <Checkbox label={p.integrations_sync_import_again()}>
+                        <input type="checkbox" name={BatchInput::FIELDS.import_again} value="true">
+                    </Checkbox>
+                    <div class={Row}>
+                        <button
+                            type="submit"
+                            class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}
+                            name={BatchInput::FIELDS.intent}
+                            value="preview"
+                        >
+                            {p.integrations_sync_batch_preview()}
+                        </button>
+                    </div>
+                </form>
+            }
         </Module>
     }
 }
@@ -802,7 +851,12 @@ fn RunProgress<'a>(t: Cat, p: Pilot, run: &'a SyncRun) -> impl Render {
                         <tbody>
                             for child in &run.child_jobs {
                                 let state = state_label(&child.status);
-                                let link = state_label(&child.sync_run_link_state);
+                                // The job named here is the earlier import: this run asked nobody.
+                                let link = if child.sync_run_link_state == "reused-settled-child-job" {
+                                    p.integrations_sync_run_skipped().to_owned()
+                                } else {
+                                    state_label(&child.sync_run_link_state)
+                                };
                                 let job = child.child_job_id.as_deref().unwrap_or(p.integrations_sync_run_no_child());
                                 <tr data-catalog-sync-run-child={&child.unit_key}>
                                     <td>

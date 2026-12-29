@@ -238,10 +238,12 @@ export const doksWorkerPickerHostEnv = [
 // the market trades group opens the most, one session for each of its six sources. Every worker already binds
 // Settlement for its own startup step.
 //
-// Last come Catalog's scope registry and the read models left in Ordering, Payments, Settlement, Fulfillment and
+// After them come Catalog's scope registry and the read models left in Ordering, Payments, Settlement, Fulfillment and
 // Platform Operations, which need no new binding. Their censuses came back clean in both environments by 2026-12-24.
-// None reads more than four sources. The payment page is left out: production's has a blocked stream, so its rebuild
-// cannot finish, and the host runs no pass of a group until it does.
+// None reads more than four sources.
+//
+// Last come the read models of Channels and Public Presence, on a binding each, then ten more that need no further
+// binding. Their censuses came back clean in both environments by 2026-12-29.
 export const doksProductionNativeProjectionGroups = [
   "allocation",
   "storage-location",
@@ -353,6 +355,7 @@ export const doksProductionNativeProjectionGroups = [
   "ordering-account",
   "review-opp",
   "money-timeline",
+  "payment-page",
   "policy-payments",
   "dispute-evidence",
   "payment-orders",
@@ -383,6 +386,24 @@ export const doksProductionNativeProjectionGroups = [
   "reported-content",
   "appeal-interest",
   "compliance-sales",
+  "item-facts",
+  "channel-connect",
+  "sync-run",
+  "policy-channels",
+  "waitlist",
+  "policy-presence",
+  // Read models that write what they keep, except that wallets queues notices of adjustments and support-return queues
+  // return label requests for the TypeScript job.
+  "wallets",
+  "cart-picture",
+  "listing-picture",
+  "policy-terms",
+  "seller-evidence",
+  "channel-catalog",
+  "channel-stock",
+  "channel-listing",
+  "channel-state",
+  "support-return",
 ];
 export const doksProductionWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
@@ -401,23 +422,69 @@ export const doksProductionWorkerNativeGroupsEnv = [
     "BOOTSTRAP_DATABASE_URL_PLATFORM_OPERATIONS",
     "BOOTSTRAP_DATABASE_URL_AUTHENTICITY",
     "BOOTSTRAP_DATABASE_URL_PRICING",
+    "BOOTSTRAP_DATABASE_URL_CHANNELS",
+    "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE",
   ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
-// Staging hands the host the same groups and the payment page, then the read models of Channels and Public Presence,
-// on a binding each. It listed these and the last groups above all at once, with ten scheduled jobs, for part of
-// 2026-12-24, while a large Catalog import ran, but its worker then ran out of CPU and a release waited too long for
-// search. The cutover runbook says what must hold before each step.
+// Staging hands the host the same groups, then groups that queue notifications or append events. It listed 147
+// groups at once, with ten scheduled jobs, for part of 2026-12-24, while a large Catalog import ran, but its worker then
+// ran out of CPU and a release waited too long for search. The cutover runbook says what must hold before each step.
 export const doksStagingNativeProjectionGroups = [
-  ...doksProductionNativeProjectionGroups.flatMap((group) =>
-    group === "policy-payments" ? ["payment-page", group] : [group],
-  ),
-  "item-facts",
-  "channel-connect",
-  "sync-run",
-  "policy-channels",
-  "waitlist",
-  "policy-presence",
+  ...doksProductionNativeProjectionGroups,
+  // Groups that queue notifications to people. Staging sends real email.
+  "fraud-alert",
+  "order-email",
+  "payout-email",
+  "payment-email",
+  "refund-email",
+  "shipment-email",
+  "support-email",
+  "waitlist-email",
+  "alert-notify",
+  // Reactions that append events, and append nothing for a fact they have already followed.
+  "hold-reaction",
+  "scoring-reaction",
+  "moderate-review",
+  "moderate-listing",
+  "moderate-profile",
+  "founder-number",
+  "founders-window",
+  "payout-hold",
+  // Order pages, the stock Ordering counts, and the reactions that move an order along.
+  "order-page",
+  "ship-cancel",
+  "listing-supply",
+  "support-cancel",
+  "reserve-outcome",
+  "payment-capture",
+  // Who may review an order, and the notices of it. The first three rewrite the same rows and are listed together.
+  "review-orders",
+  "review-ships",
+  "review-support",
+  "review-notice",
+  // Support and feedback cases, what a closed account leaves in Channels, and when an eBay setup is checked again.
+  "case-opening",
+  "hold-facts",
+  "evidence-erasure",
+  "ebay-setup",
+  // Shipments of orders, and what a shipment changes in a support case or in stock.
+  "order-source",
+  "fraud-hold",
+  "group-admission",
+  "shipment-source",
+  "collision-case",
+  "returned-stock",
+  "recovered-intake",
+  // Orders of other channels, and what those channels are told about them.
+  "channel-order",
+  "channel-shipped",
+  "shipped-outcome",
+  // Sellers who owe money, buyers' saved payment methods and the offers that need one, and managed offers.
+  "balance-pause",
+  "buyer-instrument",
+  "instrument-check",
+  "offer-work",
 ];
 // Staging also hands the host the scheduled jobs of Marketplace, Settlement and Pricing that ask nobody outside the
 // databases and need no binding beyond those of the groups above.
@@ -433,21 +500,18 @@ export const doksStagingNativeJobs = [
   "settlement.account-linkage-closer",
   "pricing.market-rollups-closer",
 ];
+// Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
+export const doksWorkerNativeIdleCheckEnv = [{ name: "WORKER_NATIVE_IDLE_CHECK", value: "native" }];
 export const doksStagingWorkerNativeGroupsEnv = [
   ...doksProductionWorkerNativeGroupsEnv.map((entry) =>
     entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
       ? { ...entry, value: doksStagingNativeProjectionGroups.join(",") }
       : entry,
   ),
-  // The databases only staging's own steps read or write.
-  ...["BOOTSTRAP_DATABASE_URL_CHANNELS", "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE"].map((name) => ({
-    name,
-    secret: true,
-    secretKey: name,
-  })),
   { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
-  // Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
-  { name: "WORKER_NATIVE_IDLE_CHECK", value: "native" },
+  ...doksWorkerNativeIdleCheckEnv,
+  // The host polls, admits and recovers those groups itself over the same reads. It needs the idle check above.
+  { name: "WORKER_NATIVE_SCHEDULER", value: "native" },
 ];
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump
@@ -513,6 +577,7 @@ export const nativeApiContexts = {
 const listingPhotoSettings = ["CATALOG_ASSET_PUBLIC_BASE_URL", "CHASE_SETS_RUNTIME_PROFILE"];
 const nativeApiContextSettings = {
   checkout: ["STRIPE_PUBLISHABLE_KEY"],
+  discovery: ["DISCOVERY_SEARCH_EMBEDDINGS"],
   ordering: listingPhotoSettings,
   payments: ["STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
 };
@@ -594,6 +659,8 @@ export const doksStagingApiOverrides = {
     PROJECTION_INLINE_APPLY_ENABLED: "true",
     // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
     CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
+    // The native host takes the same value. Production waits for staging's before and after readings.
+    READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: "true",
   },
   resources: {
     requests: {
@@ -758,12 +825,12 @@ export function buildPlatformHelmValues(options = {}) {
   );
   if (options.deploymentEnvironment === "production" || options.deploymentEnvironment === "preview") {
     // Preview releases run category and search only; production also hands the host the picker and
-    // its shared groups, as staging does.
+    // its shared groups and lets them rest on the host's idle check, as staging does.
     const hostEnv = [
       ...doksWorkerCategoryHostEnv,
       ...doksWorkerSearchHostEnv,
       ...(options.deploymentEnvironment === "production"
-        ? [...doksWorkerPickerHostEnv, ...doksProductionWorkerNativeGroupsEnv]
+        ? [...doksWorkerPickerHostEnv, ...doksProductionWorkerNativeGroupsEnv, ...doksWorkerNativeIdleCheckEnv]
         : []),
     ];
     components["platform-worker"] = {

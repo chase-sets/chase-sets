@@ -97,7 +97,7 @@ export const platformOperationsEnglishTranslations = {
   "platformOperations.offerEconomics.cumulativeListingsCreated": "Cumulative listings created",
   "platformOperations.offerEconomics.cumulativeTradeCount": "Cumulative trades",
   "platformOperations.offerEconomics.description":
-    "The founders 0%-locked-fee cohort's listing volume, realized GMV share of the platform, and foregone-fee estimate against the published standard schedule -- the substantiation source for public campaign claims about fees (#4075).",
+    "What sellers with the locked 0% founders fee have listed and sold, their share of platform sales, and the fees given up compared with the standard schedule. Use these figures to back public claims about fees.",
   "platformOperations.offerEconomics.eyebrow": "Campaign Economics",
   "platformOperations.offerEconomics.foregoneFeeEstimate": "Foregone fee estimate",
   "platformOperations.offerEconomics.listingsCreated": "Listings created",
@@ -114,7 +114,7 @@ export const platformOperationsEnglishTranslations = {
   "platformOperations.offerEconomics.protectionReserveOverage": "Overage-funded",
   "platformOperations.offerEconomics.protectionReserveReversals": "Refund reversals",
   "platformOperations.offerEconomics.protectionReserveCoveredOrders": "Covered orders",
-  "platformOperations.offerEconomics.protectionReservePending": "Pending #4098",
+  "platformOperations.offerEconomics.protectionReservePending": "Not available yet",
   "platformOperations.offerEconomics.sellThroughEmptyDescription": "No locked listings in this window yet.",
   "platformOperations.offerEconomics.sellThroughEmptyTitle": "No sell-through data yet",
   "platformOperations.offerEconomics.sellThroughRate": "Cumulative sell-through",
@@ -395,7 +395,12 @@ export const platformOperationsEnglishTranslations = {
   "platformOperations.reportedContent.actionLabel.withdrawReview": "withdraw review",
   "platformOperations.reportedContent.actionLabel.withdrawReviewReply": "withdraw reply",
   "platformOperations.reportedContent.actionNote": "Action note",
+  "platformOperations.reportedContent.actionOutdated":
+    "{action} was refused. {person} chose {latest} at {timestamp}, after you opened this page. Read the latest action, then choose again if you still want this one.",
   "platformOperations.reportedContent.actionRefused": "{action} was refused. {reason}",
+  "platformOperations.reportedContent.actionUnconfirmed":
+    "We don't know if {action} was saved. If it was, this page can take a moment to show it. Check the page again before you send it again.",
+  "platformOperations.reportedContent.actionUnconfirmedCheck": "Check in a new tab",
   "platformOperations.reportedContent.allStatuses": "All statuses",
   "platformOperations.reportedContent.allTargets": "All targets",
   "platformOperations.reportedContent.applyFilters": "Apply filters",
@@ -419,6 +424,9 @@ export const platformOperationsEnglishTranslations = {
   "platformOperations.reportedContent.filters": "Filters",
   "platformOperations.reportedContent.firstReported": "First reported",
   "platformOperations.reportedContent.lastAction": "Latest moderation action: {action} at {timestamp}",
+  "platformOperations.reportedContent.lastActionNoNote": "No note was added.",
+  "platformOperations.reportedContent.lastActionNote": "Note: {note}",
+  "platformOperations.reportedContent.lastActionPerson": "Chosen by: {person}",
   "platformOperations.reportedContent.lastReported": "Last reported",
   "platformOperations.reportedContent.metaTitle": "Reported Content | Chase Sets Admin",
   "platformOperations.reportedContent.needsReview": "Needs review",
@@ -427,6 +435,8 @@ export const platformOperationsEnglishTranslations = {
   "platformOperations.reportedContent.open": "Open",
   "platformOperations.reportedContent.openMarketplaceTarget": "Open marketplace target",
   "platformOperations.reportedContent.ownerAccount": "Owner account",
+  "platformOperations.reportedContent.personUnknown": "Unknown person",
+  "platformOperations.reportedContent.personYou": "You",
   "platformOperations.reportedContent.queue": "Moderation queue",
   "platformOperations.reportedContent.queueItem": "Queue item",
   "platformOperations.reportedContent.reason": "Reason",
@@ -463,6 +473,7 @@ export const platformOperationsEnglishTranslations = {
   "platformOperations.riskAlerts.action.acknowledge": "Acknowledge",
   "platformOperations.riskAlerts.action.requestManualPayoutReview": "Request manual payout review",
   "platformOperations.riskAlerts.actionNote": "Action note",
+  "platformOperations.riskAlerts.actionNoteLimit": "Up to {count} characters.",
   "platformOperations.riskAlerts.alertKind": "Alert kind",
   "platformOperations.riskAlerts.allKinds": "All kinds",
   "platformOperations.riskAlerts.allStatuses": "All statuses",
@@ -619,6 +630,7 @@ export const platformOperationsEnglishTranslations = {
   "platformOperations.operationsAttention.source.supportRequestDeadline": "Support case",
   "platformOperations.operationsAttention.source.platformFeedbackUnreviewed": "Platform feedback",
   "platformOperations.operationsAttention.source.orderPaymentOverdue": "Unpaid order",
+  "platformOperations.operationsAttention.source.paymentFraudSignal": "Fraud signal",
   "platformOperations.operationsAttention.summary.poisonEvent":
     "Poison event {eventType} on {projectionKey} (retried {retryCount})",
   "platformOperations.operationsAttention.summary.blockedStream":
@@ -630,4 +642,14 @@ export const platformOperationsEnglishTranslations = {
   "platformOperations.operationsAttention.summary.feedbackUnreviewed": "Unreviewed {topic} feedback",
   "platformOperations.operationsAttention.summary.orderPaymentOverdue":
     "Order {reference} is unpaid past its payment deadline. Its items stay reserved until the payment is settled or the order is cancelled.",
+  "platformOperations.operationsAttention.summary.fraudWarning":
+    "Fraud warning on payment {payment}, orders: {orders}. Stop any shipment that has not left and check whether the payment was refunded.",
+  "platformOperations.operationsAttention.summary.fraudReviewOpened":
+    "Fraud review opened on payment {payment}, orders: {orders}. Hold any shipment that has not left until the review closes.",
+  "platformOperations.operationsAttention.summary.fraudSignalUnreadable":
+    "A fraud signal could not be read. Give engineering its event reference: {event}. Until then, look for new warnings and reviews in the payment processor's dashboard.",
+  "platformOperations.operationsAttention.summary.fraudSignalsIncomplete":
+    "Only the newest fraud signals are listed. Older ones, including reviews that are still open, may be missing. Check the payment processor's dashboard for them.",
+  "platformOperations.operationsAttention.summary.fraudReviewClosed":
+    "Fraud review closed on payment {payment}, orders: {orders}. Check the result with the payment processor before shipping.",
 } as const;

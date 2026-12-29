@@ -1,4 +1,5 @@
 import type { AccountId, OrderId, ReviewId } from "@chase-sets/primitives/typed-ids";
+import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 
 export type ReviewStatus = "active" | "withdrawn";
 export type ReviewRole = "buyer" | "seller";
@@ -69,7 +70,7 @@ export function assert(condition: unknown, message: string): asserts condition {
 }
 
 export function assertNever(value: never): never {
-  throw new ReputationDomainError(`Unhandled variant: ${JSON.stringify(value)}`);
+  throw new ReputationDomainError(unhandledVariantMessage(value));
 }
 
 export function normalizeRequiredText(value: string, message: string): string {

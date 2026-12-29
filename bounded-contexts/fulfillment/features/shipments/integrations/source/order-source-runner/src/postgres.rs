@@ -1,5 +1,6 @@
 use crate::{
-    LINES_SQL, ORDER_SQL, PAGE_SQL, REPLAY, Signal, Statement, Stop, bind, creation, plan,
+    LINES_SQL, ORDER_SQL, REPLAY, SHIPMENT_SQL, SHIPMENTS_SQL, Signal, Statement, Stop, bind,
+    creation, plan,
     shipment::{self, Cancel, Shipment},
     text,
 };
@@ -131,7 +132,7 @@ async fn create(
         one_tenant(handler, &context, &stream, &history).await?;
         return shipment.belongs_to(order).map_err(stopped);
     }
-    if page(handler, order).await?.is_some() {
+    if has_shipment(handler, order).await? {
         return Ok(());
     }
     let values = vec![bind(order).map_err(stopped)?];
@@ -160,20 +161,28 @@ async fn create(
     handler.append(&context, &stream, 0, &[event]).await
 }
 
-/// `cancelShipmentForCancelledOrder`: the order's shipment is cancelled, or
-/// keeps a conflict for its seller once it is being packed or grouped.
+/// `cancelShipmentForCancelledOrder`: each of the order's shipments is cancelled,
+/// or keeps a conflict for its seller once it is being packed or grouped. One that
+/// cannot be decided takes back what the fact did to the others.
 pub async fn cancel(handler: &mut Handler<'_>, signal: &Cancel<'_>) -> Result<(), Error> {
-    let Some(id) = page(handler, signal.order).await? else {
-        return Ok(());
-    };
-    let stream = shipment::stream(&id);
-    let history = handler.target_stream(&stream).await?;
+    for id in shipments(handler, signal.order).await? {
+        cancel_one(handler, &shipment::stream(&id), signal).await?;
+    }
+    Ok(())
+}
+
+async fn cancel_one(
+    handler: &mut Handler<'_>,
+    stream: &str,
+    signal: &Cancel<'_>,
+) -> Result<(), Error> {
+    let history = handler.target_stream(stream).await?;
     let Some(last) = history.last() else {
         return Err(Error::Handler);
     };
     let context = handler.source_context().await?;
     let shipment = Shipment::fold(&history).map_err(stopped)?;
-    one_tenant(handler, &context, &stream, &history).await?;
+    one_tenant(handler, &context, stream, &history).await?;
     shipment.belongs_to(signal.order).map_err(stopped)?;
     let Some(decision) = shipment.cancel(signal).map_err(stopped)? else {
         return Ok(());
@@ -183,18 +192,36 @@ pub async fn cancel(handler: &mut Handler<'_>, signal: &Cancel<'_>) -> Result<()
         payload: decision.payload,
     };
     handler
-        .append(&context, &stream, last.version, &[event])
+        .append(&context, stream, last.version, &[event])
         .await
 }
 
-/// The order's shipment by its page.
-async fn page(handler: &mut Handler<'_>, order: Option<&Value>) -> Result<Option<String>, Error> {
+/// Whether a shipment of the order was ever created. It reads in the pass's own
+/// transaction, so it sees one that an earlier fact of the page appended.
+async fn has_shipment(handler: &mut Handler<'_>, order: Option<&Value>) -> Result<bool, Error> {
     let values = vec![bind(order).map_err(stopped)?];
-    let sql = PAGE_SQL;
+    let sql = SHIPMENT_SQL;
     let rows = run(handler, &Statement { sql, values }).await?;
-    rows.first()
-        .map(|row| row.try_get(0).map_err(|_| Error::State))
-        .transpose()
+    let Some(row) = rows.first() else {
+        return Ok(false);
+    };
+    let id: Option<String> = row.try_get(0).map_err(|_| Error::State)?;
+    // The incumbent asks whether the id is truthy.
+    Ok(id.is_some_and(|id| !id.is_empty()))
+}
+
+/// The id of every shipment ever created for the order, in the pass's own
+/// transaction. A creation that names none is `null`, as the incumbent writes it
+/// into the stream's name, and no shipment has that stream.
+async fn shipments(handler: &mut Handler<'_>, order: Option<&Value>) -> Result<Vec<String>, Error> {
+    let values = vec![bind(order).map_err(stopped)?];
+    let sql = SHIPMENTS_SQL;
+    let rows = run(handler, &Statement { sql, values }).await?;
+    let id = |row: &Row| {
+        let id: Option<String> = row.try_get(0).map_err(|_| Error::State)?;
+        Ok(id.unwrap_or_else(|| "null".into()))
+    };
+    rows.iter().map(id).collect()
 }
 
 const FOREIGN: &str = "SELECT EXISTS (SELECT FROM event_store_events WHERE stream_id = $1 AND stream_version <= $2::bigint AND (tenant_id = '' OR tenant_id <> $3))";

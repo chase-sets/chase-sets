@@ -1,6 +1,7 @@
 import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
+import { isCalendarDate } from "@chase-sets/primitives/iso-utc-timestamp";
 import type { OpsGranularity } from "./ops-contracts";
 import type { OpsDashboardServices } from "./ops-runtime";
 
@@ -21,7 +22,9 @@ function requireActor(c: { get(key: "actor"): AuthenticatedApiEnv["Variables"]["
     return {
       actor: null,
       response: new Response(
-        JSON.stringify({ error: { code: "authorization_forbidden", message: t("experience.api.forbidden") } }),
+        JSON.stringify({
+          error: { code: "authorization_forbidden", message: t("experience.api.ops.dashboard.forbidden") },
+        }),
         { status: 403, headers: { "Content-Type": "application/json" } },
       ),
     };
@@ -55,6 +58,9 @@ export function createOpsDashboardRoutes(services: OpsDashboardServices) {
     const access = requireActor(c);
     if (access.response) return access.response;
     const to = c.req.query("to") ?? todayUtc();
+    if (!isCalendarDate(to) || !isCalendarDate(c.req.query("from") ?? to)) {
+      return c.json({ error: { code: "validation_failed", message: t("experience.api.calendar.days.invalid") } }, 400);
+    }
     const from = c.req.query("from") ?? daysAgoUtc(29, new Date(to));
     const [summary, liquidity, topCatalogItems] = await Promise.all([
       services.getPlatformKpiSummary({ from, to }),
@@ -69,6 +75,9 @@ export function createOpsDashboardRoutes(services: OpsDashboardServices) {
     if (access.response) return access.response;
     const granularity = normalizeGranularity(c.req.query("granularity"));
     const to = c.req.query("to") ?? todayUtc();
+    if (!isCalendarDate(to) || !isCalendarDate(c.req.query("from") ?? to)) {
+      return c.json({ error: { code: "validation_failed", message: t("experience.api.calendar.days.invalid") } }, 400);
+    }
     const from =
       c.req.query("from") ??
       daysAgoUtc(granularity === "monthly" ? 364 : granularity === "weekly" ? 119 : 29, new Date(to));

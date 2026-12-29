@@ -1,6 +1,7 @@
 import { beforeAll, beforeEach, vi } from "vitest";
 import { createPostgresEventStore, eventCorePostgresSchemaSql } from "@chase-sets/event-core-postgres";
 import { credentialDatabase } from "../../credentials/tests/db-support";
+import { createChannelsEventStore } from "../../connections/api/owner-epochs";
 import { channelConnectionSchemaSql } from "../../connections/read-model/schema";
 import { connectorFeedSchemaSql } from "../../connector-feed/read-model/schema";
 import { outboundSyncSchemaSql } from "../../outbound-sync/read-model/schema";
@@ -52,7 +53,7 @@ export function fixture(suffix: string) {
     channels_ebay_oauth_attempts,channels_ebay_disconnect_records,channels_ebay_seller_bindings,
     channels_connection_credentials,channels_ebay_account_deletion_receipts,channel_connections,channel_connector_pairings,
     channels_ebay_order_reads,channels_ebay_order_lines,channels_ebay_shipments,channels_ebay_sale_links,channel_order_attention,
-    channels_ebay_new_listings,channels_ebay_label_runs,channels_ebay_listing_labels,channels_ebay_listing_checks,channels_ebay_seller_setup,channels_ebay_closed_accounts,
+    channels_ebay_new_listings,channels_ebay_label_runs,channels_ebay_listing_labels,channels_ebay_stock_runs,channels_ebay_listing_stock,channels_ebay_listing_checks,channels_ebay_seller_setup,channels_ebay_closed_accounts,
     channel_outbound_operations,event_store_events,event_store_streams CASCADE`);
   });
   function runtime(overrides: Partial<Parameters<typeof createEbayConnectionRuntime>[0]> = {}) {
@@ -71,7 +72,7 @@ export function fixture(suffix: string) {
       identity: vi.fn(async () => "synthetic-subject"),
       revoke: vi.fn(async () => 200),
     };
-    const eventStore = createPostgresEventStore({ pool: db() });
+    const eventStore = createChannelsEventStore({ pool: db() });
     const service = createEbayConnectionRuntime({
       db: db(),
       eventStore,
@@ -86,7 +87,9 @@ export function fixture(suffix: string) {
       beforeConnectionLock: service.beforeConnectionLock,
       disconnectEffect: service.disconnectEffect,
     });
-    return { service, provider: overrides.provider ?? provider, eventStore, feed };
+    /** Writes Connection history as it was stored, which `eventStore` would refuse. */
+    const history = createPostgresEventStore({ pool: db() });
+    return { service, provider: overrides.provider ?? provider, eventStore, history, feed };
   }
   async function authorize(r: ReturnType<typeof runtime>, accountId = owner, connectionId: string | null = null) {
     const { authorizationUrl } = await r.service.start(accountId, false, connectionId);

@@ -89,6 +89,8 @@ The catalog declarations are `authenticity.seller-included`, `inventory.location
 5. Buyer and Seller remain contextual transaction roles, not account capability classes.
 6. Every non-closed Account retains at least one active owner Membership.
 7. A User never changes, removes or restores a Membership whose Role is above their own, nor grants such a Role.
+8. Only a signed-in platform admin adds a Contact Method to a User or marks one verified by hand, and only one that no other User has. Everybody else proves theirs through Auth's sign-in journeys.
+9. Only a signed-in platform admin suspends or reactivates a User.
 
 Closing an Account does not revoke or demote its Memberships. They remain as auditable Identity facts; after closure,
 authorized operators may explicitly revoke or change them without the owner-retention invariant blocking teardown.

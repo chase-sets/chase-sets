@@ -27,6 +27,11 @@ const { mockCreateIdentityAuthRequestClient, mockStartInteractiveAuth } = vi.hoi
   mockStartInteractiveAuth: vi.fn(),
 }));
 
+vi.mock("../auth-support/store", async (original) => ({
+  ...(await original<typeof import("../auth-support/store")>()),
+  ...(await import("../auth-support/test-support")).signInEvidenceFake,
+}));
+
 vi.mock("../runtime-support/services", () => ({
   startInteractiveAuth: mockStartInteractiveAuth,
 }));
@@ -67,10 +72,10 @@ function createServices() {
     disposableEmailDomains: ["mailinator.com"],
   };
 
+  const db = { query: vi.fn(async (_sql: string, _params?: readonly unknown[]) => ({ rows: [] })) };
   return {
-    db: {
-      query: vi.fn(async (_sql: string, _params?: readonly unknown[]) => ({ rows: [] })),
-    },
+    db,
+    pool: db,
     auth: {
       hashSecret: vi.fn((value: string) => `hashed:${value}`),
       hashPassword: vi.fn(async (value: string) => `password:${value}`),
@@ -264,6 +269,33 @@ describe("registration auth routes", () => {
       expect(services.auth.hashPassword).not.toHaveBeenCalled();
       expect(services.db.query).not.toHaveBeenCalled();
       expect(mockStartInteractiveAuth).not.toHaveBeenCalled();
+    });
+
+    it("refuses an easy password before any Identity effect, and counts none of the tries against the limit", async () => {
+      const services = servicesWithExistingAccount();
+      const createPersonalIdentity = identityRefusal(409, { error: { code: "conflict", message: "Conflict." } });
+      const send = (password: string) =>
+        buildApp(services).request("/register", {
+          method: "POST",
+          headers: registrationRequestHeaders("198.51.100.40"),
+          body: JSON.stringify({ email: "new.user@chasesets.test", password, displayName: "New User" }),
+        });
+
+      for (const [password, code] of [
+        ["elevenchars", "password_too_short"],
+        ["Password1234", "password_too_common"],
+        ["qwerty123456", "password_too_common"],
+        ["short", "password_too_short"],
+      ]) {
+        const response = await send(password);
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toMatchObject({ error: { code } });
+      }
+      expect(createPersonalIdentity).not.toHaveBeenCalled();
+      expect(services.auth.hashPassword).not.toHaveBeenCalled();
+
+      await send("a synthetic password");
+      expect(createPersonalIdentity).toHaveBeenCalledOnce();
     });
 
     it.each([
@@ -856,7 +888,7 @@ describe("registration auth routes", () => {
       const response = await register({
         email: "evasion-a@chasesets.test",
         displayName: "Evasion A",
-        password: "hunter2hunter2",
+        password: "a synthetic password",
       });
 
       expect(response.status).toBe(400);

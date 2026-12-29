@@ -267,7 +267,8 @@ type Offer = Readonly<{
   held: boolean;
   marketplace: string;
   format: string;
-  available: number;
+  /** Null for one whose quantity eBay leaves out. */
+  available: number | null;
   sold: number | null;
   price: Readonly<{ value: string; currency: string }>;
 }>;
@@ -327,7 +328,7 @@ async function startEbay() {
           sku: offer.sku,
           marketplaceId: offer.marketplace,
           format: offer.format,
-          availableQuantity: offer.available,
+          ...(offer.available === null ? {} : { availableQuantity: offer.available }),
           pricingSummary: { price: offer.price },
           status: offer.status,
           listing: {
@@ -1151,6 +1152,16 @@ it.skipIf(!config)(
         await wants(["f-zero"]);
         await copy();
         await pass("f-back");
+        // One whose quantity eBay does not say is not one with nothing left.
+        await empty();
+        await managing("f", { "f-silent": { available: null } });
+        await copy();
+        await pass("f-silent");
+        await listed("listing_status='withdrawn'", "f-silent");
+        await wants(["f-silent"]);
+        shows("f-silent", { available: null });
+        await copy();
+        await pass("f-silent-withdrawn");
         console.info("d to f: refusals");
 
         // A seller whose permission is gone, and one eBay asks to slow down.
@@ -1349,8 +1360,17 @@ it.skipIf(!config)(
           await asked(kind, "r-lapsed", ago(1), ago(20));
           await asked(kind, "r-holding", ago(-60), ago(20));
         }
-        /** An order to mark shipped at TCGplayer, which the extension took until then, or nobody did. */
-        const shipped = async (seller: string, order: string, tracked: boolean, until: Date | null) => {
+        /**
+         * An order to mark shipped at TCGplayer, which the extension took until then, or nobody did. A letter
+         * with a message for its buyer keeps it only where the extension says it can send one.
+         */
+        const shipped = async (
+          seller: string,
+          order: string,
+          kind: "tracked" | "letter" | "message",
+          until: Date | null,
+          letterMessages?: true,
+        ) => {
           const { accountId, connectionId } = targetOf(seller);
           const same = {
             version: 1,
@@ -1363,12 +1383,22 @@ it.skipIf(!config)(
             attemptKey: "attempt " + order,
             shippedMessage: null,
           } as const;
+          const publicUrl = "https://track.easypost.com/" + order;
           await enqueueTrackingWriteBack(inc.channels, {
             tenantId: "tnt_" + seller,
             sellerAccountId: accountId,
-            payload: tracked
-              ? { ...same, kind: "tracking-writeback", carrier: "USPS", trackingIdentifier: "9400", publicUrl: null }
-              : { ...same, kind: "ship-without-tracking" },
+            payload:
+              kind === "tracked"
+                ? { ...same, kind: "tracking-writeback", carrier: "USPS", trackingIdentifier: "9400", publicUrl: null }
+                : kind === "letter"
+                  ? { ...same, kind: "ship-without-tracking" }
+                  : {
+                      ...same,
+                      kind: "ship-without-tracking",
+                      version: 2,
+                      publicUrl,
+                      shippedMessage: "Shipped \u{1f0cf} " + publicUrl,
+                    },
             at: ago(20).toISOString(),
           });
           if (!until) return;
@@ -1381,16 +1411,20 @@ it.skipIf(!config)(
               reservedAt: ago(15).toISOString(),
               leaseExpiresAt: until.toISOString(),
               attemptId: "attempt of " + order,
+              letterMessages,
             }),
           );
           expect(taken?.externalOrderReference).toBe(order);
         };
-        await shipped("r-lapsed", "r-tracked", true, ago(1));
-        await shipped("r-lapsed", "r-letter", false, ago(2));
-        await shipped("r-holding", "r-held", true, ago(-60));
-        await shipped("r-holding", "r-waits", false, null);
-        await shipped("r-gone", "r-ended", true, null);
-        await shipped("r-gone", "r-ended-letter", false, null);
+        await shipped("r-lapsed", "r-tracked", "tracked", ago(1));
+        await shipped("r-lapsed", "r-letter", "letter", ago(2));
+        await shipped("r-lapsed", "r-message", "message", ago(2), true);
+        await shipped("r-lapsed", "r-message-left-out", "message", ago(2));
+        await shipped("r-holding", "r-held", "tracked", ago(-60));
+        await shipped("r-holding", "r-waits", "message", null);
+        await shipped("r-gone", "r-ended", "tracked", null);
+        await shipped("r-gone", "r-ended-letter", "letter", null);
+        await shipped("r-gone", "r-ended-message", "message", null);
         for (const [page, state, until] of [
           ["armed", "armed", 1],
           ["claimed", "claimed", 1],
@@ -1411,7 +1445,7 @@ it.skipIf(!config)(
           const names = "replace(connection_id,'connection-','')";
           const each = (table: string, what: string) =>
             `SELECT concat_ws(' ','${what}',${names},status,'try '||attempt_count,CASE WHEN claimed_until IS NOT NULL THEN 'held' END) AS is FROM ${table}`;
-          const marks = `SELECT concat_ws(' ',external_order_reference,status,outcome->>'kind',outcome->>'reason') AS is FROM channel_tracking_writeback_operations`;
+          const marks = `SELECT concat_ws(' ',external_order_reference,CASE WHEN payload->>'version'='2' THEN 'with words' END,status,outcome->>'kind',outcome->>'reason') AS is FROM channel_tracking_writeback_operations`;
           const pages = "SELECT concat_ws(' ',page_claim,state) AS is FROM channel_ready_to_ship_canaries";
           const found = [
             each("channel_order_pull_operations", "orders of"),
@@ -1743,7 +1777,7 @@ it.skipIf(!config)(
         // Each append tells whoever waits for it.
         await empty();
         await joined("v-gone", "disconnected", null);
-        await shipped("v-gone", "v-ended", true, null);
+        await shipped("v-gone", "v-ended", "tracked", null);
         await managing("v", { "v-changed": { price: usd("14.00") }, "v-ended": { shown: "ENDED" } });
         await copy();
         type Wake = Readonly<{ payload: { sourceContextName: string; eventTypes: string[] } }>;
@@ -1892,6 +1926,8 @@ const RECEIPTS: readonly string[] = [
   "f-shown=ran 8 8 8 | interval completed | read f-zero, read f-zero-already, read f-over, read f-missing, read f-ends, read f-stays, read f-gone, read f-other | processed 8 | f-ends succeeded after 1, f-gone succeeded after 1, f-missing succeeded after 1, f-other succeeded after 1, f-over succeeded after 1, f-stays succeeded after 1, f-zero succeeded after 1, f-zero-already succeeded after 1 | ebay sandbox 8 asked 8 well | 8 channel-listing.publication-recorded",
   "f-withdrawn=ran 8 8 8 | interval completed | read f-zero, change f-zero to 0, read f-zero-already, read f-over, read f-missing, read f-ends, change f-ends to 0, end f-ends, read f-stays, change f-stays to 0, end f-stays, read f-gone, change f-gone to 0, end f-gone, read f-other | processed 8 | f-ends succeeded after 1, f-ends delist succeeded after 1, f-gone succeeded after 1, f-gone delist succeeded after 1, f-missing succeeded after 1, f-missing delist succeeded after 1, f-other succeeded after 1 stopped, f-other delist failed after 1 conflict stopped, f-over succeeded after 1, f-over delist succeeded after 1, f-stays succeeded after 1, f-stays delist pending after 1 provider-unavailable in 60s, f-zero succeeded after 1, f-zero delist succeeded after 1, f-zero-already succeeded after 1, f-zero-already delist succeeded after 1 | ebay sandbox 16 asked 14 well | 7 channel-listing.publication-recorded",
   "f-back=ran 1 1 1 | interval completed | read f-zero, change f-zero to 10, read f-zero | processed 1 | f-ends succeeded after 1, f-ends delist succeeded after 1, f-gone succeeded after 1, f-gone delist succeeded after 1, f-missing succeeded after 1, f-missing delist succeeded after 1, f-other succeeded after 1 stopped, f-other delist failed after 1 conflict stopped, f-over succeeded after 1, f-over delist succeeded after 1, f-stays succeeded after 1, f-stays delist pending after 1 provider-unavailable in 60s, f-zero succeeded after 1, f-zero delist succeeded after 1, f-zero succeeded after 1, f-zero-already succeeded after 1, f-zero-already delist succeeded after 1 | ebay sandbox 17 asked 15 well | 1 channel-listing.publication-recorded",
+  "f-silent=ran 1 1 1 | interval completed | read f-silent, change f-silent to 10, read f-silent | processed 1 | f-silent succeeded after 1 | ebay sandbox 1 asked 1 well | 1 channel-listing.publication-recorded",
+  "f-silent-withdrawn=ran 1 1 1 | interval completed | read f-silent, change f-silent to 0 | processed 1 | f-silent succeeded after 1, f-silent delist succeeded after 1 | ebay sandbox 2 asked 2 well | 1 channel-listing.publication-recorded",
   "g-forbidden=ran 1 1 1 | interval completed | read g-forbidden | processed 1 | g-forbidden failed after 1 authorization stopped | ebay sandbox 1 asked 0 well | 1 channel-listing.publication-recorded",
   "h-limited=ran 1 1 1 | interval completed | read h-limited | processed 1 | g-forbidden failed after 1 authorization stopped, h-limited pending after 1 rate-limited in 60s | ebay sandbox 2 asked 0 well 1/2 waits",
   "h-waits=ran 0 0 0 | interval completed | processed 0 | g-forbidden failed after 1 authorization stopped, h-limited pending after 1 rate-limited in 60s, i-waits pending after 0 | ebay sandbox 2 asked 0 well 1/2 waits",
@@ -1911,8 +1947,8 @@ const RECEIPTS: readonly string[] = [
   "o-last-attempt=ran 2 2 2 | interval completed | read o-3, change o-3 at 15.00, read o-4 | processed 2 | o-1 succeeded after 1, o-2 succeeded after 1, o-3 succeeded after 1, o-4 failed after 1 attempts-exhausted stopped | ebay sandbox 2 asked 1 well | 2 channel-listing.publication-recorded",
   "p-overran=ran 1 1 1 | interval completed | read p-slow | processed 1 | o-1 succeeded after 1, o-2 succeeded after 1, o-3 succeeded after 1, o-4 failed after 1 attempts-exhausted stopped, p-slow failed after 1 outcome-unknown stopped | ebay sandbox 3 asked 1 well | 1 channel-listing.publication-recorded",
   "q-unreadable=policy refused | interval unfinished | failed: Invalid channels outbound operation budget policy: ebay:sandbox.maxAttempts must be an integer from 1 to 50. | o-1 succeeded after 1, o-2 succeeded after 1, o-3 succeeded after 1, o-4 failed after 1 attempts-exhausted stopped, p-slow failed after 1 outcome-unknown stopped, q-waits pending after 0 | ebay sandbox 3 asked 1 well",
-  "r-lapsed=ran 9 9 9 | interval completed | processed 9 | r-listed failed after 0 connection-disconnected | 4 tracking-writeback.reported | orders of r-holding in-flight try 1 held, orders of r-lapsed pending try 1 | export of r-holding in-flight try 1 held, export of r-lapsed pending try 1 | r-ended failed rejected not-connected, r-ended-letter failed rejected not-connected, r-held in-flight, r-letter failed outcome-unknown lease-expired, r-tracked failed outcome-unknown lease-expired, r-waits pending | page armed expired, page claimed expired, page open armed, page posted posted",
-  "r-nothing-left=ran 0 0 0 | interval completed | processed 0 | r-listed failed after 0 connection-disconnected | orders of r-holding in-flight try 1 held, orders of r-lapsed pending try 1 | export of r-holding in-flight try 1 held, export of r-lapsed pending try 1 | r-ended failed rejected not-connected, r-ended-letter failed rejected not-connected, r-held in-flight, r-letter failed outcome-unknown lease-expired, r-tracked failed outcome-unknown lease-expired, r-waits pending | page armed expired, page claimed expired, page open armed, page posted posted",
+  "r-lapsed=ran 12 12 12 | interval completed | processed 12 | r-listed failed after 0 connection-disconnected | 7 tracking-writeback.reported | orders of r-holding in-flight try 1 held, orders of r-lapsed pending try 1 | export of r-holding in-flight try 1 held, export of r-lapsed pending try 1 | r-ended failed rejected not-connected, r-ended-letter failed rejected not-connected, r-ended-message with words failed rejected not-connected, r-held in-flight, r-letter failed outcome-unknown lease-expired, r-message with words failed outcome-unknown lease-expired, r-message-left-out failed outcome-unknown lease-expired, r-tracked failed outcome-unknown lease-expired, r-waits with words pending | page armed expired, page claimed expired, page open armed, page posted posted",
+  "r-nothing-left=ran 0 0 0 | interval completed | processed 0 | r-listed failed after 0 connection-disconnected | orders of r-holding in-flight try 1 held, orders of r-lapsed pending try 1 | export of r-holding in-flight try 1 held, export of r-lapsed pending try 1 | r-ended failed rejected not-connected, r-ended-letter failed rejected not-connected, r-ended-message with words failed rejected not-connected, r-held in-flight, r-letter failed outcome-unknown lease-expired, r-message with words failed outcome-unknown lease-expired, r-message-left-out failed outcome-unknown lease-expired, r-tracked failed outcome-unknown lease-expired, r-waits with words pending | page armed expired, page claimed expired, page open armed, page posted posted",
   "s-lapsed=ran 12 12 12 | interval completed | read s-connector, change s-connector at 15.00, read s-connector-newer, change s-connector-newer at 16.00, read s-manual, change s-manual at 15.00, read s-manual-newer, change s-manual-newer at 16.00, read s-together, change s-together at 15.00 | processed 12 | s-connector succeeded after 2, s-connector-newer succeeded after 1, s-holding in-flight after 1, s-inline failed after 1 outcome-unknown stopped, s-inline-newer failed after 1 outcome-unknown stopped, s-inline-newer pending after 0 stopped, s-manual succeeded after 2, s-manual-newer succeeded after 1, s-together succeeded after 2 | ebay sandbox 5 asked 5 well | 6 channel-listing.publication-recorded",
   "s-nothing-left=ran 0 0 0 | interval completed | processed 0 | s-connector succeeded after 2, s-connector-newer succeeded after 1, s-holding in-flight after 1, s-inline failed after 1 outcome-unknown stopped, s-inline-newer failed after 1 outcome-unknown stopped, s-inline-newer pending after 0 stopped, s-manual succeeded after 2, s-manual-newer succeeded after 1, s-together succeeded after 2 | ebay sandbox 5 asked 5 well",
   "t-due=ran 5 5 5 | interval completed | processed 5 | t-asked #4 next in 0.0h, t-due #5 next in 6.0h, t-first #1 next in 6.0h, t-missed #5 next in 2.7h, t-switching #1 next in 6.0h, t-unknown #5 next in 6.0h",

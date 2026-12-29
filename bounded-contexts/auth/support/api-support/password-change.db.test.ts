@@ -103,8 +103,12 @@ describeDb("changing a password against the real Auth store", () => {
     expect((await passwordSignIn(OLD)).status).toBe(401);
     expect((await passwordSignIn(NEW)).status).toBe(200);
 
+    expect(await notices()).toEqual([
+      { to: `${USER}@synthetic.test`, title: "Your Chase Sets password was changed", criticality: "security" },
+    ]);
     const recorded = await pool.query<{ text: string }>(
-      "SELECT payload::text || metadata::text AS text FROM event_store_events",
+      `SELECT payload::text || metadata::text AS text FROM event_store_events
+       UNION ALL SELECT message_json::text || channel_json::text FROM notification_outbox`,
     );
     for (const { text } of recorded.rows) {
       expect(text).not.toContain(OLD);
@@ -125,6 +129,39 @@ describeDb("changing a password against the real Auth store", () => {
       [{ userId: USER, credentialId: stored?.credential_id }],
     ]);
     expect((await passwordSignIn(NEW)).status).toBe(200);
+    expect(await notices()).toEqual([
+      {
+        to: `${USER}@synthetic.test`,
+        title: "A password was added to your Chase Sets account",
+        criticality: "security",
+      },
+    ]);
+  });
+
+  it("tells every address the person confirmed, and nobody when the change is refused", async () => {
+    await storePassword("crd_synthetic_password", OLD);
+    await pool.query(
+      `INSERT INTO auth_identity_user_emails (email, user_id, contact_method_id, is_verified)
+       VALUES ('second@synthetic.test', $1, 'ctm_second', true), ('typo@synthetic.test', $1, 'ctm_typo', false)`,
+      [USER],
+    );
+    const here = await signIn(USER);
+
+    expect((await change(here.sessionToken, { currentPassword: "a guess", newPassword: NEW })).status).toBe(403);
+    expect(await notices()).toEqual([]);
+
+    expect((await change(here.sessionToken, { currentPassword: OLD, newPassword: NEW })).status).toBe(200);
+    expect((await notices()).map(({ to }) => to)).toEqual(["second@synthetic.test", `${USER}@synthetic.test`]);
+  });
+
+  it("keeps the old password when the email about it cannot be recorded", async () => {
+    await storePassword("crd_synthetic_password", OLD);
+    const here = await signIn(USER);
+    await pool.query("ALTER TABLE notification_outbox ADD CONSTRAINT synthetic_fault CHECK (false) NOT VALID");
+
+    expect((await change(here.sessionToken, { currentPassword: OLD, newPassword: NEW })).status).toBe(500);
+
+    expect((await passwordSignIn(OLD)).status).toBe(200);
   });
 
   it("writes only over the password it verified", async () => {
@@ -190,6 +227,13 @@ describeDb("changing a password against the real Auth store", () => {
   const change = (sessionToken: string, body: unknown) =>
     post("/password", body, { cookie: `${AUTH_SESSION_COOKIE_NAME}=${sessionToken}` });
   const passwordSignIn = (password: string) => post("/password-sign-in", { email: `${USER}@synthetic.test`, password });
+  async function notices() {
+    const rows = await pool.query<{ message: { title: string; criticality: string }; to: string }>(
+      `SELECT message_json::jsonb AS message, channel_json::jsonb #>> '{to,0,email}' AS "to"
+       FROM notification_outbox ORDER BY outbox_id`,
+    );
+    return rows.rows.map(({ message, to }) => ({ to, title: message.title, criticality: message.criticality }));
+  }
   async function storePassword(credentialId: string, password: string) {
     await upsertPasswordCredential(pool, {
       credentialId,
@@ -199,6 +243,7 @@ describeDb("changing a password against the real Auth store", () => {
   }
   async function signIn(userId: string) {
     const result = await startInteractiveAuth(services, {
+      evidence: { since: null },
       userId,
       authenticationMethod: "magic-link",
       context: contextFor(userId),

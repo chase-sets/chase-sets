@@ -2037,12 +2037,14 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
           },
         );
         if (failure !== "complete") {
+          const gatePid = (await gateHolder!.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!.pid;
           const readActivity = async () =>
             (
-              await observer!.query<{ state: string; wait_event_type: string; query: string }>(
-                `SELECT state, wait_event_type, query FROM pg_stat_activity
+              await observer!.query<{ state: string; blocked: boolean; query: string }>(
+                // The lock it waits for: wait_event_type is empty for a moment each time PostgreSQL wakes the session.
+                `SELECT state, $2::integer = ANY(pg_blocking_pids(pid)) AS blocked, query FROM pg_stat_activity
            WHERE pid = $1 AND datname = current_database() AND usename = current_user`,
-                [readerPid],
+                [readerPid, gatePid],
               )
             ).rows;
           while (true) {
@@ -2050,7 +2052,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
             expect(readerFinished, "gated SQL settled before the active-backend checkpoint").toBe(false);
             expect(settled).toBe(false);
             const activity = await readActivity();
-            if (activity[0]?.state === "active" && activity[0].wait_event_type === "Lock") {
+            if (activity[0]?.state === "active" && activity[0].blocked) {
               expect(activity[0].query).toContain("AS pricing_mode");
               expect(activity[0].query).toContain("pg_advisory_xact_lock(8232, 1)");
               break;
@@ -2061,7 +2063,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
           await inputRejected;
           // Probe the actual backend while the original error propagates through the runtime.
           for (let checkpoint = 0; checkpoint < 10; checkpoint += 1) {
-            expect((await readActivity())[0]).toMatchObject({ state: "active", wait_event_type: "Lock" });
+            expect((await readActivity())[0]).toMatchObject({ state: "active", blocked: true });
             expect(settled, "operation settled while its competing-asks backend was active").toBe(false);
             expect(terminalAttempted).toBe(false);
             await new Promise((resolve) => setTimeout(resolve, 10));

@@ -84,6 +84,7 @@ describe("extension-production-bootstrap-day-after", () => {
             "update",
             "delist",
           ],
+          letterMessages: true,
         });
       }
     }

@@ -55,10 +55,10 @@ fn main() {
         serde_json::from_reader(stdin().lock()).expect("Commercial Terms policy oracle");
     let at = fixture["at"].as_str().unwrap();
     let policies = fixture["policies"].as_array().unwrap();
-    assert_eq!(policies.len(), 2);
+    assert_eq!(policies.len(), 3);
     let mut outcomes = (0, 0);
     let mut windows = 0;
-    for (policy, source) in [Policy::Marketplace, Policy::Checkout]
+    for (policy, source) in [Policy::Marketplace, Policy::Checkout, Policy::Authenticity]
         .into_iter()
         .zip(policies)
     {
@@ -129,9 +129,9 @@ fn main() {
             windows += 1;
         }
     }
-    assert_eq!(outcomes, (12, 28));
+    assert_eq!(outcomes, (17, 48));
     assert_eq!(windows, 12);
     println!(
-        "Commercial Terms public fee policy: 2 defaults, 12 accepted and 28 refused decoder cases, 12 owner-window comparisons match."
+        "Commercial Terms public fee policy: 3 defaults, 17 accepted and 48 refused decoder cases, 12 owner-window comparisons match."
     );
 }

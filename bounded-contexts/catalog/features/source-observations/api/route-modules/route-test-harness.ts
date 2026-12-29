@@ -8,8 +8,11 @@ import type { ProviderScopeDiscoveryServices } from "../../../provider-scope-dis
 import type { CatalogProviderIntegrationProfileVersionStore } from "../providers/provider-integration-profile-store";
 import type { SourceObservationPromotionPreview } from "../../read-model/queries";
 import {
+  CatalogProviderProfileVersionAmbiguousError,
   catalogProviderIntegrationProfileVersions,
+  catalogProviderProfileVersionIngestionUnitKey,
   type CatalogProviderIntegrationProfileVersionRecord,
+  type CatalogProviderProfileVersionSelector,
 } from "../provider-integration-profiles";
 import {
   CatalogIntegrationRolloutControlError,
@@ -108,32 +111,49 @@ export function mutableProfileStore(
     },
     listProfileVersions: async (providerKey) =>
       records.filter((version) => !providerKey || version.providerKey === providerKey),
-    getProfileVersion: async (providerKey, profileVersion) =>
-      records.find((version) => version.providerKey === providerKey && version.profileVersion === profileVersion) ??
-      null,
+    getProfileVersion: async (providerKey, profileVersion, selector) =>
+      findProfileVersion(providerKey, profileVersion, selector),
     getActiveProfileVersion: async (providerKey) =>
       records.find(
         (version) => version.providerKey === providerKey && version.active && version.lifecycle === "active",
       ) ?? null,
-    activateProfileVersion: async (providerKey, profileVersion) =>
-      updateProfileVersion(records, providerKey, profileVersion, "active", true),
-    deprecateProfileVersion: async (providerKey, profileVersion) =>
-      updateProfileVersion(records, providerKey, profileVersion, "deprecated", false),
-    rollbackProfileVersion: async (providerKey, profileVersion) =>
-      updateProfileVersion(records, providerKey, profileVersion, "active", true),
+    activateProfileVersion: async (providerKey, profileVersion, selector) =>
+      updateProfileVersion(providerKey, profileVersion, selector, "active", true),
+    deprecateProfileVersion: async (providerKey, profileVersion, selector) =>
+      updateProfileVersion(providerKey, profileVersion, selector, "deprecated", false),
+    rollbackProfileVersion: async (providerKey, profileVersion, selector) =>
+      updateProfileVersion(providerKey, profileVersion, selector, "active", true),
     countProfileVersionReferences: async () => 0,
   };
 
-  function updateProfileVersion(
-    current: CatalogProviderIntegrationProfileVersionRecord[],
+  // As the stored profiles are found: by key or unit, and refused when several match.
+  function findProfileVersion(
     providerKey: string,
     profileVersion: string,
+    selector: CatalogProviderProfileVersionSelector | null | undefined,
+  ): CatalogProviderIntegrationProfileVersionRecord | null {
+    const selected = records.filter(
+      (version) =>
+        version.providerKey === providerKey &&
+        version.profileVersion === profileVersion &&
+        (!selector?.profileKey || version.profileKey === selector.profileKey) &&
+        (!selector?.ingestionUnitKey ||
+          catalogProviderProfileVersionIngestionUnitKey(version) === selector.ingestionUnitKey),
+    );
+    if (selected.length > 1) {
+      throw new CatalogProviderProfileVersionAmbiguousError(providerKey, profileVersion, selected);
+    }
+    return selected[0] ?? null;
+  }
+
+  function updateProfileVersion(
+    providerKey: string,
+    profileVersion: string,
+    selector: CatalogProviderProfileVersionSelector | null | undefined,
     lifecycle: CatalogProviderIntegrationProfileVersionRecord["lifecycle"],
     active: boolean,
   ): CatalogProviderIntegrationProfileVersionRecord {
-    const version = current.find(
-      (candidate) => candidate.providerKey === providerKey && candidate.profileVersion === profileVersion,
-    );
+    const version = findProfileVersion(providerKey, profileVersion, selector);
     if (!version) {
       throw new Error("Profile version not found.");
     }
@@ -145,7 +165,7 @@ export function mutableProfileStore(
         ? { ...version.executableMappingContract, lifecycle }
         : undefined,
     };
-    records = current.map((candidate) => (candidate === version ? updated : candidate));
+    records = records.map((candidate) => (candidate === version ? updated : candidate));
     return updated;
   }
 }

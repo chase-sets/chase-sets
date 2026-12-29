@@ -641,6 +641,9 @@ pub struct CartLine {
     pub item_language_code: Option<String>,
     pub item_title: String,
     pub item_subtitle: Option<String>,
+    /// Its printing, which Checkout does not keep (`printing::Printings`).
+    #[serde(default)]
+    pub card_variant: Option<String>,
     pub item_image_url: Option<String>,
     pub item_image_srcset: Option<String>,
     pub product_summary: Option<String>,
@@ -1276,6 +1279,8 @@ pub struct SellListRow {
     pub product_id: String,
     pub item_title: String,
     pub item_subtitle: Option<String>,
+    /// Its printing, which Checkout does not keep (`printing::Printings`).
+    pub card_variant: Option<String>,
     pub selected_options: Vec<Selected>,
     pub product_summary: Option<String>,
     pub quantity: u64,
@@ -2366,6 +2371,11 @@ pub struct SessionLine {
     pub item_title: String,
     #[serde(default)]
     pub item_subtitle: Option<String>,
+    #[serde(default)]
+    pub catalog_item_id: String,
+    /// Its printing, which Checkout does not keep (`printing::Printings`).
+    #[serde(default)]
+    pub card_variant: Option<String>,
     #[serde(default)]
     pub product_id: String,
     #[serde(default)]
@@ -3773,6 +3783,17 @@ pub struct BulkCartSkipped {
     pub message: String,
 }
 
+#[derive(Deserialize)]
+struct CardVariants {
+    items: Vec<CardVariant>,
+}
+
+#[derive(Deserialize)]
+struct CardVariant {
+    catalog_item_id: String,
+    card_variant: String,
+}
+
 /// Marketplace search's calls.
 pub trait Search {
     /// A page of results; `query` is the API's query string, without the `?`.
@@ -3786,6 +3807,9 @@ pub trait Search {
     /// What adding every result of `query` (a search's query string) to the buy cart would add
     /// (`previewBulkAddSearchResults`).
     async fn bulk_cart_preview(&self, query: &str) -> Result<BulkCartPreview, ApiError>;
+    /// The printings of the catalog items `ids`, by item; the API takes 1 to 250. An item with none
+    /// is left out.
+    async fn card_variants(&self, ids: &[&str]) -> Result<BTreeMap<String, String>, ApiError>;
 }
 
 impl Search for Caller<'_> {
@@ -3795,6 +3819,12 @@ impl Search for Caller<'_> {
 
     async fn bulk_cart_preview(&self, query: &str) -> Result<BulkCartPreview, ApiError> {
         self.read(&format!("{ITEMS}/bulk-cart-preview?{query}"), DISCOVERY).await
+    }
+
+    async fn card_variants(&self, ids: &[&str]) -> Result<BTreeMap<String, String>, ApiError> {
+        let ids = segment(&ids.join(","));
+        let answer: CardVariants = self.read(&format!("{ITEMS}/card-variants?catalogItemIds={ids}"), DISCOVERY).await?;
+        Ok(answer.items.into_iter().map(|item| (item.catalog_item_id, item.card_variant)).collect())
     }
 
     async fn categories(&self) -> Result<Vec<SearchCategory>, ApiError> {
@@ -4626,6 +4656,9 @@ pub struct OrderLine {
     pub item_title: String,
     pub item_subtitle: Option<String>,
     pub product_summary: Option<String>,
+    /// Which printing of a card was sold. Null for anything else, and in an order made before
+    /// Ordering kept it.
+    pub card_variant: Option<String>,
     pub unit_price_amount: String,
     pub quantity: u64,
     pub line_total_amount: String,
@@ -4997,6 +5030,8 @@ pub struct CommandCenterItem {
     pub current_exception_notes: Option<String>,
     /// The title of its first line, of `line_count`.
     pub first_item_title: Option<String>,
+    /// The printing its order keeps for that line.
+    pub first_item_card_variant: Option<String>,
     pub line_count: u64,
     pub total_quantity: u64,
     /// When the shipment was created, which is when its order was paid.
@@ -5286,6 +5321,8 @@ pub struct ShipmentLine {
     pub item_title: String,
     pub item_subtitle: Option<String>,
     pub product_summary: Option<String>,
+    /// As [`OrderLine::card_variant`].
+    pub card_variant: Option<String>,
     pub quantity: u64,
     /// The references a packer scans (the packing page).
     pub order_line_id: String,
@@ -5297,6 +5334,11 @@ pub struct ShipmentLine {
 }
 
 impl ShipmentLine {
+    /// The item in words, where only its title is said.
+    pub fn name(&self) -> String {
+        crate::printing::named(&self.item_title, self.card_variant.as_deref())
+    }
+
     /// How many are packed (`packedQuantity`).
     pub fn packed(&self) -> u64 {
         self.packing_confirmed_quantity.unwrap_or(if self.packing_confirmed_at.is_some() { self.quantity } else { 0 })
@@ -5765,15 +5807,43 @@ pub struct SecurityUser {
     pub family_name: String,
     pub primary_email: Option<String>,
     pub auth_methods: Vec<String>,
+    /// Every email and phone they have, which only the page after a first proof shows.
+    #[serde(skip_serializing)]
+    pub contact_methods: Vec<ContactMethod>,
     pub updated_at: String,
 }
 
-/// The signed-in user's passkeys (Auth's `GET /api/auth/passkeys`), newest first. `can_remove` is false
-/// while the one listed is their only way to sign in.
+/// An email or a phone of a user.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct ContactMethod {
+    pub value: String,
+}
+
+/// Whether the signed-in user's password signs them in (Auth's `GET /api/auth/password`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PasswordStatus {
+    None,
+    Active,
+    /// Set before the user proved an email or phone: it signs nobody in until they confirm it.
+    NeedsConfirmation,
+}
+
+#[derive(Deserialize)]
+struct PasswordState {
+    status: PasswordStatus,
+}
+
+/// The signed-in user's passkeys (Auth's `GET /api/auth/passkeys`), newest first. `other_ways` is how else
+/// they can sign in without one of them (`passkey` is another one), and `can_remove` is false while there
+/// is none.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Passkeys {
     pub items: Vec<Passkey>,
+    #[serde(default)]
+    pub other_ways: Vec<String>,
     pub can_remove: bool,
 }
 
@@ -5868,9 +5938,10 @@ struct CommittedOwner {
 /// The account's team (Identity's `memberships` and `invitations`), as the signed-in member. Each
 /// write is an account-management attempt, as the address book's are.
 pub trait TeamCalls {
-    /// The signed-in account's members and invitations: Identity lists only the caller's account
-    /// to a member.
-    async fn team(&self) -> Result<(Vec<Membership>, Vec<Invitation>), ApiError>;
+    /// The signed-in account's members, as far as Identity shows them to the caller, and its
+    /// invitations when `invitations`: Identity lists only the caller's account to a member, and
+    /// refuses its invitations to who may not manage it.
+    async fn team(&self, invitations: bool) -> Result<(Vec<Membership>, Vec<Invitation>), ApiError>;
     /// Send `action` on `target` as `attempt` with `body` (a create's fields, or a role); with
     /// the invitation a committed create recorded.
     async fn write_team(
@@ -5886,12 +5957,15 @@ pub trait TeamCalls {
 }
 
 impl TeamCalls for Caller<'_> {
-    async fn team(&self) -> Result<(Vec<Membership>, Vec<Invitation>), ApiError> {
-        let (members, invitations) = tokio::join!(
-            self.read::<TeamList<Membership>>("/api/identity/memberships", IDENTITY),
-            self.read::<TeamList<Invitation>>("/api/identity/invitations", IDENTITY),
-        );
-        Ok((members?.items, invitations?.items))
+    async fn team(&self, invitations: bool) -> Result<(Vec<Membership>, Vec<Invitation>), ApiError> {
+        let invited = async {
+            if !invitations {
+                return Ok(Vec::new());
+            }
+            self.read::<TeamList<Invitation>>("/api/identity/invitations", IDENTITY).await.map(|list| list.items)
+        };
+        let (members, invited) = tokio::join!(self.read::<TeamList<Membership>>("/api/identity/memberships", IDENTITY), invited);
+        Ok((members?.items, invited?))
     }
 
     async fn write_team(
@@ -6305,6 +6379,10 @@ pub trait SecurityCalls {
     /// Set the signed-in user's password to `new`, with their `current` one or none, for the browser
     /// that sent `headers`. The write's receipt when there is one.
     async fn set_password(&self, headers: &HeaderMap, current: &str, new: &str) -> Result<Option<Receipt>, ApiError>;
+    /// Whether the signed-in user's password signs them in.
+    async fn password_status(&self) -> Result<PasswordStatus, ApiError>;
+    /// Put the password that waits for confirmation back in use, for the browser that sent `headers`.
+    async fn confirm_password(&self, headers: &HeaderMap, password: &str) -> Result<(), ApiError>;
     /// Add the passkey `credential` is of to the signed-in user, for the browser that sent `headers`. The
     /// write's receipt when there is one.
     async fn add_passkey(&self, headers: &HeaderMap, credential: &Credential<'_>) -> Result<Option<Receipt>, ApiError>;
@@ -6320,6 +6398,16 @@ impl SecurityCalls for Caller<'_> {
         let body = serde_json::json!({ "currentPassword": current, "newPassword": new });
         let req = as_posted(self.request(Method::POST, "/api/auth/password", AUTH), headers).json(&body);
         self.write::<serde_json::Value>(req).await.map(|(_, receipt)| receipt)
+    }
+
+    async fn password_status(&self) -> Result<PasswordStatus, ApiError> {
+        self.read::<PasswordState>("/api/auth/password", AUTH).await.map(|state| state.status)
+    }
+
+    async fn confirm_password(&self, headers: &HeaderMap, password: &str) -> Result<(), ApiError> {
+        let body = serde_json::json!({ "password": password });
+        let req = as_posted(self.request(Method::POST, "/api/auth/password/confirm", AUTH), headers).json(&body);
+        self.write::<serde_json::Value>(req).await.map(|_| ())
     }
 
     async fn add_passkey(&self, headers: &HeaderMap, credential: &Credential<'_>) -> Result<Option<Receipt>, ApiError> {
@@ -6852,6 +6940,9 @@ pub struct SellerListing {
     pub item_language_code: Option<String>,
     pub item_title: Option<String>,
     pub item_subtitle: Option<String>,
+    /// Its printing, which Marketplace does not keep (`printing::Printings`).
+    #[serde(default)]
+    pub card_variant: Option<String>,
     /// "Form: raw | Condition: near-mint".
     pub product_summary: Option<String>,
     /// A graded card's grading, without its certification number until the seller adds it.
@@ -6904,6 +6995,11 @@ impl SellerListing {
     /// its price, quantity or limits.
     pub fn channel_only(&self) -> bool {
         self.publication_scope.as_deref() == Some("channel-only")
+    }
+
+    /// Its item in words, or its id where Catalog has no title for it.
+    pub fn name(&self) -> String {
+        crate::printing::named(self.item_title.as_deref().unwrap_or(&self.catalog_catalog_item_id), self.card_variant.as_deref())
     }
 
     /// See [`left_in_stock`].
@@ -7380,6 +7476,9 @@ pub struct ListingRow {
     pub item_language_code: Option<String>,
     pub item_title: Option<String>,
     pub item_subtitle: Option<String>,
+    /// Its printing, which Marketplace does not keep (`printing::Printings`).
+    #[serde(default)]
+    pub card_variant: Option<String>,
     pub product_summary: Option<String>,
     pub product_measure_snapshot: Option<serde_json::Value>,
     pub storage_location_name: Option<String>,
@@ -7404,6 +7503,11 @@ pub struct ListingRow {
 }
 
 impl ListingRow {
+    /// Its item in words, or its id where Catalog has no title for it.
+    pub fn name(&self) -> String {
+        crate::printing::named(self.item_title.as_deref().unwrap_or(&self.catalog_catalog_item_id), self.card_variant.as_deref())
+    }
+
     /// See [`active_photos`].
     pub fn active_photos(&self) -> Vec<&ListingPhoto> {
         active_photos(&self.evidence)
@@ -7601,6 +7705,10 @@ pub trait SellerListingList {
     async fn seller_metrics(&self) -> Result<SellerMetrics, ApiError>;
     /// Ordering's count of the account's open orders (the "N" of "N of M").
     async fn open_order_count(&self) -> Result<u64, ApiError>;
+    /// The account's open order limit, when it has one and has as many open orders. None below it,
+    /// and none when either read fails or the reader may not see the orders: a page that says it
+    /// is not worth failing for it.
+    async fn reached_order_limit(&self) -> Option<u64>;
     /// Sends `setting` under `attempt`, the batch id of the reference Marketplace prepared it as.
     async fn seller_setting(&self, setting: &SellerSetting, attempt: &str) -> Result<Option<Receipt>, CommandError>;
 }
@@ -7633,6 +7741,13 @@ impl SellerListingList for Caller<'_> {
 
     async fn open_order_count(&self) -> Result<u64, ApiError> {
         Ok(self.read::<OpenOrders>(&format!("{ACCOUNT}/sales/order-capacity"), ORDERING).await?.open_order_count)
+    }
+
+    async fn reached_order_limit(&self) -> Option<u64> {
+        let unread = |error: &ApiError| tracing::debug!("the open order limit was not read: {error}");
+        let limit = self.order_capacity().await.inspect_err(unread).ok()?.max_open_orders?;
+        let open = self.open_order_count().await.inspect_err(unread).ok()?;
+        (open >= limit).then_some(limit)
     }
 
     async fn seller_setting(&self, setting: &SellerSetting, attempt: &str) -> Result<Option<Receipt>, CommandError> {
@@ -7677,6 +7792,8 @@ pub struct OfferMatch {
     pub product_id: String,
     pub item_title: String,
     pub item_subtitle: Option<String>,
+    /// Its printing, which Marketplace does not keep (`printing::Printings`).
+    pub card_variant: Option<String>,
     pub selected_options: Vec<Selected>,
     pub product_summary: Option<String>,
     pub price_amount: String,
@@ -7794,6 +7911,8 @@ pub struct SubmittedOffer {
     pub selected_options: Vec<Selected>,
     pub item_title: String,
     pub item_subtitle: Option<String>,
+    /// Its printing, which Marketplace does not keep (`printing::Printings`).
+    pub card_variant: Option<String>,
     pub product_summary: Option<String>,
     pub price_amount: String,
     pub price_currency_code: Option<String>,
@@ -11100,7 +11219,7 @@ pub trait Imports {
         attempt: &str,
         body: &RowFix,
     ) -> Result<ImportResolution, ApiError>;
-    /// The storage locations a row or a batch may name (`limit=100&offset=0`, not archived).
+    /// Every storage location a row or a batch may name: all that are not archived.
     async fn import_locations(&self) -> Result<LocationList, ApiError>;
     /// The native template or the account's inventory as CSV (`templates/native-csv`,
     /// `exports/native-csv`): the API's answer as it came, to pass on.
@@ -11148,7 +11267,7 @@ impl Imports for Caller<'_> {
     }
 
     async fn import_locations(&self) -> Result<LocationList, ApiError> {
-        self.read(&format!("{LOCATIONS}?limit=100&offset=0"), INVENTORY).await
+        self.read(LOCATIONS, INVENTORY).await
     }
 
     async fn import_csv(&self, which: &str) -> Result<reqwest::Response, ApiError> {
@@ -11951,6 +12070,26 @@ pub struct ListingDifferences {
     /// The newest comparison could not check everything.
     pub incomplete: bool,
     pub rows: Vec<ListingDifference>,
+    /// Listings that ended on the channel and are still for sale here.
+    pub ended: EndedListings,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct EndedListings {
+    pub total: u64,
+    pub rows: Vec<EndedListing>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct EndedListing {
+    /// Answered with `keep` once the seller has seen it.
+    pub key: String,
+    pub title: Option<String>,
+    pub detail: Option<String>,
+    /// When Chase Sets noticed.
+    pub ended_at: String,
 }
 
 /// One listing that differs, with both sides' values.
@@ -11966,6 +12105,8 @@ pub struct ListingDifference {
     pub in_chase_sets: ListingSide,
     /// The channel has fewer for sale, so a sale there may not be recorded here yet.
     pub maybe_sold: bool,
+    /// The listing here, where its price can be changed for good.
+    pub listing_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -11982,6 +12123,8 @@ pub struct ListingSide {
 pub struct SettledDifferences {
     pub settled: u64,
     pub changed: u64,
+    /// Chase Sets sends its values by itself, without a sync of the seller's.
+    pub sending: bool,
 }
 
 /// What Channels says of a pairing. A state this page does not know fails the read, so the page
@@ -12514,7 +12657,7 @@ impl EbayCalls for Caller<'_> {
     }
 
     async fn setup_locations(&self) -> Result<Vec<SetupLocation>, ApiError> {
-        let list: SetupLocations = self.read(&format!("{LOCATIONS}?includeArchived=false&limit=200"), INVENTORY).await?;
+        let list: SetupLocations = self.read(LOCATIONS, INVENTORY).await?;
         Ok(list.items)
     }
 }

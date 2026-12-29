@@ -38,6 +38,18 @@ export const contextManifest = {
       runtimeProfiles: ["proof", "public"],
       lockScope: "job:inventory.checkout-hold-expiry",
     },
+    {
+      id: "inventory.certificate-records",
+      schedule: {
+        kind: "interval",
+        intervalMs: 3_600_000,
+      },
+      runnerExport: "createInventoryCertificateRecordRunners",
+      group: "scheduled",
+      order: 129,
+      runtimeProfiles: ["proof", "public"],
+      lockScope: "job:inventory.certificate-records",
+    },
   ],
   contextName: "inventory",
   packageName: "@chase-sets/inventory",
@@ -617,7 +629,7 @@ export const contextManifest = {
         authoritativeResponse:
           "Item, hold, checkout-reservation, storage-location, and Channel Stock Allocation commands return the committed aggregate id/version, allocation state, or reservation snapshot; import-batch commands return durable job public snapshots; listing-stock ensure returns the command-owned inventory stock snapshot.",
         tests: [
-          "bounded-contexts/inventory/tests/acceptance/inventory-api.test.ts",
+          "bounded-contexts/inventory/tests/acceptance/inventory-api.db.test.ts",
           "bounded-contexts/inventory/features/channel-allocations/api/route.test.ts",
           "bounded-contexts/inventory/features/holds/api/route.test.ts",
           "bounded-contexts/inventory/features/inventory-items/api/route.test.ts",

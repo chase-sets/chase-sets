@@ -7,10 +7,10 @@ use crate::{
     ownership::Owned,
 };
 use chase_sets_api_mounts::{
-    self as mounts, Access, Answers, Call, Caller, Commits, Context, Failed, Hosted, Limits,
-    Patience, Query, Unfresh, Unread, wait,
+    self as mounts, Access, Acting, Answers, Call, Caller, Commits, Context, Failed, Hosted,
+    Limits, Patience, Query, Unfresh, Unread, wait,
 };
-use chase_sets_auth_request_actor::{Actors, Credentials};
+use chase_sets_auth_request_actor::{Actors, Credentials, Provenance};
 use chase_sets_event_store::{Pool, Trace};
 use corten::{
     Answer, AnyAnswer, Params, Signal,
@@ -87,20 +87,32 @@ impl Native {
         };
         let (parts, body) = request.into_parts();
 
-        let caller = match rule.access {
+        let actor = match rule.access {
             Access::Open => None,
             Access::Optional | Access::SignedIn | Access::Permission(_) | Access::AnyOf(_) => {
                 match actors.resolve(&credentials(&parts.headers)).await {
-                    Ok(actor) => actor.map(|actor| Caller {
-                        tenant_id: actor.tenant_id,
-                        user_id: actor.user_id,
-                        account_id: actor.account_id,
-                        permissions: actor.permissions,
-                    }),
+                    Ok(actor) => actor,
                     Err(why) => return failed("caller", &why),
                 }
             }
         };
+        let (caller, acting) = actor
+            .map(|actor| {
+                let caller = Caller {
+                    tenant_id: actor.tenant_id,
+                    user_id: actor.user_id,
+                    account_id: actor.account_id,
+                    permissions: actor.permissions,
+                };
+                let acting = Acting {
+                    membership_id: actor.membership_id,
+                    role_key: actor.role_key,
+                    session_id: (actor.provenance == Provenance::Session)
+                        .then_some(actor.session_id),
+                };
+                (caller, acting)
+            })
+            .unzip();
         if let Some(refused) = rule.refuse(caller.as_ref()) {
             return errors::response(refused);
         }
@@ -144,7 +156,7 @@ impl Native {
             trace: trace(),
             commits: commits.clone(),
         };
-        let answering = answers.clone().answer(rule, call);
+        let answering = answers.clone().answer_acting(rule, call, acting);
         let answered = if rule.method == Method::GET {
             answering.await
         } else {
@@ -286,7 +298,8 @@ pub mod routes {
 mod tests {
     use super::*;
     use crate::config::{CONTEXTS, UPSTREAM};
-    use std::collections::BTreeMap;
+    use chase_sets_event_store::Session;
+    use std::{collections::BTreeMap, time::Duration};
 
     #[test]
     fn a_context_announces_its_own_commits_whoever_shares_its_database() {
@@ -313,6 +326,47 @@ mod tests {
             ("platform-operations", Some("platform-operations")),
         ];
         assert_eq!(announced, BTreeMap::from(expected));
+    }
+
+    /// `PLATFORM_API_TEST_DATABASE_URL` is a disposable database. The README has the form this host
+    /// connects to, and what else has to be set.
+    #[tokio::test]
+    #[ignore = "requires a disposable PostgreSQL that speaks TLS; run explicitly for changes to the limits"]
+    async fn the_server_ends_a_transaction_that_stalls() {
+        let url = std::env::var("PLATFORM_API_TEST_DATABASE_URL").unwrap();
+        let session = async |limit: Option<&str>| {
+            let var = |name: &str| match name {
+                UPSTREAM => Some("http://platform-api:8080".to_owned()),
+                CONTEXTS => Some("collections".to_owned()),
+                "HOSTS" => Some("chasesets.test".to_owned()),
+                "DATABASE_URL" => Some(url.clone()),
+                "DATABASE_POOL_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS" => limit.map(str::to_owned),
+                _ => None,
+            };
+            let config = Config::from(var, crate::CONTEXTS).unwrap();
+            pools(&config)["collections"].session().await.unwrap()
+        };
+        let shown = async |db: &mut Session| {
+            let sql = "SHOW idle_in_transaction_session_timeout";
+            let rows = db.batch(sql).await.unwrap();
+            rows[0].get(0).unwrap().to_owned()
+        };
+        let mut db = session(None).await;
+        let servers_own = shown(&mut db).await;
+        db.begin().await.unwrap();
+        assert_eq!(shown(&mut db).await, "15s");
+        db.commit().await.unwrap();
+        // A pooler gives the server's connection to others next.
+        assert_eq!(shown(&mut db).await, servers_own);
+
+        let lock = "SELECT pg_advisory_xact_lock(1)";
+        let mut stalled = session(Some("200")).await;
+        stalled.begin().await.unwrap();
+        stalled.batch(lock).await.unwrap();
+        db.begin().await.unwrap();
+        let next = tokio::time::timeout(Duration::from_secs(5), db.batch(lock)).await;
+        next.expect("the lock is still held").unwrap();
+        assert!(stalled.commit().await.is_err());
     }
 
     #[test]

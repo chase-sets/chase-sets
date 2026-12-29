@@ -81,7 +81,7 @@ Event streams must use `text/event-stream`, must honor `Last-Event-ID`, and must
 
 Bounded-context job SSE routes must pass the store `waitForEvents` hook into `createDurableJobEventStream`; the structure check rejects new bounded-context durable job routes that omit this hook.
 
-Every durable job SSE stream is subject to the shared stream limiter. Routes should pass a stable authenticated account or actor key as `streamLimitKey`; proxy IP headers are only a fallback. When the limiter is exhausted the route returns `429 too_many_durable_job_streams`; clients should retry with backoff and reconnect with the last received event id. The Postgres limiter maintains bounded counter rows for global and per-key counts; production can use the Redis limiter when stream churn is high.
+Every durable job SSE stream is subject to the shared stream limiter. Routes should pass a stable authenticated account or actor key as `streamLimitKey`; proxy IP headers are only a fallback. When the limiter is exhausted the route returns `429 too_many_durable_job_streams`; clients should retry with backoff and reconnect with the last received event id. A stream whose lease could not be renewed before it expired ends, because it is no longer counted; clients reconnect the same way. The Postgres limiter counts the unexpired leases, in total and per key, while it holds a lock on the global counter row; production can use the Redis limiter when stream churn is high.
 
 ## Worker Shape
 
@@ -107,7 +107,7 @@ The native projection host can run the same job, off unless `WORKER_NATIVE_JOBS`
 
 Scheduled jobs can remain scheduled triggers, but a manual operator trigger should enqueue a durable job when it needs visible progress or provider durability.
 
-A lane can also run natively, on `postgres::lane` in `infrastructure/bounded-context-runtime/native-projection-runner`. Discovery's three Google Shopping lanes, Catalog's bulk authoring lane, Inventory's import lane and Pricing's recommendation lane can, off unless `WORKER_NATIVE_JOBS` names them (see [Projection operations](../runbooks/projection-operations.md)). Such a lane takes the same lane lease and claims from the same tables, so the two workers take turns while both know the lane. A native lane works in passes of a few seconds instead of staying with a job until it ends:
+A lane can also run natively, on `postgres::lane` in `infrastructure/bounded-context-runtime/native-projection-runner`. Discovery's three Google Shopping lanes, Catalog's bulk authoring and source observation lanes, Inventory's import lane and Pricing's recommendation lane can, off unless `WORKER_NATIVE_JOBS` names them (see [Projection operations](../runbooks/projection-operations.md)). Such a lane takes the same lane lease and claims from the same tables, so the two workers take turns while both know the lane. A native lane works in passes of a few seconds instead of staying with a job until it ends:
 
 - Every transaction renews the claim before it writes, and saves how far the job has come together with what it did.
 - A job that outlasts a pass keeps its claim and its attempt for the next one. Its `claim_owner_id` then starts with `parked:`. The work must therefore resume from what it saved. On its last attempt the owner also ends in `~last` and `attempt_count` reads 9 until that pass, so that a lane that finds its claim run out claims the job instead of failing it.

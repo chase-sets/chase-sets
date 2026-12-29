@@ -23,7 +23,7 @@ import { buildFulfillmentOrderProjectionHandlers } from "../integrations/source/
 import { createFulfillmentShipmentRuntime } from "./runtime";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { parseAdmissionIdentity } from "@chase-sets/order-groups";
-import { ShipmentAdmissionBusyError } from "../domain/common";
+import { FulfillmentDomainError, ShipmentAdmissionBusyError } from "../domain/common";
 import { ShipmentHistoryPoisonedError } from "../domain/mutation-attempt";
 
 describe("Shipment Group admission authority", () => {
@@ -1029,9 +1029,11 @@ async function raceHarness(status: RaceStatus, pageStatus: RaceStatus = status) 
   const store = createInMemoryEventStore();
   const db = {
     query: vi.fn(async (sql: string) =>
-      sql.includes("FROM fulfillment_shipment_pages")
-        ? { rows: [{ shipment_id: "shp_race", status: pageStatus, package_status: pageStatus }] }
-        : { rows: [] },
+      sql.includes("FROM event_store_events")
+        ? { rows: [{ shipment_id: "shp_race" }] }
+        : sql.includes("FROM fulfillment_shipment_pages")
+          ? { rows: [{ shipment_id: "shp_race", status: pageStatus, package_status: pageStatus }] }
+          : { rows: [] },
     ),
   };
   const services = createFulfillmentShipmentRuntime({
@@ -1292,6 +1294,110 @@ describe("fulfillment shipment runtime", () => {
     await expect(recover(problem)).resolves.toMatchObject({ receiptKind: "shipment-attempt", commitReceipt: raised });
   });
 
+  it("answers a lookup the same for a missing shipment and another seller's, whatever that one holds", async () => {
+    const memory = createInMemoryEventStore();
+    const services = createFulfillmentShipmentRuntime({
+      eventStore: memory.eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: createPostageOperationDb() as never,
+    });
+    const context = {
+      tenantId: "tnt_test" as never,
+      audit: { performedByUserId: "usr_test" as never, forAccountId: "acc_seller" as never },
+    };
+    await seedPackedShipmentAggregate(services, context);
+    await seedPackedShipmentAggregate(services, context, "shp_2");
+    await memory.eventStore.appendToStream({
+      streamId: "fulfillment.shipment-shp_2",
+      expectedVersion: 4,
+      context,
+      events: [{ eventType: "fulfillment.shipment.repainted", payload: { name: "Ada" } }],
+    });
+    const recover = (shipmentId: string, sellerAccountId: string, tenantId = "tnt_test") =>
+      services.recoverShipmentMutation(
+        { shipmentId, sellerAccountId, mutationAttemptId: "618f47d2-9d2a-4d68-8f33-6fb718c7829c" },
+        { ...context, tenantId: tenantId as never },
+      );
+
+    for (const lookup of [
+      () => recover("shp_missing", "acc_other"),
+      () => recover("shp_1", "acc_other"),
+      () => recover("shp_2", "acc_other"),
+      () => recover("shp_2", "acc_seller", "tnt_other"),
+    ]) {
+      await expect(lookup()).rejects.toThrow(new FulfillmentDomainError("Shipment mutation recovery is unavailable."));
+    }
+    await expect(recover("shp_2", "acc_seller")).rejects.toThrow("Unhandled variant: fulfillment.shipment.repainted");
+  });
+
+  it("refuses to cancel a missing shipment and another seller's alike, whatever that one holds", async () => {
+    const memory = createInMemoryEventStore();
+    const services = createFulfillmentShipmentRuntime({
+      eventStore: memory.eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: { query: vi.fn(async () => ({ rows: [] })) } as never,
+    });
+    const context = {
+      tenantId: "tnt_test" as never,
+      audit: { performedByUserId: "usr_test" as never, forAccountId: "acc_seller" as never },
+    };
+    await seedPackedShipmentAggregate(services, context);
+    await seedPackedShipmentAggregate(services, context, "shp_2");
+    await memory.eventStore.appendToStream({
+      streamId: "fulfillment.shipment-shp_2",
+      expectedVersion: 4,
+      context,
+      events: [{ eventType: "fulfillment.shipment.repainted", payload: { name: "Ada" } }],
+    });
+
+    for (const shipmentId of ["shp_missing", "shp_1", "shp_2"]) {
+      await expect(
+        services.cancelShipment(
+          { shipmentId, sellerAccountId: "acc_other", mutationAttemptId: "618f47d2-9d2a-4d68-8f33-6fb718c7829c" },
+          context,
+        ),
+      ).rejects.toThrow(new FulfillmentDomainError("Shipment not found."));
+    }
+  });
+
+  it("refuses a label address that lacks a field as the seller's to correct", async () => {
+    const memory = createInMemoryEventStore();
+    const purchaseUspsLabel = vi.fn();
+    const services = createFulfillmentShipmentRuntime({
+      eventStore: memory.eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: createPostageOperationDb() as never,
+      postageLabelProvider: { providerName: "synthetic-postage", providerMode: "test", purchaseUspsLabel } as never,
+    });
+    const context = {
+      tenantId: "tnt_test" as never,
+      audit: { performedByUserId: "usr_test" as never, forAccountId: "acc_seller" as never },
+    };
+    await seedPackedShipmentAggregate(services, context);
+
+    const refused = await services
+      .purchaseUspsLabel(
+        {
+          shipmentId: "shp_1",
+          sellerAccountId: "acc_seller",
+          serviceLevel: "USPS_GROUND_ADVANTAGE",
+          recipient: {
+            name: "Buyer",
+            street1: "2 Market St",
+            city: "",
+            state: "IL",
+            postalCode: "60601",
+            country: "US",
+          },
+        },
+        context,
+      )
+      .catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(FulfillmentDomainError);
+    expect(refused).toMatchObject({ message: expect.stringMatching(/city is required\.$/) });
+    expect(purchaseUspsLabel).not.toHaveBeenCalled();
+  });
+
   it("closes a fresh operation without buying when the stored shipment is cancelled behind its page row", async () => {
     const memory = createInMemoryEventStore();
     const db = createPostageOperationDb();
@@ -1453,7 +1559,7 @@ describe("fulfillment shipment runtime", () => {
           eventType: "ordering.order.cancelled",
         },
       }),
-    ).resolves.toEqual({ shipmentId: null });
+    ).resolves.toEqual({ shipmentIds: [] });
     expect(orderThenFraud.readAllEvents()).toHaveLength(afterExit);
   });
 
@@ -1508,7 +1614,7 @@ describe("fulfillment shipment runtime", () => {
         eventType: "ordering.order.cancelled",
       },
     });
-    expect(result).toEqual({ shipmentId: null });
+    expect(result).toEqual({ shipmentIds: [] });
     expect(cancelled.readAllEvents()).toHaveLength(before);
 
     const empty = await raceHarness("packing");
@@ -1533,16 +1639,15 @@ describe("fulfillment shipment runtime", () => {
           eventType: "ordering.order.cancelled",
         },
       }),
-    ).resolves.toEqual({ shipmentId: null });
+    ).resolves.toEqual({ shipmentIds: [] });
   });
   it("validates internal cancellation identity, tenant history, and expected Shipment version", async () => {
     const store = createInMemoryEventStore();
     const appendToStream = vi.fn(store.eventStore.appendToStream);
     const eventStore: EventStore = { ...store.eventStore, appendToStream };
-    const shipment = createPackedShipmentRow({ status: "awaiting-package", package_status: "awaiting-package" });
     const db = {
       query: vi.fn(async (sql: string) =>
-        sql.includes("FROM fulfillment_shipment_pages") ? { rows: [shipment] } : { rows: [] },
+        sql.includes("FROM event_store_events") ? { rows: [{ shipment_id: "shp_1" }] } : { rows: [] },
       ),
     };
     const services = createFulfillmentShipmentRuntime({
@@ -1614,7 +1719,7 @@ describe("fulfillment shipment runtime", () => {
     const { eventStore, readAllEvents } = createInMemoryEventStore();
     const db = {
       query: vi.fn(async (sql: string) => {
-        if (sql.includes("FROM fulfillment_shipment_pages")) {
+        if (sql.includes("FROM event_store_events")) {
           return { rows: [] };
         }
 

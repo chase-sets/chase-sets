@@ -1,4 +1,4 @@
-import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createAuthSessionEpochs, type AuthSessionEpochs } from "../../features/sessions/api/owner-epochs";
 import { sessionExpiry } from "../../features/sessions/api/session-authority";
 import type { AuthMethod } from "../../features/sessions/domain/auth-flow";
@@ -148,14 +148,114 @@ export async function getPasswordCredentialByUserId(db: PgQueryable, userId: str
     credential_id: string;
     user_id: string;
     secret_hash: string;
+    set_aside_at: Date | string | null;
   }>(
-    `SELECT credential_id, user_id, secret_hash
+    `SELECT credential_id, user_id, secret_hash, set_aside_at
      FROM identity_password_credentials
      WHERE user_id = $1`,
     [userId],
   );
 
   return result.rows[0] ?? null;
+}
+
+/**
+ * Lets one change at a time decide what signs a User in. A first proof and a
+ * new password or passkey both take it, so none lands beside the proof unseen.
+ */
+export async function lockSignInCredentials(db: PgQueryable, userId: string) {
+  for (const lock of ["auth_password_change:", "auth_passkey_removal:"]) {
+    await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1 || $2::text, 0))", [lock, userId]);
+  }
+}
+
+/** Whether a sign-in from `signedInAt` is older than the User's first proof, which ended it. */
+export async function isEndedByFirstProof(db: PgQueryable, userId: string, signedInAt: string | null) {
+  const result = await db.query(
+    `SELECT 1 FROM auth_first_contact_proofs
+     WHERE user_id = $1 AND ended_earlier AND ($2::timestamptz IS NULL OR proven_at >= $2)`,
+    [userId, signedInAt],
+  );
+  return result.rows.length > 0;
+}
+
+/**
+ * What a sign-in rests on: `since` is when that began, by this database's
+ * clock. A first proof recorded after it ended it. `finishesFirstProof` marks
+ * the sign-in of the proof itself, once everything from before it has ended.
+ */
+export type SignInEvidence = Readonly<{ since: string | null; finishesFirstProof?: boolean }>;
+
+/** This database's clock, the one a first proof is recorded by, with its microseconds. */
+export async function readSignInClock(db: PgQueryable): Promise<string> {
+  const result = await db.query<{ now: string }>("SELECT clock_timestamp()::text AS now");
+  return result.rows[0]!.now;
+}
+
+/** The evidence of a stored link, code, ceremony or selection: the moment it was stored. */
+export function evidenceOf(row: Readonly<{ created_at?: Date | string | null }>): SignInEvidence {
+  return { since: row.created_at ? new Date(row.created_at).toISOString() : null };
+}
+
+/** A first proof ended what this sign-in rests on while it was under way. */
+export class SignInEndedError extends Error {
+  constructor() {
+    super("The User's first proven contact method ended this sign-in.");
+    this.name = "SignInEndedError";
+  }
+}
+
+/**
+ * The one check behind every Session Token, Account selection and stored
+ * credential, in the transaction that writes it. It holds the User's credential
+ * lock to the end of that transaction, so what a first proof has to end is
+ * either already written when the proof is recorded, or refused here.
+ */
+export async function requireStandingEvidence(db: PgQueryable, userId: string, evidence: SignInEvidence) {
+  await lockSignInCredentials(db, userId);
+  if (await isEndedByFirstProof(db, userId, evidence.since)) throw new SignInEndedError();
+  if (evidence.finishesFirstProof) {
+    await db.query(
+      "UPDATE auth_first_contact_proofs SET settled_at = now() WHERE user_id = $1 AND settled_at IS NULL",
+      [userId],
+    );
+  }
+}
+
+/** Stores a password or passkey, unless what the request rests on has ended. */
+export function writeSignInCredential<Result>(
+  pool: PgTransactionalPool,
+  params: Readonly<{ userId: string; evidence: SignInEvidence }>,
+  write: (db: PgQueryable) => Promise<Result>,
+): Promise<Result> {
+  return withPgTransaction(
+    pool,
+    async (db) => {
+      await requireStandingEvidence(db, params.userId, params.evidence);
+      return write(db);
+    },
+    { isolationLevel: "read committed" },
+  );
+}
+
+/**
+ * Puts a password that was set aside back in use, once the person showed that
+ * they know it. `verifiedHash` is the stored hash they showed it for.
+ */
+export async function confirmPasswordCredential(
+  db: PgQueryable,
+  params: Readonly<{ userId: string; verifiedHash: string }>,
+): Promise<boolean> {
+  const confirmed = await db.query(
+    `UPDATE identity_password_credentials
+     SET set_aside_at = NULL,
+         updated_at = now()
+     WHERE user_id = $1
+       AND secret_hash = $2
+     RETURNING credential_id`,
+    [params.userId, params.verifiedHash],
+  );
+  return confirmed.rows.length > 0;
 }
 
 /** The person's stored password, with whether it was written so recently that a repeated change may be a retry. */
@@ -199,11 +299,18 @@ export async function upgradePasswordCredentialHash(
  */
 export async function replacePasswordCredential(
   db: PgQueryable,
-  params: Readonly<{ userId: string; verifiedHash: string | null; credentialId: string; secretHash: string }>,
+  params: Readonly<{
+    userId: string;
+    verifiedHash: string | null;
+    credentialId: string;
+    secretHash: string;
+    /** When the sign-in that asks for it was made. Left out when a new proof asks. */
+    signedInAt?: string | null;
+  }>,
 ): Promise<boolean> {
-  await db.query("SELECT pg_advisory_xact_lock(hashtextextended('auth_password_change:' || $1::text, 0))", [
-    params.userId,
-  ]);
+  await lockSignInCredentials(db, params.userId);
+  if (params.signedInAt !== undefined && (await isEndedByFirstProof(db, params.userId, params.signedInAt)))
+    return false;
   if (params.verifiedHash === null) {
     const inserted = await db.query(
       `INSERT INTO identity_password_credentials (credential_id, user_id, secret_hash, created_at, updated_at)
@@ -217,6 +324,7 @@ export async function replacePasswordCredential(
   const updated = await db.query(
     `UPDATE identity_password_credentials
      SET secret_hash = $3,
+         set_aside_at = NULL,
          updated_at = now()
      WHERE user_id = $1
        AND EXISTS (SELECT 1 FROM identity_password_credentials WHERE user_id = $1 AND secret_hash = $2)
@@ -227,12 +335,12 @@ export async function replacePasswordCredential(
 }
 
 /**
- * A User's live Sessions except one. The Session projection can lag, so a
+ * A User's live Sessions except one, or those from before a moment. The Session projection can lag, so a
  * Session it has not reached yet is matched by the User its start event names.
  */
 export async function listOtherLiveSessionIds(
   db: PgQueryable,
-  params: Readonly<{ userId: string; keepSessionId: string }>,
+  params: Readonly<{ userId: string; keepSessionId?: string; startedBefore?: Date }>,
 ): Promise<readonly string[]> {
   const result = await db.query<{ session_id: string }>(
     `SELECT tokens.session_id
@@ -243,11 +351,12 @@ export async function listOtherLiveSessionIds(
       AND started.stream_id = 'auth.session-' || tokens.session_id
       AND started.stream_version = 1
      WHERE tokens.expires_at > now()
-       AND tokens.session_id <> $2
+       AND ($2::text IS NULL OR tokens.session_id <> $2)
+       AND ($3::timestamptz IS NULL OR tokens.created_at <= $3)
        AND COALESCE(sessions.user_id, started.payload->>'userId') = $1
        AND COALESCE(sessions.status, 'active') = 'active'
      ORDER BY tokens.session_id`,
-    [params.userId, params.keepSessionId],
+    [params.userId, params.keepSessionId ?? null, params.startedBefore?.toISOString() ?? null],
   );
   return result.rows.map((row) => row.session_id);
 }
@@ -433,48 +542,59 @@ export async function listPasskeyCredentials(db: PgQueryable, userId: string) {
   return result.rows;
 }
 
+const EMAIL_SIGN_IN_WAYS = ["password", "magic-link", "passkey"] as const;
+
 /**
- * Whether a User can still sign in by email without the passkey `credentialId`:
- * with an email link to an address they confirmed, their password or another
- * passkey. The last two are asked for with an email too.
+ * How a User can still sign in by email without the passkey `credentialId`:
+ * with their password, an email link to an address they confirmed or another
+ * passkey. The first and the last are asked for with an email too.
  */
-export async function hasAnotherWayToSignIn(
+export async function otherWaysToSignIn(
   db: PgQueryable,
   params: Readonly<{ userId: string; credentialId: string }>,
-): Promise<boolean> {
-  const result = await db.query(
-    `SELECT 1
+): Promise<readonly (typeof EMAIL_SIGN_IN_WAYS)[number][]> {
+  const result = await db.query<Record<(typeof EMAIL_SIGN_IN_WAYS)[number], boolean>>(
+    `SELECT EXISTS (SELECT 1 FROM identity_password_credentials WHERE user_id = $1 AND set_aside_at IS NULL) AS "password",
+            bool_or(emails.is_verified) AS "magic-link",
+            EXISTS (SELECT 1 FROM identity_passkey_credentials WHERE user_id = $1 AND credential_id <> $2) AS "passkey"
      FROM auth_identity_user_emails AS emails
      WHERE emails.user_id = $1
-       AND (
-         emails.is_verified
-         OR EXISTS (SELECT 1 FROM identity_password_credentials WHERE user_id = $1)
-         OR EXISTS (SELECT 1 FROM identity_passkey_credentials WHERE user_id = $1 AND credential_id <> $2)
-       )
-     LIMIT 1`,
+     HAVING count(*) > 0`,
     [params.userId, params.credentialId],
   );
-  return result.rows.length > 0;
+  return EMAIL_SIGN_IN_WAYS.filter((way) => result.rows[0]?.[way]);
+}
+
+/** Where to tell a User about their own sign-in: their primary email and every address they confirmed. */
+export async function listSecurityNoticeEmails(db: PgQueryable, userId: string): Promise<readonly string[]> {
+  const result = await db.query<{ email: string }>(
+    `SELECT primary_email AS email FROM auth_identity_users WHERE user_id = $1 AND primary_email <> ''
+     UNION
+     SELECT email FROM auth_identity_user_emails WHERE user_id = $1 AND is_verified
+     ORDER BY email`,
+    [userId],
+  );
+  return result.rows.map((row) => row.email);
 }
 
 /**
  * Removes a User's passkey in the caller's transaction, unless it is their only
  * way to sign in. Nothing but a passkey is ever removed, so a User's removals
  * take turns: of two at once, the second no longer counts the first one's
- * passkey. One that is not theirs, or no longer there, changes nothing.
+ * passkey. One that is not theirs, or no longer there, is "absent".
  */
 export async function removePasskeyCredential(
   db: PgQueryable,
   params: Readonly<{ userId: string; credentialId: string; hasSocialLogin: boolean }>,
-): Promise<"removed" | "only-way"> {
+): Promise<"removed" | "absent" | "only-way"> {
   const { userId, credentialId } = params;
   await db.query("SELECT pg_advisory_xact_lock(hashtextextended('auth_passkey_removal:' || $1::text, 0))", [userId]);
   const stored = await db.query(
     `SELECT 1 FROM identity_passkey_credentials WHERE user_id = $1 AND credential_id = $2`,
     [userId, credentialId],
   );
-  if (stored.rows.length === 0) return "removed";
-  if (!params.hasSocialLogin && !(await hasAnotherWayToSignIn(db, { userId, credentialId }))) return "only-way";
+  if (stored.rows.length === 0) return "absent";
+  if (!params.hasSocialLogin && (await otherWaysToSignIn(db, { userId, credentialId })).length === 0) return "only-way";
   await db.query(`DELETE FROM identity_passkey_lookup WHERE user_id = $1 AND credential_id = $2`, [
     userId,
     credentialId,
@@ -796,6 +916,7 @@ export async function consumeChallenge(
     challenge_value: string;
     expires_at: string;
     consumed_at: string | null;
+    created_at: Date | string;
   }>(
     `UPDATE identity_auth_challenges
      SET consumed_at = now()
@@ -804,13 +925,14 @@ export async function consumeChallenge(
        AND challenge_value = $3
        AND consumed_at IS NULL
        AND expires_at > now()
-     RETURNING challenge_id, purpose, email, user_id, challenge_value, expires_at, consumed_at`,
+     RETURNING challenge_id, purpose, email, user_id, challenge_value, expires_at, consumed_at, created_at`,
     [params.challengeId, params.purpose, params.challengeValue],
   );
 
   return result.rows[0] ?? null;
 }
 
+// `created_at` is the moment of the write, not of a transaction that may have waited for a first proof.
 const SESSION_TOKEN_UPSERT_SQL = `INSERT INTO identity_session_tokens (
        session_id,
        token_hash,
@@ -818,7 +940,7 @@ const SESSION_TOKEN_UPSERT_SQL = `INSERT INTO identity_session_tokens (
        created_at,
        updated_at
      )
-     VALUES ($1, $2, $3, now(), now())
+     VALUES ($1, $2, $3, clock_timestamp(), now())
      ON CONFLICT (session_id) DO UPDATE
      SET token_hash = $2,
          expires_at = $3,
@@ -831,13 +953,16 @@ export async function upsertSessionToken(
     sessionId: string;
     tokenHash: string;
     expiresAt: string;
+    /** Whose sign-in it is and what it rests on. Left out only by seeds, which sign nobody in. */
+    signIn?: Readonly<{ userId: string; evidence: SignInEvidence }>;
   }>,
   epochs: AuthSessionEpochs = createAuthSessionEpochs(pool),
 ) {
   sessionExpiry(params.expiresAt);
-  await epochs.transaction([`session/${params.sessionId}`], (db) =>
-    db.query(SESSION_TOKEN_UPSERT_SQL, [params.sessionId, params.tokenHash, params.expiresAt]),
-  );
+  await epochs.transaction([`session/${params.sessionId}`], async (db) => {
+    if (params.signIn) await requireStandingEvidence(db, params.signIn.userId, params.signIn.evidence);
+    await db.query(SESSION_TOKEN_UPSERT_SQL, [params.sessionId, params.tokenHash, params.expiresAt]);
+  });
 }
 
 /**
@@ -851,11 +976,13 @@ export async function upsertSessionTokenOnClient(
     sessionId: string;
     tokenHash: string;
     expiresAt: string;
+    signIn: Readonly<{ userId: string; evidence: SignInEvidence }>;
   }>,
   epochs: AuthSessionEpochs,
 ) {
   sessionExpiry(params.expiresAt);
   await epochs.enrollOnClient(client, [`session/${params.sessionId}`]);
+  await requireStandingEvidence(client, params.signIn.userId, params.signIn.evidence);
   await client.query(SESSION_TOKEN_UPSERT_SQL, [params.sessionId, params.tokenHash, params.expiresAt]);
 }
 
@@ -895,7 +1022,7 @@ export async function insertAccountSelectionToken(
        admin_destination,
        created_at
      )
-     VALUES ($1, $2, $3, $4, $5, $6, now())`,
+     VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp())`,
     [
       params.tokenId,
       params.userId,
@@ -955,6 +1082,7 @@ export async function consumeSocialLoginState(
     expires_at: string;
     consumed_at: string | null;
     admin_destination: unknown;
+    created_at: Date | string;
   }>(
     `UPDATE identity_social_login_states
      SET consumed_at = now()
@@ -962,7 +1090,7 @@ export async function consumeSocialLoginState(
        AND provider_name = $2
        AND consumed_at IS NULL
        AND expires_at > now()
-     RETURNING state_hash, provider_name, journey, return_to, expires_at, consumed_at, admin_destination`,
+     RETURNING state_hash, provider_name, journey, return_to, expires_at, consumed_at, admin_destination, created_at`,
     [params.stateHash, params.providerName],
   );
 
@@ -999,27 +1127,29 @@ export async function consumeAccountSelectionToken(db: PgQueryable, tokenHash: s
     expires_at: string;
     consumed_at: string | null;
     admin_destination: unknown;
+    created_at: Date | string;
   }>(
     `UPDATE identity_account_selection_tokens
      SET consumed_at = now()
      WHERE token_hash = $1
        AND consumed_at IS NULL
        AND expires_at > now()
-     RETURNING token_id, user_id, authentication_method, token_hash, expires_at, consumed_at, admin_destination`,
+     RETURNING token_id, user_id, authentication_method, token_hash, expires_at, consumed_at, admin_destination, created_at`,
     [tokenHash],
   );
 
   return result.rows[0] ?? null;
 }
 
-/** Voids every sign-in a User started but has not finished by choosing an Account. */
-export async function consumeAccountSelectionTokensForUser(db: PgQueryable, userId: string) {
+/** Voids every sign-in a User started, or started before a moment, but has not finished by choosing an Account. */
+export async function consumeAccountSelectionTokensForUser(db: PgQueryable, userId: string, startedBefore?: Date) {
   await db.query(
     `UPDATE identity_account_selection_tokens
      SET consumed_at = now()
      WHERE user_id = $1
-       AND consumed_at IS NULL`,
-    [userId],
+       AND consumed_at IS NULL
+       AND ($2::timestamptz IS NULL OR created_at <= $2)`,
+    [userId, startedBefore?.toISOString() ?? null],
   );
 }
 

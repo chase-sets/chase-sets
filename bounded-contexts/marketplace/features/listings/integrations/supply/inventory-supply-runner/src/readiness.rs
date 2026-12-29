@@ -6,8 +6,9 @@ use chase_sets_projection_runner::{
     Fact,
     time::{self, Parsed},
 };
+use serde::Serialize;
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 const HOUR_MS: f64 = 3_600_000.0;
 
@@ -94,24 +95,109 @@ fn retire(photos: &mut [Photo], id: &str) {
     }
 }
 
-/// `slotFailureFor`, for whether there is one.
-fn fits(photo: &Photo, slot: &Slot, now: i64) -> Result<bool, Stop> {
+/// `EvidenceCoverageCode`: why evidence is missing, in the order the incumbent
+/// sorts the codes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Unmet {
+    DuplicateSource,
+    MinPhotoCountUnmet,
+    SlotDimensionsTooSmall,
+    SlotExpired,
+    SlotMissing,
+    SlotViewMismatch,
+}
+
+/// One required slot: the photo that fills it, or why none does.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Filled<'a> {
+    pub slot: &'a Slot,
+    pub photo: Result<&'a str, Unmet>,
+}
+
+/// `EvidenceCoverageResult`. The evidence is complete where nothing is unmet.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Coverage<'a> {
+    pub slots: Vec<Filled<'a>>,
+    pub unmet: BTreeSet<Unmet>,
+    pub active: usize,
+}
+
+/// `slotFailureFor`. Without `now` no photo is too old.
+fn failure(photo: &Photo, slot: &Slot, now: Option<i64>) -> Result<Option<Unmet>, Stop> {
     let view = photo.view.as_deref().filter(|view| !view.is_empty());
+    if view.is_some_and(|view| view != slot.view_kind) {
+        return Ok(Some(Unmet::SlotViewMismatch));
+    }
     let least = |least: Option<u32>, size: f64| least.is_none_or(|least| size >= f64::from(least));
-    if view.is_some_and(|view| view != slot.view_kind)
-        || !least(slot.minimum_width_pixels, photo.width)
+    if !least(slot.minimum_width_pixels, photo.width)
         || !least(slot.minimum_height_pixels, photo.height)
     {
-        return Ok(false);
+        return Ok(Some(Unmet::SlotDimensionsTooSmall));
     }
-    let Some(oldest) = slot.maximum_age_hours else {
-        return Ok(true);
+    let (Some(oldest), Some(now)) = (slot.maximum_age_hours, now) else {
+        return Ok(None);
     };
     match time::parse(photo.captured.as_ref().unwrap_or(&photo.uploaded)) {
-        Parsed::Ms(at) => Ok((now - at) as f64 / HOUR_MS <= f64::from(oldest)),
-        Parsed::NaN => Ok(true),
+        Parsed::Ms(at) if (now - at) as f64 / HOUR_MS > f64::from(oldest) => {
+            Ok(Some(Unmet::SlotExpired))
+        }
+        Parsed::Ms(_) | Parsed::NaN => Ok(None),
         Parsed::Unknown => Err(Stop::Stall),
     }
+}
+
+/// `evaluateEvidenceCoverage` at `now`, in milliseconds.
+pub fn coverage<'a>(
+    requirements: &'a Requirements,
+    photos: &'a [Photo],
+    now: Option<i64>,
+) -> Result<Coverage<'a>, Stop> {
+    let active: Vec<&Photo> = photos.iter().filter(|photo| photo.active).collect();
+    // One source image proves one slot.
+    let mut used = HashSet::new();
+    let mut unmet = BTreeSet::new();
+    let mut slots = Vec::with_capacity(requirements.required_slots.len());
+    for slot in &requirements.required_slots {
+        let mut filled = Err(None);
+        for photo in &active {
+            if photo.slot.as_ref() != Some(&slot.slot_id) {
+                continue;
+            }
+            let failure = match failure(photo, slot, now)? {
+                None if used.insert(&photo.hash) => {
+                    filled = Ok(photo.id.as_str());
+                    break;
+                }
+                None => Unmet::DuplicateSource,
+                Some(failure) => failure,
+            };
+            // The first photo that fails says why.
+            filled = filled.map_err(|first: Option<Unmet>| first.or(Some(failure)));
+        }
+        let photo = filled.map_err(|failure| failure.unwrap_or(Unmet::SlotMissing));
+        unmet.extend(photo.err());
+        slots.push(Filled { slot, photo });
+    }
+    if active.len() < requirements.minimum_photo_count as usize {
+        unmet.insert(Unmet::MinPhotoCountUnmet);
+    }
+    Ok(Coverage {
+        slots,
+        unmet,
+        active: active.len(),
+    })
+}
+
+/// `sellerTrustRequirementIsMet` for every requirement.
+pub fn trusted(requirements: &Requirements, reviews: i64, badges: &[String]) -> bool {
+    requirements.seller_trust_requirements.iter().all(|trust| {
+        reviews >= i64::from(trust.minimum_review_count)
+            || trust
+                .accepted_badge_keys
+                .iter()
+                .any(|key| badges.contains(key))
+    })
 }
 
 /// `readiness.ready` at `now`, in milliseconds.
@@ -122,32 +208,6 @@ pub fn ready(
     badges: &[String],
     now: i64,
 ) -> Result<bool, Stop> {
-    let active: Vec<&Photo> = photos.iter().filter(|photo| photo.active).collect();
-    // One source image proves one slot.
-    let mut used = HashSet::new();
-    let mut covered = active.len() >= requirements.minimum_photo_count as usize;
-    for slot in &requirements.required_slots {
-        let mut matched = None;
-        for photo in &active {
-            if photo.slot.as_ref() == Some(&slot.slot_id)
-                && fits(photo, slot, now)?
-                && !used.contains(&photo.hash)
-            {
-                matched = Some(&photo.hash);
-                break;
-            }
-        }
-        match matched {
-            Some(hash) => _ = used.insert(hash),
-            None => covered = false,
-        }
-    }
-    let trusted = requirements.seller_trust_requirements.iter().all(|trust| {
-        reviews >= i64::from(trust.minimum_review_count)
-            || trust
-                .accepted_badge_keys
-                .iter()
-                .any(|key| badges.contains(key))
-    });
-    Ok(covered && trusted)
+    let covered = coverage(requirements, photos, Some(now))?.unmet.is_empty();
+    Ok(covered && trusted(requirements, reviews, badges))
 }

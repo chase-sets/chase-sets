@@ -4638,9 +4638,31 @@ describe("a snapshot create takes Graded Item Details and the selection from Inv
     ...snapshot,
     selectedOptions: [psaOption],
     importBatchId: "imb_1",
-    importRowId: "imr_1",
+    // Another row's item: this row only added to it.
+    importRowId: "imr_2",
     listingIdOverride: "lst_batch_graded" as never,
   };
+
+  it.each([
+    ["12345678", "12345678"],
+    ["1234567", null],
+    [null, null],
+  ])(
+    "gives the draft of an item its own row made the number Inventory recorded (%j) when it holds the format",
+    async (certificationNumber, onDraft) => {
+      const f = createFixture(async () => ({
+        gradedCard: { ...psa, certificationNumber: certificationNumber as never },
+        selectedOptions: [psaOption],
+      }));
+      await expect(
+        f.services.createBatchDraftListingFromInventorySnapshot({ ...importDraft, importRowId: "imr_1" }, context),
+      ).resolves.toMatchObject({ recordedGradedCard: { ...psa, certificationNumber: onDraft } });
+      const [created] = await f.eventStore.readStream({
+        streamId: `marketplace.listing-${importDraft.listingIdOverride}`,
+      });
+      expect(created?.payload.gradedCard).toEqual({ ...psa, certificationNumber: onDraft });
+    },
+  );
 
   it.each([psa, null])(
     "uses Inventory grading (%j) and the import message selection on the draft",
@@ -4954,9 +4976,15 @@ describe("a created Listing takes its Certificate Number Format from the resolve
       await expect(createFixture(graded(tagOption, "TAG", "TAG-1"), evaluator).create(scope)).resolves.toMatchObject({
         state: { gradedCard: { gradingCompany: "TAG", grade: "Gem Mint 10", certificationNumber: "TAG-1" } },
       });
-      await expect(createFixture(graded(tagOption, "TAG", null), evaluator).create(scope)).rejects.toThrow(
-        "Graded cards require a certification number.",
-      );
+      const unnumbered = createFixture(graded(tagOption, "TAG", null), evaluator);
+      if (scope === "native") {
+        await expect(unnumbered.create(scope)).resolves.toMatchObject({
+          state: { status: "draft", gradedCard: { gradingCompany: "TAG", certificationNumber: null } },
+        });
+      } else {
+        await expect(unnumbered.create(scope)).rejects.toThrow("Graded cards require a certification number.");
+        expect(unnumbered.created()).toHaveLength(0);
+      }
     }
   });
 

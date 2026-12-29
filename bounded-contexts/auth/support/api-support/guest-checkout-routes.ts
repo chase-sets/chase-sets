@@ -4,6 +4,7 @@ import {
   rateLimitExceededJsonResponse,
 } from "@chase-sets/http/rate-limit";
 import { t } from "@chase-sets/localization";
+import { applyFirstProof, withFirstProof } from "../../features/sign-in/api/first-proof";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import {
   AUTH_GUEST_CHECKOUT_COOKIE_NAME,
@@ -20,13 +21,17 @@ import {
   consumeGuestCheckoutClaimToken,
   getGuestCheckoutTokenByHash,
   insertGuestCheckoutClaimToken,
+  readSignInClock,
   revokeGuestCheckoutTokenByHash,
   revokeGuestCheckoutTokensForAccount,
   upsertGuestCheckoutToken,
   upsertPasskeyCredential,
+  writeSignInCredential,
+  type SignInEvidence,
 } from "../auth-support/store";
 import { verifyPasskeyRegistration } from "../auth-support/webauthn";
-import { startInteractiveAuth, type AuthServices } from "../runtime-support/services";
+import { isEmailVerified, startInteractiveAuth, type AuthServices } from "../runtime-support/services";
+import { isUserUnavailable } from "../runtime-support/user-availability";
 import { isGuestCheckoutActor } from "../runtime-support/runtime";
 import {
   createIdentityMutations,
@@ -34,6 +39,7 @@ import {
   getBootstrapContext,
   jsonWithMutationReceipts,
   readIdentityDisplayNameRejection,
+  userUnavailable,
   type AuthApiApp,
 } from "./support";
 
@@ -71,6 +77,15 @@ function guestContactError(code: "guest_contact_required" | "guest_contact_locke
     error: {
       code,
       message: t(messageKey),
+    },
+  };
+}
+
+function accountSignInRequired() {
+  return {
+    error: {
+      code: "account_sign_in_required",
+      message: t("auth.support.apiSupport.guestCheckoutRoutes.sign.in.to.continue.checkout.with.this.email"),
     },
   };
 }
@@ -153,7 +168,10 @@ async function requireGuestCheckoutContext(services: AuthServices, request: Requ
   return { actor: guestActor, guestToken, tokenRecord };
 }
 
-/** The claiming person, and the Identity write that made them when the email had no account yet. */
+/**
+ * The claiming person, and the Identity write that made them when the email had
+ * no account yet. Null when that person is suspended.
+ */
 async function resolveClaimUser(
   services: AuthServices,
   identityMutations: ReturnType<typeof createIdentityMutations>,
@@ -164,14 +182,15 @@ async function resolveClaimUser(
 ) {
   const existingUser = await services.identity.getUserByEmail(params.email);
   if (existingUser) {
-    return { userId: existingUser.user_id, created: null };
+    if (isUserUnavailable(existingUser)) return null;
+    return { userId: existingUser.user_id, created: null, existingUser };
   }
 
   const created = await identityMutations.createUser({
     email: params.email,
     displayName: params.displayName,
   });
-  return { userId: created.userId, created };
+  return { userId: created.userId, created, existingUser: null };
 }
 
 /** The session, and the Identity write that made the person the account's owner. */
@@ -181,6 +200,7 @@ async function claimGuestAccountAndStartSession(
   params: Readonly<{
     accountId: string;
     userId: string;
+    evidence: SignInEvidence;
     authenticationMethod: "magic-link" | "passkey";
     context: ReturnType<typeof getBootstrapContext>;
   }>,
@@ -193,6 +213,7 @@ async function claimGuestAccountAndStartSession(
 
   const authResult = await startInteractiveAuth(services, {
     userId: params.userId,
+    evidence: params.evidence,
     accountId: params.accountId,
     authenticationMethod: params.authenticationMethod,
     context: params.context,
@@ -278,15 +299,7 @@ export function registerGuestCheckoutRoutes(app: AuthApiApp, services: AuthServi
 
     const existingUser = await services.identity.getUserByEmail(contactEmail);
     if (existingUser) {
-      return c.json(
-        {
-          error: {
-            code: "account_sign_in_required",
-            message: t("auth.support.apiSupport.guestCheckoutRoutes.sign.in.to.continue.checkout.with.this.email"),
-          },
-        },
-        409,
-      );
+      return c.json(accountSignInRequired(), 409);
     }
 
     const tokenHash = services.auth.hashSecret(context.guestToken);
@@ -449,6 +462,8 @@ export function registerGuestCheckoutRoutes(app: AuthApiApp, services: AuthServi
     if (!contact) {
       return c.json(guestContactError("guest_contact_required"), 400);
     }
+    // Only the emailed continuation proves the mailbox, so only it may claim for somebody who has a User.
+    if (await services.identity.getUserByEmail(contact.contactEmail)) return c.json(accountSignInRequired(), 409);
     const identityMutations = createIdentityMutations(c);
     const record = await consumeGuestCheckoutClaimToken(services.db, {
       tokenHash: services.auth.hashSecret(String(body.token ?? "")),
@@ -461,14 +476,20 @@ export function registerGuestCheckoutRoutes(app: AuthApiApp, services: AuthServi
     }
 
     const displayName = normalizeDisplayName(body.displayName, record.email);
-    const { userId, created } = await resolveClaimUser(services, identityMutations, {
+    const evidence = { since: await readSignInClock(services.db) };
+    const claimant = await resolveClaimUser(services, identityMutations, {
       email: record.email,
       displayName,
     });
+    if (!claimant) return c.json(userUnavailable(), 403);
+    const { userId, created } = claimant;
+    // Somebody became a User with this email since the check above.
+    if (!created) return c.json(accountSignInRequired(), 409);
 
     const { authResult, membership } = await claimGuestAccountAndStartSession(services, identityMutations, {
       accountId: context.actor.accountId,
       userId,
+      evidence,
       authenticationMethod: "magic-link",
       context: getBootstrapContext(c),
     });
@@ -498,20 +519,40 @@ export function registerGuestCheckoutRoutes(app: AuthApiApp, services: AuthServi
       return c.json({ error: t("auth.support.apiSupport.guestCheckoutRoutes.claim.link.is.invalid.or.expired") }, 401);
     }
 
-    const { userId, created } = await resolveClaimUser(services, identityMutations, {
+    const claimant = await resolveClaimUser(services, identityMutations, {
       email: record.email,
       displayName: normalizeDisplayName(record.display_name, record.email),
     });
+    if (!claimant) return c.json(userUnavailable(), 403);
+    const { userId, created, existingUser } = claimant;
+    const began = { since: await readSignInClock(services.db) };
+    // The emailed link proves the address, for a person who has a User as for one just made.
+    const firstProof = existingUser
+      ? await applyFirstProof(services, identityMutations, {
+          userId,
+          contact: { type: "email", value: services.identity.normalizeEmail(record.email) },
+          verified: isEmailVerified(existingUser, record.email),
+          actor: c.var.actor,
+          context: getBootstrapContext(c),
+        })
+      : null;
+    if (firstProof?.outcome === "refused") return c.json(userUnavailable(), 403);
+    const verifiedEmail = await identityMutations.verifyEmailContactMethod({ userId, email: record.email });
 
     const { authResult, membership } = await claimGuestAccountAndStartSession(services, identityMutations, {
       accountId: record.account_id,
       userId,
+      evidence: firstProof ?? began,
       authenticationMethod: "magic-link",
       context: getBootstrapContext(c),
     });
     await revokeGuestCheckoutTokensForAccount(services.db, record.account_id);
 
-    return jsonWithMutationReceipts(c, authResult, 200, [created, membership]);
+    return jsonWithMutationReceipts(c, withFirstProof(authResult, firstProof), 200, [
+      created,
+      verifiedEmail,
+      membership,
+    ]);
   });
 
   app.post("/guest-checkout/claim-with-passkey", async (c) => {
@@ -536,6 +577,7 @@ export function registerGuestCheckoutRoutes(app: AuthApiApp, services: AuthServi
     const identityMutations = createIdentityMutations(c);
     const email = contact.contactEmail;
     const displayName = normalizeDisplayName(body.displayName, email);
+    if (await services.identity.getUserByEmail(email)) return c.json(accountSignInRequired(), 409);
     const challenge = await consumeChallenge(services.db, {
       challengeId: String(body.challengeId ?? ""),
       purpose: "passkey-register",
@@ -560,10 +602,15 @@ export function registerGuestCheckoutRoutes(app: AuthApiApp, services: AuthServi
       );
     }
 
-    const { userId, created } = await resolveClaimUser(services, identityMutations, {
+    const evidence = { since: await readSignInClock(services.db) };
+    const claimant = await resolveClaimUser(services, identityMutations, {
       email,
       displayName,
     });
+    if (!claimant) return c.json(userUnavailable(), 403);
+    const { userId, created } = claimant;
+    // Somebody became a User with this email since the check above.
+    if (!created) return c.json(accountSignInRequired(), 409);
     if (challenge.user_id && challenge.user_id !== userId) {
       return c.json(
         { error: t("auth.support.apiSupport.guestCheckoutRoutes.passkey.challenge.does.not.match.this.email") },
@@ -576,20 +623,23 @@ export function registerGuestCheckoutRoutes(app: AuthApiApp, services: AuthServi
       userId,
       credentialId,
     });
-    await upsertPasskeyCredential(services.db, {
-      credentialId,
-      userId,
-      externalCredentialId: verifiedPasskey.externalCredentialId,
-      label: String(body.label ?? "Passkey"),
-      publicKey: verifiedPasskey.publicKey,
-      signCount: verifiedPasskey.signCount,
-      credentialDeviceType: verifiedPasskey.credentialDeviceType,
-      credentialBackedUp: verifiedPasskey.credentialBackedUp,
-    });
+    await writeSignInCredential(services.pool, { userId, evidence }, (db) =>
+      upsertPasskeyCredential(db, {
+        credentialId,
+        userId,
+        externalCredentialId: verifiedPasskey.externalCredentialId,
+        label: String(body.label ?? "Passkey"),
+        publicKey: verifiedPasskey.publicKey,
+        signCount: verifiedPasskey.signCount,
+        credentialDeviceType: verifiedPasskey.credentialDeviceType,
+        credentialBackedUp: verifiedPasskey.credentialBackedUp,
+      }),
+    );
 
     const { authResult, membership } = await claimGuestAccountAndStartSession(services, identityMutations, {
       accountId: context.actor.accountId,
       userId,
+      evidence,
       authenticationMethod: "passkey",
       context: getBootstrapContext(c),
     });

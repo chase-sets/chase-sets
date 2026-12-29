@@ -15,6 +15,7 @@ import { listingRecoveryResult } from "./listing-recovery";
 import { MarketplaceListingDomainError } from "../domain/listing-error";
 import { MARKETPLACE_ITEM_LISTINGS_DEFAULT_PAGE_SIZE, toMarketplaceItemListingRow } from "../read-model/queries";
 import { authoredTextListingErrors, listingAttemptErrors, listingErrorResponse } from "./listing-errors";
+import { parsePage } from "./page-query";
 import { ListingPhotosBusyError } from "./listing-photo-line";
 import { MarketplaceAttemptError } from "../../mutation-recovery/api/attempt";
 import { marketplaceAttemptIdSchema, recoveryHashSchema } from "../../mutation-recovery/domain/contracts";
@@ -153,17 +154,6 @@ function rateLimitedResponse(message: string, retryAfterSeconds: number) {
     },
     headers: { "Retry-After": String(retryAfterSeconds) },
   };
-}
-
-type QueryRequest = Readonly<{ req: Readonly<{ query(name: string): string | undefined }> }>;
-
-/** A page's size and start, in whole numbers. The read itself keeps the size within its range. */
-function parsePage(c: QueryRequest, defaultLimit: number) {
-  const limit = Number(c.req.query("limit") ?? defaultLimit);
-  const offset = Number(c.req.query("offset") ?? 0);
-  if (!Number.isInteger(limit) || !Number.isSafeInteger(offset))
-    throw new MarketplaceListingRequestError("query-invalid", "The limit and the offset must be whole numbers.");
-  return { limit, offset };
 }
 
 const momentSchema = z.iso.datetime({ offset: true });
@@ -1399,6 +1389,7 @@ export function createAccountListingRoutes(
         "listing-not-found",
         "inventory-item-not-found",
         "shipping-measure-missing",
+        "certification-number-invalid",
         "command-rejected",
         "evidence-invalid",
         "photos-busy",

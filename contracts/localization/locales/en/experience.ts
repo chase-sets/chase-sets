@@ -4,10 +4,20 @@ export const experienceEnglishTranslations = {
   "experience.api.authentication.context.missing.3": "Authenticated context is missing.",
   "experience.api.authentication.context.missing.4": "Authenticated context is missing.",
   "experience.api.authentication.required": "Sign in to share platform feedback.",
+  "experience.api.calendar.days.invalid":
+    "from and to must be real dates written as YYYY-MM-DD, for example 2026-12-28.",
+  "experience.api.csat.export.forbidden": "You don't have permission to export customer feedback.",
+  "experience.api.csat.forbidden": "You don't have access to CSAT operations.",
   "experience.api.forbidden": "You do not have access to platform feedback.",
+  "experience.api.offer.economics.forbidden": "You don't have access to offer economics.",
+  "experience.api.ops.dashboard.forbidden": "You don't have access to the ops dashboard.",
   "experience.api.platform.feedback.not.found": "Platform feedback was not found.",
+  "experience.api.reported.content.action.rejected.actionIdReused":
+    "Another action was already saved from this page. Check what was saved, then choose again if you still want this one.",
   "experience.api.reported.content.action.rejected.actionNotAllowed":
     "This action isn't available for this kind of item. Choose one of the actions shown on its page.",
+  "experience.api.reported.content.action.rejected.actionOutdated":
+    "Someone took another action on this after you opened the page. Read the latest action, then choose again if you still want this one.",
   "experience.api.reported.content.action.rejected.invalidListingRemovalDirective":
     "The marketplace couldn't be told to unlist this listing. Nothing was changed. Send the listing's ID to an engineer.",
   "experience.api.reported.content.action.rejected.invalidRequest":
@@ -26,10 +36,20 @@ export const experienceEnglishTranslations = {
     "Only listings, reviews and account profiles can be acted on here. Open the item from the moderation queue.",
   "experience.api.reported.content.forbidden": "You don't have access to reported content.",
   "experience.api.reported.content.not.found": "Reported content was not found.",
+  "experience.api.risk.alert.action.rejected.actionIdReused":
+    "Another action was already saved from this page. Check what was saved, then choose again if you still want this one.",
   "experience.api.risk.alert.action.rejected.actionNotAllowed":
     "This alert doesn't qualify for a manual payout review. Acknowledge it instead.",
+  "experience.api.risk.alert.action.rejected.actionOutdated":
+    "Someone took another action on this after you opened the page. Read the latest action, then choose again if you still want this one.",
   "experience.api.risk.alert.action.rejected.alertNotFound":
     "This alert isn't in the queue any more. Go back to Risk Alerts and open it from the list.",
+  "experience.api.risk.alert.action.rejected.conflict":
+    "This account's payout hold changed at the same moment. Check the alert, then choose the action again.",
+  "experience.api.risk.alert.action.rejected.invalidRequest":
+    "The request was incomplete. Reload the page and choose the action again.",
+  "experience.api.risk.alert.action.rejected.noteTooLong":
+    "The note is too long for a payout review. Shorten it to 500 characters or fewer, then choose the action again.",
   "experience.api.risk.alert.forbidden": "You don't have access to risk alerts.",
   "experience.api.risk.alert.payoutReview.forbidden":
     "You don't have permission to hold this account's payouts. Ask someone who does to request the review.",

@@ -2,7 +2,7 @@
 //! are what the incumbent's own functions make of the same rows.
 use super::unchanged;
 use crate::{
-    commit::{Adjustment, NewItem, Received, Refused, made},
+    commit::{Adjustment, NewItem, Received, Refused, certificate, made},
     input::{Asked, Input, Terms},
     plan::Setting,
     selection::{Choice, Grade, Malformed, Schema, product},
@@ -21,6 +21,10 @@ const PLANS: &str = include_str!("../../../../domain/stock-plan.ts");
 const REFUSALS: &str = include_str!("../../../../domain/stock-refusals.ts");
 const LINKS: &str = include_str!("../../../../../channel-sku-links/read-model/store.ts");
 const ITEMS: &str = include_str!("../../../../../inventory-items/api/runtime.ts");
+const CLAIM: &str = include_str!("../../../../../inventory-items/api/certificate-claim.ts");
+const RESERVED: &str = include_str!("../../../../../inventory-items/api/stock-reservations.ts");
+const CERTIFIED: &str =
+    include_str!("../../../../../inventory-items/read-model/certified-slabs.ts");
 const ITEM: &str = include_str!("../../../../../inventory-items/domain/domain.ts");
 const DATES: &str = include_str!("../../../../../inventory-items/domain/acquisition-date.ts");
 const COST: &str = include_str!("../../../../../inventory-items/domain/receipt-cost.ts");
@@ -234,6 +238,37 @@ fn the_rules_are_the_incumbent_text() {
             0xe47c_b177_189f_9e2b,
         ),
         (MONEY, "function formatCents(", "", 0x0da2_6b76_084f_ff95),
+        (CLAIM, "", "", 0xd0fc_3c16_eac3_ddec),
+        (
+            CERTIFIED,
+            "export const certificationKeySql",
+            "/** Which of these",
+            0x8759_be9e_1f22_f731,
+        ),
+        (
+            CERTIFIED,
+            "export async function holdCertificateInTransaction",
+            "\n}\n",
+            0xa336_f16b_a3ac_7c0e,
+        ),
+        (
+            RESERVED,
+            "export const STOCK_OWNER_LOCK_SQL",
+            "export class InventoryStockChangePending",
+            0x1336_8267_cb45_2553,
+        ),
+        (
+            RESERVED,
+            "  async function enroll(",
+            "\n  }\n",
+            0x0ef5_369f_a600_47cb,
+        ),
+        (
+            RESERVED,
+            "  async function appendSingleInTransaction",
+            "\n  }\n",
+            0x34a4_6d10_3424_55f3,
+        ),
     ]);
 }
 
@@ -877,6 +912,57 @@ fn a_slab_names_who_graded_it_and_what_they_gave_it() {
     ] {
         assert_eq!(graded(chosen), Err(Malformed), "{chosen:?}");
     }
+}
+
+#[test]
+fn a_certificate_is_a_number_that_names_one_card() {
+    let of = |company: Value, number: Value| json!({ "gradingCompany": company, "certificationNumber": number });
+    let known = of(json!("PSA"), json!(" #00 1a"));
+    assert_eq!(certificate(&known), Ok(Some(("PSA", " #00 1a"))));
+    for none in [
+        Value::Null,
+        json!({ "gradingCompany": "PSA" }),
+        of(json!("PSA"), Value::Null),
+        of(json!("PSA"), json!("")),
+        of(json!("PSA"), json!("N/A")),
+        of(json!("PSA"), json!("000")),
+        // The incumbent looks for these ten digits only.
+        of(json!("PSA"), json!("\u{ff11}")),
+        of(Value::Null, json!("000")),
+    ] {
+        assert_eq!(certificate(&none), Ok(None), "{none}");
+    }
+    for unknown in [
+        of(json!("PSA"), json!(1001)),
+        of(Value::Null, json!("1001")),
+    ] {
+        assert_eq!(certificate(&unknown), Err(Refused), "{unknown}");
+    }
+}
+
+#[cfg(feature = "native-postgres")]
+#[test]
+fn a_certificate_is_taken_as_the_incumbent_takes_it() {
+    use super::flat;
+    use crate::postgres::certificate::{HOLD, LISTED, OWNER_LOCK, TAKE, UNREADABLE, in_use};
+    let (_, key) = CERTIFIED.split_once("`regexp_replace(").unwrap();
+    let key = format!("regexp_replace({}", key.split_once('`').unwrap().0);
+    // A template holds one backslash of the two that its source has.
+    let key = key.replace("\\\\s", "\\s");
+    let mut text = CERTIFIED.to_owned();
+    for value in ["$3::text", "item.graded_card->>'certificationNumber'"] {
+        text = text.replace(
+            &format!("${{certificationKeySql(\"{value}\")}}"),
+            &key.replace("${value}", value),
+        );
+    }
+    for sql in [TAKE, HOLD, LISTED] {
+        assert!(flat(&text).contains(&flat(sql)), "{sql}");
+    }
+    assert!(RESERVED.contains(&format!("\"{OWNER_LOCK}\"")));
+    assert!(CLAIM.contains(&format!("\"{UNREADABLE}\"")));
+    let words = in_use("${slab.gradingCompany}", "${slab.certificationNumber}");
+    assert!(CLAIM.contains(&format!("`{words}`")));
 }
 
 #[test]

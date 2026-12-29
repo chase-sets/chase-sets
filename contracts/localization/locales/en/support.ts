@@ -186,8 +186,20 @@ export const supportEnglishTranslations = {
   "support.features.supportRequests.ui.attachments.drop": "Drop evidence photos here",
   "support.features.supportRequests.ui.attachments.browse": "or choose photos from your device",
   "support.features.supportRequests.ui.attachments.count": "{count} of {maximum} photos selected",
-  "support.features.supportRequests.ui.attachments.invalidType": "Photos must be JPEG, PNG, or WebP images.",
-  "support.features.supportRequests.ui.attachments.tooLarge": "Each photo must be 10 MB or smaller.",
+  "support.features.supportRequests.ui.attachments.invalidType":
+    "A file isn't a JPEG, PNG or WebP photo, or its name says it is another type. Save it as one of those, or choose another photo.",
+  "support.features.supportRequests.ui.attachments.tooLarge":
+    "A photo is over 10 MB. Save a smaller copy of it, or choose another photo.",
+  "support.features.supportRequests.ui.attachments.convertedTooLarge":
+    "A photo is over 10 MB once we convert it to store it. Save a smaller copy of it, or choose another photo.",
+  "support.features.supportRequests.ui.attachments.pixelLimit":
+    "A photo has too many pixels. The limit is 25 million. Take it again at a lower resolution, such as 12 MP, or choose another photo.",
+  "support.features.supportRequests.ui.attachments.severalPictures":
+    "A file holds more than one picture, as 3D and animated photos can. Take it again as a single photo, or choose another photo.",
+  "support.features.supportRequests.ui.attachments.unreadable":
+    "A photo is damaged or incomplete, so we can't open it. Take it again, or choose another photo.",
+  "support.features.supportRequests.ui.attachments.tooSlow":
+    "Your photos took too long to arrive. Check your connection, then send them again.",
   "support.features.supportRequests.ui.attachments.tooMany": "Choose no more than 5 photos.",
   "support.features.supportRequests.ui.attachments.photoAlt": "Evidence photo {number}",
   "support.features.supportRequests.ui.attachments.fullSize": "View full-size photo {number}",
@@ -197,8 +209,10 @@ export const supportEnglishTranslations = {
   "support.features.supportRequests.ui.supportRequestListPage.photos.newBatch": "Start a new photo batch",
   "support.features.supportRequests.ui.supportRequestListPage.photos.recovered":
     "The uploaded photos are ready to submit with this case.",
-  "support.features.supportRequests.ui.supportRequestListPage.photos.retry":
-    "Retry the same photos (re-select the same files if needed), or start a new photo batch.",
+  "support.features.supportRequests.ui.supportRequestListPage.photos.chooseAgain":
+    "Your photos weren't kept. Choose all of them again.",
+  "support.features.supportRequests.ui.supportRequestListPage.photos.sendAgain":
+    "Start a new photo batch, then choose your photos again.",
   "support.features.supportRequests.ui.supportRequestListPage.duplicate.title": "A case is already open for this order",
   "support.features.supportRequests.ui.supportRequestListPage.duplicate.description":
     "Only one case can be open for an order at a time. Continue with the existing case.",
@@ -646,16 +660,15 @@ export const supportEnglishTranslations = {
   "support.routes.admin.operationsQueue.meta.title": "Support operations | Admin",
   "support.routes.admin.operationsRequestDetail.meta.title": "Support request {id} | Admin",
   "support.routes.marketplace.accountSupport.lookup.failed": "Could not find an eligible support order.",
-  "support.routes.marketplace.accountSupport.open.failed": "Could not open support request.",
   "support.routes.marketplace.accountSupport.photos.required":
     "Add the required evidence photos before opening this case.",
   "support.routes.marketplace.accountSupport.photos.summary": "Photos submitted when the support case was opened.",
   "support.routes.marketplace.accountSupport.photos.intakeRejected":
-    "The photo request could not be read within the upload limits.",
+    "Your photos are too large to send together. Choose up to 5 photos of 10 MB or smaller each.",
   "support.routes.marketplace.accountSupport.photos.operationRequired":
     "The photo batch id is missing or invalid. Start a new photo batch.",
   "support.routes.marketplace.accountSupport.photos.uncertain":
-    "The upload outcome is unknown. No second upload was started.",
+    "We don't know if your photos were saved, and the case isn't open yet.",
   "support.routes.marketplace.accountSupport.support.marketplace": "Support | Marketplace",
   "support.features.supportReferenceLookup.api.route.authentication.required":
     "Sign in with a support account to look up references.",

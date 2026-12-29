@@ -13,6 +13,7 @@ pub mod money;
 mod page;
 mod query;
 mod reaction;
+mod route_waits;
 pub mod rows;
 
 pub use commits::Commits;
@@ -72,8 +73,30 @@ pub struct Rule {
 pub struct Relayed {
     pub method: Method,
     pub path: &'static str,
-    /// Only requests whose query gives this name this value.
-    pub asked: Option<(&'static str, &'static str)>,
+    /// Only the requests that ask this way.
+    pub asked: Option<Asked>,
+}
+
+/// What sets some requests to a route apart from the others. It is settled before the caller is
+/// known and before a body is read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Asked {
+    /// The query gives this name this value.
+    Query(&'static str, &'static str),
+    /// This header is there, also when it says nothing.
+    Header(&'static str),
+    /// This header is not there.
+    NoHeader(&'static str),
+}
+
+impl Asked {
+    pub fn by(self, query: Option<&str>, headers: &HeaderMap) -> bool {
+        match self {
+            Self::Query(name, value) => Query::parse(query).get(name) == Some(value),
+            Self::Header(name) => headers.contains_key(name),
+            Self::NoHeader(name) => !headers.contains_key(name),
+        }
+    }
 }
 
 /// The routes one bounded context moves together, and the projections behind its reads.
@@ -213,6 +236,26 @@ pub struct Caller {
 impl Caller {
     pub fn may(&self, permission: &str) -> bool {
         self.permissions.contains(&permission)
+    }
+}
+
+/// `PLATFORM_ADMIN_ROLE_KEY`
+pub const PLATFORM_ADMIN: &str = "platform-admin";
+
+/// As what a caller acts in their account. Few reads tell callers apart by it, so it is handed over
+/// beside the call.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Acting {
+    pub membership_id: String,
+    pub role_key: String,
+    /// The caller's session, where they have one.
+    pub session_id: Option<String>,
+}
+
+impl Acting {
+    /// Whether the caller is a platform administrator.
+    pub fn is_platform_admin(&self) -> bool {
+        self.role_key == PLATFORM_ADMIN && self.session_id.is_some()
     }
 }
 
@@ -366,6 +409,17 @@ pub trait Answers: Send + Sync {
     /// Answers a call the host has let through `rule`. A write runs to its end even when its
     /// caller has gone.
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering;
+
+    /// What the host calls. `acting` is there exactly when the call has a caller. A context whose
+    /// routes tell callers apart by their role takes this one instead.
+    fn answer_acting(
+        self: Arc<Self>,
+        rule: &'static Rule,
+        call: Call,
+        _acting: Option<Acting>,
+    ) -> Answering {
+        self.answer(rule, call)
+    }
 }
 
 #[cfg(test)]
@@ -425,6 +479,20 @@ mod tests {
     }
 
     #[test]
+    fn a_platform_administrator_has_the_role_and_a_session() {
+        let acting = |role: &str, session: Option<&str>| Acting {
+            membership_id: "mbr_1".into(),
+            role_key: role.into(),
+            session_id: session.map(str::to_owned),
+        };
+        assert!(acting(PLATFORM_ADMIN, Some("ses_1")).is_platform_admin());
+        assert!(!acting(PLATFORM_ADMIN, None).is_platform_admin());
+        for role in ["owner", "Platform-Admin", ""] {
+            assert!(!acting(role, Some("ses_1")).is_platform_admin());
+        }
+    }
+
+    #[test]
     fn one_of_several_permissions_is_enough() {
         let either = Rule {
             access: Access::AnyOf(&["orders.view", "guest-checkout.manage"]),
@@ -450,6 +518,20 @@ mod tests {
         };
         assert_eq!(known.refuse(None), None);
         assert_eq!(known.refuse(Some(&caller("", &[]))), None);
+    }
+
+    #[test]
+    fn a_request_is_told_apart_by_its_query_or_a_header() {
+        let mut headers = HeaderMap::new();
+        headers.insert("idempotency-key", HeaderValue::from_static(""));
+        let is = |asked: Asked, query| asked.by(query, &headers);
+        assert!(is(Asked::Query("live", "1"), Some("a=b&live=1")));
+        assert!(!is(Asked::Query("live", "1"), Some("live=0")));
+        assert!(!is(Asked::Query("live", "1"), None));
+        for (name, is_there) in [("Idempotency-Key", true), (READ_AFTER_WRITE, false)] {
+            assert_eq!(is(Asked::Header(name), None), is_there, "{name}");
+            assert_eq!(is(Asked::NoHeader(name), None), !is_there, "{name}");
+        }
     }
 
     #[test]

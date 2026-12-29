@@ -17,12 +17,16 @@ import {
   getActiveMembershipForUserAccount,
   listMemberships,
   listMembershipsForUser,
+  type MembershipListParams,
+  type MembershipReader,
 } from "../read-model/queries";
 import { buildMembershipProjectionHandlers } from "../read-model/projection";
 
 export type MembershipServices = Readonly<{
   commandHandler: CommandHandler<MembershipCommand, MembershipState, MembershipEvent>;
-  listMemberships: (params?: Parameters<typeof listMemberships>[1]) => ReturnType<typeof listMemberships>;
+  listMemberships: (
+    params: MembershipListParams & Readonly<{ reader: MembershipReader }>,
+  ) => ReturnType<typeof listMemberships>;
   getMembership: (membershipId: string) => ReturnType<typeof getMembership>;
   countActiveOwnersForAccount: (accountId: string) => ReturnType<typeof countActiveOwnersForAccount>;
   getMembershipState: (membershipId: string) => Promise<MembershipState | null>;

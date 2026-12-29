@@ -597,6 +597,7 @@ describeDb("authoritative Auth Session actor resolution", () => {
 
   function guardedStartParams(sessionId: string) {
     return {
+      evidence: { since: null },
       userId: USER_ID,
       sessionId,
       accountId: OLD_ACCOUNT_ID,

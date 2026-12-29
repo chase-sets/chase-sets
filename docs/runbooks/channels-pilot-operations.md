@@ -388,16 +388,16 @@ Account-deletion notices are still received and handled.
 ### Custom labels for listings made on eBay
 
 `EBAY_LISTING_LABELS_ENABLED` lets sellers give the eBay listings they already have a custom label
-(SKU) from Chase Sets. It is off unless an environment sets it to `"true"`. The API and the worker
-each have their own, beside `EBAY_PRODUCTION_CONNECTION_ENABLED` and set in the same way:
+(SKU) from Chase Sets. Production sets it to `"true"`; staging and previews don't. The API and the
+worker each have their own, beside `EBAY_PRODUCTION_CONNECTION_ENABLED` and set in the same way:
 
 - The API's switch shows sellers the page and takes their confirmations.
 - The worker's switch is the one that lets anything go to eBay. With it off, a list is never read and
   a confirmed one is never sent.
 
-To turn it on, set the worker's first and then the API's. To stop, set the worker's to `"false"`
-first, then the API's. A switch takes effect when its process restarts, so sending has stopped once
-no worker with the old setting runs any more.
+One release can turn on both: until the worker restarts, a list a seller asks for waits. To stop, set
+the worker's to `"false"` first, then the API's. A switch takes effect when its process restarts, so
+sending has stopped once no worker with the old setting runs any more.
 
 The seller reads a list, picks listings and confirms. The `channels.ebay-listing-labels` job reads
 eBay and stock again, leaves out what changed, and uploads one file through eBay's
@@ -466,6 +466,148 @@ Note of 2026-12-28: eBay will end the Trading API call this file is built on,
 [ReviseFixedPriceItem](https://developer.ebay.com/devzone/xml/docs/reference/ebay/ReviseFixedPriceItem.html),
 on June 30, 2027, and points to `updateListing` in its Listing API instead. We found no end date for
 the feed itself. Check that page again before relying on this after that date.
+
+### Graded cards from a seller's eBay listings
+
+`EBAY_LISTING_STOCK_ENABLED` lets sellers add the graded cards they already sell on eBay to their
+inventory. No environment has it on: production set it to `"false"` again on 2026-12-29, because the
+trial below failed at step 5. Turn it on again only for a new trial, once drafts made this way can be
+matched to their eBay listing. The API and the worker each have their own, beside
+`EBAY_PRODUCTION_CONNECTION_ENABLED` and set in the same way:
+
+- The API's switch shows sellers the page and adds what they confirm.
+- The worker's switch lets the `channels.ebay-listing-stock` job read the seller's listings. With it
+  off, a list the seller asks for is never read.
+
+One release can turn on both: until the worker restarts, a list a seller asks for waits. To stop, set
+the API's to `"false"` first, then the worker's. A switch takes effect when its process restarts.
+
+Nothing here changes eBay. The seller finds their listings, picks one or up to 25, chooses the
+Catalog card for each and a storage location, and confirms. Each listing becomes one inventory item
+of one, with its certificate number, and one request for a draft listing at eBay's price. Marketplace
+makes the draft a little later, with the same certificate number. It can refuse, for example when the
+card has no shipping measure; the item then stays without one. A draft is not for sale: the seller adds
+photos and publishes it. Nothing is added on a title alone.
+
+Listing checks and custom labels find a graded card by the certificate number on its draft or listing.
+Some drafts have none, so a check says `Not found in your inventory` for their card:
+
+- Drafts from an imported file, which has no certificate numbers. The seller types the number on the
+  draft.
+- Drafts of cards added here before the release that carries the number over. They are not changed
+  afterwards: the seller types the number once on the draft and checks the eBay listings again.
+- Drafts of a card whose number does not fit the grading company's format, for example a PSA number of
+  seven digits. The item keeps the number, but the draft can't take it and can't be published without one.
+
+Limits:
+
+- Only a fixed price eBay.com listing of one card in US dollars is offered, with a grader, grade and
+  certificate number Chase Sets knows. The page counts the others with the reason.
+- The seller's last finished listing check must have seen the certificate for sale.
+- A list can be used for one hour. A card that sells on eBay inside that hour can still be added.
+  The next listing check shows it as gone.
+- A certificate that an item in stock already has is refused, however that item was added. An item from
+  an imported file has no certificate number, so it is never recognised.
+- A graded card that was sold here is offered again when its eBay listing is still there. The listing it
+  was first added from adds nothing: the page says the card is an item with none in stock and links to
+  it, so the seller can raise that item's quantity instead.
+- Until the seller checks their eBay listings again and lets Chase Sets manage this one, an eBay sale
+  does not reduce the inventory, and a sale in Chase Sets or on TCGplayer does not end the eBay listing.
+  Once the eBay listing has ended, a check no longer sees the certificate, and the seller could list the
+  card on eBay again although it is gone.
+- A seller's listings are read for this at most 6 times in 24 hours. These reads do not use up the
+  seller's own 24 listing checks, but count toward the daily limit for all sellers together.
+- eBay doesn't say what a card cost, so the item has no purchase cost until the seller fills it in.
+
+An account has a grading company's certificate number in stock on one item only, whichever way the item
+was added. The `inventory.certificate-records` job goes over the stock every hour and records the
+numbers of items from before this rule. While an account still has a number on two items in stock, the
+job logs `Certification numbers in stock were recorded.` with `heldTwice` and up to 10 examples, each
+with the account and its item ids. It changes no stock: the seller looks at the cards and takes the
+wrong item out.
+
+Each listing stands on its own. If the request stops part way, the cards already added stay added
+and the page offers **Finish adding** for the rest. Sending the same confirmation again adds
+nothing twice. Finding listings again drops the ones that were not added yet.
+
+#### The trial on one graded card
+
+It ran once, on 2026-12-29, and failed at step 5: the draft had no certificate number, so the listing
+was not matched to the new item. Do it again with one seller who agreed to it, before a second one
+uses it:
+
+1. Check the seller's eBay listings and wait until the check has finished.
+2. On the **eBay listings** page, open **Add graded cards from eBay** and find the graded cards.
+3. Press **Add only this one** for one card. Compare its title, certificate number, grade and price
+   with the listing on eBay, choose the card and add it.
+4. Open the new item and its draft. There must be one item of one, one draft with the certificate
+   number, and no change on eBay.
+5. Check the eBay listings again. The listing must now show the new item it can be matched to, without
+   the seller typing anything on the draft.
+6. Go back in the browser to the confirmation. It must say that something changed after the page was
+   opened, and offer no button that adds the card again. There must still be one item of one and one
+   draft. This does not send the same confirmation a second time; the automated tests do that.
+
+Write the result on
+[#14261 [channels] Bring a seller's existing eBay listings into inventory without retyping them](https://github.com/chase-sets/chase-sets/issues/14261)
+without the seller's data. If anything differs, turn the switches off as above.
+
+With both switches off, sellers no longer see the page and nothing new is added. Items and drafts
+already added stay: a seller removes a wrong one like any other item. A warning named
+`a card from an eBay listing was not added to inventory` gives the connection, the eBay listing and
+the kind of error. That listing waits, and the seller can go on with it.
+
+### Changes sellers make on eBay itself
+
+`EBAY_LISTING_COMPARISON_ENABLED` lets the worker read each eBay listing that Chase Sets manages
+about every six hours and tell the seller when its price, its quantity or the listing itself
+changed on eBay. It is off unless an environment sets it to `"true"` on the worker, beside
+`EBAY_PRODUCTION_CONNECTION_ENABLED` and set in the same way. The API has no such setting.
+
+The `channels.ebay-listing-comparison` job only reads. The seller sees what it found on the
+connection's **Listings that differ on eBay** page:
+
+- **Use Chase Sets values** queues one ordinary change to the listing.
+- **Leave as is** sends nothing. The next change or sale in Chase Sets sets both values on eBay
+  again, so the page tells the seller to change the price here to keep it.
+- A listing that ended on eBay is no longer managed here and is never put back by itself. The seller
+  lists it again from Chase Sets, or checks their eBay listings if they already did so on eBay.
+- A listing that is gone while Chase Sets wants it off sale, for example because it sold out, is not
+  reported: Chase Sets may have ended it itself. The seller reads that it ended once the item is for
+  sale here again and eBay answers that the listing is gone.
+
+Limits:
+
+- A finding is shown once two looks about 15 minutes apart agree, so expect up to about six and a
+  half hours between a change on eBay and the seller reading of it. A change that Chase Sets
+  overwrites in between is not reported.
+- A thousand managed listings take about 4,000 eBay reads a day. We could not confirm the daily
+  limit of the Inventory API for our application. Look it up in the eBay developer account before
+  turning this on for a seller with many listings.
+- When eBay asks for fewer calls, or the seller's access can't be used, that seller's listings are
+  left alone for an hour. The page then says that not everything could be checked.
+- A listing whose SKU changed, that eBay put on hold, or that eBay answers for without a readable
+  price or quantity is not judged. It is read again at its next look.
+
+This has never run against eBay. Before a second seller connects, prove it on one listing whose
+owner agreed to it, and write each answer on
+[#4383 [channels] P1: eBay provider - OAuth, Inventory API publish, notifications + poll fallback, business policies](https://github.com/chase-sets/chase-sets/issues/4383)
+without the seller's data:
+
+1. Turn the setting on and wait for the first look. The page must say when it compared, and list
+   nothing. Note whether eBay's answer still has `availableQuantity` once a listing has none left. If
+   it does not, sold-out listings can't be judged and the page keeps saying some were not checked.
+2. Ask the seller to change the price in Seller Hub. Note whether eBay lets them, since Chase Sets
+   made or moved the listing through the Inventory API. The page must show both prices, and nothing
+   may change on eBay by itself.
+3. Answer **Use Chase Sets values**. The old price must be back on eBay within minutes.
+4. Ask the seller to end the listing. The page must show it under **Ended on eBay**, and it must
+   stay ended.
+5. If the seller then uses **Relist** on eBay, nothing new may be listed for that card from Chase
+   Sets until they check their eBay listings.
+
+To stop, set the value to `"false"` and release. Nothing is read once no worker with the old setting
+runs. Findings already shown stay until the seller answers them.
 
 ### Closed Chase Sets accounts
 

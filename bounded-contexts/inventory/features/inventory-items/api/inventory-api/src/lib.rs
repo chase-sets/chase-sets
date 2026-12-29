@@ -1,5 +1,6 @@
-//! The reads a seller and an operator make of Inventory, for the platform API's native host.
-//! README.md lists them, those left to the TypeScript, and the database access they need.
+//! What a seller and an operator read of Inventory, and the changes to where stock is kept, for the
+//! platform API's native host. README.md lists them, those left to the TypeScript, and the database
+//! access they need.
 
 mod attempts;
 mod cards;
@@ -9,7 +10,9 @@ mod imports;
 #[cfg(test)]
 mod incumbent_tests;
 mod items;
+mod location_changes;
 mod locations;
+mod mutations;
 mod receipts;
 mod recovered;
 mod restock;
@@ -20,7 +23,7 @@ mod turnaround;
 
 pub use routes::CONTEXT;
 
-use chase_sets_api_mounts::{Answer, Failed, coerce, rows};
+use chase_sets_api_mounts::{Answer, Failed, Page, Query, coerce, rows};
 use http::{HeaderValue, StatusCode, header};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -31,6 +34,8 @@ const NAME: &str = "inventory";
 
 type Row = Map<String, Value>;
 
+const NOT_WHOLE: &str = "Ask for a page in whole numbers.";
+
 fn not_found(message: &str) -> Answer {
     Answer::error(StatusCode::NOT_FOUND, "not_found", message)
 }
@@ -38,6 +43,12 @@ fn not_found(message: &str) -> Answer {
 /// An `InventoryDomainError`, as the API answers one.
 fn refused(message: &str) -> Answer {
     Answer::error(StatusCode::BAD_REQUEST, "validation_failed", message)
+}
+
+/// The page a caller asks for, held within its bounds, or the answer to one not in whole numbers.
+fn page(query: &Query, usual: f64, most: f64) -> Result<Page, Answer> {
+    let refused = || Answer::error(StatusCode::BAD_REQUEST, "invalid_query", NOT_WHOLE);
+    Page::exact(query, usual, most).ok_or_else(refused)
 }
 
 fn uncached(mut answer: Answer, control: &'static str) -> Answer {

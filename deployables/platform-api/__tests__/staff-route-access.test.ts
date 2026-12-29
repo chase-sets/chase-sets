@@ -49,6 +49,7 @@ async function supportCase(roleKey: string, permissions: readonly string[] = res
           ],
         };
       }
+      if (sql.includes("AS delivery_unknown")) return { rows: [{ last_delivered_at: null, delivery_unknown: false }] };
       if (sql.includes("COUNT(*)")) return { rows: [{ count: supportPage.row ? "1" : "0" }] };
       if (sql.includes("support_request_pages")) return { rows: supportPage.row ? [supportPage.row] : [] };
       return { rows: [] };

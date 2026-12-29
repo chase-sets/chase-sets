@@ -55,6 +55,7 @@ vi.mock("../../../support/runtime-support/services", async (original) => ({
 vi.mock("@chase-sets/identity/server", async (original) => ({
   ...(await original<typeof import("@chase-sets/identity/server")>()),
   createIdentityAuthRequestClient: () => ({
+    readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
     verifyEmailContactMethod: async () => ({ ok: true, userId: "usr_repr_card_vault_user", snapshots: [] }),
   }),
 }));
@@ -67,6 +68,7 @@ function services(overrides: Partial<AuthServices> = {}) {
       hashSecret: vi.fn((value: string) => `hash:${value}`),
     },
     identity: {
+      normalizeEmail: vi.fn((value: string) => value.trim().toLowerCase()),
       getUser: vi.fn(async () => ({
         user_id: "usr_repr_card_vault_user",
         status: "active",
@@ -386,6 +388,7 @@ describe("staging persona sign-in", () => {
           stored = null;
           return { rows } as never;
         }
+        if (sql.includes("clock_timestamp()")) return { rows: [{ now: "2026-12-01T00:00:00.000Z" }] } as never;
         return { rows: [] } as never;
       });
       const issuance = await post(input, "card-vault", requestHeaders(), origin, destination);

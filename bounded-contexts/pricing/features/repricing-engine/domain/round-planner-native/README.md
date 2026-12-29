@@ -3,8 +3,8 @@
 `plan_round` is `planRepricingRound` of `domain/round.ts` in Rust: the next price
 of every assigned listing of one product, from the inputs its round captured. It
 reads no database, clock or network, and it writes nothing. `api/evaluation-jobs-runner`
-calls it, in a lane that no environment lists yet, so the TypeScript worker still plans
-every round.
+and `api/dry-run-jobs-runner` call it, in lanes that no environment lists yet, so the
+TypeScript worker still plans every round.
 
 It covers what a round's price depends on:
 
@@ -21,6 +21,11 @@ It covers what a round's price depends on:
 before it is planned. `forecasts` is `withForecasts` of the Forecast Ledger: the sell
 times (`curve`, `buyer-choice` and `condition-rate`) that a round records beside a
 price a goal chose.
+
+`preview` is `portfolio/preview.ts`: what a seller's portfolio would list for with
+every listing priced at one horizon, and under `profit-per-day` at other Daily Return
+Hurdles. It prices nothing and no round runs it. It leaves out the fitted curve
+itself, of which its reader uses the knee only.
 
 ## Exactness
 
@@ -55,8 +60,8 @@ as a PostgreSQL client.
   effect.
 
 These stay in TypeScript: shadow goals, of which none is registered, and the check of
-exact evidence in `domain/evaluation-evidence.ts`. The trace a round appends to its
-policy's stream (`traceFromEvaluation`) is written by the job that applies the plan.
+exact evidence in `domain/evaluation-evidence.ts`. `Evaluation::trace` is
+`traceFromEvaluation`, which the job that applies the plan stores.
 
 ## Evidence
 
@@ -67,7 +72,7 @@ rounds are generated rounds cut down to what each outcome takes. The Vitest file
 TypeScript and that together they reach every outcome it lists. After an intended
 change, run it with `-u` and read the difference before the pins move.
 
-The same file compares both planners, and both forecasts, over as many generated
+The same file compares both planners, both forecasts and both previews over as many generated
 rounds as asked for:
 
 ```sh

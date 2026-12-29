@@ -3,8 +3,10 @@ use serde_json::json;
 
 const AT: &str = "2026-12-01T00:00:00.000Z";
 const NOW: &str = "2026-12-21T12:00:00.000Z";
-const PROJECTION_LENGTH: usize = 3752;
-const PROJECTION_FNV: u64 = 0x2748_ff06_9f41_a721;
+// The TypeScript group is retired and writes nothing; this runner still writes
+// the delivery nothing sends until it is removed.
+const PROJECTION_LENGTH: usize = 979;
+const PROJECTION_FNV: u64 = 0xe538_d1e5_b8a0_deb0;
 const ENQUEUE_LENGTH: usize = 2867;
 const ENQUEUE_FNV: u64 = 0xa4a5_aef8_4545_4f7f;
 const DELIVERY_ID_LENGTH: usize = 509;

@@ -81,6 +81,8 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::stack::Stack,
     platform::ui::visually_hidden::VisuallyHidden,
     platform::ui::icon::Icon,
+    platform::ui::missing_picture::MissingPicture,
+    platform::ui::missing_picture::lost::COMPONENT,
     platform::ui::input_group::InputGroup,
     platform::ui::sheet::Sheet,
     platform::brand_mark::BrandMark,
@@ -247,6 +249,7 @@ fn Frame<'a, H: Render, T: Render, C: Render>(
                 >
                 <link rel="stylesheet" href={req.asset(crate::app::Static::FONTS_CSS)}>
                 <link rel="stylesheet" href={req.asset(crate::app::Static::STYLE_CSS)}>
+                <link rel="stylesheet" media="print" href={req.asset(crate::app::Static::PRINT_CSS)}>
                 <title>{title}</title>
                 {head}
                 <Corten />
@@ -272,6 +275,7 @@ fn Frame<'a, H: Render, T: Render, C: Render>(
                         {children}
                     </main>
                 </div>
+                <platform::ui::missing_picture::LostPictures words={p.shell_picture_lost()} />
                 {toaster}
             </body>
         </html>

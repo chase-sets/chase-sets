@@ -163,14 +163,32 @@ describe("inventory item read model queries", () => {
     it("reads as it does today when there is nothing to search for", async () => {
       const { calls, db } = recording();
       for (const search of [undefined, null, "", "   ", "\0"]) {
-        await listInventoryItems(db, { accountId: "acc_1", offset: 50, search });
+        await listInventoryItems(db, { accountId: "acc_1", search });
       }
 
       expect(new Set(calls.map((call) => call.sql)).size).toBe(1);
       expect(calls).toHaveLength(5);
       expect(calls[0]?.sql).not.toContain("ILIKE");
       expect(calls[0]?.sql).not.toContain("inventory_catalog_items");
-      expect(calls[4]?.values).toEqual(["acc_1", 50, 50, null, null, null, null]);
+      expect(calls[4]?.values).toEqual(["acc_1", 50, 0, null, null, null, null]);
+    });
+
+    it("counts again when an account with nothing in stock is read past its first page", async () => {
+      const { calls, db } = recording();
+      for (const search of [undefined, null, "", "   ", "\0"]) {
+        calls.length = 0;
+        expect(await listInventoryItems(db, { accountId: "acc_1", offset: 50, search })).toEqual({
+          items: [],
+          total: 0,
+        });
+
+        expect(calls.map((call) => call.values)).toEqual([
+          ["acc_1", 50, 50, null, null, null, null],
+          ["acc_1", 1, 0, null, null, null, null],
+        ]);
+        expect(calls[1]?.sql).toBe(calls[0]?.sql);
+        expect(calls[0]?.sql).not.toContain("ILIKE");
+      }
     });
 
     it("searches for no more than the first 100 characters", async () => {

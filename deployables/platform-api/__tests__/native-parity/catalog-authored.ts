@@ -225,6 +225,29 @@ export async function referenceTypes(bench: Bench) {
   await lives(change, "reference-types", made, "publish");
 }
 
+/** What a record can say of when it came out. */
+const releaseDates = [
+  [201, "2024-01-26"],
+  [201, " 2024-02-29\u00a0"],
+  [201, "2023/08/18"],
+  [201, "1000-01-01T24:00z"],
+  [201, "2024-01-26 10:00:00.123456789-0530"],
+  [201, ""],
+  [201, " "],
+  [201, null],
+  [201, 20240230],
+  [201, ["2024-02-30"]],
+  [400, "2024-02-30"],
+  [400, "2023/02/29"],
+  [400, "0999-12-31"],
+  [400, "2024"],
+  [400, "TBA"],
+  [400, "2024/01/26T10:00"],
+  [400, "2024-01-26T10:60"],
+  [400, "2024-01-26T24:00:00.001"],
+  [400, "2024-01-26T10:00+16:00"],
+] as const;
+
 export async function referenceRecords(bench: Bench) {
   const change = changing(bench);
   const made = id("ref", 800);
@@ -284,6 +307,10 @@ export async function referenceRecords(bench: Bench) {
     [400, { typeKey: "", key: "", name: "", attributes: { "": 1 }, relationships: [isPartOf("", "")] }],
     [400, { name: "", attributes: { "": 1 }, relationships: [isPartOf("a"), isPartOf("a")] }],
     [400, { attributes: { "": 1 }, relationships: [isPartOf("a"), isPartOf("a")] }],
+    ...releaseDates.map(([status, date]) => [status, { attributes: { " Release-Date": date } }] as const),
+    [400, { attributes: { "RELEASE-DATE": "2024-02-30", "release-date": "2024-01-26" } }],
+    [400, { typeKey: "", key: "", name: "", attributes: { "": 1, "release-date": "TBA" } }],
+    [201, { attributes: { "release-dates": "2024-02-30", released: "TBA" } }],
   ] as const)
     await change(`with ${JSON.stringify(own)}`, status, create, another(own));
   for (const written of ["1.0", "-0", "1.50E+2", "0.1000", "123456789012345678901", "1e-7"])
@@ -296,6 +323,25 @@ export async function referenceRecords(bench: Bench) {
   await change("one key in two types", 201, create, another({ typeKey: "artist", key: "neo genesis" }));
   await change("revised", 200, revise, { ...about, attributes: {}, relationships: [], description: null });
   await change("revised at the other host", 200, revise, about, { door: "back" });
+  for (const [status, date] of releaseDates)
+    await change(`revised with the release date ${JSON.stringify(date)}`, status === 201 ? 200 : 400, revise, {
+      ...about,
+      attributes: { "release-date": date },
+    });
+  const undated = { ...about, attributes: { "release-date": "2024-02-30" } };
+  await change("created again with no such day", 400, create, undated);
+  await change(
+    "one that is not there, with no such day",
+    400,
+    ["PUT", `/reference-records/${id("ref", 899)}`],
+    undated,
+  );
+  await change(
+    "one that is over, with no such day",
+    400,
+    ["PUT", `/reference-records/${referenceRecord.archived}`],
+    undated,
+  );
   const later = { typeKey: "artist", name: "Later" };
   await change("the old one published", 200, ["POST", `/reference-records/${referenceRecord.old}/publish`]);
   await change("the old one revised", 200, ["PUT", `/reference-records/${referenceRecord.old}`], {

@@ -2,7 +2,11 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { AgentGrantRevocations } from "../../features/agent-grants/api/api";
 import type { ProjectionHandlerSet } from "@chase-sets/event-core/projector";
-import { createPostgresEventStore, createPostgresProjectionStore } from "@chase-sets/event-core-postgres";
+import {
+  createPostgresEventStore,
+  createPostgresProjectionStore,
+  withPgTransaction,
+} from "@chase-sets/event-core-postgres";
 import { createEventStoreWakeNotificationConfigForSourceContext } from "@chase-sets/platform-runtime/source-context-wake-registry";
 import type { NotificationOutbox } from "@chase-sets/outbound-messaging";
 import { createPostgresNotificationOutbox } from "@chase-sets/notification-outbox";
@@ -35,7 +39,7 @@ import {
   getAuthIdentityUser,
   getAuthIdentityUserByEmail,
   getAuthIdentityUserByPhone,
-  getActiveAuthMembershipForUserAccount,
+  getActingAuthMembershipForUserAccount,
   listActiveAuthAccountIds,
   listActiveAuthMembershipsForUser,
   listGrantedAuthAccountCapabilities,
@@ -45,8 +49,11 @@ import {
   clearMagicLinkDeliveryToken,
   getMagicLinkDeliveryToken,
   insertAccountSelectionToken,
+  requireStandingEvidence,
+  SignInEndedError,
   upsertSessionToken,
   upsertSessionTokenOnClient,
+  type SignInEvidence,
 } from "../auth-support/store";
 import { createSessionRuntime } from "../../features/sessions/api/runtime";
 import {
@@ -80,6 +87,7 @@ import {
   type IdentityProjectionFreshnessWaiter,
 } from "./identity-projection-freshness";
 import { createSocialSignInProjectionFreshnessWaiter } from "./social-sign-in-projection-freshness";
+import { isUserUnavailable, UserUnavailableError } from "./user-availability";
 
 type AuthIdentityReadServices = Readonly<{
   bootstrapTenantId: string;
@@ -91,7 +99,7 @@ type AuthIdentityReadServices = Readonly<{
   getActiveMembershipForUserAccount: (
     userId: string,
     accountId: string,
-  ) => ReturnType<typeof getActiveAuthMembershipForUserAccount>;
+  ) => ReturnType<typeof getActingAuthMembershipForUserAccount>;
   getInvitation: (invitationId: string) => ReturnType<typeof getAuthIdentityInvitation>;
   findPendingInvitationByEmail: (email: string) => ReturnType<typeof getPendingAuthIdentityInvitationByEmail>;
   /**
@@ -327,7 +335,7 @@ export function createAuthServices(pool: PgTransactionalPool, ports: AuthHostPor
       getUserByPhone: (phone) => getAuthIdentityUserByPhone(db, phone),
       listActiveMembershipsForUser: (userId) => listActiveAuthMembershipsForUser(db, userId),
       getActiveMembershipForUserAccount: (userId, accountId) =>
-        getActiveAuthMembershipForUserAccount(db, userId, accountId),
+        getActingAuthMembershipForUserAccount(db, userId, accountId),
       getInvitation: (invitationId) => getAuthIdentityInvitation(db, invitationId),
       findPendingInvitationByEmail: (email) => getPendingAuthIdentityInvitationByEmail(db, email),
       listGrantedAccountCapabilities: (tenantId, accountId) =>
@@ -362,51 +370,40 @@ export type AuthSessionMembership = Awaited<ReturnType<typeof listActiveAuthMemb
 
 const emailVerificationRestrictedPermissions: ReadonlySet<string> = new Set(EMAIL_VERIFICATION_RESTRICTED_PERMISSIONS);
 
-function hasVerifiedEmailForCommerce(
-  user: Awaited<ReturnType<typeof getAuthIdentityUser>> | null,
-  authenticationMethod: string | null,
-) {
-  if (!user?.primary_email) {
-    return true;
-  }
-
-  const primaryEmail = normalizeAuthEmail(user.primary_email);
-  const contactMethods = Array.isArray(user.contact_methods) ? user.contact_methods : [];
-  const primaryEmailMethod = contactMethods.find(
+/** The User's own Contact Method for an email, or none. */
+export function findEmailContactMethod(user: Readonly<{ contact_methods?: unknown }>, email: string) {
+  const wanted = normalizeAuthEmail(email);
+  const contactMethods: readonly unknown[] = Array.isArray(user.contact_methods) ? user.contact_methods : [];
+  return contactMethods.find(
     (method): method is { type: string; value: string; verifiedAt: string | null } =>
       Boolean(method) &&
       typeof method === "object" &&
       (method as { type?: unknown }).type === "email" &&
       typeof (method as { value?: unknown }).value === "string" &&
-      normalizeAuthEmail((method as { value: string }).value) === primaryEmail,
+      normalizeAuthEmail((method as { value: string }).value) === wanted,
   );
-  if (primaryEmailMethod?.verifiedAt) {
-    return true;
-  }
+}
 
-  const socialLinks = Array.isArray(user.social_login_links) ? user.social_login_links : [];
-  if (
-    socialLinks.some(
-      (link) =>
-        link &&
-        typeof link === "object" &&
-        typeof (link as { email?: unknown }).email === "string" &&
-        normalizeAuthEmail((link as { email: string }).email) === primaryEmail,
-    )
-  ) {
-    return true;
-  }
+/** Whether an email is one of the User's own and verified. */
+export function isEmailVerified(user: Readonly<{ contact_methods?: unknown }>, email: string) {
+  return Boolean(findEmailContactMethod(user, email)?.verifiedAt);
+}
 
-  return authenticationMethod === "google" || authenticationMethod === "facebook";
+/**
+ * Whether the User's primary email is verified. Only the Contact Method's own verification counts: signing in through
+ * a social provider, or having linked one, proves the address only when the provider says so, and Auth then verifies it.
+ */
+function hasVerifiedEmailForCommerce(user: Awaited<ReturnType<typeof getAuthIdentityUser>> | null) {
+  // A User that Auth's copy does not have yet has proven nothing here.
+  return user !== null && (!user.primary_email || isEmailVerified(user, user.primary_email));
 }
 
 /** The permissions an unverified primary email keeps, and those it withholds with the reason. */
-function restrictPermissionsForUnverifiedEmail(
+export function restrictPermissionsForUnverifiedEmail(
   permissions: readonly string[],
   user: Awaited<ReturnType<typeof getAuthIdentityUser>> | null,
-  authenticationMethod: string | null,
 ): Readonly<{ permissions: readonly string[]; withheld: readonly ResolvedActorWithheldPermission[] }> {
-  if (hasVerifiedEmailForCommerce(user, authenticationMethod)) {
+  if (hasVerifiedEmailForCommerce(user)) {
     return { permissions, withheld: [] };
   }
 
@@ -579,6 +576,7 @@ async function resolveSessionMemberships(
   services: AuthServices,
   params: Readonly<{ userId: string; membershipsOverride?: readonly AuthSessionMembership[] }>,
 ): Promise<readonly AuthSessionMembership[]> {
+  if (isUserUnavailable(await services.identity.getUser(params.userId))) throw new UserUnavailableError();
   if (!params.membershipsOverride) {
     return services.identity.listActiveMembershipsForUser(params.userId);
   }
@@ -683,6 +681,7 @@ async function issueSessionToken(
   params: Readonly<{
     sessionId: string;
     expiresAt: string;
+    signIn: Readonly<{ userId: string; evidence: SignInEvidence }>;
   }>,
 ) {
   const sessionToken = services.auth.issueOpaqueToken("session");
@@ -692,6 +691,7 @@ async function issueSessionToken(
       sessionId: params.sessionId,
       tokenHash: services.auth.hashSecret(sessionToken),
       expiresAt: params.expiresAt,
+      signIn: params.signIn,
     },
     services.sessionEpochs,
   );
@@ -704,22 +704,27 @@ async function issueAccountSelectionToken(
   params: Readonly<{
     userId: string;
     authenticationMethod: AuthMethod;
+    evidence: SignInEvidence;
     adminDestination?: AdminSocialDestination;
   }>,
-  db: PgQueryable = services.db,
+  client?: PgQueryable,
 ) {
   const tokenId = createId("cmd");
   const selectionToken = services.auth.issueOpaqueToken("acct");
   const selectionExpiresAt = createExpiryTimestamp(authSecurityLifetimesOf(services).accountSelectionTtlMs);
 
-  await insertAccountSelectionToken(db, {
-    tokenId,
-    userId: params.userId,
-    authenticationMethod: params.authenticationMethod,
-    tokenHash: services.auth.hashSecret(selectionToken),
-    expiresAt: selectionExpiresAt,
-    adminDestination: params.adminDestination,
-  });
+  const issue = async (db: PgQueryable) => {
+    await requireStandingEvidence(db, params.userId, params.evidence);
+    await insertAccountSelectionToken(db, {
+      tokenId,
+      userId: params.userId,
+      authenticationMethod: params.authenticationMethod,
+      tokenHash: services.auth.hashSecret(selectionToken),
+      expiresAt: selectionExpiresAt,
+      adminDestination: params.adminDestination,
+    });
+  };
+  await (client ? issue(client) : withPgTransaction(services.pool, issue, { isolationLevel: "read committed" }));
 
   return {
     selectionToken,
@@ -731,6 +736,8 @@ export function startInteractiveAuth(
   services: AuthServices,
   params: Readonly<{
     userId: string;
+    /** What the sign-in rests on. A User's first proof ends every sign-in that began before it. */
+    evidence: SignInEvidence;
     sessionId?: string;
     accountId?: string;
     authenticationMethod: AuthMethod;
@@ -746,6 +753,7 @@ export function startAdminWorkspaceAuth(
   services: AuthServices,
   params: Readonly<{
     userId: string;
+    evidence: SignInEvidence;
     accountId?: string;
     context: EventStoreContext;
     destination: AdminSocialDestination;
@@ -756,7 +764,7 @@ export function startAdminWorkspaceAuth(
 
 async function startInteractiveAuthForJourney(
   services: AuthServices,
-  params: Parameters<typeof startSessionForUser>[1],
+  params: Parameters<typeof startSessionForUser>[1] & Readonly<{ evidence: SignInEvidence }>,
   adminDestination?: AdminSocialDestination,
 ): Promise<InteractiveAuthResult> {
   const sessionResult = await startSessionForUser(services, params, adminDestination);
@@ -765,6 +773,7 @@ async function startInteractiveAuthForJourney(
     const selection = await issueAccountSelectionToken(services, {
       userId: params.userId,
       authenticationMethod: params.authenticationMethod,
+      evidence: params.evidence,
       adminDestination,
     });
 
@@ -777,10 +786,19 @@ async function startInteractiveAuthForJourney(
     };
   }
 
-  const sessionToken = await issueSessionToken(services, {
-    sessionId: sessionResult.sessionId,
-    expiresAt: sessionResult.session.expires_at,
-  });
+  const { sessionId } = sessionResult;
+  let sessionToken: string;
+  try {
+    sessionToken = await issueSessionToken(services, {
+      sessionId,
+      expiresAt: sessionResult.session.expires_at,
+      signIn: params,
+    });
+  } catch (error) {
+    // Nobody holds this Session, so it must not stay listed as one of the person's own.
+    if (error instanceof SignInEndedError) await revokeSession(services, { sessionId, context: params.context });
+    throw error;
+  }
 
   return {
     type: "session-started",
@@ -812,6 +830,7 @@ export async function startOrResumeReservedAuth(
   services: AuthServices,
   params: Readonly<{
     userId: string;
+    evidence: SignInEvidence;
     sessionId: string;
     accountId?: string;
     authenticationMethod: AuthMethod;
@@ -839,7 +858,7 @@ export async function startOrResumeReservedAuth(
   if (sessionResult.requiresAccountSelection) {
     const selection = await issueAccountSelectionToken(
       services,
-      { userId: params.userId, authenticationMethod: params.authenticationMethod },
+      { userId: params.userId, authenticationMethod: params.authenticationMethod, evidence: params.evidence },
       tokens.client,
     );
     return {
@@ -858,6 +877,7 @@ export async function startOrResumeReservedAuth(
       sessionId: sessionResult.sessionId,
       tokenHash: services.auth.hashSecret(sessionToken),
       expiresAt: sessionResult.session.expires_at,
+      signIn: params,
     },
     tokens.epochs,
   );
@@ -917,10 +937,9 @@ async function resolveActorForSession(
   const { permissions, withheld } = restrictPermissionsForUnverifiedEmail(
     resolveRolePermissions(membership.role_key),
     user,
-    session.authentication_method,
   );
   // Grants never widen the unverified-email restriction: such an actor carries none.
-  const capabilityAssignments = hasVerifiedEmailForCommerce(user, session.authentication_method)
+  const capabilityAssignments = hasVerifiedEmailForCommerce(user)
     ? ((await services.identity.listGrantedAccountCapabilities?.(AUTH_BOOTSTRAP_TENANT_ID, session.account_id)) ?? [])
     : [];
 

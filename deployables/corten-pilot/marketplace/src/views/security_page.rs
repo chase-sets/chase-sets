@@ -33,8 +33,8 @@ use crate::{
     auth::Viewer,
     clock::Clock,
     security::{ADD_PASSKEY, Done, Draft, Place, REMOVE_PASSKEY, RemovalFailed, SET_PASSWORD, SecurityInput, SecurityScreen},
-    sign_in::Ask,
-    text::{Pilot, SecurityMsg},
+    sign_in::{Ask, Back},
+    text::{Pilot, SecurityMsg, pilot::AccountPagesSecurityWayLast},
 };
 
 /// The names form: a refused update draws it again.
@@ -105,7 +105,21 @@ pub fn SecurityPage<'a>(t: SecurityMsg, p: Pilot, clock: Clock, viewer: &'a View
             </div>
         </Section>
         <Section title={p.account_pages_security_password()}>
-            <PasswordForm p={p} asks_current={screen.asks_current()} errors={&screen.password} />
+            if screen.unconfirmed {
+                <div class={Stack { gap: Gap::Md }}>
+                    <p>{p.account_pages_security_password_unconfirmed()}</p>
+                    <RecordActions>
+                        <a
+                            class={primary()}
+                            href={url::CheckDetails { back: Back { return_to: Some(url::Security::default().href()) } }}
+                        >
+                            {p.account_pages_security_password_confirm()}
+                        </a>
+                    </RecordActions>
+                </div>
+            } else {
+                <PasswordForm p={p} asks_current={screen.asks_current()} errors={&screen.password} />
+            }
         </Section>
         <Section title={p.account_pages_security_passkeys()}>
             <div class={Stack { gap: Gap::Lg }}>
@@ -206,7 +220,7 @@ fn PasswordForm<'a>(p: Pilot, asks_current: bool, errors: &'a Errors) -> impl Re
                         kind={Kind::Password { refused: errors.has(f.new_password) }}
                         auto="new-password"
                         required={true}
-                        hint={None}
+                        hint={Some(p.sign_in_new_password_hint())}
                         errors={&e}
                     />
                 </FormFields>
@@ -239,25 +253,52 @@ fn RemovalRefused<'a>(p: Pilot, failed: &'a RemovalFailed) -> impl Render {
     }
 }
 
+/// How the user still signs in once a passkey is gone. Nothing when Auth does not say.
+fn still_signs_in(p: Pilot, ways: &[String]) -> Option<String> {
+    // A device may have lost the other passkey, and nothing else would be left.
+    if ways == ["passkey"] {
+        return Some(p.account_pages_security_passkey_ways_passkey().to_owned());
+    }
+    let name = |way: &String| match way.as_str() {
+        "password" => p.account_pages_security_way_password().to_owned(),
+        "magic-link" => p.account_pages_security_way_link().to_owned(),
+        "passkey" => p.account_pages_security_way_passkey().to_owned(),
+        provider => sign_in_method(p, provider),
+    };
+    let mut names: Vec<_> = ways.iter().map(name).collect();
+    let last = names.pop()?;
+    let all = if names.is_empty() {
+        last
+    } else {
+        p.account_pages_security_way_last(AccountPagesSecurityWayLast { ways: &names.join(", "), last: &last }).to_string()
+    };
+    Some(p.account_pages_security_passkey_ways(&all).to_string())
+}
+
 /// The user's passkeys. Auth keeps no name for one, so when it was added and last used tell them apart.
 #[component(css = SecurityPage)]
 fn PasskeyCards<'a>(p: Pilot, clock: Clock, passkeys: &'a Passkeys) -> impl Render {
+    let mut asks = p.account_pages_security_passkey_remove_text().to_owned();
+    if let Some(still) = still_signs_in(p, &passkeys.other_ways) {
+        asks.push(' ');
+        asks.push_str(&still);
+    }
     html! {
         if passkeys.items.is_empty() {
             <p>{p.account_pages_security_passkeys_none()}</p>
         } else {
             <RecordCards>
                 for passkey in &passkeys.items {
-                    <PasskeyCard p={p} clock={clock} passkey={passkey} can_remove={passkeys.can_remove} />
+                    <PasskeyCard p={p} clock={clock} passkey={passkey} asks={passkeys.can_remove.then_some(asks.as_str())} />
                 }
             </RecordCards>
         }
     }
 }
 
-/// A passkey: when it was added and last used, and Remove, or why it stays.
+/// A passkey: when it was added and last used, and Remove with what it `asks` first, or why it stays.
 #[component(css = SecurityPage)]
-fn PasskeyCard<'a>(p: Pilot, clock: Clock, passkey: &'a Passkey, can_remove: bool) -> impl Render {
+fn PasskeyCard<'a>(p: Pilot, clock: Clock, passkey: &'a Passkey, asks: Option<&'a str>) -> impl Render {
     let f = SecurityInput::FIELDS;
     let added = clock.recorded_moment(&passkey.added_at);
     let used = match &passkey.last_used_at {
@@ -270,13 +311,13 @@ fn PasskeyCard<'a>(p: Pilot, clock: Clock, passkey: &'a Passkey, can_remove: boo
     html! {
         <RecordCard name={name} retired={false} badges={()}>
             <FactList><Fact name={p.account_pages_security_passkey_used()} value={&used} /></FactList>
-            if can_remove {
+            if let Some(asks) = asks {
                 <RecordActions><AskFirst id={&dialog} label={p.account_pages_security_passkey_remove()} /></RecordActions>
                 <ConfirmDialog
                     p={p}
                     id={&dialog}
                     title={&title}
-                    text={p.account_pages_security_passkey_remove_text()}
+                    text={asks}
                     action={url::Security::default()}
                     confirm={p.account_pages_security_passkey_remove()}
                     held={false}

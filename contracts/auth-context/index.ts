@@ -75,7 +75,30 @@ export type ResolvedActor = Readonly<{
    * Auth's decision from the role table.
    */
   withheldPermissions?: readonly ResolvedActorWithheldPermission[];
+  /**
+   * Set only on the per-call actor of an operator capability that the
+   * `OperatorAuthority` admitted. Never part of a resolved request actor, so
+   * no route sees it. Read it through `actsAsPlatformAdmin`.
+   */
+  operatorAuthorityGranted?: true;
 }>;
+
+/**
+ * Whether this actor may use the platform-admin role to reach accounts and
+ * people other than its own: a platform admin who signed in, or an operator
+ * capability the `OperatorAuthority` admitted for this call. Any other agent
+ * acts only for the member and account that linked it, whatever that member's
+ * role is.
+ *
+ * Use this wherever the role widens a permission that ordinary members also
+ * hold. A capability guarded by a permission only operators hold may compare
+ * the role directly; `scripts/platform-admin-role-checks.test.mjs` lists those.
+ */
+export function actsAsPlatformAdmin(
+  actor: Pick<ResolvedActor, "roleKey" | "agentGrant" | "operatorAuthorityGranted"> | null | undefined,
+): boolean {
+  return actor?.roleKey === "platform-admin" && (!actor.agentGrant || actor.operatorAuthorityGranted === true);
+}
 
 export const AUTH_WITHHELD_PERMISSION_REASONS = ["email_verification_required"] as const;
 export type AuthWithheldPermissionReason = (typeof AUTH_WITHHELD_PERMISSION_REASONS)[number];
@@ -437,12 +460,13 @@ export function resolveRolePermissions(roleKey: string): readonly PermissionKey[
 }
 
 /**
- * Commerce permissions Auth withholds from a session whose primary email is not
- * verified. Verifying that email (consuming a magic link does) lifts the
+ * Permissions Auth withholds from a session whose primary email is not verified:
+ * the commerce ones, and letting other people into the account. Verifying that email (consuming a magic link does) lifts the
  * restriction on the next actor resolution; nothing else grants them.
  */
 export const EMAIL_VERIFICATION_RESTRICTED_PERMISSIONS = [
   "listings.manage",
+  "memberships.manage",
   "offers.manage",
   "orders.manage",
   "pricing.manage",

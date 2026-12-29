@@ -8,10 +8,12 @@ import { createEventStoreError, type EventStore } from "@chase-sets/event-core/e
 import type { AppendToStreamInput } from "@chase-sets/event-core/storage";
 import {
   createPostgresConfigurationEpochStore,
+  createPostgresEventStore,
   withConfigurationEpochTransaction,
   type PgQueryable,
   type PgTransactionalPool,
   type PostgresEventStore,
+  type PostgresEventStoreConfig,
 } from "@chase-sets/event-core-postgres";
 import { ChannelConnectionError, type ChannelConnectionEvent } from "../domain/contracts";
 
@@ -28,11 +30,17 @@ export const connectionAuthorityEventClassification = {
   "channels.connection.disconnected": "consumed",
 } satisfies Record<ChannelConnectionEvent["type"], "consumed">;
 
+// Health and attention streams share the prefix, but record what was observed about a Connection, not its authority.
+const connectionStream = /^channels\.connection-(?!health-|attention-)(.+)$/u;
+
 export function connectionOwnerKey(streamId: string): string | undefined {
-  const prefix = "channels.connection-";
-  return streamId.startsWith(prefix) && streamId.length > prefix.length
-    ? `connection/${streamId.slice(prefix.length)}`
-    : undefined;
+  const connectionId = connectionStream.exec(streamId)?.[1];
+  return connectionId && `connection/${connectionId}`;
+}
+
+/** Every Channels store. It refuses a Connection event outside `createConnectionEpochs().transaction`. */
+export function createChannelsEventStore(config: PostgresEventStoreConfig): PostgresEventStore {
+  return createPostgresEventStore({ ...config, configurationEpochKey: connectionOwnerKey });
 }
 
 class ConnectionClosureRequired extends Error {

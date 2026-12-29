@@ -5,7 +5,12 @@ import { mkdtemp, readFile, rm, stat, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DiscoveryLocalHost } from "./config";
-import { nativeCatalogProviderEnvironment } from "./native-catalog-jobs";
+import {
+  nativeCatalogPromotionEnvironment,
+  nativeCatalogProviderEnvironment,
+  validNativeCatalogPictures,
+  type NativeCatalogPictures,
+} from "./native-catalog-jobs";
 import {
   isNativeJobName,
   isNativeJobReason,
@@ -24,7 +29,9 @@ import {
   nativeJobAsksVoyage,
   nativeJobFurtherContexts,
   nativeJobQueuesForGoogle,
+  nativeJobPromotesCatalog,
   nativeJobSends,
+  nativeJobReadsLabelsSetting,
   nativeJobReadsPrepaidSetting,
   nativeJobUsesEbay,
   nativeJobWarning,
@@ -90,13 +97,16 @@ import {
   createGroupProjectionSocket,
   createIdleSocket,
   createJobSocket,
+  createNativeProjectionSchedule,
   createProjectionDispatch,
   createProjectionIdleCheck,
   createProjectionSocket,
   createProjectionGroupRunnerName,
+  createScheduleSocket,
   idleHostFingerprint,
   jobHostFingerprint,
   ProjectionRequestNotRunError,
+  scheduleHostFingerprint,
   type CategoryHostDatabase,
   type GroupBinding,
   type GroupHostSetting,
@@ -105,12 +115,14 @@ import {
   type HostPool,
   type HostProjection,
   type HostSetting,
+  type NativeProjectionSchedule,
   type ProjectionBinding,
   type ProjectionDispatch,
   type ProjectionIdleCheck,
   type ProjectionPort,
   type ProjectionReply,
   type RecoveryRequest,
+  type ScheduleHold,
   type WorkerRunner,
 } from "@chase-sets/platform-runtime/worker";
 import {
@@ -565,27 +577,67 @@ export function categoryHostPools(
   shared: readonly NativeSharedGroupName[] = [],
   inherited: Readonly<Record<string, string | undefined>> = {},
 ): HostPools {
-  const pooled = ["staging", "production"].includes(inherited.DEPLOYMENT_ENVIRONMENT ?? "");
   const pools = Object.fromEntries(
-    projectionContexts(picker, sharedGroups(shared)).map((context) => {
-      const { url, parsed, server } = databaseUrl(previewHostUrl(urls[context], inherited));
-      const pool = parsed.pathname.slice(1);
-      if (!POOL.test(pool) || parsed.username !== targets[context]?.database.role) refused();
-      if (pooled && !isTransactionPooledDatabaseUrl(url)) refused();
-      return [context, { url, pool: { server, pool } }];
-    }),
+    projectionContexts(picker, sharedGroups(shared)).map((context) => [
+      context,
+      hostPool(urls[context], targets[context]?.database.role, inherited),
+    ]),
   );
   // The host never starts with a line too long to attest, whatever its build id.
   idleFingerprint("0".repeat(64), pools, targets);
   return pools;
 }
 
+function hostPool(
+  configured: string | undefined,
+  role: string | undefined,
+  inherited: Readonly<Record<string, string | undefined>>,
+): HostPools[string] {
+  const { url, parsed, server } = databaseUrl(previewHostUrl(configured, inherited));
+  const pool = parsed.pathname.slice(1);
+  if (!POOL.test(pool) || parsed.username !== role) refused();
+  const pooled = ["staging", "production"].includes(inherited.DEPLOYMENT_ENVIRONMENT ?? "");
+  if (pooled && !isTransactionPooledDatabaseUrl(url)) refused();
+  return { url, pool: { server, pool } };
+}
+
+const namedPools = (pools: HostPools) =>
+  Object.fromEntries(Object.entries(pools).map(([context, { pool }]) => [context, pool]));
+
 function idleFingerprint(build: string, pools: HostPools, targets: HostTargets) {
-  return idleHostFingerprint({
-    build,
-    pools: Object.fromEntries(Object.entries(pools).map(([context, { pool }]) => [context, pool])),
-    databases: hostDatabases(targets),
-  });
+  return idleHostFingerprint({ build, pools: namedPools(pools), databases: hostDatabases(targets) });
+}
+
+/** What the host needs to schedule its own groups, beside its idle check. */
+export type HostSchedule = Readonly<{
+  /** This worker's lease owner id, under which the host admits its passes. */
+  ownerId: string;
+  /** The control plane as this worker's own queries reach it. */
+  controlUrl: string | undefined;
+}>;
+
+/** The schedule's own binding, refused by the same rules as the idle check's. */
+export function categoryHostSchedule(
+  schedule: HostSchedule,
+  pools: HostPools,
+  targets: HostTargets,
+  jobs: readonly NativeJobSchedule[] = [],
+  inherited: Readonly<Record<string, string | undefined>> = {},
+) {
+  const { ownerId, controlUrl } = schedule;
+  const control = hostPool(controlUrl, targets.control.database.role, inherited);
+  const apart = jobs.map(({ name }) => name).filter(nativeJobRunsApart);
+  const fingerprint = (build: string) =>
+    scheduleHostFingerprint({
+      build,
+      ownerId,
+      apart,
+      pools: namedPools(pools),
+      control: control.pool,
+      databases: hostDatabases(targets),
+    });
+  fingerprint("0".repeat(64));
+  return { ownerId, apart, controlUrl: control.url, fingerprint };
 }
 
 function hostDatabases(targets: HostTargets) {
@@ -610,11 +662,13 @@ export type CommitWakes = (contextName: string) => boolean;
  * on), the Stripe, EasyPost or Voyage account a selected job asks, what one that queues
  * work for Google queues, the merchant account of one that asks Google and how far it may
  * go, how one that sends notifications sends email, what the operator set about asking
- * Catalog's providers for the job that does, what allows one to delete evidence files and
+ * Catalog's providers for the job that does, what stops the lane that promotes their records and
+ * where it keeps their pictures, what allows one to delete evidence files and
  * the bucket they are in, the application at eBay and the keyring of one that works with
  * sellers' eBay accounts, whether this worker holds added funds as Prepaid Balance for the
- * job that settles wallet fundings, the idle check's socket and pooled bindings, its bindings
- * and the CA selectors, nothing else.
+ * job that settles wallet fundings, whether sellers may ask for custom labels for the job
+ * that gives them, the idle check's socket and pooled bindings, the schedule's socket, owner,
+ * apart jobs and pooled control plane, its bindings and the CA selectors, nothing else.
  */
 export function categoryHostEnvironment(
   socket: string,
@@ -636,7 +690,10 @@ export function categoryHostEnvironment(
   evidence?: NativeEvidence,
   ebay?: NativeEbay,
   prepaidBalance?: boolean,
+  ebayListingLabels?: boolean,
   idle?: Readonly<{ socket: string; pools: HostPools }>,
+  schedule?: Readonly<{ socket: string; ownerId: string; apart: readonly string[]; controlUrl: string }>,
+  catalogPictures?: NativeCatalogPictures,
 ) {
   const env: Record<string, string> = { DISCOVERY_CATEGORY_SOCKET: socket };
   if (search) {
@@ -700,6 +757,11 @@ export function categoryHostEnvironment(
   // What this worker's operator set about asking Catalog's providers, with the job that asks them.
   if (jobs.some(({ name }) => nativeJobAsksCatalogProviders(name)))
     Object.assign(env, nativeCatalogProviderEnvironment(inherited));
+  // And what they set about promoting the providers' records, with where their pictures go.
+  if (jobs.some(({ name }) => nativeJobPromotesCatalog(name))) {
+    if (!catalogPictures || !validNativeCatalogPictures(catalogPictures)) refused();
+    Object.assign(env, nativeCatalogPromotionEnvironment(catalogPictures, inherited));
+  }
   // And how to send email, with a job that sends notifications.
   if (jobs.some(({ name }) => nativeJobSends(name))) {
     if (!email || !validNativeEmail(email)) refused();
@@ -721,6 +783,11 @@ export function categoryHostEnvironment(
   if (jobs.some(({ name }) => nativeJobReadsPrepaidSetting(name)) || groups.some(sharedGroupReadsPrepaidSetting)) {
     if (prepaidBalance === undefined) refused();
     env.NATIVE_PREPAID_BALANCE = prepaidBalance ? "on" : "off";
+  }
+  // Whether sellers may ask for custom labels on their eBay listings, with the job that gives them.
+  if (jobs.some(({ name }) => nativeJobReadsLabelsSetting(name))) {
+    if (ebayListingLabels === undefined) refused();
+    env.NATIVE_EBAY_LISTING_LABELS = ebayListingLabels ? "on" : "off";
   }
   // The host serves each service only with both its socket and its bindings, and
   // refuses a binding no selected service reads or writes.
@@ -755,6 +822,13 @@ export function categoryHostEnvironment(
     env.DISCOVERY_IDLE_SOCKET = idle.socket;
     for (const [context, { url }] of Object.entries(idle.pools))
       env[`DISCOVERY_CATEGORY_${contextEnvironmentToken(context)}_POOLED_URL`] = url;
+  }
+  if (schedule) {
+    if (!idle) refused();
+    env.DISCOVERY_SCHEDULE_SOCKET = schedule.socket;
+    env.DISCOVERY_SCHEDULE_OWNER = schedule.ownerId;
+    env.DISCOVERY_SCHEDULE_APART = schedule.apart.join(",");
+    env.DISCOVERY_CATEGORY_CONTROL_POOLED_URL = schedule.controlUrl;
   }
   return env;
 }
@@ -809,14 +883,20 @@ export type DiscoveryCategoryHostOptions = Readonly<{
   googleMerchant?: NativeGoogleMerchant;
   /** How the worker sends email; required when a selected job sends notifications. */
   email?: NativeEmail;
+  /** Where the worker keeps Catalog's pictures; required when a selected job promotes the providers' records. */
+  catalogPictures?: NativeCatalogPictures;
   /** What allows the worker to delete evidence files, and their bucket; required when a selected job deletes them. */
   evidence?: NativeEvidence;
   /** The worker's application at eBay and its keyring, as far as it has them; required when a selected job uses them. */
   ebay?: NativeEbay;
   /** Whether the worker holds added funds as Prepaid Balance; required when a selected job works by it. */
   prepaidBalance?: boolean;
+  /** Whether sellers may ask for custom labels on their eBay listings; required when a selected job gives them. */
+  ebayListingLabels?: boolean;
   /** Also serve the idle check, which reads the projections' contexts through these pooled URLs. */
   idle?: DiscoveryCategoryHostUrls;
+  /** Also serve the schedule of its own groups, which reads through the idle check's URLs. */
+  schedule?: HostSchedule;
   /** A development stack's own host build and Postgres CA (see loadDiscoveryLocalHost). */
   local?: DiscoveryLocalHost;
   /** The platform a development stack's host runs on; the worker's own unless a test substitutes it. */
@@ -832,6 +912,7 @@ type SocketNames = Readonly<{
   /** Each selected scheduled job's socket, by job. */
   jobs: Readonly<Partial<Record<NativeJobName, string>>>;
   idleSocket: string;
+  scheduleSocket: string;
 }>;
 
 /** Fresh random pipe names: any local user can list pipes, so a name is never reused. */
@@ -844,6 +925,7 @@ function pipeNames(shared: readonly NativeSharedGroupName[], jobs: readonly Nati
     shared: Object.fromEntries(shared.map((name) => [name, `\\\\.\\pipe\\chase-sets-group-${name}-${suffix}`])),
     jobs: Object.fromEntries(jobs.map(({ name }, i) => [name, `\\\\.\\pipe\\chase-sets-job-${i}-${suffix}`])),
     idleSocket: `\\\\.\\pipe\\chase-sets-idle-${suffix}`,
+    scheduleSocket: `\\\\.\\pipe\\chase-sets-schedule-${suffix}`,
   };
 }
 
@@ -873,6 +955,7 @@ async function hostEndpoints(
     shared: Object.fromEntries(shared.map((name, i) => [name, join(directory, `group-${i}.sock`)])),
     jobs: Object.fromEntries(jobs.map(({ name }, i) => [name, join(directory, `job-${i}.sock`)])),
     idleSocket: join(directory, "idle.sock"),
+    scheduleSocket: join(directory, "schedule.sock"),
   };
   return { directory, names, pipes: false };
 }
@@ -899,10 +982,13 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   const inherited = options.environment ?? process.env;
   const targets = categoryHostTargets(options.urls, picking, shared, inherited, jobs);
   const pools = options.idle && categoryHostPools(options.idle, targets, picking, shared, inherited);
+  if (options.schedule && !pools) refused();
+  const schedule = options.schedule && pools && categoryHostSchedule(options.schedule, pools, targets, jobs, inherited);
   const indexing = options.indexing;
   if (indexing === undefined && shared.some(sharedGroupReadsIndexing)) refused();
   if (!options.commitWakes && (jobs.length > 0 || shared.some(sharedGroupAppends))) refused();
-  const { stripe, easyPost, voyage, googleShopping, googleMerchant, email, evidence, ebay, prepaidBalance } = options;
+  const { stripe, easyPost, voyage, googleShopping, googleMerchant, email, evidence, ebay } = options;
+  const { prepaidBalance, ebayListingLabels, catalogPictures } = options;
   if (jobs.some(({ name }) => nativeJobAsksStripe(name)) && !(stripe && validNativeStripeAccount(stripe))) refused();
   if (jobs.some(({ name }) => nativeJobAsksEasyPost(name)) && !(easyPost && validNativeEasyPostAccount(easyPost)))
     refused();
@@ -918,6 +1004,11 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   )
     refused();
   if (jobs.some(({ name }) => nativeJobSends(name)) && !(email && validNativeEmail(email))) refused();
+  if (
+    jobs.some(({ name }) => nativeJobPromotesCatalog(name)) &&
+    !(catalogPictures && validNativeCatalogPictures(catalogPictures))
+  )
+    refused();
   if (jobs.some(({ name }) => nativeJobDeletesEvidence(name)) && !(evidence && validNativeEvidence(evidence)))
     refused();
   if (jobs.some(({ name }) => nativeJobUsesEbay(name)) && !(ebay && validNativeEbay(ebay))) refused();
@@ -926,12 +1017,14 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
     (jobs.some(({ name }) => nativeJobReadsPrepaidSetting(name)) || shared.some(sharedGroupReadsPrepaidSetting))
   )
     refused();
+  if (ebayListingLabels === undefined && jobs.some(({ name }) => nativeJobReadsLabelsSetting(name))) refused();
   // What each indexing group's host attests, so its dispatcher never trusts a pass
   // computed under another decision.
   const setting = (name: NativeSharedGroupName): GroupHostSetting | undefined =>
     sharedGroupReadsIndexing(name) ? (indexing ? "indexing=on" : "indexing=off") : undefined;
   const build = options.local ? LOCAL_HOST_BUILD : await readDeployedCategoryHostBuild(options.buildFile);
   const idleAttests = pools && idleFingerprint(build, pools, targets);
+  const scheduleAttests = schedule?.fingerprint(build);
   const binary = options.local?.binary ?? options.binary ?? DISCOVERY_CATEGORY_HOST_BINARY;
   const launch = options.spawnProcess ?? spawn;
   const endpoints = await hostEndpoints(options, shared, jobs);
@@ -962,7 +1055,10 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
       evidence,
       ebay,
       prepaidBalance,
+      ebayListingLabels,
       pools ? { socket: names.idleSocket, pools } : undefined,
+      schedule ? { ...schedule, socket: names.scheduleSocket } : undefined,
+      catalogPictures,
     );
   // Every socket this host binds, in its bind order.
   const sockets = () => [
@@ -972,6 +1068,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
     ...shared.map((name) => names.shared[name]!),
     ...jobs.map(({ name }) => names.jobs[name]!),
     ...(pools ? [names.idleSocket] : []),
+    ...(schedule ? [names.scheduleSocket] : []),
   ];
   // The host binds all of its sockets or none, so it is ready only once every one exists.
   const bound = async () => {
@@ -1158,6 +1255,16 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
             },
             fingerprint: idleAttests,
           },
+    /** The schedule's socket and what it attests, when selected. */
+    schedule:
+      scheduleAttests === undefined
+        ? undefined
+        : {
+            get socket() {
+              return names.scheduleSocket;
+            },
+            fingerprint: scheduleAttests,
+          },
     /** Every database the host binds, by context. */
     databases: hostDatabases(targets),
     /** Resolves once the host has bound its sockets, or false at the deadline. */
@@ -1282,6 +1389,8 @@ export function createDiscoveryCategoryDispatch(
       Partial<Pick<DiscoveryCategoryHost, "development">>;
     control: PgQueryable;
     admission: Pick<HostAdmission, "pass">;
+    /** Present while the host schedules the group itself. */
+    hold?: ScheduleHold;
     logger?: HostLogger;
   }>,
 ): ProjectionDispatch {
@@ -1295,10 +1404,12 @@ export function createDiscoveryCategoryDispatch(
         observe,
       ),
       input.admission,
+      "category",
     ),
     publish: createProjectionReceiptPublisher(input.control),
     host: { build: input.host.build, databases: input.host.databases, ...developmentBuild(input.host) },
     leaseHeld: discoveryCategoryLeaseHeld(input.control),
+    ...(input.hold ? { hold: input.hold } : {}),
   });
 }
 
@@ -1314,6 +1425,8 @@ export function createDiscoverySearchDispatch(
       Partial<Pick<DiscoveryCategoryHost, "development">>;
     control: PgQueryable;
     admission: Pick<HostAdmission, "pass">;
+    /** Present while the host schedules the group itself. */
+    hold?: ScheduleHold;
     logger?: HostLogger;
   }>,
 ): ProjectionDispatch {
@@ -1329,6 +1442,7 @@ export function createDiscoverySearchDispatch(
         observe,
       ),
       input.admission,
+      "search",
     ),
     publish: createProjectionReceiptPublisher(input.control),
     host: {
@@ -1338,6 +1452,7 @@ export function createDiscoverySearchDispatch(
       ...developmentBuild(input.host),
     },
     leaseHeld: projectionLeaseHeld(input.control, DISCOVERY_SEARCH_PROJECTION_BINDING),
+    ...(input.hold ? { hold: input.hold } : {}),
   });
 }
 
@@ -1353,6 +1468,8 @@ export function createDiscoveryPickerDispatch(
       Partial<Pick<DiscoveryCategoryHost, "development">>;
     control: PgQueryable;
     admission: Pick<HostAdmission, "pass">;
+    /** Present while the host schedules the group itself. */
+    hold?: ScheduleHold;
     logger?: HostLogger;
   }>,
 ): ProjectionDispatch {
@@ -1368,10 +1485,12 @@ export function createDiscoveryPickerDispatch(
         observe,
       ),
       input.admission,
+      "picker",
     ),
     publish: createProjectionReceiptPublisher(input.control),
     host: { build: input.host.build, databases: input.host.databases, ...developmentBuild(input.host) },
     leaseHeld: projectionLeaseHeld(input.control, DISCOVERY_PICKER_PROJECTION_BINDING),
+    ...(input.hold ? { hold: input.hold } : {}),
   });
 }
 
@@ -1388,6 +1507,8 @@ export function createSharedGroupDispatch(
       Partial<Pick<DiscoveryCategoryHost, "development">>;
     control: PgQueryable;
     admission: Pick<HostAdmission, "pass">;
+    /** Present while the host schedules the group itself. */
+    hold?: ScheduleHold;
     logger?: HostLogger;
   }>,
 ): ProjectionDispatch {
@@ -1416,6 +1537,7 @@ export function createSharedGroupDispatch(
           observe,
         ),
         input.admission,
+        name,
       ),
       publish: createProjectionReceiptPublisher(input.control),
       host: {
@@ -1425,6 +1547,7 @@ export function createSharedGroupDispatch(
         ...(served.setting === undefined ? {} : { setting: served.setting }),
       },
       leaseHeld: projectionLeaseHeld(input.control, binding),
+      ...(input.hold ? { hold: input.hold } : {}),
     });
   }
   const binding = sharedGroupBinding(input.projectionGroups, name);
@@ -1437,6 +1560,7 @@ export function createSharedGroupDispatch(
         observe,
       ),
       input.admission,
+      name,
     ),
     publish: createProjectionReceiptPublisher(input.control),
     host: {
@@ -1446,6 +1570,7 @@ export function createSharedGroupDispatch(
       ...(served.setting === undefined ? {} : { setting: served.setting }),
     },
     leaseHeld: projectionLeaseHeld(input.control, binding),
+    ...(input.hold ? { hold: input.hold } : {}),
   });
 }
 
@@ -1513,7 +1638,7 @@ export function createNativeJobDispatch(
       runOnce: async (context) => {
         if (!(await due(name)) || !(await waiting())) return result(0);
         const signal = context?.signal ?? new AbortController().signal;
-        const pass = await input.admission.pass(signal, async () => {
+        const pass = await input.admission.pass(signal, `job:${name}`, async () => {
           const startedAt = performance.now();
           const reply = await port.run(fingerprint, signal);
           return { reply, runMs: Math.round(performance.now() - startedAt) };
@@ -1577,6 +1702,8 @@ export type DiscoveryCategoryNative =
       jobRunners: Readonly<Partial<Record<NativeJobName, WorkerRunner>>>;
       /** The host's idle check: absent when not selected, or when it refused at boot. */
       idleCheck?: ProjectionIdleCheck;
+      /** The host's schedule of its own groups: absent when not selected, or when it refused at boot. */
+      schedule?: NativeProjectionSchedule;
     }>;
 
 /**
@@ -1610,7 +1737,7 @@ const HOST_ADMISSION_RETRY_MS = 2_000;
  * The longest a pass waits, in arrival order, behind this worker's passes of the
  * host's other projections. One pass ends within the host's 75 s envelope; waiting
  * no longer leaves the waiter's own reads and pass (envelope plus I/O) inside the
- * dispatcher's 165 s limit.
+ * dispatcher's 165 s limit. A wait that ends here without a turn keeps its place.
  */
 export const HOST_TURN_WAIT_MS = 75_000;
 /**
@@ -1635,8 +1762,12 @@ export type HostAdmission = Readonly<{
    * {admitted: false} when another replica holds it, or while this host may still
    * be running an earlier request that got no reply: disconnecting does not
    * cancel a host pass, and the host would queue a second request behind it.
+   *
+   * `asker` names the projection or job. One that was not admitted keeps its place
+   * and is ahead of every later arrival when it asks again, so each asker of this
+   * worker gets a turn before any other gets a second one.
    */
-  pass: <T>(signal: AbortSignal, work: () => Promise<T>) => Promise<HostAdmissionResult<T>>;
+  pass: <T>(signal: AbortSignal, asker: string, work: () => Promise<T>) => Promise<HostAdmissionResult<T>>;
   /**
    * Waits for admission before a supervised restart verifies its bindings: one
    * attempt, then retries until admitted or stopping() is true. The returned
@@ -1646,6 +1777,10 @@ export type HostAdmission = Readonly<{
   /** The host process exited, so none of its sessions remain. */
   exited: () => Promise<void>;
 }>;
+/** For a host with a schedule, which takes the admission itself for whatever it is asked. */
+const HOST_ADMITS: Pick<HostAdmission, "pass"> = {
+  pass: async (_signal, _asker, work) => ({ admitted: true, value: await work() }),
+};
 export type HostAdmissionResult<T> = Readonly<{ admitted: true; value: T }> | Readonly<{ admitted: false }>;
 
 /**
@@ -1683,9 +1818,20 @@ export function createHostAdmission(
   let exitedDuringPass = false;
   let renewTimer: ReturnType<typeof setTimeout> | undefined;
   let unansweredTimer: ReturnType<typeof setTimeout> | undefined;
-  // Settles when this worker's admitted pass ends, so a pass for the host's other
-  // projection takes the next turn instead of backing off behind a backlog.
-  let localPassEnded: { promise: Promise<void>; resolve: () => void } | undefined;
+  // The passes waiting for this worker's admitted one to end, so that one of the host's
+  // other projections takes the next turn instead of backing off behind a backlog.
+  const waiters = new Set<{ place: number; attempt: () => void }>();
+  // When each asker without a turn first asked. After a failover every group rebuilds at
+  // once and most waits end before their turn. Without its place a group that needs a
+  // second returned behind those that take 20 s a step, each time.
+  const places = new Map<string, number>();
+  let arrivals = 0;
+  // Attempts run in the order they are made, so the one that asked first goes first.
+  const passEnded = () => {
+    const woken = [...waiters].sort((a, b) => a.place - b.place);
+    waiters.clear();
+    for (const waiter of woken) waiter.attempt();
+  };
   // Every change to the lease and busy state runs in order.
   let chain: Promise<unknown> = Promise.resolve();
   const serial = <T>(step: () => Promise<T>): Promise<T> => {
@@ -1718,8 +1864,7 @@ export function createHostAdmission(
   };
   const release = async () => {
     busy = "idle";
-    localPassEnded?.resolve();
-    localPassEnded = undefined;
+    passEnded();
     clearTimeout(unansweredTimer);
     clearTimeout(renewTimer);
     const held = lease;
@@ -1728,24 +1873,30 @@ export function createHostAdmission(
   };
 
   return {
-    async pass<T>(signal: AbortSignal, work: () => Promise<T>): Promise<HostAdmissionResult<T>> {
+    async pass<T>(signal: AbortSignal, asker: string, work: () => Promise<T>): Promise<HostAdmissionResult<T>> {
       type Attempt = boolean | Readonly<{ after: Promise<void> }>;
+      const place = places.get(asker) ?? ++arrivals;
+      places.set(asker, place);
+      let waiter: { place: number; attempt: () => void } | undefined;
       const attempt = () =>
         serial(async (): Promise<Attempt> => {
           if (signal.aborted) return false;
           // Another projection's pass in this worker: wait for it to end.
-          if (busy === "pass" && localPassEnded) return { after: localPassEnded.promise };
+          if (busy === "pass") {
+            const after = new Promise<void>((resolve) => {
+              waiter = { place, attempt: resolve };
+              waiters.add(waiter);
+            });
+            return { after };
+          }
           if (busy !== "idle") return false;
           // A probe that cannot answer does not hold passes back.
           if (await startWaiting().catch(() => false)) return false;
           if (!(await acquire())) return false;
           busy = "pass";
           exitedDuringPass = false;
-          let resolve!: () => void;
-          const promise = new Promise<void>((done) => {
-            resolve = done;
-          });
-          localPassEnded = { promise, resolve };
+          // It has its turn: the next time it asks, it is the last to arrive.
+          if (places.get(asker) === place) places.delete(asker);
           return true;
         });
       let turn = await attempt();
@@ -1765,14 +1916,16 @@ export function createHostAdmission(
         if (signal.aborted) stopWaiting();
         else signal.addEventListener("abort", stopWaiting, { once: true });
         try {
-          // Each turn that ends admits the first waiter to arrive and the others wait
+          // Each turn that ends admits the waiter that asked first and the others wait
           // for the next one, so every projection of the host gets its turn. A pass that
           // ends unanswered, or another replica's, still reports contention.
           while (typeof turn !== "boolean" && !expired) {
             await Promise.race([turn.after, stopped]);
+            if (waiter) waiters.delete(waiter);
             turn = await attempt();
           }
         } finally {
+          if (waiter) waiters.delete(waiter);
           clearTimeout(timer);
           signal.removeEventListener("abort", stopWaiting);
         }
@@ -1802,8 +1955,7 @@ export function createHostAdmission(
           }
           busy = "unanswered";
           // The waiting pass then reports contention rather than wait out this one.
-          localPassEnded?.resolve();
-          localPassEnded = undefined;
+          passEnded();
           unansweredTimer = setTimeout(() => {
             void serial(async () => {
               if (busy === "unanswered") await release();
@@ -1884,20 +2036,27 @@ export function createHostAdmission(
   };
 }
 
-/** Runs each host pass only once admitted; an unadmitted pass reports contention. */
-export function admittedHostPort(port: ProjectionPort, admission: Pick<HostAdmission, "pass">): ProjectionPort {
+/**
+ * Runs each host pass only once admitted; an unadmitted pass reports contention.
+ * `group` holds the projection's place in the admission across its passes and steps.
+ */
+export function admittedHostPort(
+  port: ProjectionPort,
+  admission: Pick<HostAdmission, "pass">,
+  group: string,
+): ProjectionPort {
   const { recover, retry } = port;
   return {
     ...port,
     run: async (fingerprint, signal) => {
-      const result = await admission.pass(signal, () => port.run(fingerprint, signal));
+      const result = await admission.pass(signal, group, () => port.run(fingerprint, signal));
       return result.admitted ? result.value : { kind: "contended" };
     },
     // A recovery step opens the same three sessions as a pass.
     ...(recover
       ? {
           recover: async (fingerprint: string, signal: AbortSignal, request?: RecoveryRequest) => {
-            const result = await admission.pass(signal, () => recover(fingerprint, signal, request));
+            const result = await admission.pass(signal, group, () => recover(fingerprint, signal, request));
             return result.admitted ? result.value : { kind: "contended" as const };
           },
         }
@@ -1906,7 +2065,7 @@ export function admittedHostPort(port: ProjectionPort, admission: Pick<HostAdmis
     ...(retry
       ? {
           retry: async (fingerprint: string, signal: AbortSignal, streamId: string) => {
-            const result = await admission.pass(signal, () => retry(fingerprint, signal, streamId));
+            const result = await admission.pass(signal, group, () => retry(fingerprint, signal, streamId));
             return result.admitted ? result.value : { kind: "contended" as const };
           },
         }
@@ -1924,19 +2083,20 @@ export function admittedHostPort(port: ProjectionPort, admission: Pick<HostAdmis
 export function admittedGroupPort(
   port: GroupProjectionPort,
   admission: Pick<HostAdmission, "pass">,
+  group: string,
 ): GroupProjectionPort {
   return {
     ...port,
     run: async (fingerprint, signal) => {
-      const result = await admission.pass(signal, () => port.run(fingerprint, signal));
+      const result = await admission.pass(signal, group, () => port.run(fingerprint, signal));
       return result.admitted ? result.value : { kind: "contended" };
     },
     recover: async (fingerprint, signal, request) => {
-      const result = await admission.pass(signal, () => port.recover(fingerprint, signal, request));
+      const result = await admission.pass(signal, group, () => port.recover(fingerprint, signal, request));
       return result.admitted ? result.value : { kind: "contended" };
     },
     retry: async (fingerprint, signal, member, streamId) => {
-      const result = await admission.pass(signal, () => port.retry(fingerprint, signal, member, streamId));
+      const result = await admission.pass(signal, group, () => port.retry(fingerprint, signal, member, streamId));
       return result.admitted ? result.value : { kind: "contended" };
     },
   };
@@ -2106,6 +2266,52 @@ function reportIdleCheck(logger: HostLogger, contexts: readonly string[] | undef
     });
 }
 
+/** Logs what only the host's schedule knows; each group's passes and recoveries go through its pump. */
+function scheduleReports(
+  logger: HostLogger,
+): Pick<Parameters<typeof createNativeProjectionSchedule>[0], "onRan" | "onRefused" | "onUnread" | "onConnection"> {
+  const observers = new Map<string, NonNullable<ReturnType<typeof hostPassTimingObserver>>>();
+  const contextsChanged = (type: string, failing: string, again: string, report: "warn" | "error") => {
+    let known: readonly string[] = [];
+    return (contexts: readonly string[], misconfigured?: readonly string[]) => {
+      if (contexts.length > 0) logger[report](failing, { type, contexts, ...(misconfigured ? { misconfigured } : {}) });
+      else if (known.length > 0) logger.info(again, { type: `${type}_ended` });
+      known = contexts;
+    };
+  };
+  return {
+    onRan: (group, run) => {
+      const observe = observers.get(group) ?? hostPassTimingObserver(logger, group as HostProjection)!;
+      observers.set(group, observe);
+      observe(run);
+    },
+    onRefused: contextsChanged(
+      "native-schedule.refused",
+      "Databases refuse the native host; the groups and jobs that use them wait until they answer.",
+      "Every database answers the native host again.",
+      "error",
+    ),
+    onUnread: contextsChanged(
+      "native-schedule.unread",
+      "The native schedule left contexts unread; the groups that use them wait.",
+      "The native schedule reads every context again.",
+      "warn",
+    ),
+    onConnection: (state, group) => {
+      if (state === "refused")
+        logger.error("The native host refused the schedule; no group is polled until it takes it.", {
+          type: "native-schedule.refused_groups",
+          group: group ?? null,
+        });
+      else if (state === "lost")
+        logger.warn("The native schedule ended; no group is polled until it starts again.", {
+          type: "native-schedule.lost",
+        });
+      else logger.info("The native schedule started.", { type: "native-schedule.started" });
+    },
+  };
+}
+
 /**
  * Starts the native host and its dispatcher when selected. When the host cannot
  * start or verify its bindings, or the live projection groups refuse the
@@ -2163,17 +2369,26 @@ export async function startDiscoveryCategoryNative(
     googleMerchant?: NativeGoogleMerchant;
     /** How this worker sends email, for the host of a job that sends notifications; absent when the host cannot do the same. */
     email?: NativeEmail;
+    /** Where this worker keeps Catalog's pictures, for the host of the lane that promotes the providers' records; absent when the host cannot do the same. */
+    catalogPictures?: NativeCatalogPictures;
     /** What allows this worker to delete evidence files, and their bucket, for the host of the job that does; absent when nothing does or the host cannot. */
     evidence?: NativeEvidence;
     /** This worker's application at eBay and its keyring, as far as it has them, for the host of a job that uses them. */
     ebay?: NativeEbay;
     /** Whether this worker holds added funds as Prepaid Balance, for the host of the job and the group that work by it. */
     prepaidBalance?: boolean;
+    /** Whether sellers may ask for custom labels on their eBay listings, for the host of the job that gives them. */
+    ebayListingLabels?: boolean;
     /**
      * Also let caught-up groups rest on the host's idle check, which reads their contexts
      * through these pooled URLs.
      */
     idle?: DiscoveryCategoryHostUrls;
+    /**
+     * Also let the host schedule its groups itself, on what the idle check reads, instead of
+     * being asked for each pass. It then admits its own passes, under this worker's owner id.
+     */
+    schedule?: HostSchedule & Readonly<{ pollIntervalMs: number }>;
     /** Whether this worker's own order commands accept the zero-tax quote, for a group whose runner knows only that one. */
     zeroTaxOrders?: boolean;
     /** A development stack's own host and CA; absent for every deployed worker. */
@@ -2287,6 +2502,12 @@ export async function startDiscoveryCategoryNative(
     for (const { name } of jobs.filter((job) => nativeJobSends(job.name))) refuseJob(name, "host", "email");
     jobs = jobs.filter((job) => !nativeJobSends(job.name));
   }
+  // The lane that promotes the providers' records, only where the host keeps their pictures as this worker does.
+  if (!input.catalogPictures || !validNativeCatalogPictures(input.catalogPictures)) {
+    for (const { name } of jobs.filter((job) => nativeJobPromotesCatalog(job.name)))
+      refuseJob(name, "host", "catalog-pictures");
+    jobs = jobs.filter((job) => !nativeJobPromotesCatalog(job.name));
+  }
   // The one that deletes evidence files, only while this worker may and in a bucket the host takes.
   if (!input.evidence || !validNativeEvidence(input.evidence)) {
     for (const { name } of jobs.filter((job) => nativeJobDeletesEvidence(job.name)))
@@ -2303,6 +2524,12 @@ export async function startDiscoveryCategoryNative(
     for (const { name } of jobs.filter((job) => nativeJobReadsPrepaidSetting(job.name)))
       refuseJob(name, "host", "prepaid-balance");
     jobs = jobs.filter((job) => !nativeJobReadsPrepaidSetting(job.name));
+  }
+  // Likewise the one that gives eBay listings custom labels, only once it is known whether sellers may ask for them.
+  if (input.ebayListingLabels === undefined) {
+    for (const { name } of jobs.filter((job) => nativeJobReadsLabelsSetting(job.name)))
+      refuseJob(name, "host", "listing-labels");
+    jobs = jobs.filter((job) => !nativeJobReadsLabelsSetting(job.name));
   }
   if ((picker || shared.length > 0 || jobs.length > 0) && !input.local) {
     const accepted = (
@@ -2353,25 +2580,48 @@ export async function startDiscoveryCategoryNative(
       type: "native-idle-check.boot_refused",
       reason,
     });
+  // Likewise the schedule: without it this worker polls and admits each group itself.
+  let schedule = input.schedule;
+  const refuseSchedule = (reason: "binding" | "contract" | "unanswered") =>
+    input.logger.error("Native schedule refused at boot; this worker polls the host's groups itself.", {
+      type: "native-schedule.boot_refused",
+      reason,
+    });
   if (idle && !input.local) {
     const inherited = input.launch?.environment ?? process.env;
+    const targets = () => categoryHostTargets(input.urls, picker, shared, inherited, jobs);
+    let pools: HostPools | undefined;
     try {
-      categoryHostPools(
-        idle,
-        categoryHostTargets(input.urls, picker, shared, inherited, jobs),
-        picker,
-        shared,
-        inherited,
-      );
+      pools = categoryHostPools(idle, targets(), picker, shared, inherited);
     } catch {
       idle = undefined;
       refuseIdle("binding");
     }
+    try {
+      if (schedule && pools) categoryHostSchedule(schedule, pools, targets(), jobs, inherited);
+    } catch {
+      schedule = undefined;
+      refuseSchedule("binding");
+    }
+  }
+  if (schedule && !idle) {
+    schedule = undefined;
+    refuseSchedule("binding");
   }
   let host: DiscoveryCategoryHost | undefined;
   // Log the stage, never an error message: some can echo a configured URL.
-  let stage: "host" | "dispatcher" | "ready" | "search" | "picker" | "idle" | NativeSharedGroupName | NativeJobName =
-    "host";
+  let stage:
+    | "host"
+    | "dispatcher"
+    | "ready"
+    | "schedule"
+    | "search"
+    | "picker"
+    | "idle"
+    | NativeSharedGroupName
+    | NativeJobName = "host";
+  // While a host is replaced by one without a schedule, the startup hold stays.
+  let replacing = false;
   try {
     const launch = {
       ...input.launch,
@@ -2387,37 +2637,80 @@ export async function startDiscoveryCategoryNative(
       ...(input.googleShopping ? { googleShopping: input.googleShopping } : {}),
       ...(input.googleMerchant ? { googleMerchant: input.googleMerchant } : {}),
       ...(input.email ? { email: input.email } : {}),
+      ...(input.catalogPictures ? { catalogPictures: input.catalogPictures } : {}),
       ...(input.evidence ? { evidence: input.evidence } : {}),
       ...(input.ebay ? { ebay: input.ebay } : {}),
       ...(input.prepaidBalance === undefined ? {} : { prepaidBalance: input.prepaidBalance }),
+      ...(input.ebayListingLabels === undefined ? {} : { ebayListingLabels: input.ebayListingLabels }),
       ...(idle ? { idle } : {}),
       ...(input.local ? { local: input.local } : {}),
     };
-    host = await startDiscoveryCategoryHost({
-      ...launch,
-      urls: input.urls,
-      logger: input.logger,
-      admission: {
-        ...admission,
-        // An exited host holds no session of either admission's passes.
-        exited: async () => {
-          await Promise.all([admission.exited(), dispatchAdmission.exited()]);
+    const start = (selected: HostSchedule | undefined) =>
+      startDiscoveryCategoryHost({
+        ...launch,
+        ...(selected ? { schedule: selected } : {}),
+        urls: input.urls,
+        logger: input.logger,
+        admission: {
+          ...admission,
+          // An exited host holds no session of either admission's passes.
+          exited: async () => {
+            if (!replacing) await Promise.all([admission.exited(), dispatchAdmission.exited()]);
+          },
         },
-      },
-    });
+      });
+    host = await start(schedule);
+    let scheduling: NativeProjectionSchedule | undefined;
+    // What stands before each request to the host: this worker's own admission, and the time the
+    // host took. A host with a schedule takes the admission and tells its times itself, but must
+    // leave a group's turns to this worker for the length of a request.
+    const passing = (name: HostProjection) =>
+      scheduling ? { admission: HOST_ADMITS, hold: scheduling.hold(name) } : { admission, logger: input.logger };
+    const categoryDispatch = (served: DiscoveryCategoryHost) =>
+      createDiscoveryCategoryDispatch({
+        projectionGroups: input.projectionGroups,
+        host: served,
+        control: input.control,
+        ...passing("category"),
+      });
     stage = "dispatcher";
-    const dispatch = createDiscoveryCategoryDispatch({
-      projectionGroups: input.projectionGroups,
-      host,
-      control: input.control,
-      admission,
-      logger: input.logger,
-    });
+    let dispatch = categoryDispatch(host);
+    const attestTiming = input.launch?.sharedAttest ?? SHARED_ATTEST;
     // Decide at boot, not on every later pass, whether the host can verify its
     // bindings (wrong URLs, missing CA, a privileged role).
-    stage = "ready";
-    if (!(await host.waitForSocket(input.launch?.readyTimeoutMs ?? READY_TIMEOUT_MS)))
-      throw new Error("Discovery category host did not become ready.");
+    const ready = async (served: DiscoveryCategoryHost) => {
+      stage = "ready";
+      if (!(await served.waitForSocket(input.launch?.readyTimeoutMs ?? READY_TIMEOUT_MS)))
+        throw new Error("Discovery category host did not become ready.");
+    };
+    await ready(host);
+    if (schedule && host.schedule) {
+      stage = "schedule";
+      const { fingerprint } = host.schedule;
+      const served = host;
+      const port = createScheduleSocket(() => served.schedule!.socket);
+      const attested = await attestSharedGroup(port, performance.now() + attestTiming.budgetMs, attestTiming);
+      if (attested === fingerprint)
+        scheduling = createNativeProjectionSchedule({
+          port,
+          fingerprint,
+          pollIntervalMs: schedule.pollIntervalMs,
+          ...scheduleReports(input.logger),
+        });
+      else if (input.local) throw new Error("Native schedule attestation refused.");
+      else {
+        // A host with a schedule runs nothing under this worker's admission, so another takes
+        // its place before anything is asked of it.
+        refuseSchedule(attested === undefined ? "unanswered" : "contract");
+        replacing = true;
+        await host.stop();
+        replacing = false;
+        stage = "host";
+        host = await start(undefined);
+        await ready(host);
+      }
+      dispatch = categoryDispatch(host);
+    }
     let searchDispatch: ProjectionDispatch | undefined;
     if (input.search) {
       stage = "search";
@@ -2425,8 +2718,7 @@ export async function startDiscoveryCategoryNative(
         projectionGroups: input.projectionGroups,
         host,
         control: input.control,
-        admission,
-        logger: input.logger,
+        ...passing("search"),
       });
     }
     // Only the picker's dispatcher may refuse on its own: its TypeScript runner still exists, so it
@@ -2440,8 +2732,7 @@ export async function startDiscoveryCategoryNative(
           projectionGroups: input.projectionGroups,
           host,
           control: input.control,
-          admission,
-          logger: input.logger,
+          ...passing("picker"),
         });
       } catch (error) {
         if (input.local) throw error;
@@ -2453,7 +2744,6 @@ export async function startDiscoveryCategoryNative(
     }
     // Each shared group likewise keeps its TypeScript runner when its dispatcher refuses.
     const sharedDispatches: Partial<Record<NativeSharedGroupName, ProjectionDispatch>> = {};
-    const attestTiming = input.launch?.sharedAttest ?? SHARED_ATTEST;
     const attestDeadline = performance.now() + attestTiming.budgetMs;
     for (const name of shared) {
       stage = name;
@@ -2464,8 +2754,7 @@ export async function startDiscoveryCategoryNative(
           projectionGroups: input.projectionGroups,
           host,
           control: input.control,
-          admission,
-          logger: input.logger,
+          ...passing(name),
         });
         // Its binding comes from this worker's own group, so the host must attest
         // the same replay contract now: a subscription that drifted from the native
@@ -2504,8 +2793,10 @@ export async function startDiscoveryCategoryNative(
         ...(target ? { target } : {}),
         // A search text waits while it has no vector of the model this worker embeds with.
         ...(input.voyage && nativeJobAsksVoyage(name) ? { pendingParameters: [input.voyage.model] } : {}),
+        // While sellers may not ask for labels, only files and labels already sent are followed.
+        ...(nativeJobReadsLabelsSetting(name) ? { pendingParameters: [String(input.ebayListingLabels === true)] } : {}),
         control: input.control,
-        admission: nativeJobRunsApart(name) ? dispatchAdmission : admission,
+        admission: nativeJobRunsApart(name) ? dispatchAdmission : passing("category").admission,
         logger: input.logger,
       });
       const attested = await attestSharedGroup(
@@ -2544,6 +2835,7 @@ export async function startDiscoveryCategoryNative(
       sharedDispatches: Object.freeze(sharedDispatches),
       jobRunners: Object.freeze(jobRunners),
       ...(idleCheck ? { idleCheck } : {}),
+      ...(scheduling ? { schedule: scheduling } : {}),
     };
   } catch {
     const clean = host ? await host.stop() : true;

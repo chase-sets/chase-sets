@@ -72,8 +72,8 @@ impl<'de> Deserialize<'de> for LexicalRequest {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
         struct Wire {
-            // Read floats before flattening buffers them. With arbitrary_precision
-            // (needed by the cursor), that buffer otherwise represents decimals as maps.
+            // Read floats before flattening buffers them. In a build where another crate
+            // turns on arbitrary_precision, that buffer represents decimals as maps.
             limit: Option<f64>,
             offset: Option<f64>,
             #[serde(flatten, with = "LexicalRequest")]
@@ -742,8 +742,8 @@ mod tests {
         let summary = compile_facet_summary(&request, None, &plan.page)
             .unwrap()
             .unwrap();
-        // The id's length counts characters. A dimension group compares its
-        // stored elements, and its options keep their case.
+        // The id's length counts characters. A dimension group finds its items
+        // by their list's key, and its options keep their case.
         let bindings = [
             Binding::Text("active".into()),
             Binding::TextArray(vec!["6:rarityrare".into(), "6:raritycommon".into()]),
@@ -769,7 +769,8 @@ mod tests {
                 "discovery_search_facet_tokens({column}dimension_filter_values"
             )));
             for expected in [
-                format!("jsonb_array_elements({column}dimension_filter_values) AS facet(value)"),
+                format!("{column}dimension_list_key = ANY(ARRAY("),
+                "jsonb_array_elements(list.dimension_filter_values) AS facet(value)".to_owned(),
                 "facet.value->>'dimensionId' = $5".to_owned(),
                 "facet.value->>'optionId' = ANY($6::text[])".to_owned(),
             ] {

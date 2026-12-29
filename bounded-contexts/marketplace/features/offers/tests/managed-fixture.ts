@@ -4,8 +4,14 @@ import { createMarketplaceOfferRuntime } from "../api/runtime";
 import { createBuyerOfferPolicyRuntime } from "../../offer-policy/api/runtime";
 import { context, seedOffer, terms } from "../../offer-policy/tests/fixtures";
 import type { ManagedOfferPricing, ManagedOfferTarget } from "../api/managed-authority";
+import type { OfferOrderAdmissionCapability } from "../domain/order-admission";
+import { uncheckedOfferOrderAdmission } from "./unchecked-order-admission";
 
-export async function managedFixture(store: EventStore, pricing?: ManagedOfferPricing) {
+export async function managedFixture(
+  store: EventStore,
+  pricing?: ManagedOfferPricing,
+  offerOrderAdmission: OfferOrderAdmissionCapability | null = uncheckedOfferOrderAdmission,
+) {
   const db = {
     query: vi.fn(async () => ({
       rows: [
@@ -40,6 +46,7 @@ export async function managedFixture(store: EventStore, pricing?: ManagedOfferPr
     checkpointStore: {} as never,
     managedOfferPricing: pricing ?? { evaluateTargets },
     offerLifecycleAdmission: { check: async () => ({ admitted: true }) },
+    ...(offerOrderAdmission ? { offerOrderAdmission } : {}),
     commercialTermsResolver: {
       resolveListingTerms: async ({ amount }: { amount: string }) => ({
         accountType: "personal",

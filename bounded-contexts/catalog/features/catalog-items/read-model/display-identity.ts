@@ -194,6 +194,24 @@ export async function resolveCatalogItemDisplayIdentity(
   });
 }
 
+/**
+ * The Item's own title and subtitle, for an Item buyers still see by the words it was imported with.
+ * No Display Template is applied, so it is `degraded`, the outcome for bare metadata, and names none.
+ * Nothing was looked for, so nothing is missing.
+ */
+export function catalogItemOwnDisplayIdentity(item: DisplayIdentityItem): ResolvedDisplayIdentity {
+  return withDisplayIdentityMetadata(item, normalizeLanguageCode(item.language_code), {
+    title: item.title,
+    subtitle: item.subtitle?.trim() || null,
+    templateKey: null,
+    templateTargetKind: null,
+    templateTargetId: null,
+    displayAlias: null,
+    resolutionStatus: "degraded",
+    missingTokens: [],
+  });
+}
+
 export async function resolveAndPersistCatalogItemDisplayIdentities<TItem extends DisplayIdentityItem>(
   db: PgQueryable,
   items: readonly TItem[],

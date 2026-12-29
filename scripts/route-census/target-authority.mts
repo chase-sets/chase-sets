@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -12,21 +11,14 @@ export type TargetHonoUrlHelpers = Readonly<{
   getPattern: (label: string, next?: string) => readonly [string, string, RegExp | true] | "*" | null;
 }>;
 
-export type TargetHonoAuthority = Readonly<{
-  specifier: "hono/utils/url";
+type TargetHonoAuthority = Readonly<{
   packageVersion: string;
-  packageRealpath: string;
   moduleRealpath: string;
-  moduleSha256: string;
   helperExports: readonly ["mergePath", "checkOptionalParameter", "splitRoutingPath", "getPattern"];
   helpers: TargetHonoUrlHelpers;
 }>;
 
-export function sha256(value: string | Buffer): string {
-  return createHash("sha256").update(value).digest("hex");
-}
-
-export function isPathInside(root: string, candidate: string): boolean {
+function isPathInside(root: string, candidate: string): boolean {
   const relative = path.relative(root, candidate);
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
@@ -98,7 +90,6 @@ export async function loadTargetHonoAuthority(targetRootInput: string): Promise<
   if (!isPathInside(packageRoot, moduleRealpath) || !isPathInside(targetRoot, moduleRealpath)) {
     fail("E_PROVENANCE", "Target Hono URL module escaped its target package/root.");
   }
-  const moduleBytes = await readFile(moduleRealpath);
   const namespace = (await import(pathToFileURL(moduleRealpath).href)) as Record<string, unknown>;
   const helperNames = ["mergePath", "checkOptionalParameter", "splitRoutingPath", "getPattern"] as const;
   for (const helperName of helperNames) {
@@ -108,11 +99,8 @@ export async function loadTargetHonoAuthority(targetRootInput: string): Promise<
   }
 
   return {
-    specifier: "hono/utils/url",
     packageVersion: packageJson.version,
-    packageRealpath,
     moduleRealpath,
-    moduleSha256: sha256(moduleBytes),
     helperExports: helperNames,
     helpers: {
       mergePath: namespace.mergePath as TargetHonoUrlHelpers["mergePath"],

@@ -31,7 +31,7 @@ use corten::{
     i18n::LocalDateTime,
     prelude::*,
 };
-use platform::receipt::Receipt;
+use platform::{printing::named, receipt::Receipt};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -107,6 +107,9 @@ pub struct Shipment {
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
 pub struct ExpectedItem {
     pub item_title: String,
+    /// The printing it was sold as, when its order keeps one.
+    #[serde(default)]
+    pub card_variant: Option<String>,
     pub quantity: u64,
 }
 
@@ -130,10 +133,14 @@ impl Shipment {
         })
     }
 
-    /// The expected items, "title × quantity; ..." (admin-web's `expectedItemSummary`).
+    /// The expected items, "title, printing × quantity; ...".
     pub fn items(&self) -> Option<String> {
         (!self.expected_items.is_empty()).then(|| {
-            self.expected_items.iter().map(|i| format!("{} \u{d7} {}", i.item_title, i.quantity)).collect::<Vec<_>>().join("; ")
+            self.expected_items
+                .iter()
+                .map(|i| format!("{} \u{d7} {}", named(&i.item_title, i.card_variant.as_deref()), i.quantity))
+                .collect::<Vec<_>>()
+                .join("; ")
         })
     }
 

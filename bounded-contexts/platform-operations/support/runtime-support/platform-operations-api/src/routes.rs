@@ -1,0 +1,441 @@
+//! The routes themselves: who may call each, and the read behind it. `api.ts` and the route files it
+//! mounts.
+
+use crate::{
+    NAME, alerts, attention, comparisons, feedback,
+    parties::{self, Party},
+    policies::{self, Policy},
+    queue, reported,
+};
+use chase_sets_api_mounts::{
+    Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
+    Relayed, Rule, Subscription, Waits,
+};
+use chase_sets_event_store::Pool;
+use http::Method;
+use std::sync::Arc;
+
+const REPORTED: &str = "/api/experience/reported-content";
+const REPORTED_METRICS: &str = "/api/experience/reported-content/metrics";
+const REPORTED_ONE: &str = "/api/experience/reported-content/{targetType}/{targetId}";
+const ALERTS: &str = "/api/experience/risk-alerts";
+const ALERT_METRICS: &str = "/api/experience/risk-alerts/metrics";
+const ALERT: &str = "/api/experience/risk-alerts/{alertId}";
+const FEEDBACK: &str = "/api/experience/platform-feedback";
+const FEEDBACK_METRICS: &str = "/api/experience/platform-feedback/metrics";
+const FEEDBACK_PROMPT: &str = "/api/experience/platform-feedback/prompt";
+const FEEDBACK_EXPORT: &str = "/api/experience/platform-feedback/export";
+const FEEDBACK_ONE: &str = "/api/experience/platform-feedback/{id}";
+const TERMS: &str = "/api/platform/commercial-terms-attention";
+const RECONCILIATION: &str = "/api/platform/insights/ops/reconciliation-runs";
+const LIMITS: &str = "/api/platform/rate-limit-policy";
+const LIMIT: &str = "/api/platform/rate-limit-policy/{id}";
+const DEADLINES: &str = "/api/platform/support-deadline-policy";
+const DEADLINE: &str = "/api/platform/support-deadline-policy/{id}";
+const QUEUE: &str = "/api/marketplace/support-requests/ops";
+const FLOWS: &str = "/api/marketplace/support-requests/flows";
+const PURCHASES: &str = "/api/marketplace/support-requests/purchases";
+const SALES: &str = "/api/marketplace/support-requests/sales";
+const CASE: &str = "/api/marketplace/support-requests/{id}";
+
+const fn read(path: &'static str, access: Access, refusals: Refusals, waits: Waits) -> Rule {
+    Rule {
+        method: Method::GET,
+        path,
+        access,
+        refusals,
+        waits,
+    }
+}
+
+/// Signed out, all of these say what the feedback says.
+const fn experience(forbidden: &'static str) -> Refusals {
+    Refusals {
+        signed_out: Some("Sign in to share platform feedback."),
+        forbidden: Some(forbidden),
+    }
+}
+
+const EXPERIENCE: Refusals = experience("You do not have access to platform feedback.");
+const OF_REPORTS: Refusals = experience("You don't have access to reported content.");
+const OF_ALERTS: Refusals = experience("You don't have access to risk alerts.");
+const OF_DASHBOARD: Refusals = experience("You don't have access to the ops dashboard.");
+
+/// What names nothing it waits for waits for everything the context projects.
+const fn of_reports(path: &'static str, refusals: Refusals, waits: Waits) -> Rule {
+    let access = Access::Permission("reported-content.view");
+    read(path, access, refusals, waits)
+}
+
+const FOR_REPORTS: Waits = Waits::On(&["reported-content-queue-projection"]);
+const FOR_ALERTS: Waits = Waits::On(&["risk-alert-queue-projection"]);
+
+const fn of_feedback(path: &'static str, access: Access) -> Rule {
+    let waits = Waits::On(&["experience-platform-feedback-projection"]);
+    read(path, access, EXPERIENCE, waits)
+}
+
+const fn of_limits(path: &'static str) -> Rule {
+    let refusals = Refusals {
+        signed_out: Some("Authentication required."),
+        forbidden: Some("Forbidden."),
+    };
+    let access = Access::Permission("security.platform.manage");
+    read(path, access, refusals, Waits::All)
+}
+
+const fn of_deadlines(path: &'static str) -> Rule {
+    let refusals = Refusals {
+        signed_out: Some("Sign in to manage the support deadline policy."),
+        forbidden: Some("You do not have permission to manage the support deadline policy."),
+    };
+    let access = Access::Permission("support.platform.view");
+    read(path, access, refusals, Waits::All)
+}
+
+const fn of_cases(path: &'static str, permission: &'static str) -> Rule {
+    let refusals = Refusals {
+        signed_out: Some("Sign in to manage support requests."),
+        forbidden: Some("You do not have permission to manage support requests."),
+    };
+    let waits = Waits::On(&["support-request-projection"]);
+    read(path, Access::Permission(permission), refusals, waits)
+}
+
+const FEEDBACK_VIEW: Access = Access::Permission("platform-feedback.view");
+
+pub static CONTEXT: Context = Context {
+    mount: &Mount {
+        name: NAME,
+        rules: &[
+            of_reports(REPORTED, OF_REPORTS, Waits::All),
+            of_reports(REPORTED_METRICS, OF_REPORTS, Waits::All),
+            of_reports(REPORTED_ONE, OF_REPORTS, FOR_REPORTS),
+            of_reports(ALERTS, OF_ALERTS, Waits::All),
+            of_reports(ALERT_METRICS, OF_ALERTS, FOR_ALERTS),
+            of_reports(ALERT, OF_ALERTS, FOR_ALERTS),
+            of_feedback(FEEDBACK, FEEDBACK_VIEW),
+            of_feedback(FEEDBACK_METRICS, FEEDBACK_VIEW),
+            of_feedback(FEEDBACK_PROMPT, Access::SignedIn),
+            of_feedback(FEEDBACK_ONE, FEEDBACK_VIEW),
+            read(
+                TERMS,
+                Access::Permission("platform-policy.view"),
+                Refusals {
+                    signed_out: None,
+                    forbidden: None,
+                },
+                Waits::All,
+            ),
+            read(
+                RECONCILIATION,
+                Access::Permission("insights-dashboards.view"),
+                OF_DASHBOARD,
+                Waits::All,
+            ),
+            of_limits(LIMITS),
+            of_limits(LIMIT),
+            of_deadlines(DEADLINES),
+            of_deadlines(DEADLINE),
+            of_cases(QUEUE, "support.platform.view"),
+            of_cases(FLOWS, "support.view"),
+            of_cases(PURCHASES, "support.view"),
+            of_cases(SALES, "support.view"),
+            of_cases(CASE, "support.view"),
+        ],
+        relayed: &[Relayed {
+            method: Method::GET,
+            path: FEEDBACK_EXPORT,
+            asked: None,
+        }],
+        projections: PROJECTIONS,
+    },
+    reads: &[],
+    settings: &[],
+    answers: |hosted| Arc::new(Routes::new(hosted)),
+};
+
+const fn projection(name: &'static str, subscriptions: &'static [Subscription]) -> Projection {
+    Projection {
+        context: NAME,
+        name,
+        subscriptions,
+    }
+}
+
+const fn from(source: &'static str, checkpoint: &'static str) -> Subscription {
+    Subscription { source, checkpoint }
+}
+
+/// In the order the TypeScript API runs them, which is how it names those that are behind.
+const PROJECTIONS: &[Projection] = &[
+    projection(
+        "experience-platform-feedback-projection",
+        &[from(
+            NAME,
+            "experience-platform-feedback-projection:platform-operations:v1",
+        )],
+    ),
+    projection(
+        "support-request-projection",
+        &[from(
+            NAME,
+            "support-request-projection:platform-operations:v1",
+        )],
+    ),
+    projection(
+        "support-evidence-cleanup-locator-projection",
+        &[from(
+            NAME,
+            "support-evidence-cleanup-locator-projection:platform-operations:v1",
+        )],
+    ),
+    projection(
+        "support-request-transactional-email-projection",
+        &[from(
+            NAME,
+            "support-request-transactional-email-projection:platform-operations:v1",
+        )],
+    ),
+    projection(
+        "platform-policy-document-projection",
+        &[from(
+            NAME,
+            "platform-policy-document-projection:platform-operations:v1",
+        )],
+    ),
+    projection(
+        "commercial-terms-effective-date-attention-projection",
+        &[from(
+            "commercial-terms",
+            "commercial-terms-effective-date-attention-projection:commercial-terms:v1",
+        )],
+    ),
+    projection(
+        "public-doc-review-queue-projection",
+        &[
+            from(
+                "commercial-terms",
+                "public-doc-review-queue-projection:commercial-terms:v1",
+            ),
+            from(
+                NAME,
+                "public-doc-review-queue-projection:platform-operations:v1",
+            ),
+        ],
+    ),
+    projection(
+        "reported-content-queue-projection",
+        &[
+            from("identity", "reported-content-queue-projection:identity:v1"),
+            from(
+                "marketplace",
+                "reported-content-queue-projection:marketplace:v1",
+            ),
+            from(
+                NAME,
+                "reported-content-queue-projection:platform-operations:v1",
+            ),
+        ],
+    ),
+    projection(
+        "risk-alert-queue-projection",
+        &[
+            from("identity", "risk-alert-queue-projection:identity:v1"),
+            from("marketplace", "risk-alert-queue-projection:marketplace:v2"),
+            from("payments", "risk-alert-queue-projection:payments:v1"),
+            from(NAME, "risk-alert-queue-projection:platform-operations:v1"),
+        ],
+    ),
+    projection(
+        "support-order-source-projection",
+        &[from(
+            "ordering",
+            "support-order-source-projection:ordering:v1",
+        )],
+    ),
+    projection(
+        "support-affected-line-amount-projection",
+        &[
+            from(
+                "ordering",
+                "support-affected-line-amount-projection:ordering:v1",
+            ),
+            from(
+                "payments",
+                "support-affected-line-amount-projection:payments:v1",
+            ),
+        ],
+    ),
+    projection(
+        "support-inventory-hold-collision",
+        &[from(
+            "inventory",
+            "support-inventory-hold-collision:inventory:v1",
+        )],
+    ),
+    projection(
+        "support-shipment-source-projection",
+        &[from(
+            "fulfillment",
+            "support-shipment-source-projection:fulfillment:v2",
+        )],
+    ),
+    projection(
+        "support-return-label-source-projection",
+        &[from(
+            "fulfillment",
+            "support-return-label-source-projection:fulfillment:v1",
+        )],
+    ),
+    projection(
+        "seller-compliance-sales-projection",
+        &[
+            from("ordering", "seller-compliance-sales-projection:ordering:v1"),
+            from("payments", "seller-compliance-sales-projection:payments:v1"),
+        ],
+    ),
+    projection(
+        "account-appeal-interest-projection",
+        &[
+            from("identity", "account-appeal-interest-projection:identity:v1"),
+            from(
+                "marketplace",
+                "account-appeal-interest-projection:marketplace:v1",
+            ),
+        ],
+    ),
+    projection(
+        "account-appeal-projection",
+        &[from(
+            NAME,
+            "account-appeal-projection:platform-operations:v1",
+        )],
+    ),
+];
+
+struct Routes {
+    db: Pool,
+}
+
+impl Routes {
+    fn new(hosted: &Hosted) -> Self {
+        Self {
+            db: hosted.database(NAME),
+        }
+    }
+}
+
+impl Answers for Routes {
+    fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
+        Box::pin(async move { self.handle(rule, call).await })
+    }
+}
+
+impl Routes {
+    async fn handle(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+        let (db, query) = (&self.db, &call.query);
+        let named = |name| call.params.get(name);
+        match rule.path {
+            REPORTED => reported::list(db, query).await,
+            REPORTED_METRICS => reported::metrics(db).await,
+            REPORTED_ONE => reported::detail(db, named("targetType"), named("targetId")).await,
+            ALERTS => alerts::list(db, query).await,
+            ALERT_METRICS => alerts::metrics(db).await,
+            ALERT => alerts::detail(db, named("alertId")).await,
+            FEEDBACK => feedback::list(db, query).await,
+            FEEDBACK_METRICS => feedback::metrics(db).await,
+            FEEDBACK_PROMPT => feedback::prompt(db, &call.signed_in()?.account_id, query).await,
+            FEEDBACK_ONE => feedback::detail(db, named("id")).await,
+            TERMS => attention::read(db).await,
+            RECONCILIATION => comparisons::runs(db, query).await,
+            LIMITS => policies::current(db, Policy::Limits).await,
+            LIMIT => policies::detail(db, Policy::Limits, named("id")).await,
+            DEADLINES => policies::current(db, Policy::Deadlines).await,
+            DEADLINE => policies::detail(db, Policy::Deadlines, named("id")).await,
+            QUEUE => queue::list(db, query).await,
+            FLOWS => parties::kinds(db).await,
+            PURCHASES => {
+                parties::requests(db, query, Party::Buyer, &call.signed_in()?.account_id).await
+            }
+            SALES => {
+                parties::requests(db, query, Party::Seller, &call.signed_in()?.account_id).await
+            }
+            CASE => parties::detail(db, named("id"), &call.signed_in()?.account_id).await,
+            _ => Err(unhandled()),
+        }
+    }
+}
+
+fn unhandled() -> Failed {
+    Failed("a rule has no handler".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chase_sets_api_mounts::{Body, Caller, Commits, Limits, Query};
+    use http::{HeaderMap, StatusCode};
+    use std::{collections::HashMap, time::Duration};
+
+    /// What a route answers over a database that never does.
+    async fn answered(rule: &'static Rule, query: &str) -> Result<Answer, Failed> {
+        let limits = chase_sets_event_store::Limits {
+            connections: 1,
+            idle: Duration::ZERO,
+            wait: Duration::from_millis(50),
+            idle_transaction: None,
+        };
+        let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
+        let hosted = Hosted::new(
+            HashMap::from([(NAME, pool.clone())]),
+            HashMap::new(),
+            Arc::new(Limits::new(pool)),
+        );
+        let caller = Caller {
+            tenant_id: "tnt_1".into(),
+            user_id: "usr_1".into(),
+            account_id: "acc_1".into(),
+            permissions: Vec::new(),
+        };
+        let call = Call {
+            caller: Some(caller),
+            params: rule.params(rule.path),
+            query: Query::parse(Some(query)),
+            headers: HeaderMap::new(),
+            body: Body::empty(),
+            trace: None,
+            commits: Commits::default(),
+        };
+        (CONTEXT.answers)(&hosted).answer(rule, call).await
+    }
+
+    #[tokio::test]
+    async fn every_rule_has_a_handler_that_asks_the_database() {
+        for rule in CONTEXT.mount.rules {
+            let told = answered(rule, "workflow=offer-submit").await;
+            assert!(told.is_err(), "{}", rule.path);
+            assert_ne!(told, Err(unhandled()), "{}", rule.path);
+        }
+    }
+
+    #[tokio::test]
+    async fn what_cannot_be_read_is_refused_without_the_database() {
+        for (path, query, code) in [
+            (REPORTED, "limit=ten", "invalid_query"),
+            (ALERTS, "offset=1.5", "invalid_query"),
+            (FEEDBACK, "limit=1.5", "invalid_query"),
+            (QUEUE, "offset=ten", "invalid_query"),
+            (PURCHASES, "limit=ten", "invalid_query"),
+            (SALES, "offset=0.5", "invalid_query"),
+            (RECONCILIATION, "limit=ten", "invalid_query"),
+            (FEEDBACK_PROMPT, "", "validation_failed"),
+        ] {
+            let mut rules = CONTEXT.mount.rules.iter();
+            let rule = rules.find(|rule| rule.path == path).unwrap();
+            let refused = answered(rule, query).await.unwrap();
+            assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{path}");
+            assert_eq!(refused.body["error"]["code"], code, "{path}");
+        }
+    }
+}

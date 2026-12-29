@@ -157,6 +157,9 @@ describe("platform admin production bootstrap", () => {
       createdMembership: true,
       repairedMembershipRole: false,
     });
+    expect(records.users[0]?.command).toMatchObject({
+      primaryContactMethod: { type: "email", value: "ops@chasesets.com", verifiedAt: expect.any(String) },
+    });
     expect(serializedCommands).toContain("ops@chasesets.com");
     expect(serializedCommands).toContain("platform-admin");
     expect(serializedCommands).not.toMatch(/demo|sample|feedback|session/i);

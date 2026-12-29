@@ -31,6 +31,7 @@ import {
   providerTransportFor,
   sourceOptionKindsForProfile,
 } from "./primary-workbench-read-model-support";
+import { rolloutStopBlocker, rolloutStopsFor } from "./primary-workbench-rollout-stops";
 
 type SourceScopeWorksetInput = Readonly<{
   canManage: boolean;
@@ -38,7 +39,6 @@ type SourceScopeWorksetInput = Readonly<{
   generatedAt: string;
   importJobs: CatalogPrimaryWorkbenchReadModel["importJobs"];
   profiles: readonly CatalogProviderProfileVersionReview[];
-  readinessBlockers: readonly CatalogPrimaryWorkbenchBlockerCategory[];
   routeContext: CatalogPrimaryWorkbenchRouteContext;
   scopes: readonly SourceObservationIntegrationScope[];
   sourceOptions: CatalogPrimaryWorkbenchReadModel["sourceOptions"];
@@ -906,18 +906,8 @@ function unitReadinessBlockers(
   input: SourceScopeWorksetInput,
 ): readonly CatalogPrimaryWorkbenchBlockerCategory[] {
   const blockers = new Set<CatalogPrimaryWorkbenchBlockerCategory>();
-  for (const blocker of input.readinessBlockers) {
-    if (blocker === "kill-switch-active" || blocker === "rollout-disabled") {
-      blockers.add(blocker);
-    }
-  }
-  for (const control of input.controlPlaneOverview?.readiness.rolloutControls.controls ?? []) {
-    const applies =
-      (control.providerKeys.length === 0 || control.providerKeys.includes(candidate.providerKey)) &&
-      (!candidate.unitKey || control.unitKeys.length === 0 || control.unitKeys.includes(candidate.unitKey));
-    if (applies && control.status === "blocked") {
-      blockers.add(control.defaultState === "quarantined" ? "kill-switch-active" : "rollout-disabled");
-    }
+  for (const stop of rolloutStopsFor(input.controlPlaneOverview?.readiness.rolloutControls.controls ?? [], candidate)) {
+    blockers.add(rolloutStopBlocker(stop));
   }
   for (const unit of input.controlPlaneOverview?.readiness.units ?? []) {
     if (unit.providerKey !== candidate.providerKey || (candidate.unitKey && unit.unitKey !== candidate.unitKey)) {

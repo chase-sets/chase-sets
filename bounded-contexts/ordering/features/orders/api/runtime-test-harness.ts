@@ -223,7 +223,7 @@ export function createSupplyDb(resolver: (params: readonly unknown[] | undefined
         return { rows: claim ? [claim] : [], rowCount: claim ? 1 : 0 };
       }
 
-      if (sql.includes("FROM ordering_order_pages")) {
+      if (sql.includes("FROM ordering_order_pages") || sql.includes("FROM ordering_catalog_card_variants")) {
         return { rows: [] };
       }
 
@@ -238,7 +238,9 @@ export function createSupplyDb(resolver: (params: readonly unknown[] | undefined
       // here is unaffected.
       if (
         !sql.includes("FROM ordering_market_listing_inputs") &&
-        (sql.includes("ordering_seller_order_capacity_inputs") || sql.includes("ordering_seller_open_order_claims"))
+        (sql.includes("ordering_seller_order_capacity_inputs") ||
+          sql.includes("ordering_seller_open_order_claims") ||
+          sql.includes("ordering_offer_order_admissions"))
       ) {
         return { rows: [], rowCount: 0 };
       }

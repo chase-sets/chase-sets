@@ -104,7 +104,7 @@ function canonicalizationError(code: string): ReturnIntakeEvidenceError {
       );
     case "animated":
       return new ReturnIntakeEvidenceError(
-        "This photo holds more than one image, as HDR and motion photos can. Turn that setting off and take it again.",
+        "This file holds more than one image, as 3D and animated photos can. Take it again as a single photo.",
         "invalid-content",
       );
     default:

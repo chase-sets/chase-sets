@@ -7,7 +7,7 @@ import { Readable } from "node:stream";
 import { createHash } from "node:crypto";
 import { openSupportEvidenceCanonicalizer } from "@chase-sets/platform-operations/server";
 
-import { createImageWorkBudget } from "../src/image-work-budget";
+import { createImageWorkLine } from "../src/image-work-line";
 import {
   createListingPhotoStorage,
   createPlatformBootstrapStoragePorts,
@@ -210,7 +210,7 @@ describe("platform bootstrap storage ports", () => {
     expect(openSupportEvidenceCanonicalizer).toHaveBeenLastCalledWith({ productionLike: false });
   });
 
-  it("redraws support evidence two at a time inside the budget it shares with listing photos", async () => {
+  it("redraws support evidence one at a time in the line it shares with listing photos", async () => {
     const finish: (() => void)[] = [];
     const canonicalize = vi.fn(
       () =>
@@ -223,10 +223,10 @@ describe("platform bootstrap storage ports", () => {
       fingerprint: {} as never,
       canonicalize,
     });
-    const { listingPhoto, evidenceRedraw } = createImageWorkBudget();
-    const queue = await openPlatformSupportEvidenceCanonicalizer(false, evidenceRedraw);
+    const imageWork = createImageWorkLine();
+    const queue = await openPlatformSupportEvidenceCanonicalizer(false, imageWork);
     let photoDone = () => {};
-    const photo = listingPhoto(() => new Promise<void>((resolve) => (photoDone = resolve)));
+    const photo = imageWork(() => new Promise<void>((resolve) => (photoDone = resolve)));
     const redraws = [1, 2, 3].map((byte) =>
       queue.canonicalize({ body: Uint8Array.of(byte), declaredContentType: "image/jpeg" }),
     );
@@ -237,10 +237,11 @@ describe("platform bootstrap storage ports", () => {
     photoDone();
     await photo;
     await turn();
-    expect(canonicalize).toHaveBeenCalledTimes(2);
-    finish.splice(0).forEach((done) => done());
-    await turn();
-    finish.splice(0).forEach((done) => done());
+    for (const redraw of [1, 2, 3]) {
+      expect(canonicalize).toHaveBeenCalledTimes(redraw);
+      finish.splice(0).forEach((done) => done());
+      await turn();
+    }
     await expect(Promise.all(redraws)).resolves.toHaveLength(3);
   });
 });

@@ -75,6 +75,10 @@ const REFERENCE_QUERIES: &str =
     include_str!("../../../../features/reference-data/read-model/queries.ts");
 const REFERENCE_WORDS: &str =
     include_str!("../../../../features/reference-data/ui/localization/locales/en/messages.ts");
+const RELEASE_DATE: &str =
+    include_str!("../../../../features/reference-data/domain/release-date.ts");
+const DATES: &str = include_str!("../../../runtime-support/catalog-dates.ts");
+const INSTANTS: &str = include_str!("../../../../../../contracts/primitives/iso-utc-timestamp.ts");
 const PERMISSIONS: &str = include_str!("../../../request-support/permission-middleware.ts");
 const COMMON: &str = include_str!("../../../runtime-support/common.ts");
 const BULK: &str = include_str!("../../../runtime-support/bulk-lifecycle.ts");
@@ -170,7 +174,7 @@ fn the_typescript_is_the_one_this_follows() {
             COMPONENT_ROUTES,
             "export function componentRoutes(",
             "",
-            0xbae5_4896_2e14_beeb,
+            0xa23d_f7c5_6c68_cf5c,
         ),
         (
             COMPONENT_RUNTIME,
@@ -200,7 +204,7 @@ fn the_typescript_is_the_one_this_follows() {
             BLUEPRINT_ROUTES,
             "export function blueprintRoutes(",
             "",
-            0x7568_3191_b558_67ba,
+            0x4a38_34ef_cbe8_3775,
         ),
         (
             BLUEPRINT_RUNTIME,
@@ -220,12 +224,18 @@ fn the_typescript_is_the_one_this_follows() {
             "\n};",
             0xa9c5_28bb_692d_fd94,
         ),
-        (CATEGORIES, "const INT32_MIN", "", 0xe427_228c_6d8f_dac3),
+        (CATEGORIES, "const INT32_MIN", "", 0x39d5_6ee4_0cb4_a3bd),
         (
             CATEGORY_ROUTES,
             "export function categoryRoutes(",
             "",
             0xb7b6_8185_49ae_6721,
+        ),
+        (
+            CATEGORY_RUNTIME,
+            "async function assertParentIsNotBelow(",
+            "\n  const projectors",
+            0x5a0f_3aa4_a849_f461,
         ),
         (
             CATEGORY_RUNTIME,
@@ -249,31 +259,31 @@ fn the_typescript_is_the_one_this_follows() {
             ITEMS,
             "export const decideCatalogItem:",
             "",
-            0xce51_b304_1e40_f12c,
+            0x4a45_c010_6920_6172,
         ),
         (
             ITEM_ROUTES,
             "export function catalogItemRoutes(",
             "",
-            0x23c6_6168_8173_e113,
+            0x5621_70a7_1e38_60c7,
         ),
         (
             ITEM_RUNTIME,
             "export type BulkPublishCandidateStatus =",
             "\nexport type BulkPublishPreview =",
-            0x92bf_804d_0b19_962f,
+            0xe19e_e96f_361f_6ce7,
         ),
         (
             ITEM_RUNTIME,
             "export function createCatalogItemRuntime(",
             "\nasync function publishBulk(",
-            0x3769_786a_c3e8_947d,
+            0xe43b_a6d1_7baf_eb1b,
         ),
         (
             ITEM_RUNTIME,
             "async function resolveBulkPublishItemIds(",
             "\nasync function removeDraftsBulk(",
-            0x8343_0bf8_9865_f600,
+            0x4941_ff99_6db8_53f2,
         ),
         (
             ITEM_RUNTIME,
@@ -285,7 +295,7 @@ fn the_typescript_is_the_one_this_follows() {
             ITEM_QUERIES,
             "const catalogItemListPageResponseColumns",
             "",
-            0xaa3d_914d_ce85_377f,
+            0x4016_3569_9cdb_8357,
         ),
         (GTINS, "const GTIN_INPUT_LENGTHS", "", 0xdb13_b1b5_cb8f_1a9a),
         (
@@ -375,14 +385,39 @@ fn the_typescript_is_the_one_this_follows() {
         (
             REFERENCE_RUNTIME,
             "const referenceTypeBulkLifecycle = createBulkLifecycleOperations<",
-            "\n  return {",
-            0xeacd_f50d_d55a_8125,
+            "\n    listReferenceTypes:",
+            0x91f6_1588_6b77_e1af,
         ),
+        (
+            REFERENCE_RUNTIME,
+            "const decideRecord:",
+            "\n  const projectionHandlers",
+            0x59a2_8098_bcb4_a626,
+        ),
+        (
+            RELEASE_DATE,
+            "export function assertReleaseDateExists(",
+            "",
+            0xb95d_b367_13cc_8df5,
+        ),
+        (
+            DATES,
+            "export function isCatalogDate(",
+            "",
+            0x42b3_bdf4_3ed1_f5a6,
+        ),
+        (INSTANTS, "const ISO_INSTANT_RE", "", 0xd83e_ce28_ca7b_e0c0),
         (
             REFERENCE_QUERIES,
             "function referenceTypeListQuery(",
             "",
             0xa32d_dff0_c056_acd2,
+        ),
+        (
+            API,
+            "function withOperatorReferenceRecords(",
+            "\n}\n",
+            0x523a_8f2e_da1f_6910,
         ),
         (DRAFTS, "const publishedUses", "", 0xea97_98b0_2629_dad9),
         (
@@ -455,6 +490,13 @@ fn the_typescript_is_the_one_this_follows() {
         })
         .collect();
     assert!(changed.is_empty(), "{changed:#?}");
+}
+
+/// What an operator writes of a record goes through the check of a set's key, which `keys.rs` is.
+#[test]
+fn an_operator_gives_a_set_a_key_that_is_free() {
+    let mounted = "referenceDataRoutes(withOperatorReferenceRecords(services.referenceData), ";
+    assert!(API.contains(mounted));
 }
 
 /// Where the uses of a draft are looked for is the same on both sides, besides how it is laid out.

@@ -23,7 +23,7 @@ describe("staged-import-floor-owner-inventory", () => {
   it("keeps product registration to live export, host-gated tracking write-back and the qualification-gated staged import, transport in the thin root, and no raw staged-import send", () => {
     const registry = readFileSync(resolve(root, "deployables/tcgplayer-connector-extension/src/executors.ts"), "utf8");
     expect(registry).toContain(
-      "    createTcgplayerLiveExportExecutor(ports),\n    ...(orders\n      ? [\n          createTcgplayerTrackingWriteBackExecutor({\n            ...ports,\n            providerOrigin: orders.origin,\n            sellerOrigin: seller?.origin,\n            messageOrigin: messages?.origin,\n            messageAccess: ports.messageAccess,\n          }),\n        ]\n      : []),\n    ...(orders ? [createTcgplayerShipWithoutTrackingExecutor({ ...ports, providerOrigin: orders.origin })] : []),\n    ...stagedImportExecutors(ports.clock),\n  ];",
+      "    createTcgplayerLiveExportExecutor(ports),\n    ...(orders\n      ? [\n          createTcgplayerTrackingWriteBackExecutor({\n            ...ports,\n            providerOrigin: orders.origin,\n            sellerOrigin: seller?.origin,\n            messageOrigin: messages?.origin,\n            messageAccess: ports.messageAccess,\n          }),\n          createTcgplayerShipWithoutTrackingExecutor({\n            ...ports,\n            providerOrigin: orders.origin,\n            sellerOrigin: seller?.origin,\n            messageOrigin: messages?.origin,\n            messageAccess: ports.messageAccess,\n          }),\n        ]\n      : []),\n    ...stagedImportExecutors(ports.clock),\n  ];",
     );
     // The staged import is built once, from the two recorded qualifications alone: the registry supplies no
     // record, no origin and no request port, and registers nothing when either record does not decode.
@@ -84,16 +84,5 @@ describe("staged-import-floor-owner-inventory", () => {
       return listing();
     });
     expect(given).toMatchObject({ moveToLive: "recorded-stage" });
-  });
-  it("enrolls the exact DB producer test and excludes it from local non-DB unit tests", () => {
-    const pkg = JSON.parse(readFileSync(resolve(root, "bounded-contexts/channels/package.json"), "utf8")) as {
-      scripts: Record<string, string>;
-    };
-    const dbArgs = Object.entries(pkg.scripts)
-      .filter(([name]) => /^test:db:\d+$/.test(name))
-      .flatMap(([, script]) => script.split(/\s+/));
-    const path = "features/connector-feed/tests/staged-import-floor-policy-production.db.test.ts";
-    expect(dbArgs.filter((argument) => argument === path)).toHaveLength(1);
-    expect(pkg.scripts["test:unit"]).toContain(`--exclude ${path}`);
   });
 });

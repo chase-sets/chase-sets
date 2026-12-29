@@ -274,8 +274,9 @@ fn classification(intent: &str, error: &ApiError) -> &'static str {
     );
     match status.as_u16() {
         400 if code == Some("validation_failed") && intent.starts_with("phone-code-") => "FIELD",
+        400 if matches!(code, Some("password_too_short" | "password_too_common")) => "FORM",
         400 if consent && matches!(intent, "password" | "phone-code-consume" | "passkey-register") => "FORM",
-        401 if code.is_none_or(|c| c == "authentication_required") => "FORM",
+        401 if code.is_none_or(|c| matches!(c, "authentication_required" | "passkey_challenge_expired")) => "FORM",
         403 if matches!(code, Some("registration_admission_required" | "disposable_email_domain")) => "FORM",
         409 if code.is_none_or(|c| c == "conflict") => "FORM",
         429 if code.is_none_or(|c| c == "rate_limited") => "FORM",
@@ -418,6 +419,8 @@ mod tests {
         assert_eq!(classification("password", &refused(400, Some("validation_failed"))), "INDETERMINATE");
         assert_eq!(classification("password", &refused(400, Some("registration_consent_expired"))), "FORM");
         assert_eq!(classification("magic-link-request", &refused(400, Some("registration_consent_expired"))), "INDETERMINATE");
+        assert_eq!(classification("password", &refused(400, Some("password_too_short"))), "FORM");
+        assert_eq!(classification("password", &refused(400, Some("password_too_common"))), "FORM");
         assert_eq!(classification("password", &refused(401, None)), "FORM");
         assert_eq!(classification("password", &refused(401, Some("forbidden"))), "INDETERMINATE");
         assert_eq!(classification("magic-link-request", &refused(403, Some("disposable_email_domain"))), "FORM");

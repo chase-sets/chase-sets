@@ -15,6 +15,8 @@ use crate::{
 const DEFAULT_REFRESH_WINDOW_DAYS: f64 = 25.0;
 const MILLIS_PER_DAY: f64 = 86_400_000.0;
 const MAX_DATE_MS: i64 = 8_640_000_000_000_000;
+/// 0001-01-01. PostgreSQL does not read an earlier year as JS writes it.
+const FIRST_CUTOFF_MS: i64 = -62_135_596_800_000;
 
 pub struct FeedRowsRequest<'a> {
     pub filter: FeedFilter,
@@ -45,8 +47,9 @@ pub struct ProjectionIssue {
     pub resolved_at: Option<String>,
 }
 
-/// The reader supplies Postgres timestamps as JS Date milliseconds. These
-/// deserializers own the exclusion and diagnostic JSON compatibility rules.
+/// The reader supplies Postgres timestamps as JS Date milliseconds, or as the
+/// text a JS Date has of them. These deserializers own the exclusion and
+/// diagnostic JSON compatibility rules.
 #[derive(Deserialize)]
 pub struct FeedRowsProjection {
     pub row_id: String,
@@ -73,8 +76,11 @@ pub struct FeedRowsProjection {
     pub return_policy_label: Option<String>,
     pub sync_status: String,
     pub last_submitted_payload_hash: Option<String>,
+    #[serde(deserialize_with = "crate::projection_json::optional_moment")]
     pub last_submitted_at: Option<i64>,
+    #[serde(deserialize_with = "crate::projection_json::optional_moment")]
     pub last_accepted_at: Option<i64>,
+    #[serde(deserialize_with = "crate::projection_json::optional_moment")]
     pub last_sync_attempted_at: Option<i64>,
     pub last_sync_error_code: Option<String>,
     pub last_sync_error_message: Option<String>,
@@ -82,9 +88,12 @@ pub struct FeedRowsProjection {
     pub diagnostic_status: Option<String>,
     #[serde(deserialize_with = "crate::projection_json::issues")]
     pub diagnostic_issues: Vec<ProjectionIssue>,
+    #[serde(deserialize_with = "crate::projection_json::optional_moment")]
     pub last_diagnostic_at: Option<i64>,
     pub tombstone_status: String,
+    #[serde(deserialize_with = "crate::projection_json::optional_moment")]
     pub delete_submitted_at: Option<i64>,
+    #[serde(deserialize_with = "crate::projection_json::moment")]
     pub updated_at: i64,
 }
 
@@ -231,7 +240,7 @@ pub(crate) fn refresh_window(now_ms: i64, days: Option<f64>) -> Option<(u64, i64
         .filter(|value| value.is_finite() && *value > 0.0)
         .unwrap_or(DEFAULT_REFRESH_WINDOW_DAYS);
     let cutoff = now_ms as f64 - days * MILLIS_PER_DAY;
-    if !(-(MAX_DATE_MS as f64)..=MAX_DATE_MS as f64).contains(&cutoff) {
+    if !(FIRST_CUTOFF_MS as f64..=MAX_DATE_MS as f64).contains(&cutoff) {
         return None;
     }
     let cutoff_ms = cutoff as i64;

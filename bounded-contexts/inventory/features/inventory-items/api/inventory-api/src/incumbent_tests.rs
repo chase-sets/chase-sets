@@ -2,8 +2,11 @@
 //! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
 //! take the hash the failure names.
 
-use crate::{CONTEXT, attempts, cards, channel_skus, imports, items, receipts, recovered, restock};
-use chase_sets_api_mounts::Waits;
+use crate::{
+    CONTEXT, NOT_WHOLE, attempts, cards, channel_skus, imports, items, location_changes, mutations,
+    receipts, recovered, restock,
+};
+use chase_sets_api_mounts::{Access, Rule, Waits};
 use http::Method;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -23,10 +26,17 @@ const ATTEMPT_ROUTES: &str =
     include_str!("../../../../../support/runtime-support/mutation-read-route.ts");
 const ATTEMPTS: &str = include_str!("../../../../../support/runtime-support/mutation-attempt.ts");
 const INTENTS: &str = include_str!("../../../../../support/runtime-support/mutation-intent.ts");
+const BOUNDARY: &str = include_str!("../../../../../support/runtime-support/mutation-boundary.ts");
+const RECOVERY: &str = include_str!("../../../../../support/runtime-support/recovery-services.ts");
+const COMMON: &str = include_str!("../../../../../support/runtime-support/common.ts");
+const PAGE_QUERY: &str = include_str!("../../../../../support/runtime-support/page-query.ts");
 const ALLOCATION_ROUTES: &str = include_str!("../../../../channel-allocations/api/route.ts");
 const ALLOCATIONS: &str = include_str!("../../../../channel-allocations/read-model/queries.ts");
 const LOCATION_ROUTES: &str = include_str!("../../../../storage-locations/api/route.ts");
 const LOCATIONS: &str = include_str!("../../../../storage-locations/read-model/queries.ts");
+const LOCATION_RUNTIME: &str = include_str!("../../../../storage-locations/api/runtime.ts");
+const LOCATION_DOMAIN: &str = include_str!("../../../../storage-locations/domain/domain.ts");
+const LOCATION_ROWS: &str = include_str!("../../../../storage-locations/read-model/projection.ts");
 const RESTOCK_ROUTES: &str = include_str!("../../../../restock-decisions/api/route.ts");
 const RESTOCK: &str = include_str!("../../../../restock-decisions/read-model/queries.ts");
 const RECOVERED_ROUTES: &str = include_str!("../../../../recovered-items/api/route.ts");
@@ -55,6 +65,12 @@ const COMPOSE: &str = include_str!("../../../../turnaround/domain/compose.ts");
 const PUBLICATION: &str = include_str!("../../../../turnaround/domain/publication.ts");
 const ATTRIBUTION: &str = include_str!("../../../../turnaround/domain/attribution.ts");
 const SELECTION: &str = include_str!("../../../../../../../contracts/product-selection/index.ts");
+const ADDRESSES: &str =
+    include_str!("../../../../../../../contracts/primitives/address-snapshot.ts");
+const EPOCHS: &str =
+    include_str!("../../../../../../../infrastructure/event-core-postgres/configuration-epoch.ts");
+const STORE: &str =
+    include_str!("../../../../../../../infrastructure/event-core-postgres/event-store.ts");
 const SEEDS: &str = include_str!("../../../../../../../contracts/catalog-seed/ids.ts");
 const WORDS: &str =
     include_str!("../../../../../../../contracts/localization/locales/en/inventory.ts");
@@ -93,13 +109,13 @@ fn the_typescript_is_the_one_this_follows() {
             API,
             "  app.use(\"*\", async (c, next) => {",
             "\n  });\n",
-            0x77d0_4069_aad0_36c3,
+            0xa43a_d0c7_a592_9f7d,
         ),
         (
             ROUTES,
             "app.get(\"/\", async (c) => {",
             "\n  });\n",
-            0xacf5_4bbe_d8c1_dc3d,
+            0xd03c_e5b3_d5eb_2f23,
         ),
         (
             ROUTES,
@@ -111,7 +127,7 @@ fn the_typescript_is_the_one_this_follows() {
             QUERIES,
             "async function loadCatalogItemSummaries(",
             "\nexport async function listNativeInventoryExportItems(",
-            0x3fae_8b1f_c1aa_de1c,
+            0xc8d5_11f4_60aa_5ea0,
         ),
         (
             QUERIES,
@@ -147,7 +163,7 @@ fn the_typescript_is_the_one_this_follows() {
             INTAKE,
             "    readIntakeCards: async (",
             "\n    },\n",
-            0x2399_9fa6_7e41_03ee,
+            0xe88e_0569_d253_da9d,
         ),
         (
             CARD_ROUTES,
@@ -160,6 +176,18 @@ fn the_typescript_is_the_one_this_follows() {
             "function toInventoryCatalogItemSnapshot(",
             "\nexport async function getInventoryExternalProductReference(",
             0xdac8_c095_7726_1cd5,
+        ),
+        (
+            VERSIONING,
+            "export function parseSelectedOptionsInput(",
+            "\nexport function createInventoryProductDescriptor(",
+            0xbb31_7f5d_0161_89f9,
+        ),
+        (
+            PAGE_QUERY,
+            "export function pageNumber(",
+            "",
+            0x74f1_3b05_c78c_068b,
         ),
         (
             VERSIONING,
@@ -195,7 +223,13 @@ fn the_typescript_is_the_one_this_follows() {
             LOCATION_ROUTES,
             "app.get(\"/\", async (c) => {",
             "\n  });\n",
-            0x2943_0e89_9075_f323,
+            0x80cc_e38f_dcec_b30a,
+        ),
+        (
+            LOCATIONS,
+            "export async function countStorageLocations(",
+            "\n}\n",
+            0xb12f_b143_b666_ee95,
         ),
         (
             LOCATIONS,
@@ -219,13 +253,13 @@ fn the_typescript_is_the_one_this_follows() {
             RECOVERED_ROUTES,
             "app.get(\"/\", async (c) => {",
             "\n  app.post(",
-            0xff75_138f_8190_a990,
+            0x0d7c_4a5c_f063_db4e,
         ),
         (
             RECOVERED,
             "export async function listRecoveredItems(",
             "",
-            0x627f_8caf_af68_37cc,
+            0xbca9_ead9_d354_2344,
         ),
         (
             ATTEMPT_ROUTES,
@@ -255,13 +289,13 @@ fn the_typescript_is_the_one_this_follows() {
             IMPORT_ROUTES,
             "function canReadJob(",
             "\n}\n",
-            0xcdd8_5739_05a8_4e49,
+            0xd787_2e41_ab67_acd4,
         ),
         (
             IMPORT_ROUTES,
             "app.get(\"/\", async (c) => {",
             "\n  });\n",
-            0x487c_9adf_e167_66da,
+            0x3ad4_5a8c_33b5_00dc,
         ),
         (
             IMPORT_ROUTES,
@@ -365,7 +399,7 @@ fn the_typescript_is_the_one_this_follows() {
             SKU_ROUTES,
             "app.get(\"/\", async (c) =>",
             "\n  /** The seller's one answer",
-            0xdecf_8b7e_761e_81c7,
+            0x719b_b2e5_89e4_92ff,
         ),
         (
             SKU_RUNTIME,
@@ -377,7 +411,7 @@ fn the_typescript_is_the_one_this_follows() {
             SKU_RUNTIME,
             "  async function reviewItem(",
             "\n  return {\n",
-            0xf3ec_014e_f2bb_8bc9,
+            0x474c_7943_d0ff_261f,
         ),
         (
             SKU_RUNTIME,
@@ -436,6 +470,129 @@ fn the_typescript_is_the_one_this_follows() {
         (COMPOSE, "function attributable(", "", 0xac1d_920d_23d1_377d),
         (PUBLICATION, "function before(", "", 0xe025_e6a8_229e_8431),
         (ATTRIBUTION, "const DAY_MS", "", 0xe557_d1e2_09f1_218c),
+        (BOUNDARY, "  location: [", "\n", 0x19e1_c19c_5161_3f5c),
+        (
+            BOUNDARY,
+            "function validateInventoryMutationBody(",
+            "\n}\n",
+            0xf888_51c0_d43b_0a41,
+        ),
+        (
+            BOUNDARY,
+            "export function inventoryMutationBoundary(",
+            "\n}\n",
+            0x7772_e517_84c4_e33d,
+        ),
+        (
+            COMMON,
+            "export function normalizeLabel(",
+            "\n}\n",
+            0xf359_e4e9_3b62_bf4e,
+        ),
+        (
+            COMMON,
+            "export function normalizeOptionalText(",
+            "\n}\n",
+            0xb69c_c5e2_00bc_4135,
+        ),
+        (
+            COMMON,
+            "export function closedRequest(",
+            "\n}\n",
+            0xf77a_9e5e_62de_6e6c,
+        ),
+        (
+            ATTEMPTS,
+            "export function withInventoryMutationChildAttempt(",
+            "\n}\n",
+            0xf1ae_e1c6_366a_b6c2,
+        ),
+        (
+            ATTEMPTS,
+            "  async function execute<T>(",
+            "\n  }\n",
+            0xba7b_03b0_3d32_fd77,
+        ),
+        (
+            ATTEMPTS,
+            "  async function child<T>(",
+            "\n  }\n",
+            0x6973_bebd_f64d_695b,
+        ),
+        (INTENTS, "function text(", "\n}\n", 0xf3f2_d070_d555_250c),
+        (
+            INTENTS,
+            "function optionalText(",
+            "\n}\n",
+            0x585e_b710_2031_1c38,
+        ),
+        (INTENTS, "function address(", "\n}\n", 0xbf86_bac5_e2d8_3e0d),
+        (
+            INTENTS,
+            "    case \"location-create\":",
+            "\n    }\n",
+            0x82c8_e166_a05b_f428,
+        ),
+        (
+            RECOVERY,
+            "export function recoverStorageLocations(",
+            "\n}\n",
+            0xc138_b150_1b7f_3ad0,
+        ),
+        (
+            LOCATION_ROUTES,
+            "function parseShipFromAddress(",
+            "\n}\n",
+            0x52cb_0cae_54d5_d4e5,
+        ),
+        (
+            LOCATION_ROUTES,
+            "app.post(\"/\", async (c) => {",
+            "\n  });\n",
+            0x7c3e_2bcf_9888_c585,
+        ),
+        (
+            LOCATION_ROUTES,
+            "app.patch(\"/:id\", async (c) => {",
+            "\n  });\n",
+            0x5b6b_8458_ea89_d7a0,
+        ),
+        (
+            LOCATION_RUNTIME,
+            "    createStorageLocation: async (",
+            "\n    listStorageLocations:",
+            0x4694_8b1d_7dff_a4a0,
+        ),
+        (
+            LOCATION_DOMAIN,
+            "export const decideStorageLocation:",
+            "",
+            0x2156_519f_07a8_0bc3,
+        ),
+        (
+            LOCATION_ROWS,
+            "export function buildStorageLocationProjectionHandlers(",
+            "\n}\n",
+            0x2a28_7d67_bbe4_454a,
+        ),
+        (
+            LOCATIONS,
+            "export async function getStorageLocation(",
+            "\n}\n",
+            0x01b2_1a92_f916_9f38,
+        ),
+        (
+            ADDRESSES,
+            "function normalizeRequiredText(",
+            "\nfunction normalizeAddressVerification(",
+            0x4f3f_c84b_f319_cfa3,
+        ),
+        (
+            ADDRESSES,
+            "export function normalizeAddressSnapshot(",
+            "\n}\n",
+            0x839b_8a27_ce84_bb75,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -525,9 +682,37 @@ const PARTS: [(&str, &str); 14] = [
     ("inventoryCheckoutReservationRoutes", HOLD_ROUTES),
 ];
 
-/// The paths a function registers a `GET` for, with its parameters as a rule writes them.
-fn reads(under: &str, code: &str) -> Vec<String> {
-    let registered = code.split("app.get(").skip(1);
+/// The changes the TypeScript goes on making.
+const LEFT_CHANGES: [&str; 23] = [
+    "POST /api/inventory/channel-skus/tcgplayer/form",
+    "POST /api/inventory/channel-skus/tcgplayer/{skuId}/answer",
+    "POST /api/inventory/channel-skus/tcgplayer/{skuId}/ignore",
+    "POST /api/inventory/checkout-reservations",
+    "POST /api/inventory/checkout-reservations/{id}/extend",
+    "POST /api/inventory/checkout-reservations/{id}/release",
+    "POST /api/inventory/holds/{id}/release",
+    "POST /api/inventory/import-batches",
+    "POST /api/inventory/import-batches/account-sku-mappings/resolve-inventory-items",
+    "POST /api/inventory/import-batches/{id}/commit",
+    "POST /api/inventory/import-batches/{id}/rows/{rowId}/resolve",
+    "POST /api/inventory/items",
+    "POST /api/inventory/items/listing-stock/ensure",
+    "POST /api/inventory/items/{id}/adjustments",
+    "POST /api/inventory/items/{id}/holds",
+    "POST /api/inventory/items/{id}/offline-sales",
+    "POST /api/inventory/recovered-items/{id}/actions",
+    "POST /api/inventory/restock-decisions/{id}/decision",
+    "POST /api/inventory/stock-intake",
+    "POST /api/inventory/stock-intake/cost-preview",
+    "POST /api/inventory/switching-tools",
+    "POST /api/inventory/switching-tools/activate",
+    "PUT /api/inventory/items/{itemId}/channel-stock-allocation",
+];
+
+/// The paths a function registers for a method, with its parameters as a rule writes them.
+fn registered(method: &str, under: &str, code: &str) -> Vec<String> {
+    let call = format!("app.{method}(");
+    let registered = code.split(&call).skip(1);
     registered
         .map(|rest| {
             let path = rest.split('"').nth(1).unwrap();
@@ -543,9 +728,8 @@ fn reads(under: &str, code: &str) -> Vec<String> {
         .collect()
 }
 
-/// A read the TypeScript gains must be moved here, or be left to it on purpose.
-#[test]
-fn every_read_is_here_or_left_on_purpose() {
+/// The routes the TypeScript answers for some methods.
+fn offered(methods: &[&str]) -> Vec<String> {
     let mounts = part(API, "export function buildInventoryApi(", "\n}\n");
     let mounts: String = mounts.split_whitespace().collect();
     let mut offered = Vec::new();
@@ -558,22 +742,46 @@ fn every_read_is_here_or_left_on_purpose() {
             .find(|(name, _)| *name == function)
             .unwrap_or_else(|| panic!("{function} is not known here"));
         let code = part(source, &format!("export function {function}("), "\n}\n");
-        offered.extend(reads(under, &code));
+        for method in methods {
+            let paths = registered(method, under, &code).into_iter();
+            offered.extend(paths.map(|path| format!("{} {path}", method.to_uppercase())));
+        }
         mounted.push(function);
     }
     assert_eq!(mounted, PARTS.map(|(name, _)| name));
     offered.sort_unstable();
-    let rules = CONTEXT.mount.rules;
+    offered
+}
+
+/// The rules for reads, or those for changes.
+fn here(is_read: bool) -> impl Iterator<Item = &'static Rule> {
+    let rules = CONTEXT.mount.rules.iter();
+    rules.filter(move |rule| (rule.method == Method::GET) == is_read)
+}
+
+/// A read the TypeScript gains must be moved here, or be left to it on purpose.
+#[test]
+fn every_read_is_here_or_left_on_purpose() {
     for left in LEFT {
-        assert!(!rules.iter().any(|rule| takes(rule.path, left)), "{left}");
+        assert!(!here(true).any(|rule| takes(rule.path, left)), "{left}");
     }
-    let here = rules.iter().map(|rule| {
-        assert_eq!(rule.method, Method::GET);
-        rule.path
+    let paths = here(true).map(|rule| rule.path).chain(LEFT);
+    let mut paths: Vec<String> = paths.map(|path| format!("GET {path}")).collect();
+    paths.sort_unstable();
+    assert_eq!(paths, offered(&["get"]));
+}
+
+/// The same of what changes something, which needs the permission the TypeScript asks for whatever
+/// is no read.
+#[test]
+fn every_change_is_here_or_left_on_purpose() {
+    let named = here(false).map(|rule| {
+        assert_eq!(rule.access, Access::Permission("inventory.manage"));
+        format!("{} {}", rule.method, rule.path)
     });
-    let mut here: Vec<&str> = here.chain(LEFT).collect();
-    here.sort_unstable();
-    assert_eq!(here, offered);
+    let mut named: Vec<String> = named.chain(LEFT_CHANGES.map(str::to_owned)).collect();
+    named.sort_unstable();
+    assert_eq!(named, offered(&["post", "put", "patch", "delete"]));
 }
 
 /// Whether a path is one a pattern stands for, whose parameters begin with a brace or a colon.
@@ -646,8 +854,9 @@ fn a_read_waits_for_what_the_context_names() {
         let group = groups.find(|group| list(&group["ownedTables"]).contains(table));
         group.unwrap()["projectionName"].as_str().unwrap()
     };
+    assert!(here(false).all(|rule| rule.waits == Waits::None));
     let mut named = 0;
-    for rule in CONTEXT.mount.rules {
+    for rule in here(true) {
         let path = rule.path.strip_prefix(BASE).unwrap();
         let mut routes = routes.iter();
         let route = routes.find(|route| takes(route["routePath"].as_str().unwrap(), path));
@@ -689,6 +898,8 @@ fn a_caller_reads_the_same_words() {
         let line = format!("\"inventory.features.{key}\": \"{told}\",");
         assert_eq!(words.matches(&line).count(), 1, "{key}");
     }
+    let line = format!("\"inventory.page.invalid\": \"{NOT_WHOLE}\",");
+    assert_eq!(words.matches(&line).count(), 1);
     let mut said = vec![
         (CARD_ROUTES, cards::NOT_FOUND),
         (ATTEMPT_ROUTES, attempts::UNAVAILABLE),
@@ -696,6 +907,15 @@ fn a_caller_reads_the_same_words() {
         (RESTOCK, restock::LIMIT_REFUSED),
         (RESTOCK, restock::OFFSET_REFUSED),
         (SKU_RUNTIME, channel_skus::CURSOR_REFUSED),
+        (BOUNDARY, mutations::REFUSED),
+        (ATTEMPTS, mutations::UNAUTHORIZED),
+        (ATTEMPTS, mutations::ANOTHER),
+        (ATTEMPTS, mutations::UNPROVED),
+        (ATTEMPTS, mutations::UNCOMPLETED),
+        (STORE, mutations::OVERTAKEN),
+        (LOCATION_RUNTIME, location_changes::NOT_FOUND),
+        (LOCATION_DOMAIN, location_changes::NOT_CREATED),
+        (LOCATION_DOMAIN, location_changes::IS_ARCHIVED),
     ];
     for rule in CONTEXT.mount.rules {
         said.push((API, rule.refusals.signed_out.unwrap()));
@@ -704,6 +924,9 @@ fn a_caller_reads_the_same_words() {
     for (source, told) in said {
         assert!(source.contains(&format!("\"{told}\"")), "{told}");
     }
+    let (_, late) = mutations::TIMED_OUT.split_once(": ").unwrap();
+    assert!(EPOCHS.contains(&format!("\"{late}\"")));
+    assert!(EPOCHS.contains("CONFIGURATION_EPOCH_STEP_TIMEOUT_MS = 5000;"));
     let most = cards::TOO_MANY.replace("100", "${MAX_STOCK_INTAKE_LINES}");
     assert!(INTAKE.contains(&most));
 }

@@ -54,6 +54,7 @@ use crate::{
     app::{ACCOUNTS_VIEW, GUEST_CHECKOUT, ORDERS_MANAGE, PAYOUTS_VIEW, Shared, sign_in, sign_in_back_to, url},
     auth::{CheckoutBuyer, Viewer},
     email_verification::{self, Purpose},
+    printing::{Printings, named},
     text::{CheckoutMsg, Pilot},
     views::{self, Layout},
 };
@@ -988,6 +989,7 @@ impl Screen {
             let subtitle = own.and_then(|own| own.item_subtitle.as_deref()).map(str::trim).filter(|s| !s.is_empty());
             let title = line.item_title.trim();
             let item = subtitle.map_or_else(|| title.to_owned(), |subtitle| format!("{title} \u{b7} {subtitle}"));
+            let item = named(&item, own.and_then(|own| own.card_variant.as_deref()));
             if !title.is_empty() && !items.contains(&item) {
                 items.push(item);
             }
@@ -1083,9 +1085,19 @@ pub enum Recovery {
     WrongAccount,
     Preparing,
     Unavailable,
+    /// The cart is no longer the one the checkout was started from (an old tab, Back, a change made
+    /// meanwhile), so Checkout answers nothing about it any more: answered 409, with the cart.
+    CartChanged,
     /// No one is signed in and no guest checkout is running in this browser (marketplace's
     /// `access-required`): it is answered 401 with a way to browse and a way to sign in.
     AccessRequired,
+}
+
+/// Checkout refuses a cart's session once its cart, or how it ships, is not what the session was
+/// started from (`assertCurrentCartReadinessForUncommittedSession`). It asks only while nothing was
+/// ordered or paid.
+fn cart_changed(error: &ApiError) -> bool {
+    matches!(error.code(), Some("readiness_snapshot_stale" | "split_group_handoff_stale" | "unresolved_fulfillment"))
 }
 
 async fn recovery(req: &Req, viewer: Option<&Viewer>, kind: Recovery) -> HtmlResult {
@@ -1095,6 +1107,7 @@ async fn recovery(req: &Req, viewer: Option<&Viewer>, kind: Recovery) -> HtmlRes
         Recovery::WrongAccount => StatusCode::FORBIDDEN,
         Recovery::Preparing => StatusCode::ACCEPTED,
         Recovery::Unavailable => StatusCode::BAD_GATEWAY,
+        Recovery::CartChanged => StatusCode::CONFLICT,
         Recovery::AccessRequired => StatusCode::UNAUTHORIZED,
     };
     let sign_in = sign_in_back_to(req.path()).map_or_else(|| "/sign-in".to_owned(), |to| to.to_string());
@@ -1106,7 +1119,7 @@ async fn recovery(req: &Req, viewer: Option<&Viewer>, kind: Recovery) -> HtmlRes
         status,
         html! {
             <Layout req={req} viewer={viewer} title={t.route_checkout_marketplace()} head={head}>
-                <views::CheckoutRecovery t={t} kind={kind} sign_in={&sign_in} />
+                <views::CheckoutRecovery t={t} p={req.t()} kind={kind} sign_in={&sign_in} />
             </Layout>
         },
     )
@@ -1140,7 +1153,7 @@ async fn render(
     let receipt = Receipt::from_param(place.after_write.as_deref());
     let waiting = config.platform.caller(headers, config.proto, receipt.as_ref());
     let caller = config.platform.caller(headers, config.proto, None);
-    let session = match waiting.checkout_session(id).await {
+    let mut session = match waiting.checkout_session(id).await {
         Ok(session) => session,
         Err(error) if ended(&error) => return sign_in(req),
         Err(error) if receipt.is_some() && error.catching_up() => {
@@ -1155,6 +1168,10 @@ async fn render(
         }
         Err(error) if error.status() == Some(StatusCode::FORBIDDEN) => {
             return recovery(req, Some(viewer), Recovery::WrongAccount).await;
+        }
+        // Unless Pay now may have arrived: the page then does not say that nothing was paid.
+        Err(error) if cart_changed(&error) && !matches!(answer, Answer::Ambiguous) => {
+            return recovery(req, Some(viewer), Recovery::CartChanged).await;
         }
         Err(error) => {
             tracing::warn!("the checkout session could not be read: {error}");
@@ -1249,7 +1266,12 @@ async fn render(
         let open = !offer && !guest && !expired && session.payment_id.is_none();
         open && crate::add_funds::offered(config, headers, actor).await
     };
-    let (wallet, addresses, instruments, recorded_payment, funds) = tokio::join!(wallet, addresses, instruments, recorded, funds);
+    // Only while there is nothing but the review: an order says what it was placed with.
+    let printings =
+        async { if committed(&session) { Printings::default() } else { Printings::of(config, &session.lines).await } };
+    let (wallet, addresses, instruments, recorded_payment, funds, printings) =
+        tokio::join!(wallet, addresses, instruments, recorded, funds, printings);
+    printings.fill(&mut session.lines);
     // Payments' quote for the preview's total, the wallet's balance applied (`loadPaymentPreview`),
     // or once the orders exist for the quote they were bound to.
     let total = session
@@ -1398,6 +1420,9 @@ pub(crate) async fn confirmation(
         }
         Err(error) if error.status() == Some(StatusCode::FORBIDDEN) => {
             return recovery(&req, Some(&viewer), Recovery::WrongAccount).await;
+        }
+        Err(error) if cart_changed(&error) => {
+            return recovery(&req, Some(&viewer), Recovery::CartChanged).await;
         }
         Err(error) => {
             tracing::warn!("the checkout session could not be read: {error}");

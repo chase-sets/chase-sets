@@ -1,0 +1,35 @@
+[package]
+name = "chase-sets-pricing-api"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chase-sets-api-mounts = { path = "../../../../../../infrastructure/bounded-context-runtime/native-api-mounts" }
+chase-sets-event-store = { path = "../../../../../../infrastructure/event-core-postgres/native-event-store" }
+chase-sets-platform-runtime = { path = "../../../../../../infrastructure/platform-runtime/native" }
+chase-sets-pricing-economics-override-runner = { path = "../../../economics/read-model/economics-override-runner" }
+chase-sets-pricing-economics-resolver = { path = "../../../economics/api/economics-resolver-native", features = ["native-postgres"] }
+chase-sets-pricing-js-math = { path = "../../../../support/runtime-support/native-js-math" }
+chase-sets-pricing-repricing-round-inputs = { path = "../../../repricing-engine/read-model/round-inputs-native" }
+chase-sets-pricing-repricing-round-planner = { path = "../../../repricing-engine/domain/round-planner-native" }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner", features = ["native-postgres"] }
+getrandom = "0.4"
+http = "1"
+icu_collator = "=2.4.0"
+icu_locale_core = "2.4"
+serde = "1"
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+tokio = { version = "1", features = ["rt", "time"] }
+tokio-postgres = "0.7"
+tracing = "0.1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
+
+# As the native worker: a password sign-in hashes 4,096 rounds.
+[profile.dev.package.postgres-protocol]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3

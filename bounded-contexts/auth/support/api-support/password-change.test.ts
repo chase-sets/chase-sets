@@ -23,6 +23,7 @@ const { store, enablePasswordCredential } = vi.hoisted(() => ({
 
 vi.mock("../auth-support/store", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../auth-support/store")>()),
+  ...(await import("../auth-support/test-support")).signInEvidenceFake,
   ...store,
 }));
 vi.mock("@chase-sets/identity/server", async (importOriginal) => ({
@@ -127,6 +128,7 @@ describe("POST /password", () => {
       verifiedHash: `password:${OLD}`,
       credentialId: "crd_password",
       secretHash: `password:${NEW}`,
+      signedInAt: expect.any(String),
     });
     expect(store.listOtherLiveSessionIds).toHaveBeenCalledWith(services.db, {
       userId: signedIn().userId,
@@ -136,7 +138,7 @@ describe("POST /password", () => {
       ["auth.session-ses_phone", "RevokeSession"],
       ["auth.session-ses_laptop", "RevokeSession"],
     ]);
-    expect(store.consumeAccountSelectionTokensForUser).toHaveBeenCalledWith(services.db, signedIn().userId);
+    expect(store.consumeAccountSelectionTokensForUser).toHaveBeenCalledWith(services.db, signedIn().userId, undefined);
     expect(enablePasswordCredential).toHaveBeenCalledWith({
       userId: signedIn().userId,
       credentialId: "crd_password",
@@ -246,6 +248,8 @@ describe("POST /password", () => {
     { body: { currentPassword: OLD }, code: "new_password_required" },
     { body: { currentPassword: OLD, newPassword: ["a", "list"] }, code: "new_password_required" },
     { body: { currentPassword: OLD, newPassword: OLD }, code: "new_password_unchanged" },
+    { body: { currentPassword: OLD, newPassword: "elevenchars" }, code: "password_too_short" },
+    { body: { currentPassword: OLD, newPassword: "Password1234" }, code: "password_too_common" },
   ])("refuses a new password that is not one: $code", async ({ body, code }) => {
     storedPassword();
     const { services, send } = build(signedIn());
@@ -255,6 +259,12 @@ describe("POST /password", () => {
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toMatchObject({ error: { code } });
     expectNothingChanged(services);
+  });
+
+  it("takes a stored password that is shorter than a new one may be", async () => {
+    storedPassword({ secret_hash: "password:short" });
+    const response = await build(signedIn()).send({ currentPassword: "short", newPassword: NEW });
+    expect(response.status).toBe(200);
   });
 
   it("limits wrong current passwords per person and per address, before checking another", async () => {

@@ -1082,19 +1082,18 @@ impl BulkInput {
     }
 }
 
-/// A catalog item's create form (admin-web's create dialog): its language and description. The
-/// title starts as the item's id, in English, as admin-web's create sends it.
+/// A catalog item's create form: its language. Its name comes from the fields its blueprint asks for, so
+/// the title starts as the item's id, in English, and the item's page has the description.
 #[derive(Clone, Debug, Default, Fields)]
 #[serde(default)]
 pub struct ItemInput {
     pub item_id: String,
     pub language_code: String,
-    pub description: String,
 }
 
 impl ItemInput {
     pub fn blank() -> Self {
-        ItemInput { item_id: new_id("cat"), language_code: "en".into(), description: String::new() }
+        ItemInput { item_id: new_id("cat"), language_code: "en".into() }
     }
 
     /// `createCatalogItem`'s body.
@@ -1104,7 +1103,7 @@ impl ItemInput {
             "languageCode": self.language_code,
             "title": english(&self.item_id),
             "subtitle": null,
-            "description": english(&self.description),
+            "description": english(""),
         })
     }
 }
@@ -1649,9 +1648,9 @@ mod tests {
             json!({ "action": "archive", "selection": { "mode": "filter", "query": { "status": "draft" } } })
         );
         assert!(ItemBulkInput { action: "retire".into(), mode: "filter".into(), ..Default::default() }.refusal(p).is_some());
-        let created = ItemInput { item_id: "cat_1".into(), language_code: "ja".into(), description: " Box ".into() }.body();
+        let created = ItemInput { item_id: "cat_1".into(), language_code: "ja".into() }.body();
         assert_eq!(created["title"], json!({ "defaultLocale": "en", "values": { "en": "cat_1" } }));
-        assert_eq!((created["subtitle"].clone(), created["description"]["values"]["en"].clone()), (Value::Null, json!("Box")));
+        assert_eq!((created["subtitle"].clone(), created["description"]["values"].clone()), (Value::Null, json!({})));
     }
 
     #[test]

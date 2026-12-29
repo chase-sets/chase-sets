@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { Hono } from "hono";
+import sharp from "sharp";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import type { SupportApiEnv } from "./http";
 import { createAccountSupportRequestRoutes } from "./route";
@@ -58,6 +59,11 @@ import {
 } from "./participant-attempt.test-support";
 import { participantOpenSupportRequestId } from "./participant-runtime";
 
+// 25,000,001 pixels in two colors, so the file stays small.
+const overPixelLimit = await sharp({ create: { width: 4901, height: 5101, channels: 3, background: "white" } })
+  .png({ palette: true, colours: 2 })
+  .toBuffer();
+
 describe("participant intake staging route", () => {
   const operationId = "sao_01ARZ3NDEKTSV4RRFFQ69G5FAV";
   const open = { orderId: "ord_attempt", flowType: "product-damaged", affectedLineIds: ["line_a"] };
@@ -86,24 +92,87 @@ describe("participant intake staging route", () => {
     });
     return { ...f, runtime, storage, app: attachmentApp(runtime, buyer) };
   }
-  async function stage(app: ReturnType<typeof attachmentApp>, override: Record<string, string | null> = {}) {
+  const fixturePhoto = (name: string) => readFileSync(`features/support-requests/api/__fixtures__/evidence/${name}`);
+  const goodPhoto = () =>
+    new File([fixturePhoto("photo-orientation-6-p3-xmp.jpg")], "photo.jpg", { type: "image/jpeg" });
+  async function stage(
+    app: ReturnType<typeof attachmentApp>,
+    override: Record<string, string | null> = {},
+    photo: File = goodPhoto(),
+  ) {
     const form = await nativeFormData();
     const values = { ...open, affectedLineIds: "line_a", attemptId, ...override };
     for (const [key, value] of Object.entries(values)) if (value !== null) form.set(key, value);
-    form.append(
-      "attachments",
-      new File(
-        [readFileSync("features/support-requests/api/__fixtures__/evidence/photo-orientation-6-p3-xmp.jpg")],
-        "photo.jpg",
-        { type: "image/jpeg" },
-      ),
-    );
+    form.append("attachments", photo);
     return app.request(
       await multipartRequest(`http://localhost/support-requests/participant-attempts/${attemptId}/attachments`, form, {
         "x-support-attachment-operation-id": operationId,
       }),
     );
   }
+  const tooLarge = "A photo is over 10 MB. Save a smaller copy of it, or choose another photo.";
+  const wrongType =
+    "A file isn't a JPEG, PNG or WebP photo, or its name says it is another type. Save it as one of those, or choose another photo.";
+  const severalPictures =
+    "A file holds more than one picture, as 3D and animated photos can. Take it again as a single photo, or choose another photo.";
+  it.each([
+    ["over 10 MB", () => new Uint8Array(10 * 1024 * 1024 + 1), "image/jpeg", "too-large", tooLarge],
+    [
+      "over 10 MB once converted",
+      () => fixturePhoto("canonical-output-over-budget.png"),
+      "image/png",
+      "too-large",
+      "A photo is over 10 MB once we convert it to store it. Save a smaller copy of it, or choose another photo.",
+    ],
+    [
+      "of too many pixels",
+      () => overPixelLimit,
+      "image/png",
+      "invalid-content",
+      "A photo has too many pixels. The limit is 25 million. Take it again at a lower resolution, such as 12 MP, or choose another photo.",
+    ],
+    ["of another type", () => fixturePhoto("animated.webp"), "image/heic", "invalid-content-type", wrongType],
+    [
+      "named as another type",
+      () => fixturePhoto("palette-transparency.png"),
+      "image/jpeg",
+      "invalid-content",
+      wrongType,
+    ],
+    ["that is animated", () => fixturePhoto("animated.png"), "image/png", "invalid-content", severalPictures],
+    [
+      "that holds two pictures",
+      () => fixturePhoto("multi-image-mpf.jpg"),
+      "image/jpeg",
+      "invalid-content",
+      severalPictures,
+    ],
+    [
+      "cut short",
+      () => fixturePhoto("truncated.jpg"),
+      "image/jpeg",
+      "invalid-content",
+      "A photo is damaged or incomplete, so we can't open it. Take it again, or choose another photo.",
+    ],
+  ] as const)(
+    "says what is wrong with a photo %s, and takes another one after it",
+    async (_name, body, type, code, message) => {
+      const f = fixture();
+      const refused = await stage(f.app, {}, new File([body()], "photo", { type }));
+      expect(refused.status).toBe(400);
+      expect(await refused.json()).toEqual({ error: { code, message } });
+      expect(f.storage.putPrivate).not.toHaveBeenCalled();
+      expect((await stage(f.app)).status).toBe(201);
+    },
+  );
+  it("does not blame the photo when storage gives no answer", async () => {
+    const response = await stage(fixture(true).app);
+    expect(response.status).toBe(503);
+    expect((await response.json()).error).toEqual({
+      code: "storage-unavailable",
+      message: "Support evidence is unavailable.",
+    });
+  });
   it("stages and opens a whole-order request when multipart omits affected line ids", async () => {
     const f = fixture();
     const staged = await stage(f.app, { affectedLineIds: null });
@@ -819,6 +888,13 @@ describe("support attachment capability x role x participation", () => {
         if (scenario === "stalled") await vi.advanceTimersByTimeAsync(SUPPORT_ATTACHMENT_INTAKE_DEADLINE_MS);
         const response = await pending;
         expect(response.status).toBe(scenario === "stalled" ? 408 : scenario === "cap" ? 400 : 413);
+        expect((await response.json()).error.message).toBe(
+          scenario === "stalled"
+            ? "Your photos took too long to arrive. Check your connection, then send them again."
+            : scenario === "cap"
+              ? "Support evidence is unavailable."
+              : "Your photos are too large to send together. Choose up to 5 photos of 10 MB or smaller each.",
+        );
         expect(parse).toHaveBeenCalledTimes(scenario === "cap" ? 1 : 0);
         expect(fixture.storage.putPrivate).not.toHaveBeenCalled();
         expect(fixture.storage.readPrivate).not.toHaveBeenCalled();
@@ -861,6 +937,7 @@ describe("support attachment capability x role x participation", () => {
         evidenceActor("owner", ["support.manage"], false, "acc_buyer"),
       ).request(request);
       expect(response.status).toBe(413);
+      expect((await response.json()).error.message).toBe("Choose no more than 5 photos.");
       expect(cancelled).toBe(true);
       expect(parse).not.toHaveBeenCalled();
       expect(decode).not.toHaveBeenCalled();
@@ -1720,6 +1797,19 @@ describe("support request routes", () => {
       }),
     });
     expect(fabricatedFinancialFact.status).toBe(400);
+    expect(recordRemedyEffect).toHaveBeenCalledTimes(1);
+
+    const impossibleDay = await app.request("/support-requests/ops/sup_1/remedies/rmd_1/effects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        effect: "operator-release",
+        idempotencyKey: "operator-release-2",
+        occurredAt: "2026-02-30T00:00:00Z",
+        reasonCode: "operator-reviewed-return-evidence",
+      }),
+    });
+    expect(impossibleDay.status).toBe(400);
     expect(recordRemedyEffect).toHaveBeenCalledTimes(1);
 
     const invalidRemedyId = await app.request("/support-requests/ops/sup_1/remedies/not-a-remedy/effects", {

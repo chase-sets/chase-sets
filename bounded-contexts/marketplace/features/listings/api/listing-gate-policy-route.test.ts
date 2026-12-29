@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
+import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
 import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import type { MarketplaceApiEnv } from "../../../api";
 import { createListingGatePolicyRoutes } from "./listing-gate-policy-route";
@@ -79,7 +80,7 @@ describe("marketplace listing-gate policy routes", () => {
       history: [],
     }));
     const app = createApp({ resolvePolicy: resolvePolicy as PolicyRuntime["resolvePolicy"], getPolicyDocument }, [
-      "listings.view",
+      ...ROLE_PERMISSIONS["platform-admin"],
     ]);
 
     const response = await app.request("/");
@@ -93,15 +94,19 @@ describe("marketplace listing-gate policy routes", () => {
     });
   });
 
-  it("requires view permission to read the current policy", async () => {
-    const resolvePolicy = vi.fn();
-    const app = createApp({ resolvePolicy }, []);
+  it.each(["owner", "manager", "fulfillment", "viewer"] as const)(
+    "refuses the %s role both policy reads before touching policy data",
+    async (role) => {
+      const resolvePolicy = vi.fn();
+      const getPolicyDocument = vi.fn();
+      const app = createApp({ resolvePolicy, getPolicyDocument }, ROLE_PERMISSIONS[role], role);
 
-    const response = await app.request("/");
+      for (const path of ["/", "/pol_1"]) expect((await app.request(path)).status).toBe(403);
 
-    expect(response.status).toBe(403);
-    expect(resolvePolicy).not.toHaveBeenCalled();
-  });
+      expect(resolvePolicy).not.toHaveBeenCalled();
+      expect(getPolicyDocument).not.toHaveBeenCalled();
+    },
+  );
 
   it("returns a command snapshot when creating the listing-gate policy", async () => {
     const createPolicyDocument = vi.fn(async () => ({ documentId: "pol_1", version: 1 }));
@@ -197,7 +202,7 @@ describe("marketplace listing-gate policy routes", () => {
       updated_at: "2026-01-01T00:00:00.000Z",
       history: [],
     }));
-    const app = createApp({ getPolicyDocument }, ["listings.view"]);
+    const app = createApp({ getPolicyDocument }, ["platform-policy.view"]);
 
     const response = await app.request("/pol_other");
 

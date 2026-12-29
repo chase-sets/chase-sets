@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import { t } from "@chase-sets/localization";
-import { canonicalParticipantRequest, parseParticipantAttempt } from "../domain/participant-attempt";
+import {
+  canonicalParticipantRequest,
+  ParticipantAttemptError,
+  parseParticipantAttempt,
+} from "../domain/participant-attempt";
 import {
   createParticipantRuntime,
   participantOpenSupportRequestId,
@@ -137,6 +141,7 @@ import {
   listSupportRequestsReadyForAutoClose,
   listSupportRequestsReadyForReturnRefundRelease,
 } from "../read-model/queries";
+import { getOrderDelivery } from "../read-model/order-delivery";
 
 type SupportRequestRuntimeDeps = Readonly<{
   eventStore: EventStore;
@@ -1145,6 +1150,16 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
       throw new SupportDomainError("attachment_reference_unknown");
     return events[0]!.payload.binding;
   }
+  /**
+   * The delivery a new request is measured from. A flow with a window after delivery opens only when it is known
+   * whether the order was delivered; until then the caller is asked to try again.
+   */
+  async function deliveredAtForOpen(order: SupportOrderSource, flow: SupportFlowDefinition): Promise<string | null> {
+    if (flow.postDeliveryOpenWindowDays === null) return order.delivered_at;
+    const delivery = await getOrderDelivery(deps.db, order.order_id);
+    if (delivery === "unknown") throw new ParticipantAttemptError(503, "order-delivery-unknown");
+    return delivery.deliveredAt;
+  }
   const participantRuntime = createParticipantRuntime({
     prepareEvidence,
     eventStore: deps.eventStore,
@@ -1173,6 +1188,7 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
       }
       const existing = await findOpenSupportRequestForOrder(deps.db, { orderId: order.order_id });
       if (existing) throw new SupportDomainError("A support case is already open for this order.");
+      const deliveredAt = await deliveredAtForOpen(order, flow);
       const affectedLineItems = selectAffectedLineItems(order, body.affectedLineIds);
       const deadlineHours = deps.policies
         ? resolveSupportFlowDeadlineHours(flowType, (await deps.policies.resolvePolicy(supportDeadlinePolicy)).value)
@@ -1188,7 +1204,7 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
         openedByRole,
         flowType,
         openedAt: deps.now?.() ?? new Date().toISOString(),
-        deliveredAt: order.delivered_at,
+        deliveredAt,
         orderReturnContext: order.return_context,
         ...(affectedLineItems.length ? { affectedLineItems } : {}),
         ...(deadlineHours
@@ -1375,7 +1391,7 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
 
       const flowType = normalizeFlowType(params.flowType);
       const openedByRole = participantRoleForOrder(order, params.accountId);
-      getSupportFlowDefinition(flowType);
+      const flow = getSupportFlowDefinition(flowType);
       assertParticipantRole(order, params.accountId, openedByRole);
       const affectedLineItems = selectAffectedLineItems(order, params.affectedLineIds);
 
@@ -1383,6 +1399,7 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
       if (existing) {
         throw new SupportDomainError("A support case is already open for this order.");
       }
+      const deliveredAt = await deliveredAtForOpen(order, flow);
 
       // Resolve the support-deadline policy's current value once, here, at
       // open time -- never inside the decider. The resolved hours are
@@ -1409,7 +1426,7 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
           openedByAccountId: params.accountId as AccountId,
           openedByRole,
           openedAt,
-          deliveredAt: order.delivered_at,
+          deliveredAt,
           orderReturnContext: order.return_context,
           ...(affectedLineItems.length > 0 ? { affectedLineItems } : {}),
           ...(deadlineHours

@@ -363,8 +363,13 @@ export const authEnglishTranslations = {
   "auth.support.apiSupport.passwordRoutes.change.sessionRequired":
     "Only the person signed in can change their password.",
   "auth.support.apiSupport.passwordRoutes.change.unchanged": "Choose a password that isn't your current one.",
+  "auth.support.apiSupport.passwordRoutes.needsConfirmation":
+    "You confirmed your email or phone after you set this password. Sign in with a link or a code, then confirm the password or choose a new one.",
   "auth.support.apiSupport.passwordRoutes.invalid.email.or.password": "Invalid email or password.",
   "auth.support.apiSupport.passwordRoutes.invalid.email.or.password.2": "Invalid email or password.",
+  "auth.support.apiSupport.passwordRules.tooCommon":
+    "That password is too easy to guess. Choose one other people wouldn't think of.",
+  "auth.support.apiSupport.passwordRules.tooShort": "Use at least 12 characters for your password.",
   "auth.support.apiSupport.phoneCodeRoutes.phone.and.code.are.required": "Phone and code are required.",
   "auth.support.apiSupport.phoneCodeRoutes.phone.code.is.invalid.or.has": "Phone code is invalid or has expired.",
   "auth.support.apiSupport.phoneCodeRoutes.phone.is.required": "Phone is required.",
@@ -395,6 +400,7 @@ export const authEnglishTranslations = {
   "auth.support.apiSupport.socialLoginRoutes.user.unavailable": "This user cannot sign in right now.",
   "auth.support.apiSupport.socialLoginRoutes.verified.email.required":
     "This provider did not return a verified email. Use another sign-in method.",
+  "auth.support.apiSupport.support.signInEnded": "This sign-in is no longer valid. Sign in again.",
   "auth.support.apiSupport.support.authentication.required": "Authentication required.",
   "auth.support.apiSupport.support.forbidden": "Forbidden.",
   "auth.support.apiSupport.support.missing.auth.actor": "Missing auth actor.",

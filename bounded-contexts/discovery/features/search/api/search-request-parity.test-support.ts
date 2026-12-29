@@ -68,6 +68,9 @@ export async function compareSearchRequestDecoders(binary: string) {
         skippedItems: [],
       };
     },
+    listCardVariants: async () => {
+      throw new Error("The printings are not part of this request boundary.");
+    },
     rebuildSearchIndex: async () => {
       throw new Error("The route must not rebuild.");
     },
@@ -133,6 +136,9 @@ export async function incumbentSearchReadInputs() {
     },
     previewBulkAdd: async () => {
       throw new Error("Bulk add is not part of this request boundary.");
+    },
+    listCardVariants: async () => {
+      throw new Error("The printings are not part of this request boundary.");
     },
     rebuildSearchIndex: async () => {
       throw new Error("The route must not rebuild.");

@@ -105,7 +105,7 @@ pub fn AccountPage<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, screen: &'a HubScre
         let links = Tab::ALL.map(|tab| crate::access::account::at(id, Some(tab.key()), None, None));
         let labels = Tab::ALL.map(|tab| match tab {
             Tab::Team => format!("{} ({team})", tab_label(t, tab)),
-            Tab::ApiAccess => format!("{} ({keys})", tab_label(t, tab)),
+            Tab::ApiAccess if !hub.withholds("api_keys") => format!("{} ({keys})", tab_label(t, tab)),
             _ => tab_label(t, tab).to_owned(),
         });
         let overview = html! { <Overview t={t} p={p} viewer={viewer} screen={screen} /> };
@@ -620,7 +620,9 @@ fn Team<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub) -> impl Render {
         </section>
         <section class={Card}>
             <h2 class={PartTitle {}}>{t.invitations_invitations()}</h2>
-            if hub.invitations.is_empty() {
+            if hub.withholds("invitations") {
+                <p class={Muted}>{p.access_withheld_invitations()}</p>
+            } else if hub.invitations.is_empty() {
                 <p class={Muted}>{t.invitations_no_invitations_yet()}</p>
             } else {
                 <div class={crate::views::TableSheet::PLAIN}>
@@ -655,7 +657,7 @@ fn Team<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub) -> impl Render {
             }
         </section>
         for user in &cards {
-            <UserCard t={t} id={id} p={p} user={user} />
+            <UserCard t={t} id={id} p={p} user={user} admin={viewer.role_key == "platform-admin"} />
         }
         if let Some(total) = more_people {
             <More
@@ -834,9 +836,10 @@ fn Unsent<'a>(t: Acc, p: Pilot, hub: &'a Hub, unsent: &'a UnsentInvitation) -> i
     }
 }
 
-/// A user the viewer may manage: their profile, status, contact methods and sign-in methods.
+/// A user the viewer may manage: their profile, contact methods and sign-in methods. Their status and
+/// contact methods are a platform admin's to change.
 #[component(css = AccountPage)]
-fn UserCard<'a>(t: Acc, p: Pilot, id: &'a str, user: &'a User) -> impl Render {
+fn UserCard<'a>(t: Acc, p: Pilot, id: &'a str, user: &'a User, admin: bool) -> impl Render {
     let f = HubForm::FIELDS;
     let who = user.label();
     let hidden = [(f.user_id.as_str(), user.user_id.as_str())];
@@ -861,49 +864,51 @@ fn UserCard<'a>(t: Acc, p: Pilot, id: &'a str, user: &'a User) -> impl Render {
                 </label>
                 <button type="submit" class={outline()}>{t.user_detail_update_profile()}</button>
             </form>
-            <div class={Actions}>
-                if user.status == "active" {
-                    <Confirmed
-                        p={p}
-                        id={id}
-                        intent="suspend-user"
-                        hidden={&hidden}
-                        target={&user.user_id}
-                        label={t.user_detail_suspend()}
-                        title={&t.user_detail_suspend_confirm_title(who).to_string()}
-                        description={&t.user_detail_suspend_confirm_description(who).to_string()}
-                        note={None}
-                        confirm={t.user_detail_suspend_confirm_action()}
-                        small={false}
-                    />
-                } else {
-                    <Act
-                        id={id}
-                        intent="reactivate-user"
-                        hidden={&hidden}
-                        label={t.user_detail_reactivate()}
-                        primary={true}
-                        small={false}
-                    />
-                }
-            </div>
-            <form class={Row} method="post" action={action(id)}>
-                <input type="hidden" name={f.intent} value="add-user-contact-method">
-                <input type="hidden" name={f.user_id} value={&user.user_id}>
-                <label class={Field}>
-                    <span>{t.user_detail_contact_method_type()}</span>
-                    <select name={f.contact_method_type} required>
-                        for kind in CONTACT_METHOD_TYPES {
-                            <option value={kind}>{contact_type(t, kind)}</option>
-                        }
-                    </select>
-                </label>
-                <label class={Field}>
-                    <span>{t.user_detail_contact_method_value()}</span>
-                    <input name={f.contact_method_value} required>
-                </label>
-                <button type="submit" class={outline()}>{t.user_detail_add_contact_method()}</button>
-            </form>
+            if admin {
+                <div class={Actions}>
+                    if user.status == "active" {
+                        <Confirmed
+                            p={p}
+                            id={id}
+                            intent="suspend-user"
+                            hidden={&hidden}
+                            target={&user.user_id}
+                            label={t.user_detail_suspend()}
+                            title={&t.user_detail_suspend_confirm_title(who).to_string()}
+                            description={&t.user_detail_suspend_confirm_description(who).to_string()}
+                            note={None}
+                            confirm={t.user_detail_suspend_confirm_action()}
+                            small={false}
+                        />
+                    } else {
+                        <Act
+                            id={id}
+                            intent="reactivate-user"
+                            hidden={&hidden}
+                            label={t.user_detail_reactivate()}
+                            primary={true}
+                            small={false}
+                        />
+                    }
+                </div>
+                <form class={Row} method="post" action={action(id)}>
+                    <input type="hidden" name={f.intent} value="add-user-contact-method">
+                    <input type="hidden" name={f.user_id} value={&user.user_id}>
+                    <label class={Field}>
+                        <span>{t.user_detail_contact_method_type()}</span>
+                        <select name={f.contact_method_type} required>
+                            for kind in CONTACT_METHOD_TYPES {
+                                <option value={kind}>{contact_type(t, kind)}</option>
+                            }
+                        </select>
+                    </label>
+                    <label class={Field}>
+                        <span>{t.user_detail_contact_method_value()}</span>
+                        <input name={f.contact_method_value} required>
+                    </label>
+                    <button type="submit" class={outline()}>{t.user_detail_add_contact_method()}</button>
+                </form>
+            }
             if !user.contact_methods.is_empty() {
                 <ul class={Methods}>
                     for method in &user.contact_methods {
@@ -913,14 +918,16 @@ fn UserCard<'a>(t: Acc, p: Pilot, id: &'a str, user: &'a User) -> impl Render {
                                 <span class={toned(BadgeTone::Success)}>{t.user_detail_verified()}</span>
                             } else {
                                 <span class={toned(BadgeTone::Warning)}>{t.user_detail_unverified()}</span>
-                                <Act
-                                    id={id}
-                                    intent="verify-user-contact-method"
-                                    hidden={&[(f.user_id.as_str(), user.user_id.as_str()), (f.contact_method_id.as_str(), method.contact_method_id.as_str())]}
-                                    label={t.user_detail_verify()}
-                                    primary={false}
-                                    small={true}
-                                />
+                                if admin {
+                                    <Act
+                                        id={id}
+                                        intent="verify-user-contact-method"
+                                        hidden={&[(f.user_id.as_str(), user.user_id.as_str()), (f.contact_method_id.as_str(), method.contact_method_id.as_str())]}
+                                        label={t.user_detail_verify()}
+                                        primary={false}
+                                        small={true}
+                                    />
+                                }
                             }
                         </li>
                     }
@@ -1002,7 +1009,9 @@ fn ApiAccess<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub, secret: Opt
                     <button type="submit" class={primary()}>{t.user_detail_create_api_key()}</button>
                 </form>
             }
-            if hub.api_keys.is_empty() {
+            if hub.withholds("api_keys") {
+                <p class={Muted}>{p.access_withheld_api_keys()}</p>
+            } else if hub.api_keys.is_empty() {
                 <EmptyState title={t.api_keys_no_api_keys_yet()}>
                     <p>{t.account_api_access_empty_description()}</p>
                 </EmptyState>

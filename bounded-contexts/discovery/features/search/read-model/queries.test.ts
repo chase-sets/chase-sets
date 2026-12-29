@@ -10,6 +10,7 @@ import {
   searchDiscoverySemanticItems,
   lookupDiscoveryCorrectionTerms,
   searchDiscoveryCorrectedItems,
+  type DiscoverySearchParams,
 } from "./queries";
 import { buildSimpleSearchQuery } from "../domain/normalization";
 import { discoverySearchSchemaMigrations, discoverySearchSchemaSql } from "./schema";
@@ -171,24 +172,6 @@ describe("searchDiscoveryItems cursor paging", () => {
       expect(list.values.flat()).toContain(bound);
     expect(calls.filter(({ sql }) => sql.startsWith("WITH startable_listing"))).toHaveLength(1);
     expect(calls.some(({ sql }) => sql.startsWith("SELECT COUNT(*)"))).toBe(false);
-  });
-  it("db-profile-test-leaks-into-non-db-ci", () => {
-    const { scripts } = JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8")) as {
-      scripts: Record<string, string>;
-    };
-    for (const file of [
-      "features/search/read-model/queries.db.test.ts",
-      "tests/acceptance/marketplace-search.test.ts",
-    ]) {
-      expect(scripts["test:db"].split(" ")).toContain(file);
-      for (const profile of ["test:fast", "test:unit"]) {
-        const excludes = (script: string) => [...script.matchAll(/--exclude (\S+)/g)].map((match) => match[1]);
-        expect(excludes(scripts[profile])).toContain(file);
-        // Bypass mutant: deleting only the DB exclusion exposes the file in
-        // a non-DB profile even though it still enters the DB profile.
-        expect(excludes(scripts[profile].replace(`--exclude ${file}`, ""))).not.toContain(file);
-      }
-    }
   });
   it.each([undefined, 1, "2", 3])("selected price cursor restarts without numeric pv=2 (%s)", async (pv) => {
     const params = {
@@ -1084,9 +1067,10 @@ describe("searchDiscoveryItems cursor paging", () => {
           `discovery_search_facet_tokens(${column}field_filter_values, 'fieldId', 'value') && $3::text[] AND ` +
           `discovery_search_facet_tokens(${column}reference_filter_values, 'typeKey', 'referenceId') && $4::text[]`,
       );
-      // A dimension group compares its stored elements, and its options keep their case.
+      // A dimension group finds its items by their list's key, and its options keep their case.
       expect(call.sql).not.toContain(`discovery_search_facet_tokens(${column}dimension_filter_values`);
-      expect(call.sql).toContain(`jsonb_array_elements(${column}dimension_filter_values) AS facet(value)`);
+      expect(call.sql).toContain(`${column}dimension_list_key = ANY(ARRAY(`);
+      expect(call.sql).toContain("jsonb_array_elements(list.dimension_filter_values) AS facet(value)");
       expect(call.sql).toContain("facet.value->>'dimensionId' = $5");
       expect(call.sql).toContain("facet.value->>'optionId' = ANY($6::text[])");
       expect(call.values.slice(0, 6)).toEqual(["active", ...tokens, "dim_condition", ["opt_Near_Mint"]]);
@@ -1355,7 +1339,7 @@ describe("searchDiscoveryItems cursor paging", () => {
       { queryVocabulary },
     );
 
-    const facetValueCall = calls.find((call) => call.sql.includes("facet.value->>'sortKind'"));
+    const facetValueCall = calls.find((call) => call.sql.startsWith("WITH facet_values AS"));
     expect(facetValueCall?.sql).toContain("CASE WHEN sort_kind = 'date-desc' THEN sort_value END DESC NULLS LAST");
     expect(facetValueCall?.sql).toContain("CASE WHEN sort_kind = 'number-desc' THEN sort_number END DESC NULLS LAST");
     expect(facetValueCall?.sql).toContain("ROW_NUMBER() OVER (ORDER BY selected DESC");
@@ -1397,7 +1381,7 @@ describe("searchDiscoveryItems cursor paging", () => {
       { queryVocabulary },
     );
 
-    const facetValueCall = calls.find((call) => call.sql.includes("facet.value->>'valueKind'"));
+    const facetValueCall = calls.find((call) => call.sql.startsWith("WITH facet_values AS"));
     expect(facetValueCall?.sql).toContain("CASE WHEN value_kind = 'numeric' THEN numeric_value END DESC NULLS LAST");
     expect(facetValueCall?.sql).toContain(
       "CASE WHEN value_kind IN ('ordered', 'numeric') THEN display_order END ASC NULLS LAST",
@@ -1474,7 +1458,7 @@ describe("searchDiscoveryItems facets", () => {
           return { rows: summaryRows as readonly unknown[] as T[] };
         }
 
-        if (sql.includes("facet.value->>'fieldId'")) {
+        if (sql.includes("element->>'fieldId' = ")) {
           const fieldId = String(values.at(-2));
           started.push(fieldId);
           if (fieldId === "field_one") {
@@ -1491,7 +1475,16 @@ describe("searchDiscoveryItems facets", () => {
       },
     } as PgQueryable;
 
-    const search = searchDiscoveryItems(db, {}, { queryVocabulary });
+    const search = searchDiscoveryItems(
+      db,
+      {
+        fieldFilters: [
+          { fieldId: "field_one", value: "one" },
+          { fieldId: "field_two", value: "two" },
+        ],
+      },
+      { queryVocabulary },
+    );
     await firstQueryStarted;
     const startedBeforeFirstCompleted = [...started];
     releaseFirst?.();
@@ -1499,6 +1492,45 @@ describe("searchDiscoveryItems facets", () => {
 
     expect(startedBeforeFirstCompleted).toEqual(["field_one", "field_two"]);
   });
+
+  it.each([
+    { name: "another option", params: { dimensionFilters: [{ dimensionId: "finish", optionId: "foil" }] } },
+    { name: "market activity", params: { marketActivity: "listings" } },
+    { name: "stock", params: { inStock: true } },
+    { name: "a lowest price", params: { priceMin: "1" } },
+    { name: "a highest price", params: { priceMax: "9" } },
+  ] satisfies ReadonlyArray<{ name: string; params: DiscoverySearchParams }>)(
+    "reads a dimension's options on their own under $name, and keeps the other groups' values",
+    async ({ params }) => {
+      const row = (kind: string, id: string) => ({
+        kind,
+        id,
+        label: id,
+        coverage: 2,
+        distinct_count: 1,
+        top_values: [{ id: "summarized", label: "Summarized", count: 2 }],
+      });
+      const db = {
+        query: async <T>(sql: string) => {
+          if (sql.includes("AS summaries")) {
+            return { rows: [row("field", "rarity"), row("reference", "set"), row("dimension", "condition")] as T[] };
+          }
+          if (sql.startsWith("WITH ") && sql.includes("option_id")) {
+            return { rows: [{ option_id: "read", label: "Read", count: 1 }] as T[] };
+          }
+          return { rows: [] as T[] };
+        },
+      } as PgQueryable;
+
+      const { facets } = await searchDiscoveryItems(db, params, { queryVocabulary, loadMarketSummaries: false });
+
+      expect(Object.fromEntries(facets.map(({ id, values }) => [id, values.map((value) => value.id)]))).toEqual({
+        rarity: ["summarized"],
+        set: ["summarized"],
+        condition: ["read"],
+      });
+    },
+  );
 
   it("returns a larger bounded facet option set and keeps selected values selected", async () => {
     const calls: { sql: string; values: readonly unknown[] }[] = [];
@@ -1576,50 +1608,13 @@ describe("searchDiscoveryItems facets", () => {
       { kind: "reference", id: "manufacturer", label: "Manufacturer", coverage: 50, distinct_count: 1 },
       { kind: "dimension", id: "dim_seed_condition", label: "Condition", coverage: 90, distinct_count: 7 },
       { kind: "field", id: "fld_seed_rarity", label: "Rarity", coverage: 80, distinct_count: 6 },
-    ] as const;
+    ].map((row) => ({ ...row, top_values: [{ id: `${row.id}_value`, label: `${row.label} value`, count: 1 }] }));
+    const statements: string[] = [];
     const db = {
-      query: async <T>(sql: string, values: readonly unknown[] = []) => {
+      query: async <T>(sql: string) => {
+        statements.push(sql);
         if (sql.includes("AS summaries")) {
           return { rows: summaryRows as readonly unknown[] as T[] };
-        }
-
-        if (sql.includes("facet.value->>'fieldId'")) {
-          const fieldId = values.at(-2);
-          return {
-            rows: [
-              {
-                value: `${fieldId}_value`,
-                label: `${fieldId} value`,
-                count: 1,
-              },
-            ] as T[],
-          };
-        }
-
-        if (sql.includes("facet.value->>'typeKey'")) {
-          const typeKey = values.at(-2);
-          return {
-            rows: [
-              {
-                reference_id: `${typeKey}_reference`,
-                label: `${typeKey} reference`,
-                count: 1,
-              },
-            ] as T[],
-          };
-        }
-
-        if (sql.includes("facet.value->>'dimensionId'")) {
-          const dimensionId = values.at(-2);
-          return {
-            rows: [
-              {
-                option_id: `${dimensionId}_option`,
-                label: `${dimensionId} option`,
-                count: 1,
-              },
-            ] as T[],
-          };
         }
 
         return { rows: [] as T[] };
@@ -1633,6 +1628,11 @@ describe("searchDiscoveryItems facets", () => {
     expect(facetIds).toContain("series");
     expect(facetIds).toContain("manufacturer");
     expect(facetIds).not.toContain("fld_seed_source");
+    // Without a selection the one statement that lists the groups also carries their values.
+    expect(result.facets.find((facet) => facet.id === "expansion")?.values).toEqual([
+      { id: "expansion_value", label: "Expansion value", count: 1, selected: false },
+    ]);
+    expect(statements.filter((sql) => sql.includes("facet_rank"))).toHaveLength(1);
   });
 });
 

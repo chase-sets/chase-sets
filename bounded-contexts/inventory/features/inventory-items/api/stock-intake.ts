@@ -14,6 +14,7 @@ import {
   getOrderedDimensions,
   isDimensionActive,
   parseSelectedOptionsInput,
+  readStoredSchema,
   type InventoryProductSchema,
   type InventorySelectedOptionEntry,
 } from "../integrations/catalog/versioning";
@@ -226,7 +227,9 @@ export function createStockIntakeServices(
       const cards = ids.flatMap((catalogItemId) => {
         const item = items.get(catalogItemId);
         if (item?.status !== "active") return [];
-        const choices = stockIntakeSelections(item.product_schema).map(({ option, selectedOptions }) => {
+        // A card whose stored choices cannot be read has no way to be counted in here, like one with two to make.
+        const selections = readStoredSchema(() => stockIntakeSelections(item.product_schema)) ?? [];
+        const choices = selections.map(({ option, selectedOptions }) => {
           const product = createInventoryProductDescriptor({
             catalogItemId,
             productSchema: item.product_schema,

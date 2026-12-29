@@ -1,5 +1,6 @@
 use serde::{Deserialize, Deserializer, de::Error};
 use serde_json::Value;
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use crate::response::ProjectionIssue;
 
@@ -10,6 +11,35 @@ pub(crate) fn json_column<'de, D: Deserializer<'de>>(value: D) -> Result<Value, 
         }
         value => Ok(value),
     }
+}
+
+/// A time as a reader has it: its milliseconds, or the text a JS Date has of them.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Moment {
+    Millis(i64),
+    Text(String),
+}
+
+impl Moment {
+    fn millis<E: Error>(self) -> Result<i64, E> {
+        let text = match self {
+            Self::Millis(millis) => return Ok(millis),
+            Self::Text(text) => text,
+        };
+        let at = OffsetDateTime::parse(&text, &Rfc3339).map_err(|_| E::custom("invalid time"))?;
+        i64::try_from(at.unix_timestamp_nanos().div_euclid(1_000_000))
+            .map_err(|_| E::custom("invalid time"))
+    }
+}
+
+pub fn moment<'de, D: Deserializer<'de>>(value: D) -> Result<i64, D::Error> {
+    Moment::deserialize(value)?.millis()
+}
+
+pub fn optional_moment<'de, D: Deserializer<'de>>(value: D) -> Result<Option<i64>, D::Error> {
+    let moment = Option::<Moment>::deserialize(value)?;
+    moment.map(Moment::millis).transpose()
 }
 
 pub fn reasons<'de, D: Deserializer<'de>>(value: D) -> Result<Vec<String>, D::Error> {
@@ -32,10 +62,7 @@ fn as_js_string(value: &Value) -> Option<String> {
         Value::String(text) => text.clone(),
         Value::Null => "null".to_owned(),
         Value::Bool(value) => value.to_string(),
-        Value::Number(number) => {
-            let value = number.as_str().parse::<f64>().ok()?;
-            ryu_js::Buffer::new().format(value).to_owned()
-        }
+        Value::Number(number) => ryu_js::Buffer::new().format(number.as_f64()?).to_owned(),
         Value::Object(fields) => {
             // A JSON property can shadow Object.prototype.toString but cannot be callable.
             if fields.contains_key("toString") {

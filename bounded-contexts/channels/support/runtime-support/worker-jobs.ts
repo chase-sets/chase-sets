@@ -144,6 +144,38 @@ export function createChannelsEbayListingLabelRunners({
   });
 }
 
+export function createChannelsEbayListingStockRunners({
+  services,
+}: Pick<WorkerJobInput<Readonly<{}>>, "services">): readonly WorkerRunner[] {
+  const channels = services.channels;
+  if (!isChannelsServices(channels) || !channels.ebayConnection?.enabled) return [];
+  const { ebayListingStock } = channels;
+  return createDurableJobLaneRunners({
+    workflowName: "channels.ebay-listing-stock",
+    laneCount: 1,
+    runLane: async () => ({
+      processed: await ebayListingStock.processStockLists(),
+      lastGlobalPosition: "0" as never,
+    }),
+  });
+}
+
+/** Notices what sellers changed on eBay itself. Off, no listing is looked at. */
+export function createChannelsEbayListingComparisonRunners({
+  services,
+  controlPlane,
+}: Pick<WorkerJobInput<Readonly<{}>>, "services" | "controlPlane">): readonly WorkerRunner[] {
+  const channels = services.channels;
+  if (!isChannelsServices(channels) || !channels.ebayConnection?.enabled || !channels.ebayOutsideChanges.enabled)
+    return [];
+  const { ebayOutsideChanges } = channels;
+  return [
+    createScheduledJobRunner("channels.ebay-listing-comparison", 60_000, controlPlane, () =>
+      ebayOutsideChanges.compareListings(),
+    ),
+  ];
+}
+
 type CreateChannelsOutboundRunnersConfig = Readonly<{ channelsOutboundOperationLaneCount: number; workerId: string }>;
 export function createChannelsOutboundRunners({
   services,

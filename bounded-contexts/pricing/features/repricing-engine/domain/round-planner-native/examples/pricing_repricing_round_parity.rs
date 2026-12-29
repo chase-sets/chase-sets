@@ -8,8 +8,10 @@ use std::{
 };
 
 use chase_sets_pricing_repricing_round_planner::{
-    ConditionSales, CurvePoint, ForecastCurve, ForecastStatus, GoalTrace, Policy, Refusal, Round,
-    forecasts, goals, guardrails, js, plan_round, reads_demand_curve, requires_goal_economics,
+    ConditionSales, CurvePoint, DemandCurve, Document, Economics, ForecastCurve, ForecastStatus,
+    GoalTrace, Policy, Refusal, Round, forecasts, goals, guardrails, js, plan_round,
+    preview::{PreviewCurve, PreviewListing, horizon_model, sweep, sweep_hash},
+    reads_demand_curve, requires_goal_economics,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -32,6 +34,21 @@ enum Request {
         status: ForecastStatus,
         curve: Option<Curve>,
     },
+    /// What a portfolio would list for under other horizons and hurdles.
+    Preview {
+        currency_code: String,
+        listings: Vec<Previewed>,
+        daily_return_hurdles: Vec<f64>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Previewed {
+    listing_id: String,
+    current_price_amount: String,
+    curve: Option<DemandCurve>,
+    economics: Option<Document<Economics>>,
 }
 
 #[derive(Deserialize)]
@@ -97,7 +114,40 @@ fn answer(request: Request) -> serde_json::Result<Value> {
                 Err(refusal) => json!({ "refused": refusal.to_string() }),
             }
         }
+        Request::Preview {
+            currency_code,
+            listings,
+            daily_return_hurdles,
+        } => preview(&currency_code, &listings, &daily_return_hurdles)
+            .unwrap_or_else(|refusal| json!({ "thrown": refusal.to_string() })),
     })
+}
+
+fn preview(currency: &str, listings: &[Previewed], hurdles: &[f64]) -> Result<Value, Refusal> {
+    let curves = listings
+        .iter()
+        .map(|own| own.curve.as_ref().map(PreviewCurve::new).transpose())
+        .collect::<Result<Vec<_>, _>>()?;
+    let listings = listings
+        .iter()
+        .zip(&curves)
+        .map(|(own, curve)| {
+            PreviewListing::new(
+                &own.listing_id,
+                &own.current_price_amount,
+                curve.as_ref(),
+                own.economics.as_ref(),
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let listings: Vec<_> = listings.iter().collect();
+    let model = horizon_model(&listings)?;
+    Ok(json!({
+        "samples": model.samples,
+        "kneeDays": model.knee_days,
+        "scenarios": sweep(&listings, hurdles)?,
+        "snapshotHash": sweep_hash(currency, &listings)?,
+    }))
 }
 
 fn plan(

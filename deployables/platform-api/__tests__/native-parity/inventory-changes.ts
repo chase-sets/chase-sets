@@ -13,6 +13,7 @@ import {
   cardAt,
   intake,
   metrics,
+  place,
   places,
   restock,
   returned,
@@ -23,6 +24,7 @@ import {
   turnaround,
   unspoken,
 } from "./inventory-reads";
+import { unlogged } from "./inventory-locations";
 import { costEvents, stockEvents } from "./inventory-receipts";
 import { card, cards, item, raw } from "./inventory-words";
 import * as reads from "./payments-reads";
@@ -31,22 +33,40 @@ const everywhere = async ({ databases }: Bench, sql: string, values: readonly un
   for (const side of sides) await databases.on(side, "inventory").query(sql, [...values]);
 };
 
+type Refused = Readonly<{ error: Readonly<{ code: string }> }>;
+type Counted = Readonly<{ cards: readonly Readonly<{ choices: readonly unknown[] }>[] }>;
+type Told = Readonly<{ selected_options?: unknown; product_summary?: unknown }>;
+type Listing = Readonly<{ action: Readonly<{ kind: string }> }>;
+type Listings = Readonly<{
+  items?: readonly Listing[];
+  review?: Readonly<{ needsYou: Readonly<{ items: readonly Listing[] }> }>;
+}>;
+
 /** Stored data nobody writes, pages nobody can count, and a seller without a single link. */
 export async function unread(bench: Bench) {
   const { compare, at } = bench;
   for (const [path, query, caller] of [
     [all, "limit=ten", "owner"],
+    [all, "limit=250.5", "owner"],
     [all, "offset=1.5", "owner"],
+    [all, "offset=9007199254740992", "owner"],
+    [files, "limit=0.5", "owner"],
     [files, "offset=Infinity", "owner"],
     [returns, "limit=2.5", "platform admin"],
+    [returns, "offset=-1.5", "platform admin"],
     [skuItems("group=excluded"), "limit=ten", "owner"],
+    [skuItems("group=needs-you"), "limit=1.9", "owner"],
+    [skuItems("group=excluded&cursor=x"), "limit=Infinity", "owner"],
   ] as const) {
     const [name, ask] = [`${path} by ${query}`, at(`${path}${path.includes("?") ? "&" : "?"}${query}`, caller)];
-    await compare.alone(name, "typescript", ask, "front", 500);
-    const { error } = (await compare.alone(name, "native", ask, "front", 400)).json<{ error: { code: string } }>();
-    compare.note(name, error.code === "invalid_query" ? null : `is refused as ${error.code}`);
+    const { native } = await compare.same(name, 400, ask);
+    const { code } = native.json<Refused>().error;
+    compare.note(name, code === "invalid_query" ? null : `is refused as ${code}`);
   }
-  await reads.unread(bench, "a card that cannot be counted in", at(intake(cards.misshapen), "owner"), 500);
+  const counting = "a card that cannot be counted in, beside one that can";
+  const { native: counted } = await compare.same(counting, 200, at(intake(cards.misshapen, cards.plain), "owner"));
+  const ways = () => counted.json<Counted>().cards.map((one) => one.choices.length);
+  reads.expected(bench, counting, counted, ways, [0, 1]);
 
   const stock = (of: number, options: string) =>
     everywhere(
@@ -58,12 +78,33 @@ export async function unread(bench: Bench) {
     ["stock", at(all, "stranger")],
     ["an item", at(single(items.ofStranger), "stranger")],
   ] as const;
-  for (const [of, options] of [
-    [cards.misshapen, JSON.stringify(raw)],
-    [cards.whole, "[null]"],
+  const [form] = raw;
+  for (const [of, options, right] of [
+    [cards.misshapen, JSON.stringify(raw), [raw, null]],
+    [cards.whole, "[null]", [[], null]],
+    [
+      cards.whole,
+      JSON.stringify([
+        7,
+        { ...form, more: 1 },
+        { dimensionId: "condition" },
+        { dimensionId: "condition", optionId: 1 },
+      ]),
+      [[form], "Form: Raw"],
+    ],
+    [cards.whole, JSON.stringify({ form: "raw" }), [[], null]],
   ] as const) {
     await stock(of, options);
-    for (const [name, ask] of asks) await reads.unread(bench, `${name} whose options are ${options}`, ask, 500);
+    for (const [name, ask] of asks) {
+      const title = `${name} of card ${of} whose options are ${options}`;
+      const { native } = await compare.same(title, 200, ask);
+      const told = () => {
+        const { items: [listed] = [], ...one } = native.json<Told & Readonly<{ items?: readonly Told[] }>>();
+        const { selected_options, product_summary } = listed ?? one;
+        return [selected_options, product_summary];
+      };
+      reads.expected(bench, title, native, told, right);
+    }
   }
   await stock(cards.whole, JSON.stringify(raw));
   for (const [name, ask] of asks) await compare.same(`${name} that can be read again`, 200, ask);
@@ -119,8 +160,15 @@ export async function unread(bench: Bench) {
         dimension_id = 'form', question_options = '["raw"]' WHERE account_id = $2`,
     [card(cards.misshapen), accounts.stranger],
   );
-  for (const path of [skus, skuItems("group=needs-you")])
-    await reads.unread(bench, `${path} of a card that cannot be read`, at(path, "stranger"), 500);
+  for (const path of [skus, skuItems("group=needs-you")]) {
+    const name = `${path} of a card that cannot be read`;
+    const { native } = await compare.same(name, 200, at(path, "stranger"));
+    const actions = () => {
+      const { review, items = review?.needsYou.items } = native.json<Listings>();
+      return items?.map((one) => one.action.kind);
+    };
+    reads.expected(bench, name, native, actions, ["ignore"]);
+  }
   await everywhere(
     bench,
     `UPDATE inventory_channel_sku_links SET state = 'excluded', reason = 'language-not-in-catalog', catalog_item_id = NULL,
@@ -221,7 +269,6 @@ export async function relayed(bench: Bench) {
     ["an item that is added", 401, at(all, "nobody", post)],
     ["stock that is counted in", 401, at("/stock-intake", "nobody", post)],
     ["a hold", 401, at("/holds", "nobody", post)],
-    ["a place that is added", 401, at(places, "nobody", post)],
     ["a file that is sent", 401, at(files, "nobody", post)],
     ["a file for a seller to fill in", 200, at(`${files}/templates/native-csv`, "owner")],
     ["a seller's stock as a file", 200, at(`${files}/exports/native-csv`, "stranger")],
@@ -247,13 +294,17 @@ export async function relayed(bench: Bench) {
     },
   );
 
-  await bench.restart({ PLATFORM_API_NATIVE_EXCEPT: "GET /api/inventory/items" });
+  await bench.restart({
+    PLATFORM_API_NATIVE_EXCEPT: "GET /api/inventory/items,POST /api/inventory/storage-locations",
+  });
   await compare.same("handed back", 200, at(all, "owner"), relay);
+  await compare.same("a change handed back", 400, at(places, "owner", post), relay);
+  await compare.same("a change not handed back", 400, at(place(1), "owner", { method: "PATCH", body: {} }));
   await compare.same("not handed back", 200, at(single(items.held), "owner"));
   await bench.restart();
 }
 
-/** Nothing has been written, and nothing private is in what the native host tells others. */
+/** Both sides hold the same, and nothing private is in what the native host tells others. */
 export async function stored({ compare, databases, fixture, hosts }: Bench) {
   for (const [table, key] of [
     ["inventory_items", "item_id"],
@@ -281,6 +332,7 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["inventory_turnaround_receipt_entries", "entry_id"],
     ["inventory_turnaround_listing_states", "event_id"],
     ["event_store_events", "global_position"],
+    ["event_store_streams", "stream_id"],
   ] as const) {
     const on = (side: Side) => databases.on(side, "inventory");
     const rows = await compare.rows(table, on, `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${key}`);
@@ -289,9 +341,10 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
   for (const [name, text, word] of [
     ["the logs", hosts.logs(), "HTTP request completed."],
     ["what was exported", hosts.exported(), "/api/inventory/import-batches/{id}"],
+    ["what was exported of changes", hosts.exported(), "/api/inventory/storage-locations/{id}"],
   ] as const) {
     compare.note(name, text.includes(word) ? null : `do not hold ${word}`);
-    for (const secret of [...fixture.secrets, ...unspoken])
+    for (const secret of [...fixture.secrets, ...unspoken, ...unlogged])
       compare.note(name, text.includes(secret) ? `hold ${secret.slice(0, 12)}` : null);
   }
 }

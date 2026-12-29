@@ -4,9 +4,12 @@ import { createNoopCommercialTermsResolver } from "@chase-sets/commercial-terms/
 import type { PricingHostPorts } from "@chase-sets/pricing/server";
 import { MARKETPLACE_LABEL_POSTAGE_POLICY_VERSION } from "@chase-sets/settlement/server";
 import type { BcApiModule, BcEventSubscription } from "@chase-sets/bounded-context-module";
+import { CRITICAL_READ_CONSISTENCY_ROUTE_TUNING } from "@chase-sets/platform-runtime/critical-read-routes";
 import {
   buildProjectionInterestIndex,
   lookupProjectionInterests,
+  resolveProjectionRouteDependencies,
+  type ProjectionRouteDependency,
 } from "@chase-sets/platform-runtime/projection-interest-index";
 import { listProjectionInterestOverridesForPushMigration } from "@chase-sets/platform-runtime/projection-push-migration";
 import {
@@ -22,6 +25,8 @@ import {
 } from "@chase-sets/platform-runtime/worker";
 import { describe, expect, it } from "vitest";
 import { workerContextRegistry } from "../src/context-registry";
+import { readsFirst } from "../src/native-group-order";
+import { NATIVE_SHARED_GROUPS, type NativeSharedGroupName } from "../src/native-shared-groups";
 import {
   assertWorkerAssembly,
   assertWorkerMembership,
@@ -123,7 +128,83 @@ const NOTIFICATIONS_FULFILLMENT_TARGET = {
   eventTypes: ["fulfillment.shipment.dispatched", "fulfillment.shipment.delivered"],
 } as const;
 
+// Two reactions that a read waits for without declaring it, each with the group that shows what it did.
+const SHOWN_BY = { "reserve-outcome": "payment-orders", "payment-capture": "order-page" } as const;
+
 describe("platform worker projection wake interest graph", () => {
+  it("gives the native groups that reads wait for their first turns before the others", () => {
+    const { projectionGroups } = createPlatformWorkerHost();
+    const names = (Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[]).filter((name) => !(name in SHOWN_BY));
+    const order = readsFirst(names, projectionGroups, workerContextRegistry);
+
+    // The API's own reading of what each route waits for. It throws for a declaration that names no group.
+    const waits = resolveProjectionRouteDependencies(
+      workerContextRegistry.flatMap(({ contextName, module }) =>
+        module.apiMounts.map((mount) => ({ ...mount, contextName, contextMountOrdinal: 1, router: undefined })),
+      ),
+      projectionGroups,
+    );
+    const awaited = (dependencies: readonly ProjectionRouteDependency[]) =>
+      names.filter((name) =>
+        dependencies.some(
+          ({ targetContextName, projectionName }) =>
+            targetContextName === NATIVE_SHARED_GROUPS[name].targetContextName &&
+            projectionName === NATIVE_SHARED_GROUPS[name].projectionName,
+        ),
+      );
+    const critical = CRITICAL_READ_CONSISTENCY_ROUTE_TUNING.map(({ mountPath, routePath }) => {
+      const groups = awaited(waits.filter((wait) => wait.mountPath === mountPath && wait.routePath === routePath));
+      expect(groups, mountPath + routePath).not.toEqual([]);
+      return groups;
+    });
+    const first = new Set(critical.flat());
+    const other = awaited(waits).filter((name) => !first.has(name));
+    expect(other.length).toBeGreaterThan(0);
+    // The routes' own order, then each group where it is listed.
+    expect(order).toEqual([...first, ...other, ...names.filter((name) => !first.has(name) && !other.includes(name))]);
+    expect(first).toContain("cart");
+    expect(first).toContain("checkout-session");
+  });
+
+  it("gives a reaction its first turn right before the group that shows what it did", () => {
+    const { projectionGroups } = createPlatformWorkerHost();
+    const order = (names: readonly NativeSharedGroupName[]) =>
+      readsFirst(names, projectionGroups, workerContextRegistry);
+    const names = Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[];
+    const all = order(names);
+    for (const [reaction, shown] of Object.entries(SHOWN_BY)) {
+      expect(all[all.indexOf(shown) - 1]).toBe(reaction);
+      // Without that group it still goes before those that no read waits for.
+      expect(order(["allocation", reaction as keyof typeof SHOWN_BY, "cart"])).toEqual([
+        "cart",
+        reaction,
+        "allocation",
+      ]);
+    }
+    // They move no other group, and a worker that lists neither keeps its order.
+    const others = names.filter((name) => !(name in SHOWN_BY));
+    expect(all).toHaveLength(names.length);
+    expect(all.filter((name) => !(name in SHOWN_BY))).toEqual(order(others));
+  });
+
+  it("starts every native group, whatever the reads declare", () => {
+    const { projectionGroups } = createPlatformWorkerHost();
+    const listed = ["offer-accept", "cart"] as const;
+    expect(readsFirst(listed, projectionGroups, workerContextRegistry)).toEqual(["cart", "offer-accept"]);
+    // Neither a group this worker does not compose nor a declaration that names no group matters.
+    expect(readsFirst(listed, [], workerContextRegistry)).toEqual(listed);
+    const { mountPath, routePath } = CRITICAL_READ_CONSISTENCY_ROUTE_TUNING[0]!;
+    const dependencies = [{ projectionName: "no-projection" }, { readModelTable: "no_table" }];
+    const mount = {
+      mountPath,
+      kind: "primary",
+      requiresAuth: true,
+      readFreshnessRoutes: [{ routePath, dependencies }],
+    } as const;
+    const contexts = [{ contextName: "checkout", module: { apiMounts: [mount] } }];
+    expect(readsFirst(listed, projectionGroups, contexts)).toEqual(listed);
+  });
+
   it("isolates channel records from every manifest-declared shipment consumer", () => {
     const runtime = createPlatformWorkerHost();
     const index = buildPlatformWorkerProjectionWakeRelayInterestIndex();

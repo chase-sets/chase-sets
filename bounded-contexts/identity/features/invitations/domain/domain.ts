@@ -1,4 +1,5 @@
 import type { AggregateDecider, AggregateEvolver, DomainEvent } from "@chase-sets/event-core";
+import { isIsoInstant } from "@chase-sets/primitives/iso-utc-timestamp";
 import type { AccountId, InvitationId, UserId } from "@chase-sets/primitives/typed-ids";
 import {
   EMPTY_EVENT_DATA,
@@ -119,6 +120,7 @@ export const decideInvitation: AggregateDecider<InvitationState, InvitationComma
     case "CreateInvitation":
       assert(state.id === null, "Invitation has already been created.");
       assertRoleAssignmentAllowed(command.roleKey, command.assignmentAuthority);
+      assertInvitationExpiry(command.expiresAt);
       return [
         {
           type: "identity.invitation.created",
@@ -133,6 +135,7 @@ export const decideInvitation: AggregateDecider<InvitationState, InvitationComma
       ];
     case "ResendInvitation":
       requirePendingInvitation(state);
+      assertInvitationExpiry(command.expiresAt);
       return [
         {
           type: "identity.invitation.resent",
@@ -143,7 +146,7 @@ export const decideInvitation: AggregateDecider<InvitationState, InvitationComma
       requirePendingInvitation(state);
       assert(command.tokenHash.trim().length > 0, "Invitation acceptance token hash is required.");
       assert(command.expiresAt.trim().length > 0, "Invitation acceptance token expiry is required.");
-      assert(!Number.isNaN(Date.parse(command.expiresAt)), "Invitation acceptance token expiry is invalid.");
+      assert(isIsoInstant(command.expiresAt), "Invitation acceptance token expiry is invalid.");
       assert(
         state.expiresAt === null || Date.parse(command.expiresAt) <= Date.parse(state.expiresAt),
         "Invitation acceptance token cannot outlive the invitation.",
@@ -218,6 +221,10 @@ export const evolveInvitation: AggregateEvolver<InvitationState, InvitationEvent
       return assertNever(event);
   }
 };
+
+function assertInvitationExpiry(expiresAt: string) {
+  assert(isIsoInstant(expiresAt), "Invitation expiry must be an ISO timestamp.");
+}
 
 function requirePendingInvitation(state: InvitationState) {
   assert(state.id !== null, "Invitation must be created first.");

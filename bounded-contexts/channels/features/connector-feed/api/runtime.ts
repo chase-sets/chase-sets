@@ -11,7 +11,6 @@ import { tcgplayerSellerAccountClosed } from "../../tcgplayer-orders/read-model/
 import { parseTypedId } from "@chase-sets/primitives/typed-ids";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import {
-  createPostgresEventStore,
   withPgTransaction,
   type PgQueryable,
   type PgTransactionalPool,
@@ -26,7 +25,11 @@ import {
 } from "../../../support/request-support/connector-oauth";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { channelConnectionEventCodec } from "../../connections/domain/codec";
-import { createConnectionEpochs, type ConnectionEpochs } from "../../connections/api/owner-epochs";
+import {
+  createChannelsEventStore,
+  createConnectionEpochs,
+  type ConnectionEpochs,
+} from "../../connections/api/owner-epochs";
 import { loadOwned } from "../../connections/api/runtime";
 import type { EbayConnectionServices } from "../../ebay-connection/api/runtime";
 import {
@@ -61,7 +64,12 @@ type PairingRow = {
   grant_id: string | null;
 };
 type ConnectionQuery = Readonly<{ accountId: string; connectionId: string }>;
-type Seller = Readonly<{ userId: string; accountId: string; permissions: readonly string[] }>;
+type Seller = Readonly<{
+  userId: string;
+  accountId: string;
+  permissions: readonly string[];
+  authenticatedAt?: string | null;
+}>;
 type Identify = (identity: ConnectorIdentity) => void;
 const ignoreIdentity: Identify = () => {};
 
@@ -99,7 +107,7 @@ export function createConnectorFeedRuntime(
       await deps.beforeConnectionLock?.(db, checked);
       const streamId = `channels.connection-${checked.connectionId}`;
       await db.query("SELECT stream_id FROM event_store_streams WHERE stream_id = $1 FOR UPDATE", [streamId]);
-      const reader = createPostgresEventStore({
+      const reader = createChannelsEventStore({
         pool: { query: db.query.bind(db), connect: deps.db.connect.bind(deps.db) },
       });
       const events = await readCompleteStream(reader, { streamId });
@@ -153,7 +161,7 @@ export function createConnectorFeedRuntime(
     revision: number,
     grantId: string | null,
   ) {
-    const reader = createPostgresEventStore({
+    const reader = createChannelsEventStore({
       pool: { query: db.query.bind(db), connect: deps.db.connect.bind(deps.db) },
     });
     const connectionEvents = await readCompleteStream(reader, {
@@ -370,6 +378,7 @@ export function createConnectorFeedRuntime(
           code_challenge_method: body.code_challenge_method,
         },
         { ...target, pairingId: pairing.pairing_id, userId: seller.userId },
+        seller.authenticatedAt ?? null,
       );
       const updated = await db.query(
         `UPDATE channel_connector_pairings SET state = 'paired', code_hash = NULL,
