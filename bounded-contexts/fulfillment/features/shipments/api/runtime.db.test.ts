@@ -629,6 +629,8 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
         postageProviderMode: "test",
         postageProviderShipmentId: "eps_shipment",
         postageProviderLabelId: "label_shipment",
+        postageAmountCents: 499,
+        postageCurrency: "USD",
         attachedAt: "2026-09-10T00:00:40.000Z",
       },
       { type: "DispatchShipment", dispatchedAt: "2026-09-10T00:00:50.000Z" },

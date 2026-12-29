@@ -603,13 +603,11 @@ CREATE TABLE IF NOT EXISTS fulfillment_postage_provider_events (
   ,claim_token text NULL
   ,claim_generation integer NOT NULL DEFAULT 0
   ,claim_expires_at timestamptz NULL
-  ,event_json jsonb NULL
 );
 
 ALTER TABLE fulfillment_postage_provider_events
   ADD COLUMN IF NOT EXISTS subject_kind text NULL,
-  ADD COLUMN IF NOT EXISTS subject_id text NULL,
-  ADD COLUMN IF NOT EXISTS event_json jsonb NULL;
+  ADD COLUMN IF NOT EXISTS subject_id text NULL;
 
 CREATE INDEX IF NOT EXISTS fulfillment_postage_provider_events_received_idx
   ON fulfillment_postage_provider_events (received_at DESC);
@@ -709,6 +707,14 @@ export const fulfillmentShipmentSchemaMigrations: readonly BcSchemaMigration[] =
     statements: [
       fulfillmentPostageLabelOperationsReturnLabelKindSql,
       fulfillmentPostageLabelOperationsReturnLabelKindValidationSql,
+    ],
+  },
+  {
+    migrationId: "20261229_fulfillment_carrier_event_json",
+    description: "Keep each carrier event as it was read, so one that found no shipment can be tried again.",
+    statements: [
+      "SET lock_timeout = '5s'",
+      "ALTER TABLE fulfillment_postage_provider_events ADD COLUMN IF NOT EXISTS event_json jsonb NULL",
     ],
   },
 ];
