@@ -137,10 +137,10 @@ export async function supersedeLegacyScheduleIfActive(
       marketplaceSalesFeeFixedAmount: string;
       shippingAllowancePercentageBps: number;
     };
-    effective_from: string;
-    effective_until: string | null;
+    effective_from: string | Date;
+    effective_until: string | Date | null;
   }>(
-    `SELECT status, value, effective_from::text, effective_until::text
+    `SELECT status, value, effective_from, effective_until
      FROM platform_policy_documents
      WHERE document_id = $1`,
     [input.scheduleId],
@@ -157,8 +157,8 @@ export async function supersedeLegacyScheduleIfActive(
     {
       value: current.value,
       status: "inactive",
-      effectiveFrom: current.effective_from,
-      effectiveUntil: current.effective_until,
+      effectiveFrom: new Date(current.effective_from).toISOString(),
+      effectiveUntil: current.effective_until === null ? null : new Date(current.effective_until).toISOString(),
       actorUserId: identitySeedIds.support.userId,
     },
     context,

@@ -37,7 +37,9 @@ import {
   listPolicyDocumentHistory,
   listPolicyRegistry,
 } from "@chase-sets/platform-policy/queries";
+import { replacePolicyDocument } from "@chase-sets/platform-policy/replacement";
 import { createPolicyResolver, type ResolvedPolicy } from "@chase-sets/platform-policy/resolver";
+import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import {
   type LegacyCommercialTermsPolicyEvent,
   upcastLegacyAgreementCreated,
@@ -253,6 +255,7 @@ export type CommercialTermsPolicyRuntime = Readonly<{
     params: Omit<CreatePolicyDocumentParams<Value>, "documentId">,
     context: EventStoreContext,
   ) => Promise<{ documentId: string; version: number }>;
+  replacePolicyDocument: PolicyRuntime["replacePolicyDocument"];
   revisePolicyDocument: <Value>(
     definition: PolicyDefinition<Value>,
     documentId: string,
@@ -437,6 +440,7 @@ export function createCommercialTermsPolicyRuntime(
       const result = await commandHandler({ streamId: policyDocumentStreamId(documentId), command, context });
       return { documentId, version: result.version };
     },
+    replacePolicyDocument: (definition, params, context) => replacePolicyDocument(deps, definition, params, context),
     async revisePolicyDocument(definition, documentId, params, context) {
       await assertNoActiveOverlap(deps.db, {
         policyKey: definition.policyKey,

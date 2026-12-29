@@ -81,6 +81,18 @@ function optionalTimestampToIso(value: DatabaseTimestamp | null): string | null 
   return value === null ? null : timestampToIso(value);
 }
 
+/** The driver gives a `timestamptz` as a `Date`. A policy command takes text only. */
+function withIsoTimes<Row extends Pick<PolicyRegistryRow, "effective_from" | "effective_until" | "updated_at">>(
+  row: Row,
+): Row {
+  return {
+    ...row,
+    effective_from: timestampToIso(row.effective_from),
+    effective_until: optionalTimestampToIso(row.effective_until),
+    updated_at: timestampToIso(row.updated_at),
+  };
+}
+
 function normalizeActivePolicyDocumentRow(
   row: ActivePolicyDocumentDatabaseRow,
 ): PolicyDocumentRow & Readonly<{ stream_version: string }> {
@@ -110,6 +122,61 @@ export async function listActivePolicyDocuments(db: PgQueryable, policyKey: stri
   return result.rows.map(normalizeActivePolicyDocumentRow);
 }
 
+export type ActivePolicyWindow = Readonly<{
+  documentId: string;
+  value: unknown;
+  effectiveFrom: string;
+  effectiveUntil: string | null;
+  streamVersion: number;
+}>;
+
+/**
+ * The policy's active documents, and how many of its recorded revisions were active. That count only grows, and it
+ * grows with every document put in force. Both come from one statement, so they describe the same moment.
+ */
+export async function readActivePolicyWindows(
+  db: PgQueryable,
+  policyKey: string,
+): Promise<Readonly<{ activeRevisions: string; windows: readonly ActivePolicyWindow[] }>> {
+  const result = await db.query<
+    Readonly<{
+      active_revisions: string;
+      document_id: string | null;
+      value: unknown;
+      effective_from: DatabaseTimestamp;
+      effective_until: DatabaseTimestamp | null;
+      stream_version: string;
+    }>
+  >(
+    `SELECT revisions.active_revisions, document.document_id, document.value, document.effective_from,
+            document.effective_until, document.stream_version::text
+     FROM (
+       SELECT count(*)::text AS active_revisions
+       FROM platform_policy_document_history
+       WHERE policy_key = $1 AND status = 'active'
+     ) AS revisions
+     LEFT JOIN platform_policy_documents AS document
+       ON document.policy_key = $1 AND document.status = 'active'`,
+    [policyKey],
+  );
+  return {
+    activeRevisions: result.rows[0]?.active_revisions ?? "0",
+    windows: result.rows.flatMap((row) =>
+      row.document_id === null
+        ? []
+        : [
+            {
+              documentId: row.document_id,
+              value: row.value,
+              effectiveFrom: timestampToIso(row.effective_from),
+              effectiveUntil: optionalTimestampToIso(row.effective_until),
+              streamVersion: Number(row.stream_version),
+            },
+          ],
+    ),
+  };
+}
+
 export async function getPolicyDocument(db: PgQueryable, documentId: string) {
   const result = await db.query<PolicyDocumentRow>(
     `SELECT ${policyDocumentColumns} FROM platform_policy_documents
@@ -122,7 +189,8 @@ export async function getPolicyDocument(db: PgQueryable, documentId: string) {
   }
 
   return {
-    ...document,
+    ...withIsoTimes(document),
+    created_at: timestampToIso(document.created_at),
     history: await listPolicyDocumentHistory(db, documentId),
   };
 }
@@ -147,7 +215,12 @@ export async function listPolicyDocumentHistory(db: PgQueryable, documentId: str
     [documentId],
   );
 
-  return result.rows;
+  return result.rows.map((row) => ({
+    ...row,
+    effective_from: timestampToIso(row.effective_from),
+    effective_until: optionalTimestampToIso(row.effective_until),
+    recorded_at: timestampToIso(row.recorded_at),
+  }));
 }
 
 export async function findOverlappingActivePolicyDocument(db: PgQueryable, params: PolicyDocumentWindowCheck) {
@@ -187,5 +260,5 @@ export async function listPolicyRegistry(db: PgQueryable) {
      ORDER BY policy_key, effective_from DESC, updated_at DESC`,
   );
 
-  return result.rows;
+  return result.rows.map(withIsoTimes);
 }

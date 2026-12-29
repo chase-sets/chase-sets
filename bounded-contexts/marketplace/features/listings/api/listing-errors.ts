@@ -1,4 +1,5 @@
 import { t } from "@chase-sets/localization";
+import { PlatformPolicyDomainError } from "@chase-sets/platform-policy/domain";
 import { TypedIdBoundaryDomainError } from "@chase-sets/http/typed-id";
 import { MarketplaceListingDomainError } from "../domain/listing-error";
 import { MarketplaceListingBulkPriceUpdatePolicyError } from "../domain/bulk-price-update-policy";
@@ -87,7 +88,8 @@ function classifyListingError(error: unknown): ListingErrorCode | null {
       : error.code === "attempt_conflict"
         ? "attempt-conflict"
         : "attempt-history-incomplete";
-  if (error instanceof MarketplaceListingGatePolicyError) return "listing-gate-policy-invalid";
+  if (error instanceof MarketplaceListingGatePolicyError || error instanceof PlatformPolicyDomainError)
+    return "listing-gate-policy-invalid";
   if (error instanceof MarketplaceListingEvidenceIncompleteError) return "evidence-incomplete";
   if (error instanceof MarketplaceSalesFeeQuoteStaleError) return "fee-quote-stale";
   return null;

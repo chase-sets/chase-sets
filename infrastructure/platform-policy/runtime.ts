@@ -46,6 +46,7 @@ import {
   listPolicyDocumentHistory,
   listPolicyRegistry,
 } from "./queries";
+import { replacePolicyDocument, type ReplacePolicyDocumentParams } from "./replacement";
 import { createPolicyResolver, type ResolvedPolicy } from "./resolver";
 /**
  * Policy document streams are keyed by document id under this fixed,
@@ -77,7 +78,10 @@ export type PolicyRuntimeDeps = Readonly<{
   commitSourceContextName?: string;
 }>;
 
-export type PolicyConsoleWritePort = Pick<PolicyRuntime, "createPolicyDocument" | "resolvePolicy"> &
+export type PolicyConsoleWritePort = Pick<
+  PolicyRuntime,
+  "createPolicyDocument" | "replacePolicyDocument" | "resolvePolicy"
+> &
   Readonly<{
     revisePolicyDocument: <Value>(
       definition: PolicyDefinition<Value>,
@@ -107,6 +111,8 @@ function isPolicyConsoleWritePort(value: unknown): value is PolicyConsoleWritePo
     typeof value === "object" &&
     "createPolicyDocument" in value &&
     typeof value.createPolicyDocument === "function" &&
+    "replacePolicyDocument" in value &&
+    typeof value.replacePolicyDocument === "function" &&
     "revisePolicyDocument" in value &&
     typeof value.revisePolicyDocument === "function" &&
     "resolvePolicy" in value &&
@@ -127,6 +133,8 @@ export function lazyPolicyConsoleWritePort(
   return {
     createPolicyDocument: (definition, params, context) =>
       requirePolicies().createPolicyDocument(definition, params, context),
+    replacePolicyDocument: (definition, params, context) =>
+      requirePolicies().replacePolicyDocument(definition, params, context),
     revisePolicyDocument: (definition, documentId, params, context) =>
       requirePolicies().revisePolicyDocument(definition, documentId, params, context),
     resolvePolicy: (definition, params) => requirePolicies().resolvePolicy(definition, params),
@@ -188,6 +196,15 @@ export type PolicyRuntime = Readonly<{
     definition: PolicyDefinition<Value>,
     documentId: string,
     params: Omit<CreatePolicyDocumentParams<Value>, "documentId">,
+    context: EventStoreContext,
+  ) => Promise<{ documentId: string; version: number }>;
+  /**
+   * Stores a new document and ends the one it replaces in one append, after
+   * every check. See `replacePolicyDocument` in `replacement.ts`.
+   */
+  replacePolicyDocument: <Value>(
+    definition: PolicyDefinition<Value>,
+    params: ReplacePolicyDocumentParams<Value>,
     context: EventStoreContext,
   ) => Promise<{ documentId: string; version: number }>;
   /**
@@ -451,6 +468,7 @@ export function createPolicyRuntime(deps: PolicyRuntimeDeps): PolicyRuntime {
       });
       return { documentId, version: result.version };
     },
+    replacePolicyDocument: (definition, params, context) => replacePolicyDocument(deps, definition, params, context),
     async revisePolicyDocument(definition, documentId, params, context, options) {
       const command = buildRevisePolicyDocumentCommand(definition, params);
       await assertNoActiveOverlap({

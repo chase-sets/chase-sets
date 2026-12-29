@@ -164,6 +164,13 @@ export async function getPostagePolicy(db: PgQueryable, policyId: string): Promi
   };
 }
 
+export async function listUnretiredPostagePolicyIds(db: PgQueryable): Promise<readonly string[]> {
+  const result = await db.query<{ policy_id: string }>(
+    "SELECT policy_id FROM ordering_postage_policy_pages WHERE status <> 'retired' ORDER BY policy_id",
+  );
+  return result.rows.map((row) => row.policy_id);
+}
+
 export async function getActivePostagePolicy(db: PgQueryable, effectiveAt = new Date().toISOString()) {
   const result = await db.query<PostagePolicyRow>(
     `${selectPostagePolicySql}

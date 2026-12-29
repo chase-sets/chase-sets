@@ -47,16 +47,17 @@ const draft: ListingEvidencePolicyValue = {
 /** The policy documents the runtime reads: the draft, and an active policy with no rules. */
 function policies(): PolicyRuntime {
   return {
-    async getPolicyDocument(documentId: string) {
-      if (documentId !== "pol_draft") return null;
+    async readPolicyDocumentState(documentId: string) {
       return {
-        document_id: "pol_draft",
-        policy_key: marketplaceListingEvidencePolicy.policyKey,
-        value: draft,
-        status: "inactive",
-        effective_from: "2026-07-13T00:00:00.000Z",
-        effective_until: null,
-        history: [{ history_id: "1" }],
+        state: {
+          documentId,
+          policyKey: marketplaceListingEvidencePolicy.policyKey,
+          value: draft,
+          status: "inactive",
+          effectiveFrom: "2026-07-13T00:00:00.000Z",
+          effectiveUntil: null,
+        },
+        version: 1,
       };
     },
     async resolvePolicy() {

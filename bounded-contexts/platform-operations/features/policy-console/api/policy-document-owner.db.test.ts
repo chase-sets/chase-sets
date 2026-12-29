@@ -181,4 +181,99 @@ describeDb("a policy document belongs to one policy", () => {
     await project();
     await expect(policies.resolvePolicy(supportDeadlinePolicy)).resolves.toMatchObject({ documentId: deadlines });
   });
+
+  it.each([
+    ["ends the policy in force and stores the scheduled one in one write", "active"],
+    ["ends the policy in force and stores a switched-off one in one write", "inactive"],
+  ])("%s", async (_label, status) => {
+    const effectiveFrom = new Date(Date.now() + 86_400_000).toISOString();
+    const response = await send("POST", `/console/${supportDeadlinePolicy.policyKey}/revisions`, {
+      ...window,
+      status,
+      effectiveFrom,
+      value: supportDeadlinePolicy.defaultValue,
+    });
+    const body = (await response.json()) as { id: string };
+    expect([response.status, body]).toEqual([201, { id: body.id, version: 1, scheduled: true }]);
+    expect(await events()).toHaveLength(3);
+
+    // Not shown yet, so a second one would be scheduled over a policy nobody has seen.
+    const again = await send("POST", `/console/${supportDeadlinePolicy.policyKey}/revisions`, {
+      ...window,
+      effectiveFrom,
+      value: supportDeadlinePolicy.defaultValue,
+    });
+    expect(again.status).toBe(400);
+    expect(await events()).toHaveLength(3);
+
+    await project();
+    const { rows } = await db().query(
+      "SELECT document_id, status, effective_from, effective_until FROM platform_policy_documents ORDER BY effective_from",
+    );
+    expect(rows).toEqual([
+      {
+        document_id: deadlines,
+        status: "active",
+        effective_from: new Date(window.effectiveFrom),
+        effective_until: new Date(effectiveFrom),
+      },
+      { document_id: body.id, status, effective_from: new Date(effectiveFrom), effective_until: null },
+    ]);
+  });
+
+  it.each([
+    ["a value outside the policy's bounds", { value: { nonsense: true } }],
+    ["a time another active document covers", { effectiveFrom: "2099-06-01T00:00:00.000Z" }],
+  ])("leaves the policy in force as it was when it refuses %s", async (_label, refused) => {
+    await policies.revisePolicyDocument(
+      supportDeadlinePolicy,
+      deadlines,
+      {
+        ...window,
+        effectiveUntil: "2099-01-01T00:00:00.000Z",
+        value: supportDeadlinePolicy.defaultValue,
+        actorUserId: "usr_admin",
+      },
+      context,
+    );
+    await project();
+    await policies.createPolicyDocument(
+      supportDeadlinePolicy,
+      {
+        ...window,
+        effectiveFrom: "2099-01-01T00:00:00.000Z",
+        value: supportDeadlinePolicy.defaultValue,
+        actorUserId: "usr_admin",
+      },
+      context,
+    );
+    await project();
+    const before = await events();
+    const response = await send("POST", `/console/${supportDeadlinePolicy.policyKey}/revisions`, {
+      ...window,
+      effectiveFrom: "2098-01-01T00:00:00.000Z",
+      effectiveUntil: "2098-02-01T00:00:00.000Z",
+      value: supportDeadlinePolicy.defaultValue,
+      ...refused,
+      ...("effectiveFrom" in refused ? { effectiveUntil: null } : {}),
+    });
+    expect(response.status).toBe(400);
+    expect(await events()).toEqual(before);
+  });
+
+  it("answers a document's times as text", async () => {
+    const response = await app.request(`/console/${supportDeadlinePolicy.policyKey}/documents/${deadlines}`);
+    await expect(response.json()).resolves.toMatchObject({ effective_from: window.effectiveFrom });
+    const document = await policies.getPolicyDocument(deadlines);
+    expect(document).toMatchObject({
+      effective_from: window.effectiveFrom,
+      effective_until: null,
+      created_at: expect.any(String),
+      updated_at: expect.any(String),
+      history: [{ effective_from: window.effectiveFrom, effective_until: null, recorded_at: expect.any(String) }],
+    });
+    await expect(policies.listPolicyRegistry()).resolves.toMatchObject([
+      { effective_from: window.effectiveFrom, effective_until: null, updated_at: expect.any(String) },
+    ]);
+  });
 });
