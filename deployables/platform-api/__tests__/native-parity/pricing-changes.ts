@@ -51,9 +51,9 @@ export async function policies(bench: Bench) {
       [job("done"), "owner"],
       [job("done"), "nobody"],
       [job("done"), "viewer"],
-      [`/template.csv`, "nobody"],
-      [`/results.csv`, "owner"],
-      [`/results.csv`, "nobody"],
+      [`${bulk}/template.csv`, "nobody"],
+      [`${job("done")}/results.csv`, "owner"],
+      [`${job("done")}/results.csv`, "nobody"],
     ] as const satisfies readonly (readonly [string, CallerName])[]) {
       const name = `${path} of ${caller} ${when}`;
       const incumbent = await compare.alone(name, "typescript", at(path, caller), "front", 404);
@@ -70,9 +70,9 @@ export async function policies(bench: Bench) {
       [job("done"), "owner", 200],
       [job("done"), "nobody", 401],
       [job("done"), "viewer", 403],
-      [`/template.csv`, "nobody", 200],
-      [`/results.csv`, "owner", 200],
-      [`/results.csv`, "nobody", 401],
+      [`${bulk}/template.csv`, "nobody", 200],
+      [`${job("done")}/results.csv`, "owner", 200],
+      [`${job("done")}/results.csv`, "nobody", 401],
     ] as const)
       await compare.same(`${path} of ${caller} ${when}`, status, at(path, caller));
   };
