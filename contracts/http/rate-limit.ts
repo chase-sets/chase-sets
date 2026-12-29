@@ -136,10 +136,13 @@ export function createInMemoryRateLimiter(options: InMemoryRateLimiterOptions) {
     check(requestOrKey: Request | string): RateLimitDecision {
       return decide(requestOrKey, true);
     },
-    /** Takes back one counted request, for a refusal that should not use up the caller's attempts. */
+    /**
+     * Takes back one request that was let through, for a refusal that should not use up the caller's attempts.
+     * Requests over the limit were never let through, so they do not stand in the way of the next one.
+     */
     uncount(requestOrKey: Request | string) {
       const bucket = buckets.get(normalizedBucketKey(keyPrefix, requestOrKey));
-      if (bucket && bucket.count > 0) bucket.count -= 1;
+      if (bucket) bucket.count = Math.max(Math.min(bucket.count, rule.max) - 1, 0);
     },
     clear() {
       buckets.clear();
