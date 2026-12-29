@@ -4894,11 +4894,11 @@ async fn staff_who_may_change_the_records_get_the_bulk_bar_and_a_box_on_each_row
     );
     assert!(
         html.contains(
-            r#"connect:bulk_rows.drawn({form:@form,count:@count,preview:@preview,clear:@clear},{matching:"Matching Dimensions: 120",entity:"Dimensions",selected:%["Selected ","entityName",": ","count",""],preview:"Preview selected",previewing:%["Preview ","count"," selected"],drafts:"Remove drafts from selected",removing:%["Remove drafts from ","count"," selected"]})"#
+            r#"connect:bulk_rows.drawn({form:@form,count:@count,clear:@clear},{matching:"Matching Dimensions: 120",entity:"Dimensions",selected:%["Selected ","entityName",": ","count",""],preview:"Preview selected",previewing:%["Preview ","count"," selected"],drafts:"Remove drafts from selected",removing:%["Remove drafts from ","count"," selected"]})"#
         ),
         "the words for checked rows are the catalog's messages, sent unfilled: {html}"
     );
-    assert!(html.contains(r#"name="mode" value="ids">Preview selected</button>"#) && html.contains(r#"type="reset""#), "{html}");
+    assert!(html.contains(r#"name="mode" value="ids" data-checked="preview">Preview selected</button>"#) && html.contains(r#"type="reset""#), "{html}");
     assert!(html.contains(r#"name="mode" value="filter">Preview all 120 matching</button>"#), "what the filters match: {html}");
     assert!(html.contains(r#"<dialog id="catalog-bulk-preview"></dialog>"#), "the preview's place: {html}");
 
@@ -5124,7 +5124,7 @@ async fn the_items_list_asks_the_api_with_admin_webs_filters_and_draws_its_colum
     assert!(html.contains(r#"href="/catalog/catalog-items/cat_a""#), "the item's page is the pilot's: {html}");
     assert!(html.contains(r#"<details class="fold__fold-line" open>"#), "a folded filter that is set opens them: {html}");
     assert!(html.contains(r#"value="missing" selected"#), "{html}");
-    assert!(html.contains(r#"formaction="/catalog/catalog-items/drafts?status=draft&amp;language=ja&amp;blueprintState=missing&amp;hasImages=false&amp;page=2" data-checked"#), "{html}");
+    assert!(html.contains(r#"formaction="/catalog/catalog-items/drafts?status=draft&amp;language=ja&amp;blueprintState=missing&amp;hasImages=false&amp;page=2" data-checked="drafts">Remove drafts from selected</button>"#), "{html}");
     assert!(html.contains(r#"<option value="mergeTags">Merge Tags</option>"#) && html.contains(r#"name="tags""#), "{html}");
     assert!(
         html.contains(r#"<corten-live data-scope="live-status" id="catalog-live" src="/catalog/catalog-items/live?status=draft&amp;language=ja&amp;blueprintState=missing&amp;hasImages=false&amp;page=2" data-on='"#),
@@ -7002,6 +7002,28 @@ async fn the_proposed_sets_are_listed_by_filter_and_page_with_fields_for_missing
     assert!(html.contains("Alliances"), "past the last page is the last one: {html}");
     let (status, _, _) = pilot.send(get("/catalog/scopes/proposed?search=down", Some("staff"))).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
+}
+
+/// The bar's script rewrites only the buttons whose markup names the words to put there. Create is marked
+/// as waiting for a checked row and names none, so it says what it does however many rows are checked.
+#[tokio::test]
+async fn the_button_that_creates_sets_gives_the_script_no_other_words_for_itself() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get("/catalog/scopes/proposed", Some("staff"))).await;
+    assert!(html.contains(r#"data-checked>Create chosen sets</button>"#), "{html}");
+    assert!(!html.contains("data-checked=") && !html.contains("preview:@"), "{html}");
+}
+
+/// The same button in a browser, with the script and without it, from the first row checked to the answer.
+#[tokio::test]
+#[ignore = "requires Playwright Chromium; run explicitly for changes to the proposed sets or the bulk bar"]
+async fn proposed_sets() {
+    let calls = exercise_browser("../scripts/smoke-proposed-sets.mjs", "create").await;
+    let calls = calls.lock().unwrap();
+    let sent: Vec<Value> =
+        calls.iter().filter(|c| c.method != Method::GET).map(|c| serde_json::from_str(&c.body).unwrap()).collect();
+    let known = json!({ "proposals": [{ "proposalId": "prp_known" }] });
+    assert_eq!(sent, [known.clone(), known.clone(), known], "one creation per window and mode, of the set checked");
 }
 
 #[tokio::test]
