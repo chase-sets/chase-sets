@@ -231,7 +231,6 @@ export async function relayed(bench: Bench) {
   for (const [name, status, ask] of [
     // Without words, which another service would be asked about.
     ["a search", 200, at("/items?tag=mouse&includeTotal=true", "nobody")],
-    ["what a job does as it does it", 404, at(`${syncJob("nothing")}/events`, operator)],
     ["a job that is asked for", 401, at("/google-shopping/sync-jobs", "nobody", { method: "POST", body: {} })],
     ["an alert that is paused", 401, at("/account/product-alerts/alr_1/pause", "nobody", { method: "POST", body: {} })],
     ["a path with a slash at its end", 404, at("/items/charizard/", "nobody")],

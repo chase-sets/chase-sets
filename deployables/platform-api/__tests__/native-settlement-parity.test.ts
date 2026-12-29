@@ -10,6 +10,7 @@ describeParity(
     "wallets and their entries": async () => (await reads()).wallets,
     "payouts and their timelines": async () => (await reads()).payouts,
     "what operators read of payouts": async () => (await reads()).operations,
+    "reconciliations that somebody watches": async () => (await reads()).streams,
     "wallet adjustments": async () => (await reads()).adjustments,
     "payout review holds": async () => (await reads()).holds,
     "every caller on every route": async () => (await reads()).callers,

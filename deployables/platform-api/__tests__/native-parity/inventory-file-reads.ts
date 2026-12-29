@@ -1,5 +1,7 @@
-import type { Bench } from "./bench";
-import { batches, batchId, elsewhere, jobId, jobs, runId, runs } from "./inventory-files";
+import { everyCaller, type Bench } from "./bench";
+import { accounts } from "./callers";
+import { asked, batches, batchId, elsewhere, jobId, jobs, runId, runs } from "./inventory-files";
+import { ended, goingOn, jobId as watchedId, missing, uncounted, type Store } from "./job-streams";
 import { expected, unread } from "./payments-reads";
 
 type Line = Readonly<Record<string, unknown>>;
@@ -9,6 +11,30 @@ export const file = (n: number, query = "") => `${files}/${batchId(n)}${query}`;
 export const job = (n: number) => `${files}/jobs/${jobId(n)}`;
 export const records = "/switching-tools";
 export const record = (n: number, more = "") => `${records}?run=${runId(n)}${more}`;
+
+const watched: Store = {
+  name: "import",
+  context: "inventory",
+  table: "inventory_import_batch_job",
+  idOf: watchedId,
+  path: (of) => `${files}/jobs/${of}/events`,
+  by: "owner",
+  other: "stranger",
+  owned: (_, account) => ({ payload: { accountId: account }, event_context: asked(1, account) }),
+};
+
+/** Only who asked for an import may watch it. */
+export async function streams(bench: Bench) {
+  const { compare, at } = bench;
+  await everyCaller(bench, "inventory.view", [["GET", missing(watched), 404]]);
+  for (const name of ["failed", "ambiguous"] as const)
+    await compare.same(`the stream of an import: ${name}`, 200, at(`${job(jobs[name])}/events`, "owner"));
+  for (const name of ["ofAnotherMember", "ofStranger", "ofAnotherTenant", "withoutContext", "withoutAudit"] as const)
+    await compare.same(`the stream of an import: ${name}`, 404, at(`${job(jobs[name])}/events`, "owner"));
+  await ended(bench, watched);
+  await goingOn(bench, watched, `account:${accounts.owner}`);
+  await uncounted(bench, watched);
+}
 
 export async function imports(bench: Bench) {
   const { compare, at } = bench;

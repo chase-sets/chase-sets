@@ -272,7 +272,6 @@ export async function relayed(bench: Bench) {
     ["stock that is counted in", 401, at("/stock-intake", "nobody", post)],
     ["a hold", 401, at("/holds", "nobody", post)],
     ["a file that is sent", 401, at(files, "nobody", post)],
-    ["work that is watched", 404, at(`${job(999)}/events`, "owner")],
     ["the same without a caller", 401, at(skuItems("group=awaiting-form"), "nobody")],
     ["a path with a slash at its end", 404, at(`${places}/`, "owner")],
     // Nobody escapes a hyphen, so the native host leaves the path to the TypeScript API.

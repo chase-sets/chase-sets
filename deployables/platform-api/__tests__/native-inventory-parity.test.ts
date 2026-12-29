@@ -20,6 +20,7 @@ describeParity(
     "the listings of a channel": async () => (await reads()).links,
     "how long money is away": async () => (await reads()).money,
     "files that were imported": async () => (await files()).imports,
+    "imports that somebody watches": async () => (await files()).streams,
     "a seller's own record": async () => (await files()).switching,
     "files that a seller saves": async () => (await exported()).exports,
     "every caller on every route": async () => (await reads()).callers,

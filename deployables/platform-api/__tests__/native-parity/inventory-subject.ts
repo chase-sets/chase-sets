@@ -13,6 +13,7 @@ export const inventory: Subject = {
       `SELECT ON inventory_catalog_items, inventory_catalog_dimension_options,
         inventory_catalog_external_product_references, inventory_catalog_external_catalog_item_references`,
       `SELECT ON inventory_import_batches, inventory_import_batch_rows, inventory_import_batch_jobs,
+        inventory_import_batch_job_events,
         inventory_import_connector_shadows, inventory_import_draft_listing_outbox,
         inventory_import_account_sku_mappings`,
       `SELECT ON inventory_switch_runs, inventory_switch_members, inventory_switch_revisions,
@@ -42,4 +43,5 @@ export const inventory: Subject = {
     ],
   },
   seed: seedInventory,
+  hasStreams: true,
 };
