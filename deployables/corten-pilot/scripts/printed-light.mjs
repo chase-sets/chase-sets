@@ -12,9 +12,20 @@ const painted = () => {
       .filter((el) => el.checkVisibility())
       .map((el) => {
         const style = getComputedStyle(el);
-        const paints = ["color", "background-color", "background-image", "border-color", "box-shadow", "fill", "stroke"];
+        const paints = [
+          "color",
+          "background-color",
+          "background-image",
+          "border-color",
+          "box-shadow",
+          "fill",
+          "stroke",
+        ];
         const controls = ["accent-color", "color-scheme"];
-        return [el.localName, ...[...paints, ...controls].map((name) => `${name}: ${style.getPropertyValue(name)}`)].join("; ");
+        return [
+          el.localName,
+          ...[...paints, ...controls].map((name) => `${name}: ${style.getPropertyValue(name)}`),
+        ].join("; ");
       }),
   };
 };
