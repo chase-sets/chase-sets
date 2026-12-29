@@ -99,7 +99,10 @@ fn locks(rows: Vec<CounterRow>) -> [Step; 3] {
 fn released() -> [Step; 2] {
     [
         (Command::Release(ID), Ok(Reply::Affected(1))),
-        (Command::DecrementCounters([GLOBAL, SCOPED]), Ok(Reply::Done)),
+        (
+            Command::DecrementCounters([GLOBAL, SCOPED]),
+            Ok(Reply::Done),
+        ),
     ]
 }
 

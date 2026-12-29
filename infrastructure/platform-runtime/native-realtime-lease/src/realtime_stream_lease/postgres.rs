@@ -311,7 +311,11 @@ mod tests {
             (Command::CleanupExpired, "DELETE 0", Reply::Done),
             (Command::CleanupExpired, "UPDATE 7", Reply::Unexpected),
             (Command::DecrementCounters(keys), "UPDATE 2", Reply::Done),
-            (Command::DecrementCounters(keys), "UPDATE 3", Reply::Unexpected),
+            (
+                Command::DecrementCounters(keys),
+                "UPDATE 3",
+                Reply::Unexpected,
+            ),
         ] {
             let completion = Completion {
                 tag: tag.into(),
