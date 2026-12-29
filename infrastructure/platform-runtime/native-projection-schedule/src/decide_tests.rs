@@ -333,6 +333,37 @@ fn a_pass_another_worker_followed_is_overtaken() {
 }
 
 #[test]
+fn a_pass_that_waited_while_another_worker_passed_is_confirmed() {
+    let group = group(2);
+    let before = serving(vec![at(7, 3), at(9, 3)]);
+    let theirs = |position, token| StoredMember {
+        owner: Some("host-2".into()),
+        ..at(position, token)
+    };
+    let mut seen = Seen::default();
+    seen.next(&group, &before, &[10, 11], true);
+    let confirmed = |run: &Ran, after: Stored| seen.clone().confirm(&group, &before, run, &after);
+    let all_theirs = serving(vec![theirs(10, 4), theirs(11, 4)]);
+    let idle = ran(5, &[(10, 0), (11, 0)]);
+    assert_eq!(
+        confirmed(&idle, all_theirs.clone()),
+        Confirmed::Applied { processed: 0 }
+    );
+    let mut first_only = idle.clone();
+    first_only.members[1] = None;
+    assert_eq!(
+        confirmed(&first_only, all_theirs.clone()),
+        Confirmed::Applied { processed: 0 }
+    );
+    // It says that it applied what the other did.
+    let claims = ran(5, &[(10, 1), (11, 0)]);
+    assert_eq!(confirmed(&claims, all_theirs), Confirmed::Refused);
+    // Rows that moved under the number they had were not moved by a pass.
+    let unleased = serving(vec![theirs(10, 3), theirs(11, 4)]);
+    assert_eq!(confirmed(&idle, unleased), Confirmed::Refused);
+}
+
+#[test]
 fn a_recovery_step_needs_a_later_number() {
     let mut seen = Seen::default();
     assert!(seen.outranks(3));
