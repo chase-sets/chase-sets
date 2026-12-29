@@ -36,7 +36,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "catalog-merge-candidate-application.ts",
-            0xaa6e_458d_f2f7_cbda
+            0xfc01_cc9d_05c7_afd4
         ),
         whole!(
             "promotion/",

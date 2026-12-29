@@ -99,7 +99,7 @@ Recomputation must be resumable. Template-level events must not synchronously re
 
 ## Publication Strategy
 
-Catalog publishes an item-level display identity fact when the resolved display identity hash changes and its locale, title or subtitle differs from the last published fact. The hash also covers inputs that do not change the words, such as unrelated Field values, and those changes publish nothing. The `catalog.display-identity-recompute` worker job does the publishing; see `docs/runbooks/catalog-display-identity-propagation.md`.
+Catalog publishes an item-level display identity fact when the resolved display identity hash changes and its locale, title or subtitle differs from the last published fact. The hash also covers inputs that do not change the words, such as unrelated Field values, and those changes publish nothing. The `catalog.display-identity-recompute` worker job does the publishing; see `docs/runbooks/catalog-display-identity-propagation.md`. Two steps publish the fact themselves, with or without that job: publishing an item that has only its own ID for a title, and promoting a Magic card again to replace a printed name nobody can read.
 
 Recommended event:
 

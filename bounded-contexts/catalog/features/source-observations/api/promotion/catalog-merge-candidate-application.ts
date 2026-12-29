@@ -7,6 +7,7 @@ import type { EventStoreContext, StoredEvent } from "@chase-sets/event-core/stor
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { JsonObject, JsonValue } from "@chase-sets/primitives/json";
 import type { CatalogRuntimeDeps } from "../../../../support/authoring-support/runtime-support";
+import { localizedTextMapFromString, type LocalizedTextMap } from "../../../../support/runtime-support/common";
 import type { CatalogItemId, FieldId, ReferenceRecordId } from "../../../../ids";
 import {
   productAssetSetCompatibilityImageUrls,
@@ -21,6 +22,7 @@ import {
   type CatalogItemEvent,
   type CatalogItemState,
 } from "../../../catalog-items/domain/domain";
+import { resolveCatalogItemDisplayIdentity } from "../../../catalog-items/read-model/display-identity";
 import {
   SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES,
   type SourceObservationState,
@@ -106,6 +108,7 @@ import {
 } from "./catalog-merge-candidate-promotion-planner";
 import {
   DISPLAY_IDENTITY_UNRESOLVABLE_CODE,
+  composeProposedDisplayIdentityItem,
   type CatalogPromotionDisplayIdentityFailureEvidence,
 } from "./promotion-display-identity";
 import { guardPromotionMaterial, readPromotionMaterial } from "./promotion-material-guards";
@@ -128,6 +131,7 @@ import {
   type CatalogProviderDuplicatePreventionResult,
 } from "./provider-duplicate-prevention-resolver";
 import { promotionImageFallbackCommand } from "./promotion-image-fallback";
+import { unreadableScryfallName } from "./provider-source-observation-normalizer";
 import { promotionCurrentItem } from "./source-observation-target-exclusion";
 
 /**
@@ -220,8 +224,8 @@ type ResolvedMember = ItemAuthor &
  *
  * - applied: the initiating unit recovers its promoted result; later units may
  *   fill a missing picture, card back or card variant on the bound Item, cut the corners of a
- *   card picture made before Catalog did, carry over a fact its provider has since corrected, or
- *   point it at its scope's Set, without replaying promotion.
+ *   card picture made before Catalog did, carry over a fact its provider has since corrected,
+ *   replace a printed name nobody can read, or point it at its scope's Set, without replaying promotion.
  * - planned, not applied: resume the bound plan under the original target.
  * - no item-producing member: skip as reference-only before any write.
  * - ready: preflight, approve at the checked version, then bind the plan.
@@ -1008,9 +1012,9 @@ async function executeBoundPlan(
 /**
  * Whole-game replay preserves terminal candidates. On an already applied target,
  * fill only a missing picture, card back or card variant, cut the corners of its
- * own card picture, carry over facts its providers have since corrected, and
- * point it at its scope's Set when promotion chose another record; never change
- * its approval or retained plan.
+ * own card picture, carry over facts its providers have since corrected, replace
+ * a printed name nobody can read, and point it at its scope's Set when promotion
+ * chose another record; never change its approval or retained plan.
  */
 async function backfillAppliedCandidateItem(
   ports: CatalogMergeCandidateApplicationPorts,
@@ -1092,8 +1096,12 @@ async function backfillAppliedCandidateItem(
     needsCardVariant || describing.some(({ current }) => differsFromItem(current, correctable, snapshot, item))
       ? await resolveCurrentAuthors(ports, describing)
       : [];
+  const nameFieldId = correctable.find(({ factKey }) => factKey === "name")?.fieldId;
+  const acceptsFact = (state: CatalogItemState, stored: readonly StoredEvent[], correction: FieldCorrection) =>
+    acceptsCorrection(state, stored, plan, unit.candidateId, correction) &&
+    (correction.fieldId !== nameFieldId || goesByUnreadableName(state, nameFieldId, currentAuthors));
   const factCorrections = correctedFields(correctable, snapshot, currentAuthors).filter((correction) =>
-    acceptsCorrection(item, history, plan, unit.candidateId, correction),
+    acceptsFact(item, history, correction),
   );
   if (
     !needsPicture &&
@@ -1169,6 +1177,10 @@ async function backfillAppliedCandidateItem(
     : null;
   const diagnosticCode = assets?.diagnosticCode ?? recut?.diagnosticCode;
   const diagnostic = diagnosticCode ? { diagnosticCode } : {};
+  const cardVariantCommands: CatalogItemCommand[] =
+    cardVariant && cardVariantFieldId && needsFieldValue(target, baseline, cardVariantFieldId)
+      ? [{ type: "SetCatalogItemFieldValue", fieldId: cardVariantFieldId, value: cardVariant.value }]
+      : [];
   const events = [
     ...(recut?.picture && uncutPicture && isDeepStrictEqual(uncutCardPicture(target), uncutPicture)
       ? replacePicture(target, uncutPicture, recut.picture)
@@ -1183,22 +1195,20 @@ async function backfillAppliedCandidateItem(
         ]
       : []),
     ...(fallback && needsImageFallback(target, baseline) ? decideCatalogItem(target, fallback) : []),
-    ...(cardVariant && cardVariantFieldId && needsFieldValue(target, baseline, cardVariantFieldId)
-      ? decideCatalogItem(target, {
-          type: "SetCatalogItemFieldValue",
-          fieldId: cardVariantFieldId,
-          value: cardVariant.value,
-        })
-      : []),
+    ...cardVariantCommands.flatMap((command) => decideCatalogItem(target, command)),
   ];
-  const accepted = corrections.filter((correction) =>
-    acceptsCorrection(target, baseline, plan, unit.candidateId, correction),
-  );
+  const accepted = corrections.filter((correction) => acceptsFact(target, baseline, correction));
   if (scopeMaterial && accepted.some((correction) => correction === scopeReference))
     for (const [material, version] of scopeMaterial) session.guard(material, version);
-  const correctionEvents = accepted.flatMap(({ fieldId, value }) =>
-    decideCatalogItem(target, { type: "SetCatalogItemFieldValue", fieldId: fieldId as FieldId, value }),
-  );
+  const name = accepted.find(({ fieldId }) => fieldId === nameFieldId);
+  const correctionCommands: CatalogItemCommand[] = accepted
+    .filter((correction) => correction !== name)
+    .map(({ fieldId, value }) => ({ type: "SetCatalogItemFieldValue", fieldId: fieldId as FieldId, value }));
+  if (name) {
+    const others = [...cardVariantCommands, ...correctionCommands];
+    correctionCommands.push(...(await renameCommands(ports.deps, target, name, others)));
+  }
+  const correctionEvents = correctionCommands.flatMap((command) => decideCatalogItem(target, command));
   if (events.length === 0 && correctionEvents.length === 0) return { changed: false, ...diagnostic };
   // Both projections advance from one fenced Item append. If another writer
   // changes the Item before this append, that version wins and this unit retries.
@@ -1217,8 +1227,11 @@ async function backfillAppliedCandidateItem(
   return { changed: true, ...diagnostic };
 }
 
-/** Facts a provider can correct after promotion without changing which product the Item is or how it is titled. */
-const correctableFactKeys = ["rarity", "productForm", "releaseYear"] as const;
+/**
+ * Facts a provider can correct after promotion without changing which product the Item is. Its name is
+ * among them only while the Item goes by one nobody can read. See `goesByUnreadableName`.
+ */
+const correctableFactKeys = ["name", "rarity", "productForm", "releaseYear"] as const;
 type CorrectableField = Readonly<{ factKey: (typeof correctableFactKeys)[number]; fieldId: string }>;
 type FieldCorrection = Readonly<{ fieldId: string; value: JsonValue }>;
 
@@ -1234,7 +1247,11 @@ function correctableFields(
   // Promotion leaves a linked Item's own facts alone, so this does too.
   if (plan.mode === "link-existing" || !Array.isArray(plan.catalogMapping.fields)) return [];
   const mapped = plan.catalogMapping.fields.map(toJsonObject);
-  return correctableFactKeys.flatMap((factKey) => {
+  // Only Scryfall's adapter sets a printed name aside, so no other candidate has its name looked at.
+  const factKeys = snapshot.membership.some(({ providerKey }) => sameKey(providerKey, "scryfall"))
+    ? correctableFactKeys
+    : correctableFactKeys.filter((factKey) => factKey !== "name");
+  return factKeys.flatMap((factKey) => {
     const fieldPath = `catalogItem.${factKey}`;
     const fieldId = mapped.find((field) => field.fieldPath === fieldPath)?.fieldId;
     const planned = planCommands(plan).some(
@@ -1322,9 +1339,88 @@ function differsFromItem(
 ): boolean {
   return fields.some(({ factKey, fieldId }) => {
     const held = item.fieldValues.find((entry) => entry.fieldId === fieldId);
-    const stated = normalized && extractMergeCandidateFieldValue(factKey, { normalized }, snapshot.identity);
-    return Boolean(held && stated && !stated.fromFallback && !mergeCandidateFieldValuesEqual(held.value, stated.value));
+    const stated = normalized && statedFact(factKey, { normalized }, snapshot);
+    return held !== undefined && stated !== null && !isDeepStrictEqual(held.value, stated);
   });
+}
+
+/** What the evidence itself says of a fact, in the form the Item's Field holds it. */
+function statedFact(
+  factKey: CorrectableField["factKey"],
+  source: Pick<ItemAuthor, "normalized"> | Readonly<{ normalized: NonNullable<SourceObservationState["normalized"]> }>,
+  snapshot: CatalogMergeCandidateReviewSnapshot,
+): JsonValue | null {
+  const extracted = extractMergeCandidateFieldValue(factKey, source, snapshot.identity);
+  if (!extracted || extracted.fromFallback) return null;
+  return factKey === "name" ? localizedFieldValue(String(extracted.value)) : extracted.value;
+}
+
+function localizedFieldValue(text: string): JsonObject {
+  return localizedTextMapFromString(text) as unknown as JsonObject;
+}
+
+/**
+ * Whether the Item's title and name are both still exactly the printed name its provider's adapter has
+ * since set aside. Anyone's own words in either place differ from it, and then both stay.
+ */
+function goesByUnreadableName(item: CatalogItemState, nameFieldId: string, currentAuthors: readonly ItemAuthor[]) {
+  const held = item.fieldValues.find((entry) => entry.fieldId === nameFieldId)?.value;
+  return currentAuthors.some(({ revision }) => {
+    const setAside = unreadableScryfallName(revision.sourcePayload);
+    if (setAside === null) return false;
+    const written = localizedFieldValue(setAside);
+    return isDeepStrictEqual(item.title, written) && isDeepStrictEqual(held, written);
+  });
+}
+
+/**
+ * Renames the Item and publishes the title and subtitle it is now shown by: search, the item page and
+ * listings take those from the display identity, not from the metadata. None while no title resolves.
+ */
+async function renameCommands(
+  deps: CatalogRuntimeDeps,
+  target: CatalogItemState,
+  { fieldId, value }: FieldCorrection,
+  others: readonly CatalogItemCommand[],
+): Promise<readonly CatalogItemCommand[]> {
+  const renamed: readonly CatalogItemCommand[] = [
+    {
+      type: "ReviseCatalogItemMetadata",
+      languageCode: target.languageCode,
+      title: value as unknown as LocalizedTextMap,
+      subtitle: target.subtitle,
+      description: target.description,
+    },
+    { type: "SetCatalogItemFieldValue", fieldId: fieldId as FieldId, value },
+  ];
+  const identity = await resolveCatalogItemDisplayIdentity(
+    deps.db,
+    composeProposedDisplayIdentityItem({
+      mode: "refresh",
+      catalogItemId: target.id!,
+      commands: [...others, ...renamed],
+      currentItem: promotionCurrentItem(target),
+    }),
+  );
+  if (identity.resolutionStatus !== "resolved") return [];
+  return [
+    ...renamed,
+    {
+      type: "RecordCatalogItemDisplayIdentity",
+      catalogItemId: target.id!,
+      languageCode: identity.languageCode,
+      title: identity.title,
+      subtitle: identity.subtitle,
+      displayTemplateKey: identity.templateKey,
+      displayTemplateTargetKind: identity.templateTargetKind,
+      displayTemplateTargetId: identity.templateTargetId,
+      displayIdentityHash: identity.hash,
+      resolverVersion: identity.resolverVersion,
+      resolvedAt: new Date().toISOString(),
+      resolutionStatus: identity.resolutionStatus,
+      missingTokens: identity.missingTokens,
+    },
+  ];
 }
 
 /** The item-producing members as last observed. */
@@ -1352,13 +1448,11 @@ function correctedFields(
 ): readonly FieldCorrection[] {
   return fields.flatMap(({ factKey, fieldId }) => {
     const carried = currentAuthors.flatMap((author) => {
-      const extracted = extractMergeCandidateFieldValue(factKey, author, snapshot.identity);
-      return extracted && !extracted.fromFallback ? [extracted.value] : [];
+      const stated = statedFact(factKey, author, snapshot);
+      return stated === null ? [] : [stated];
     });
     const [value] = carried;
-    return value !== undefined && carried.every((entry) => mergeCandidateFieldValuesEqual(entry, value))
-      ? [{ fieldId, value }]
-      : [];
+    return value !== undefined && carried.every((entry) => isDeepStrictEqual(entry, value)) ? [{ fieldId, value }] : [];
   });
 }
 
@@ -1371,7 +1465,7 @@ function acceptsCorrection(
   { fieldId, value }: FieldCorrection,
 ): boolean {
   const held = item.fieldValues.find((entry) => entry.fieldId === fieldId);
-  if (!acceptsBackfill(item) || !held || mergeCandidateFieldValuesEqual(held.value, value)) return false;
+  if (!acceptsBackfill(item) || !held || isDeepStrictEqual(held.value, value)) return false;
   const index = history
     .map(
       ({ eventType, payload }) =>
