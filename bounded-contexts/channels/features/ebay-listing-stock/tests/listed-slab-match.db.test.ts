@@ -12,11 +12,11 @@ import { module as inventoryModule } from "@chase-sets/inventory";
 import { createInventoryItemGradedCardAuthority, createInventoryListedSlabPort } from "@chase-sets/inventory/server";
 import { module as marketplaceModule } from "@chase-sets/marketplace";
 import { module as channelsModule } from "../../../index";
-import type { EbayPost } from "../../ebay-connection/api/legacy-discovery";
+import { migrateUrl, type EbayPost } from "../../ebay-connection/api/legacy-discovery";
 import { createEbayListingMatches } from "../../ebay-connection/api/listing-matches";
 import { createEbaySellerSetupRuntime } from "../../ebay-connection/api/setup-runtime";
 import { context, fixture, owner } from "../../ebay-connection/tests/db-support";
-import { choice, setupRead } from "../../ebay-connection/tests/setup-fixtures";
+import { choice, grant, setupRead } from "../../ebay-connection/tests/setup-fixtures";
 import { createEbayListingLabels } from "../../ebay-listing-labels/api/runtime";
 import { CHANNEL_STOCK_ALLOCATION_BUFFER_POLICY_FALLBACK } from "../../listing-composition/domain/allocation";
 import { createEbayListingStock, type ListedSlabPort } from "../api/runtime";
@@ -57,8 +57,9 @@ const productSchema = {
   dimensions,
 };
 
-/** eBay's side: one live PSA 9 without a custom label, made in Seller Hub. */
-const post: EbayPost = async () => ({
+/** eBay's side: one live PSA 9 made in Seller Hub, without a custom label until the seller confirms one. */
+const ebay: { label: string | null; moved: boolean } = { label: null, moved: false };
+const listingSearch = () => ({
   status: 200,
   body: {
     data: {
@@ -92,7 +93,7 @@ const post: EbayPost = async () => ({
                 },
                 items: [
                   {
-                    sku: null,
+                    sku: ebay.label,
                     itemSellerProduct: null,
                     itemTerms: {
                       availability: { quantityAvailable: 1 },
@@ -110,6 +111,50 @@ const post: EbayPost = async () => ({
   },
 });
 
+const post: EbayPost = async (url) => {
+  if (url !== migrateUrl(grant())) return listingSearch();
+  ebay.moved = true;
+  const inventoryItems = [{ sku: ebay.label, offerId: "offer-1" }];
+  return {
+    status: 200,
+    body: { responses: [{ listingId, statusCode: 200, marketplaceId: "EBAY_US", inventoryItems }] },
+  };
+};
+/** What eBay's Inventory API holds for the moved listing: no card details, and the quantity on the item only. */
+const read = async (url: string) => {
+  if (!ebay.moved) return { total: 0 };
+  const sku = ebay.label;
+  if (url.includes("/inventory_item"))
+    return {
+      total: 1,
+      size: 1,
+      inventoryItems: [
+        {
+          sku,
+          product: { title: "Dragonite PSA 9" },
+          condition: "LIKE_NEW",
+          availability: { shipToLocationAvailability: { quantity: 1 } },
+        },
+      ],
+    };
+  return {
+    total: 1,
+    size: 1,
+    offers: [
+      {
+        sku,
+        offerId: "offer-1",
+        listing: { listingId, listingStatus: "ACTIVE" },
+        status: "PUBLISHED",
+        pricingSummary: { price: { currency: "USD", value: "125.0" } },
+        format: "FIXED_PRICE",
+        marketplaceId: "EBAY_US",
+        merchantLocationKey: "made-by-ebay",
+      },
+    ],
+  };
+};
+
 describe("a graded card added from an eBay listing", () => {
   let pools: Readonly<Record<"inventory" | "marketplace", PgTransactionalPool>>;
 
@@ -125,7 +170,7 @@ describe("a graded card added from an eBay listing", () => {
     if (pools) await closeMultiContextTestPools(pools);
   });
 
-  it("is found by the next listing check, without the seller typing its certificate on the draft", async () => {
+  it("is found by the next listing check without typing its certificate, and links once the listing is moved", async () => {
     const db = f.db();
     const marketplace = marketplaceModule.createServices(pools.marketplace, {
       commercialTermsResolver: {
@@ -189,16 +234,17 @@ describe("a graded card added from an eBay listing", () => {
       censusLimits: generous,
       eventStore: r.eventStore,
       ebayConnection: r.service,
-      read: async () => ({ total: 0 }),
+      read,
       post,
     });
-    const check = async () => {
-      await matches.listingMatches(target, { context: context(), value: { intent: "scan" } });
+    const run = async (value: unknown) => {
+      await matches.listingMatches(target, { context: context(), value });
       expect(await matches.processListingCheck()).toBe(1);
       const screen = await matches.listingMatches(target);
       if (!("legacy" in screen)) throw new Error("expected a screen, not " + JSON.stringify(screen));
-      return screen.legacy.rows;
+      return screen;
     };
+    const check = async () => (await run({ intent: "scan" })).legacy.rows;
     expect(await check()).toMatchObject([{ certificate, match: "unknown", matches: 0 }]);
 
     const stock = createEbayListingStock({
@@ -216,8 +262,8 @@ describe("a graded card added from an eBay listing", () => {
     };
     await ask({ intent: "read" });
     expect(await stock.processStockLists()).toBe(1);
-    const read = await stock.listingStock(target);
-    const list = read.enabled ? read.list! : null;
+    const shown = await stock.listingStock(target);
+    const list = shown.enabled ? shown.list! : null;
     const [chosen] = list!.choices;
     const confirmation = {
       intent: "add",
@@ -292,14 +338,35 @@ describe("a graded card added from an eBay listing", () => {
       enabled: true,
       readHold: async () => ({ held: false, sources: [] }) as never,
       resolveBuffer: async () => CHANNEL_STOCK_ALLOCATION_BUFFER_POLICY_FALLBACK,
-      read: async () => ({ total: 0 }),
+      read,
       post,
       censusLimits: generous,
     });
     await labels.listingLabels(target, { value: { intent: "read" }, context: context() });
     expect(await labels.processListingLabels()).toBe(1);
+    const label = added!.itemId!.replace(/[^A-Za-z0-9]/gu, "");
     expect(await labels.listingLabels(target)).toMatchObject({
-      list: { choices: [{ listingId, itemTitle: "Dragonite", label: added!.itemId!.replace(/[^A-Za-z0-9]/gu, "") }] },
+      list: { choices: [{ listingId, itemTitle: "Dragonite", label }] },
+    });
+
+    // With its label the listing can move, and the next check knows it again although the Inventory
+    // API repeats neither its grader, grade and certificate nor its offer's quantity.
+    ebay.label = label;
+    const labelled = await run({ intent: "scan" });
+    const { adoptKey } = labelled.legacy.rows[0]!;
+    const choices = [adoptKey!];
+    expect(await run({ intent: "adopt", proof: labelled.proof, choices, confirm: true })).toMatchObject({
+      adoption: { moved: 1, refused: [] },
+    });
+    const moved = await run({ intent: "scan" });
+    expect(moved).toMatchObject({
+      found: 1,
+      linked: 1,
+      legacy: { rows: [] },
+      rows: [{ status: "linked", certificate, quantity: 1, priceUsd: "125.0" }],
+    });
+    expect(await run({ intent: "manage", proof: moved.proof, choices: [] })).toMatchObject({
+      rows: [{ status: "managed" }],
     });
   });
 });

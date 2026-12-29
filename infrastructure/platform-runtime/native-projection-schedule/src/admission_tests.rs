@@ -1,5 +1,6 @@
 use super::*;
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use tokio::time::Instant;
 
 #[derive(Default)]
@@ -16,6 +17,9 @@ impl Leases for Fake {
     type Held = u32;
     type Error = ();
     async fn acquire(&self, name: &str, owner: &str, _: u64) -> Result<Option<u32>, ()> {
+        if name.starts_with("projection-host-admission-wait:") {
+            return Ok((!self.starting.get()).then_some(8));
+        }
         assert!(!self.held.get(), "two passes at once");
         if self.unread.get() {
             return Err(());
@@ -34,13 +38,20 @@ impl Leases for Fake {
         Ok(!self.lost.get())
     }
     async fn release(&self, held: u32) -> Result<(), ()> {
+        if held == 8 {
+            return Ok(());
+        }
         self.held.set(false);
         self.log.borrow_mut().push(format!("release {held}"));
         Ok(())
     }
-    async fn held_by_other(&self, name: &str, _: &str) -> Result<bool, ()> {
-        assert_eq!(name, "projection-host-admission-wait:discovery.category");
-        Ok(self.starting.get())
+    async fn held_by_other(&self, names: [&str; 2], _: &str) -> Result<Option<i64>, ()> {
+        let expected = [
+            "projection-host-admission:discovery.category",
+            "projection-host-admission-wait:discovery.category",
+        ];
+        assert_eq!(names, expected);
+        Ok(self.starting.get().then_some(1))
     }
 }
 
@@ -115,20 +126,39 @@ async fn a_pass_waits_no_longer_than_its_caller_can() {
 #[tokio::test(start_paused = true)]
 async fn another_workers_pass_or_start_goes_first() {
     let leases = Fake::default();
-    let admission = admission(&leases);
+    let stop = watch::Sender::new(false);
+    let admission = stoppable(&leases, &stop);
     async fn never() {
         panic!("ran without admission")
     }
-    leases.elsewhere.set(true);
-    assert_eq!(admission.pass("cart", never()).await, Admitted::Elsewhere);
-    leases.elsewhere.set(false);
-    leases.starting.set(true);
-    assert_eq!(admission.pass("cart", never()).await, Admitted::Elsewhere);
-    leases.starting.set(false);
+    for blocks in [&leases.elsewhere, &leases.starting] {
+        blocks.set(true);
+        // Both waits together are no longer than one.
+        let began = Instant::now();
+        let (_, ran) = tokio::join!(
+            admission.pass("first", never()),
+            admission.pass("cart", never())
+        );
+        assert_eq!(ran, Admitted::Elsewhere);
+        assert!(began.elapsed() < TURN_WAIT + Duration::from_secs(1));
+        let ends = async {
+            sleep(Duration::from_secs(3)).await;
+            blocks.set(false);
+        };
+        let (ran, ()) = tokio::join!(admission.pass("cart", async { 2 }), ends);
+        assert_eq!(ran, Admitted::Ran(2));
+    }
     leases.unread.set(true);
     assert_eq!(admission.pass("cart", never()).await, Admitted::Unread);
     leases.unread.set(false);
     assert_eq!(admission.pass("cart", async { 3 }).await, Admitted::Ran(3));
+    leases.elsewhere.set(true);
+    let stops = async {
+        sleep(Duration::from_secs(1)).await;
+        stop.send_replace(true);
+    };
+    let (ran, ()) = tokio::join!(admission.pass("cart", never()), stops);
+    assert_eq!(ran, Admitted::Stopped);
 }
 
 #[tokio::test(start_paused = true)]
@@ -187,6 +217,161 @@ async fn a_lease_that_arrives_after_the_stop_is_given_back_unused() {
     assert_eq!(ran, Admitted::<()>::Stopped);
     assert!(!leases.held.get());
     assert!(leases.log.borrow().contains(&"release 7".to_owned()));
+}
+
+/// The leases of several workers' hosts.
+#[derive(Default)]
+struct Fleet {
+    /// Who has each, under which number and until when.
+    held: RefCell<BTreeMap<String, (String, i64, Instant)>>,
+    taken: Cell<i64>,
+    looks: Cell<u32>,
+}
+impl Fleet {
+    fn holds(&self, name: &str) -> Option<(String, i64)> {
+        let held = self.held.borrow();
+        let (owner, number, until) = held.get(name)?;
+        (Instant::now() < *until).then(|| (owner.clone(), *number))
+    }
+}
+impl Leases for Fleet {
+    type Held = String;
+    type Error = ();
+    async fn acquire(&self, name: &str, owner: &str, ttl_ms: u64) -> Result<Option<String>, ()> {
+        sleep(Duration::from_millis(2)).await;
+        if self.holds(name).is_some_and(|(holder, _)| holder != owner) {
+            return Ok(None);
+        }
+        self.taken.set(self.taken.get() + 1);
+        let until = Instant::now() + Duration::from_millis(ttl_ms);
+        let held = (owner.to_owned(), self.taken.get(), until);
+        self.held.borrow_mut().insert(name.to_owned(), held);
+        Ok(Some(name.to_owned()))
+    }
+    async fn renew(&self, _: &String, _: u64) -> Result<bool, ()> {
+        Ok(true)
+    }
+    async fn release(&self, name: String) -> Result<(), ()> {
+        sleep(Duration::from_millis(2)).await;
+        self.held.borrow_mut().remove(&name);
+        Ok(())
+    }
+    async fn held_by_other(&self, names: [&str; 2], owner: &str) -> Result<Option<i64>, ()> {
+        sleep(Duration::from_millis(2)).await;
+        self.looks.set(self.looks.get() + 1);
+        let held = names.iter().filter_map(|name| self.holds(name));
+        let other = held.filter(|(holder, _)| holder != owner);
+        Ok(other.map(|(_, number)| number).reduce(|a, b| a + b))
+    }
+}
+
+/// After a start both workers have a round of passes, one right after another. Whoever is
+/// first in a host's line must not find the other's pass under way each time it asks.
+#[tokio::test(start_paused = true)]
+async fn the_first_in_line_waits_for_another_workers_pass_to_end() {
+    let leases = Fleet::default();
+    let stop = watch::Sender::new(false);
+    let host = |owner: &str| Admission::new(&leases, owner.into(), "runner", stop.subscribe());
+    let (ours, other) = (host("worker-1"), host("worker-2"));
+    // Of the short passes one more may begin first, but none of the long ones.
+    for (takes, longest, looks) in [(100, 300, 20), (2_000, 6_300, 120), (10_000, 10_300, 100)] {
+        let busy = async {
+            loop {
+                other
+                    .pass("other", sleep(Duration::from_millis(takes)))
+                    .await;
+                // The reads after a pass and before the next.
+                sleep(Duration::from_millis(30)).await;
+            }
+        };
+        let asks = async {
+            for _ in 0..20 {
+                sleep(Duration::from_millis(37)).await;
+                let asked = Instant::now();
+                leases.looks.set(0);
+                let ran = ours.pass("cart", async { asked.elapsed() }).await;
+                let Admitted::Ran(waited) = ran else {
+                    panic!("{ran:?}")
+                };
+                assert!(
+                    waited <= Duration::from_millis(longest),
+                    "{takes}: {waited:?}"
+                );
+                let looked = leases.looks.get();
+                assert!(looked <= looks, "{takes}: {looked} looks");
+            }
+        };
+        tokio::select! {
+            () = asks => {}
+            () = busy => unreachable!(),
+        }
+        leases.held.borrow_mut().clear();
+    }
+}
+
+/// Two hosts with long passes hold each other back in turn. A third worker that starts gets
+/// what holds both back before either of them has it again.
+#[tokio::test(start_paused = true)]
+async fn a_start_goes_before_the_passes_of_two_workers_that_wait_for_each_other() {
+    let leases = Fleet::default();
+    let stop = watch::Sender::new(false);
+    let host = |owner: &str| Admission::new(&leases, owner.into(), "runner", stop.subscribe());
+    let hosts = [host("worker-1"), host("worker-2")];
+    let ran = [Cell::new(0u32), Cell::new(0u32)];
+    let busy = async |i: usize| -> () {
+        loop {
+            let pass = hosts[i].pass("group", sleep(Duration::from_secs(20)));
+            if pass.await == Admitted::Ran(()) {
+                ran[i].set(ran[i].get() + 1);
+            }
+            sleep(Duration::from_millis(30)).await;
+        }
+    };
+    let starts = async {
+        sleep(Duration::from_secs(205)).await;
+        let (a, b) = (ran[0].get(), ran[1].get());
+        assert!(a + b >= 9 && a.abs_diff(b) <= 1, "{a} {b}");
+        let began = Instant::now();
+        let [name, waiting] = ["", "-wait"].map(|k| format!("projection-host-admission{k}:runner"));
+        while leases.acquire(&name, "worker-3", TTL_MS).await == Ok(None) {
+            let _ = leases.acquire(&waiting, "worker-3", 10_000).await;
+            sleep(Duration::from_secs(2)).await;
+        }
+        assert!(
+            began.elapsed() < Duration::from_secs(45),
+            "{:?}",
+            began.elapsed()
+        );
+    };
+    tokio::select! {
+        () = starts => {}
+        () = busy(0) => unreachable!(),
+        () = busy(1) => unreachable!(),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_lease_of_a_worker_that_died_is_free_once_it_expires() {
+    let leases = Fleet::default();
+    let stop = watch::Sender::new(false);
+    let admission = Admission::new(&leases, "worker-1".into(), "runner", stop.subscribe());
+    let began = Instant::now();
+    let name = "projection-host-admission:runner";
+    assert!(matches!(
+        leases.acquire(name, "worker-2", TTL_MS).await,
+        Ok(Some(_))
+    ));
+    // The group keeps its place, and asks again whenever its wait ends.
+    while admission.pass("cart", async {}).await == Admitted::Elsewhere {
+        sleep(Duration::from_secs(1)).await;
+    }
+    let (waited, ttl) = (began.elapsed(), Duration::from_millis(TTL_MS));
+    let late = ttl + Duration::from_secs(1);
+    assert!((ttl..late).contains(&waited), "{waited:?}");
+    let looked = leases.looks.get();
+    assert!(looked < 500, "{looked} looks");
+    // Nothing holds the others back any longer.
+    assert!(leases.held.borrow().is_empty());
 }
 
 /// The order in which each pass that asks at a given second runs, and for how long.

@@ -7,6 +7,7 @@ use tokio::{
 };
 
 mod conditions;
+mod described;
 mod inventory;
 #[cfg(feature = "native-postgres")]
 mod job;
@@ -24,16 +25,21 @@ const PROVIDER_TS: &str = include_str!("../../../../ebay-publication/api/provide
 /// The incumbent's rules this crate has its own copy of, each with the digest of its text
 /// without line breaks and indentation. One that changes has to be read again, and its
 /// change made here.
-const RULES: [(&str, &str, &str); 9] = [
+const RULES: [(&str, &str, &str); 10] = [
     (
         "condition.ts",
         include_str!("../../../domain/condition.ts"),
-        "297fc153f6ac8402bcbcf4ebf63abca258452dd53317ee952774f88dd08ad81f",
+        "0615cb498f71a00753ecf8145e823f2d0da201aa27874979280b6b5d5a394466",
     ),
     (
         "listing-matches.ts",
         include_str!("../../../domain/listing-matches.ts"),
-        "009b9ea15e6ec02ab755cc4c41e11a53fcde554be035f93eaf4cbd02923b278b",
+        "c2713a9f5e1b64fcec6b25228a15a455efa01d7d834b1a34d0469479f037ac89",
+    ),
+    (
+        "offer-details.ts",
+        include_str!("../../../domain/offer-details.ts"),
+        "80be56f7caa8fb4802002b977802cc180812f3af57ce85aa8d7362f74fd1fc85",
     ),
     (
         "legacy-listings.ts",
@@ -48,7 +54,7 @@ const RULES: [(&str, &str, &str); 9] = [
     (
         "listing-discovery.ts",
         include_str!("../../listing-discovery.ts"),
-        "2d45132b1cce7e059dc026fb57dcfd77c664876edaa7663caf263f2fa647ee33",
+        "688a00f91fbf6d8423d5444cc2a0a40a4aa5eb5e93b6a0c5321bf4cd5b4bfd00",
     ),
     (
         "provider-answers.ts",
@@ -68,7 +74,7 @@ const RULES: [(&str, &str, &str); 9] = [
     (
         "api/listing-matches.ts",
         include_str!("../../listing-matches.ts"),
-        "7d53f4925e332dea09302d51109363839788fbfd962e6e6cb5d50b80d01ca607",
+        "44773cb8edea17ce3e2ea103b4c5fc601083b2a49319167dc1798595da7f55fb",
     ),
 ];
 
