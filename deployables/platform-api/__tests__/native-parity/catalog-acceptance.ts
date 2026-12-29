@@ -501,11 +501,9 @@ export async function overtaken(bench: Bench) {
   const raced = await propose(bench, "raced");
   const asks = Array.from({ length: 8 }, () => ask(raced, { create: {} }));
   await atOnce(bench, "one new set many times", [200], asks);
-  const { rows } = await databases
-    .on("native", "catalog")
-    .query<{
-      events: number;
-    }>("SELECT count(*)::int AS events FROM event_store_events WHERE stream_id = $1", [historyOf(recordOf(raced))]);
+  const { rows } = await databases.on("native", "catalog").query<{
+    events: number;
+  }>("SELECT count(*)::int AS events FROM event_store_events WHERE stream_id = $1", [historyOf(recordOf(raced))]);
   compare.note("events of one new set", rows[0]!.events === 2 ? null : `are ${rows[0]!.events}`);
   await compare.alone("the new set on the other side", "typescript", asks[0]!, "front", 200);
   await compare.same("the new set at last", 200, asks[0]!);
