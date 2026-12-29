@@ -2,7 +2,7 @@
 //! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
 //! take the hash the failure names.
 
-use crate::{CONTEXT, items, printings, search, shopping};
+use crate::{CONTEXT, guest_alerts, items, printings, search, shopping, shopping_jobs};
 use chase_sets_api_mounts::{Access, Refusals, Waits};
 use chase_sets_discovery_category_list::detail::category_detail_response;
 use http::Method;
@@ -43,6 +43,12 @@ const CATEGORY_ROUTES: &str = include_str!("../../../../categories/api/route.ts"
 const CATEGORY_QUERIES: &str = include_str!("../../../../categories/read-model/queries.ts");
 const ALERT_ROUTES: &str = include_str!("../../../../product-alerts/api/route.ts");
 const ALERT_QUERIES: &str = include_str!("../../../../product-alerts/read-model/queries.ts");
+const ALERTS: &str = include_str!("../../../../product-alerts/api/runtime.ts");
+const ALERT: &str = include_str!("../../../../product-alerts/domain/domain.ts");
+const ALERT_REQUESTS: &str = include_str!("../../../../product-alerts/api/contracts.ts");
+const PRODUCTS: &str = include_str!("../../../domain/product-resolution.ts");
+const SELECTION: &str = include_str!("../../../../../../../contracts/product-selection/index.ts");
+const RATE_LIMITS: &str = include_str!("../../../../../../../contracts/http/rate-limit.ts");
 const RECENT_ROUTES: &str = include_str!("../../../../saved-list-addition/api/route.ts");
 const RECENT_QUERIES: &str = include_str!("../../../../saved-list-addition/read-model/queries.ts");
 const MARKET_ROUTES: &str = include_str!("../../../../../support/market-support/route.ts");
@@ -465,6 +471,171 @@ fn the_typescript_is_the_one_this_follows() {
             0x96aa_9963_47ff_7fdb,
         ),
         (JOBS, "function readJson<T>(", "", 0x0089_db66_618d_81f6),
+        (
+            ITEM_QUERIES,
+            "export async function getDiscoveryItemProductCatalog(",
+            "\n}\n",
+            0,
+        ),
+        (PRODUCTS, "export function getOptionLabel(", "\n}\n", 0),
+        (
+            PRODUCTS,
+            "export function isDimensionActive(",
+            "\nexport function normalizeSelectedOptionssForSchema(",
+            0,
+        ),
+        (PRODUCTS, "export function summarizeSelections(", "", 0),
+        (
+            SELECTION,
+            "export function getApplicableProductSelectionOptions<",
+            "\n}\n",
+            0,
+        ),
+        (
+            ALERT_REQUESTS,
+            "export const PRODUCT_ALERT_ATTEMPT_ID_PATTERN",
+            "\n",
+            0,
+        ),
+        (ALERTS, "const ANONYMOUS_PRODUCT_ALERT_TTL_MS", "\n\n", 0),
+        (
+            ALERTS,
+            "function normalizeRequiredText(",
+            "\nexport type ProductAlertServices",
+            0,
+        ),
+        (
+            ALERTS,
+            "export function createProductAlertRuntime(",
+            "\n  async function releaseClaimedAnonymousProductAlertIntent(",
+            0,
+        ),
+        (
+            ALERTS,
+            "    createProductAlert: createAccountProductAlert,",
+            "\n    getAnonymousProductAlertIntent,",
+            0,
+        ),
+        (ALERT, "export const initialProductAlertState", "\n\n", 0),
+        (ALERT, "export const decideProductAlert", "", 0),
+        (
+            ALERT_ROUTES,
+            "const ANONYMOUS_RAIL_CAPTURE_RATE_LIMIT_WINDOW_MS",
+            "\n\n",
+            0,
+        ),
+        (
+            ALERT_ROUTES,
+            "function parseSelectedOptions(",
+            "\nexport function createProductAlertRoutes(",
+            0,
+        ),
+        (
+            ALERT_ROUTES,
+            "app.post(\"/product-alerts\", ",
+            "\n  app.post(",
+            0,
+        ),
+        (
+            ALERT_ROUTES,
+            "app.post(\"/product-alerts/:id/pause\"",
+            "\n  return app;",
+            0,
+        ),
+        (
+            ALERT_ROUTES,
+            "export function createGuestProductAlertRoutes(",
+            "",
+            0,
+        ),
+        (
+            RATE_LIMITS,
+            "export function publicClientRequestKey(",
+            "\n}\n",
+            0,
+        ),
+        (
+            SHOPPING_ROUTES,
+            "app.post(\"/sync-jobs\"",
+            "\n  app.get(",
+            0,
+        ),
+        (
+            SHOPPING_ROUTES,
+            "app.post(\"/maintenance/sync-jobs\"",
+            "\n  app.get(",
+            0,
+        ),
+        (
+            SHOPPING_ROUTES,
+            "app.post(\"/diagnostics/refresh-jobs\"",
+            "\n  app.get(",
+            0,
+        ),
+        (
+            SHOPPING_ROUTES,
+            "function parseSyncMode(",
+            "\nfunction parseFeedRowFilter(",
+            0,
+        ),
+        (SHOPPING_ROUTES, "function parseBatchSize(", "", 0),
+        (
+            SHOPPING,
+            "const FULL_SYNC_JOB_KIND",
+            "\nconst DEFAULT_BATCH_SIZE",
+            0,
+        ),
+        (
+            SHOPPING,
+            "jobsTable: \"discovery_google_shopping_sync_jobs\"",
+            "\n  });",
+            0,
+        ),
+        (
+            SHOPPING,
+            "    enqueueFullSyncJob: async ",
+            "\n    previewMaintenanceSync:",
+            0,
+        ),
+        (
+            SHOPPING,
+            "    enqueueMaintenanceSyncJob: async ",
+            "\n    getDiagnosticsSnapshot:",
+            0,
+        ),
+        (
+            SHOPPING,
+            "async function enqueueIncrementalSyncJob(",
+            "\nexport function classifyGoogleShoppingSyncRow(",
+            0,
+        ),
+        (
+            SHOPPING,
+            "async function countGoogleShoppingDiagnosticsCandidates(",
+            "\n}\n",
+            0,
+        ),
+        (
+            SHOPPING,
+            "async function countGoogleShoppingFeedRows(",
+            "\n}\n",
+            0,
+        ),
+        (SHOPPING, "function googleShoppingSyncProgress(", "\n}\n", 0),
+        (SHOPPING, "function normalizeBatchSize(", "\n}\n", 0),
+        (JOBS, "  async function appendEvent(", "\n  return {\n", 0),
+        (
+            JOBS,
+            "    enqueue: async (input) => {",
+            "\n    claimNext:",
+            0,
+        ),
+        (
+            JOBS,
+            "export function toDurableJobPublicSnapshot<",
+            "\n}\n",
+            0,
+        ),
     ];
     let changed: Vec<String> = pins
         .iter()
@@ -512,14 +683,25 @@ const FEATURES: [(&str, &str); 9] = [
     ("discoveryItemDetailRoutes", ITEM_ROUTES),
 ];
 
-/// The reads that stay with the TypeScript API. README.md says why.
-const LEFT: [&str; 2] = ["/google-shopping/sync-jobs/{jobId}/events", "/items"];
+/// The routes that stay with the TypeScript API. README.md says why.
+const LEFT: [(Method, &str); 3] = [
+    (Method::GET, "/google-shopping/sync-jobs/{jobId}/events"),
+    (Method::GET, "/items"),
+    (Method::POST, "/account/product-alert-intents/{id}/claim"),
+];
 
-/// The paths a function registers a `GET` for, with its parameters as a rule writes them.
-fn reads(code: &str, mount: &str) -> Vec<String> {
-    let registered = code.split("app.get(\"").skip(1);
-    registered
-        .map(|rest| {
+/// A path and its method.
+type Route = (String, String);
+
+/// The routes a function registers, with their parameters as a rule writes them.
+fn registered(code: &str, mount: &str) -> Vec<Route> {
+    let routes = code.split("app.").skip(1).filter_map(|rest| {
+        let (method, rest) = rest.split_once("(\"")?;
+        let is_one = ["get", "post", "put", "patch", "delete"].contains(&method);
+        is_one.then_some((method, rest))
+    });
+    routes
+        .map(|(method, rest)| {
             let (path, _) = rest.split_once('"').unwrap();
             let segments = path
                 .split('/')
@@ -528,14 +710,15 @@ fn reads(code: &str, mount: &str) -> Vec<String> {
                     None => segment.to_owned(),
                 });
             let path = segments.collect::<Vec<_>>().join("/");
-            format!("{mount}{}", path.trim_end_matches('/'))
+            let path = format!("{mount}{}", path.trim_end_matches('/'));
+            (path, method.to_uppercase())
         })
         .collect()
 }
 
-/// Every read of the routes a function mounts, with those it registers itself.
-fn mounted(code: &str, base: &str) -> Vec<String> {
-    let mut offered = reads(code, base);
+/// Every route of those a function mounts, with those it registers itself.
+fn mounted(code: &str, base: &str) -> Vec<Route> {
+    let mut offered = registered(code, base);
     for route in code.split("app.route(\"").skip(1) {
         let (mount, rest) = route.split_once("\", ").unwrap();
         let (function, _) = rest.split_once('(').unwrap();
@@ -556,16 +739,17 @@ fn mounted(code: &str, base: &str) -> Vec<String> {
     offered
 }
 
-/// A read the TypeScript gains must be moved here, or be left to it on purpose.
+/// A route the TypeScript gains must be moved here, or be left to it on purpose.
 #[test]
-fn every_read_is_here_or_is_left_to_typescript() {
+fn every_route_is_here_or_is_left_to_typescript() {
     let api = part(API, "export function buildDiscoveryApi(", "\n}\n");
     let mut offered = mounted(&api, "");
     let here = CONTEXT.mount.rules.iter().map(|rule| {
-        assert_eq!(rule.method, Method::GET);
-        rule.path.strip_prefix(BASE).unwrap().to_owned()
+        let path = rule.path.strip_prefix(BASE).unwrap();
+        (path.to_owned(), rule.method.to_string())
     });
-    let mut told: Vec<String> = here.chain(LEFT.map(String::from)).collect();
+    let left = LEFT.map(|(method, path)| (path.to_owned(), method.to_string()));
+    let mut told: Vec<Route> = here.chain(left).collect();
     told.sort_unstable();
     offered.sort_unstable();
     assert_eq!(told, offered);
@@ -582,19 +766,19 @@ fn takes(pattern: &str, path: &str) -> bool {
 
 /// The host relays what no rule matches. What a rule would take must be relayed by name.
 #[test]
-fn a_read_left_to_typescript_is_not_answered_by_another_rule() {
-    let left = LEFT.map(|path| format!("{BASE}{path}"));
-    let rules = CONTEXT.mount.rules;
-    let taken: Vec<&str> = left
-        .iter()
-        .filter(|path| rules.iter().any(|rule| takes(rule.path, path)))
-        .map(String::as_str)
+fn a_route_left_to_typescript_is_not_answered_by_another_rule() {
+    let left = LEFT.map(|(method, path)| (method, format!("{BASE}{path}")));
+    let is_taken = |(method, path): &&(Method, String)| {
+        let mut rules = CONTEXT.mount.rules.iter();
+        rules.any(|rule| rule.method == *method && takes(rule.path, path))
+    };
+    let taken = left.iter().filter(is_taken);
+    let taken: Vec<_> = taken
+        .map(|(method, path)| (method, path.as_str()))
         .collect();
-    let relayed = CONTEXT.mount.relayed.iter().map(|one| {
-        assert_eq!(one.method, Method::GET);
-        one.path
-    });
-    assert_eq!(relayed.collect::<Vec<_>>(), taken);
+    let relayed = CONTEXT.mount.relayed.iter();
+    let relayed: Vec<_> = relayed.map(|one| (&one.method, one.path)).collect();
+    assert_eq!(relayed, taken);
 }
 
 fn json(text: &str) -> Value {
@@ -655,6 +839,10 @@ fn a_read_waits_for_the_tables_the_context_names() {
     assert_eq!(named.len(), 4);
     for rule in CONTEXT.mount.rules {
         let path = rule.path.strip_prefix(BASE).unwrap();
+        if rule.method != Method::GET {
+            assert_eq!(rule.waits, Waits::None, "{path}");
+            continue;
+        }
         let projections: BTreeSet<&str> = named
             .iter()
             .filter(|route| takes(route["routePath"].as_str().unwrap(), path))
@@ -692,7 +880,7 @@ fn a_caller_reads_the_same_words() {
                 "collections.features.savedLists.api.route.sign.in.required",
                 "collections.features.savedLists.api.route.account.forbidden",
             ),
-            "/account/product-alerts" => (
+            path if path.starts_with("/account/product-alerts") => (
                 WORDS,
                 "discovery.features.productAlerts.api.route.sign.in.to.manage.product.alerts",
                 "discovery.features.productAlerts.api.route.account.cannot.manage.product.alerts",
@@ -716,6 +904,19 @@ fn a_caller_reads_the_same_words() {
     }
     for (key, told) in items::WORDS {
         said(WORDS, key, told);
+    }
+    let guests = "discovery.features.productAlerts.api.route.anonymous";
+    let limited = format!("{guests}.request.rate.limited");
+    said(WORDS, &limited, guest_alerts::TOO_OFTEN);
+    let needed = format!("{guests}.product.alert.required");
+    said(WORDS, &needed, guest_alerts::NO_GUEST);
+    for (job, told) in [
+        ("fullQueued", shopping_jobs::FULL),
+        ("maintenanceQueued", shopping_jobs::MAINTENANCE),
+        ("diagnosticsQueued", shopping_jobs::DIAGNOSTICS),
+    ] {
+        let key = format!("discovery.googleShoppingOperations.sync.{job}");
+        said(WORDS, &key, told);
     }
     let missing = "discovery.features.browse.api.route.set.not.found";
     said(SET_WORDS, missing, search::NO_SUCH_SET);
