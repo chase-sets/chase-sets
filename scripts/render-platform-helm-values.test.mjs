@@ -423,6 +423,20 @@ describe("render platform Helm values", () => {
     expect(() => syncPlatformHelmValues({ repoRoot, check: true })).not.toThrow();
   });
 
+  it("keeps registration closed, the sign-up limit and the shared limits in production", () => {
+    const { components } = parseYaml(readChartFiles(["values.production.yaml"])[0]);
+    const api = Object.fromEntries(components["platform-api"].env.map(({ name, value }) => [name, value]));
+    expect(api).toMatchObject({
+      ADMIN_REGISTRATION_ENABLED: "false",
+      CATALOG_ASSET_STORAGE_KIND: "s3",
+      CHASE_SETS_RATE_LIMIT_AUTH_REGISTER_IP_MAX: "30",
+      CHASE_SETS_TRUST_FORWARDED_HEADERS: "true",
+      REALTIME_STREAM_LIMITER: "postgres",
+    });
+    expect(componentEnvValue(components["platform-worker"], "CATALOG_ASSET_STORAGE_KIND")).toBe("s3");
+    expect(componentEnvValue(components["platform-worker"], "WORKER_MAX_CONCURRENT_RUNNERS")).toBe("5");
+  });
+
   it("pins the disposable preview database to the PostgreSQL 18 pgvector mirror", () => {
     const { sources } = JSON.parse(readFileSync(path.join(repoRoot, "scripts/ci-image-sources.json"), "utf8"));
     const { mirror, tag, digest } = sources.find(({ id }) => id === "pgvector-18");
