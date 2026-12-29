@@ -1,0 +1,421 @@
+//! In which variants a card was printed, after what TCGdex is known to record wrongly:
+//! `providers/tcgdex/card-corrections.ts` and `providers/tcgdex/card-variants.ts`.
+use super::compared;
+use crate::{mapping::plain, normalize::is_truthy};
+use chase_sets_catalog_bulk_review_jobs_runner::promotion::{list, text};
+use chase_sets_projection_runner::js;
+use serde_json::{Map, Value};
+use std::{cmp::Ordering, collections::HashSet};
+
+/// The publisher's rarity for every card in these sets is Promo. TCGdex says so for some only.
+const PROMOS: [&str; 10] = [
+    "basep", "np", "dpp", "hgssp", "bwp", "xyp", "smp", "swshp", "svp", "mep",
+];
+/// Expansions printed without reverse foils.
+const WITHOUT_REVERSE: [&str; 11] = [
+    "base1", "base2", "base3", "base4", "base5", "gym1", "gym2", "neo1", "neo2", "neo3", "neo4",
+];
+/// Expansions whose reverse foil carries the expansion's logo.
+const WITH_LOGO: [&str; 6] = ["ex11", "ex12", "ex13", "ex14", "ex15", "ex16"];
+const FINISHES: [&str; 3] = ["normal", "holo", "reverse"];
+
+/// Versions TCGdex names only in the detailed list, by the words it uses there.
+const DETAILED: [&str; 4] = [
+    "shadowless",
+    "shadowless-red-cheek",
+    "pokeball",
+    "masterball",
+];
+const FIRST_EDITIONS: [&str; 3] = ["", "unlimited", "shadowless"];
+
+/// How ordinary a version of a card is, best first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Rank {
+    Ordinary,
+    OtherFoil,
+    Special,
+    Oversized,
+}
+
+/// A variant of a card, which is its own Catalog Item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Variant {
+    pub key: String,
+    pub name: String,
+    /// What TCGdex calls it.
+    pub source: Option<String>,
+    /// Whether it has the card's own key.
+    pub is_primary: bool,
+    pub is_parallel: bool,
+}
+
+/// A version of a card that TCGdex lists by itself.
+pub struct Version<'a> {
+    pub key: String,
+    pub rank: Rank,
+    source: String,
+    pub detail: &'a Value,
+}
+
+/// `variantRules` of a profile.
+#[derive(Clone, Copy)]
+pub struct Rules<'a>(&'a Value);
+
+/// `correctTcgdexCard`. None where the card is not written as TCGdex writes one.
+pub fn corrected(card: &Value, set: &str) -> Option<Value> {
+    let details = card.get("variants_detailed").filter(|of| !of.is_null());
+    let is_read = details.is_none_or(|of| {
+        let details = of.as_array();
+        details.is_some_and(|of| of.iter().all(Value::is_object))
+    });
+    let mut card = card.clone();
+    if !is_read || !card.is_object() {
+        return None;
+    }
+    correct_printings(&mut card, set);
+    if PROMOS.contains(&set) {
+        card["rarity"] = "Promo".into();
+    }
+    Some(card)
+}
+
+/// `correctPrintings`
+fn correct_printings(card: &mut Value, set: &str) {
+    let marks = card["variants"].clone();
+    let [normal, holo, reverse] = FINISHES.map(|finish| &marks[finish]);
+    if is_truthy(reverse) && WITHOUT_REVERSE.contains(&set) {
+        // The card itself is real, so unless it is a holo the mark is for the ordinary printing.
+        let is_normal = *normal == true || *holo != true;
+        mark(card, &[("normal", is_normal), ("reverse", false)]);
+        rename(card, |detail| detail["type"] == "reverse", "normal");
+        return;
+    }
+    if WITH_LOGO.contains(&set) && list(card, "variants_detailed").iter().any(is_logo_reverse) {
+        mark(card, &[("reverse", true)]);
+        for detail in details_of(card) {
+            if is_logo_reverse(detail)
+                && let Some(detail) = detail.as_object_mut()
+            {
+                detail.shift_remove("stamp");
+                detail.insert("type".into(), "reverse".into());
+            }
+        }
+        return;
+    }
+    let Some(sold) = sold(&card["pricing"]) else {
+        return;
+    };
+    let details = list(card, "variants_detailed");
+    let is_filled_in = |detail: &Value| detail["variantId"] == "generated";
+    let is_plain = !is_truthy(holo) && !is_truthy(reverse);
+    if is_plain && !details.is_empty() && details.iter().all(is_filled_in) {
+        // TCGdex knows no version of this card, so its mark says nothing.
+        let sold: Vec<_> = FINISHES.into_iter().zip(sold).collect();
+        mark(card, &sold);
+        card["variants_detailed"] = Vec::<Value>::new().into();
+    } else if is_truthy(normal) && !is_truthy(holo) && sold[1] && !sold[0] {
+        mark(card, &[("normal", false), ("holo", true)]);
+        rename(card, |detail| detail["type"] == "normal", "holo");
+    }
+}
+
+fn mark(card: &mut Value, marks: &[(&str, bool)]) {
+    if !card["variants"].is_object() {
+        card["variants"] = Map::new().into();
+    }
+    for (finish, is) in marks {
+        card["variants"][*finish] = (*is).into();
+    }
+}
+
+fn details_of(card: &mut Value) -> impl Iterator<Item = &mut Value> {
+    let details = card.get_mut("variants_detailed");
+    details.and_then(Value::as_array_mut).into_iter().flatten()
+}
+
+fn rename(card: &mut Value, is_it: fn(&Value) -> bool, to: &str) {
+    for detail in details_of(card).filter(|detail| is_it(detail)) {
+        detail["type"] = to.into();
+    }
+}
+
+/// The stamps of a version: `[detail.stamp ?? []].flat()`.
+fn stamps(detail: &Value) -> Vec<&Value> {
+    match &detail["stamp"] {
+        Value::Null => Vec::new(),
+        Value::Array(stamps) => stamps.iter().collect(),
+        stamp => vec![stamp],
+    }
+}
+
+fn is_logo_reverse(detail: &Value) -> bool {
+    matches!(stamps(detail)[..], [stamp] if stamp == "set-logo")
+}
+
+/// `soldPrintings`: whether a card is sold as normal, holo and reverse. None where its prices name
+/// none of these, or tell editions apart.
+fn sold(pricing: &Value) -> Option<[bool; 3]> {
+    let sections = pricing["tcgplayer"].as_object()?.iter();
+    let sections = sections.filter(|(_, section)| is_truthy(&section["productId"]));
+    let sections: Vec<&str> = sections.map(|(name, _)| name.as_str()).collect();
+    let is_edition = |name: &&str| name.contains("1st") || name.contains("unlimited");
+    if sections.iter().any(is_edition) {
+        return None;
+    }
+    let sold = ["normal", "holofoil", "reverse-holofoil"].map(|name| sections.contains(&name));
+    sold.contains(&true).then_some(sold)
+}
+
+/// `tcgdexCardVariants`, in the order of the profile.
+pub fn printed(profile: &Value, card: &Value) -> Vec<Variant> {
+    let rules = Rules::of(profile);
+    let marks = card["variants"].as_object().into_iter().flatten();
+    let marks = marks.filter(|(name, mark)| **mark == true && !js::trim(name).is_empty());
+    let marked = rules.distinct(marks.map(|(name, _)| js::trim(name).to_owned()).collect());
+    let known: HashSet<String> = marked.iter().map(|name| rules.key(name)).collect();
+    let versions = rules.versions(card).into_iter();
+    let versions = versions.filter(|of| of.rank == Rank::Ordinary && is_detailed(&of.source));
+    let mut detailed = rules.distinct(versions.map(|of| of.source).collect());
+    detailed.retain(|name| !known.contains(&rules.key(name)));
+
+    let standard = marked.iter().find(|name| rules.key(name) == "standard");
+    let Some(primary) = standard.or(marked.first()).cloned() else {
+        let card = Variant {
+            key: "standard".into(),
+            name: "Standard Set".into(),
+            source: None,
+            is_primary: true,
+            is_parallel: false,
+        };
+        let others = detailed.into_iter().map(|name| rules.variant(name, false));
+        return std::iter::once(card).chain(others).collect();
+    };
+    let special = rules.special_copies(card);
+    let mut names = marked;
+    names.retain(|name| !special.contains(&rules.key(name)));
+    names.append(&mut detailed);
+    names.sort_by(|left, right| rules.order(left, right));
+    let variant = |name: String| {
+        let is_primary = name == primary;
+        rules.variant(name, is_primary)
+    };
+    names.into_iter().map(variant).collect()
+}
+
+/// `detailedOnly`: whether nothing recorded for the whole card is about it.
+pub fn is_detailed(source: &str) -> bool {
+    DETAILED.contains(&source)
+}
+
+impl<'a> Rules<'a> {
+    pub fn of(profile: &'a Value) -> Self {
+        Self(&profile["normalizedObservationMapping"])
+    }
+
+    fn all(self) -> &'a [Value] {
+        list(self.0, "variantRules")
+    }
+
+    /// `variantRuleByVariantKey`
+    pub fn of_key(self, key: &str) -> Option<&'a Value> {
+        self.all().iter().find(|rule| rule["variantKey"] == *key)
+    }
+
+    fn of_source(self, source: &str) -> Option<&'a Value> {
+        let compact = |name: &str| {
+            let small = name.to_lowercase();
+            let is_kept = |c: &char| c.is_ascii_lowercase() || c.is_ascii_digit();
+            small.chars().filter(is_kept).collect::<String>()
+        };
+        let wanted = compact(source);
+        self.all().iter().find(|rule| {
+            let mut names = list(rule, "sourceKeys").iter().filter_map(Value::as_str);
+            names.any(|name| compact(name) == wanted)
+        })
+    }
+
+    /// `normalizeVariantKey`
+    pub fn key(self, source: &str) -> String {
+        if let Some(key) = self
+            .of_source(source)
+            .and_then(|rule| text(rule, "variantKey"))
+        {
+            return key.to_owned();
+        }
+        let small = parted(source, '-').to_lowercase();
+        let is_kept = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+        let words = small.split(|c| !is_kept(c)).filter(|word| !word.is_empty());
+        words.collect::<Vec<_>>().join("-")
+    }
+
+    /// `variantLabel`
+    fn name(self, source: &str) -> String {
+        if let Some(name) = self
+            .of_source(source)
+            .and_then(|rule| text(rule, "displayName"))
+        {
+            return name.to_owned();
+        }
+        let words = parted(source, ' ');
+        let words = words.split(|c: char| !c.is_ascii_alphanumeric());
+        let words = words.filter(|word| !word.is_empty());
+        let words: Vec<_> = words
+            .map(|word| word[..1].to_ascii_uppercase() + &word[1..])
+            .collect();
+        let prefix = text(self.0, "unknownVariantLabelPrefix").unwrap_or_default();
+        format!("{prefix} - {}", words.join(" "))
+    }
+
+    /// `compareVariantSourceKeys`
+    fn order(self, left: &str, right: &str) -> Ordering {
+        let place = |name: &str| {
+            let place = self
+                .of_source(name)
+                .and_then(|rule| rule["sortOrder"].as_f64());
+            place.unwrap_or(100.0)
+        };
+        let by_place = place(left).total_cmp(&place(right));
+        by_place.then_with(|| compared(left, right))
+    }
+
+    /// `distinctSourceKeys`: one name for each variant, in the order of the profile.
+    fn distinct(self, mut names: Vec<String>) -> Vec<String> {
+        names.sort_by(|left, right| self.order(left, right));
+        let mut known = HashSet::new();
+        names.retain(|name| known.insert(self.key(name)));
+        names
+    }
+
+    fn variant(self, source: String, is_primary: bool) -> Variant {
+        let key = self.key(&source);
+        let rule = self.of_key(&key);
+        Variant {
+            name: self.name(&source),
+            source: Some(source),
+            is_primary,
+            is_parallel: rule.is_some_and(|rule| rule["parallelSet"] == true),
+            key,
+        }
+    }
+
+    /// `cardVersions`
+    pub fn versions(self, card: &Value) -> Vec<Version<'_>> {
+        let details = list(card, "variants_detailed").iter();
+        details.filter_map(|detail| self.version(detail)).collect()
+    }
+
+    /// `cardVersion`
+    fn version(self, detail: &Value) -> Option<Version<'_>> {
+        let said = |member: &str| js::trim(text(detail, member).unwrap_or_default());
+        let kind = Some(said("type")).filter(|kind| !kind.is_empty())?;
+        let (subtype, foil) = (said("subtype"), said("foil"));
+        let stamps = stamps(detail).into_iter().filter_map(Value::as_str);
+        let stamps: Vec<&str> = stamps
+            .map(js::trim)
+            .filter(|stamp| !stamp.is_empty())
+            .collect();
+        let is_plain = stamps.is_empty();
+        let (source, rank) = if stamps == ["1st-edition"] {
+            let is_ordinary = FIRST_EDITIONS.contains(&subtype) && foil.is_empty();
+            let rank = if is_ordinary {
+                Rank::Ordinary
+            } else {
+                Rank::Special
+            };
+            ("firstEdition", rank)
+        } else if is_plain && DETAILED[..2].contains(&subtype) {
+            (subtype, Rank::Ordinary)
+        } else if is_plain
+            && subtype.is_empty()
+            && kind == "reverse"
+            && DETAILED[2..].contains(&foil)
+        {
+            (foil, Rank::Ordinary)
+        } else if !is_plain || !["", "unlimited"].contains(&subtype) {
+            (kind, Rank::Special)
+        } else if foil.is_empty() {
+            (kind, Rank::Ordinary)
+        } else {
+            (kind, Rank::OtherFoil)
+        };
+        let is_oversized = !["", "standard"].contains(&said("size"));
+        Some(Version {
+            key: self.key(source),
+            rank: if is_oversized { Rank::Oversized } else { rank },
+            source: source.to_owned(),
+            detail,
+        })
+    }
+
+    /// `specialCopyFinishes`: the variants a card was only printed in as a special copy.
+    fn special_copies(self, card: &Value) -> HashSet<String> {
+        let details = list(card, "variants_detailed").iter();
+        let details = details.filter(|detail| {
+            let size = &detail["size"];
+            size.is_null() || size == "standard"
+        });
+        let reverse = self.key("reverse");
+        let versions: Vec<_> = details
+            .map(|detail| {
+                let finish = self.key(&plain(&detail["type"]).unwrap_or_default());
+                let is_own_reverse = finish == reverse && is_logo_reverse(detail);
+                let is_stamped = stamps(detail).iter().any(|stamp| **stamp != "1st-edition");
+                (finish, !is_own_reverse && is_stamped)
+            })
+            .collect();
+        let ordinary = versions.iter().filter(|(_, is_special)| !is_special);
+        let ordinary: HashSet<&String> = ordinary.map(|(finish, _)| finish).collect();
+        if ordinary.is_empty() {
+            return HashSet::new();
+        }
+        let sold = sold(&card["pricing"]).unwrap_or_default();
+        let unsold = FINISHES
+            .into_iter()
+            .zip(sold)
+            .filter(|(_, is_sold)| !is_sold);
+        let unsold = unsold.map(|(finish, _)| self.key(finish));
+        let is_listed = |finish: &String| versions.iter().any(|(listed, _)| listed == finish);
+        unsold
+            .filter(|finish| !ordinary.contains(finish) && is_listed(finish))
+            .collect()
+    }
+
+    /// The keys a card of these marks may have beside its own.
+    pub fn keys_beside(self, marks: &Value) -> Vec<String> {
+        let marks = marks.as_object().into_iter().flatten();
+        let marked = marks.filter(|(_, mark)| **mark == true);
+        let names = marked.map(|(name, _)| name.as_str()).chain(DETAILED);
+        let mut known = HashSet::new();
+        let keys = names.map(|name| self.key(name));
+        keys.filter(|key| known.insert(key.clone())).collect()
+    }
+
+    /// The order `printed` has them in, of the facts recorded of two variants of a card.
+    pub fn order_of(self, left: &Value, right: &Value) -> Ordering {
+        let source = |facts| text(facts, "cardVariantSourceKey");
+        match (source(left), source(right)) {
+            (Some(left), Some(right)) => self.order(left, right),
+            (left, right) => left.is_some().cmp(&right.is_some()),
+        }
+    }
+
+    pub fn keys(self) -> impl Iterator<Item = &'a str> {
+        self.all()
+            .iter()
+            .filter_map(|rule| text(rule, "variantKey"))
+    }
+}
+
+/// A name in capitals and small letters with a sign between its words.
+fn parted(name: &str, sign: char) -> String {
+    let mut parted = String::new();
+    let mut before = ' ';
+    for c in js::trim(name).chars() {
+        if c.is_ascii_uppercase() && (before.is_ascii_lowercase() || before.is_ascii_digit()) {
+            parted.push(sign);
+        }
+        parted.push(c);
+        before = c;
+    }
+    parted
+}

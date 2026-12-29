@@ -1,0 +1,497 @@
+import { expect } from "vitest";
+import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { JsonObject } from "@chase-sets/primitives/json";
+import { all, until, type Pass } from "./bulk-review-jobs-native-runner-parity.test-support";
+import { wait, type Reply, type World } from "./integration-jobs-native-runner-parity.test-support";
+
+const UNIT = "tcgdex:pokemon:single-card:source-observation-import";
+const API = "https://api.tcgdex.net/v2/";
+const json = (value: unknown): Reply => ({ body: JSON.stringify(value) });
+
+/** A card as TCGdex writes it, with what `given` says of it instead. */
+const card = (id: string, given: JsonObject = {}): JsonObject => ({
+  category: "Pokemon",
+  id,
+  illustrator: "Someone",
+  image: "https://assets.tcgdex.net/en/any/" + id,
+  localId: id.slice(id.indexOf("-") + 1),
+  name: "Card " + id,
+  rarity: "Rare",
+  updated: "2026-01-02T03:04:05Z",
+  variants: { firstEdition: false, holo: false, normal: true, reverse: false, wPromo: false },
+  ...given,
+});
+const cards = (set: string, count: number) => Array.from({ length: count }, (_, i) => card(`${set}-${i + 1}`));
+
+/** A set and its cards, each at its address. */
+function sets(id: string, of: readonly JsonObject[], about: JsonObject = {}, language = "en"): World {
+  const world: Record<string, Reply> = {
+    [`${API}${language}/sets/${id}`]: json({
+      ...{ id, name: "Set " + id, releaseDate: "2020-08-14", serie: { id: "swsh", name: "Sword & Shield" } },
+      ...{ cardCount: { official: 189, reverse: 150, total: 201 }, abbreviation: { official: "DAA" } },
+      cards: of.map(({ id: own, name, localId }) => ({ id: own!, name: name!, localId: localId! })),
+      ...about,
+    }),
+  };
+  for (const one of of) world[`${API}${language}/cards/${encodeURIComponent(String(one.id))}`] = json(one);
+  return world;
+}
+const slowly = (world: World, ms: number, of: (address: string) => boolean = () => true): World =>
+  Object.fromEntries(
+    Object.entries(world).map(([at, reply]) => [at, of(at) ? { ...reply, held: () => wait(ms) } : reply]),
+  );
+
+const version = (type: string, tcgplayer: number | null, more: JsonObject = {}, cardmarket?: number): JsonObject => ({
+  ...{ type, size: "standard", ...more },
+  thirdParty: { ...(tcgplayer && { tcgplayer }), ...(cardmarket && { cardmarket }) },
+});
+const sold = (productId: number, ...sections: readonly string[]): JsonObject => ({
+  tcgplayer: { unit: "USD", ...Object.fromEntries(sections.map((name) => [name, { productId }])) },
+});
+const first = { stamp: ["1st-edition"] };
+const marks = (...names: readonly string[]): JsonObject => Object.fromEntries(names.map((name) => [name, true]));
+const filled = [{ type: "normal", size: "standard", variantId: "generated" }];
+const logo = [
+  { type: "normal", size: "standard" },
+  { type: "normal", size: "standard", stamp: ["set-logo"] },
+];
+
+/** What the cards of a set say of the variants they were printed in. */
+const printed: Readonly<Record<string, readonly JsonObject[]>> = {
+  base1: [
+    {
+      variants: { ...marks("firstEdition", "holo"), normal: false },
+      variants_detailed: [
+        version("holo", 42382, { subtype: "unlimited" }, 273699),
+        version("holo", 106999, { subtype: "shadowless", ...first }, 660224),
+        version("holo", 106999, { subtype: "shadowless" }, 660224),
+        version("holo", null, { subtype: "1999-2000-copyright" }),
+      ],
+      pricing: { tcgplayer: { holofoil: { productId: 42382 } }, cardmarket: { idProduct: 273699 } },
+    },
+    {
+      variants: marks("normal", "firstEdition"),
+      variants_detailed: [
+        version("normal", 42402, { subtype: "unlimited" }),
+        version("normal", 107055, { subtype: "shadowless", ...first }),
+        version("normal", 107055, { subtype: "shadowless" }),
+        version("normal", 147229, { subtype: "shadowless-red-cheek" }),
+        version("normal", 362859, { size: "jumbo" }),
+        version("normal", 275586, { subtype: "unlimited", stamp: ["poketour-99"] }),
+      ],
+    },
+    { variants: marks("reverse") },
+    { variants: marks("holo", "reverse"), variants_detailed: [{ type: "reverse" }] },
+    {
+      variants: marks("firstEdition", "holo"),
+      pricing: {
+        tcgplayer: { "1st-edition-holofoil": { productId: 45120 }, "unlimited-holofoil": { productId: 45120 } },
+      },
+    },
+  ],
+  xy4: [
+    ...[
+      ["normal", "reverse-holofoil"],
+      ["holofoil", "reverse-holofoil"],
+      ["holofoil"],
+      ["reverse-holofoil"],
+      ["normal", "holofoil"],
+      ["unlimited-holofoil"],
+    ].map((sections, i) => ({ variants_detailed: filled, pricing: sold(700 + i, ...sections) })),
+    { variants_detailed: filled },
+    { variants_detailed: filled, pricing: { tcgplayer: { unit: "USD", holofoil: { lowPrice: 1 } } } },
+    {
+      variants: marks("normal", "reverse"),
+      variants_detailed: [
+        version("normal", 610356),
+        version("reverse", 610356),
+        version("reverse", 610536, { foil: "pokeball" }),
+        version("reverse", 610637, { foil: "masterball" }),
+      ],
+    },
+    {
+      variants: marks("holo", "normal", "reverse"),
+      variants_detailed: [
+        version("holo", 276954),
+        version("reverse", 276954),
+        version("normal", 637603, { stamp: ["jesse-parker"] }, 815464),
+      ],
+      pricing: sold(276954, "holofoil", "reverse-holofoil"),
+    },
+    { variants: marks("holo"), variants_detailed: [version("holo", 1, { foil: "cosmos" }), version("holo", 2)] },
+    { variants: marks("holo"), variants_detailed: [version("holo", 3, { size: "jumbo" })] },
+    {
+      variants: marks("normal"),
+      variants_detailed: [version("normal", 7), version("normal", 7, { subtype: "shadowless" })],
+    },
+    { variants: marks("wPromo", "someFoil", "cosmos2Holo", "Zebra", "zebra"), image: null },
+    { variants: {}, illustrator: null, rarity: null, updated: null },
+    { variants: null, name: "\u00c9toile \u2606", localId: 7, boosters: [{ id: "b" }], hp: 1.5 },
+    { variants: marks("holo", " normal ", ""), updated: "2026-02-30T00:00:00Z", description: "long ".repeat(12_000) },
+  ],
+  smp: [{ pricing: sold(158169, "holofoil"), variants_detailed: [version("normal", 158169)], rarity: "Rare" }, {}],
+  ex13: [{ variants_detailed: logo, pricing: sold(84687, "normal", "reverse-holofoil") }, { variants_detailed: logo }],
+};
+const numbered = (set: string) => printed[set]!.map((given, i) => card(`${set}-${i + 1}`, given));
+
+/** A set in another language, and what English has at the same ids. */
+function translated(language: string): Record<string, Reply> {
+  const own = numbered("ex13").concat(cards("ex13", 9).slice(2));
+  own[0] = { ...own[0]!, dexId: [25, 0], variants_detailed: [version("normal", 1), version("reverse", 2)] };
+  own[1] = { ...own[1]!, dexId: [150], category: " pokemon " };
+  own[2] = { ...own[2]!, dexId: [25], name: own[0]!.name! };
+  own[3] = { ...own[3]!, dexId: [25], category: "Trainer" };
+  own[4] = { ...own[4]!, dexId: [0, "7"] };
+  const card = (id: number) => `${API}en/cards/ex13-${id}`;
+  const called = (id: number, name: JsonObject[string]) => json({ id: `ex13-${id}`, name });
+  return {
+    ...sets("ex13", own, { name: "\u30c9\u30e9\u30b4\u30f3", serie: { id: "EX", name: "\u62e1\u5f35" } }, language),
+    [`${API}en/sets/ex13`]: json({ id: " ex13 ", name: " Dragon  Frontiers " }),
+    [`${API}en/series/EX`]: json({ id: "EX", name: "EX" }),
+    [card(1)]: called(1, "Mew"),
+    [card(2)]: called(2, "Mew"),
+    [card(3)]: called(3, "Mewtwo"),
+    [card(4)]: called(4, "Trainer"),
+    [card(5)]: called(5, "Someone"),
+    [card(6)]: called(5, "Another"),
+    [card(7)]: called(7, 7),
+    [card(8)]: { status: 500 },
+    [card(9)]: { body: "<html>" },
+  };
+}
+
+const references = (db: PgQueryable) =>
+  all(
+    db,
+    `SELECT stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,payload::text AS payload,metadata::text AS metadata,
+        performed_by_user_id,for_account_id,trace_id,event_id ~ '^evt_[0-9A-HJKMNP-TV-Z]{26}$' AS minted,occurred_at=recorded_at AS one_time,
+        row_number() OVER (ORDER BY global_position) AS turn
+        FROM event_store_events WHERE stream_id LIKE 'catalog.reference-%' ORDER BY stream_id,stream_version`,
+  );
+
+type Bench = Readonly<{
+  native: PgTransactionalPool;
+  inc: PgTransactionalPool;
+  control: PgTransactionalPool;
+  provider: { says: (world: World) => void; heard: () => string[] };
+  imported: (scope: JsonObject, more?: { run?: string; row?: string }) => Promise<string>;
+  both: (tag: string, job: string) => Promise<void>;
+  note: (tag: string, ...said: string[]) => void;
+  copy: () => Promise<unknown>;
+  gone: () => Promise<unknown>;
+  project: () => Promise<unknown>;
+  parity: (whole?: boolean, isOneTurn?: boolean) => Promise<void>;
+  start: () => Pass;
+  worked: () => Promise<string>;
+  ts: () => Promise<string>;
+  lapse: (dbs: readonly PgQueryable[]) => Promise<void>;
+  placed: (scopeRecordId: string, given: JsonObject) => Promise<void>;
+  state: (db: PgQueryable, job: string) => Promise<string>;
+  outcomes: (db: PgQueryable, job: string) => Promise<string>;
+  facts: (db: PgQueryable) => Promise<string>;
+}>;
+
+/** Sets of TCGdex, whose cards are asked for one after another. */
+export async function setsOfTcgdex(bench: Bench) {
+  const native: PgTransactionalPool = bench.native;
+  const control: PgTransactionalPool = bench.control;
+  const { inc, provider, note, copy, gone, project, parity, worked, ts, lapse } = bench;
+  const { state, outcomes, facts, start, placed } = bench;
+  const imported = (setId: string, given: JsonObject = {}, more: { run?: string; row?: string } = {}) =>
+    bench.imported({ provider: "tcgdex", ingestionUnitKey: UNIT, language: "en", setId, ...given }, more);
+  const told = async (tag: string) => {
+    const [own, theirs] = [await references(native), await references(inc)];
+    for (const row of own) expect(Object.values(row)).not.toContain(false);
+    expect(own).toEqual(theirs);
+    note(tag + "-references", String(own.length));
+  };
+  const both = async (tag: string, job: string) => {
+    await bench.both(tag, job);
+    await told(tag);
+  };
+
+  /** What English calls what was recorded. */
+  const called = async (db: PgQueryable) => {
+    const names = await all(
+      db,
+      `SELECT alias_type||' '||alias_text||' '||observation_id AS name FROM catalog_source_observation_alias_candidates
+        WHERE alias_language_code='en' AND source_language_code<>'en' ORDER BY alias_type,alias_text`,
+    );
+    return names.map(({ name }) => String(name));
+  };
+
+  for (const set of Object.keys(printed)) {
+    provider.says(sets(set, numbered(set)));
+    await both("u-" + set, await imported(set));
+  }
+  // The same once more, before and after the read models show the set, then with other facts of it.
+  await both("u-again", await imported("ex13"));
+  await project();
+  await both("u-shown", await imported(" EX13 ", { setName: "Dragon Frontiers", seriesId: "ex" }));
+  const other = numbered("ex13").map((one) => ({ ...one, name: "Another", pricing: sold(9, "normal") }));
+  provider.says(sets("ex13", other, { abbreviation: null, tcgOnline: "DF", cardCount: { total: 9 }, serie: null }));
+  await both("u-changed", await imported("ex13", { seriesId: "ex" }));
+  await gone();
+
+  console.info("u: sets of TCGdex");
+  // What TCGdex refuses, and what it says that is no set or no card. Nothing of the set is recorded.
+  const three = sets("sv1", cards("sv1", 3));
+  const at = (id: string) => `${API}en/${id}`;
+  const wrong: Readonly<Record<string, World>> = {
+    "no-set": {},
+    "no-card": { ...three, [at("cards/sv1-3")]: { status: 404, body: "{}" } },
+    "busy-card": { ...three, [at("cards/sv1-2")]: { status: 500 } },
+    "hung-up": { ...three, [at("cards/sv1-3")]: { hangsUp: true } },
+    empty: sets("sv1", []),
+    unnamed: sets("sv1", cards("sv1", 2), { name: null }),
+    nameless: sets("sv1", [card("sv1-1"), card("sv1-2", { name: null }), card("sv1-3")]),
+    unnumbered: sets("sv1", [card("sv1-1", { localId: "" })]),
+  };
+  for (const [what, world] of Object.entries(wrong)) {
+    provider.says(world);
+    await both("v-" + what, await imported("sv1"));
+    await gone();
+  }
+  // Told in words of its own.
+  const own: Readonly<Record<string, readonly [World, JsonObject?]>> = {
+    page: [{ ...three, [at("sets/sv1")]: { body: "<html>" } }],
+    "no-list": [{ ...three, [at("sets/sv1")]: json({ id: "sv1" }) }],
+    "card-page": [{ ...three, [at("cards/sv1-2")]: { body: "<html>" } }],
+    "no-number": [sets("sv1", [card("sv1-1"), card("sv1-2", { localId: null })])],
+    "cut-short": [{ ...three, [at("cards/sv1-2")]: { body: "{", cutShort: true } }],
+    "led-away": [{ ...three, [at("cards/sv1-2")]: { status: 302, to: "https://cards.fixture.invalid/2" } }],
+    "late-english": [
+      slowly({ ...sets("sv1", cards("sv1", 2), {}, "ja"), ...three }, 42_000, (at) =>
+        /en\/(sets\/sv1|cards\/sv1-1)$/.test(at),
+      ),
+      { language: "ja" },
+    ],
+    // What English calls a card is kept with the card.
+    "refused-later": [
+      { ...sets("sv1", [card("sv1-1"), card("sv1-2", { description: "\u0000" })], {}, "ja"), ...three },
+      { language: "ja" },
+    ],
+    late: [slowly(three, 42_000, (address) => address.endsWith("sets/sv1"))],
+    "late-card": [slowly(three, 42_000, (address) => address.endsWith("sv1-1"))],
+  };
+  for (const [what, [world, scope]] of Object.entries(own)) {
+    provider.says(world);
+    const job = await imported("sv1", scope);
+    await copy();
+    note("v-" + what, await worked(), await state(native, job), await outcomes(native, job), await facts(native));
+    if (scope) note(`v-${what}-names`, (await called(native)).join("; "));
+    await gone();
+  }
+
+  console.info("v: what TCGdex refuses");
+  // Sets in other languages. English is asked once for each card, where the incumbent asks for each of its variants.
+  const abroad = async (tag: string, given: JsonObject) => {
+    const job = await imported("ex13", given);
+    await copy();
+    provider.heard();
+    const did = await worked();
+    const asked = provider.heard();
+    note(tag, did, await ts(), await facts(native), `asked ${asked.length}`, await state(native, job));
+    expect([...new Set(provider.heard())].sort()).toEqual([...new Set(asked)].sort());
+    await parity();
+    await told(tag);
+    note(tag + "-names", (await called(native)).join("; "));
+  };
+  for (const language of ["ja", "id", "zh-tw"]) {
+    provider.says(translated(language));
+    await abroad("v2-" + language, { language });
+  }
+  provider.says({
+    ...translated("fr"),
+    [`${API}en/sets/ex13`]: { hangsUp: true },
+    [`${API}en/series/EX`]: { status: 404 },
+  });
+  await abroad("v2-only-cards", { language: "fr" });
+  // One lost answer leaves the names of the set and the series to the next card.
+  const it = translated("it");
+  for (const of of ["sets/ex13", "series/EX"]) it[at(of)] = { ...it[at(of)]!, first: { hangsUp: true } };
+  provider.says(it);
+  await abroad("v2-lost-once", { language: "it" });
+  provider.says(sets("ex13", cards("ex13", 2), { serie: null }, "de"));
+  await abroad("v2-none", { language: "de" });
+  await gone();
+
+  // An import that names no set takes each one that TCGdex lists, and lists them again for each.
+  const every = { setId: null, setName: null };
+  const listing = (sets: JsonObject[string]): World => ({
+    [at("sets")]: json(sets),
+    [at("series/swsh")]: json({ id: "swsh", name: "Sword & Shield", sets }),
+    [`${API}ja/sets`]: json(sets),
+  });
+  const named = (...ids: readonly string[]) => ids.map((id) => ({ id, name: "Set " + id }));
+  const some = { ...sets("sv1", cards("sv1", 2)), ...sets("sv2", cards("sv2", 1)) };
+  /** Each lane takes a set in a turn, until the job is over. */
+  const several = async (tag: string, given: JsonObject) => {
+    const job = await imported("", given);
+    await copy();
+    const taken = async (db: PgTransactionalPool, turn: () => Promise<string>) => {
+      const did: string[] = [];
+      provider.heard();
+      while (!/^(completed|failed)/.test(await state(db, job)) && did.length < 9) {
+        did.push(await turn());
+        await lapse([db]);
+      }
+      return { did, asked: provider.heard() };
+    };
+    const [own, theirs] = [await taken(native, worked), await taken(inc, ts)];
+    note(tag, own.did.join("; "), theirs.did.join("; "), await facts(native), `asked ${own.asked.length}`);
+    note(tag + "-says", await state(native, job), await outcomes(native, job));
+    expect([await state(native, job), await outcomes(native, job)]).toEqual([
+      await state(inc, job),
+      await outcomes(inc, job),
+    ]);
+    // What the jobs said between their turns is each lane's own.
+    await parity(false, false);
+    await told(tag);
+    return [own.asked, theirs.asked] as const;
+  };
+  const listed = [...named("sv1", "sv9", "sv2", "sv1"), { id: "sv3" }, { id: "sv4", name: " " }, { name: "None" }];
+  provider.says({ ...some, ...listing(listed) });
+  for (const [what, given] of Object.entries({ language: every, series: { ...every, seriesId: " SWSH " } })) {
+    const [own, theirs] = await several("v3-" + what, given);
+    expect(own).toEqual(theirs);
+  }
+  const japanese = { ...sets("sv1", cards("sv1", 2), {}, "ja"), ...sets("sv2", cards("sv2", 1), {}, "ja") };
+  provider.says({ ...some, ...japanese, ...listing(named("sv1", "sv2")) });
+  await several("v3-ja", { ...every, language: "ja" });
+  note("v3-ja-names", (await called(native)).join("; "));
+  await gone();
+  const lists: Readonly<Record<string, World>> = {
+    none: listing([]),
+    "not-there": {},
+    busy: { [at("sets")]: { status: 503 } },
+    "hung-up": { [at("sets")]: { hangsUp: true } },
+  };
+  for (const [what, world] of Object.entries(lists)) {
+    provider.says(world);
+    await both("v3-" + what, await imported("", every));
+    await gone();
+  }
+  // Told in words of its own.
+  const unlisted: Readonly<Record<string, World>> = {
+    page: { [at("sets")]: { body: "<html>" } },
+    "no-set": listing([null]),
+    late: slowly(listing(named("sv1")), 42_000),
+  };
+  for (const [what, world] of Object.entries(unlisted)) {
+    provider.says(world);
+    const job = await imported("", every);
+    await copy();
+    note("v3-" + what, await worked(), await state(native, job), await outcomes(native, job), await facts(native));
+    await gone();
+  }
+  // A set with an outcome is not asked for again, and a list that cannot be read leaves the job what it has.
+  const outcome = { providerKey: "tcgdex", languageCode: "en", expansionId: "sv1", status: "imported", observed: 2 };
+  const had = { requested: 2, imported: 1, observed: 2, reapplied: 0, skipped: 0, failed: 0 };
+  const result = JSON.stringify({ ...had, outcomes: [{ ...outcome, reapplied: 0, reason: null }] });
+  for (const [what, world] of Object.entries({ ends: listing(named("sv1", "sv2")), stops: {} })) {
+    provider.says({ ...some, ...world });
+    await both("v3-begun-" + what, await imported("", every, { row: `result='${result}'::jsonb` }));
+    await gone();
+  }
+
+  console.info("v3: every set of a language or a series");
+  // Some take several turns, and each keeps what English calls the cards it recorded.
+  const twice = { ...sets("sv2", cards("sv2", 60), {}, "ja"), ...sets("sv2", cards("sv2", 60)) };
+  provider.says(slowly(twice, 450));
+  const slow = await imported("sv2", { language: "ja" });
+  await copy();
+  note("v2-turn", await start().receipt(), await state(native, slow));
+  note("v2-turn-has-names", String((await called(native)).length > 25));
+  provider.says(twice);
+  note("v2-next", await worked(), await state(native, slow), await facts(native), await ts());
+  await parity(true, false);
+  note("v2-next-names", String((await called(native)).length));
+  await gone();
+
+  console.info("v2: sets in other languages");
+  // For a sync run it makes candidates, in the order of the set.
+  await placed("scope_xy4", { provider_key: "tcgdex", unit_key: UNIT, set_id: "xy4", set_name: "Set xy4" });
+  await project();
+  provider.says(sets("xy4", numbered("xy4")));
+  await both("w-run", await imported("xy4", {}, { run: "run_unknown" }));
+  await project();
+  const renamed = numbered("xy4").map((one, i) => (i % 2 ? one : { ...one, illustrator: "Another" }));
+  provider.says(sets("xy4", renamed));
+  await both("w-another-run", await imported("xy4", {}, { run: "run_other" }));
+
+  // The same run asks only for the last card once more, which another worker may have left half done.
+  await project();
+  const again = await imported("xy4", {}, { run: "run_other" });
+  await copy();
+  provider.heard();
+  note("w-kept", await worked(), `asked ${provider.heard().length}`, await state(native, again), await facts(native));
+  note("w-kept-incumbent", await ts(), `asked ${provider.heard().length}`);
+  await parity();
+  await gone();
+
+  console.info("w: TCGdex sets of a sync run");
+  // Someone else creates sets. It waits for that, and later its attempt ends.
+  provider.says(three);
+  const held = (seconds: number) =>
+    native.query(
+      `INSERT INTO catalog_sync_fanout_leases (lease_key,holder_id,expires_at) VALUES ('catalog-scope-creation','other',clock_timestamp()+make_interval(secs=>$1))
+        ON CONFLICT (lease_key) DO UPDATE SET holder_id=EXCLUDED.holder_id,expires_at=EXCLUDED.expires_at`,
+      [seconds],
+    );
+  const waiting = await imported("sv1");
+  await copy();
+  await held(4);
+  note("x-waited", await worked(), await state(native, waiting), await facts(native), await ts());
+  await parity();
+  await told("x-waited");
+  await gone();
+  const refused = await imported("sv1", {}, { row: "attempt_count=3" });
+  await copy();
+  await held(300);
+  note("x-busy", await worked(), await state(native, refused), await facts(native));
+  await lapse([native]);
+  note("x-busy-last", await worked(), await state(native, refused), await outcomes(native, refused));
+  await gone();
+
+  console.info("x: a set that another worker creates");
+  // A set that takes longer than a turn is read goes on with the cards that are missing.
+  const long = slowly(sets("sv2", cards("sv2", 60)), 900);
+  for (const run of [undefined, "run_unknown"]) {
+    const tag = run ? "y-run" : "y";
+    provider.says(long);
+    const slow = await imported("sv2", {}, { run });
+    await copy();
+    provider.heard();
+    const pass = await start().receipt();
+    const asked = provider.heard().length;
+    note(tag + "-turn", pass, await state(native, slow), String(asked > 30 && asked < 46));
+    const left = 61 - (asked - 1);
+    note(tag + "-next", await worked(), await state(native, slow), await facts(native));
+    // The set, the last card once more, and those that were missing. One more may have been cut off.
+    expect(provider.heard().length - left - 1).toBeLessThanOrEqual(2);
+    provider.says(sets("sv2", cards("sv2", 60)));
+    note(tag + "-incumbent", await ts());
+    await parity();
+    await told(tag);
+    await gone();
+  }
+  console.info("y: a set that takes several turns");
+  // One that dies keeps what it recorded, and the next asks for the rest.
+  provider.says(slowly(sets("sv2", cards("sv2", 40)), 900));
+  const died = await imported("sv2");
+  await copy();
+  const pass = start();
+  await wait(24_000);
+  await until("cards that are recorded", async () => (await facts(native)) !== "");
+  await pass.crash();
+  await control.query("DELETE FROM platform_control_leases");
+  await lapse([native]);
+  provider.says(sets("sv2", cards("sv2", 40)));
+  note("z-crashed", await state(native, died), await facts(native));
+  provider.heard();
+  note("z-crashed-finished", await worked(), `asked ${provider.heard().length}`, await state(native, died), await ts());
+  await parity(false);
+  await gone();
+  console.info("z: a worker that dies between two cards");
+}
