@@ -41,8 +41,8 @@ component that the host gets too, so a value or a secret keeps one source; a nam
 not set stops the render. With `componentEnv` the host also gets `HOSTS` (the component's Service name
 and every ingress host with a path to it) and the certificate authority of the database it reaches.
 
-`platform-api` runs with `MALLOC_ARENA_MAX=2`. The image library frees large buffers from several threads, and with glibc's
-usual number of arenas the process keeps more of that memory after each photo until it reaches its limit.
+`platform-api` runs with `MALLOC_ARENA_MAX=2`. The image library frees large buffers from several threads, and with
+glibc's usual number of arenas the process holds on to more of that memory after each photo.
 
 ## Ingress And TLS
 
