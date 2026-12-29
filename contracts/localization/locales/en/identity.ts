@@ -440,6 +440,7 @@ export const identityEnglishTranslations = {
   "identity.features.preferences.api.route.validation.failed": "User preferences are invalid.",
   "identity.features.users.api.route.forbidden": "Forbidden.",
   "identity.features.users.api.route.auth.method.invalid": "Auth method is invalid.",
+  "identity.features.users.api.route.contact.method.in.use": "Another user already has this contact method.",
   "identity.features.users.api.route.user.not.found": "User not found.",
   "identity.features.users.errors.displayName.required": "Display name is required.",
   "identity.features.users.readModel.schema.create.table.if.not.exists.identity":

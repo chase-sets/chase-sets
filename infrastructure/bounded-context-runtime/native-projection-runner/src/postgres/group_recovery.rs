@@ -8,6 +8,7 @@
 //! generation once no member's stream is blocked.
 use super::{
     Endpoint, Error, Handler, Retried,
+    clock::Clock,
     group::{
         GroupRebuild, GroupRetry, MemberPass, Members, replay_round, retry_member, settle, valid,
     },
@@ -33,7 +34,8 @@ pub enum GroupRecovery {
     Reset,
     /// Replay rounds applied events and the group is not yet caught up. Each
     /// member's events applied across this call's rounds, its last checkpoint
-    /// and its blocked streams.
+    /// and its blocked streams. A round that ran out of time leaves out the
+    /// members no round of the call reached.
     Replayed { members: Vec<MemberPass> },
     /// A round found every member caught up; the generation is active at this
     /// revision.
@@ -47,7 +49,8 @@ pub struct GroupRecovered {
     pub step: GroupRecovery,
 }
 
-/// Folds one round into this call's totals, member by member.
+/// Folds one round into this call's totals, member by member. A round that ran out
+/// of time is shorter: the members after it keep their totals.
 pub(super) fn accumulate(totals: &mut Vec<MemberPass>, round: Vec<MemberPass>) {
     if totals.is_empty() {
         *totals = round;
@@ -58,6 +61,12 @@ pub(super) fn accumulate(totals: &mut Vec<MemberPass>, round: Vec<MemberPass>) {
         total.checkpoint = pass.checkpoint;
         total.blocked = pass.blocked;
     }
+}
+
+/// Whether these totals moved the rebuild, so that a call whose time ran out then
+/// reports them instead of a failure.
+fn moved(totals: &[MemberPass]) -> bool {
+    totals.iter().any(|member| member.processed > 0)
 }
 
 /// Whether to stop after this round, as single recovery does between passes:
@@ -132,9 +141,10 @@ fn recover<'a>(
                     step,
                 }))
             };
+            let clock = Clock::new(config.pass_timeout);
             let reset = async |handler: &mut Handler<'_>| first.reset(handler).await;
             let (step, started_at) =
-                match prepare(replays, &session, active, token, request, reset).await {
+                match prepare(replays, &session, active, token, request, &clock, reset).await {
                     Ok(prepared) => prepared,
                     Err(Error::Drain) => {
                         return WorkerLeaseWork::DrainUnconfirmed(Err(Error::Drain));
@@ -150,9 +160,8 @@ fn recover<'a>(
             let Some(started_at) = started_at else {
                 return WorkerLeaseWork::Drained(Err(Error::Generation));
             };
-            let started = Instant::now();
             let mut open = Some(session);
-            let r = tokio::time::timeout(config.pass_timeout, async {
+            let r = tokio::time::timeout_at(clock.backstop(), async {
                 let mut totals: Vec<MemberPass> = Vec::new();
                 let mut longest = Duration::ZERO;
                 loop {
@@ -167,24 +176,38 @@ fn recover<'a>(
                         token,
                         generation,
                         started_at: &started_at,
+                        clock: &clock,
                     };
                     let began = Instant::now();
                     let round = match replay_round(members, rebuild(session)).await {
                         (Ok(round), _) => round,
+                        (Err(Error::Overrun), true) if moved(&totals) => {
+                            return Ok(GroupRecovery::Replayed { members: totals });
+                        }
                         (Err(e), drained) => return Err((e, drained)),
                     };
                     longest = longest.max(began.elapsed());
                     accumulate(&mut totals, round.members);
+                    let Some(session) = round.session else {
+                        return if moved(&totals) {
+                            Ok(GroupRecovery::Replayed { members: totals })
+                        } else {
+                            Err((Error::Overrun, true))
+                        };
+                    };
                     if round.idle {
-                        return match settle(members, rebuild(round.session)).await {
+                        return match settle(members, rebuild(session)).await {
                             (Ok(()), _) => Ok(GroupRecovery::Completed { members: totals }),
+                            (Err(Error::Overrun), true) if moved(&totals) => {
+                                Ok(GroupRecovery::Replayed { members: totals })
+                            }
                             (Err(e), drained) => Err((e, drained)),
                         };
                     }
-                    if spent(started.elapsed(), longest, config.pass_timeout) {
+                    if spent(clock.elapsed(), longest, config.pass_timeout) {
                         return Ok(GroupRecovery::Replayed { members: totals });
                     }
-                    open = Some(round.session);
+                    open = Some(session);
                 }
             })
             .await;

@@ -1,6 +1,7 @@
 import type { AggregateDecider, AggregateEvolver, DomainEvent } from "@chase-sets/event-core";
 import { compareMoneyAmounts, tryMoneyToCents, trySignedMoneyToCents } from "@chase-sets/primitives/money";
 import type { AccountId, RepricingPolicyId } from "@chase-sets/primitives/typed-ids";
+import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 import { worstCaseRepricingFloorAmount } from "./floor-resolution";
 import { bindAuthoringIntent, recognizeAuthoringIntent, type RepricingAuthoringIntent } from "./authoring-intent";
 import { cashTargetGoal } from "./goals/cash-target";
@@ -48,7 +49,7 @@ function assert(condition: unknown, message: string): asserts condition {
 }
 
 function assertNever(value: never): never {
-  throw new Error(`Unhandled variant: ${JSON.stringify(value)}`);
+  throw new Error(unhandledVariantMessage(value));
 }
 
 function normalizeMoneyAmount(value: string, fieldName: string): string {

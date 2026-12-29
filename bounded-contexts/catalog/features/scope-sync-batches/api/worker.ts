@@ -58,9 +58,8 @@ export function createScopeSyncBatchWorker(deps: {
         : await deps.enqueueCatalogSyncRun({
             scope: claim.plan.scope,
             context: claim.context,
-            ...(claim.importAgainSince === undefined
-              ? {}
-              : { importAgainSince: claim.importAgainSince, creditLimitApplied: true as const }),
+            creditLimitApplied: true,
+            ...(claim.importAgainSince === undefined ? {} : { importAgainSince: claim.importAgainSince }),
             ...(claim.attemptCount === undefined
               ? {}
               : {

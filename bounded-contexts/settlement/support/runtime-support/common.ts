@@ -8,6 +8,7 @@ import {
   tryMoneyToCents,
   trySignedMoneyToCents,
 } from "@chase-sets/primitives/money";
+import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 
 export type CurrencyCode = "usd";
 
@@ -113,7 +114,7 @@ export function assert(condition: unknown, message: string): asserts condition {
 }
 
 export function assertNever(value: never): never {
-  throw new SettlementDomainError(`Unhandled variant: ${JSON.stringify(value)}`);
+  throw new SettlementDomainError(unhandledVariantMessage(value));
 }
 
 export function normalizeRequiredText(value: string, message: string): string {

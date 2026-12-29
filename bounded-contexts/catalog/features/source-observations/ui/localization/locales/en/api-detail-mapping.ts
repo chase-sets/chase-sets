@@ -26,7 +26,7 @@ export const catalogSourceObservationsApiDetailMappingEnglishTranslations = {
     "Another request is starting this sync. Try again shortly.",
   "catalog.features.sourceObservations.api.route.import.again.invalid": "importAgain must be true or false.",
   "catalog.features.sourceObservations.api.route.import.again.credit.limit.required":
-    "Scrydex spends credits, so its units are imported again only in a scope sync batch, which has a credit limit. Preview a batch for this set, or leave out the Scrydex units here.",
+    "Scrydex spends credits, and a sync of one set has no credit limit. It only skips Scrydex units that are already imported. Preview a scope sync batch to import them, or leave them out here.",
   "catalog.features.sourceObservations.api.route.previewed.at.required":
     "previewedAt is required to import again. Send the time the set was read.",
   "catalog.features.sourceObservations.api.route.integration.job.lifecycle.unsupported":

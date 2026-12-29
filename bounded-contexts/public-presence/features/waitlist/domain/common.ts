@@ -63,7 +63,8 @@ export function assert(condition: boolean, message: string): asserts condition {
 }
 
 export function assertNever(value: never): never {
-  throw new PublicPresenceDomainError(`Unhandled variant: ${JSON.stringify(value)}`);
+  const type = (value as Readonly<{ type?: unknown }> | null)?.type;
+  throw new PublicPresenceDomainError(`Unhandled variant: ${typeof type === "string" ? type : "unknown"}`);
 }
 
 export function normalizeEmail(value: string): string {

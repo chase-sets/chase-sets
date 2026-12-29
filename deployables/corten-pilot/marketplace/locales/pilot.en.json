@@ -867,9 +867,12 @@
     "quantity": "Enter a whole number of 1 or more.",
     "update": "Update quantity",
     "fee": "Marketplace Checkout Fee",
-    "wallet_used": "Wallet balance used"
+    "wallet_used": "Wallet balance used",
+    "unconfirmed": "We couldn’t confirm your last change. Refresh your cart, then check out."
   },
   "checkout": {
+    "cart_changed_title": "Your cart changed after this checkout was started",
+    "cart_changed": "Go back to your cart to see what’s in it now, then check out again.",
     "short_title": "Not enough left in stock",
     "short_cart": "You haven’t been charged and nothing was ordered. Fix this in your cart, then check out again.",
     "short_buy_now": "You haven’t been charged and nothing was ordered. Another listing may still have it.",
@@ -1430,7 +1433,12 @@
     "open_for": "Open {buyer}'s offer for {title}",
     "rating": "{rating} out of 5 from {reviews} reviews",
     "new_buyer": "New",
-    "seller_terms": "Seller terms"
+    "seller_terms": "Seller terms",
+    "limit_title": "You're at your open order limit",
+    "limit": "Your limit is {limit}. You can't take another order until you ship one or raise the limit.",
+    "limit_next": "Ship an order or raise your limit first. Then add this offer to your Sell List to review the final fees and what you get.",
+    "limit_change": "Change the limit",
+    "limit_badge": "At your order limit"
   },
   "sell_list": {
     "one_photo": "Choose one photo to add.",

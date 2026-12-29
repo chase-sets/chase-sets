@@ -7,7 +7,7 @@ use chase_sets_event_core_postgres_read_model::{
 };
 
 use crate::{
-    ApplicationFailureKind, ApplicationLease, AppliedSubscriptionEvent,
+    ApplicationError, ApplicationFailureKind, ApplicationLease, AppliedSubscriptionEvent,
     ApplySubscriptionEventCause, ApplySubscriptionEventError, CheckpointOperation,
     CheckpointRecoveryReadError, CheckpointRecoveryRow, CheckpointWriteError, FencedCheckpoint,
     MatchedSubscriptionEvent, MatchedSubscriptionEventError, QuarantineSubscriptionEventError,
@@ -127,6 +127,14 @@ pub trait SubscriptionPageTarget<T>:
         key: &str,
         event_id: &str,
     ) -> impl Future<Output = Result<Option<f64>, Self::Error>>;
+
+    /// Asked before every event but the first: whether another may start in the
+    /// time left. A page that is refused one ends as if it had been read that far.
+    /// `shared_page` is true when the event joins an open transaction.
+    fn may_start(&mut self, shared_page: bool) -> bool {
+        let _ = shared_page;
+        true
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -145,6 +153,9 @@ pub enum SubscriptionHandlerFailureKind {
     Permanent,
     Transient,
     TransactionBudgetExceeded,
+    /// The pass ran out of time, which says nothing about the event: it is
+    /// neither recorded nor aged, and a later pass applies it from the start.
+    OutOfTime,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -180,7 +191,9 @@ pub enum ApplySubscriptionPageError<E> {
 impl<T: SubscriptionEvent> SubscriptionReplayPage<'_, T> {
     /// Apply the incumbent's individual-event path. The selector must use
     /// the registered handler and subscription filters. The classifier
-    /// interprets typed handler errors only after confirmed rollback.
+    /// interprets errors only after confirmed rollback: a handler's for what
+    /// becomes of its event, and one of its transaction or ledger only for
+    /// whether the pass ran out of time.
     pub async fn apply_individually<D: SubscriptionPageTarget<T>>(
         self,
         db: &mut D,
@@ -257,16 +270,12 @@ impl<T: SubscriptionEvent> SubscriptionReplayPage<'_, T> {
         )
         .await?
         {
-            PageOutcome::Committed { incomplete } => {
+            PageOutcome::Committed { incomplete, done } => {
                 let (position, processed) = match incomplete {
                     Some(refreshed) => (start, refreshed.max(1)),
                     None => (
-                        self.events
-                            .last()
-                            .unwrap()
-                            .application_identity()
-                            .global_position,
-                        self.events.len() as u64,
+                        self.events[done - 1].application_identity().global_position,
+                        done as u64,
                     ),
                 };
                 return self
@@ -280,6 +289,7 @@ impl<T: SubscriptionEvent> SubscriptionReplayPage<'_, T> {
                         start,
                         processed,
                         incomplete.is_some(),
+                        done < self.events.len(),
                     )
                     .await;
             }
@@ -371,11 +381,18 @@ impl<T: SubscriptionEvent> SubscriptionReplayPage<'_, T> {
         let mut processed = 0u64;
         let mut since_checkpoint = 0;
         let mut cascade_in_progress = false;
+        let mut started = false;
+        let mut cut = false;
         for (index, row) in self.events.iter().enumerate() {
             if !lease_active() {
                 return Err(LeaseLost);
             }
             if should_apply(row) {
+                if started && !db.may_start(false) {
+                    cut = true;
+                    break;
+                }
+                started = true;
                 let result = apply(
                     index,
                     db,
@@ -396,6 +413,12 @@ impl<T: SubscriptionEvent> SubscriptionReplayPage<'_, T> {
                         break;
                     }
                     Ok(_) => {}
+                    // What the events before it did stands, as at the end of a page.
+                    Err(error) if position != start && out_of_time(&error, &mut classify) => {
+                        cut = true;
+                        break;
+                    }
+                    Err(error) if out_of_time(&error, &mut classify) => return Err(Event(error)),
                     Err(error) => {
                         let MatchedSubscriptionEventError::Application(
                             ApplySubscriptionEventError {
@@ -455,6 +478,7 @@ impl<T: SubscriptionEvent> SubscriptionReplayPage<'_, T> {
             checkpointed,
             processed,
             cascade_in_progress,
+            cut,
         )
         .await
     }
@@ -470,6 +494,7 @@ impl<T: SubscriptionEvent> SubscriptionReplayPage<'_, T> {
         mut checkpointed: i64,
         processed: u64,
         cascade_in_progress: bool,
+        cut: bool,
     ) -> Result<AppliedSubscriptionPage, ApplySubscriptionPageError<D::Error>> {
         use ApplySubscriptionPageError::{Checkpoint, InvalidCheckpointIdentity, LeaseLost, Tail};
         let lease = settings.lease;
@@ -490,6 +515,7 @@ impl<T: SubscriptionEvent> SubscriptionReplayPage<'_, T> {
         }
         if page_is_short
             && !cascade_in_progress
+            && !cut
             && position < self.replay.source_head.global_position()
         {
             let tail = IdleSubscriptionReplay(PreparedSubscriptionReplay {
@@ -520,6 +546,25 @@ impl<T: SubscriptionEvent> SubscriptionReplayPage<'_, T> {
             cascade_in_progress,
         })
     }
+}
+
+/// Whether an event ended only because the pass ran out of time, with nothing of
+/// it left behind.
+fn out_of_time<E>(
+    error: &MatchedSubscriptionEventError<E>,
+    classify: &mut impl for<'e> FnMut(&'e E) -> SubscriptionHandlerFailure<'e>,
+) -> bool {
+    use ApplySubscriptionEventCause::{Begin, Handler, Ledger};
+    use MatchedSubscriptionEventError::{Application, ReadBlockedStream, RecordDeferred};
+    let cause = match error {
+        ReadBlockedStream(cause) | RecordDeferred(cause) => cause,
+        Application(ApplySubscriptionEventError {
+            cause: Begin(cause) | Ledger(ApplicationError::Query(cause)) | Handler(cause),
+            rollback_failure: None,
+        }) => cause,
+        _ => return false,
+    };
+    classify(cause).kind == SubscriptionHandlerFailureKind::OutOfTime
 }
 
 impl ApplySubscriptionPageSettings<'_> {

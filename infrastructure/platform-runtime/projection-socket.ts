@@ -2,9 +2,16 @@ import net from "node:net";
 import type { GroupBinding, ProjectionBinding } from "./projection-dispatch";
 import { createProjectionGroupRunnerLeaseName } from "./worker-lease";
 
+/**
+ * Another holder has the group's lease, or the pass did not finish. `overran` when its
+ * time ran out: the host released the lease and serves its other groups, and what the
+ * pass had finished stands.
+ */
+export type HostRefusal = Readonly<{ kind: "contended" }> | Readonly<{ kind: "failed"; overran?: true }>;
+
 export type ProjectionReply =
   | Readonly<{ kind: "applied"; ownerId: string; fencingToken: bigint; checkpoint: bigint; processed: number }>
-  | Readonly<{ kind: "contended" | "failed" }>;
+  | HostRefusal;
 
 /**
  * One leased step of a hosted group's reset and replay: `current` (nothing to
@@ -20,7 +27,7 @@ export type RecoveryReply =
       checkpoint?: bigint;
       processed?: number;
     }>
-  | Readonly<{ kind: "contended" | "failed" }>;
+  | HostRefusal;
 
 /** What a recovery step asks of the host: recover if needed, or rebuild regardless. */
 export type RecoveryRequest = "recover" | "rebuild";
@@ -42,7 +49,7 @@ export type RetryReply =
       state: "resolved" | "already-resolved" | "still-blocked";
       reason?: StillBlockedReason;
     }>
-  | Readonly<{ kind: "contended" | "failed" }>;
+  | HostRefusal;
 
 /** What one member of a multi-source group did in a pass or recovery step. */
 export type MemberReceipt = Readonly<{ checkpoint: bigint; processed: number }>;
@@ -54,7 +61,7 @@ export type MemberReceipt = Readonly<{ checkpoint: bigint; processed: number }>;
  */
 export type GroupProjectionReply =
   | Readonly<{ kind: "applied"; ownerId: string; fencingToken: bigint; members: readonly MemberReceipt[] }>
-  | Readonly<{ kind: "contended" | "failed" }>;
+  | HostRefusal;
 
 /**
  * One leased step of a multi-source group's reset and replay; a replay names
@@ -68,7 +75,7 @@ export type GroupRecoveryReply =
       step: "current" | "reset" | "replayed" | "completed";
       members?: readonly Readonly<{ checkpoint: bigint; processed?: number }>[];
     }>
-  | Readonly<{ kind: "contended" | "failed" }>;
+  | HostRefusal;
 
 /** A multi-source group's socket: as ProjectionPort, with each member's receipt and a retry naming its member. */
 export type GroupProjectionPort = Readonly<{
@@ -461,9 +468,16 @@ function ownerPattern(projection: HostProjection, rest: string) {
 const APPLIED = (projection: HostProjection) =>
   ownerPattern(projection, String.raw`applied OWNER ([1-9]\d{0,18}) (0|[1-9]\d{0,18}) (0|[1-9]\d{0,2})`);
 
-function parseReply(frame: string, projection: HostProjection, budget: number): ProjectionReply {
+function refusal(frame: string): HostRefusal | undefined {
   if (frame === "contended\n") return { kind: "contended" };
   if (frame === "failed\n") return { kind: "failed" };
+  if (frame === "overrun\n") return { kind: "failed", overran: true };
+  return undefined;
+}
+
+function parseReply(frame: string, projection: HostProjection, budget: number): ProjectionReply {
+  const refused = refusal(frame);
+  if (refused) return refused;
   // Each socket's owner names its projection; another projection's receipt is refused.
   const match = APPLIED(projection).exec(frame);
   if (!match) throw unavailable();
@@ -490,8 +504,8 @@ const RECOVERY = (projection: HostProjection) =>
   );
 
 function parseRecovery(frame: string, projection: HostProjection): RecoveryReply {
-  if (frame === "contended\n") return { kind: "contended" };
-  if (frame === "failed\n") return { kind: "failed" };
+  const refused = refusal(frame);
+  if (refused) return refused;
   const match = RECOVERY(projection).exec(frame);
   if (!match) throw unavailable();
   const fencingToken = BigInt(match[2]!);
@@ -533,8 +547,8 @@ const RETRY = (projection: HostProjection) =>
 const RETRY_REPLY_LIMIT = 160;
 
 function parseRetry(frame: string, projection: HostProjection): RetryReply {
-  if (frame === "contended\n") return { kind: "contended" };
-  if (frame === "failed\n") return { kind: "failed" };
+  const refused = refusal(frame);
+  if (refused) return refused;
   const match = RETRY(projection).exec(frame);
   if (!match) throw unavailable();
   const fencingToken = BigInt(match[2]!);
@@ -589,8 +603,8 @@ function parseGroupReply(
   members: number,
   budgets: readonly number[],
 ): GroupProjectionReply {
-  if (frame === "contended\n") return { kind: "contended" };
-  if (frame === "failed\n") return { kind: "failed" };
+  const refused = refusal(frame);
+  if (refused) return refused;
   const match = GROUP_APPLIED(projection).exec(frame);
   if (!match) throw unavailable();
   const fencingToken = BigInt(match[2]!);
@@ -605,8 +619,8 @@ function parseGroupReply(
 }
 
 function parseGroupRecovery(frame: string, projection: HostProjection, members: number): GroupRecoveryReply {
-  if (frame === "contended\n") return { kind: "contended" };
-  if (frame === "failed\n") return { kind: "failed" };
+  const refused = refusal(frame);
+  if (refused) return refused;
   const match = GROUP_RECOVERY(projection).exec(frame);
   if (!match) throw unavailable();
   const fencingToken = BigInt(match[2]!);

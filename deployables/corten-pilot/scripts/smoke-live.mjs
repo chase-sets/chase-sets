@@ -14,16 +14,13 @@ const pilotWatched = watched === base;
 const stamp = Date.now().toString(36);
 let failures = 0;
 
-// A record's page right after its create can answer "preparing" (503) until its projection
-// catches up; do what it asks, as smoke-catalog.mjs does.
+// A record's page right after its create can answer that the change is saved (503) until its
+// projection catches up, and then opens itself: wait for it, as smoke-catalog.mjs does.
 let pending = 0;
 async function settled(page) {
-  const start = Date.now();
-  while ((await page.getByText("Refresh in a moment").count()) && Date.now() - start < 90_000) {
-    pending += 1;
-    await page.waitForTimeout(2_000);
-    await page.reload();
-  }
+  const saved = page.getByRole("heading", { name: "Your change is saved" });
+  if (await saved.count()) pending += 1;
+  await saved.waitFor({ state: "hidden", timeout: 90_000 });
 }
 
 function check(ok, what) {
