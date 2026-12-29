@@ -1,9 +1,9 @@
 //! Changes to where a seller keeps stock: the writes of `storage-locations/api/route.ts`, its
 //! `runtime.ts` and `domain.ts`.
 
-use crate::mutations::{self, Step, Stop, Work, closed, text as bind};
+use crate::mutations::{self, Making, Step, Stop, Work, closed, event, text as bind};
 use chase_sets_api_mounts::{Answer, Call, Failed, coerce, rows};
-use chase_sets_event_store::{NewEvent, Pool, Stored, Type, create_id, read_stream};
+use chase_sets_event_store::{Pool, Stored, Type, create_id, read_stream};
 use chase_sets_projection_runner::{js, postgres::row::node_row};
 use http::StatusCode;
 use serde_json::{Map, Value, json};
@@ -170,17 +170,17 @@ fn address(source: &Value) -> Result<Value, Failed> {
 }
 
 /// `POST /storage-locations`
-pub async fn create(db: &Pool, call: Call) -> Result<Answer, Failed> {
-    made(db, call, None, StatusCode::CREATED).await
+pub async fn create(dbs: [&Pool; 2], call: Call) -> Result<Answer, Failed> {
+    made(dbs, call, None, StatusCode::CREATED).await
 }
 
 /// `PATCH /storage-locations/{id}`
-pub async fn update(db: &Pool, call: Call, id: &str) -> Result<Answer, Failed> {
-    made(db, call, Some(id), StatusCode::OK).await
+pub async fn update(dbs: [&Pool; 2], call: Call, id: &str) -> Result<Answer, Failed> {
+    made(dbs, call, Some(id), StatusCode::OK).await
 }
 
 async fn made(
-    db: &Pool,
+    dbs: [&Pool; 2],
     call: Call,
     id: Option<&str>,
     status: StatusCode,
@@ -193,18 +193,20 @@ async fn made(
     };
     let place = Place::read(&body)?;
     let account = &caller.account_id;
-    let begun = Work::begin(db, &caller, call.trace, &attempt).await;
-    let done = match begun {
-        Ok(mut work) => {
+    let mut making = Making::new(dbs, &caller, call.trace, &attempt, &call.commits, 0);
+    let done = async {
+        loop {
+            let mut work = making.begin().await?;
             let done = match id {
                 None => add(&mut work, account, &place).await,
                 Some(id) => change(&mut work, account, id, &place).await,
             };
-            work.finish(done, &call.commits).await
+            if let Some(done) = making.finish(work, done).await? {
+                return Ok::<_, Stop>(done);
+            }
         }
-        Err(stop) => Err(stop),
     };
-    match done {
+    match done.await {
         Ok(told) => {
             let told = json!({ "id": told["storageLocationId"], "version": told["version"] });
             Ok(Answer::new(status, told))
@@ -221,14 +223,6 @@ fn stream(id: &str) -> String {
     format!("inventory.storage-location-{id}")
 }
 
-fn event(kind: &'static str, payload: Value) -> NewEvent {
-    NewEvent {
-        kind,
-        payload,
-        metadata: Value::Null,
-    }
-}
-
 /// `createStorageLocation`
 async fn add(work: &mut Work<'_>, account: &str, place: &Place) -> Result<Value, Stop> {
     let step = Step {
@@ -243,9 +237,7 @@ async fn add(work: &mut Work<'_>, account: &str, place: &Place) -> Result<Value,
     let id = create_id("loc");
     let mut payload = place.payload(&id)?;
     payload["accountId"] = account.into();
-    let version = work
-        .append(&stream(&id), 0, event(CREATED, payload))
-        .await?;
+    let version = work.append(stream(&id), 0, event(CREATED, payload)).await?;
     let address = js::stringify(&place.address);
     let binds = [
         bind(&id),
@@ -256,7 +248,7 @@ async fn add(work: &mut Work<'_>, account: &str, place: &Place) -> Result<Value,
         bind(&address),
         (&version, Type::INT8),
     ];
-    work.session.execute(ADD, &binds).await?;
+    work.session().execute(ADD, &binds).await?;
     let told = result(&id, version);
     work.complete(&step, &told).await?;
     Ok(told)
@@ -284,8 +276,8 @@ async fn change(
         return Ok(told);
     }
     let binds = [bind(&id), bind(&account)];
-    let rows = work.session.query(FOUND, &binds).await?;
-    let row = rows.first().ok_or(Stop::Refused(NOT_FOUND))?;
+    let rows = work.session().query(FOUND, &binds).await?;
+    let row = rows.first().ok_or(Stop::refused(NOT_FOUND))?;
     let row = node_row(row).map_err(|_| rows::unread())?;
     let is_away = row["is_archived"] == true;
 
@@ -298,14 +290,14 @@ async fn change(
     let mut version = match work.accept(&updating).await? {
         Some(told) => told["version"]
             .as_i64()
-            .ok_or(Stop::Refused(mutations::UNPROVED))?,
+            .ok_or(Stop::refused(mutations::UNPROVED))?,
         None => {
-            let history = read_stream(&mut work.session, &stream(id), MOST).await?;
+            let history = read_stream(work.session(), &stream(id), MOST).await?;
             let named = held(&history)?;
             let payload = place.payload(&named)?;
             let version = history.len() as i64;
             let version = work
-                .append(&stream(id), version, event(UPDATED, payload))
+                .append(stream(id), version, event(UPDATED, payload))
                 .await?;
             let address = js::stringify(&place.address);
             let binds = [
@@ -316,7 +308,7 @@ async fn change(
                 bind(&address),
                 (&version as _, Type::INT8),
             ];
-            work.session.execute(CHANGE, &binds).await?;
+            work.session().execute(CHANGE, &binds).await?;
             work.complete(&updating, &json!({ "version": version }))
                 .await?;
             version
@@ -332,14 +324,14 @@ async fn change(
         version = match work.accept(&archiving).await? {
             Some(told) => told["version"]
                 .as_i64()
-                .ok_or(Stop::Refused(mutations::UNPROVED))?,
+                .ok_or(Stop::refused(mutations::UNPROVED))?,
             None => {
                 let payload = json!({ "storageLocationId": id });
                 let version = work
-                    .append(&stream(id), version, event(ARCHIVED, payload))
+                    .append(stream(id), version, event(ARCHIVED, payload))
                     .await?;
                 let binds = [bind(&id), (&version as _, Type::INT8)];
-                work.session.execute(ARCHIVE, &binds).await?;
+                work.session().execute(ARCHIVE, &binds).await?;
                 work.complete(&archiving, &json!({ "version": version }))
                     .await?;
                 version
@@ -365,9 +357,9 @@ fn held(history: &[Stored]) -> Result<String, Stop> {
             _ => return Err(Failed("a stored event is not one of a place".into()).into()),
         }
     }
-    let id = id.ok_or(Stop::Refused(NOT_CREATED))?;
+    let id = id.ok_or(Stop::refused(NOT_CREATED))?;
     if is_archived {
-        return Err(Stop::Refused(IS_ARCHIVED));
+        return Err(Stop::refused(IS_ARCHIVED));
     }
     Ok(id.to_owned())
 }
@@ -456,10 +448,10 @@ mod tests {
             held(&history)
         };
         assert_eq!(held(&[CREATED, UPDATED]), Ok("loc_1".into()));
-        assert_eq!(held(&[]), Err(Stop::Refused(NOT_CREATED)));
+        assert_eq!(held(&[]), Err(Stop::refused(NOT_CREATED)));
         assert_eq!(
             held(&[CREATED, ARCHIVED, UPDATED]),
-            Err(Stop::Refused(IS_ARCHIVED))
+            Err(Stop::refused(IS_ARCHIVED))
         );
         assert!(matches!(held(&[CREATED, "other"]), Err(Stop::Failed(_))));
     }
