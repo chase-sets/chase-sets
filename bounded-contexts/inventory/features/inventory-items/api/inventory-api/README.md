@@ -101,7 +101,8 @@ The host reads `DATABASE_URL_INVENTORY`, besides what every context needs. Its l
    `event_subscription_applications` and `event_subscription_checkpoints`.
 
 For its changes it also needs `INSERT` and `UPDATE` on `inventory_mutation_attempts`,
-`inventory_storage_locations` and `event_store_streams`, and `INSERT` on `event_store_events`.
+`inventory_storage_locations` and `event_store_streams`, `INSERT` on `event_store_events`, and `USAGE` on
+`event_store_events_global_position_seq`.
 
 ## What it refuses and what it keeps
 
