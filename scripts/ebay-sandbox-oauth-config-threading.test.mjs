@@ -23,7 +23,7 @@ const productionConnection = [
   { name: "EBAY_OAUTH_RUNAME", secret: true, secretKey: "EBAY_PRODUCTION_RUNAME" },
   { name: "EBAY_PRODUCTION_CONNECTION_ENABLED", value: "true" },
   { name: "EBAY_LISTING_LABELS_ENABLED", value: "true" },
-  { name: "EBAY_LISTING_STOCK_ENABLED", value: "false" },
+  { name: "EBAY_LISTING_STOCK_ENABLED", value: "true" },
 ];
 const connectionNames = productionConnection.map((entry) => entry.name);
 describe("ebay-sandbox-oauth-config-threading", () => {
