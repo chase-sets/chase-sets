@@ -240,6 +240,7 @@ describe("catalog item mutation consistency", () => {
           reason_code: "display-identity-outdated",
           missing_tokens: [],
           retryable: true,
+          precondition: null,
         },
       }),
     );
