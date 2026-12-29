@@ -1,8 +1,8 @@
 # Marketplace API
 
 Thirty-five reads of a seller's listings, of what a product is offered for, of the offers buyers make, of
-the reviews both write, of how a seller does and of the policies of listings, five changes of reviews and four of
-those policies, under `/api/marketplace`, for the
+the reviews both write, of how a seller does and of the policies of listings, five changes of reviews, six of what a
+seller sets for the account and four of those policies, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `marketplace`. Both read the same
 tables and store the same events, so requests may be split between them. Nothing here asks another service.
@@ -20,6 +20,12 @@ tables and store the same events, so requests may be split between them. Nothing
 | `GET /account/supply-locations/exists` | `supply.rs` |
 | `GET /account/listing-availability` | `account.rs` |
 | `GET /account/order-capacity` | `account.rs` |
+| `POST /account/order-capacity` | `seller_settings.rs` |
+| `DELETE /account/order-capacity` | `seller_settings.rs` |
+| `POST /account/listing-availability/disable` | `seller_settings.rs`, `time_away.rs` |
+| `POST /account/listing-availability/enable` | `seller_settings.rs`, `time_away.rs` |
+| `POST /account/listing-availability/away-window` | `seller_settings.rs`, `time_away.rs` |
+| `DELETE /account/listing-availability/away-window` | `seller_settings.rs`, `time_away.rs` |
 | `GET /account/offers/submitted` | `offers.rs` |
 | `GET /account/offers/submitted/{id}` | `offers.rs` |
 | `GET /account/offers/public/{id}` | `offers.rs` |
@@ -103,6 +109,8 @@ A route the TypeScript gains fails that test until it is added here or there.
 14. How many drafts and photos a listing may have is changed with `platform-policy.manage`, and a policy of
     evidence is drafted with `listing-evidence-policy.draft`. A draft is not in force. Checking, rejecting and
     activating one is the TypeScript API's.
+15. How many open orders a seller takes at once, and when the seller is away, are changed with `listings.manage`,
+    for the session's account alone.
 
 A rule is not written twice: what evidence a policy asks for and which photo fills a slot are
 `inventory-supply-runner`'s, an edit of photos is `listing-runner`'s, the fingerprint of an attempt is
@@ -111,7 +119,8 @@ could fill, and how each is told, are `offer-runner`'s; an offer's events are `m
 policy's `offer-policy-runner`'s, and what a buyer allowed `offer-payment-authorization-runner`'s. How a
 seller's orders are counted, and the policy of it, are `seller-metrics-runner`'s. What withdrew a review is
 `review-moderation-runner`'s, which directions support holds `review-support-runner`'s, and how both reviews
-of an order are shown `review-sweeps-runner`'s.
+of an order are shown `review-sweeps-runner`'s. What a seller's events of time away come to is
+`seller-availability-sweeps-runner`'s.
 
 ## How a change is made
 
@@ -132,6 +141,9 @@ of an order are shown `review-sweeps-runner`'s.
    [`native-policy-documents`](../../../../../../infrastructure/platform-policy/native-policy-documents/README.md),
    and the next read is told to wait for `marketplace`. `evidence_rules.rs` puts a draft in the one form the
    runners read: lists sorted and without repeats, amounts to the cent, and rules by priority and id.
+7. What a seller sets carries its name in `idempotencyKey` or the header `Idempotency-Key`. The name is kept in
+   the ids and the metadata of the events themselves, so there is no second append. The same request sent
+   again is answered from them, and one that found everything so already is decided anew.
 
 ## Settings
 
@@ -234,6 +246,13 @@ The host reads `DATABASE_URL_MARKETPLACE`, besides what every context needs. For
 16. The first thing wrong with a draft is told in the words of the TypeScript route. A rule that names a
     dimension or an option by an id with any character but letters, digits, `-`, `_`, `:` and `.` is refused
     here, because no reader of the policy could tell where it goes among the others.
+17. A limit of open orders over 2,147,483,647 is 400 `order_capacity_invalid`. The TypeScript route stores it,
+    and the columns it goes to are `integer`.
+18. When a seller leaves or comes back is a date, or a date and a time in ISO form, in UTC unless it has an
+    offset. The TypeScript route also takes the other forms JavaScript reads, such as `Jun 1 2050`. Here they are
+    400 `listing_command_rejected`. So is a body that is `null`, which is 500 there.
+19. An event no command writes among those of a setting is 500, and a stream with a gap, or that cannot be
+    read, 409 `history_incomplete`, as in the TypeScript.
 
 ## Proof
 

@@ -1,0 +1,421 @@
+import { createHash } from "node:crypto";
+import type { PgPoolClient } from "@chase-sets/event-core-postgres";
+import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
+import { everyCaller, type Bench } from "./bench";
+import { accounts } from "./callers";
+import type { Ask, Door } from "./compare";
+import { sides, type Side } from "./databases";
+import { after } from "./freshness";
+import * as held from "./identity-attempts";
+import { contextOf } from "./marketplace-histories";
+import { availability, capacity } from "./marketplace-reads";
+import { broken } from "./marketplace-review-states";
+import { align, attempt, context, doors, events, last, refused, says, storing, tell } from "./marketplace-review-told";
+import type { Row } from "./marketplace-words";
+import * as strikes from "./platform-operations-feedback";
+
+const seller = "stranger";
+const leave = `${availability}/disable`;
+const back = `${availability}/enable`;
+const window = `${availability}/away-window`;
+const away = "marketplace.seller-listing-availability";
+const limit = "marketplace.seller-order-capacity";
+const streams = { away: `${away}-${accounts[seller]}`, limit: `${limit}-${accounts[seller]}` } as const;
+type Named = Readonly<Record<string, string>>;
+
+const post = ({ at }: Bench, path: string, body?: unknown, headers: Named = {}): Ask => {
+  const ask = at(path, seller, { method: "POST", ...(body === undefined ? {} : { body }) });
+  return { ...ask, headers: { ...ask.headers, ...headers } };
+};
+const drop = ({ at }: Bench, path: string, headers: Named = { "idempotency-key": attempt() }): Ask => {
+  const ask = at(path, seller, { method: "DELETE" });
+  return { ...ask, headers: { ...ask.headers, ...headers } };
+};
+const named = (more: Row = {}): Row => ({ idempotencyKey: attempt(), ...more });
+/** Where the next case begins: here, without a window and without a limit. */
+async function fresh(bench: Bench) {
+  for (const ask of [post(bench, back, named()), drop(bench, window), drop(bench, capacity)])
+    await bench.compare.same("before the next case", 200, ask);
+}
+
+export async function settingCallers(bench: Bench) {
+  await everyCaller(bench, "listings.manage", [
+    ["POST", capacity, 400],
+    ["DELETE", capacity, 400],
+    ["POST", leave, 400, { needs: "listings.manage", body: { reasonCategory: "sun" } }],
+    ["POST", back, 400],
+    ["POST", window, 400],
+    ["DELETE", window, 400],
+  ]);
+}
+
+const far = "2050-06-01T08:00:00.000Z";
+const farther = "2050-06-09T08:00:00.000Z";
+const planned = (more: Row = {}) => named({ startsAt: far, reasonCategory: "audit", ...more });
+const [noLimit, noReason, reasonNeeded, startNeeded, no, unnamed] = [
+  "order_capacity_invalid",
+  "listing_availability_reason_invalid",
+  "away_window_reason_required",
+  "away_window_instant_required",
+  "listing_command_rejected",
+  "invalid_attempt",
+] as const;
+
+/** Nothing is stored for what cannot be, and what is wrong first is told first. */
+export async function settingRefusals(bench: Bench) {
+  await fresh(bench);
+  await storing(bench, "settings that are refused", 0, async () => {
+    for (const [path, reason, bodies] of [
+      [
+        capacity,
+        noLimit,
+        [
+          undefined,
+          "",
+          "{",
+          "[]",
+          "7",
+          '"text"',
+          {},
+          ...[0, -1, 1.5, "", " ", "ten", null, false, [], {}, [1, 2], "Infinity"].map((maxOpenOrders) =>
+            named({ maxOpenOrders }),
+          ),
+          named({ maxOpenOrders: 0, max_open_orders: 5 }),
+        ],
+      ],
+      [leave, noReason, ["sun", "Travel", "travel,audit"].map((reasonCategory) => named({ reasonCategory, scope: 7 }))],
+      [
+        leave,
+        no,
+        [
+          ...[null, "", "Both", 7, [], ["both"]].map((scope) => ({ scope })),
+          ...["2026-02-29", "2050-1-01", "2050-13-01", "2050-06-00", "soon", "2050-06-01T00:00:00Z"].map(
+            (availableAgainOn) => named({ availableAgainOn }),
+          ),
+          ...["soon", "2026-12-01", "2026-12-01T00:00:00Z", "2050-02-30T25:00:00Z"].map((availableAgainAt) =>
+            named({ availableAgainAt, availableAgainOn: "2050-06-01" }),
+          ),
+        ],
+      ],
+      [window, startNeeded, [undefined, "{", "[]", {}, ...[null, " ", 7].map((startsAt) => named({ startsAt }))]],
+      [window, reasonNeeded, [null, " ", 7].map((reasonCategory) => planned({ reasonCategory, scope: 7 }))],
+      [window, noReason, [planned({ reasonCategory: "sun" })]],
+      [
+        window,
+        no,
+        [
+          planned({ scope: null }),
+          ...["soon", "2026-12-01T00:00:00Z"].map((startsAt) => planned({ startsAt })),
+          ...["soon", far, "2050-05-01"].map((endsAt) => planned({ endsAt })),
+        ],
+      ],
+    ] as const satisfies readonly (readonly [string, string, readonly unknown[]])[])
+      for (const [n, body] of bodies.entries())
+        await refused(bench, `${path} ${reason} ${n}`, reason, post(bench, path, body));
+
+    // The name, and the hash of what is asked for, wherever they are said.
+    const good = { maxOpenOrders: 5 };
+    const key = attempt();
+    for (const [n, [body, headers]] of (
+      [
+        [good],
+        ...[null, "", 7, [key], "a".repeat(21), "a".repeat(129), `${key}:`, ` ${key}`].map(
+          (idempotencyKey) => [{ ...good, idempotencyKey }] as const,
+        ),
+        [{ ...good, idempotencyKey: "" }, { "idempotency-key": key }],
+        [good, { "idempotency-key": "short" }],
+        ...["", "x", 7, "A".repeat(64)].map((requestHash) => [{ ...good, idempotencyKey: key, requestHash }] as const),
+        [good, { "idempotency-key": key, "chase-sets-request-hash": "x" }],
+      ] as readonly (readonly [Row, Named?])[]
+    ).entries())
+      await refused(bench, `a limit that is not named ${n}`, unnamed, post(bench, capacity, body, headers));
+    const other = { "idempotency-key": key, "chase-sets-request-hash": "0".repeat(64) };
+    for (const [n, ask] of [
+      post(bench, capacity, good, other),
+      post(bench, leave, {}, other),
+      post(bench, back, {}, other),
+      post(bench, window, { startsAt: far, reasonCategory: "audit" }, other),
+      drop(bench, capacity, other),
+      drop(bench, window, other),
+    ].entries())
+      await refused(bench, `another hash ${n}`, "attempt_conflict", ask, { status: 409 });
+    for (const path of [capacity, window]) await refused(bench, `no name ${path}`, unnamed, drop(bench, path, {}));
+    for (const path of [capacity, leave, back, window]) {
+      await bench.compare.alone(`null to ${path}`, "typescript", post(bench, path, "null"), "front", 500);
+      await bench.compare.alone(`null to ${path}`, "native", post(bench, path, "null"), "front", 400);
+    }
+  });
+  await align(bench);
+}
+
+/** One change on one host, and the same one again on both. */
+async function changed(bench: Bench, name: string, count: number, ask: Ask, right: Row = {}, door: Door = "front") {
+  const { compare } = bench;
+  const first = await storing(bench, name, count, () => compare.same(name, 200, ask, { door }));
+  says(bench, name, first, right);
+  if (count > 0)
+    await storing(bench, `${name}, again`, 0, async () => {
+      for (const door of ["front", "back"] as const) {
+        const again = await compare.same(`${name}, again, ${door}`, 200, ask, { door });
+        compare.note(`${name}, again, ${door}`, again.native.text === first.native.text ? null : "is told otherwise");
+      }
+    });
+}
+
+/** `marketplaceListingCanonicalRequest` of a limit, hashed. */
+const hashOf = (maxOpenOrders: number | null) =>
+  createHash("sha256").update(JSON.stringify({ maxOpenOrders })).digest("hex");
+
+/** How many open orders a seller takes, set at one host and changed at the other. */
+export async function limitsSet(bench: Bench) {
+  const { compare, at } = bench;
+  await fresh(bench);
+  for (const [here, there] of doors) {
+    const of = (name: string) => `${name}, ${here}`;
+    const set = (more: Row, headers: Named = {}) => post(bench, capacity, named(more), headers);
+    const first = set({ maxOpenOrders: 7 });
+    await changed(bench, of("a limit"), 1, first, { maxOpenOrders: 7 }, here);
+    for (const [n, more] of [{ maxOpenOrders: 8 }, { max_open_orders: "0x8" }].entries()) {
+      const body = { ...(first.body as Row), maxOpenOrders: undefined, ...more };
+      const other = post(bench, capacity, body);
+      await refused(bench, of(`its name for another ${n}`), "attempt_conflict", other, { status: 409, door: there });
+    }
+    await changed(bench, of("the same limit under another name"), 0, set({ maxOpenOrders: " 7 " }), {}, there);
+    const hashed = set({ max_open_orders: [9], maxOpenOrders: null }, { "chase-sets-request-hash": hashOf(9) });
+    await changed(bench, of("a limit with its hash"), 1, hashed, { maxOpenOrders: 9 }, there);
+    // The first is told as it was, whatever came after it.
+    says(bench, of("the first again"), await compare.same(of("the first again"), 200, first, { door: here }), {
+      maxOpenOrders: 7,
+    });
+
+    const position = await last(bench);
+    const read = after(bench, capacity, { [context]: position }, seller);
+    await compare.same(of("a limit before its page"), 503, read);
+    await bench.sync();
+    says(bench, of("a limit at last"), await compare.same(of("a limit at last"), 200, read), { max_open_orders: 9 });
+
+    const key = { "idempotency-key": attempt() };
+    await changed(bench, of("no limit"), 1, drop(bench, capacity, key), { maxOpenOrders: null }, there);
+    await changed(bench, of("no limit twice"), 0, drop(bench, capacity), { maxOpenOrders: null }, here);
+    // The name of what takes a limit away is not that of one that sets it.
+    const taken = post(bench, capacity, { maxOpenOrders: 7 }, key);
+    await refused(bench, of("the name of no limit"), "attempt_conflict", taken, { status: 409 });
+    await changed(bench, of("a limit under a name in both places"), 1, set({ maxOpenOrders: 2_147_483_647 }, key));
+    await bench.sync();
+    await compare.same(of("the largest limit"), 200, at(capacity, seller));
+    await fresh(bench);
+  }
+  await bench.sync();
+}
+
+/** A seller who leaves, comes back and plans, on both hosts by turns. */
+export async function timeAway(bench: Bench) {
+  const { compare, at } = bench;
+  for (const [here, there] of doors) {
+    await fresh(bench);
+    let n = 0;
+    const step = async (name: string, count: number, path: string, body: Row = {}, right: Row = {}) => {
+      const door = (n += 1) % 2 ? here : there;
+      await changed(bench, `${n}. ${name}, ${door}`, count, post(bench, path, named(body)), right, door);
+    };
+    const gone = { status: "unavailable" };
+    await step("away for good", 1, leave, {}, gone);
+    await step("away for good twice", 0, leave, { scope: "listings" }, gone);
+    await step("away for a reason", 1, leave, { reasonCategory: " travel ", availableAgainOn: " 2050-06-01 " }, gone);
+    await step("away until a moment", 1, leave, {
+      reasonCategory: "travel",
+      availableAgainAt: "2050-06-01T10:00+02:00",
+    });
+    await step("the offers alone", 2, leave, { scope: "offers", reasonCategory: "travel" }, gone);
+    await step("the offers until a day", 1, leave, { scope: "offers", availableAgainAt: "2050-06-02" });
+    await step("the offers for another reason", 1, leave, { scope: "offers", reasonCategory: "audit" });
+    await step("the offers as they are", 0, leave, { scope: "offers", reasonCategory: "audit" });
+    await step("both", 2, leave, { scope: "both", reasonCategory: "other", availableAgainAt: farther });
+    await step("both as they are", 0, leave, { scope: "both", reasonCategory: "other", availableAgainAt: farther });
+    await step("the listings, which keep their day", 2, leave, { reasonCategory: "operations" });
+    await step("the listings, which keep none", 1, leave, { reasonCategory: "travel" });
+    await refused(bench, "a window of one who is away", no, post(bench, window, planned()), { door: here });
+    await step("both again", 2, leave, { scope: "both" });
+    await step("back", 2, back, {}, { status: "available" });
+    await step("back twice", 0, back, {}, { status: "available" });
+
+    await step("a window", 1, window, planned({ startsAt: ` ${far} ` }));
+    await refused(bench, "a second window", no, post(bench, window, planned()), { door: there });
+    await bench.sync();
+    await compare.same("a window on its page", 200, at(availability, seller));
+    await changed(bench, "no window", 1, drop(bench, window), {}, there);
+    await changed(bench, "no window twice", 0, drop(bench, window), {}, here);
+    await step("a window of both", 1, window, planned({ scope: "both", endsAt: "2050-06-09 08:00Z" }));
+    await step("back within a window", 0, back);
+    await step("away before a window", 2, leave, { reasonCategory: "travel" }, gone);
+    await step("back after it", 1, back);
+    await step("a window of the offers", 1, window, planned({ scope: "offers" }));
+    await step("the offers before a window", 2, leave, { scope: "offers" }, gone);
+    await bench.sync();
+    await compare.same("the offers on their page", 200, at(availability, seller));
+  }
+  // What the worker stored of a window that has come, and of a side whose day is over.
+  await fresh(bench);
+  const version = async (side: Side) => {
+    const sql = "SELECT current_version::int AS version FROM event_store_streams WHERE stream_id = $1";
+    const { rows } = await bench.databases.on(side, context).query<{ version: number }>(sql, [streams.away]);
+    return rows[0]!.version;
+  };
+  const past = {
+    accountId: accounts[seller],
+    reasonCategory: "travel",
+    availableAgainOn: "2026-12-02",
+    availableAgainAt: "2026-12-02T00:00:00.000Z",
+    disabledAt: "2026-12-01T00:00:00.000Z",
+    disabledBy: "scheduled",
+  };
+  const length = await version("native");
+  compare.note("the length of both streams", length === (await version("typescript")) ? null : "differs");
+  await tell(bench, streams.away, [[`${away}.offers-disabled`, past]], length);
+  const late = { scope: "offers", reasonCategory: "audit" };
+  await changed(bench, "the offers, whose day is over", 0, post(bench, leave, named(late)), { version: length + 1 });
+  const legacy = { ...past, availableAgainAt: undefined, disabledBy: undefined };
+  await tell(bench, streams.away, [[`${away}.disabled`, legacy]], length + 1);
+  const same = { availableAgainOn: "2026-12-02", reasonCategory: "travel" };
+  await changed(bench, "the listings as they were long ago", 1, post(bench, leave, named(same)));
+  await fresh(bench);
+  await bench.sync();
+}
+
+/** A stream nobody wrote so, somebody else who is first, and a host that dies. */
+export async function settingsBroken(bench: Bench) {
+  const { compare, databases } = bench;
+  await fresh(bench);
+  const ask = post(bench, capacity, named({ maxOpenOrders: 4 }));
+  await compare.same("a limit before the damage", 200, ask);
+  const incomplete = "history_incomplete";
+  for (const [name, set, reason] of [
+    [
+      "another request",
+      "metadata = jsonb_set(metadata, '{marketplaceAttempt,requestHash}', '\"0\"')",
+      "attempt_conflict",
+    ],
+    ["no attempt", "metadata = '{}'", "attempt_conflict"],
+    ["another account", `for_account_id = '${accounts.owner}'`, "attempt_conflict"],
+    ["another kind", "event_type = 'marketplace.seller-order-capacity.begun'", incomplete],
+  ] as const) {
+    const metadata = await Promise.all(
+      sides.map((side) =>
+        databases
+          .on(side, context)
+          .query<{
+            event_id: string;
+            metadata: string;
+          }>("SELECT event_id, metadata::text AS metadata FROM event_store_events WHERE stream_id = $1 ORDER BY stream_version DESC LIMIT 1", [streams.limit]),
+      ),
+    );
+    await broken(bench, `${limit}.set`, set, async () => {
+      for (const door of ["front", "back"] as const)
+        await refused(bench, `a limit with ${name}, ${door}`, reason, ask, { status: 409, door });
+      if (reason === incomplete)
+        await compare.same(
+          "a limit after what no command writes",
+          500,
+          post(bench, capacity, named({ maxOpenOrders: 5 })),
+        );
+    });
+    for (const [n, side] of sides.entries()) {
+      const { event_id, metadata: right } = metadata[n]!.rows[0]!;
+      await databases
+        .on(side, context)
+        .query("UPDATE event_store_events SET metadata = $2::jsonb WHERE event_id = $1", [event_id, right]);
+    }
+  }
+  await compare.same("a limit with nothing wrong", 200, ask);
+
+  const store = (side: Side) => createPostgresEventStore({ pool: databases.on(side, context) });
+  const head = async (side: Side) => {
+    const sql = "SELECT current_version::int AS version FROM event_store_streams WHERE stream_id = $1";
+    return (await databases.on(side, context).query<{ version: number }>(sql, [streams.limit])).rows[0]!.version;
+  };
+  const versions = { typescript: await head("typescript"), native: await head("native") };
+  const beside = (client: PgPoolClient, side: Side) =>
+    store(side).appendToStreamsInTransaction(client, [
+      {
+        streamId: streams.limit,
+        expectedVersion: versions[side],
+        context: contextOf(accounts[seller]),
+        events: [{ eventType: `${limit}.cleared`, payload: { accountId: accounts[seller] } }],
+      } as unknown as Parameters<ReturnType<typeof store>["appendToStreamsInTransaction"]>[1][number],
+    ]);
+  const row = (client: PgPoolClient) =>
+    client.query("SELECT FROM event_store_streams WHERE stream_id = $1 FOR UPDATE", [streams.limit]);
+  for (const [name, hold, status] of [
+    ["behind somebody else", beside, 500],
+    ["that waits for a moment", row, 200],
+  ] as const) {
+    await held.blocking(
+      bench,
+      hold,
+      async (release) => {
+        const asked = compare.same(`a limit ${name}`, status, post(bench, capacity, named({ maxOpenOrders: 6 })));
+        await held.waiting(bench, context);
+        await release();
+        await asked;
+      },
+      context,
+    );
+    await align(bench);
+  }
+
+  const of = { of: context, status: 200 } as const;
+  await fresh(bench);
+  for (const [name, kind, make, missing] of [
+    ["a limit", `${limit}.set`, () => post(bench, capacity, named({ maxOpenOrders: 3 })), 1],
+    ["both sides away", `${away}.offers-disabled`, () => post(bench, leave, named({ scope: "both" })), 2],
+  ] as const)
+    for (const [n, death] of strikes.deaths(kind).entries()) {
+      await fresh(bench);
+      const ask = make();
+      await strikes.dies(bench, death, ask, 500, of);
+      const before = await events(bench);
+      for (const door of ["front", "back"] as const) {
+        const what = `${name} after a death at ${death[0]}, ${door}`;
+        await compare.same(what, 200, ask, { door });
+      }
+      compare.note(
+        name,
+        (await events(bench)) === before + (n === 0 ? missing : 0) ? null : "did not store the rest once",
+      );
+      await align(bench);
+    }
+  await fresh(bench);
+  const [[, inserted]] = strikes.deaths(`${limit}.set`);
+  const left = post(bench, capacity, named({ maxOpenOrders: 12 }));
+  await strikes.leaves(bench, inserted, left, 1, of);
+  await storing(bench, "a limit of a caller who left", 0, () =>
+    compare.same("a limit of a caller who left", 200, left, { door: "back" }),
+  );
+  await bench.sync();
+}
+
+/** Many at once, half of them at either host. Only what must hold afterwards is looked at. */
+export async function settingRaces(bench: Bench) {
+  for (let round = 0; round < 3; round += 1) {
+    await fresh(bench);
+    for (const [name, make] of [
+      ["one limit many times", () => post(bench, capacity, named({ maxOpenOrders: 20 + round }))],
+      ["one window many times", () => post(bench, window, planned())],
+    ] as const) {
+      const ask = make();
+      const answers = await strikes.crowd(
+        bench,
+        name,
+        [200],
+        strikes.times(() => ask),
+        () => 1,
+        context,
+      );
+      bench.compare.note(name, new Set(answers.map(({ text }) => text)).size === 1 ? null : "is told as many");
+    }
+    const limits = strikes.times((n) => post(bench, capacity, named({ maxOpenOrders: 100 + n })));
+    await strikes.crowd(bench, "many limits", [200, 500], limits, (done) => done, context);
+  }
+  await strikes.gaps(bench, context, 1);
+  await bench.sync();
+}

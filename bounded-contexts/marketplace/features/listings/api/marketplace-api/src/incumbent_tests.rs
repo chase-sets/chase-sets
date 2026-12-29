@@ -4,7 +4,7 @@
 
 use crate::{
     CONTEXT, authored_text::Rejection, authoring, batches, consent, evidence_policy, gate, listing,
-    listings, offers, public, reports, reviews, routes, unlisted,
+    listings, offers, public, reports, reviews, routes, seller_settings, time_away, unlisted,
 };
 use chase_sets_api_mounts::{Access, Refusals, Rule, Waits};
 use chase_sets_marketplace_listing_runner::LISTING;
@@ -26,6 +26,9 @@ const COVERAGE: &str = include_str!("../../../domain/evidence-coverage.ts");
 const VALUES: &str = include_str!("../../../domain/public-values.ts");
 const GALLERY: &str = include_str!("../../../domain/evidence-gallery.ts");
 const DOMAIN: &str = include_str!("../../../domain/domain.ts");
+const AWAY: &str = include_str!("../../../domain/seller-listing-availability.ts");
+const CAPACITY: &str = include_str!("../../../domain/seller-order-capacity.ts");
+const REFUSALS: &str = include_str!("../../../ui/listing-error-contract.ts");
 const TARGET_PRICE: &str = include_str!("../../../domain/target-price.ts");
 const TARGETS: &str = include_str!("../../target-runtime.ts");
 const QUESTION: &str = include_str!("../../target-validation.ts");
@@ -1331,6 +1334,126 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0xbefa_c365_2459_fc6f,
         ),
+        (
+            ROUTES,
+            "function listingAttemptInput(",
+            "\n}\n",
+            0xea18_4caa_c6c2_e25b,
+        ),
+        (
+            ROUTES,
+            "function parseSellerListingAvailabilityReason(",
+            "\nfunction isMultipartRequest(",
+            0xb46e_fb2e_fcaf_1be5,
+        ),
+        (
+            ROUTES,
+            "  app.post(\"/listing-availability/disable\", async (c) => {",
+            "\n  });\n",
+            0xd342_fd93_02b1_4ace,
+        ),
+        (
+            ROUTES,
+            "  app.post(\"/listing-availability/enable\", async (c) => {",
+            "\n  });\n",
+            0x66be_5ffd_d199_8ad1,
+        ),
+        (
+            ROUTES,
+            "  app.post(\"/order-capacity\", async (c) => {",
+            "\n  });\n",
+            0xf9ae_ea3a_b7c1_dd64,
+        ),
+        (
+            ROUTES,
+            "  app.delete(\"/order-capacity\", async (c) => {",
+            "\n  });\n",
+            0x49b9_8e5e_a408_e6fb,
+        ),
+        (
+            ROUTES,
+            "  app.post(\"/listing-availability/away-window\", async (c) => {",
+            "\n  });\n",
+            0x89be_58aa_7c60_4b74,
+        ),
+        (
+            ROUTES,
+            "  app.delete(\"/listing-availability/away-window\", async (c) => {",
+            "\n  });\n",
+            0x5140_e9b2_5062_ca17,
+        ),
+        (
+            ERRORS,
+            "function classifyListingError(",
+            "\n}\n",
+            0xd4d4_f471_6a90_8dc6,
+        ),
+        (
+            RUNTIME,
+            "  function attemptFor(",
+            "\n  }\n",
+            0xf031_656d_056c_3b29,
+        ),
+        (
+            RUNTIME,
+            "  async function appendAttemptCommand<",
+            "\n  }\n",
+            0x10c9_6eee_cb71_9bf2,
+        ),
+        (
+            RUNTIME,
+            "    disableSellerListingAvailability: async (",
+            "\n    getSellerOrderCapacity:",
+            0x7828_9760_99e2_81a9,
+        ),
+        (
+            RUNTIME,
+            "    setSellerOrderCapacity: async (",
+            "\n    sweepDueSellerAvailabilityRestores:",
+            0xb59a_6908_605d_e17b,
+        ),
+        (
+            RUNTIME,
+            "    scheduleSellerAwayWindow: async (",
+            "\n    sweepDueSellerAwayWindowStarts:",
+            0xc9ef_68cc_652a_cbbe,
+        ),
+        (
+            ATTEMPTS,
+            "export function listingAttempt(",
+            "\nfunction recordedAttemptMatches(",
+            0x4466_606a_4e82_ecc3,
+        ),
+        (
+            ATTEMPTS,
+            "export async function readListingAttemptReceipt(",
+            "\n/** Read-only owner lookup",
+            0x575e_a8fe_19c6_95ed,
+        ),
+        (
+            ATTEMPT_CONTRACTS,
+            "function canonicalSellerFormText(",
+            "\n}\n",
+            0x8b81_5f53_5b7a_71ce,
+        ),
+        (
+            ATTEMPT_CONTRACTS,
+            "    case \"seller.availability\":\n      return {",
+            "\n  }\n",
+            0xb6fd_cdfb_d270_a4ae,
+        ),
+        (
+            AWAY,
+            "function normalizeIsoDate(",
+            "",
+            0x5c6a_f3b1_33df_d09c,
+        ),
+        (
+            CAPACITY,
+            "function normalizeMaxOpenOrders(",
+            "",
+            0xa369_0d59_3fba_b209,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -1388,7 +1511,7 @@ const LEFT: [&str; 4] = [
 ];
 
 /// What the TypeScript still changes.
-const LEFT_CHANGES: [&str; 49] = [
+const LEFT_CHANGES: [&str; 43] = [
     "POST /account/offer-policies/{id}/commands",
     "POST /account/offer-payment/commands",
     "POST /account/offers/submitted/bulk",
@@ -1401,12 +1524,6 @@ const LEFT_CHANGES: [&str; 49] = [
     "POST /account/offers/matches/{id}/decline",
     "POST /account/listings/{id}/target-price",
     "POST /account/listings/{id}/activate-channel",
-    "POST /account/listing-availability/disable",
-    "POST /account/listing-availability/enable",
-    "POST /account/order-capacity",
-    "DELETE /account/order-capacity",
-    "POST /account/listing-availability/away-window",
-    "DELETE /account/listing-availability/away-window",
     "POST /account/listings/preview",
     "POST /account/listings/evidence-readiness/preview",
     "POST /account/listing-draft-intents/{id}/claim",
@@ -1724,6 +1841,15 @@ fn a_change_asks_for_what_its_handler_asks_for() {
             assert_eq!(rule.refusals, refusals);
             continue;
         }
+        if let Some(own) = path.strip_prefix("/account") {
+            let method = rule.method.as_str().to_lowercase();
+            let handler = part(ROUTES, &format!("app.{method}(\"{own}\", "), "\n  });\n");
+            let asks = "requireListingAccess(c, \"listings.manage\")";
+            assert_eq!(handler.matches(asks).count(), 1, "{path}");
+            assert_eq!(rule.access, Access::Permission("listings.manage"), "{path}");
+            assert_eq!(rule.refusals, words, "{path}");
+            continue;
+        }
         let own = match path.strip_prefix("/reviews").unwrap() {
             "" => "/",
             own => own,
@@ -1740,7 +1866,7 @@ fn a_change_asks_for_what_its_handler_asks_for() {
         );
         assert_eq!(rule.refusals, words, "{path}");
     }
-    assert_eq!(count, 9);
+    assert_eq!(count, 15);
 }
 
 /// What a document of each policy says of its values, and what its changes are refused with.
@@ -1820,6 +1946,28 @@ fn a_review_and_a_report_are_refused_in_the_same_words() {
             assert!(settings.any(|setting| setting.name == name), "{name}");
         }
     }
+}
+
+/// What a seller's settings are refused with, by the names of the TypeScript.
+#[test]
+fn a_setting_is_refused_in_the_same_words() {
+    let words = WORDS.split_whitespace().collect::<Vec<_>>().join(" ");
+    for (refused, status, code, told) in seller_settings::told() {
+        let entry = part(REFUSALS, &format!("  \"{refused}\": {{"), "\n  },");
+        assert!(entry.contains(&format!("status: {status},")), "{refused}");
+        assert!(entry.contains(&format!("code: \"{code}\",")), "{refused}");
+        let (_, copy) = entry.split_once("copy: \"").unwrap();
+        let (key, _) = copy.split_once('"').unwrap();
+        let line = format!("\"{key}\": \"{told}\",");
+        assert_eq!(words.matches(&line).count(), 1, "{refused}");
+    }
+    let reasons = part(
+        AWAY,
+        "export type SellerListingAvailabilityReasonCategory = ",
+        ";",
+    );
+    let reasons = reasons.split('"').skip(1).step_by(2);
+    assert_eq!(reasons.collect::<Vec<_>>(), time_away::REASONS);
 }
 
 #[test]

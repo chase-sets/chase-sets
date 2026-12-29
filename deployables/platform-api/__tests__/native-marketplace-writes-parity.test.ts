@@ -5,6 +5,7 @@ const reviews = () => import("./native-parity/marketplace-review-writes");
 const states = () => import("./native-parity/marketplace-review-states");
 const reports = () => import("./native-parity/marketplace-review-reports");
 const policies = () => import("./native-parity/marketplace-policy-changes");
+const settings = () => import("./native-parity/marketplace-seller-settings");
 const together = () => import("./native-parity/marketplace-review-races");
 
 /** What Marketplace is told, on databases of their own. */
@@ -30,9 +31,15 @@ describeParity(
     "drafts of every form": async () => (await policies()).draftsMade,
     "back to an older policy": async () => (await policies()).rollbacks,
     "policies behind another": async () => (await policies()).policiesTogether,
+    "everyone who would change a setting": async () => (await settings()).settingCallers,
+    "settings that are refused": async () => (await settings()).settingRefusals,
+    "how many orders at once": async () => (await settings()).limitsSet,
+    "time away": async () => (await settings()).timeAway,
+    "settings that broke off": async () => (await settings()).settingsBroken,
     "everything stored": async () => (await states()).stored,
     "many at once": async () => (await together()).races,
     "many policies at once": async () => (await policies()).policyRaces,
+    "many settings at once": async () => (await settings()).settingRaces,
     "more than an account may send": async () => (await together()).limited,
   },
   limits,

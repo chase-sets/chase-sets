@@ -18,6 +18,7 @@ chase-sets-marketplace-public-gallery = { path = "../../domain/native-public-gal
 chase-sets-marketplace-review-moderation-runner = { path = "../../../reviews/integrations/moderation/review-moderation-runner" }
 chase-sets-marketplace-review-support-runner = { path = "../../../reviews/integrations/support/review-support-runner" }
 chase-sets-marketplace-review-sweeps-runner = { path = "../../../reviews/api/review-sweeps-runner" }
+chase-sets-marketplace-seller-availability-sweeps-runner = { path = "../seller-availability-sweeps-runner" }
 chase-sets-marketplace-seller-metrics-runner = { path = "../../../seller-metrics/integrations/source/seller-metrics-runner" }
 chase-sets-policy-documents = { path = "../../../../../../infrastructure/platform-policy/native-policy-documents" }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }

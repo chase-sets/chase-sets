@@ -4,7 +4,9 @@ use crate::{
     NAME, account, authoring, batches,
     changes::{Maker, limited},
     evidence, evidence_policy, fees, gate, listings, metrics, offer_payment, offer_policies,
-    offers, public, reports, reviews, supply, targets, unlisted,
+    offers, public, reports, reviews,
+    seller_settings::{self, Step},
+    supply, targets, unlisted,
 };
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Limit, Limiter, Mount,
@@ -29,6 +31,9 @@ const STOCK: &str = "/api/marketplace/account/listing-inventory";
 const LOCATION: &str = "/api/marketplace/account/supply-locations/exists";
 const AVAILABILITY: &str = "/api/marketplace/account/listing-availability";
 const CAPACITY: &str = "/api/marketplace/account/order-capacity";
+const LEAVE: &str = "/api/marketplace/account/listing-availability/disable";
+const RETURN: &str = "/api/marketplace/account/listing-availability/enable";
+const WINDOW: &str = "/api/marketplace/account/listing-availability/away-window";
 const SUBMITTED: &str = "/api/marketplace/account/offers/submitted";
 const SUBMITTED_ONE: &str = "/api/marketplace/account/offers/submitted/{id}";
 const OFFER: &str = "/api/marketplace/account/offers/public/{id}";
@@ -129,6 +134,11 @@ const fn draft(path: &'static str) -> Rule {
         "listing-evidence-policy.draft",
         OPERATORS,
     )
+}
+
+/// A change of what a seller sets for the whole account.
+const fn seller_change(method: Method, path: &'static str) -> Rule {
+    change(method, path, "listings.manage", WORDS)
 }
 
 /// A change of how many drafts and photos a listing may have.
@@ -256,6 +266,12 @@ pub static CONTEXT: Context = Context {
             ),
             read(AVAILABILITY, PAGES),
             read(CAPACITY, PAGES),
+            seller_change(Method::POST, CAPACITY),
+            seller_change(Method::DELETE, CAPACITY),
+            seller_change(Method::POST, LEAVE),
+            seller_change(Method::POST, RETURN),
+            seller_change(Method::POST, WINDOW),
+            seller_change(Method::DELETE, WINDOW),
             read(FEE_LOCKS, PAGES),
             read(LISTING, PAGES),
             read(COVERAGE, Waits::All),
@@ -388,6 +404,11 @@ impl Routes {
     async fn handle(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
         let (db, query, photos) = (&self.db, &call.query, self.photos.as_ref());
         let named = |name| call.params.get(name);
+        if let Some(step) = step(rule) {
+            let caller = call.signed_in()?;
+            let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
+            return seller_settings::change(db, &maker, step, &call.headers, call.body).await;
+        }
         match rule.path {
             GATE | GATE_ONE | DRAFTS | ROLLBACK if rule.method != Method::GET => {
                 return self.decide(rule, call).await;
@@ -482,6 +503,19 @@ impl Routes {
             _ => Err(unhandled()),
         }
     }
+}
+
+/// What a rule changes of the seller's settings.
+fn step(rule: &Rule) -> Option<Step> {
+    Some(match (rule.path, &rule.method) {
+        (CAPACITY, &Method::POST) => Step::Limit,
+        (CAPACITY, &Method::DELETE) => Step::Unlimit,
+        (LEAVE, _) => Step::Leave,
+        (RETURN, _) => Step::Return,
+        (WINDOW, &Method::POST) => Step::Plan,
+        (WINDOW, _) => Step::Stay,
+        _ => return None,
+    })
 }
 
 fn unhandled() -> Failed {
@@ -580,7 +614,8 @@ mod tests {
                     assert_eq!(told.body["error"]["code"], "history_incomplete");
                 }
                 // Nobody has said anything yet.
-                SUBMIT | UPDATE | REPLY | REPORT | DRAFTS => {
+                CAPACITY if rule.method == Method::GET => assert!(told.is_err()),
+                SUBMIT | UPDATE | REPLY | REPORT | DRAFTS | CAPACITY | LEAVE | RETURN | WINDOW => {
                     let told = told.unwrap();
                     assert_eq!(told.status, StatusCode::BAD_REQUEST, "{}", rule.path);
                 }
