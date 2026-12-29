@@ -5,8 +5,9 @@ use crate::{
     changes::{Fields, Maker, NO_TEXT, Stop, history, unknown},
     postage::{NOT_FOUND, POLICY, active, usual},
 };
-use chase_sets_api_mounts::{Answer, Failed, coerce, instant::instant, rows::unread};
+use chase_sets_api_mounts::{Answer, Failed, coerce, rows::unread};
 use chase_sets_event_store::{NewEvent, Pool, Stored, Type, create_id, now};
+use chase_sets_policy_documents::instant::instant;
 use chase_sets_projection_runner::{
     js,
     package_plan::{self, Line, Measure, Policy},

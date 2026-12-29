@@ -1,8 +1,8 @@
 //! The routes themselves: who may call each, and the read behind it. `api.ts` and `route.ts`.
 
 use crate::{
-    NAME, account, batches, evidence, evidence_policy, fees, listings, metrics, offers, public,
-    supply, targets, unlisted,
+    NAME, account, batches, evidence, evidence_policy, fees, gate, listings, metrics,
+    offer_payment, offer_policies, offers, public, reviews, supply, targets, unlisted,
 };
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
@@ -31,12 +31,23 @@ const SUBMITTED_ONE: &str = "/api/marketplace/account/offers/submitted/{id}";
 const OFFER: &str = "/api/marketplace/account/offers/public/{id}";
 const MATCHES: &str = "/api/marketplace/account/offers/matches";
 const MATCH: &str = "/api/marketplace/account/offers/matches/{id}";
+const POLICIES: &str = "/api/marketplace/account/offer-policies";
+const POLICY: &str = "/api/marketplace/account/offer-policies/{id}";
+const PAYMENT: &str = "/api/marketplace/account/offer-payment";
 const SUMMARY: &str = "/api/marketplace/products/{productId}/market-summary";
 const OFFERED: &str = "/api/marketplace/products/{productId}/listings";
+const WRITTEN: &str = "/api/marketplace/reviews/written";
+const RECEIVED: &str = "/api/marketplace/reviews/received";
+const OPPORTUNITY: &str = "/api/marketplace/reviews/opportunities/orders/{orderId}";
+const REVIEW: &str = "/api/marketplace/reviews/{id}";
+const RATED: &str = "/api/marketplace/accounts/{accountId}/review-summary";
+const REVIEWS: &str = "/api/marketplace/accounts/{accountId}/reviews";
 const METRICS: &str = "/api/marketplace/account/seller-metrics";
 const CHIPS: &str = "/api/marketplace/accounts/{accountId}/behavioral-metrics-chips";
 const UNLISTED: &str = "/api/marketplace/account/unlisted-stock";
 const UNLISTED_ITEMS: &str = "/api/marketplace/account/unlisted-stock/items";
+const GATE: &str = "/api/marketplace/listing-gate-policy";
+const GATE_ONE: &str = "/api/marketplace/listing-gate-policy/{id}";
 
 const EVIDENCE: &str = "/api/marketplace/listing-evidence-policy";
 const SELECTORS: &str = "/api/marketplace/listing-evidence-policy/selectors";
@@ -48,6 +59,8 @@ const MATCHED: Waits = Waits::On(&[
     "marketplace-offer-policy-projection",
     "marketplace-managed-offer-projection",
 ]);
+
+const REVIEWED: Waits = Waits::On(&["marketplace-review-projection"]);
 
 pub const FORBIDDEN: &str = "Forbidden.";
 
@@ -77,6 +90,7 @@ const fn read(path: &'static str, waits: Waits) -> Rule {
 }
 
 const LISTINGS_VIEW: &str = "listings.view";
+pub const REPUTATION_VIEW: &str = "reputation.view";
 
 /// A read of the seller's own, which is refused with a code for its words.
 const fn unlisted_read(path: &'static str) -> Rule {
@@ -101,16 +115,41 @@ const fn offer_read(path: &'static str, waits: Waits) -> Rule {
     permitted(path, "offers.view", WORDS, waits)
 }
 
+/// A read of the reviews an account wrote or was given.
+const fn review_read(path: &'static str, waits: Waits) -> Rule {
+    permitted(path, REPUTATION_VIEW, WORDS, waits)
+}
+
+/// A read of what the platform's operators decided.
+const fn policy_read(path: &'static str) -> Rule {
+    permitted(path, "platform-policy.view", WORDS, Waits::All)
+}
+
+/// A read of what the caller lets be done with offers, which nobody is refused with a word who is not
+/// signed in.
+const fn standing_read(path: &'static str) -> Rule {
+    let refusals = Refusals {
+        signed_out: None,
+        forbidden: Some(FORBIDDEN),
+    };
+    permitted(path, "offers.view", refusals, Waits::All)
+}
+
 const SILENT: Refusals = Refusals {
     signed_out: None,
     forbidden: None,
 };
 
 const fn open(path: &'static str) -> Rule {
+    for_anyone(path, Access::Open)
+}
+
+/// A read for anyone, which may tell a caller who is known more.
+const fn for_anyone(path: &'static str, access: Access) -> Rule {
     Rule {
         method: Method::GET,
         path,
-        access: Access::Open,
+        access,
         refusals: SILENT,
         waits: Waits::All,
     }
@@ -167,12 +206,23 @@ pub static CONTEXT: Context = Context {
             offer_read(OFFER, Waits::All),
             offer_read(MATCHES, MATCHED),
             offer_read(MATCH, MATCHED),
+            standing_read(POLICIES),
+            standing_read(POLICY),
+            standing_read(PAYMENT),
             open(SUMMARY),
             open(OFFERED),
+            review_read(WRITTEN, REVIEWED),
+            review_read(RECEIVED, REVIEWED),
+            review_read(OPPORTUNITY, Waits::All),
+            review_read(REVIEW, REVIEWED),
+            open(RATED),
+            for_anyone(REVIEWS, Access::Optional),
             read(METRICS, Waits::All),
             open(CHIPS),
             unlisted_read(UNLISTED),
             unlisted_read(UNLISTED_ITEMS),
+            policy_read(GATE),
+            policy_read(GATE_ONE),
             operator_read(
                 EVIDENCE,
                 Waits::On(&["platform-policy-document-projection"]),
@@ -251,6 +301,11 @@ impl Routes {
         match rule.path {
             SUMMARY => return public::summary(db, named("productId")).await,
             OFFERED => return public::listings(db, photos, named("productId"), query).await,
+            RATED => return reviews::summary(db, named("accountId")).await,
+            REVIEWS => {
+                let caller = call.caller.as_ref();
+                return reviews::public(db, caller, named("accountId"), query).await;
+            }
             CHIPS => return metrics::chips(db, named("accountId")).await,
             _ => {}
         }
@@ -279,9 +334,18 @@ impl Routes {
             OFFER => offers::public_one(db, named("id")).await,
             MATCHES => offers::matched(db, account, query).await,
             MATCH => offers::matched_one(db, account, named("id")).await,
+            POLICIES => offer_policies::list(db, account, query).await,
+            POLICY => Ok(offer_policies::single(db, account, named("id")).await),
+            PAYMENT => offer_payment::read(db, account).await,
+            WRITTEN => reviews::written(db, account, query).await,
+            RECEIVED => reviews::received(db, account, query).await,
+            OPPORTUNITY => reviews::opportunity(db, account, named("orderId")).await,
+            REVIEW => reviews::single(db, account, named("id")).await,
             METRICS => metrics::own(db, account).await,
             UNLISTED => unlisted::summary(db, account).await,
             UNLISTED_ITEMS => unlisted::list(db, account, query).await,
+            GATE => gate::in_force(db).await,
+            GATE_ONE => gate::single(db, named("id")).await,
             EVIDENCE => evidence_policy::overview(db).await,
             SELECTORS => evidence_policy::selectors(db).await,
             _ => Err(unhandled()),
@@ -369,6 +433,11 @@ mod tests {
                 // Whatever keeps a price or a batch from being read is answered alike.
                 TARGETS => assert_eq!(told.unwrap().status, StatusCode::CONFLICT),
                 BATCH => assert_eq!(told.unwrap().body["phase"], "ambiguous"),
+                POLICY => {
+                    let told = told.unwrap();
+                    assert_eq!(told.status, StatusCode::CONFLICT);
+                    assert_eq!(told.body["error"]["code"], "history_incomplete");
+                }
                 path => assert!(told.is_err(), "{path}"),
             }
         }
@@ -387,6 +456,11 @@ mod tests {
             (BATCH, "family=listing.pause", "invalid_attempt"),
             (SUBMITTED, "limit=ten", "invalid_query"),
             (MATCHES, "offset=1.5", "invalid_query"),
+            (POLICIES, "after=a%20b", "invalid_authority"),
+            (POLICIES, "limit=ten", "invalid_query"),
+            (WRITTEN, "limit=ten", "invalid_query"),
+            (RECEIVED, "offset=1.5", "invalid_query"),
+            (REVIEWS, "offset=Infinity", "invalid_query"),
             (UNLISTED_ITEMS, "limit=0", "invalid-request"),
             (UNLISTED_ITEMS, "page=1", "invalid-request"),
             (OFFERED, "listingId=", "invalid_input"),

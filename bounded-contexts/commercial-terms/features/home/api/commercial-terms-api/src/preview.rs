@@ -1,13 +1,11 @@
 //! What a sale of some amount costs an account: `POST /resolutions/preview`, and the example a new
 //! schedule is answered with. `resolutions/read-model/resolve.ts`.
 
-use crate::{
-    body::{self, Fields},
-    changes::{Stop, agreement_policy, rows},
-};
-use chase_sets_api_mounts::{Acting, Answer, Caller, instant::instant, money};
+use crate::{body, changes::agreement_policy};
+use chase_sets_api_mounts::{Acting, Answer, Caller, money};
 use chase_sets_commercial_terms_public_fee_windows::Policy;
 use chase_sets_event_store::{DbError, Param, Pool, Row, Type, column, now};
+use chase_sets_policy_documents::{Stop, body::Fields, instant::instant, rows};
 use chase_sets_projection_runner::time::{self, Parsed};
 use serde_json::{Value, json};
 

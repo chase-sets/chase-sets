@@ -1,4 +1,4 @@
-//! The times a change from outside may name: `isIsoInstant`.
+//! The times a change may begin and end at.
 
 use chase_sets_projection_runner::time::{days_from_civil, days_in_month};
 

@@ -681,7 +681,8 @@ pub(crate) async fn live(
                     };
                     (!named.is_empty()).then_some((cursor, named))
                 }
-                // The page was drawn just now; a reconnect resumes from its last cursor.
+                // Not a read of its own, unlike a page of one item or one account (`Caller::redraws`): every visit to
+                // Browse would search twice, and a price that changed in that second is right on the item's page.
                 Tick::Opened(_) | Tick::Refused(_) => None,
             })
         })

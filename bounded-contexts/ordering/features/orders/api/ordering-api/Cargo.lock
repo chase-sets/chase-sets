@@ -167,6 +167,7 @@ dependencies = [
  "chase-sets-marketplace-public-gallery",
  "chase-sets-ordering-review-opportunity-runner",
  "chase-sets-ordering-support-cancellation-runner",
+ "chase-sets-policy-documents",
  "chase-sets-projection-runner",
  "http",
  "serde_json",
@@ -195,6 +196,17 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "time",
+]
+
+[[package]]
+name = "chase-sets-policy-documents"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "http",
+ "serde_json",
 ]
 
 [[package]]

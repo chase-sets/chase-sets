@@ -182,8 +182,9 @@ pub static CONTEXT: Context = Context {
                 "payments" "v1", "platform-operations" "v1", "settlement" "v1";
         },
     },
-    // The reaction's events are Marketplace's.
-    reads: &["marketplace"],
+    // The reaction's events are Marketplace's. A checkout's holds are Checkout's, and the fee of an
+    // authenticity check is a policy of Commercial Terms.
+    reads: &["marketplace", "checkout", "commercial-terms"],
     settings: &[
         Setting {
             name: PHOTO_BASE,

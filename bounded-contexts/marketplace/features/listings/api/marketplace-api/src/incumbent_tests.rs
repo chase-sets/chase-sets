@@ -2,7 +2,9 @@
 //! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
 //! take the hash the failure names.
 
-use crate::{CONTEXT, batches, listing, listings, offers, public, routes, unlisted};
+use crate::{
+    CONTEXT, batches, consent, gate, listing, listings, offers, public, reviews, routes, unlisted,
+};
 use chase_sets_api_mounts::{Access, Refusals, Waits};
 use chase_sets_marketplace_listing_runner::LISTING;
 use http::Method;
@@ -55,9 +57,13 @@ const UNLISTED_ROUTES: &str = include_str!("../../../../unlisted-stock/api/route
 const UNLISTED: &str = include_str!("../../../../unlisted-stock/api/runtime.ts");
 const REPORT_ROUTES: &str = include_str!("../../../../reports/api/route.ts");
 const GATE_ROUTES: &str = include_str!("../../listing-gate-policy-route.ts");
+const GATE_POLICY: &str = include_str!("../../../domain/listing-gate-policy.ts");
 const EVIDENCE_POLICY_ROUTES: &str =
     include_str!("../../../../listing-evidence-policy/api/route.ts");
 const REVIEW_ROUTES: &str = include_str!("../../../../reviews/api/route.ts");
+const REVIEW_QUERIES: &str = include_str!("../../../../reviews/read-model/queries.ts");
+const REVIEW_WORDS: &str =
+    include_str!("../../../../../../../contracts/localization/locales/en/reputation.ts");
 const METRICS_ROUTES: &str = include_str!("../../../../seller-metrics/api/route.ts");
 const METRICS: &str = include_str!("../../../../seller-metrics/api/runtime.ts");
 const METRICS_QUERIES: &str = include_str!("../../../../seller-metrics/read-model/queries.ts");
@@ -65,7 +71,27 @@ const METRICS_COUNTS: &str = include_str!("../../../../seller-metrics/read-model
 const METRICS_POLICY: &str =
     include_str!("../../../../seller-metrics/domain/behavioral-metrics-policy.ts");
 const OFFER_QUERIES: &str = include_str!("../../../../offers/read-model/queries.ts");
+const OFFER_FACTS: &str = include_str!("../../../../offers/domain/recovery-codec.ts");
+const OFFER_EVIDENCE: &str = include_str!("../../../../offers/domain/evidence-snapshot-schema.ts");
+const OFFER_POLICIES: &str = include_str!("../../../../offer-policy/api/runtime.ts");
+const OFFER_POLICY: &str = include_str!("../../../../offer-policy/domain/domain.ts");
+const PAYMENT: &str = include_str!("../../../../offer-payment-authorization/api/runtime.ts");
+const PAYMENT_STANDING: &str =
+    include_str!("../../../../offer-payment-authorization/read-model/projection.ts");
+const PAYMENT_START: &str =
+    include_str!("../../../../offer-payment-authorization/domain/domain.ts");
+const INSTRUMENTS: &str = include_str!(
+    "../../../../offer-payment-authorization/integrations/payments/instrument-projection.ts"
+);
+const CONSENT_IN_FORCE: &str = include_str!("../../../../offer-payment-consent/api/enforcement.ts");
+const CONSENT_TEXT: &str = include_str!("../../../../offer-payment-consent/domain/consent-text.ts");
+const CONSENT: &str = include_str!(
+    "../../../../../../../infrastructure/platform-policy/consent-activation-authority.ts"
+);
+const HISTORY: &str = include_str!("../../../../mutation-recovery/domain/history.ts");
+const LOADER: &str = include_str!("../../../../mutation-recovery/api/repository.ts");
 const TYPED_IDS: &str = include_str!("../../../../../../../contracts/http/typed-id.ts");
+const TIMES: &str = include_str!("../../../../../../../contracts/primitives/iso-utc-timestamp.ts");
 const WORDS: &str =
     include_str!("../../../../../../../contracts/localization/locales/en/marketplace.ts");
 const CONTEXT_JSON: &str = include_str!("../../../../../context.json");
@@ -524,6 +550,12 @@ fn the_typescript_is_the_one_this_follows() {
             0x3a75_ff02_ddcf_da21,
         ),
         (
+            OFFER_ACCESS,
+            "export function refuseOfferAccess(",
+            "\n}\n",
+            0xb295_bd9a_ad21_7a66,
+        ),
+        (
             OFFER_ROUTES,
             "function requireOfferMatchReadAccess(",
             "\n}\n",
@@ -578,10 +610,204 @@ fn the_typescript_is_the_one_this_follows() {
             0x87ac_53f8_6985_23b3,
         ),
         (
+            OFFER_FACTS,
+            "const id =",
+            "\nconst codec =",
+            0x2c62_64c2_0857_65ed,
+        ),
+        (OFFER_EVIDENCE, "const text =", "", 0x02c3_17f0_6467_ec45),
+        (
+            OFFER_POLICY_ROUTES,
+            "  app.use(\"*\"",
+            "\n  app.post(",
+            0xc631_a8b0_5f2d_2ea1,
+        ),
+        (
+            OFFER_PAYMENT_ROUTES,
+            "  app.use(\"*\"",
+            "\n  app.post(",
+            0x4b61_d210_e3f7_cdb5,
+        ),
+        (
+            OFFER_POLICIES,
+            "function serializeBuyerOfferPolicy(",
+            "\n}\n",
+            0x79a1_3a74_ee0a_0961,
+        ),
+        (
+            OFFER_POLICIES,
+            "  const repository = {",
+            "\n  async function execute(",
+            0x1fbd_4b7a_a239_f758,
+        ),
+        (
+            OFFER_POLICIES,
+            "    async get(policyId",
+            "\n    projectors: [",
+            0xd057_aea0_2fb1_c5c9,
+        ),
+        (
+            OFFER_POLICY,
+            "export const initialBuyerOfferPolicyState",
+            "\n};\n",
+            0x7ef1_24a9_bae0_7e47,
+        ),
+        (
+            OFFER_POLICY,
+            "export function evolveBuyerOfferPolicy(",
+            "\n}\n",
+            0xdc3b_0697_20aa_d920,
+        ),
+        (
+            PAYMENT,
+            "  const authority = () =>",
+            "\n  async function load(",
+            0xbdf3_5e1d_f280_a760,
+        ),
+        (
+            PAYMENT,
+            "  async function read(",
+            "\n  }\n",
+            0xded6_8eed_08e5_114e,
+        ),
+        (
+            PAYMENT_STANDING,
+            "export async function readAuthorizationProjection(",
+            "",
+            0xa875_29dd_dfd0_9823,
+        ),
+        (
+            PAYMENT_START,
+            "export const initialAuthorization",
+            "\n};\n",
+            0xaf28_2210_21d3_f434,
+        ),
+        (
+            INSTRUMENTS,
+            "export async function readBuyerInstruments(",
+            "",
+            0x9beb_c551_8dde_6412,
+        ),
+        (
+            CONSENT_IN_FORCE,
+            "export async function resolveOfferPaymentEnforcement(",
+            "",
+            0xd49b_6934_3edf_8a3b,
+        ),
+        (
+            CONSENT_TEXT,
+            "export const offerPaymentConsentPublications",
+            "",
+            0x7827_dbe4_4170_beaf,
+        ),
+        (
+            CONSENT,
+            "const MAX_AUTHORITY_HISTORY_EVENTS",
+            "\nexport type ConsentActivationAuthorityErrorCode",
+            0xc744_eeea_a17b_20bc,
+        ),
+        (
+            CONSENT,
+            "function closedObject(",
+            "\nfunction activationVersionNumber(",
+            0x22f4_5a84_1efb_29af,
+        ),
+        (
+            CONSENT,
+            "function assertSnapshotLifecycle(",
+            "\n}\n",
+            0x5478_0320_7b11_618c,
+        ),
+        (
+            CONSENT,
+            "async function readAuthorityEvents(",
+            "",
+            0x5e3d_0489_0665_cc8a,
+        ),
+        (
+            HISTORY,
+            "export const MAX_MARKETPLACE_RECOVERY_HISTORY_EVENTS",
+            "",
+            0xbb0d_bd54_4a89_508a,
+        ),
+        (
+            LOADER,
+            "export function isUnreadableHistory(",
+            "",
+            0x2102_a253_b9f1_a2c9,
+        ),
+        (
             TYPED_IDS,
             "export class TypedIdBoundaryDomainError",
             "\nexport function parseOptionalTypedIdBoundary<",
             0xf841_d33e_c084_a568,
+        ),
+        (TIMES, "const ISO_UTC_RE", "\n}\n", 0xe202_785c_d9ae_55a6),
+        (
+            REVIEW_ROUTES,
+            "function readRoleFilter(",
+            "\n}\n",
+            0x6cc2_198f_4c0d_79f0,
+        ),
+        (
+            REVIEW_ROUTES,
+            "function requireReviewAccess(",
+            "\n}\n",
+            0x7bd8_5b7a_85b7_e891,
+        ),
+        (
+            REVIEW_ROUTES,
+            "app.get(\"/:accountId/review-summary\", async (c) => {",
+            "\n  });\n",
+            0xbac4_0487_9629_c495,
+        ),
+        (
+            REVIEW_ROUTES,
+            "app.get(\"/:accountId/reviews\", async (c) => {",
+            "\n  });\n",
+            0x4385_1d7b_fa42_d94d,
+        ),
+        (
+            REVIEW_ROUTES,
+            "app.get(\"/written\", async (c) => {",
+            "\n  });\n",
+            0xc7e0_6505_0195_9833,
+        ),
+        (
+            REVIEW_ROUTES,
+            "app.get(\"/received\", async (c) => {",
+            "\n  });\n",
+            0x761a_bdbd_5e3a_8cea,
+        ),
+        (
+            REVIEW_ROUTES,
+            "app.get(\"/opportunities/orders/:orderId\", async (c) => {",
+            "\n  });\n",
+            0x6222_8a24_b5a3_0348,
+        ),
+        (
+            REVIEW_ROUTES,
+            "app.get(\"/:id\", async (c) => {",
+            "\n  });\n",
+            0x407a_05c1_e9c3_3492,
+        ),
+        (
+            REVIEW_QUERIES,
+            "function roleToAuthorRoleFilter(",
+            "\n}\n",
+            0xf98d_7680_51d9_e275,
+        ),
+        (
+            REVIEW_QUERIES,
+            "const sharedReviewColumns =",
+            "\nexport async function getReviewEligibility(",
+            0x7dad_b7e2_075b_e392,
+        ),
+        (
+            REVIEW_QUERIES,
+            "export async function getOrderReviewOpportunity(",
+            "\n}\n",
+            0xc680_a5b3_03a8_da6d,
         ),
         (
             METRICS_ROUTES,
@@ -626,10 +852,46 @@ fn the_typescript_is_the_one_this_follows() {
             0xefdb_1457_3285_5b84,
         ),
         (
+            GATE_ROUTES,
+            "function requireAccess(",
+            "\n}\n",
+            0x653b_c064_281c_77ea,
+        ),
+        (
+            GATE_ROUTES,
+            "  app.get(\"/\", async (c) => {",
+            "\n  });\n",
+            0xef2e_aa8a_6a9b_86ed,
+        ),
+        (
+            GATE_ROUTES,
+            "  app.get(\"/:id\", async (c) => {",
+            "\n  });\n",
+            0x6a3b_90ff_706a_2848,
+        ),
+        (
+            GATE_POLICY,
+            "export const MARKETPLACE_LISTING_GATE_LAUNCH_POLICY_VALUE",
+            "\nexport class",
+            0x11c1_9708_5295_9c03,
+        ),
+        (
+            GATE_POLICY,
+            "function normalizePositiveInteger(",
+            "",
+            0xe8b9_2326_beb6_d5ad,
+        ),
+        (
             DOCUMENTS,
             "const policyDocumentColumns =",
             "\nfunction timestampToIso(",
             0x149a_da0a_cae7_8ddc,
+        ),
+        (
+            DOCUMENTS,
+            "export async function getPolicyDocument(",
+            "\nexport async function findOverlappingActivePolicyDocument(",
+            0x7d48_0d76_3d35_9751,
         ),
         (
             RESOLVED,
@@ -781,24 +1043,12 @@ fn a_listing_is_read_with_the_same_columns() {
 const BASE: &str = "/api/marketplace";
 
 /// A photo from the file store, the terms a sale would have and the seller's desk, which ask other contexts,
-/// what became of an attempt, which goes with the writes, and what is told of offer policies, of what an
-/// offer is paid with, of reviews and of how many drafts and photos a listing may have.
-const LEFT: [&str; 15] = [
+/// and what became of an attempt, which goes with the writes.
+const LEFT: [&str; 4] = [
     "/api/marketplace/account/listings/{id}/photos/{photoId}/jpeg",
-    "/api/marketplace/account/offer-payment",
-    "/api/marketplace/account/offer-policies",
-    "/api/marketplace/account/offer-policies/{id}",
     "/api/marketplace/account/offers/matches/{id}/terms-preview",
     "/api/marketplace/account/seller-attention-queue",
-    "/api/marketplace/accounts/{accountId}/review-summary",
-    "/api/marketplace/accounts/{accountId}/reviews",
-    "/api/marketplace/listing-gate-policy",
-    "/api/marketplace/listing-gate-policy/{id}",
     "/api/marketplace/mutation-attempts/{attemptId}",
-    "/api/marketplace/reviews/{id}",
-    "/api/marketplace/reviews/opportunities/orders/{orderId}",
-    "/api/marketplace/reviews/received",
-    "/api/marketplace/reviews/written",
 ];
 
 /// Each mount of the context, the function that builds it, and the file that has it.
@@ -905,6 +1155,7 @@ fn takes(pattern: &str, path: &str) -> bool {
 }
 
 /// Of the reads here only those of a product and of what is told of an account ask nobody who they are.
+/// What a buyer allows is asked for in one place for all the routes of its part.
 #[test]
 fn a_read_asks_for_what_its_handler_asks_for() {
     for rule in CONTEXT.mount.rules {
@@ -912,6 +1163,28 @@ fn a_read_asks_for_what_its_handler_asks_for() {
         let own = path.strip_prefix("/account");
         let path = own.filter(|own| own.starts_with('/')).unwrap_or(path);
         let path = path.replace('{', ":").replace('}', "");
+        let own = [
+            ("/offer-policies", OFFER_POLICY_ROUTES),
+            ("/offer-payment", OFFER_PAYMENT_ROUTES),
+        ];
+        if let Some((_, source)) = own.iter().find(|(under, _)| path.starts_with(under)) {
+            let asks = part(source, "  app.use(\"*\", ", "\n  });\n");
+            assert!(
+                asks.contains("if (!actor || !context) return c.json("),
+                "{path}"
+            );
+            assert!(
+                asks.contains("const refused = refuseOfferAccess(c);"),
+                "{path}"
+            );
+            assert_eq!(rule.access, Access::Permission("offers.view"), "{path}");
+            let refusals = Refusals {
+                signed_out: None,
+                forbidden: Some(routes::FORBIDDEN),
+            };
+            assert_eq!(rule.refusals, refusals, "{path}");
+            continue;
+        }
         if path.starts_with("/unlisted-stock") {
             let asks = part(UNLISTED_ROUTES, "  app.use(\"*\", ", "\n  });\n");
             let refusals = Refusals {
@@ -933,12 +1206,16 @@ fn a_read_asks_for_what_its_handler_asks_for() {
         // Where the routes of each part begin, which its own file leaves out.
         let parts = [
             ("/offers/", "/offers/", OFFER_ROUTES),
+            ("/reviews/", "/", REVIEW_ROUTES),
             (
                 "/accounts/:accountId/behavioral",
                 "/:accountId/behavioral",
                 METRICS_ROUTES,
             ),
+            ("/accounts/", "/", REVIEW_ROUTES),
             ("/seller-metrics", "/", METRICS_ROUTES),
+            ("/listing-gate-policy/", "/", GATE_ROUTES),
+            ("/listing-gate-policy", "/", GATE_ROUTES),
             ("/listing-evidence-policy/", "/", EVIDENCE_POLICY_ROUTES),
             ("/listing-evidence-policy", "/", EVIDENCE_POLICY_ROUTES),
         ];
@@ -957,8 +1234,16 @@ fn a_read_asks_for_what_its_handler_asks_for() {
             // The handler here asks for the other of the two itself.
             ("requireOfferMatchReadAccess(c)", "offers.view"),
             (
+                "requireReviewAccess(c, \"reputation.view\")",
+                "reputation.view",
+            ),
+            (
                 "actor.permissions.includes(\"listings.view\")",
                 "listings.view",
+            ),
+            (
+                "requireAccess(c, \"platform-policy.view\")",
+                "platform-policy.view",
             ),
             (
                 "requireAccess(c, \"listing-evidence-policy.view\")",
@@ -968,6 +1253,8 @@ fn a_read_asks_for_what_its_handler_asks_for() {
         let mut asked = asked.iter().filter(|(asks, _)| handler.contains(asks));
         let wanted = match asked.next() {
             Some((_, permission)) => Access::Permission(permission),
+            // It tells more to the account it is of.
+            None if handler.contains("const actor = c.get(\"actor\");") => Access::Optional,
             None => Access::Open,
         };
         assert_eq!(rule.access, wanted, "{path}");
@@ -975,7 +1262,7 @@ fn a_read_asks_for_what_its_handler_asks_for() {
 }
 
 #[test]
-fn offers_and_stock_are_named_in_the_same_words() {
+fn offers_stock_and_a_consent_are_named_in_the_same_words() {
     let views = listed(UNLISTED, "export const unlistedStockViews = [", "]");
     assert_eq!(views, unlisted::VIEWS);
     let statuses = listed(
@@ -984,6 +1271,26 @@ fn offers_and_stock_are_named_in_the_same_words() {
         "]",
     );
     assert_eq!(statuses, offers::STATUSES);
+    for (source, name, value) in [
+        (
+            CONSENT_TEXT,
+            "OFFER_PAYMENT_CONSENT_POLICY_KEY",
+            consent::KEY,
+        ),
+        (
+            CONSENT_TEXT,
+            "OFFER_AUTOMATIC_CHARGE_V1",
+            consent::PUBLISHED,
+        ),
+        (
+            CONSENT,
+            "CONSENT_ACTIVATION_AUTHORITY_STREAM_PREFIX",
+            consent::STREAMS,
+        ),
+    ] {
+        let line = format!("export const {name} = \"{value}\";");
+        assert_eq!(source.matches(&line).count(), 1, "{name}");
+    }
 }
 
 fn json(text: &str) -> Value {
@@ -1084,7 +1391,7 @@ fn a_read_waits_for_what_the_context_names() {
         }
         named += usize::from(!owners.is_empty());
     }
-    assert_eq!(named, 12);
+    assert_eq!(named, 15);
 }
 
 #[test]
@@ -1128,6 +1435,18 @@ fn a_caller_reads_the_same_words() {
             routes::FORBIDDEN,
         ),
         (
+            "features.listings.api.listingGatePolicyRoute.authentication.required",
+            rule.refusals.signed_out.unwrap(),
+        ),
+        (
+            "features.listings.api.listingGatePolicyRoute.forbidden",
+            routes::FORBIDDEN,
+        ),
+        (
+            "features.listings.api.listingGatePolicyRoute.document.not.found",
+            gate::MISSING,
+        ),
+        (
             "features.listingEvidencePolicy.api.authentication.required",
             operators.refusals.signed_out.unwrap(),
         ),
@@ -1146,6 +1465,19 @@ fn a_caller_reads_the_same_words() {
         ),
     ] {
         let line = format!("\"marketplace.{key}\": \"{told}\",");
+        assert_eq!(words.matches(&line).count(), 1, "{key}");
+    }
+    let words = REVIEW_WORDS
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for (key, told) in [
+        ("authentication.required", rule.refusals.signed_out.unwrap()),
+        ("forbidden", routes::FORBIDDEN),
+        ("review.not.found", reviews::MISSING),
+        ("review.opportunity.not.found", reviews::NOTHING_TO_REVIEW),
+    ] {
+        let line = format!("\"reputation.features.reviews.api.route.{key}\": \"{told}\",");
         assert_eq!(words.matches(&line).count(), 1, "{key}");
     }
     let page = format!(

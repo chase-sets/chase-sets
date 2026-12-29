@@ -89,8 +89,9 @@ without photos from both.
 
 ## Database access
 
-The host reads `DATABASE_URL_ORDERING` and `DATABASE_URL_MARKETPLACE`, besides what every context
-needs. For the reads its login needs `SELECT` in Ordering on:
+The host needs `DATABASE_URL_ORDERING`, `DATABASE_URL_MARKETPLACE`, `DATABASE_URL_CHECKOUT` and
+`DATABASE_URL_COMMERCIAL_TERMS` to start, besides what every context needs. No route uses the last two
+yet. For the reads its login needs `SELECT` in Ordering on:
 
 1. `ordering_order_pages`, `ordering_order_line_pages`, `ordering_order_hold_pages`,
    `ordering_account_pages` and `ordering_seller_open_order_claims`.

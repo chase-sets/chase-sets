@@ -14,6 +14,7 @@ use crate::status::Template;
 use crate::{Cause, Failure};
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::Future;
 use std::hash::{BuildHasher, RandomState};
@@ -223,6 +224,29 @@ struct Recovering {
     heads: Vec<i64>,
 }
 
+/// What lies between a group's checkpoints and the ends of its sources, by how soon somebody
+/// may notice.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+enum Work {
+    /// Nothing, or not for sure: it owes a pass, or fails, or is to be rebuilt.
+    #[default]
+    None,
+    /// So many events that they were not read.
+    Backlog,
+    /// An event that it handles.
+    Event,
+}
+
+impl From<Ahead> for Work {
+    fn from(ahead: Ahead) -> Self {
+        match ahead {
+            Ahead::Handled(_) => Work::Event,
+            Ahead::Far => Work::Backlog,
+            Ahead::Ignored(_) | Ahead::Unknown => Work::None,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Track {
     seen: Seen,
@@ -236,8 +260,8 @@ struct Track {
     arrived: (u64, u64),
     /// When its last turn began, by the same clock.
     turned: u64,
-    /// An event that it handles waits for it.
-    handles: bool,
+    /// What waits for it, as last looked at.
+    work: Work,
     /// Its last turn found a database that refuses the host.
     refused: bool,
     failing: bool,
@@ -340,6 +364,9 @@ struct Schedule<'a, S, H> {
     queued: Notify,
     /// Counts the places given and the turns begun, so that they can be told apart in time.
     clock: Cell<u64>,
+    /// How much longer the turns that groups had out of their place have taken than those
+    /// that the others have had since.
+    lent: Cell<Duration>,
     /// The groups that only their checkpoints keep from resting, as they came: a source that
     /// goes on all the time must not have some moved again before others are for the first time.
     ignoring: RefCell<VecDeque<usize>>,
@@ -380,6 +407,7 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             queue: RefCell::default(),
             queued: Notify::new(),
             clock: Cell::new(0),
+            lent: Cell::default(),
             ignoring: RefCell::default(),
             ignored: Notify::new(),
             stopping: Cell::new(false),
@@ -413,27 +441,38 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
 
     async fn turns(&self) {
         while !self.stopping.get() {
-            let Some(i) = self.next() else {
+            let Some((i, lent)) = self.next() else {
                 self.queued.notified().await;
                 continue;
             };
+            let began = Instant::now();
             let ended = self.turn(i).await;
             let waits = matches!(ended, Ended::Contended { .. });
+            let (before, took) = (self.lent.get(), began.elapsed());
+            self.lent.set(match lent {
+                true if !waits => before + took,
+                true => before,
+                false => before.saturating_sub(took),
+            });
             self.host.over(i, waits);
             let mut track = self.tracks[i].borrow_mut();
             let poll_ms = u64::try_from(self.poll.as_millis()).unwrap_or(u64::MAX);
             let wait = track.pace.after(ended, poll_ms, random);
             track.due = Some(Instant::now() + Duration::from_millis(wait));
             track.queued = false;
-            track.handles = false;
+            track.work = match wait {
+                0 => self.ahead(i).into(),
+                _ => Work::None,
+            };
             if wait == 0 {
                 self.enqueue(i, &mut track);
             }
         }
     }
 
-    /// Takes the group whose turn it is out of the queue.
-    fn next(&self) -> Option<usize> {
+    /// Takes the group whose turn it is out of the queue, and whether it has it out of its
+    /// place.
+    fn next(&self) -> Option<(usize, bool)> {
         let mut queue = self.queue.borrow_mut();
         let lowest = *queue.first()?;
         let arrivals = queue
@@ -446,25 +485,40 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             |at: &(u64, usize)| *at == lowest || self.tracks[at.1].borrow().turned < oldest;
         let first = |i: usize| {
             let track = self.tracks[i].borrow();
-            track.handles || track.since.is_some_and(|at| at.elapsed() >= EXTRA_WAIT)
+            track.work == Work::Event || track.since.is_some_and(|at| at.elapsed() >= EXTRA_WAIT)
         };
         let mut firsts = queue.iter().filter(|at| first(at.1) && may_go(at));
         let mut next = firsts.next().copied().unwrap_or(lowest);
         // One that waits for another's checkpoint would find it where it was.
+        let awaited = |by: usize, i: usize| {
+            let awaits = self.groups[by].group.awaits;
+            let mut members = self.groups[i].group.members.iter();
+            i != by && members.any(|member| awaits.contains(&member.checkpoint))
+        };
         for _ in 0..queue.len() {
-            let awaits = self.groups[next.1].group.awaits;
-            let awaited = |i: usize| {
-                let mut members = self.groups[i].group.members.iter();
-                i != next.1 && members.any(|member| awaits.contains(&member.checkpoint))
-            };
-            match queue.iter().find(|at| awaited(at.1) && may_go(at)) {
+            let mut earlier = queue.iter().filter(|at| awaited(next.1, at.1));
+            match earlier.find(|at| may_go(at)) {
                 Some(earlier) => next = *earlier,
                 None => break,
             }
         }
+        // After a start all owe a pass, which takes them a minute or so. Whoever has work
+        // meanwhile need not wait for the end of that, but gets no more of the time than they.
+        let work = |i: usize| self.tracks[i].borrow().work;
+        let mut lent = None;
+        if work(next.1) == Work::None && self.lent.get().is_zero() {
+            let ready = |i: usize| {
+                work(i) != Work::None
+                    && self.tracks[i].borrow().recovering.is_none()
+                    && !queue.iter().any(|at| awaited(i, at.1))
+            };
+            let ready = queue.iter().filter(|at| ready(at.1));
+            lent = ready.min_by_key(|at| (Reverse(work(at.1)), **at)).copied();
+        }
+        let next = lent.unwrap_or(next);
         queue.remove(&next);
         self.tracks[next.1].borrow_mut().turned = self.count();
-        Some(next.1)
+        Some((next.1, lent.is_some()))
     }
 
     fn count(&self) -> u64 {
@@ -534,17 +588,23 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             self.tracks[i].borrow_mut().unready |= advanced.is_err();
             return advanced.ok();
         };
-        let at = &self.contexts[group.context];
-        let place = at.groups.iter().position(|group| *group == i)?;
-        if let Some(rows) = at.rows.borrow_mut().get_mut(place) {
-            rows.clone_from(&after);
-        }
+        self.keep(i, &after);
         self.tracks[i].borrow_mut().seen.outranks(token);
         self.completed(i, &after);
         if let Err(failure) = self.make_ready(i, &after, &before).await {
             self.fail(i, Stage::Readiness, failure);
         }
         advanced.ok()
+    }
+
+    /// Takes these for the group's rows until its context is looked at again.
+    fn keep(&self, i: usize, stored: &Stored) {
+        let at = &self.contexts[self.groups[i].group.context];
+        let place = at.groups.iter().position(|group| *group == i);
+        let mut rows = at.rows.borrow_mut();
+        if let Some(row) = place.and_then(|place| rows.get_mut(place)) {
+            row.clone_from(stored);
+        }
     }
 
     fn enqueue(&self, i: usize, track: &mut Track) {
@@ -773,7 +833,7 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
         let mut track = self.tracks[i].borrow_mut();
         let track = &mut *track;
         if track.queued {
-            track.handles |= self.ahead(i).is_handled();
+            track.work = track.work.max(self.ahead(i).into());
             let waits = self.ignoring.borrow().contains(&i);
             if !waits || self.unscanned(group) || self.to_move(i, track).is_some() {
                 return;
@@ -811,7 +871,7 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             if self.unscanned(group) {
                 return;
             }
-            track.handles = self.ahead(i).is_handled();
+            track.work = self.ahead(i).into();
             if self.to_move(i, track).is_some() {
                 track.queued = true;
                 self.ignoring.borrow_mut().push_back(i);
@@ -1046,6 +1106,7 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             RunReply::Failed(cause) => return Err((Stage::Run, cause.into())),
         };
         let after = self.store.stored(group).await.map_err(at(Stage::After))?;
+        self.keep(i, &after);
         self.fresh_heads(group).await.map_err(at(Stage::After))?;
         let confirmed = {
             let mut track = self.tracks[i].borrow_mut();

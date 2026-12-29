@@ -450,10 +450,7 @@ export const doksProductionWorkerNativeGroupsEnv = [
 // groups at once, with ten scheduled jobs, for part of 2026-12-24, while a large Catalog import ran, but its worker then
 // ran out of CPU and a release waited too long for search. The cutover runbook says what must hold before each step.
 export const doksStagingNativeProjectionGroups = [
-  // Only staging lists `fraud-alert`, ahead of the other groups that queue notifications.
-  ...doksProductionNativeProjectionGroups.flatMap((group) =>
-    group === "order-email" ? ["fraud-alert", group] : group,
-  ),
+  ...doksProductionNativeProjectionGroups,
   // Order pages, the stock Ordering counts, and the reactions that move an order along.
   "order-page",
   "ship-cancel",
@@ -502,6 +499,7 @@ export const doksStagingNativeJobs = [
   "settlement.seller-funds-release",
   "settlement.account-linkage-closer",
   "pricing.market-rollups-closer",
+  "job:pricing.repricing-dry-run-jobs.lane-1",
 ];
 // Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
 export const doksWorkerNativeIdleCheckEnv = [{ name: "WORKER_NATIVE_IDLE_CHECK", value: "native" }];
@@ -571,7 +569,7 @@ export const nativeApiContexts = {
   collections: ["catalog"],
   discovery: [],
   notifications: [],
-  ordering: ["marketplace"],
+  ordering: ["marketplace", "checkout", "commercial-terms"],
   payments: ["commercial-terms", "settlement"],
   settlement: [],
 };
@@ -607,7 +605,14 @@ export const nativeApiStagingExcept = [
 const listingPhotoSettings = ["CATALOG_ASSET_PUBLIC_BASE_URL", "CHASE_SETS_RUNTIME_PROFILE"];
 const nativeApiContextSettings = {
   checkout: ["STRIPE_PUBLISHABLE_KEY"],
-  discovery: ["DISCOVERY_SEARCH_EMBEDDINGS"],
+  // A search asks Voyage what its words mean, with the same key and limits.
+  discovery: [
+    "DISCOVERY_QUERY_EMBEDDING_CACHE_MAX_ENTRIES",
+    "DISCOVERY_QUERY_EMBEDDING_CACHE_TTL_MS",
+    "DISCOVERY_SEARCH_EMBEDDINGS",
+    "DISCOVERY_SEARCH_RESCUE",
+    "VOYAGE_API_KEY",
+  ],
   ordering: listingPhotoSettings,
   payments: ["STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
 };
