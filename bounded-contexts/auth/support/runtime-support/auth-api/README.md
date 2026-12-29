@@ -44,8 +44,8 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
 1. The crate reads seven tables of Auth and names each column. A test fails when its code names another
    one.
 2. No token, hash or key is read. Of a passkey the crate reads Auth's own id, its user and its two
-   times, and of a password only whether the user has one that is in use. A test fails when the code names
-   another column of the two tables, or when one of them gains a column. The ids let nobody in.
+   times, and of a password only whether the user has one and whether it was set aside. A test fails when the
+   code names another column of the two tables, or when one of them gains a column. The ids let nobody in.
    Of the linked logins the crate reads the whole column, in which the company's own id for the person
    and an e-mail address can stand. It looks at the company's name and id and when the login was linked, and
    answers the name alone.

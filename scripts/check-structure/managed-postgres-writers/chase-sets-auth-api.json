@@ -1,6 +1,6 @@
 {
   "dir": "bounded-contexts/auth/support/runtime-support/auth-api",
-  "holds": "The native Auth routes read where a user is signed in, the names beside it, and which passkeys a user has and whether a password. They read no token, no hash and no key.",
+  "holds": "The native Auth routes read where a user is signed in, the names beside it, which passkeys and linked logins a user has, whether a password, and when they first proved an address or a number. They read no token, no hash and no key.",
   "manifest": "a9885fa41f3abab258e9c811608fade7bf9778b2f246eb55a7a9f17067e1c400",
   "through": ["chase-sets-api-mounts", "chase-sets-event-store"],
   "consumers": {
