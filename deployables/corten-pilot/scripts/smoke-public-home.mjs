@@ -158,8 +158,8 @@ else {
   check(joined.status === 303, `a signup answers 303 (${joined.status})`);
   check(
     location.startsWith(`${reference}/welcome?signup=`) &&
-      /&fresh=1&role=sell&variant=seller_first_v1&game=pokemon$/.test(location),
-    `to public-web's welcome: ${location.replace(/signup=[^&]+/, "signup=…")}`,
+      /&key=[\w-]+&fresh=1&role=sell&variant=seller_first_v1&game=pokemon$/.test(location),
+    `to public-web's welcome: ${location.replace(/(signup|key)=[^&]+/g, "$1=…")}`,
   );
 }
 const refused = await post(form({ email: "not-an-email" }));
