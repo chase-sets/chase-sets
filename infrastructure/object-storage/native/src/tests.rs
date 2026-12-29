@@ -307,6 +307,92 @@ async fn a_delete_counts_only_with_one_report_for_every_key() {
 }
 
 #[tokio::test]
+async fn a_public_object_is_kept_as_the_incumbent_keeps_it() {
+    let object = Public {
+        key: "catalog/items/cat_1/product-image/source-00ff.webp",
+        bytes: b"picture",
+        content_type: "image/webp",
+        cache_control: "public, max-age=31536000, immutable",
+    };
+    let busy = reply("503 Service Unavailable", &error("SlowDown"));
+    let (result, asked_for) = asked(&[busy, reply("200 OK", "")], async |bucket| {
+        bucket.put(object).await
+    })
+    .await;
+    assert_eq!(result, Ok(()));
+    let (head, body) = &asked_for[1];
+    assert!(head.starts_with(&format!("PUT /fixture-bucket/{} HTTP/1.1\r\n", object.key)));
+    assert_eq!(body, "picture");
+    let line = |name: &str| line(head, name).unwrap();
+    assert_eq!(line("content-type"), object.content_type);
+    assert_eq!(line("cache-control"), object.cache_control);
+    assert_eq!(line("x-amz-acl"), "public-read");
+    assert_eq!(line("content-length"), "7");
+    assert_eq!(line("x-amz-content-sha256"), hex(&Sha256::digest(body)));
+    let covered =
+        "SignedHeaders=cache-control;content-type;host;x-amz-acl;x-amz-content-sha256;x-amz-date,";
+    assert!(line("authorization").contains(covered));
+
+    let store = include_str!("../../index.ts");
+    for line in [
+        "...(input.visibility === \"private\" ? {} : { ACL: \"public-read\" as const }),",
+        "ContentType: input.contentType,",
+        "CacheControl: input.cacheControl,",
+    ] {
+        assert!(store.contains(line), "{line}");
+    }
+    for (answer, fault) in [
+        (
+            reply("403 Forbidden", &error("AccessDenied")),
+            Fault::Denied,
+        ),
+        (
+            reply("404 Not Found", &error("NoSuchBucket")),
+            Fault::Provider,
+        ),
+    ] {
+        let (result, _) = asked(&[answer], async |bucket| bucket.put(object).await).await;
+        assert_eq!(result, Err(fault));
+    }
+    for key in ["", "/a", "a//b", "a/../b", "a b"] {
+        let (result, _) = asked(&[], async |bucket| {
+            bucket.put(Public { key, ..object }).await
+        })
+        .await;
+        assert_eq!(result, Err(Fault::Invalid), "{key}");
+    }
+}
+
+#[tokio::test]
+async fn an_object_is_read_whole_or_is_not_there() {
+    let key = "catalog/items/cat_1/product-image/source-00ff.webp";
+    let cut = "HTTP/1.1 200 OK\r\nContent-Length: 400\r\n\r\npict".to_owned();
+    let (result, asked_for) = asked(&[cut, reply("200 OK", "picture")], async |bucket| {
+        bucket.get(key, 7).await
+    })
+    .await;
+    assert_eq!(result, Ok(Some(b"picture".to_vec())));
+    assert!(
+        asked_for[1]
+            .0
+            .starts_with(&format!("GET /fixture-bucket/{key} HTTP/1.1\r\n"))
+    );
+    for (answer, result) in [
+        (reply("200 OK", "pictures"), Err(Fault::Invalid)),
+        (reply("200 OK", ""), Ok(Some(Vec::new()))),
+        (reply("404 Not Found", &error("NoSuchKey")), Ok(None)),
+        (reply("404 Not Found", ""), Ok(None)),
+        (
+            reply("403 Forbidden", &error("AccessDenied")),
+            Err(Fault::Denied),
+        ),
+    ] {
+        let (got, _) = asked(&[answer], async |bucket| bucket.get(key, 7).await).await;
+        assert_eq!(got, result);
+    }
+}
+
+#[tokio::test]
 async fn only_what_may_pass_is_asked_again() {
     let keys = keys();
     let hung_up = String::new();

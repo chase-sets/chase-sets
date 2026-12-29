@@ -1059,8 +1059,10 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
       // what became of a wallet funding seven.
       // Pricing's server entry point left when it stopped exporting a browser test's price seed.
       // The provider browser boundary's two bootstrap scripts, one persistent and one ruled, left with it.
-      discovered: 216,
-      persistentCount: 213,
+      // Catalog's native bulk review runner added its backfill and the six files of its picture maker, under
+      // api/seeding/, all persistent.
+      discovered: 223,
+      persistentCount: 220,
       ruledCount: 3,
     });
   });
