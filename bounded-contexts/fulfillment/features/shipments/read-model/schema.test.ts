@@ -113,6 +113,12 @@ describe("fulfillment shipment schema", () => {
           expect.stringContaining("VALIDATE CONSTRAINT fulfillment_postage_label_operations_operation_kind_check"),
         ],
       }),
+      expect.objectContaining({
+        migrationId: "20261229_fulfillment_shipment_created_order_index",
+        statements: [
+          expect.stringContaining("CREATE INDEX CONCURRENTLY IF NOT EXISTS fulfillment_shipment_created_order_idx"),
+        ],
+      }),
     ]);
   });
 

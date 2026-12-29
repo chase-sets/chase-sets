@@ -1718,7 +1718,7 @@ describe("fulfillment shipment runtime", () => {
     const { eventStore, readAllEvents } = createInMemoryEventStore();
     const db = {
       query: vi.fn(async (sql: string) => {
-        if (sql.includes("FROM fulfillment_shipment_pages")) {
+        if (sql.includes("FROM event_store_events")) {
           return { rows: [] };
         }
 

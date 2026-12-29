@@ -360,6 +360,11 @@ const fulfillmentPostageOperationsVoidedSubjectIndexSql = `CREATE INDEX CONCURRE
   WHERE subject_kind = 'channel-fulfillment-record' AND operation_kind = 'purchase-usps-label'
     AND status = 'failed-safe' AND closed_reason = 'label-voided';`;
 
+/** Finds an order's shipment in the stored events, for the one check that must not depend on the shipment pages. */
+const fulfillmentShipmentCreatedOrderIndexSql = `CREATE INDEX CONCURRENTLY IF NOT EXISTS fulfillment_shipment_created_order_idx
+  ON event_store_events ((payload->>'orderId'))
+  WHERE event_type = 'fulfillment.shipment.created';`;
+
 const fulfillmentShipmentPostageLabelDuplicateBackfillSql = `WITH duplicate_postage_labels AS (
   SELECT
     shipment_id,
@@ -708,5 +713,10 @@ export const fulfillmentShipmentSchemaMigrations: readonly BcSchemaMigration[] =
       fulfillmentPostageLabelOperationsReturnLabelKindSql,
       fulfillmentPostageLabelOperationsReturnLabelKindValidationSql,
     ],
+  },
+  {
+    migrationId: "20261229_fulfillment_shipment_created_order_index",
+    description: "Index shipment creations by order, so an order's shipment is found in the stored events.",
+    statements: [fulfillmentShipmentCreatedOrderIndexSql],
   },
 ];

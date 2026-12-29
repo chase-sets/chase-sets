@@ -391,19 +391,24 @@ export type FulfillmentShipmentServices = Readonly<{
   projectors: readonly ProjectionHandlerSet[];
 }>;
 
+/**
+ * The order's shipment, whatever its id, its age or its state. It reads the stored events, because the shipment
+ * pages can be behind, or empty while they are rebuilt. The literal event type lets
+ * `fulfillment_shipment_created_order_idx` answer it.
+ */
 async function findExistingShipmentIdForOrder(db: PgQueryable, orderId: string): Promise<string | null> {
   const result = await db.query<{ shipment_id: string }>(
-    `SELECT shipment_id
-     FROM fulfillment_shipment_pages
-     WHERE order_id = $1
-     ORDER BY created_at ASC, shipment_id ASC
+    `SELECT payload->>'shipmentId' AS shipment_id
+     FROM event_store_events
+     WHERE event_type = 'fulfillment.shipment.created'
+       AND payload->>'orderId' = $1
+     ORDER BY global_position ASC
      LIMIT 1`,
     [orderId],
   );
 
   return result.rows[0]?.shipment_id ?? null;
 }
-
 function deterministicShipmentId(sourceIdentity: string, orderId: string): ShipmentId {
   const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
   const bytes = createHash("sha256").update(`shipment-source/v1\n${sourceIdentity}\n${orderId}`).digest();
