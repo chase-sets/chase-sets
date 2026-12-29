@@ -2693,7 +2693,14 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         params.checkoutSessionId,
         optimizationGoal,
       );
-      await assertPlanPurchaseLimits(deps.db, params.buyerAccountId, plan, params.sourceType, params.checkoutSessionId);
+      await assertPlanPurchaseLimits(
+        deps.db,
+        params.buyerAccountId,
+        plan,
+        params.sourceType,
+        params.checkoutSessionId,
+        ownHoldIds,
+      );
       const taxAdjustedPlan = await applyTaxToPlan(
         plan,
         params.buyerAccountId,
@@ -2838,8 +2845,15 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         params.optimizationGoal ?? "lowest-total",
         ownHolds,
       );
-      await assertPlanPurchaseLimits(deps.db, params.buyerAccountId, plan, params.sourceType, params.checkoutSessionId);
-      if (params.customerAccountIsGuest && (await planHasAccountScopedPurchaseLimits(deps.db, plan))) {
+      await assertPlanPurchaseLimits(
+        deps.db,
+        params.buyerAccountId,
+        plan,
+        params.sourceType,
+        params.checkoutSessionId,
+        ownHoldIds,
+      );
+      if (params.customerAccountIsGuest && (await planHasAccountScopedPurchaseLimits(deps.db, plan, ownHoldIds))) {
         throw new OrderingDomainError(
           "Sign in is required to confirm checkout for listings with daily or customer purchase limits.",
         );
@@ -2892,6 +2906,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
           taxAdjustedPlan,
           Boolean(params.evidenceWindowSource),
           sourceClaim && ((client) => lockPendingOrderSourceClaim(client, sourceClaim)),
+          ownHoldIds,
         );
         result = await createOrdersFromPlan(
           params.buyerAccountId,
