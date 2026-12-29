@@ -1,4 +1,4 @@
-use super::wallet::{Capture, Proceeds, Wallet, amount, signed_cents};
+use super::wallet::{Capture, Proceeds, Standing, Wallet, amount, signed_cents};
 use super::*;
 use serde_json::json;
 
@@ -150,6 +150,52 @@ fn posting(at: &Value) -> Posting<'_> {
         prepaid: Prepaid::Untouched,
         at: Some(at),
     }
+}
+
+/// The revisions are those `computeWalletBalanceRevision` makes of the same states.
+#[test]
+fn a_wallet_tells_its_balances_and_their_revision() {
+    let none = Wallet::default();
+    assert_eq!((none.account(), none.available()), (None, 0));
+    assert_eq!(none.revision(), "wbr_c65a1f43872b494b8c19a0f6");
+
+    let mut wallet = fold(&[opened("usd")]).unwrap();
+    assert_eq!(wallet.account(), Some("acc_s"));
+    assert_eq!(wallet.revision(), "wbr_d5a0e2f4c02f404570b4dc92");
+
+    let entered = json!({ "enteredAt": "2026-12-02T00:00:00.000Z" });
+    let more = [
+        entry(
+            "led_1",
+            "credit",
+            "5.00",
+            json!({ "fundsStatus": "pending" }),
+        ),
+        entry("led_2", "debit", "2.00", json!({})),
+        (wallet::ENTERED, entered),
+    ];
+    wallet.record(&more).unwrap();
+    assert!(wallet.has("led_2") && !wallet.has("led_3"));
+    assert_eq!((wallet.available(), wallet.pending()), (-200, 500));
+    assert_eq!(wallet.status(), Standing::Negative);
+    assert_eq!(wallet.revision(), "wbr_14ae9fc4ba6b49a114dd4391");
+
+    wallet
+        .record(&[(wallet::COLLECTIONS, json!({ "openedAt": AT }))])
+        .unwrap();
+    assert_eq!(wallet.status().name(), "collections");
+    // It owes money still, so only what takes it above zero is told.
+    let recovers = |cents| {
+        let at = json!(AT);
+        let posting = Posting {
+            credit: true,
+            cents,
+            entry: "led_3".into(),
+            ..posting(&at)
+        };
+        wallet.post(&posting).unwrap().len()
+    };
+    assert_eq!((recovers(199), recovers(200)), (1, 2));
 }
 
 #[test]

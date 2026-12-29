@@ -13,6 +13,7 @@ use chase_sets_projection_runner::{
 };
 use prepaid::{Added, Portion};
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 
 pub use prepaid::Prepaid;
 
@@ -145,6 +146,25 @@ struct Hold {
     available: Option<i64>,
 }
 
+/// `WalletNegativeBalanceStatus`
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Standing {
+    #[default]
+    Good,
+    Negative,
+    Collections,
+}
+
+impl Standing {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Good => "in-good-standing",
+            Self::Negative => "negative",
+            Self::Collections => "collections",
+        }
+    }
+}
+
 /// `WalletState`, without the members no branch here reads. Balances are cents.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Wallet {
@@ -155,7 +175,7 @@ pub struct Wallet {
     held: i64,
     credited: i64,
     debited: i64,
-    negative: bool,
+    status: Standing,
     entries: Vec<Entry>,
     holds: Vec<Hold>,
     added: Added,
@@ -252,8 +272,9 @@ impl Wallet {
                     entry.cleared = data.get("availableAt") != Some(&Value::Null);
                 }
             }
-            ENTERED | COLLECTIONS => self.negative = true,
-            RECOVERED => self.negative = false,
+            ENTERED => self.status = Standing::Negative,
+            COLLECTIONS => self.status = Standing::Collections,
+            RECOVERED => self.status = Standing::Good,
             HOLD_PLACED => {
                 let amount = member(data, "amount")?;
                 let portions = prepaid::portions(data)?;
@@ -301,6 +322,49 @@ impl Wallet {
         self.currency.as_deref().unwrap_or(USD)
     }
 
+    /// Whose it is. None for one nobody has opened.
+    pub fn account(&self) -> Option<&str> {
+        self.account.as_deref()
+    }
+
+    /// What can be spent of it without the money added by card, in cents.
+    pub fn available(&self) -> i64 {
+        self.available
+    }
+
+    /// What waits for its clearance, in cents.
+    pub fn pending(&self) -> i64 {
+        self.pending
+    }
+
+    pub fn status(&self) -> Standing {
+        self.status
+    }
+
+    /// Whether an entry is posted already.
+    pub fn has(&self, entry: &str) -> bool {
+        self.entries.iter().any(|own| own.id == entry)
+    }
+
+    /// `computeWalletBalanceRevision`: another one after every entry.
+    pub fn revision(&self) -> String {
+        let updated = match &self.updated {
+            None | Some(Value::Null) => "none".into(),
+            Some(Value::String(at)) => at.clone(),
+            Some(other) => js::stringify(other),
+        };
+        let basis = [
+            self.entries.len().to_string(),
+            format_cents(self.available),
+            format_cents(self.pending),
+            self.status.name().into(),
+            updated,
+        ];
+        let digest = Sha256::digest(basis.join("|"));
+        let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        format!("wbr_{}", &hex[..24])
+    }
+
     /// `ensureWallet`: the fact that opens a wallet nobody has opened.
     pub fn open(&self, account: &str, at: Option<&Value>) -> Result<Vec<Event>, Stop> {
         if self.account.is_some() {
@@ -314,20 +378,16 @@ impl Wallet {
     /// `postWalletEntryExactlyOnce` on an open wallet: `post`, and an entry
     /// that is already posted has to say the same.
     pub fn post_exactly_once(&self, posting: &Posting<'_>) -> Result<Vec<Event>, Stop> {
-        if self.posted(posting) {
+        if self.has(&posting.entry) {
             self.matches(posting)?;
         }
         self.post(posting)
     }
 
-    fn posted(&self, posting: &Posting<'_>) -> bool {
-        self.entries.iter().any(|entry| entry.id == posting.entry)
-    }
-
     /// `postWalletEntryIdempotently` on an open wallet: the entry, and the change
     /// of the wallet's standing it makes. Nothing when it is already posted.
     pub fn post(&self, posting: &Posting<'_>) -> Result<Vec<Event>, Stop> {
-        if self.account.is_some() && self.posted(posting) {
+        if self.account.is_some() && self.has(&posting.entry) {
             return Ok(Vec::new());
         }
         self.settled(self.decide(posting)?)
@@ -473,7 +533,7 @@ impl Wallet {
     /// `negativeBalanceTransitionEvents`: what the next available balance changes
     /// of the wallet's standing.
     fn standing(&self, account: &str, next: i64, at: &str) -> Option<Event> {
-        let (kind, key) = match (self.negative, next < 0) {
+        let (kind, key) = match (self.status != Standing::Good, next < 0) {
             (false, true) => (ENTERED, "enteredAt"),
             (true, false) => (RECOVERED, "recoveredAt"),
             _ => return None,
