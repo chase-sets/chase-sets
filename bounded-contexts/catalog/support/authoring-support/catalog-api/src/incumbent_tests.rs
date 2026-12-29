@@ -75,6 +75,10 @@ const REFERENCE_QUERIES: &str =
     include_str!("../../../../features/reference-data/read-model/queries.ts");
 const REFERENCE_WORDS: &str =
     include_str!("../../../../features/reference-data/ui/localization/locales/en/messages.ts");
+const RELEASE_DATE: &str =
+    include_str!("../../../../features/reference-data/domain/release-date.ts");
+const DATES: &str = include_str!("../../../runtime-support/catalog-dates.ts");
+const INSTANTS: &str = include_str!("../../../../../../contracts/primitives/iso-utc-timestamp.ts");
 const PERMISSIONS: &str = include_str!("../../../request-support/permission-middleware.ts");
 const COMMON: &str = include_str!("../../../runtime-support/common.ts");
 const BULK: &str = include_str!("../../../runtime-support/bulk-lifecycle.ts");
@@ -384,6 +388,25 @@ fn the_typescript_is_the_one_this_follows() {
             "\n    listReferenceTypes:",
             0x91f6_1588_6b77_e1af,
         ),
+        (
+            REFERENCE_RUNTIME,
+            "const decideRecord:",
+            "\n  const projectionHandlers",
+            0x59a2_8098_bcb4_a626,
+        ),
+        (
+            RELEASE_DATE,
+            "export function assertReleaseDateExists(",
+            "",
+            0xb95d_b367_13cc_8df5,
+        ),
+        (
+            DATES,
+            "export function isCatalogDate(",
+            "",
+            0x42b3_bdf4_3ed1_f5a6,
+        ),
+        (INSTANTS, "const ISO_INSTANT_RE", "", 0xd83e_ce28_ca7b_e0c0),
         (
             REFERENCE_QUERIES,
             "function referenceTypeListQuery(",

@@ -72,6 +72,11 @@ pub(crate) trait Kind: Sized + Send + Sync + 'static {
     /// What the event says, once the record is known to take it.
     fn payload(self, now: Option<&Written<Self>>) -> Result<Value, Refused>;
 
+    /// What is wrong with what a caller writes, whatever the record is by now.
+    fn holds(&self) -> Result<(), Refused> {
+        Ok(())
+    }
+
     /// Whether the record `id` can be this, once it is known to take a change.
     fn suits(&self, _id: &str) -> Result<(), Refused> {
         Ok(())
@@ -171,6 +176,9 @@ pub enum Command<K> {
 impl<K: Kind> Command<K> {
     pub fn decide(self, now: Option<&Written<K>>) -> Result<Event, Refused> {
         let (one, many, events) = (K::ONE, K::MANY, K::EVENTS);
+        if let Self::Create(_, about) | Self::Revise(about) = &self {
+            about.holds()?;
+        }
         if let Self::Create(id, about) = self {
             must(now.is_none(), &format!("{one} has already been created."))?;
             about.suits(&id)?;

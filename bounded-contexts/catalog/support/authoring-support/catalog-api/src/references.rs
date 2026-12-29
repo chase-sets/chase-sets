@@ -5,11 +5,12 @@ use crate::{
     Refused,
     authored::{Command, Events, Kind, Written, events, paths},
     command::Event,
-    must, order, sent,
+    dates, must, order, sent,
     table::{Table, escaped},
     text,
 };
 use chase_sets_catalog_set_keys::claimed;
+use chase_sets_projection_runner::js;
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 
@@ -214,6 +215,19 @@ impl Kind for ReferenceRecord {
         }))
     }
 
+    /// `assertReleaseDateExists`: the Scope Registry keeps it as a date.
+    fn holds(&self) -> Result<(), Refused> {
+        let dates = self.attributes.iter().filter_map(|(name, value)| {
+            let is_release = js::trim(name).to_lowercase() == "release-date";
+            value.as_str().filter(|_| is_release).map(js::trim)
+        });
+        let told = "The release-date attribute must be a date that exists, written as YYYY-MM-DD, for example 2024-01-26.";
+        for date in dates {
+            must(date.is_empty() || dates::exists(date), told)?;
+        }
+        Ok(())
+    }
+
     /// A set or an expansion has a page of its own, at an address made from its key.
     fn claims(command: &Command<Self>, now: Option<&Written<Self>>) -> Option<String> {
         let (about, had) = match command {
@@ -374,6 +388,60 @@ mod tests {
         assert_eq!(told("relationships", json!([one(" ")])), keyless);
         let written = told("relationships", json!({})).unwrap();
         assert_eq!(written["relationships"], json!([]));
+    }
+
+    #[test]
+    fn a_release_date_that_is_written_exists() {
+        const TOLD: &str = "The release-date attribute must be a date that exists, written as YYYY-MM-DD, for example 2024-01-26.";
+        let about = |attributes: Value| {
+            let mut about = a_record();
+            about["attributes"] = attributes;
+            ReferenceRecord::sent(&about).unwrap()
+        };
+        let create = |attributes| Command::Create("ref_1".into(), about(attributes));
+        for value in [
+            json!("2024-01-26"),
+            json!(" 2024-01-26\u{feff}"),
+            json!("2023/08/18"),
+            json!("2024-02-29T00:00:00.000Z"),
+            json!(""),
+            json!(" "),
+            json!(null),
+            json!(20240126),
+            json!(["2024-02-30"]),
+        ] {
+            let created = Life(None).does(create(json!({ " Release-Date ": value })));
+            assert_eq!(created.unwrap()["attributes"]["release-date"], value);
+        }
+        let mut life = Life(None);
+        for date in ["2024-02-30", "2023/02/29", "2024", "2024-01", "TBA", "0"] {
+            let wrong = json!({ "release-date": date });
+            // Told before anything else, even that it is not there or is there already.
+            let mut nameless = about(wrong.clone());
+            nameless.name = json!({ "values": {} });
+            for command in [
+                create(wrong.clone()),
+                Command::Revise(about(wrong)),
+                Command::Revise(nameless),
+                // Each of two that mean the same is looked at, though the last one counts.
+                create(json!({ "RELEASE-DATE": date, "release-date": "2024-01-26" })),
+            ] {
+                assert_eq!(life.does(command), Err(TOLD.into()), "{date}");
+            }
+            life = Life(None);
+            life.does(create(json!({ "code": date, "release-dates": date })))
+                .unwrap();
+        }
+        life.does(Command::Publish).unwrap();
+        // What a record has by now is not looked at.
+        let old = json!({ "referenceRecordId": "ref_1", "attributes": { "release-date": "TBA" } });
+        let mut old = Life(Written::after(None, ReferenceRecord::EVENTS.created, &old));
+        old.does(Command::Publish).unwrap();
+        old.does(Command::Revise(about(json!({})))).unwrap();
+        assert_eq!(
+            record_created("ref_1", &json!({ "attributes": { "release-date": "TBA" } })),
+            Err(Refused(TOLD.into()))
+        );
     }
 
     #[test]

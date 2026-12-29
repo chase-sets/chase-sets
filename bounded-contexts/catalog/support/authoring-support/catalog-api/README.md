@@ -209,6 +209,11 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
     with the change. A record that keeps its address is not looked at. A change that waits 5 seconds
     for other sets to be created, or 20 for what is being appended just then, is 400 too, and writes
     nothing. The TypeScript API waits for the second as long as it takes.
+25. A `release-date` among the attributes a change of a reference record brings is a day that exists,
+    from the year 1000 on, as `2024-01-26` or `2024/01/26`, or a time of such a day in ISO 8601.
+    Anything else is 400, which is told before what else is wrong with the change, except that the
+    address is another record's. A blank one and one that is no text are kept as they are. What a
+    record already has is not looked at.
 
 ## Proof
 

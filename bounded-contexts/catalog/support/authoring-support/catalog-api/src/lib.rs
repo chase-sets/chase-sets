@@ -9,6 +9,7 @@ mod categories;
 mod command;
 mod components;
 mod contents;
+mod dates;
 mod dimensions;
 mod fields;
 #[cfg(test)]

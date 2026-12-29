@@ -148,6 +148,15 @@ export async function keys(bench: Bench) {
       attributes: { " ": 1 },
       relationships: [isPartOf("a"), isPartOf("a")],
     });
+    const undated = { attributes: { "release-date": "2024-02-30" } };
+    await refused("a held key and no such release date", fresh(), "set", "mine", undated);
+    await refused(
+      "a new key and no such release date, for one that is there",
+      byLine,
+      "set",
+      "nobody has this",
+      undated,
+    );
     await refused("a held key for one that is there", byLine, "set", "mine");
     await refused("a new key for one that is there", byLine, "set", "nobody has this");
     await refused("its own key for one that is there", byLine, "set", "held by line");
