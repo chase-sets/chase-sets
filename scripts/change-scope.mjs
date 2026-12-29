@@ -670,6 +670,8 @@ const clusterPreviewScriptPatterns = [
   /^scripts\/render-platform-helm-values\.mjs$/,
   /^scripts\/stripe-money-smoke-test/,
   /^scripts\/apply-digitalocean-database-grant\.mjs$/,
+  /^scripts\/(?:deployment-configuration|managed-registry-readiness)\.mjs$/,
+  /^scripts\/use-staging-cluster\.sh$/,
 ];
 const clusterPreviewWorkflowPatterns = [/^\.github\/workflows\/platform-pr\.yml$/];
 const exposurePosturePatterns = {

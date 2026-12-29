@@ -158,7 +158,7 @@ export function platformPrChangeDoesNotAffectDb(before, after, { readSetupAction
   return changedJobs.size > 0 && !dbDependsOnChangedJob(headJobs, changedJobs, readSetupAction, yaml);
 }
 
-/** The preview deploys what its own job says, when the Change Scope job selects it. No other job can change that. */
+/** The preview deploys what its own job says, when the Change Scope job selects it. It takes no output from other jobs. */
 export function platformPrChangeDoesNotAffectPreview(before, after) {
   const versions = readVersions(before, after);
   return (

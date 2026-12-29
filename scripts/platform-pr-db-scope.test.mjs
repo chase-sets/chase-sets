@@ -1,9 +1,15 @@
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import { classifyChanges, listChangedFiles, resolveChangeScope } from "./change-scope.mjs";
 import { createCiGatePlan } from "./ci-gate-plan.mjs";
 import { platformPrChangeDoesNotAffectDb, platformPrWorkflow, setupPnpmAction } from "./lib/platform-pr-db-scope.mjs";
+import { listWorkspacePackages } from "./lib/repo.mjs";
+
+vi.mock("./lib/repo.mjs", async (importOriginal) => {
+  const repo = await importOriginal();
+  return { ...repo, listWorkspacePackages: vi.fn(repo.listWorkspacePackages) };
+});
 
 const workflow = `name: Platform PR
 on: [pull_request, merge_group]
@@ -186,6 +192,7 @@ function resolve(
     baseWorkflow = workflow,
     workspaceInventory = dbWorkspaces,
     exactFiles,
+    skippedPackage = false,
   } = {},
 ) {
   const changedFiles = [platformPrWorkflow, ...otherFiles];
@@ -214,8 +221,18 @@ function resolve(
     if (args[0] === "show" && args[1] === `head:${platformPrWorkflow}`) return candidate;
     throw new Error("Unexpected Git read");
   };
+  if (skippedPackage) {
+    vi.mocked(listWorkspacePackages).mockImplementationOnce(({ onSkippedWorkspace }) => {
+      onSkippedWorkspace({ packageJsonPath: path.resolve("deployables/unreadable/package.json"), reason: "fixture" });
+      return workspaces;
+    });
+  }
   return {
-    resolved: resolveChangeScope("event-base", "head", { firstParent, execFileSync, workspaces }).scope,
+    resolved: resolveChangeScope("event-base", "head", {
+      firstParent,
+      execFileSync,
+      workspaces: skippedPackage ? undefined : workspaces,
+    }).scope,
     full: classifyChanges({ changedFiles, workspaces }),
   };
 }
@@ -276,6 +293,20 @@ describe("cluster preview across workflow changes", () => {
     const next = baseWorkflow.slice(start + 1).search(/^ {2}\S/m);
     return baseWorkflow.slice(0, start) + baseWorkflow.slice(start + 1 + next);
   }
+
+  it("drops both the smoke and the DB tests for an edit that affects neither", () => {
+    expect(resolve(lintOnly).resolved).toMatchObject({
+      clusterPreviewRequired: false,
+      composeSmokeRequired: false,
+      dbTestsRequired: false,
+    });
+  });
+
+  it("keeps the full selection when a workspace package cannot be read", () => {
+    const { resolved, full } = resolve(lintOnly, [], { skippedPackage: true });
+    expect(full).toMatchObject({ clusterPreviewRequired: true, dbTestsRequired: true });
+    expect(resolved).toEqual(full);
+  });
 
   it("still previews when the pull request asks for one", () => {
     const { resolved } = resolve(browserSteps, [], { baseWorkflow });

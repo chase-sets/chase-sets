@@ -3378,6 +3378,13 @@ describe("change-scope", () => {
     ["platform PR preview workflow", ".github/workflows/platform-pr.yml"],
   ];
 
+  it.each(["deployment-configuration.mjs", "managed-registry-readiness.mjs", "use-staging-cluster.sh"])(
+    "previews a change to scripts/%s, which the preview runs",
+    (file) => {
+      expect(classifyChanges({ changedFiles: [`scripts/${file}`] }).clusterPreviewRequired).toBe(true);
+    },
+  );
+
   it("kills one recorded source safety mutant per deploy guard", async () => {
     const source = readFileSync(path.join(repoRoot, "scripts/change-scope.mjs"), "utf8");
     const workspaces = listWorkspacePackages({ repoRoot });
