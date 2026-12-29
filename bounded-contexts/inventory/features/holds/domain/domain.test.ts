@@ -2,6 +2,22 @@ import { describe, expect, it } from "vitest";
 import { decideInventoryHold, evolveInventoryHold, initialInventoryHoldState } from "./domain";
 
 describe("inventory holds", () => {
+  it("refuses a hold without a reason", () => {
+    const place = (reason: string) =>
+      decideInventoryHold(initialInventoryHoldState, {
+        type: "PlaceInventoryHold",
+        holdId: "hold_1" as never,
+        accountId: "acc_1" as never,
+        itemId: "inv_1",
+        quantity: 2,
+        reason,
+        purpose: "manual",
+        sourceRef: null,
+      });
+    for (const reason of ["", "  "]) expect(() => place(reason)).toThrow("Give a reason for the hold.");
+    expect(place("For a show")).toHaveLength(1);
+  });
+
   it("places and releases active holds", () => {
     const [placed] = decideInventoryHold(initialInventoryHoldState, {
       type: "PlaceInventoryHold",

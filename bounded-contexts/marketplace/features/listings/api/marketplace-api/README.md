@@ -1,11 +1,10 @@
 # Marketplace API
 
-Twenty-four reads of a seller's listings, of what a product is offered for, of the offers buyers make,
-of how a seller does, of the stock not listed yet and of the policy of evidence, under
-`/api/marketplace`, for the [native platform
-API](../../../../../../deployables/platform-api/native/README.md). The TypeScript routes stay, and
-answer until `PLATFORM_API_NATIVE_CONTEXTS` names `marketplace`. Both read the same tables, so requests
-may be split between them. Nothing here writes or asks another service.
+Thirty-five reads of a seller's listings, of what a product is offered for, of the offers buyers make, of
+the reviews both write, of how a seller does and of the policies of listings, under `/api/marketplace`,
+for the [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
+routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `marketplace`. Both read the same
+tables, so requests may be split between them. Nothing here writes or asks another service.
 
 | Route | Handler |
 | --- | --- |
@@ -25,12 +24,23 @@ may be split between them. Nothing here writes or asks another service.
 | `GET /account/offers/public/{id}` | `offers.rs` |
 | `GET /account/offers/matches` | `offers.rs` |
 | `GET /account/offers/matches/{id}` | `offers.rs` |
+| `GET /account/offer-policies` | `offer_policies.rs`, `offer.rs` |
+| `GET /account/offer-policies/{id}` | `offer_policies.rs`, `offer.rs` |
+| `GET /account/offer-payment` | `offer_payment.rs`, `consent.rs` |
 | `GET /products/{productId}/market-summary` | `public.rs` |
 | `GET /products/{productId}/listings` | `public.rs` |
+| `GET /reviews/written` | `reviews.rs` |
+| `GET /reviews/received` | `reviews.rs` |
+| `GET /reviews/opportunities/orders/{orderId}` | `reviews.rs` |
+| `GET /reviews/{id}` | `reviews.rs` |
+| `GET /accounts/{accountId}/review-summary` | `reviews.rs` |
+| `GET /accounts/{accountId}/reviews` | `reviews.rs` |
 | `GET /account/seller-metrics` | `metrics.rs` |
 | `GET /accounts/{accountId}/behavioral-metrics-chips` | `metrics.rs` |
 | `GET /account/unlisted-stock` | `unlisted.rs` |
 | `GET /account/unlisted-stock/items` | `unlisted.rs` |
+| `GET /listing-gate-policy` | `gate.rs` |
+| `GET /listing-gate-policy/{id}` | `gate.rs` |
 | `GET /listing-evidence-policy` | `evidence_policy.rs` |
 | `GET /listing-evidence-policy/selectors` | `evidence_policy.rs` |
 
@@ -40,8 +50,6 @@ context's reads among them:
 1. A listing's photo as a JPEG, which comes from the file store.
 2. What a seller would be paid for an offer, and what waits at the seller's desk, which ask other contexts.
 3. What became of an attempt, which is read as the writes wrote it, and goes with them.
-4. Offer policies, what offers are paid with, reviews, and the policy of how many drafts and photos a
-   listing may have.
 
 A read the TypeScript gains fails that test until it is added here or there.
 
@@ -60,18 +68,31 @@ A read the TypeScript gains fails that test until it is added here or there.
    only to a seller who could fill them. `/account/offers/public/{id}` tells anyone who may read offers
    of one that is open and whose buyer takes offers up now.
 5. Where an offer is sent to is told by none of these, and is not read from the database.
-6. A seller's own counts and rates need `listings.view`. A buyer is told no count and no rate, only whether
-   a rate is good, and only while the policy in force allows it. The chip for shipping on time is told of
-   a seller who has dispatched as many shipments as the policy asks for, and the two others of one with as
-   many orders.
-7. The policy of evidence, with each of its documents and what its rules can name, is told to operators alone,
-   who have `listing-evidence-policy.view`.
+6. Policies and what a buyer pays with need `offers.view` too. They tell only of the caller's own account,
+   and another account's policy is not found.
+7. The reads under `/reviews` need `reputation.view`. A review is told to its author and to the account it
+   is about, and to anyone else it is not found. Until it is revealed, and while it is held, the account it
+   is about is told of it without its rating and its words.
+8. Anyone may read what an account is rated and the reviews of it that are active, revealed and not held.
+   An account nobody has reviewed and one that does not exist are answered alike. `reviews.rs` names every
+   column of a review that anyone is told. The account itself, with `reputation.view`, is also told the
+   order of each, so that list is answered with `Cache-Control: private, no-store`. What a reply said is told to no one once the reply is withdrawn.
+9. Whom a caller may review is told only where the order is between the two, in the roles it has them in.
+10. A seller's own counts and rates need `listings.view`. A buyer is told no count and no rate, only whether
+    a rate is good, and only while the policy in force allows it. The chip for shipping on time is told of
+    a seller who has dispatched as many shipments as the policy asks for, and the two others of one with as
+    many orders.
+11. How many drafts and photos a listing may have is told to operators, who have `platform-policy.view`. A
+    document of any other policy is not found there.
+12. The policy of evidence, with each of its documents and what its rules can name, is told to operators alone,
+    who have `listing-evidence-policy.view`.
 
 A rule is not written twice: what evidence a policy asks for and which photo fills a slot are
 `inventory-supply-runner`'s, an edit of photos is `listing-runner`'s, the fingerprint of an attempt is
 `listing-command-runner`'s and the address of a photo is `native-public-gallery`'s. Which offers a seller
-could fill, and how each is told, are `offer-runner`'s. How a seller's orders are counted, and the policy of
-it, are `seller-metrics-runner`'s.
+could fill, and how each is told, are `offer-runner`'s; an offer's events are `managed-work-runner`'s, a
+policy's `offer-policy-runner`'s, and what a buyer allowed `offer-payment-authorization-runner`'s. How a
+seller's orders are counted, and the policy of it, are `seller-metrics-runner`'s.
 
 ## Settings
 
@@ -100,10 +121,13 @@ there on:
 4. `marketplace_offer_pages`, `marketplace_offer_seller_declines`,
    `marketplace_buyer_offer_policy_pages`, `marketplace_buyer_offer_policy_memberships` and
    `marketplace_managed_offer_audit`.
-5. `marketplace_seller_metrics_summary_pages`, `marketplace_seller_metrics_order_sources`,
+5. `marketplace_offer_payment_authorizations` and `marketplace_buyer_payment_instruments`.
+6. `marketplace_review_pages`, `marketplace_review_account_sources`, `marketplace_review_summary_pages`,
+   `marketplace_review_eligibility_pages` and `marketplace_review_order_sources`.
+7. `marketplace_seller_metrics_summary_pages`, `marketplace_seller_metrics_order_sources`,
    `marketplace_seller_metrics_shipment_sources` and `marketplace_seller_metrics_support_request_sources`.
-6. `platform_policy_documents` and `platform_policy_document_history`.
-7. `event_projection_blocked_streams`, `event_projection_group_generations`,
+8. `platform_policy_documents` and `platform_policy_document_history`.
+9. `event_projection_blocked_streams`, `event_projection_group_generations`,
    `event_projection_group_revisions`, `event_projection_poison_events`,
    `event_projection_recovery_markers`, `event_store_events`, `event_store_streams`,
    `event_subscription_applications` and `event_subscription_checkpoints`.
@@ -112,8 +136,10 @@ there on:
 
 1. A list has 1 to 250 rows, 50 unless asked, and the fee lock report 1 to 500, 100 unless asked. A
    whole number out of range is held within it, and any other is 400 `invalid_query`. So is a limit of 2^53
-   or more, which the TypeScript route holds within the range. The list of unlisted stock has 1 to 200 rows
-   and refuses any other limit with 400 `invalid-request`, as the TypeScript route does.
+   or more, which the TypeScript route holds within the range. For reviews a limit that is whole once it is
+   held there is taken. The list of unlisted stock has 1 to 200 rows and refuses any other limit with 400
+   `invalid-request`, as the TypeScript route does. A page of policies has 1 to 100, and any other whole
+   number is 409 `invalid_authority`, as there.
 2. A listing is folded from its events. A gap, or an event no command writes, is 500. The target prices
    are then refused as a whole, 409, and a batch is told as `ambiguous`.
 3. `now` of the evidence coverage is a date and a time to the second with its offset. Any other form is
@@ -135,6 +161,15 @@ there on:
    Marketplace's. So does the TypeScript API when `Chase-Sets-Read-Target-Context` names `marketplace`, as
    the apps do. Where a rule of ours waits for all of them, it waits for another context's when that is
    named, and for those of every context under this prefix when none is.
+9. A policy and the offers it names are folded from their events, up to 10,000 of each. A policy whose
+   events cannot be read is 409 `history_incomplete` by itself and is left out of its buyer's list, and an
+   offer is left out of the versions. The TypeScript API also logs which one it left out. A database that
+   fails is 409 `history_incomplete` for all of them.
+10. What a buyer allowed is told as it is stored. A row no command writes is 400 `invalid_authority`, as in
+    the TypeScript. Which cards and accounts can pay is judged by the database's clock, and there by the
+    API's.
+11. The version of the consent text a buyer can agree to is read from its events. It is null unless the
+    one published text is in force. A history that cannot be read is 500, and never no version.
 
 ## Proof
 

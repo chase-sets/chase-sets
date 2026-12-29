@@ -23,7 +23,15 @@ const RELEASED: &str = "inventory.reservation.released";
 /// Why a hold is let go that a sale wins over.
 pub const COLLISION: &str = "hold-collision";
 
+/// What a restock decision calls the change it makes.
+pub const RESTOCKED: &str = "return-restocked";
+/// `inventory_items.total_quantity` holds no more.
+pub const MOST: i64 = i32::MAX as i64;
+
 pub const NO_REASON: &str = "Choose why the quantity changed.";
+pub const NOT_FOR_A_RETURN: &str =
+    "Copies from a return go back into stock from the return. Choose another reason.";
+pub const NOT_VALID: &str = "Inventory mutation quantity is invalid.";
 pub const NOT_THEIRS: &str = "Only an owner or manager can keep a sale that cancels orders.";
 pub const UNCONFIRMED: &str = "Confirm that the affected orders will be cancelled and refunded, and that this can lower your reputation.";
 pub const TOO_FEW: &str = "Inventory quantity cannot fall below zero.";
@@ -42,7 +50,17 @@ pub fn let_win(role: Option<&str>, body: &Value) -> Result<(), Answer> {
     Ok(())
 }
 
+/// `ensureStockChangeReason`, for a change that no return asks for.
+pub fn needs_reason(reason: &str) -> Result<(), Stop> {
+    match js::trim(reason) {
+        "" => Err(Stop::refused(NO_REASON)),
+        RESTOCKED => Err(Stop::refused(NOT_FOR_A_RETURN)),
+        _ => Ok(()),
+    }
+}
+
 /// What is to go, and for whom.
+#[derive(Debug, PartialEq)]
 pub struct Reduction<'a> {
     pub account: &'a str,
     /// As the address has it.
@@ -51,6 +69,31 @@ pub struct Reduction<'a> {
     pub quantity: i64,
     pub mode: Mode,
     pub role: Option<&'a str>,
+}
+
+impl<'a> Reduction<'a> {
+    /// Asked before anything is read: what orders have may leave nothing to take, and then the
+    /// collision alone is recorded.
+    pub fn new(
+        [account, item]: [&'a str; 2],
+        reason: &'a str,
+        quantity: i64,
+        mode: Mode,
+        role: Option<&'a str>,
+    ) -> Result<Self, Stop> {
+        if quantity > MOST {
+            return Err(Stop::refused(NOT_VALID));
+        }
+        needs_reason(reason)?;
+        Ok(Self {
+            account,
+            item,
+            reason,
+            quantity,
+            mode,
+            role,
+        })
+    }
 }
 
 pub struct Reduced {
@@ -133,9 +176,6 @@ pub async fn reduce(
             events: vec![event(collisions::RECORDED, recorded)],
         });
     }
-    if of.reason.is_empty() {
-        return Err(Stop::refused(NO_REASON));
-    }
     stock::close(work, account, id).await?;
     work.append_all(&adding).await?;
     let released = released.iter().map(|(hold, _)| {
@@ -195,6 +235,31 @@ mod tests {
             let refused = let_win(role, &sure).unwrap_err();
             assert_eq!(refused.status, StatusCode::FORBIDDEN);
         }
+    }
+
+    #[test]
+    fn a_change_of_stock_has_a_reason_and_a_size_that_can_be_kept() {
+        for (reason, refusal) in [
+            ("", NO_REASON),
+            (" \u{feff}", NO_REASON),
+            (RESTOCKED, NOT_FOR_A_RETURN),
+            (" return-restocked ", NOT_FOR_A_RETURN),
+        ] {
+            assert_eq!(needs_reason(reason), Err(Stop::refused(refusal)));
+        }
+        assert_eq!(needs_reason("Return-restocked"), Ok(()));
+        let of = |quantity, reason| {
+            Reduction::new(
+                ["acc_1", "inv_1"],
+                reason,
+                quantity,
+                Mode::ProtectOrders,
+                None,
+            )
+        };
+        assert_eq!(of(MOST, "Lost").unwrap().quantity, MOST);
+        assert_eq!(of(MOST + 1, ""), Err(Stop::refused(NOT_VALID)));
+        assert_eq!(of(1, ""), Err(Stop::refused(NO_REASON)));
     }
 
     #[test]

@@ -16,6 +16,17 @@ const IN_FORCE: &str = "SELECT document_id, value, effective_from, effective_unt
     AND (effective_until IS NULL OR date_trunc('milliseconds', effective_until) > $2::text::timestamptz) \
     ORDER BY effective_from DESC, updated_at DESC, document_id DESC LIMIT 1";
 
+const DOCUMENT: &str = "SELECT document_id, policy_key, context_name, schema_summary, status, value, \
+    effective_from, effective_until, created_at, updated_at FROM platform_policy_documents \
+    WHERE document_id = $1";
+
+/// What became of a document, the latest first. Of two of one time the order is by their numbers, which are
+/// told as text.
+const HISTORY: &str = "SELECT history_id::text AS history_id, event_id, document_id, policy_key, \
+    event_type, actor_user_id, status, value, effective_from, effective_until, recorded_at \
+    FROM platform_policy_document_history WHERE document_id = $1 \
+    ORDER BY recorded_at DESC, platform_policy_document_history.history_id DESC";
+
 const WRITTEN: &str =
     "SELECT COUNT(*) AS count FROM platform_policy_document_history WHERE document_id = $1";
 
@@ -38,6 +49,17 @@ pub async fn in_force(db: &Pool, key: &str, now: &str) -> Result<Option<InForce>
         })
     };
     found.into_iter().next().map(read).transpose()
+}
+
+/// `getPolicyDocument`: a document, whatever policy it is of, with all that became of it.
+pub async fn single(db: &Pool, id: &str) -> Result<Option<Row>, Failed> {
+    let of = [Bind::Text(id)];
+    let Some(mut document) = rows::all(db, DOCUMENT, &of).await?.into_iter().next() else {
+        return Ok(None);
+    };
+    let history = rows::all(db, HISTORY, &of).await?;
+    document.insert("history".into(), history.into());
+    Ok(Some(document))
 }
 
 /// How many times a document was written.
