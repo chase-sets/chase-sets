@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { expect } from "vitest";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
@@ -12,7 +13,7 @@ import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgr
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
 import { module as catalogModule } from "../../../index";
-import { all, schemaPool, type Pass } from "./bulk-review-jobs-native-runner-parity.test-support";
+import { all, schemaPool, told, type Pass } from "./bulk-review-jobs-native-runner-parity.test-support";
 import { createCatalogProviderIntegrationProfileVersionStore } from "./provider-integration-profile-store";
 
 export const name = "catalog_integration_jobs_runner_parity";
@@ -35,6 +36,18 @@ export const SET = "https://api.scryfall.com/cards/search?q=set%3Atsp&unique=pri
 export const CARD = "https://api.scryfall.com/cards/";
 
 export type Settings = Readonly<Record<string, string>>;
+
+/**
+ * What a job's readers were told, in order. A turn says again that its job runs whenever it renews the claim, which
+ * goes by the clock. So what is said of a running job twice in a row counts once.
+ */
+export async function heard(db: PgQueryable) {
+  const said = await told(db, JOBS, JOB_EVENTS);
+  for (const row of said) expect(Object.values(row)).not.toContain(false);
+  const isRunning = (row: (typeof said)[number]) =>
+    (JSON.parse(String(row.snapshot)) as { status?: unknown }).status === "running";
+  return said.filter((row, i) => !(isRunning(row) && isDeepStrictEqual(row, said[i - 1])));
+}
 
 export function configuration() {
   const url = process.env.CATALOG_INTEGRATION_JOBS_RUNNER_URL,
