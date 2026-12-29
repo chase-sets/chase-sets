@@ -447,6 +447,27 @@ describe("public presence API", () => {
     });
   });
 
+  it.each(["null", "[]", '"text"', "{"])("refuses a wave admission whose body is not an object: %s", async (body) => {
+    const services = createServices();
+    const response = await adminAppFor(services, actorWithPermissions(["public-presence.manage"])).request(
+      "/waitlist/waves/1/admit",
+      { method: "POST", headers: { "Content-Type": "application/json" }, body },
+    );
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({ error: { code: "validation_failed" } });
+    expect(services.admitWave).not.toHaveBeenCalled();
+  });
+
+  it("admits wave 1 without a body, as the runbook calls it", async () => {
+    const services = createServices();
+    const response = await adminAppFor(services, actorWithPermissions(["public-presence.manage"])).request(
+      "/waitlist/waves/1/admit",
+      { method: "POST" },
+    );
+    expect(response.status).toBe(201);
+    expect(services.admitWave).toHaveBeenCalledOnce();
+  });
+
   it("forwards cohort-quality signup fields to submitWaitlistSignup", async () => {
     const submitWaitlistSignup = vi.fn(async () => ({ signupId: "wls_seller", version: 1 }));
     const app = publicAppFor(createServices({ submitWaitlistSignup }));

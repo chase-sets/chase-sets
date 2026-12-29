@@ -361,7 +361,11 @@ export function createAdminWaitlistRoutes(services: WaitlistServices) {
     if (![1, 2, 3].includes(waveNumber)) {
       return c.json({ error: { code: "validation_failed", message: "Wave number must be 1, 2, or 3." } }, 400);
     }
-    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    // Wave 1 needs no details, so a request without a body is complete.
+    const body = (await c.req.text()).trim() === "" ? {} : await readJsonObject(c.req);
+    if (!body) {
+      return c.json({ error: { code: "validation_failed", message: t("publicPresence.api.request.failed") } }, 400);
+    }
     try {
       const result = await services.admitWave(
         {
