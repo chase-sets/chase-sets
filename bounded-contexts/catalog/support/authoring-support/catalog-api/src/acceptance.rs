@@ -17,7 +17,6 @@ use chase_sets_catalog_provider_scope_refresh_runner::{
 };
 use chase_sets_catalog_set_keys::{RECORDS, Reads};
 use chase_sets_event_store::{StoreError, Stored, read_stream};
-use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -911,4 +910,411 @@ pub async fn command(
         answer => answer,
     };
     answer.map(Some)
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    pub fn a_proposal(more: Value) -> Proposal {
+        let mut told = json!({
+            "proposalId": "a", "scopeRecordId": "proposed-scope-a", "productDomain": "magic",
+            "scopeKind": "set", "name": "Time Spiral", "officialSetCode": "TSP",
+            "releaseDate": "2006-10-06", "languageEditions": ["en"], "reviewStatus": "proposed",
+            "acceptedScopeRecordId": null, "evidence": {},
+        });
+        for (name, value) in more.as_object().unwrap() {
+            told[name] = value.clone();
+        }
+        Proposal::read(told).unwrap()
+    }
+
+    fn known(more: Value) -> Known {
+        let mut row = json!({
+            "scopeRecordId": "ref_1", "referenceRecordId": "ref_1", "key": "ice-age",
+            "name": "Ice Age", "officialSetCode": "ICE", "languageEditions": ["en"],
+            "lifecycleStatus": "active", "productDomain": "magic", "scopeKind": "set",
+        });
+        for (name, value) in more.as_object().unwrap() {
+            row[name] = value.clone();
+        }
+        Known::deserialize(&row).unwrap()
+    }
+
+    fn code(stop: Stop) -> Value {
+        match stop {
+            Stop::Told(answer) => answer.body["error"].clone(),
+            Stop::Failed(_) => panic!("it failed"),
+        }
+    }
+
+    #[test]
+    fn a_caller_asks_for_one_of_two_and_for_nothing_else() {
+        let bind = |scope: &str| Some(Asked::Bind(scope.into()));
+        let create = |parent: Option<&str>, released: Option<&str>, code: Option<&str>| {
+            Some(Asked::Create(Given {
+                parent: parent.map(str::to_owned),
+                released: released.map(str::to_owned),
+                code: code.map(str::to_owned),
+            }))
+        };
+        for (sent, asked) in [
+            (
+                json!({ "bind": { "scopeRecordId": " ref_1 " } }),
+                bind("ref_1"),
+            ),
+            (json!({ "bind": { "scopeRecordId": " " } }), None),
+            (json!({ "bind": { "scopeRecordId": null } }), None),
+            (json!({ "bind": {} }), None),
+            (
+                json!({ "bind": { "scopeRecordId": "ref_1", "a": 1 } }),
+                None,
+            ),
+            (json!({ "bind": ["ref_1"] }), None),
+            (
+                json!({ "bind": { "scopeRecordId": "a" }, "create": {} }),
+                None,
+            ),
+            (json!({ "scopeRecordId": "a" }), None),
+            (json!({}), None),
+            (json!([]), None),
+            (json!(null), None),
+            (json!({ "create": {} }), create(None, None, None)),
+            (json!({ "create": null }), None),
+            (
+                json!({ "create": {
+                    "parentScopeRecordId": " ref_1", "releaseDate": "2024-02-29 ", "officialSetCode": "A"
+                } }),
+                create(Some("ref_1"), Some("2024-02-29"), Some("A")),
+            ),
+            (
+                json!({ "create": { "releaseDate": null, "officialSetCode": null } }),
+                create(None, None, None),
+            ),
+            (json!({ "create": { "releaseDate": "2023-02-29" } }), None),
+            (json!({ "create": { "releaseDate": "2024-2-29" } }), None),
+            (json!({ "create": { "releaseDate": 2024 } }), None),
+            (json!({ "create": { "officialSetCode": "" } }), None),
+            (json!({ "create": { "name": "A" } }), None),
+        ] {
+            assert_eq!(Asked::read(&sent), asked, "{sent}");
+        }
+    }
+
+    #[test]
+    fn a_new_record_has_an_id_of_its_proposal_and_a_key_of_its_code() {
+        // The first letters of the SHA-256 of "a".
+        assert_eq!(record_id("a"), "ref_ca978112ca1bbdcafac231b39a");
+        for (code, name, languages, key) in [
+            (Some("SV8a"), "Terastal", &["ja"][..], "sv8a-ja"),
+            (Some("OP-01"), "Romance Dawn", &["en", "ja"], "op-01-en-ja"),
+            (Some("\u{306f}"), "Pok\u{e9}mon GO!", &[], "pokemon-go"),
+            (
+                None,
+                " Time  Spiral ",
+                &["en", "\u{306f}"],
+                "time-spiral-en",
+            ),
+            (None, "\u{306f}", &["ja"], ""),
+        ] {
+            assert_eq!(record_key(code, name, languages), key);
+        }
+    }
+
+    #[test]
+    fn what_a_caller_adds_was_missing_or_is_the_same() {
+        let proposal = a_proposal(json!({ "officialSetCode": null }));
+        let fill = |name, given| proposal.fill(name, given).map_err(code);
+        assert_eq!(fill("officialSetCode", Some("A")), Ok(Some("A".into())));
+        assert_eq!(fill("officialSetCode", None), Ok(None));
+        let released = Some("2006-10-06".to_owned());
+        assert_eq!(
+            fill("releaseDate", Some("2006-10-06")),
+            Ok(released.clone())
+        );
+        assert_eq!(fill("releaseDate", None), Ok(released));
+        let refused = fill("releaseDate", Some("2006-10-07")).unwrap_err();
+        assert_eq!(refused["code"], FIELD.1);
+        let details = json!({ "proposalId": "a", "field": "releaseDate" });
+        assert_eq!(refused["details"], details);
+    }
+
+    #[test]
+    fn a_record_with_the_same_code_or_name_is_a_candidate_unless_its_language_differs() {
+        let told = |proposal: Value, one: Value| {
+            let proposal = a_proposal(proposal);
+            let code = proposal.told["officialSetCode"].as_str();
+            let found = candidates(&proposal, code, &[known(one)]);
+            found.first().map(|one| one["matchedBy"].clone())
+        };
+        let (by_id, by_name) = (Some(json!("identity")), Some(json!("normalized-name")));
+        for (proposal, one, matched_by) in [
+            (json!({}), json!({}), None),
+            (
+                json!({}),
+                json!({ "officialSetCode": "t-s p" }),
+                by_id.clone(),
+            ),
+            (json!({}), json!({ "key": "TSP" }), by_id.clone()),
+            (
+                json!({}),
+                json!({ "name": "time spiral!" }),
+                by_name.clone(),
+            ),
+            (
+                json!({}),
+                json!({ "name": "Time Spiral", "languageEditions": [" EN", 1] }),
+                by_name.clone(),
+            ),
+            (
+                json!({}),
+                json!({ "name": "Time Spiral", "languageEditions": [] }),
+                by_name.clone(),
+            ),
+            (
+                json!({}),
+                json!({ "officialSetCode": "TSP", "languageEditions": ["ja"] }),
+                None,
+            ),
+            (
+                json!({ "languageEditions": ["ja"] }),
+                json!({ "name": "Time Spiral", "languageEditions": ["ja"] }),
+                None,
+            ),
+            (
+                json!({ "officialSetCode": null, "name": "\u{306f}" }),
+                json!({ "name": "\u{307e}", "officialSetCode": null }),
+                None,
+            ),
+            (
+                json!({ "evidence": { "a": { "externalId": "ice age" }, "b": 1 } }),
+                json!({}),
+                by_id.clone(),
+            ),
+        ] {
+            let say = format!("{proposal} {one}");
+            assert_eq!(told(proposal, one), matched_by, "{say}");
+        }
+    }
+
+    #[test]
+    fn a_proposal_is_bound_to_a_live_record_of_its_game_kind_and_language() {
+        let scope = |more: Value| {
+            let mut scope = json!({
+                "productDomain": "pokemon", "scopeKind": "expansion", "lifecycleStatus": "draft",
+                "languageEditions": ["en"],
+            });
+            for (name, value) in more.as_object().unwrap() {
+                scope[name] = value.clone();
+            }
+            scope
+        };
+        let pokemon = |languages: Value| {
+            a_proposal(json!({
+                "productDomain": "pokemon", "scopeKind": "expansion", "languageEditions": languages,
+            }))
+        };
+        assert_eq!(unsuited(&pokemon(json!([])), None), Some("missing"));
+        for (languages, more, told) in [
+            (json!([]), json!({}), None),
+            (json!([]), json!({ "languageEditions": [] }), None),
+            (json!(["en"]), json!({ "languageEditions": [] }), None),
+            (
+                json!(["ja"]),
+                json!({ "languageEditions": [] }),
+                Some("language-editions"),
+            ),
+            (
+                json!([]),
+                json!({ "languageEditions": ["ja"] }),
+                Some("language-editions"),
+            ),
+            (
+                json!(["ja"]),
+                json!({ "languageEditions": ["en", "JA "] }),
+                None,
+            ),
+            (
+                json!([]),
+                json!({ "scopeKind": "series" }),
+                Some("scope-kind"),
+            ),
+            (
+                json!([]),
+                json!({ "productDomain": "magic" }),
+                Some("product-domain"),
+            ),
+            (
+                json!([]),
+                json!({ "lifecycleStatus": "archived", "productDomain": "magic" }),
+                Some("lifecycle"),
+            ),
+        ] {
+            let say = format!("{languages} {more}");
+            assert_eq!(
+                unsuited(&pokemon(languages), Some(&scope(more))),
+                told,
+                "{say}"
+            );
+        }
+        let magic = json!({ "productDomain": "magic", "scopeKind": "set", "languageEditions": [] });
+        let proposal = a_proposal(json!({ "languageEditions": ["fr"] }));
+        assert_eq!(unsuited(&proposal, Some(&scope(magic))), None);
+    }
+
+    fn a_plan(proposal: &Proposal) -> Result<Plan, Stop> {
+        let text = |name: &str| proposal.told[name].as_str();
+        let parent = "ref_line".to_owned();
+        Plan::of(
+            proposal,
+            "ref_1",
+            parent,
+            text("releaseDate"),
+            text("officialSetCode"),
+        )
+    }
+
+    #[test]
+    fn a_set_needs_a_date_a_code_and_a_language_and_a_series_does_not() {
+        for (missing, name) in [
+            (
+                json!({ "releaseDate": null, "officialSetCode": null }),
+                REQUIRED[0],
+            ),
+            (json!({ "officialSetCode": null }), REQUIRED[1]),
+            (json!({ "languageEditions": [] }), REQUIRED[2]),
+        ] {
+            let told = code(a_plan(&a_proposal(missing)).err().unwrap());
+            assert_eq!(told["code"], ATTRIBUTE.1);
+            let details = json!({ "proposalId": "a", "attributeKey": name });
+            assert_eq!(told["details"], details);
+        }
+        let series = json!({ "scopeKind": "series", "officialSetCode": null, "releaseDate": null });
+        let plan = a_plan(&a_proposal(series)).ok().unwrap();
+        assert_eq!(plan.keys, ["magic-time-spiral-en", "time-spiral-en"]);
+        assert_eq!(plan.attributes, json!({ "language-editions": ["en"] }));
+    }
+
+    /// What becomes of a record, event by event. None once one cannot follow.
+    fn after(events: &[(&str, Value)]) -> Option<Option<Written<ReferenceRecord>>> {
+        events.iter().try_fold(None, |now, (kind, payload)| {
+            follow(now, "ref_1", kind, payload).map(Some)
+        })
+    }
+
+    #[test]
+    fn a_record_that_an_earlier_try_left_is_the_one_that_was_planned() {
+        let proposal = a_proposal(json!({}));
+        let plan = a_plan(&proposal).ok().unwrap();
+        let is = |key: &str, more: &[(&'static str, Value)], change: Value| {
+            let (kind, mut payload) = created(&proposal, &plan, key).ok().unwrap();
+            for (name, value) in change.as_object().unwrap() {
+                payload[name] = value.clone();
+            }
+            let events: Vec<_> = [(kind, payload)].into_iter().chain(more.to_vec()).collect();
+            plan.is(&after(&events).unwrap().unwrap(), Kind::Set)
+        };
+        let deprecated = (ReferenceRecord::EVENTS.deprecated, json!({}));
+        assert!(is("tsp-en", &[], json!({})));
+        assert!(is("magic-tsp-en", &[published()], json!({})));
+        assert!(!is("tsp-en", &[published(), deprecated], json!({})));
+        assert!(!is("tsp", &[], json!({})));
+        assert!(!is("tsp-en", &[], json!({ "typeKey": "expansion" })));
+        let part = |to: &str| json!({ "relationshipType": "part-of", "referenceId": to });
+        for relationships in [
+            json!([]),
+            json!([part("ref_2")]),
+            json!([part("ref_line"), part("ref_2")]),
+        ] {
+            assert!(!is(
+                "tsp-en",
+                &[],
+                json!({ "relationships": relationships })
+            ));
+        }
+    }
+
+    #[test]
+    fn events_that_no_command_writes_in_that_order_are_no_history() {
+        let events = ReferenceRecord::EVENTS;
+        let created = (
+            events.created,
+            json!({ "referenceRecordId": "ref_1", "key": "a" }),
+        );
+        let resolved = "catalog.reference-record.aliases-resolved";
+        let revised = (events.revised, json!({ "key": "b" }));
+        let bare = |kind: &'static str| (kind, json!({}));
+        let [published, deprecated, archived] =
+            [events.published, events.deprecated, events.archived].map(bare);
+        let all = [
+            created.clone(),
+            (resolved, json!({ "referenceRecordId": "ref_1" })),
+            published.clone(),
+            revised.clone(),
+            deprecated.clone(),
+            archived.clone(),
+        ];
+        for count in 0..=all.len() {
+            assert!(after(&all[..count]).is_some(), "{count}");
+        }
+        for wrong in [
+            vec![published.clone()],
+            vec![(events.created, json!({ "referenceRecordId": "ref_2" }))],
+            vec![created.clone(), created.clone()],
+            vec![
+                created.clone(),
+                (resolved, json!({ "referenceRecordId": "ref_2" })),
+            ],
+            vec![created.clone(), deprecated],
+            vec![created.clone(), archived],
+            vec![created.clone(), published.clone(), published],
+            vec![
+                created.clone(),
+                ("catalog.reference-record.renamed", json!({})),
+            ],
+            all.iter().cloned().chain([revised]).collect(),
+        ] {
+            assert!(after(&wrong).is_none(), "{wrong:?}");
+        }
+    }
+
+    #[test]
+    fn a_record_that_the_read_models_do_not_show_is_made_of_its_events() {
+        let written = |attributes: Value, key: &str| {
+            let payload = json!({
+                "referenceRecordId": "ref_1", "key": key, "attributes": attributes,
+                "name": { "defaultLocale": "ja", "values": { "en": "A", "ja": "B" } },
+            });
+            let record = after(&[(ReferenceRecord::EVENTS.created, payload)])
+                .unwrap()
+                .unwrap();
+            let row = json!({ "productDomain": "magic", "scopeKind": "set" });
+            Known::written("ref_1", &row, &record)
+        };
+        let attributes = json!({
+            "official-set-code": " ", "set-code": " B ", "language-editions": ["ja", " en ", "ja", 1],
+        });
+        let one = written(attributes, "a").unwrap();
+        assert_eq!(
+            (one.name.as_str(), one.official_set_code.as_deref()),
+            ("B", Some("B"))
+        );
+        assert_eq!(one.language_editions, json!(["en", "ja"]));
+        assert_eq!(one.lifecycle_status, "draft");
+        assert!(written(json!({}), "").is_none());
+
+        let of = ("magic", "set");
+        let shown = HashSet::from(["ref_9".to_owned()]);
+        assert!(is_like(&one, of, "ref_2", &shown));
+        assert!(!is_like(&one, ("magic", "series"), "ref_2", &shown));
+        assert!(!is_like(&one, of, "ref_1", &shown));
+        assert!(!is_like(
+            &one,
+            of,
+            "ref_2",
+            &HashSet::from(["ref_1".to_owned()])
+        ));
+        let over = known(json!({ "lifecycleStatus": "deprecated" }));
+        assert!(!is_like(&over, of, "ref_2", &shown));
+    }
 }

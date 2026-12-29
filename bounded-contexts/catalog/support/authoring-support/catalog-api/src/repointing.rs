@@ -63,7 +63,7 @@ async fn units(commands: &Commands<'_>, proposal: &Proposal) -> Result<Vec<Unit>
     let asked = asked.filter(|row| asks_for(row, proposal));
     let asked = asked.filter_map(|row| unit(&row).map(|(provider, unit)| (key(&provider), unit)));
     let mut units: Vec<Unit> = asked.collect();
-    let scope = [Bind::Text(proposal.text("scopeRecordId").to_owned())];
+    let scope = [Bind::Text(proposal.text("scopeRecordId"))];
     let mapped = rows::all(commands.db, MAPPED, &scope).await?;
     units.extend(mapped.into_iter().filter_map(|row| unit(&row.into())));
     units.extend(proposal.evidence().filter_map(unit));
@@ -329,4 +329,186 @@ pub async fn repoint(
         }
     }
     Ok(json!({ "repointed": repointed, "conflicts": conflicts, "retained": retained }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::acceptance::tests::a_proposal;
+
+    fn mapped(more: Value) -> Value {
+        let mut one = json!({
+            "mappingId": "m", "confidence": "exact", "reviewStatus": "proposed",
+            "coordinates": { "setId": " ts1 ", "setName": " Time Spiral ", "language": null },
+            "provenance": { "source": " scan ", "sourceProfileKey": " Main " },
+            "evidence": { "label": "Time Spiral", "externalId": "ts1" },
+        });
+        for (name, value) in more.as_object().unwrap() {
+            one[name] = value.clone();
+        }
+        one
+    }
+
+    fn at_set(set: &str, label: &str, confidence: &str) -> Value {
+        mapped(json!({
+            "coordinates": { "setId": set }, "evidence": { "label": label }, "confidence": confidence,
+        }))
+    }
+
+    #[test]
+    fn the_last_word_on_the_set_with_the_name_of_the_proposal_counts() {
+        let own = |proposed: &[Value]| {
+            let own = own(proposed, "A").cloned();
+            own.map(|one| one["confidence"].as_str().unwrap().to_owned())
+        };
+        let exact = Some("exact".to_owned());
+        assert_eq!(own(&[]), None);
+        // Of a single set its name does not matter.
+        assert_eq!(
+            own(&[at_set("1", "B", "high"), at_set("1", "C", "exact")]),
+            exact
+        );
+        let two = [
+            at_set("1", "A", "high"),
+            at_set("2", "B", "manual"),
+            at_set("1", "A", "exact"),
+        ];
+        assert_eq!(own(&two), exact);
+        assert_eq!(
+            own(&[at_set("1", "A", "high"), at_set("2", "A", "exact")]),
+            None
+        );
+        assert_eq!(
+            own(&[at_set("1", "B", "high"), at_set("2", "C", "exact")]),
+            None
+        );
+        // Without a label its coordinate is its name.
+        let named = mapped(json!({ "coordinates": { "setName": "A" }, "evidence": {} }));
+        assert_eq!(own(&[at_set("1", "B", "high"), named]), exact);
+    }
+
+    fn payload(own: &Value, provider: &str) -> Result<Value, String> {
+        let at = (provider, "cards");
+        let moved = moved(own, &a_proposal(json!({})), "ref_1", at, "user:usr_1");
+        moved
+            .map(|(_, payload)| payload)
+            .map_err(|refused| refused.0)
+    }
+
+    #[test]
+    fn a_mapping_is_carried_over_with_what_was_seen_of_it() {
+        let one = payload(&mapped(json!({})), "tcgdex").unwrap();
+        assert_eq!(one["mappingId"], mapping_id("ref_1", "tcgdex", "cards"));
+        assert_eq!(one["scopeRecordId"], "ref_1");
+        assert_eq!(one["confidence"], "exact");
+        assert_eq!(
+            (&one["coordinates"]["setId"], &one["coordinates"]["setName"]),
+            (&json!("ts1"), &json!("Time Spiral"))
+        );
+        assert_eq!(
+            one["coordinates"]["language"]["providerLocale"],
+            Value::Null
+        );
+        assert_eq!(one["provenance"]["source"], "scan");
+        assert_eq!(one["provenance"]["sourceProfileKey"], "main");
+        assert_eq!(
+            one["evidence"],
+            json!({
+                "label": "Time Spiral", "externalId": "ts1", "proposedCanonicalScopeRecord": false,
+                "canonicalScopeRecordProposalId": "a",
+                "repointedFromScopeRecordId": "proposed-scope-a",
+            })
+        );
+        // TCGplayer's names stay as they are written.
+        let one = payload(&mapped(json!({})), "tcgplayer").unwrap();
+        assert_eq!(one["coordinates"]["setName"], " Time Spiral ");
+        let one = payload(
+            &mapped(json!({ "confidence": null, "evidence": null })),
+            "a",
+        )
+        .unwrap();
+        assert_eq!(one["confidence"], "generated");
+    }
+
+    #[test]
+    fn a_mapping_that_says_nothing_is_not_carried_over() {
+        for (more, provider, told) in [
+            (json!({ "coordinates": {} }), "tcgdex", NO_COORDINATE),
+            (
+                json!({ "coordinates": { "setName": "" } }),
+                "tcgplayer",
+                NO_COORDINATE,
+            ),
+            (
+                json!({ "confidence": "sure" }),
+                "tcgdex",
+                "Unknown Provider Scope Mapping confidence 'sure'.",
+            ),
+            (
+                json!({ "provenance": { "source": " " } }),
+                "tcgdex",
+                "Provider Scope Mapping requires provenance source.",
+            ),
+        ] {
+            assert_eq!(payload(&mapped(more), provider), Err(told.into()));
+        }
+        let language = json!({ "coordinates": { "language": { "providerLocale": " JA-jp " } } });
+        let one = payload(&mapped(language), "tcgdex").unwrap();
+        assert_eq!(one["coordinates"]["language"]["providerLocale"], "ja-jp");
+    }
+
+    #[test]
+    fn only_a_live_mapping_of_the_same_proposal_is_an_earlier_try() {
+        let proposal = a_proposal(json!({}));
+        let there = |status: &str, by: &str, from: &str| Review {
+            status: status.into(),
+            proposal: json!({ "evidence": { BY: by, FROM: from } }),
+        };
+        for (status, by, from, is_it) in [
+            ("proposed", "a", "proposed-scope-a", true),
+            ("accepted", "a", "proposed-scope-a", true),
+            ("rejected", "a", "proposed-scope-a", false),
+            ("revoked", "a", "proposed-scope-a", false),
+            ("proposed", "b", "proposed-scope-a", false),
+            ("proposed", "a", "proposed-scope-b", false),
+        ] {
+            assert_eq!(
+                is_ours(&there(status, by, from), &proposal),
+                is_it,
+                "{status}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_unit_is_looked_at_if_it_asks_for_sets_of_the_same_game() {
+        let asks = |unit: &str, scope: &str| {
+            asks_for(
+                &json!({ "unitKey": unit, "scope": scope }),
+                &a_proposal(json!({})),
+            )
+        };
+        assert!(asks("tcgplayer:magic:cards", "set-name"));
+        assert!(asks("tcgplayer:mtg:cards", "set-name"));
+        assert!(!asks("tcgplayer:magic:cards", "series"));
+        assert!(!asks("tcgplayer:magic:cards", "card"));
+        assert!(!asks("tcgplayer:pokemon:cards", "set-name"));
+        assert!(!asks("tcgplayer:sports:cards", "set-name"));
+        assert!(!asks("magic", "set-name"));
+    }
+
+    #[test]
+    fn a_unit_has_two_keys() {
+        let named = |provider: &str, unit: &str| named(&(provider.into(), unit.into()));
+        assert_eq!(
+            named(" TCGdex ", "Cards"),
+            Ok(("tcgdex".into(), "cards".into()))
+        );
+        for (provider, unit, told) in [
+            (" ", "a", "Provider Scope Mapping requires a provider key."),
+            ("a", "", "Provider Scope Mapping requires a unit key."),
+        ] {
+            assert_eq!(named(provider, unit), Err(Refused(told.into())));
+        }
+    }
 }
