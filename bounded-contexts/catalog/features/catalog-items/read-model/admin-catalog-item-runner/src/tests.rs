@@ -912,6 +912,11 @@ fn the_shared_fixture_resolves_to_the_incumbents_identities() {
         });
         assert_eq!(&found, expected);
     }
+    let own: Vec<String> = items
+        .iter()
+        .map(|row| identity::own(&fixture_item(row), collation()).unwrap().hash)
+        .collect();
+    assert_eq!(json!(own), fixture["ownHashes"]);
 }
 
 #[test]

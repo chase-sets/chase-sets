@@ -1,5 +1,6 @@
 //! What an earlier promotion left out of an Item that this one can still add: a picture, its
-//! card's own shape, the back of a card, its variant, and facts its source corrected since.
+//! card's own shape, the back of a card, its variant, facts its source corrected since, and a name
+//! that can be read.
 //! `backfillAppliedCandidateItem`.
 use super::{
     super::{
@@ -7,12 +8,12 @@ use super::{
         approval::Candidate,
         author::{self, Author, VARIANT_KINDS},
         facts,
-        item::{self, FIELD_SET, Item, Written},
+        item::{self, DISPLAY_RESOLVED, FIELD_SET, Item, Written},
         list,
         mapping::Mapping,
         pictures::{self, Made, Order},
-        plan::card_back,
-        profile::{Pinned, known},
+        plan::{self, Mode, card_back, localized},
+        profile::{Pinned, known, same},
         reference::{Hierarchy, is_unresolvable},
         session::{Session, Write},
         snapshot, source, target, text,
@@ -20,6 +21,8 @@ use super::{
     Expected, Failed, Fault, Rest, Step, Store, Told, Unit, acquired, allowed, authors_of, held,
     members, must, promoted, skipped, stored, verified,
 };
+use chase_sets_catalog_admin_item_runner::{Collation, identity};
+use chase_sets_projection_runner::js;
 use indexmap::IndexSet;
 use serde_json::{Value, json};
 
@@ -27,7 +30,9 @@ const COMPLETE: &str = "Catalog Merge Candidate application is already complete.
 const UNPICTURED: &str =
     "Catalog Merge Candidate application is already complete; its picture could not be prepared.";
 /// `correctableFactKeys`: the facts a record may state better than when it was approved.
-const CORRECTABLE: [&str; 3] = ["rarity", "productForm", "releaseYear"];
+const CORRECTABLE: [&str; 4] = [NAME, "rarity", "productForm", "releaseYear"];
+/// Corrected only while the Item goes by a name nobody can read: see `Naming`.
+const NAME: &str = "name";
 
 /// What an Item lacks, and the hold on it.
 #[derive(Debug, Clone)]
@@ -41,6 +46,7 @@ pub struct Found {
     back: Option<Value>,
     variant: Option<Change>,
     corrections: Vec<Change>,
+    naming: Naming,
     /// The Set of its scope, and the streams that lead to it.
     scope: Option<(Change, Vec<(String, usize)>)>,
 }
@@ -55,6 +61,43 @@ struct Change {
 impl Change {
     fn command(&self) -> Value {
         json!({ "type": "SetCatalogItemFieldValue", "fieldId": self.field, "value": self.value })
+    }
+}
+
+/// `goesByUnreadableName`: when an Item may get another name.
+#[derive(Debug, Clone, Default)]
+struct Naming {
+    /// The field that holds the name, if that may be corrected at all.
+    field: Option<String>,
+    /// The printed names that the provider's adapter has set aside, as an Item would hold them.
+    aside: Vec<Value>,
+}
+
+impl Naming {
+    fn of(correctable: &[(&str, String)], authors: &[Author]) -> Self {
+        let field = correctable.iter().find(|(name, _)| *name == NAME);
+        let aside = authors.iter().filter_map(|author| {
+            let card = author.revision.payload.get("card")?;
+            Some(localized(js::trim(text(card, "unreadable_printed_name")?)))
+        });
+        Self {
+            field: field.map(|(_, field)| field.clone()),
+            aside: aside.collect(),
+        }
+    }
+
+    fn is_of(&self, change: &Change) -> bool {
+        self.field.as_ref() == Some(&change.field)
+    }
+
+    /// Whether the title and the name are both still exactly one that was set aside. Anyone's own
+    /// words in either place differ from it, and then both stay.
+    fn allows(&self, item: &Item, change: &Change) -> bool {
+        let is_still = |aside: &Value| {
+            let held = item.field(&change.field);
+            alike(&item.told["title"], aside) && held.is_some_and(|held| alike(held, aside))
+        };
+        !self.is_of(change) || self.aside.iter().any(is_still)
     }
 }
 
@@ -200,9 +243,10 @@ async fn look<S: Store>(
     } else {
         Vec::new()
     };
+    let naming = Naming::of(&correctable, &current);
     let mut corrections = Vec::new();
     for change in past.corrected(&correctable, &current) {
-        if past.accepts(&item, &history, &change)? {
+        if past.accepts(&item, &history, &change)? && naming.allows(&item, &change) {
             corrections.push(change);
         }
     }
@@ -295,6 +339,7 @@ async fn look<S: Store>(
         back,
         variant,
         corrections,
+        naming,
         scope,
         candidate,
     }))
@@ -330,6 +375,7 @@ async fn added<S: Store>(
         back,
         variant,
         mut corrections,
+        naming,
         scope,
     } = found;
     let snapshot = candidate.snapshot.as_ref().unwrap_or(&Value::Null);
@@ -369,16 +415,35 @@ async fn added<S: Store>(
         }
         corrections.push(change);
     }
+    let mut name = None;
     let mut corrected = Vec::new();
     for change in &corrections {
-        if past.accepts(&target, &baseline, change)? {
-            corrected.extend(target.decide(&change.command())?);
+        if !past.accepts(&target, &baseline, change)? || !naming.allows(&target, change) {
+            continue;
+        }
+        if naming.is_of(change) {
+            name = Some(change);
+        } else {
+            corrected.push(change.command());
         }
     }
+    let renamed = match name {
+        Some(name) => {
+            let others = [commands.as_slice(), &corrected].concat();
+            renamed(store, &target, &baseline, name, others).await?
+        }
+        None => Vec::new(),
+    };
     let mut events: Vec<Written> = Vec::new();
     for command in &commands {
         events.extend(target.decide(command)?);
     }
+    let mut corrections = Vec::new();
+    for command in &corrected {
+        corrections.extend(target.decide(command)?);
+    }
+    corrections.extend(renamed);
+    let corrected = corrections;
 
     if events.is_empty() && corrected.is_empty() {
         if assets["diagnosticCode"].is_null() {
@@ -411,6 +476,46 @@ async fn added<S: Store>(
     let none = Value::Null;
     let application = candidate.application.as_ref().unwrap_or(&none);
     Ok(promoted(&candidate, application, &assets))
+}
+
+/// `renameCommands`: the title, the name, and what readers are shown the Item as once `others` are
+/// done too. An Item that never was shown another way keeps going by its own words. One that was
+/// gets its template's, and stays as it is while those are not whole.
+async fn renamed<S: Store>(
+    store: &mut S,
+    target: &Item,
+    history: &[Entry],
+    name: &Change,
+    others: Vec<Value>,
+) -> Result<Vec<Written>, Failed<S>> {
+    let told = |member: &str| target.told.get(member).cloned().unwrap_or_default();
+    let revised = json!({
+        "type": "ReviseCatalogItemMetadata",
+        "languageCode": told("languageCode"),
+        "title": name.value,
+        "subtitle": told("subtitle"),
+        "description": told("description"),
+    });
+    let rename = [revised, name.command()];
+    let mut all = others;
+    all.extend(rename.iter().cloned());
+    let named = plan::named(Mode::Refresh, target.id().unwrap_or_default(), &all, target)?;
+    let shown = if has(history, DISPLAY_RESOLVED) {
+        let shown = store.identity(&named).await?;
+        if shown.status != "resolved" {
+            return Ok(Vec::new());
+        }
+        shown
+    } else {
+        let own = Collation::new().and_then(|collation| identity::own(&named, collation));
+        own.map_err(|_| Refusal::plain("The Item cannot be shown by its own words."))?
+    };
+    let mut events = Vec::new();
+    for command in &rename {
+        events.extend(target.decide(command)?);
+    }
+    events.push(target.shown(&shown, &store.now()?));
+    Ok(events)
 }
 
 /// The profile of an entry of the registry as `Mapping::load` reads it.
@@ -532,8 +637,15 @@ impl Past<'_> {
 
     /// `correctableFields`: each with its field.
     fn correctable(&self) -> Vec<(&'static str, String)> {
+        // Only Scryfall's adapter sets a printed name aside.
+        let mut members = list(self.snapshot, "membership").iter();
+        let can_rename =
+            members.any(|of| text(of, "providerKey").is_some_and(|key| same(key, "scryfall")));
         let mut all = Vec::new();
         for name in CORRECTABLE {
+            if name == NAME && !can_rename {
+                continue;
+            }
             let path = Value::from(snapshot::path_of(name));
             let mut fields = self.fields().iter();
             let field = fields.find(|field| field["fieldPath"] == path);
@@ -563,9 +675,14 @@ impl Past<'_> {
         })
     }
 
+    /// `statedFact`: as the Item's field holds it.
     fn stated(&self, name: &str, facts: &Value) -> Option<Value> {
         let stated = facts::stated(name, facts, &self.snapshot["identity"])?;
         let (value, is_fallback) = stated;
+        let value = match value.as_str().filter(|_| name == NAME) {
+            Some(name) => localized(name),
+            None => value,
+        };
         (!is_fallback).then_some(value)
     }
 
@@ -574,7 +691,7 @@ impl Past<'_> {
         fields.iter().any(|(name, field)| {
             let stated = self.stated(name, facts);
             let both = item.field(field).zip(stated);
-            both.is_some_and(|(held, stated)| !facts::equal(held, &stated))
+            both.is_some_and(|(held, stated)| !alike(held, &stated))
         })
     }
 
@@ -586,7 +703,7 @@ impl Past<'_> {
             let stated = stated.filter_map(|author| self.stated(name, author.revision.facts()));
             let stated: Vec<Value> = stated.collect();
             if let Some(value) = stated.first()
-                && stated.iter().all(|other| facts::equal(other, value))
+                && stated.iter().all(|other| alike(other, value))
             {
                 changes.push(Change {
                     field: field.clone(),
@@ -601,7 +718,7 @@ impl Past<'_> {
     /// is corrected.
     fn accepts(&self, item: &Item, history: &[Entry], change: &Change) -> Result<bool, Refusal> {
         let held = item.field(&change.field).filter(|_| item.is_open());
-        if held.is_none_or(|held| facts::equal(held, &change.value)) {
+        if held.is_none_or(|held| alike(held, &change.value)) {
             return Ok(false);
         }
         let last = history.iter().rposition(|entry| sets(entry, &change.field));

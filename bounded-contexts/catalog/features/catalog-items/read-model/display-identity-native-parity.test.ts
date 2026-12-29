@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { resolveCatalogItemDisplayIdentities, type DisplayIdentityItem } from "./display-identity";
+import {
+  catalogItemOwnDisplayIdentity,
+  resolveCatalogItemDisplayIdentities,
+  type DisplayIdentityItem,
+} from "./display-identity";
 import fixture from "./display-identity-native-parity.fixture.json" with { type: "json" };
 
 // The native admin catalog item runner (./admin-catalog-item-runner) resolves
@@ -30,5 +34,10 @@ describe("the display identity fixture the native runner shares", () => {
     const items = fixture.items as unknown as DisplayIdentityItem[];
     const resolved = await resolveCatalogItemDisplayIdentities(fixtureDb(), items);
     expect([...resolved.values()]).toEqual(fixture.expected);
+  });
+
+  it("resolves every item to its own words", () => {
+    const items = fixture.items as unknown as DisplayIdentityItem[];
+    expect(items.map((item) => catalogItemOwnDisplayIdentity(item).hash)).toEqual(fixture.ownHashes);
   });
 });

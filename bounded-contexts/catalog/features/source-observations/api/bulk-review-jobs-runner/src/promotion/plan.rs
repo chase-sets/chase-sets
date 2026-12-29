@@ -448,7 +448,8 @@ pub fn named(mode: Mode, item: &str, commands: &[Value], current: &Item) -> Resu
                 let language = language.map_err(|Refused(words)| Refusal::plain(words))?;
                 named.language = Some(language);
                 named.title = spoken(&command["title"], "en");
-                named.subtitle = Some(spoken(&command["subtitle"], "en"));
+                let subtitle = command.get("subtitle").filter(|given| !given.is_null());
+                named.subtitle = subtitle.map(|subtitle| spoken(subtitle, "en"));
             }
             "AssignBlueprintToCatalogItem" => {
                 named.blueprint = Blueprint::Id(said("blueprintId"));
