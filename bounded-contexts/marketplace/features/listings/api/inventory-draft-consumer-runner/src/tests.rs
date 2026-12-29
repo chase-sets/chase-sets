@@ -1,8 +1,9 @@
 use super::*;
 use crate::draft::{
-    CREATED, Described, Found, attempt, created, faithful, graded, seller, untouched,
+    CREATED, Described, Found, attempt, created, faithful, graded, imported, seller, untouched,
 };
 use crate::receipt::{Source, Stored, build, replay};
+use chase_sets_marketplace_inventory_supply_runner::policy::Digits;
 use chase_sets_projection_runner::js;
 use serde_json::{Value, json};
 
@@ -506,7 +507,7 @@ fn card() -> Value {
 }
 
 #[test]
-fn a_drafts_card_has_no_certification_number() {
+fn a_recorded_card_is_read_as_the_incumbent_reads_it() {
     assert_eq!(
         graded(&card()),
         Ok(json!({
@@ -563,6 +564,90 @@ fn a_drafts_card_has_no_certification_number() {
             Err(Refused::Failed)
         );
     }
+}
+
+/// What a draft for `item` makes of the card with the number `recorded`.
+fn numbered(item: &str, recorded: Value, formats: &[(u32, u32)]) -> Result<Value, Refused> {
+    let input = edited("snapshot.inventoryItemId", json!(item));
+    let message = Message::read(&input, &owner()).unwrap();
+    let formats: Vec<Digits> = formats
+        .iter()
+        .map(|&(minimum_digits, maximum_digits)| Digits {
+            minimum_digits,
+            maximum_digits,
+        })
+        .collect();
+    let mut card = card();
+    card["conditionDescriptors"] = json!(["Clean"]);
+    card["population"] = Value::Null;
+    card["certificationNumber"] = recorded;
+    let draft = imported(&card, &message.snapshot, &formats)?;
+    // The number is all that may differ, and the draft is the recorded card with it.
+    assert!(faithful(&card, &draft), "{draft}");
+    card["certificationNumber"] = draft["certificationNumber"].clone();
+    assert_eq!(draft, card);
+    Ok(draft["certificationNumber"].clone())
+}
+
+#[test]
+fn a_draft_takes_the_number_of_an_item_its_own_row_made() {
+    let own = |recorded: &str, formats: &[(u32, u32)]| {
+        numbered("inv_ROW-1", json!(recorded), formats).unwrap()
+    };
+    assert_eq!(own("12345678", &[]), "12345678");
+    assert_eq!(own("12345678", &[(8, 10), (6, 8)]), "12345678");
+    assert_eq!(own(" 1234\u{a0}5678\u{feff}", &[(8, 10)]), "12345678");
+    // Without a format any text is a number.
+    assert_eq!(own("AB-12", &[]), "AB-12");
+}
+
+#[test]
+fn a_draft_is_made_without_a_number_that_does_not_fit() {
+    for odd in [
+        "1234567",
+        "12345678901",
+        "1234567A",
+        "\u{661}2345678",
+        "",
+        " \n",
+    ] {
+        let draft = numbered("inv_ROW-1", json!(odd), &[(8, 10)]);
+        assert_eq!(draft, Ok(Value::Null), "{odd}");
+    }
+    let both = numbered("inv_ROW-1", json!("1234567"), &[(6, 10), (8, 10)]);
+    assert_eq!(both, Ok(Value::Null));
+    for control in ["1234\u{7}5678", "\u{85}"] {
+        let draft = numbered("inv_ROW-1", json!(control), &[]);
+        assert_eq!(draft, Ok(Value::Null));
+    }
+    let none = numbered("inv_ROW-1", Value::Null, &[(8, 10)]);
+    assert_eq!(none, Ok(Value::Null));
+    // The incumbent trims it, and only a text can be.
+    for unread in [json!(12_345_678), json!(false), json!([])] {
+        let draft = numbered("inv_ROW-1", unread, &[]);
+        assert_eq!(draft, Err(Refused::Failed));
+    }
+}
+
+#[test]
+fn a_draft_for_an_item_its_row_only_added_to_has_no_number() {
+    // Another row's, one with another prefix, and one that differs in case.
+    for item in ["inv_ROW-2", "itm_ROW-1", "inv_row-1"] {
+        for recorded in [json!("12345678"), json!(12)] {
+            assert_eq!(numbered(item, recorded, &[]), Ok(Value::Null), "{item}");
+        }
+    }
+    // Whatever the row, an item without a card makes a draft without one.
+    let own = edited("snapshot.inventoryItemId", json!("inv_ROW-1"));
+    let own = Message::read(&own, &owner()).unwrap().snapshot;
+    assert_eq!(imported(&Value::Null, &own, &[]), Ok(Value::Null));
+    assert_eq!(imported(&json!([]), &own, &[]), Err(Refused::Failed));
+    // The number is read before the population is checked.
+    let mut card = card();
+    card["population"] = json!({ "populationAtGrade": -1, "populationHigher": 0 });
+    assert_eq!(imported(&card, &own, &[]), Err(Refused::Rejected));
+    card["certificationNumber"] = json!(1);
+    assert_eq!(imported(&card, &own, &[]), Err(Refused::Failed));
 }
 
 #[test]
