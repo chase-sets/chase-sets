@@ -2,7 +2,7 @@
 //! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
 //! take the hash the failure names.
 
-use crate::{CONTEXT, FORBIDDEN, SIGNED_OUT, passkeys, providers, routes, sessions};
+use crate::{CONTEXT, FORBIDDEN, SIGNED_OUT, passkeys, passwords, providers, routes, sessions};
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
 use serde_json::Value;
@@ -111,6 +111,24 @@ fn the_typescript_is_the_one_this_follows() {
             "  app.get(\"/passkeys\", async (c) => {",
             "\n  });\n",
             0xb487_85bf_c507_ed5e,
+        ),
+        (
+            PASSWORDS,
+            "  app.get(\"/password\", async (c) => {",
+            "\n  });\n",
+            0x66fa_6263_8c02_e390,
+        ),
+        (
+            PASSWORDS,
+            "function passwordChangeRefusal(",
+            "    case \"new_password_required\":",
+            0x2cd3_821a_de5f_b566,
+        ),
+        (
+            STORE,
+            "export async function getPasswordCredentialByUserId(",
+            "\n}\n",
+            0xfdc7_7427_18b0_c245,
         ),
         (
             PASSKEYS,
@@ -551,6 +569,10 @@ fn a_caller_reads_the_same_words() {
         (
             "support.apiSupport.passkeyRoutes.remove.sessionRequired",
             passkeys::OWN_SESSION,
+        ),
+        (
+            "support.apiSupport.passwordRoutes.change.sessionRequired",
+            passwords::OWN_SESSION,
         ),
         ("features.sessions.api.route.forbidden", FORBIDDEN),
         (

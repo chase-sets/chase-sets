@@ -1,5 +1,5 @@
 import { invented, noted, session, sources } from "./auth-fixtures";
-import { all, of, passkeys, providers } from "./auth-reads";
+import { all, of, passkeys, password, providers } from "./auth-reads";
 import type { Bench } from "./bench";
 import { accounts, id } from "./callers";
 import type { Ask } from "./compare";
@@ -30,6 +30,7 @@ const waits: readonly (readonly [path: string, on?: readonly string[]])[] = [
   [all],
   [of(session.current), ["auth-session-projection"]],
   [passkeys, ["auth-identity-user-projection"]],
+  [password],
   [providers],
 ];
 
@@ -42,7 +43,7 @@ export async function readAfterWrite(bench: Bench) {
   // The permission is looked at behind the wait, and who is there before it.
   await compare.same("a viewer behind", 503, fresh.after(bench, all, everything, "viewer"));
   await compare.same("a guest behind", 503, fresh.after(bench, passkeys, everything, "checkout guest"));
-  for (const path of [all, passkeys])
+  for (const path of [all, passkeys, password])
     await compare.same(`nobody behind ${path}`, 401, fresh.after(bench, path, everything, "nobody"));
   await compare.same("nobody behind the providers", 503, fresh.after(bench, providers, everything, "nobody"));
   for (const source of sources) {
@@ -120,6 +121,8 @@ export async function relayed(bench: Bench) {
     ["who is signed in, to nobody", 401, at("/session", "nobody")],
     ["who is signed in as staff, to nobody", 401, at("/admin/session", "nobody")],
     ["removing a passkey, by nobody", 401, at(`${passkeys}/${id("pky", 1)}/remove`, "nobody", post)],
+    ["changing a password, by nobody", 401, at(password, "nobody", post)],
+    ["confirming a password, by nobody", 401, at(`${password}/confirm`, "nobody", post)],
     ["one passkey", 404, at(`${passkeys}/${id("pky", 1)}`, "owner")],
     ["what is no provider's", 404, at(`${providers}/nothing`, "nobody")],
     ["a provider nobody knows", 404, at("/social/nothing/start", "nobody")],

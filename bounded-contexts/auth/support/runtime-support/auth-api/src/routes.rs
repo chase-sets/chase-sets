@@ -1,8 +1,9 @@
 //! The routes themselves: who may call each, and the read behind it.
-//! `session-routes.ts`, `passkey-routes.ts` and `social-login-routes.ts` in `support/api-support`.
+//! `session-routes.ts`, `passkey-routes.ts`, `password-routes.ts` and `social-login-routes.ts` in
+//! `support/api-support`.
 
 use crate::{
-    FORBIDDEN, NAME, SIGNED_OUT, passkeys,
+    FORBIDDEN, NAME, SIGNED_OUT, passkeys, passwords,
     providers::{self, Providers},
     sessions,
 };
@@ -11,13 +12,14 @@ use chase_sets_api_mounts::{
     Refusals, Rule, Subscription, Waits,
 };
 use chase_sets_event_store::Pool;
-use http::{Method, StatusCode};
-use serde_json::json;
+use http::{HeaderValue, Method, StatusCode, header};
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 const SESSIONS: &str = "/api/auth/sessions";
 const SESSION: &str = "/api/auth/sessions/{id}";
 const PASSKEYS: &str = "/api/auth/passkeys";
+const PASSWORD: &str = "/api/auth/password";
 pub const PROVIDERS: &str = "/api/auth/social/providers";
 
 /// What the sign-ins need. It is looked at behind the wait, and refused without a code, so no rule
@@ -123,6 +125,7 @@ pub static CONTEXT: Context = Context {
             read(SESSIONS, Waits::All),
             read(SESSION, Waits::On(&["auth-session-projection"])),
             read(PASSKEYS, Waits::On(&["auth-identity-user-projection"])),
+            read(PASSWORD, Waits::All),
             Rule {
                 method: Method::GET,
                 path: PROVIDERS,
@@ -183,8 +186,14 @@ impl Routes {
         }
         let caller = call.signed_in()?;
         let acting = acting.ok_or_else(|| Failed("a caller acts in no role".into()))?;
-        if rule.path == PASSKEYS {
-            return passkeys::own(&self.db, &self.providers, caller, &acting).await;
+        let (db, user) = (&self.db, &caller.user_id);
+        let is_own = acting.session_id.is_some();
+        match rule.path {
+            PASSKEYS if !is_own => return Ok(not_theirs(passkeys::OWN_SESSION)),
+            PASSKEYS => return Ok(theirs(passkeys::listed(db, &self.providers, user).await?)),
+            PASSWORD if !is_own => return Ok(not_theirs(passwords::OWN_SESSION)),
+            PASSWORD => return Ok(theirs(passwords::stands(db, user).await?)),
+            _ => {}
         }
         if !caller.may(NEEDED) {
             let body = json!({ "error": FORBIDDEN });
@@ -197,6 +206,26 @@ impl Routes {
             _ => Err(unhandled()),
         }
     }
+}
+
+/// What is told to a person's own session alone. No cache keeps it.
+fn theirs(told: Value) -> Answer {
+    unkept(Answer::ok(told))
+}
+
+/// To a guest or an agent, who have no session of a person's own.
+fn not_theirs(why: &'static str) -> Answer {
+    unkept(Answer::error(
+        StatusCode::FORBIDDEN,
+        "session_required",
+        why,
+    ))
+}
+
+fn unkept(mut answer: Answer) -> Answer {
+    let no_store = HeaderValue::from_static("no-store");
+    answer.headers.push((header::CACHE_CONTROL, no_store));
+    answer
 }
 
 fn unhandled() -> Failed {
@@ -277,19 +306,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_a_session_of_one_s_own_asks_for_passkeys() {
-        let mut rules = CONTEXT.mount.rules.iter();
-        let rule = rules.find(|rule| rule.path == PASSKEYS).unwrap();
-        let without = owner().map(|acting| Acting {
-            session_id: None,
-            ..acting
-        });
-        let told = answered(rule, &[NEEDED], without).await.unwrap();
-        assert_eq!(told.status, StatusCode::FORBIDDEN);
-        assert_eq!(told.body["error"]["code"], "session_required");
-        assert_eq!(told.headers.len(), 1);
-        assert_eq!(told.headers[0].1, "no-store");
-        assert!(answered(rule, &[], owner()).await.is_err());
-        assert!(answered(rule, &[], None).await.is_err());
+    async fn only_a_session_of_one_s_own_asks_for_passkeys_or_a_password() {
+        for path in [PASSKEYS, PASSWORD] {
+            let mut rules = CONTEXT.mount.rules.iter();
+            let rule = rules.find(|rule| rule.path == path).unwrap();
+            let without = owner().map(|acting| Acting {
+                session_id: None,
+                ..acting
+            });
+            let told = answered(rule, &[NEEDED], without).await.unwrap();
+            assert_eq!(told.status, StatusCode::FORBIDDEN);
+            assert_eq!(told.body["error"]["code"], "session_required");
+            assert_eq!(told.headers.len(), 1);
+            assert_eq!(told.headers[0].1, "no-store");
+            assert!(answered(rule, &[], owner()).await.is_err());
+            assert!(answered(rule, &[], None).await.is_err());
+        }
     }
 }

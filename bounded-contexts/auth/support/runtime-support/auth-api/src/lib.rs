@@ -8,6 +8,7 @@
 #[cfg(test)]
 mod incumbent_tests;
 mod passkeys;
+mod passwords;
 mod providers;
 mod routes;
 mod sessions;

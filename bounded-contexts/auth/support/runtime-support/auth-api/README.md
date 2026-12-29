@@ -1,7 +1,7 @@
 # Auth API
 
 Where a person is signed in and with what: the list of sign-ins, one of them, the passkeys of whoever
-asks, and which companies' logins are taken. They are for the
+asks, whether they have a password, and which companies' logins are taken. They are for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `auth`. Both read the same tables, so
 requests may be split between them. Nothing here writes.
@@ -11,6 +11,7 @@ requests may be split between them. Nothing here writes.
 | `GET /api/auth/sessions` | `sessions.rs` |
 | `GET /api/auth/sessions/{id}` | `sessions.rs` |
 | `GET /api/auth/passkeys` | `passkeys.rs` |
+| `GET /api/auth/password` | `passwords.rs` |
 | `GET /api/auth/social/providers` | `providers.rs` |
 
 The host relays the rest:
@@ -34,8 +35,8 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
    else is told of their own user's alone, under any account, and what they search for is not looked at.
    An agent is anybody else, whoever linked it.
 3. A sign-in of somebody else is 403 `authorization_forbidden`. One nobody has is 404 `not_found`.
-4. Passkeys are told to a person's own session, whatever its role, and only their own. A guest and an
-   agent are answered 403 `session_required`. Neither answer is kept by a cache.
+4. Passkeys, and whether there is a password, are told to a person's own session, whatever its role, and
+   only their own. A guest and an agent are answered 403 `session_required`. No cache keeps either answer.
 5. Which companies' logins are taken is open to everybody.
 
 ## Secrets and personal data
@@ -102,6 +103,7 @@ Also see that the environment has both the id and the secret of a company, or ne
    that was set aside for that, and a login that was linked by then, are not among the ways. When a login
    was linked is read as a UTC time with milliseconds, as Identity writes it. The TypeScript takes a time
    in other forms too; here such a login counts as one from before.
+10. A password is `active`, `needs-confirmation` once it was set aside, or `none`.
 
 ## Proof
 

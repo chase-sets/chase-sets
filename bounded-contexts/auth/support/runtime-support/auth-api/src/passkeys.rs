@@ -2,11 +2,10 @@
 
 use crate::providers::Providers;
 use chase_sets_api_mounts::{
-    Acting, Answer, Caller, Failed,
+    Failed,
     rows::{self, Bind},
 };
 use chase_sets_event_store::Pool;
-use http::{HeaderValue, StatusCode, header};
 use serde_json::{Map, Value, json};
 
 pub const OWN_SESSION: &str = "Only the person signed in can see or remove their passkeys.";
@@ -39,25 +38,9 @@ const LINKS: &str = "SELECT social_login_links AS links, \
             WHERE user_id = $1 AND ended_earlier) AS proven \
     FROM auth_identity_users WHERE user_id = $1";
 
-/// `GET /passkeys`, for a person's own session alone: not for a guest, nor for an agent.
-pub async fn own(
-    db: &Pool,
-    providers: &Providers,
-    caller: &Caller,
-    acting: &Acting,
-) -> Result<Answer, Failed> {
-    let mut answer = match acting.session_id {
-        Some(_) => Answer::ok(listed(db, providers, &caller.user_id).await?),
-        None => Answer::error(StatusCode::FORBIDDEN, "session_required", OWN_SESSION),
-    };
-    let no_store = HeaderValue::from_static("no-store");
-    answer.headers.push((header::CACHE_CONTROL, no_store));
-    Ok(answer)
-}
-
 /// `listOwnPasskeys`: with how they can sign in without any one of them. The one passkey that is
 /// their only way in cannot be removed.
-async fn listed(db: &Pool, providers: &Providers, user: &str) -> Result<Value, Failed> {
+pub async fn listed(db: &Pool, providers: &Providers, user: &str) -> Result<Value, Failed> {
     let items = rows::all(db, LISTED, &[Bind::Text(user)]).await?;
     let mut ways = vec![];
     if let Some(first) = items.first() {

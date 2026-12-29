@@ -5,6 +5,7 @@ import { sides } from "./databases";
 
 export const all = "/sessions";
 export const passkeys = "/passkeys";
+export const password = "/password";
 export const providers = "/social/providers";
 export const of = (sessionId: string) => `${all}/${sessionId}`;
 
@@ -183,6 +184,13 @@ export async function ownPasskeys(bench: Bench) {
   const fails = async (title: string) => {
     for (const side of sides) await compare.alone(title, side, at(passkeys, "owner"), "front", 500);
   };
+  const has = async (status: "active" | "needs-confirmation" | "none") => {
+    const { native } = await compare.same(`whether they have a password: ${status}`, 200, at(password, "owner"));
+    compare.note(
+      `whether they have a password: ${status}`,
+      native.text === `{"status":"${status}"}` ? null : native.text,
+    );
+  };
   const links = (value: unknown) =>
     everywhere("UPDATE auth_identity_users SET social_login_links = $2::jsonb WHERE user_id = $1", [
       user,
@@ -202,11 +210,13 @@ export async function ownPasskeys(bench: Bench) {
   await add(1);
   await add(90, { user_id: id("usr", 3) });
   await listed("a passkey and no other way", []);
+  await has("none");
   await everywhere(
     "INSERT INTO identity_password_credentials (credential_id, user_id, secret_hash) VALUES ('pwd_1', $1, $2)",
     [user, credential.password],
   );
   await listed("a password without an address to give it with", []);
+  await has("active");
   await everywhere(
     `INSERT INTO auth_identity_user_emails (email, user_id, contact_method_id, is_verified)
       VALUES ($2, $1, 'cnt_1', false)`,
@@ -219,6 +229,7 @@ export async function ownPasskeys(bench: Bench) {
     everywhere("UPDATE identity_password_credentials SET set_aside_at = $2 WHERE user_id = $1", [user, at]);
   await setAside("2026-12-01T00:00:00Z");
   await listed("a password that was set aside", ["magic-link"]);
+  await has("needs-confirmation");
   await setAside(null);
   await confirm(false);
   await everywhere("DELETE FROM identity_password_credentials WHERE user_id = $1");
@@ -332,13 +343,15 @@ export async function callers(bench: Bench) {
   ]);
   const { compare, at, fixture } = bench;
   // For a session of one's own alone, whatever its role may do.
-  for (const [name, { may }] of Object.entries(fixture.callers))
-    for (const method of ["GET", "HEAD"]) {
-      const isOwn = !name.includes("agent") && name !== "checkout guest";
-      const status = may === null ? 401 : isOwn ? 200 : 403;
-      await compare.same(`${method} ${passkeys} by ${name}`, status, at(passkeys, name as CallerName, { method }));
-    }
-  await compare.same("passkeys, to an agent that manages", 403, at(passkeys, "nobody", { headers: manages }));
+  for (const path of [passkeys, password]) {
+    for (const [name, { may }] of Object.entries(fixture.callers))
+      for (const method of ["GET", "HEAD"]) {
+        const isOwn = !name.includes("agent") && name !== "checkout guest";
+        const status = may === null ? 401 : isOwn ? 200 : 403;
+        await compare.same(`${method} ${path} by ${name}`, status, at(path, name as CallerName, { method }));
+      }
+    await compare.same(`${path}, to an agent that manages`, 403, at(path, "nobody", { headers: manages }));
+  }
   const refused = async (caller: CallerName, path: string) => {
     const { native } = await compare.same(`${path} refused to the ${caller}`, 403, at(path, caller));
     compare.note(`${path} refused to the ${caller}`, native.text === '{"error":"Forbidden."}' ? null : native.text);
