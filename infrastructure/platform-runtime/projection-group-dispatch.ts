@@ -16,11 +16,13 @@ import {
   refuseFailed,
   restingMember,
   UNVERIFIED,
+  whileHeld,
   writerReceiptCurrent,
   zeroMarkerMissing,
   type GroupBinding,
   type PassProgress,
   type ProjectionBinding,
+  type ScheduleHold,
 } from "./projection-dispatch";
 import { restingLines, type ProjectionRest } from "./projection-idle-check";
 import {
@@ -62,6 +64,8 @@ export function createGroupProjectionDispatch(
     port: GroupProjectionPort;
     publish: ReturnType<typeof createProjectionReceiptPublisher>;
     leaseHeld?: (signal: AbortSignal) => Promise<boolean>;
+    /** Present while the host schedules the group's passes itself. */
+    hold?: ScheduleHold;
     now?: () => number;
     host: Readonly<{
       build: string;
@@ -193,18 +197,22 @@ export function createGroupProjectionDispatch(
     return index < 0 ? refuse() : index;
   }
   async function execute(admission: Admission) {
-    const limit = deadlineSignal(PASS_LIMIT_MS);
+    let limit: ReturnType<typeof deadlineSignal> | undefined;
     const progress: PassProgress = { stage: "attest" };
+    const signal = AbortSignal.any([...(admission.signal ? [admission.signal] : []), drain.signal]);
     try {
-      return await executeWithin(admission, limit.signal, progress);
+      return await whileHeld(input.hold, signal, () => {
+        // The wait for a scheduled turn to end has a limit of its own.
+        limit = deadlineSignal(PASS_LIMIT_MS);
+        return executeWithin(admission, AbortSignal.any([signal, limit.signal]), progress);
+      });
     } catch (error) {
-      throw explainPassFailure(error, progress.stage, limit.signal.aborted);
+      throw explainPassFailure(error, progress.stage, limit?.signal.aborted ?? false);
     } finally {
-      limit.clear();
+      limit?.clear();
     }
   }
-  async function executeWithin(admission: Admission, limit: AbortSignal, progress: PassProgress) {
-    const signal = AbortSignal.any([...(admission.signal ? [admission.signal] : []), drain.signal, limit]);
+  async function executeWithin(admission: Admission, signal: AbortSignal, progress: PassProgress) {
     const selected = memberIndex(admission.checkpointKey);
     function check() {
       if (signal.aborted) refuse();
@@ -472,7 +480,7 @@ export function createGroupProjectionDispatch(
       if (exclusiveHeld) return Promise.reject<T>(new ProjectionDispatchBusyError());
       exclusiveHeld = true;
       const result = tail
-        .then(() => track(work))
+        .then(() => track(() => whileHeld(input.hold, drain.signal, work)))
         .finally(() => {
           exclusiveHeld = false;
         });

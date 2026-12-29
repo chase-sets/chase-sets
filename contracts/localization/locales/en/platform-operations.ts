@@ -97,7 +97,7 @@ export const platformOperationsEnglishTranslations = {
   "platformOperations.offerEconomics.cumulativeListingsCreated": "Cumulative listings created",
   "platformOperations.offerEconomics.cumulativeTradeCount": "Cumulative trades",
   "platformOperations.offerEconomics.description":
-    "The founders 0%-locked-fee cohort's listing volume, realized GMV share of the platform, and foregone-fee estimate against the published standard schedule -- the substantiation source for public campaign claims about fees (#4075).",
+    "What sellers with the locked 0% founders fee have listed and sold, their share of platform sales, and the fees given up compared with the standard schedule. Use these figures to back public claims about fees.",
   "platformOperations.offerEconomics.eyebrow": "Campaign Economics",
   "platformOperations.offerEconomics.foregoneFeeEstimate": "Foregone fee estimate",
   "platformOperations.offerEconomics.listingsCreated": "Listings created",
@@ -114,7 +114,7 @@ export const platformOperationsEnglishTranslations = {
   "platformOperations.offerEconomics.protectionReserveOverage": "Overage-funded",
   "platformOperations.offerEconomics.protectionReserveReversals": "Refund reversals",
   "platformOperations.offerEconomics.protectionReserveCoveredOrders": "Covered orders",
-  "platformOperations.offerEconomics.protectionReservePending": "Pending #4098",
+  "platformOperations.offerEconomics.protectionReservePending": "Not available yet",
   "platformOperations.offerEconomics.sellThroughEmptyDescription": "No locked listings in this window yet.",
   "platformOperations.offerEconomics.sellThroughEmptyTitle": "No sell-through data yet",
   "platformOperations.offerEconomics.sellThroughRate": "Cumulative sell-through",

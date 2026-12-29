@@ -52,7 +52,17 @@ pub enum ConnectionError {
     WrongCaLocation,
     UnavailableCa,
     InvalidCa,
+    /// The server answered that it has no such login or database, which no wait mends.
+    LoginRefused,
     ConnectionFailed,
+}
+
+/// `state`: the server's own answer, or None when there was none.
+fn failed(state: Option<&str>) -> ConnectionError {
+    match state {
+        Some(state) if state.starts_with("28") || state == "3D000" => ConnectionError::LoginRefused,
+        _ => ConnectionError::ConnectionFailed,
+    }
 }
 
 /// `preview` is the release's preview Postgres host under a preview deployment
@@ -256,7 +266,7 @@ async fn open(
     let (client, driver) = cfg
         .connect(transport(&trust.ca)?)
         .await
-        .map_err(|_| ConnectionError::ConnectionFailed)?;
+        .map_err(|error| failed(error.code().map(|state| state.code())))?;
     Ok((ManagedClient(client), async move {
         driver.await.map_err(|_| ConnectionError::ConnectionFailed)
     }))
@@ -265,6 +275,17 @@ async fn open(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_login_is_told_from_a_server_that_cannot_answer_now() {
+        for state in ["28P01", "28000", "3D000"] {
+            assert_eq!(failed(Some(state)), ConnectionError::LoginRefused);
+        }
+        // Starting up, too many connections, and no answer at all.
+        for state in [Some("57P03"), Some("53300"), None] {
+            assert_eq!(failed(state), ConnectionError::ConnectionFailed);
+        }
+    }
 
     fn target(ca: &Path) -> String {
         let mut url = Url::parse("postgresql://reader:fixture@localhost:5544/discovery").unwrap();

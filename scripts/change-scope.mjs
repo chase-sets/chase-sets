@@ -539,6 +539,7 @@ export const categoryHostImageCrates = Object.freeze([
   "infrastructure/platform-policy/native-fresh-window",
   "infrastructure/platform-policy/native-projection-runner",
   "infrastructure/platform-runtime/native",
+  "infrastructure/platform-runtime/native-projection-schedule",
   "deployables/platform-worker/native",
   "infrastructure/ses-email/native",
   "infrastructure/stripe-connect/native",
@@ -547,6 +548,7 @@ export const categoryHostImageCrates = Object.freeze([
 // closure adds to the ones above.
 export const apiHostImageCrates = Object.freeze([
   "bounded-contexts/auth/support/auth-support/request-actor",
+  "bounded-contexts/catalog/features/reference-data/api/set-keys-native",
   "bounded-contexts/catalog/support/authoring-support/catalog-api",
   "bounded-contexts/catalog/support/request-support/product-selection",
   "bounded-contexts/channels/features/connections/api/channels-api",

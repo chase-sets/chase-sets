@@ -10,6 +10,7 @@ chase-sets-catalog-admin-item-runner = { path = "../../../features/catalog-items
 chase-sets-catalog-authoring-jobs-runner = { path = "../bulk-authoring-jobs-runner", features = ["native-postgres"] }
 chase-sets-catalog-product-contents-runner = { path = "../../../features/product-contents/read-model/product-contents-runner" }
 chase-sets-catalog-product-selection = { path = "../../request-support/product-selection" }
+chase-sets-catalog-set-keys = { path = "../../../features/reference-data/api/set-keys-native" }
 chase-sets-event-store = { path = "../../../../../infrastructure/event-core-postgres/native-event-store" }
 chase-sets-projection-runner = { path = "../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 http = "1"
@@ -19,6 +20,7 @@ icu_locale_core = "2.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.11"
+tokio = { version = "1", features = ["time"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt"] }

@@ -444,6 +444,7 @@
     "out_of_stock": "None were left in stock.",
     "photos_required": "It needs photos before it can go on sale at this price.",
     "certification_number": "It needs its certification number before it can go on sale.",
+    "certification_wrong": "The certification number on this stock doesn’t fit its grading company, so we can’t make a listing from it. Take it out of your stock, then add it again with the right number.",
     "item_gone": "It’s no longer in your inventory.",
     "unexpected": "Something went wrong on our side. Work out prices again to retry.",
     "unexpected_draft": "Something went wrong on our side. Its listing is saved as a draft, so you can finish it there.",
@@ -957,6 +958,7 @@
     "update": "Update quantity",
     "fee": "Marketplace Checkout Fee",
     "wallet_used": "Wallet balance used",
+    "moved_on": "Your cart changed after you opened this page. It’s up to date now. Check the items and costs, then press Check out again.",
     "unconfirmed": "We couldn’t confirm your last change. Refresh your cart, then check out."
   },
   "checkout": {
@@ -1520,7 +1522,8 @@
     "add_for": "Add {buyer}'s offer for {title} to the Sell List",
     "decline_for": "Decline {buyer}'s offer for {title}",
     "open_for": "Open {buyer}'s offer for {title}",
-    "rating": "{rating} out of 5 from {reviews} reviews",
+    "rating_one": "{rating} out of 5 from {count} review",
+    "rating_other": "{rating} out of 5 from {count} reviews",
     "new_buyer": "New",
     "seller_terms": "Seller terms",
     "limit_title": "You're at your open order limit",

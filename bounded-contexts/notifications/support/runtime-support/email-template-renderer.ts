@@ -95,6 +95,19 @@ function renderPlatformEmailBodyLines(message: TransactionalEmailMessage): reado
     ];
   }
 
+  if (message.templateId === "auth_sign_in_method_changed") {
+    return [
+      String(message.templateData.headline ?? ""),
+      "If this was you, you don't need to do anything.",
+      "If it wasn't you, someone else may be able to sign in to your account. Set a new password, which signs out every other browser, and remove any passkey you don't recognize:",
+      String(message.templateData.securityLink ?? ""),
+      "",
+      "If you can't sign in, ask for an email link on the sign-in page. If you need help, contact support@chasesets.com.",
+      "",
+      "Chase Sets",
+    ];
+  }
+
   if (message.templateId === "waitlist_signup_confirmation") {
     return [
       String(message.templateData.headline ?? "You are on the Chase Sets early access list."),

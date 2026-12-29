@@ -1389,7 +1389,7 @@ pub fn ResultCard<'a>(
     from: &'a str,
 ) -> impl Render {
     let card = &item.card;
-    let href = market_route(item, terms, Market::Buy);
+    let href = market_route(item, terms, terms.activity.leads_to());
     let identity = identity(t, card);
     let image = similar_image(card);
     let cue = item.language_code.as_deref().filter(|c| !c.is_empty() && *c != "en").map(|c| language(t, c));
@@ -1441,8 +1441,9 @@ pub fn ResultCard<'a>(
 }
 
 /// A result's market (`applyDiscoverySearchPatch`'s part of the card): its lowest price when it
-/// has listings, the market intents (Buy, Sell and Watch in that order on every card; none is
-/// filled, since every card has them), and Add to List
+/// has listings, the market intents (Buy, Sell and Watch in that order on every card, or Sell
+/// before Buy where the results are for selling; the first is outlined and none is filled, since
+/// every card has them), and Add to List
 /// (`prepare-saved-list`). Add to List posts the item's address as the search's option filters
 /// make it, and `from`, the search page it is on; with a script its answer is the dialog
 /// (`saving::save`). Its own element, by the item, so the results' live stream can draw it again;
@@ -1461,24 +1462,34 @@ pub fn ResultMarket<'a>(t: SearchMsg, i: ItemMsg, item: &'a SearchItem, terms: &
         .as_ref()
         .filter(|_| listings > 0)
         .and_then(|m| Some(display_money(t, m.lowest_price_amount.as_deref()?, m.lowest_price_currency_code.as_deref()?)));
-    let (buy, sell, watch) = (
-        market_route(item, terms, Market::Buy),
-        market_route(item, terms, Market::Sell),
-        market_route(item, terms, Market::Watch),
-    );
+    let selling = terms.activity.leads_to() == Market::Sell;
+    let mut intents = [
+        (Market::Buy, t.page_buy(), t.page_buy_intent()),
+        (Market::Sell, t.page_sell(), t.page_sell_intent()),
+        (Market::Watch, t.page_watch(), t.page_watch_intent()),
+    ];
+    if selling {
+        intents.swap(0, 1);
+    }
+    // The price is what sellers ask. To someone selling it must not read as what they would get.
+    let whose = if selling { t.page_for_sale_from() } else { t.page_from() };
     html! {
         <div id={ResultMarketId(&card.catalog_item_id)} class={MarketPart}>
             if let Some(price) = &price {
-                <p class={Price}><span class={Muted}>{t.page_from()}" "</span><span class={Strong}>{price}</span></p>
+                <p class={Price}><span class={Muted}>{whose}" "</span><span class={Strong}>{price}</span></p>
             } else {
                 <p class={Unavailable} role="status">{t.page_no_active_listings()}</p>
             }
             <div class={Intents}>
-                <a class={outline()} href={&buy} aria-label={t.page_buy()}>
-                    {t.page_buy_intent()}
-                </a>
-                <a class={ghost()} href={&sell} aria-label={t.page_sell()}>{t.page_sell_intent()}</a>
-                <a class={ghost()} href={&watch} aria-label={t.page_watch()}>{t.page_watch_intent()}</a>
+                for (n, (market, label, words)) in intents.into_iter().enumerate() {
+                    <a
+                        class={if n == 0 { outline() } else { ghost() }}
+                        href={market_route(item, terms, market)}
+                        aria-label={label}
+                    >
+                        {words}
+                    </a>
+                }
                 <SaveItem i={i} identity={&identity} action={&save} address={&address} from={from} />
             </div>
         </div>

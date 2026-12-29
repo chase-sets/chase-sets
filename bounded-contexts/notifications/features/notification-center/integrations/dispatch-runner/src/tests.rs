@@ -336,6 +336,11 @@ fn every_template_writes_the_incumbent_s_lines() {
             "Use this secure link to save your guest checkout order to your Chase Sets account:|||This link expires soon. If you did not request this email, you can ignore it.",
         ),
         (
+            "auth_sign_in_method_changed",
+            json!({ "headline": "H", "securityLink": "https://x.test/s" }),
+            "H|If this was you, you don't need to do anything.|If it wasn't you, someone else may be able to sign in to your account. Set a new password, which signs out every other browser, and remove any passkey you don't recognize:|https://x.test/s||If you can't sign in, ask for an email link on the sign-in page. If you need help, contact support@chasesets.com.",
+        ),
+        (
             "waitlist_signup_confirmation",
             json!({ "intro": "" }),
             "You are on the Chase Sets early access list.||We will send launch updates and beta invites as access opens.",
@@ -580,8 +585,8 @@ fn the_incumbent_s_code_is_unchanged() {
         (
             "the templates",
             renderer.as_str(),
-            9099,
-            0x3dab_3037_5cca_fb1a,
+            9693,
+            0xbdc0_b18b_433f_2d64,
         ),
         ("the report", report.as_str(), 4025, 0x8c50_ab60_5d90_41b7),
         (

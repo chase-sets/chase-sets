@@ -3,7 +3,7 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.admin.allRoles": "All roles",
   "publicPresence.admin.applyFilters": "Apply filters",
   "publicPresence.admin.campaignAnalytics.admissionBar.description":
-    "Recorded in advance (m104 #4061): the wave-1 pass/fail threshold that turns campaign success into a measurement.",
+    "The result the first invitation wave has to reach, set before the campaign began.",
   "publicPresence.admin.campaignAnalytics.admissionBar.progressValue": "{count} of {goal}",
   "publicPresence.admin.campaignAnalytics.admissionBar.qualifiedSellers": "Qualified sellers",
   "publicPresence.admin.campaignAnalytics.admissionBar.status.admitted": "Wave 1 bar met",

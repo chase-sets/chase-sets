@@ -2,6 +2,7 @@ import {
   loadSubscriptionWriterReceipt,
   restoreZeroSubscriptionRecoveryMarker,
   type ContextProjectionGroup,
+  type ContextProjectionGroupStatus,
   type RefreshedContextProjectionGroupStatus,
 } from "@chase-sets/bounded-context-runtime";
 import type { createProjectionReceiptPublisher } from "./control-plane";
@@ -99,7 +100,8 @@ export function refuseFailed(reply: Extract<HostRefusal, { kind: "failed" }>): n
 }
 
 // One pass, including queue-free preflight, socket IPC (160 s) and durable
-// readback. Two serialized passes fit a 330 s delegated wake claim.
+// readback. Two serialized passes fit a 330 s delegated wake claim, unless they first wait for
+// the native schedule's turn (60 s at most each); then the claim can lapse and is taken again.
 const PASS_LIMIT_MS = 165_000;
 
 // Every host pass opens three direct database sessions, so a poll that finds the
@@ -303,11 +305,45 @@ export function restingMember(
   };
 }
 
+/**
+ * A natively hosted group's rebuild has replayed everything but cannot complete while a
+ * stream is blocked. Its other streams are current up to `status`, and each further
+ * recovery applies what arrived since, as the TypeScript runner does in that state.
+ */
+export class ProjectionRebuildBlockedError extends Error {
+  constructor(readonly status: ContextProjectionGroupStatus) {
+    super("Native projection group rebuild cannot complete with blocked streams; retry them.");
+    this.name = "ProjectionRebuildBlockedError";
+  }
+}
+
 // Local admission pressure, not a host outcome: callers defer without charging.
 export class ProjectionDispatchBusyError extends Error {
   constructor() {
     super("Projection dispatch busy; a pass is already queued.");
     this.name = "ProjectionDispatchBusyError";
+  }
+}
+
+/**
+ * Keeps the native host's own schedule away from a group until the returned function is
+ * called. Undefined while the schedule cannot let go of it.
+ */
+export type ScheduleHold = (signal: AbortSignal) => Promise<(() => void) | undefined>;
+
+/** Runs `work` while the host's schedule, if it has one, leaves the group alone. */
+export async function whileHeld<T>(
+  hold: ScheduleHold | undefined,
+  signal: AbortSignal,
+  work: () => Promise<T>,
+): Promise<T> {
+  if (!hold) return work();
+  const release = await hold(signal);
+  if (!release) throw new ProjectionDispatchBusyError();
+  try {
+    return await work();
+  } finally {
+    release();
   }
 }
 
@@ -323,6 +359,8 @@ export function createProjectionDispatch(
      * to be refused.
      */
     leaseHeld?: (signal: AbortSignal) => Promise<boolean>;
+    /** Present while the host schedules the group's passes itself. */
+    hold?: ScheduleHold;
     /** Monotonic milliseconds; defaults to performance.now(). */
     now?: () => number;
     /**
@@ -448,18 +486,22 @@ export function createProjectionDispatch(
     checkpointKey?: string;
   }>;
   async function execute(admission: Admission) {
-    const limit = deadlineSignal(PASS_LIMIT_MS);
+    let limit: ReturnType<typeof deadlineSignal> | undefined;
     const progress: PassProgress = { stage: "attest" };
+    const signal = AbortSignal.any([...(admission.signal ? [admission.signal] : []), drain.signal]);
     try {
-      return await executeWithin(admission, limit.signal, progress);
+      return await whileHeld(input.hold, signal, () => {
+        // The wait for a scheduled turn to end has a limit of its own.
+        limit = deadlineSignal(PASS_LIMIT_MS);
+        return executeWithin(admission, AbortSignal.any([signal, limit.signal]), progress);
+      });
     } catch (error) {
-      throw explainPassFailure(error, progress.stage, limit.signal.aborted);
+      throw explainPassFailure(error, progress.stage, limit?.signal.aborted ?? false);
     } finally {
-      limit.clear();
+      limit?.clear();
     }
   }
-  async function executeWithin(admission: Admission, limit: AbortSignal, progress: PassProgress) {
-    const signal = AbortSignal.any([...(admission.signal ? [admission.signal] : []), drain.signal, limit]);
+  async function executeWithin(admission: Admission, signal: AbortSignal, progress: PassProgress) {
     if (admission.checkpointKey !== undefined && admission.checkpointKey !== binding.checkpointKey) refuse();
     function check() {
       if (signal.aborted) refuse();
@@ -723,7 +765,7 @@ export function createProjectionDispatch(
       if (exclusiveHeld) return Promise.reject<T>(new ProjectionDispatchBusyError());
       exclusiveHeld = true;
       const result = tail
-        .then(() => track(work))
+        .then(() => track(() => whileHeld(input.hold, drain.signal, work)))
         .finally(() => {
           exclusiveHeld = false;
         });

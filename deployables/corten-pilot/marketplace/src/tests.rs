@@ -234,6 +234,13 @@ fn listings(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: &
                 "Listing evidence is incomplete for the active policy.",
             ));
         }
+        if listing["inventoryItemId"] == "inv_slab" {
+            return Some(refusal(
+                StatusCode::CONFLICT,
+                "listing_certification_number_required",
+                "Add a certification number before publishing this Listing.",
+            ));
+        }
         listing["published"] = json!(true);
         listing["publishedWith"] = sent["feeQuoteFingerprint"].clone();
         return Some(committed(StatusCode::OK, "marketplace", "31", json!({ "listingId": id, "version": 2 })));
@@ -5057,6 +5064,8 @@ fn unlisted_stock_api(session: &str, method: &Method, uri: &Uri, body: &str) -> 
                     item("inv_8".into(), "Card 8", Some("4.50"), Some("out-of-stock"), None),
                     item("inv_9".into(), "Card 9", Some("4.50"), Some("inventory-item-not-found"), None),
                     item("inv_10".into(), "Card 10", Some("4.50"), Some("unexpected-error"), Some("lst_draft_too")),
+                    item("inv_11".into(), "Card 11", Some("4.50"), Some("certification-number-required"), Some("lst_graded")),
+                    item("inv_12".into(), "Card 12", Some("4.50"), Some("certification-number-invalid"), None),
                 ]
             }
             _ => vec![],
@@ -5985,6 +5994,10 @@ async fn delivered_cart_is_one_private_read_bound_to_the_presented_cart_and_deci
     assert_eq!(started["source"]["readinessSourceRevision"], "cr_rev");
 }
 
+/// What the cart says when Check out was pressed on an older one. The page shows the cart as it is now.
+const CART_IS_FRESH: &str =
+    "Your cart changed after you opened this page. It’s up to date now. Check the items and costs, then press Check out again.";
+
 #[tokio::test]
 async fn delivered_cart_never_patches_another_revision_or_starts_a_stale_choice() {
     let pilot = Pilot::new().await;
@@ -5993,11 +6006,12 @@ async fn delivered_cart_never_patches_another_revision_or_starts_a_stale_choice(
         req.headers_mut().insert("corten", "action".parse().unwrap());
         let (status, _, patch) = pilot.send(req).await;
         assert_eq!(status, StatusCode::OK);
-        assert!(patch.contains("Your cart changed") && !patch.contains("$463.99"));
+        assert!(patch.contains("Your cart changed. Compare again to see the latest items and costs."), "{patch}");
+        assert!(patch.contains("Compare delivered costs") && !patch.contains("$463.99"), "beside its link: {patch}");
     }
     let (status, _, html) = pilot.send(post(CHECK_OUT, "delivered", &format!("{DECLINED}&snapshot=old"), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(html.contains("Your cart changed"));
+    assert!(text(&html).contains(CART_IS_FRESH) && !html.contains("Compare again"), "{html}");
     assert_eq!(checkout_calls(&pilot).len(), 1);
     assert!(html.contains("Compare delivered costs") && html.contains(r#"href="/account/cart/delivered#cart-costs""#));
     for session in ["mismatched", "wrong_revision", "missing_switch"] {
@@ -6016,7 +6030,7 @@ async fn a_changed_cart_after_merge_can_check_out_again_without_the_stale_quote(
     let cookie = "chase_sets_session=delivered; chase_sets_anonymous_cart=anon_lines";
     let (status, _, html) = pilot.send(visitor_post(CHECK_OUT, Some(cookie), &format!("{DECLINED}&snapshot=before_merge"))).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(html.contains("Your cart changed"));
+    assert!(text(&html).contains(CART_IS_FRESH) && !html.contains("Compare again"), "{html}");
     assert!(html.contains("Compare delivered costs") && !html.contains("data-corten-read-again"));
     let forms = checkout_forms(&html);
     assert_eq!(forms.len(), 1);
@@ -10645,7 +10659,7 @@ async fn search_counts_agree_in_the_results_and_filter_sheet() {
 async fn search_sends_its_terms_and_draws_results_filters_and_load_more() {
     let pilot = Pilot::new().await;
     let address =
-        "/search?q=pika&priceMin=12.5&priceMax=01&inStock=true&marketActivity=offers&dimension.dim_grade=chc_10&sort=newest";
+        "/search?q=pika&priceMin=12.5&priceMax=01&inStock=true&marketActivity=listings&dimension.dim_grade=chc_10&sort=newest";
     let (status, _, html) = pilot.send(get(address, None)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let read = search_reads(&pilot).pop().unwrap();
@@ -10653,7 +10667,7 @@ async fn search_sends_its_terms_and_draws_results_filters_and_load_more() {
         ("search", "pika"),
         ("priceMin", "12.5"),
         ("inStock", "true"),
-        ("marketActivity", "offers"),
+        ("marketActivity", "listings"),
         ("sort", "newest"),
         ("limit", "24"),
         ("includeTotal", "true"),
@@ -10706,7 +10720,7 @@ async fn search_sends_its_terms_and_draws_results_filters_and_load_more() {
     assert!(html.contains("Minimum price: $12.50"), "{html}");
     assert!(
         html.contains(
-            r#"href="/search?q=pika&amp;marketActivity=offers&amp;priceMin=12.5&amp;sort=newest&amp;dimension.dim_grade=chc_10""#
+            r#"href="/search?q=pika&amp;marketActivity=listings&amp;priceMin=12.5&amp;sort=newest&amp;dimension.dim_grade=chc_10""#
         ),
         "the in-stock chip: {html}"
     );
@@ -10719,14 +10733,14 @@ async fn search_sends_its_terms_and_draws_results_filters_and_load_more() {
     );
     for field in [
         r#"<input type="hidden" name="q" value="pika">"#,
-        r#"<input type="hidden" name="marketActivity" value="offers">"#,
+        r#"<input type="hidden" name="marketActivity" value="listings">"#,
         r#"<input type="hidden" name="dimension.dim_grade" value="chc_10">"#,
         r#"<input type="hidden" name="more" value="24">"#,
         r#"<input type="hidden" name="cursor" value="c1">"#,
     ] {
         assert!(html.contains(field), "{field}: {html}");
     }
-    let more = "/search?q=pika&marketActivity=offers&priceMin=12.5&inStock=true&sort=newest&dimension.dim_grade=chc_10&more=24&cursor=c1";
+    let more = "/search?q=pika&marketActivity=listings&priceMin=12.5&inStock=true&sort=newest&dimension.dim_grade=chc_10&more=24&cursor=c1";
     let (status, _, html) = pilot.send(get(more, None)).await;
     assert_eq!(status, StatusCode::OK);
     let read = search_reads(&pilot).pop().unwrap();
@@ -10739,10 +10753,117 @@ async fn search_sends_its_terms_and_draws_results_filters_and_load_more() {
     );
     // The canonical address leaves Load more out.
     assert!(
-        html.contains(r#"<link rel="canonical" href="http://localhost:7753/search?q=pika&amp;marketActivity=offers"#),
+        html.contains(r#"<link rel="canonical" href="http://localhost:7753/search?q=pika&amp;marketActivity=listings"#),
         "{html}"
     );
     assert!(!html.contains(r#"more=24" data-corten-head"#), "{html}");
+}
+
+/// A count of one is said as one, and any other count as before.
+#[test]
+fn a_count_of_one_is_said_as_one() {
+    use crate::text::*;
+    let (account, channels, inventory) = (AccountMsg::default(), ChannelsMsg::default(), InventoryMsg::default());
+    let (repricing, search, shipments) = (RepricingMsg::default(), SearchMsg::default(), ShipmentsMsg::default());
+    let (turnaround, pilot) = (TurnaroundMsg::default(), Pilot::default());
+    let said = |count: u64| {
+        [
+            shipments.slip_ready_to_print(count).to_string(),
+            account.page_browse_active_listings(count).to_string(),
+            channels.publication_review_count(count).to_string(),
+            inventory.item_expires_in_hours(count).to_string(),
+            inventory.item_expires_in_minutes(count).to_string(),
+            repricing.editor_preview_completed(repricing_msg::EditorPreviewCompleted { time: "today", count }).to_string(),
+            repricing.body_condition_competing_listing_count_at_least(count).to_string(),
+            repricing.activity_frozen(count).to_string(),
+            search
+                .set_browse_card_list_description(search_msg::SetBrowseCardListDescription { name: "Alpha", count })
+                .to_string(),
+            turnaround.hop_days(turnaround_msg::HopDays { days: "3.5", count }).to_string(),
+            pilot.offer_matches_rating(pilot::OfferMatchesRating { rating: "4.0", count }).to_string(),
+        ]
+    };
+    assert_eq!(
+        said(1),
+        [
+            "1 packing slip ready to print.",
+            "Browse 1 active marketplace listing.",
+            "1 detail to match",
+            "Expires in 1 hour",
+            "Expires in 1 minute",
+            "Previewed today over 1 listing",
+            "At least 1 competing listing",
+            "Prices held \u{b7} 1 listing",
+            "Browse the Alpha card list \u{2014} 1 card cataloged.",
+            "3.5 days median, from 1 match",
+            "4.0 out of 5 from 1 review",
+        ]
+    );
+    assert_eq!(said(0)[0], "0 packing slips ready to print.");
+    assert_eq!(said(2)[3], "Expires in 2 hours");
+    assert_eq!(said(1200)[7], "Prices held \u{b7} 1,200 listings");
+}
+
+/// One result's tile.
+fn result_tile(html: &str, n: usize) -> &str {
+    let at = html.find(&format!(r#"<li id="result-{n}""#)).unwrap_or_else(|| panic!("result {n}: {html}"));
+    &html[at..at + html[at..].find("</li>").unwrap()]
+}
+
+/// The result's market links in their order: the words, the address and whether it is the outlined one.
+fn market_links(tile: &str) -> Vec<(String, String, bool)> {
+    let intents = &tile[tile.find("search-page__intents").expect("the market links")..];
+    let intents = &intents[..intents.find("<form").unwrap()];
+    intents
+        .split("<a ")
+        .skip(1)
+        .map(|link| {
+            let href = link.split(r#"href=""#).nth(1).unwrap().split('"').next().unwrap().to_owned();
+            (text(&format!("<a {link}")).trim().to_owned(), href, link.contains("button__outline"))
+        })
+        .collect()
+}
+
+/// Browse with open offers is for selling: each result opens on its Sell side and leads with Sell, and the
+/// asking price says whose price it is. It stays so in the rows Load more adds and in a live redraw.
+#[tokio::test]
+async fn results_with_open_offers_lead_with_selling_and_no_other_search_does() {
+    let pilot = Pilot::new().await;
+    let led =
+        |tile: &str| -> Vec<(String, bool)> { market_links(tile).into_iter().map(|(words, _, lead)| (words, lead)).collect() };
+    let order =
+        |words: [&str; 3]| -> Vec<(String, bool)> { words.iter().enumerate().map(|(n, w)| (w.to_string(), n == 0)).collect() };
+    let selling = |tile: &str, n: usize| {
+        let sell = format!("/items/card-{n}?market=sell");
+        assert_eq!(tile.matches(&format!(r#"href="{sell}""#)).count(), 3, "its picture, its title and Sell: {tile}");
+        assert_eq!(led(tile), order(["Sell", "Buy", "Watch"]), "{tile}");
+        assert_eq!(market_links(tile)[1].1, format!("/items/card-{n}"), "{tile}");
+    };
+    let (status, _, html) = pilot.send(get("/search?marketActivity=offers", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    for n in [1, 2] {
+        selling(result_tile(&html, n), n);
+    }
+    assert!(text(result_tile(&html, 1)).contains("For sale from $389.00"), "{html}");
+    assert!(text(result_tile(&html, 2)).contains("No active listings"), "{html}");
+
+    let (status, _, more) = pilot.send(get_patch("/search?marketActivity=offers&more=24&cursor=c1")).await;
+    assert_eq!(status, StatusCode::OK);
+    selling(result_tile(&more, 25), 25);
+
+    let src = html.split(r#"<corten-live src=""#).nth(1).and_then(|s| s.split('"').next()).expect("the results' stream");
+    let events = pilot.events(get(&src.replace("&amp;", "&"), None), 1).await;
+    let drawn = &events[0].2;
+    assert_eq!(led(drawn), order(["Sell", "Buy", "Watch"]), "{drawn}");
+    assert!(text(drawn).contains("For sale from $389.00"), "{drawn}");
+
+    for address in ["/search", "/search?marketActivity=any", "/search?marketActivity=listings", "/categories/singles-x1"] {
+        let (_, _, html) = pilot.send(get(address, None)).await;
+        let tile = result_tile(&html, 1);
+        assert_eq!(tile.matches(r#"href="/items/card-1""#).count(), 3, "{address}: {tile}");
+        assert_eq!(led(tile), order(["Buy", "Sell", "Watch"]), "{address}");
+        assert!(text(tile).contains("From $389.00") && !text(tile).contains("For sale"), "{address}: {tile}");
+    }
 }
 
 /// A GET as the runtime sends a `data-patch` form's (`corten: action`).
@@ -13224,6 +13345,9 @@ async fn the_packing_slips_print_each_shipment_named_once_in_the_format_chosen()
     assert_eq!(html.matches("ORD-D116ACF7</th>").count(), 2, "{html}");
     assert!(shown.contains("Packing slips do not include prices or payment details."), "{shown}");
     assert!(!shown.contains('$'), "the postage each shipment carries is not on its slip: {shown}");
+    let one = "/account/sales/shipments/packing-slips?shipmentIds=shp_done";
+    let shown = text(&pilot.send(get(one, Some("shipper"))).await.2);
+    assert!(shown.contains("Seller Packing slips 1 packing slip ready to print. Format"), "{shown}");
     // A slip without its addresses has no Ship from, and its Ship to is empty, as marketplace's.
     assert_eq!(shown.matches("Ship from").count(), 1, "{shown}");
     assert_eq!(html.matches("data-packing-slip-page").count(), 2, "{html}");
@@ -17348,6 +17472,13 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
             if sent["priceAmount"] == "1.00" {
                 return Some(refusal(StatusCode::BAD_REQUEST, "command-rejected", "Listing price is below the marketplace minimum."));
             }
+        if sent["inventoryItemId"] == "inv_misnumbered" {
+            return Some(refusal(
+                StatusCode::BAD_REQUEST,
+                "listing_certification_number_invalid",
+                "Enter a certification number in the format Chase Sets accepts for this grading company.",
+            ));
+        }
             let id = sent["listingIdOverride"].as_str().unwrap_or("lst_new").to_owned();
             let mut record = sent;
             record["photos"] = json!(photos);
@@ -17982,6 +18113,37 @@ async fn publish_goes_to_the_listing_says_when_evidence_blocks_it_and_keeps_a_re
     assert!(page.contains("The listing was saved as a draft and not published. Open the draft"), "{page}");
     assert!(html.contains(r#"href="/account/listings/lst_2b6f3c1e4d2a4b8e9f001234567890ab""#), "{html}");
 }
+
+/// Graded stock may be added without its certification number: its listing is a draft that asks for
+/// it, whichever button made it.
+#[tokio::test]
+async fn a_graded_card_without_its_number_becomes_a_draft_that_asks_for_it() {
+    let pilot = Pilot::new().await;
+    for (attempt, intent, event) in [
+        (ATTEMPT, "create-listing", ""),
+        ("1b6f3c1e-4d2a-4b8e-9f00-1234567890ab", "create-and-publish-listing", "evidenceEvent=publication_blocked&"),
+    ] {
+        let form = inventory_create(attempt, intent, "inv_slab", "45.00");
+        let (status, headers, html) = pilot.send(post_multipart(LISTING_NEW, "lister", &form, &[])).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{intent}: {html}");
+        let id = crate::listing::listing_id(attempt).unwrap();
+        let to = headers[header::LOCATION].to_str().unwrap();
+        assert!(to.starts_with(&format!("/account/listings/{id}?{event}afterWrite=")), "{to}");
+    }
+    let (_, _, html) = pilot.send(get("/account/listings/lst_graded?evidenceEvent=publication_blocked", Some("lister"))).await;
+    assert!(html.contains(r##"<a href="#certification-form">Add the certification number</a>"##), "{html}");
+
+    // A number that is wrong on the stock makes no listing, and this form has no field for it.
+    let form = inventory_create("2b6f3c1e-4d2a-4b8e-9f00-1234567890ab", "create-listing", "inv_misnumbered", "45.00");
+    let (status, _, html) = pilot.send(post_multipart(LISTING_NEW, "lister", &form, &[])).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    let page = text(&html);
+    assert!(page.contains(WRONG_NUMBER) && !page.contains("Enter a certification number"), "{page}");
+}
+
+/// A certification number is part of the stock it was added with, so it is put right there.
+const WRONG_NUMBER: &str = "The certification number on this stock doesn’t fit its grading company, so we can’t make a \
+                            listing from it. Take it out of your stock, then add it again with the right number.";
 
 #[tokio::test]
 async fn a_catalog_product_ensures_its_listing_stock_and_creates_from_its_snapshot() {
@@ -44069,6 +44231,10 @@ async fn unlisted_stock_too_old_done_or_only_to_look_at() {
         html.contains(r#"href="/account/listings/lst_draft""#) && html.contains(r#"/account/inventory/items/inv_8""#),
         "{html}"
     );
+    // A graded card without its number has a draft to type it on. One whose number is wrong has none.
+    let required = "It needs its certification number before it can go on sale. Finish this listing";
+    assert!(words.contains(required) && html.contains(r#"href="/account/listings/lst_graded""#), "{words}");
+    assert!(words.contains(WRONG_NUMBER) && html.contains(r#"/account/inventory/items/inv_12""#), "{words}");
     assert!(!html.contains(r#"name="price""#), "{html}");
 
     let (_, _, html) = pilot.send(get(UNLISTED, Some("unlisted_none"))).await;
