@@ -9,7 +9,10 @@ use crate::{
     mutations::{self, Adding, Making, Step, Stop, Work, event},
     receipt_cost::Cost,
     receipts,
-    reductions::{self, COLLISION, NO_REASON, OFFLINE, Reduced, Reduction, reduce},
+    reductions::{
+        self, COLLISION, MOST, NO_REASON, NOT_VALID, OFFLINE, Reduced, Reduction, needs_reason,
+        reduce,
+    },
     refused,
     stock::{self, Stock},
 };
@@ -32,18 +35,8 @@ const FIELDS: [&str; 9] = [
     "acquisitionOccurredAt",
 ];
 /// `inventoryCallerSelectableAdjustmentReasons`
-pub const REASONS: [&str; 7] = [
-    OFFLINE,
-    "damaged",
-    "lost",
-    "found",
-    CORRECTION,
-    "intake",
-    "return-restocked",
-];
+pub const REASONS: [&str; 6] = [OFFLINE, "damaged", "lost", "found", CORRECTION, "intake"];
 const CORRECTION: &str = "correction";
-/// `inventory_items.total_quantity` holds no more.
-const MOST: i64 = i32::MAX as i64;
 
 pub const ADJUSTED: &str = "inventory.item.adjusted";
 
@@ -54,7 +47,6 @@ pub const NOT_LESS: &str = "You can only do this when you're taking stock away."
 pub const NOT_SOLD: &str = "Choose Sold outside Chase Sets to keep this sale.";
 
 pub const NOT_WHOLE: &str = "Inventory mutation quantity must be a safe integer.";
-pub const NOT_VALID: &str = "Inventory mutation quantity is invalid.";
 pub const NO_CORRECTION: &str =
     "A receipt correction requires a cost, a reason and no quantity change.";
 pub const NOT_CURRENT: &str = "Correction requires the current cost entry for this receipt.";
@@ -267,15 +259,6 @@ impl Change {
         self.say(&mut payload);
         payload
     }
-
-    /// A history whose changes have no reason cannot be read again.
-    fn needs_reason(&self) -> Result<(), Stop> {
-        if self.reason.is_empty() {
-            Err(Stop::refused(NO_REASON))
-        } else {
-            Ok(())
-        }
-    }
 }
 
 /// `POST /items/{id}/adjustments`
@@ -406,16 +389,16 @@ async fn add(
     if quantity == 0 {
         return Err(Stop::refused(NO_CHANGE));
     }
+    if total.checked_add(quantity).is_none_or(|total| total > MOST) {
+        return Err(Stop::refused(NOT_VALID));
+    }
     let time::Parsed::Ms(ms) = time::parse(&now()) else {
         return Err(Failed("a clock that tells no time".into()).into());
     };
     let mut payload = change.adjusted(quantity);
     payload["acquisitionOccurrence"] = acquired.fact(ms)?;
     payload["receipt"] = cost.unwrap_or(&Cost::Unknown).fact(quantity);
-    change.needs_reason()?;
-    if total.checked_add(quantity).is_none_or(|total| total > MOST) {
-        return Err(Stop::refused(NOT_VALID));
-    }
+    needs_reason(&change.reason)?;
     stock::close(work, account, id).await?;
     if total <= 0 {
         certificates::claim(work, account, id, &stock.card).await?;
@@ -434,14 +417,8 @@ async fn take(
     mode: Mode,
     role: Option<&str>,
 ) -> Result<Value, Stop> {
-    let reduction = Reduction {
-        account: &change.account,
-        item: &change.item,
-        reason: &change.reason,
-        quantity,
-        mode,
-        role,
-    };
+    let whose = [&change.account, &change.item].map(String::as_str);
+    let reduction = Reduction::new(whose, &change.reason, quantity, mode, role)?;
     let less = |_: &Stock, applied: i64| vec![event(ADJUSTED, change.adjusted(-applied))];
     let Reduced { result, released } = reduce(work, &reduction, less).await?;
     for (at, (hold, version)) in released.iter().enumerate() {
@@ -558,6 +535,7 @@ mod tests {
                 NO_REASON,
             ),
             (json!({ "reasonCode": 1 }), NO_REASON),
+            (json!({ "reasonCode": reductions::RESTOCKED }), NO_REASON),
             (json!({ "note": false, "collisionMode": "any" }), NO_NOTE),
             (json!({ "collisionMode": "any" }), NO_MODE),
             (json!({ "collisionMode": 1 }), NO_MODE),
@@ -671,7 +649,6 @@ mod tests {
                 "sourceRef": null, "reason": "", "mode": "protect-orders", "actorRole": null,
             })
         );
-        assert_eq!(change.needs_reason(), Err(Stop::refused(NO_REASON)));
         // Neither more nor less: it is refused once the item is known.
         let change = read(&json!({}), None).unwrap();
         assert!(matches!(change.what, What::More { quantity: 0, .. }));

@@ -76,6 +76,7 @@ export async function refused(bench: Bench) {
   const price = "canonical per-unit amount";
   const channel = "in-store, card-show, or other channel";
   const unreadable = "Inventory stock history is unavailable";
+  const tooMany = "quantity is invalid";
   const n = stock.sold;
   for (const [name, of_, body, word] of [
     ["a list", n, [], "must be an object"],
@@ -116,7 +117,10 @@ export async function refused(bench: Bench) {
       "honor_offline_confirmation_required",
     ],
     ["more than there is", n, of(31), "cannot fall below zero"],
-    ["more than can be counted", n, of(1e300), "cannot fall below zero"],
+    ["as many as an item holds at most", n, of(2_147_483_647), "cannot fall below zero"],
+    ["more than any item holds", n, of(2_147_483_648), tooMany],
+    ["more than any item holds, whatever orders need", 999, honored(2_147_483_648), tooMany],
+    ["more than can be counted", n, of(1e300), tooMany],
     ["more than there is, whatever orders need", n, honored(31), "cannot fall below zero"],
     ["an item nobody has", 999, of(1), "Inventory item not found."],
     ["an item of another", stock.ofStranger, of(1), "Inventory item not found."],
@@ -217,6 +221,9 @@ export async function sold(bench: Bench) {
       says(bench, other, answers, otherwise);
       says(bench, other, answers, unconfirmed);
     }
+    const tooLarge = `the same key for more than any item holds, ${door}`;
+    const large = sell(bench, n, { ...body, quantity: 2_147_483_648 });
+    says(bench, tooLarge, await compare.same(tooLarge, 400, large, { door }), "quantity is invalid");
     // Who works for the seller changes nothing: the key is the form's.
     const colleague = `the same sale by a colleague, ${door}`;
     await soldTo(bench, colleague, sell(bench, n, body, "manager"), version, 2, door);

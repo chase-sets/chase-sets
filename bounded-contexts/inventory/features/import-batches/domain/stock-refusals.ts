@@ -52,6 +52,9 @@ export const nothingAddedMessage = "This row was not imported, and nothing was a
 export const unreadableStockMessage =
   "We can't read this item's stock history, so its stock can't change. This row was not imported. Contact support.";
 
+export const stockLimitMessage =
+  "This row would bring this item above 2,147,483,647, the most we can record. It was not imported. Check the quantity, then upload this row again.";
+
 /** What a row says when its item cannot give up the stock the row takes away. */
 export function insufficientStockMessage(
   quantityMode: InventoryImportQuantityMode,
