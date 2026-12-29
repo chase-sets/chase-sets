@@ -20,8 +20,8 @@ use platform::{
 };
 
 use super::{
-    order_page::display_reference,
     on_marketplace,
+    order_page::display_reference,
     support_list_page::{
         RemedyStatus, case_status, ending_next, ending_reason, ending_title, postage, refund_timing, resolution as outcome,
     },

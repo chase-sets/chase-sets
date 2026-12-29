@@ -13015,7 +13015,9 @@ async fn an_order_whose_shipment_was_cancelled_is_sent_to_support_to_cancel() {
         assert_eq!(status, StatusCode::OK, "{html}");
         let shown = text(&html);
         assert!(
-            shown.contains("The shipment was cancelled The order can take a few minutes to follow. If it’s still open after that,"),
+            shown.contains(
+                "The shipment was cancelled The order can take a few minutes to follow. If it’s still open after that,"
+            ),
             "{shown}"
         );
         assert_eq!(hrefs(&html, "Ask to cancel"), [format!("/account/support?orderId=ord_unshipped&amp;flow={flow}")], "{html}");
@@ -31938,7 +31940,8 @@ async fn a_case_with_a_return_shows_its_label_and_how_far_it_is() {
             assert_eq!(label.len(), usize::from(id == "sup_send" && session == "case_ended"), "{id}, {session}: {html}");
             assert!(!shown.contains("send your refund") || session == "case_ended", "{id}: the refund is the buyer's: {shown}");
             assert!(!shown.contains("details will appear here"), "nothing more about the refund comes to this page: {shown}");
-            let progress = if id == "sup_back" { "Waiting for the item to be checked" } else { "Waiting for the item to come back" };
+            let progress =
+                if id == "sup_back" { "Waiting for the item to be checked" } else { "Waiting for the item to come back" };
             assert!(shown.contains(progress), "{id}, {session}: {progress}: {shown}");
         }
     }

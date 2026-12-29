@@ -32,7 +32,10 @@ use platform::{
 
 use super::{on_marketplace, on_public, order_page::display_reference, product_options::options_text, support_page};
 use crate::{
-    api::{CustomerRemedyStatus, RemedyState, ReturnEnding, ReturnNextStep, ReturnShipping, ReturnStage, SupportCaseRow, SupportFlowSummary},
+    api::{
+        CustomerRemedyStatus, RemedyState, ReturnEnding, ReturnNextStep, ReturnShipping, ReturnStage, SupportCaseRow,
+        SupportFlowSummary,
+    },
     app::url,
     clock::Clock,
     support::{Role, countdown, terminal},
