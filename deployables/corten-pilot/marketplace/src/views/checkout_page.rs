@@ -378,7 +378,9 @@ fn Stepper<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Screen) -> impl Render {
             .into_iter()
             .map(|(label, description, status)| Step { label, description: Some(description), link: None, state: step_state(p, status) })
             .collect();
-        <KitSteps label={t.page_checkout_steps()} layout={StepsLayout::Row} steps={&steps} />
+        <div class={StepRow}>
+            <KitSteps label={t.page_checkout_steps()} layout={StepsLayout::Row} steps={&steps} />
+        </div>
     }
 }
 

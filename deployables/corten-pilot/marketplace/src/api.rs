@@ -7650,6 +7650,10 @@ pub trait SellerListingList {
     async fn seller_metrics(&self) -> Result<SellerMetrics, ApiError>;
     /// Ordering's count of the account's open orders (the "N" of "N of M").
     async fn open_order_count(&self) -> Result<u64, ApiError>;
+    /// The account's open order limit, when it has one and has as many open orders. None below it,
+    /// and none when either read fails or the reader may not see the orders: a page that says it
+    /// is not worth failing for it.
+    async fn reached_order_limit(&self) -> Option<u64>;
     /// Sends `setting` under `attempt`, the batch id of the reference Marketplace prepared it as.
     async fn seller_setting(&self, setting: &SellerSetting, attempt: &str) -> Result<Option<Receipt>, CommandError>;
 }
@@ -7682,6 +7686,13 @@ impl SellerListingList for Caller<'_> {
 
     async fn open_order_count(&self) -> Result<u64, ApiError> {
         Ok(self.read::<OpenOrders>(&format!("{ACCOUNT}/sales/order-capacity"), ORDERING).await?.open_order_count)
+    }
+
+    async fn reached_order_limit(&self) -> Option<u64> {
+        let unread = |error: &ApiError| tracing::debug!("the open order limit was not read: {error}");
+        let limit = self.order_capacity().await.inspect_err(unread).ok()?.max_open_orders?;
+        let open = self.open_order_count().await.inspect_err(unread).ok()?;
+        (open >= limit).then_some(limit)
     }
 
     async fn seller_setting(&self, setting: &SellerSetting, attempt: &str) -> Result<Option<Receipt>, CommandError> {

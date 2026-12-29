@@ -220,8 +220,36 @@ async function assertCheckoutRouteWidths(page) {
       `checkout route overflow at ${width}`,
     );
     if (width < 768) assert.deepEqual(await wrappedNavLabels(page), [], `phone navigation labels wrap at ${width}`);
+    assert.equal(await unevenSteps(page, width < 640), null, `checkout steps at ${width}`);
   }
   await page.setViewportSize(original);
+}
+
+/**
+ * What is wrong with the row of checkout steps: a step on a second line, a word broken in two or, on
+ * a phone, a step the line does not reach.
+ */
+function unevenSteps(page, phone) {
+  return page.evaluate((phone) => {
+    const current = document.querySelector("main ol > li [aria-current='step']");
+    if (!current) return null;
+    const steps = [...current.closest("ol").children];
+    const name = (li) => li.querySelector("a, span").firstChild.data.trim();
+    const top = steps[0].getBoundingClientRect().top;
+    const second = steps.find((li) => Math.abs(li.getBoundingClientRect().top - top) > 1);
+    if (second) return `"${name(second)}" starts a second line`;
+    for (const li of steps) {
+      const text = li.querySelector("a, span").firstChild;
+      for (const word of text.data.matchAll(/\S+/g)) {
+        const range = document.createRange();
+        range.setStart(text, word.index);
+        range.setEnd(text, word.index + word[0].length);
+        if (range.getClientRects().length > 1) return `"${word[0]}" is broken in two`;
+      }
+    }
+    const loose = phone && steps.slice(1).find((li) => getComputedStyle(li, "::after").content === "none");
+    return loose ? `no line leads to "${name(loose)}"` : null;
+  }, phone);
 }
 
 /** The phone navigation's labels that do not fit on one line. */
