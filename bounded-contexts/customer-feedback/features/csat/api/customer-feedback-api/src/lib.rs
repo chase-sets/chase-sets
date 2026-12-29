@@ -1,8 +1,9 @@
-//! What staff read of Customer Feedback, for the platform API's native host. README.md lists the
-//! routes, those left to the TypeScript, and the database access they need.
+//! What staff read of Customer Feedback and change of its cases, for the platform API's native host.
+//! README.md lists the routes, those left to the TypeScript, and the database access they need.
 
 mod analytics;
 mod attention;
+mod cases;
 mod dashboard;
 #[cfg(test)]
 mod incumbent_tests;

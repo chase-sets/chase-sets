@@ -19,6 +19,10 @@ const ATTENTION_ROUTES: &str = include_str!("../../../../attention/api/route.ts"
 const ATTENTION_ACCESS: &str = include_str!("../../../../attention/api/access.ts");
 const ATTENTION_QUERIES: &str = include_str!("../../../../attention/read-model/queries.ts");
 const ATTENTION: &str = include_str!("../../../../attention/domain/attention.ts");
+const CASES: &str = include_str!("../../../../cases/api/runtime.ts");
+const CASE: &str = include_str!("../../../../cases/domain/feedback-case-decider.ts");
+const CASE_QUERIES: &str = include_str!("../../../../cases/read-model/queries.ts");
+const CASE_WORDS: &str = include_str!("../../../../cases/domain/feedback-case.ts");
 const PRIVACY_ROUTES: &str = include_str!("../../../../privacy/api/route.ts");
 const TYPED_ID: &str = include_str!("../../../../../../../contracts/http/typed-id.ts");
 const DASHBOARD_WORDS: &str =
@@ -150,6 +154,90 @@ fn the_typescript_is_the_one_this_follows() {
             0x1045_ba08_e815_1a24,
         ),
         (
+            ATTENTION_ROUTES,
+            "app.post(\"/cases/:caseId/follow-up\", async (c) => {",
+            ROUTE,
+            0xe68d_9950_e13d_1c79,
+        ),
+        (
+            ATTENTION_ROUTES,
+            "app.post(\"/cases/:caseId/reopen\", async (c) => {",
+            ROUTE,
+            0x8ca5_c2a5_eebf_985d,
+        ),
+        (
+            ATTENTION_ROUTES,
+            "function caseCommandSnapshot(",
+            "\nfunction csvCell(",
+            0x2166_1894_8011_a097,
+        ),
+        (
+            CASES,
+            "    executeByCaseId: async (",
+            "\n    getByCaseId:",
+            0xb952_0d91_fc79_78ad,
+        ),
+        (
+            CASE_QUERIES,
+            "export async function getFeedbackCaseStreamId(",
+            FUNCTION,
+            0xce22_f4a0_88d3_c87b,
+        ),
+        (
+            CASE,
+            "    case \"RequestFeedbackCaseFollowUp\":",
+            "\n    case \"MarkFeedbackCaseFollowUpSent\":",
+            0x050c_5418_cbe4_8482,
+        ),
+        (
+            CASE,
+            "    case \"ReopenFeedbackCase\": {",
+            "\n};\n",
+            0x3688_cca5_f920_10dd,
+        ),
+        (
+            CASE,
+            "export const evolveFeedbackCase:",
+            "\n};\n",
+            0xc816_4fec_a97e_5ad8,
+        ),
+        (
+            CASE,
+            "function requireCase(",
+            "\nfunction requireOpen(",
+            0x67e0_4650_2a8a_dafb,
+        ),
+        (
+            CASE,
+            "function requireStatus(",
+            FUNCTION,
+            0x7d54_e151_ff93_a836,
+        ),
+        (
+            CASE,
+            "function requireFollowUpConsent(",
+            "\nfunction normalizeWorkItem(",
+            0x6af1_448b_ff4b_4fc8,
+        ),
+        (
+            CASE,
+            "function attributed<",
+            "\nfunction requireText(",
+            0xf942_009f_df20_bfd2,
+        ),
+        (
+            CASE_WORDS,
+            "export const feedbackCaseFollowUpChannels",
+            "\n",
+            0x4aa9_2b1b_0e03_83e5,
+        ),
+        (
+            CASE_WORDS,
+            "export const feedbackCaseEventTypes",
+            "",
+            0x5c8a_7b68_e902_2aed,
+        ),
+        (
             ATTENTION_ACCESS,
             "export function canAccessFeedbackAttention(",
             FUNCTION,
@@ -218,21 +306,28 @@ const PARTS: [(&str, &str, &str); 3] = [
     ),
 ];
 
-/// The reads that are left to the TypeScript. Four also write: they record who asked, keep or hand out
-/// an export, or note that what a customer wrote was looked at. The audit of that stays with them.
-const LEFT: [&str; 5] = [
-    "/api/customer-feedback/attention/export",
-    "/api/customer-feedback/export",
-    "/api/customer-feedback/export/{exportId}",
-    "/api/customer-feedback/privacy/audit",
-    "/api/customer-feedback/privacy/responses/{invitationId}",
+/// What is left to the TypeScript. Four of the reads also write: they record who asked, keep or hand out
+/// an export, or note that what a customer wrote was looked at. The audit of that stays with them, and so
+/// does everything that takes away or keeps what a customer wrote.
+const LEFT: [&str; 9] = [
+    "GET /api/customer-feedback/attention/export",
+    "GET /api/customer-feedback/export",
+    "GET /api/customer-feedback/export/{exportId}",
+    "GET /api/customer-feedback/privacy/audit",
+    "GET /api/customer-feedback/privacy/responses/{invitationId}",
+    "POST /api/customer-feedback/privacy/responses/{invitationId}/holds",
+    "POST /api/customer-feedback/privacy/responses/{invitationId}/holds/{holdId}/release",
+    "POST /api/customer-feedback/privacy/responses/{invitationId}/redactions",
+    "POST /api/customer-feedback/privacy/retention/runs",
 ];
 
-/// The paths a function registers a `GET` for, with its parameters as a rule writes them.
-fn reads(code: &str) -> Vec<String> {
-    let registered = code.split("app.get(").skip(1);
+/// What a function registers, each with its method, and with its parameters as a rule writes them.
+fn routes(code: &str) -> Vec<String> {
+    let registered = code.split("\n  app.").skip(1);
     registered
         .map(|rest| {
+            let (method, rest) = rest.split_once('(').unwrap();
+            let method = method.to_uppercase();
             let path = rest.split('"').nth(1).unwrap();
             let segments = path
                 .split('/')
@@ -241,14 +336,14 @@ fn reads(code: &str) -> Vec<String> {
                     None => segment.to_owned(),
                 });
             let path = segments.collect::<Vec<_>>().join("/");
-            format!("{BASE}{}", path.trim_end_matches('/'))
+            format!("{method} {BASE}{}", path.trim_end_matches('/'))
         })
         .collect()
 }
 
-/// A read the TypeScript gains must be moved here, or be left to it on purpose.
+/// A route the TypeScript gains must be moved here, or be left to it on purpose.
 #[test]
-fn every_read_is_here_or_left_on_purpose() {
+fn every_route_is_here_or_left_on_purpose() {
     let mounts = part(API, "export function buildCustomerFeedbackApi(", FUNCTION);
     let mounts: String = mounts.split_whitespace().collect();
     let mut offered = Vec::new();
@@ -262,17 +357,14 @@ fn every_read_is_here_or_left_on_purpose() {
             .find(|(known, ..)| *known == name)
             .unwrap_or_else(|| panic!("{name} is not known here"));
         let code = part(source, &format!("export function {function}("), FUNCTION);
-        offered.extend(reads(&code));
+        offered.extend(routes(&code));
         mounted.push(name.to_owned());
     }
     assert_eq!(mounted, PARTS.map(|(name, ..)| name));
     offered.sort_unstable();
     let rules = CONTEXT.mount.rules.iter();
-    let here = rules.map(|rule| {
-        assert_eq!(rule.method, Method::GET);
-        rule.path
-    });
-    let mut known: Vec<&str> = here.chain(LEFT).collect();
+    let here = rules.map(|rule| format!("{} {}", rule.method, rule.path));
+    let mut known: Vec<String> = here.chain(LEFT.map(str::to_owned)).collect();
     known.sort_unstable();
     assert_eq!(known, offered);
 }
@@ -334,7 +426,8 @@ fn the_projections_are_those_the_workers_run() {
     assert_eq!(followed, run);
 }
 
-/// `context.json` names nothing that a read waits for, so every read waits for everything.
+/// `context.json` names nothing that a read waits for, so every read waits for everything. A change
+/// waits for nothing.
 #[test]
 fn a_read_waits_for_what_the_context_names() {
     let context = json(CONTEXT_JSON);
@@ -345,7 +438,9 @@ fn a_read_waits_for_what_the_context_names() {
     assert_eq!(mount["requiresAuth"], true);
     assert!(mount["readFreshnessRoutes"].is_null());
     for rule in CONTEXT.mount.rules {
-        assert_eq!(rule.waits, Waits::All, "{}", rule.path);
+        let is_read = rule.method == Method::GET;
+        let waits = if is_read { Waits::All } else { Waits::None };
+        assert_eq!(rule.waits, waits, "{}", rule.path);
     }
 }
 
@@ -370,5 +465,11 @@ fn a_caller_reads_the_same_words() {
             &format!("customer-feedback.api.{key}"),
         ))
     });
-    assert_eq!(told(&format!("{BASE}/attention")), attention);
+    for path in [
+        "attention",
+        "cases/{caseId}/follow-up",
+        "cases/{caseId}/reopen",
+    ] {
+        assert_eq!(told(&format!("{BASE}/{path}")), attention);
+    }
 }

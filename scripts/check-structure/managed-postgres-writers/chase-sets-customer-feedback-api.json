@@ -1,16 +1,17 @@
 {
   "dir": "bounded-contexts/customer-feedback/features/csat/api/customer-feedback-api",
-  "holds": "The native Customer Feedback routes read invitations, the figures made of them, and the cases someone has to look at.",
+  "holds": "The native Customer Feedback routes hold the append of a case's follow-up that is asked for and of a case that is opened again, and read invitations, the figures made of them, and the cases someone has to look at.",
   "manifest": "d4bcaa80cbadfed54428f2073202d15b660b43a344624fe3362e32ce62e5c061",
   "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
   "consumers": {
     "src/analytics.rs": "e8a921129f6aae21f4c63e8d476aec3023d719d33107aa5275660e60db43f4fb",
-    "src/attention.rs": "0dff37859a1a22a71e2cd3a7cca8be24633818089be41d8e792a442dead74b18",
+    "src/attention.rs": "f0d06eb5f28b28590a06cf4ba2418d8e12fbd57175ee61f057092a69ec9fd077",
+    "src/cases.rs": "8a25a4e88d0104d11d88abab60a90274a03af16f1b0d9597526bc4ffec4eb6c4",
     "src/dashboard.rs": "e2420258bd35fb70f6da0026d722fba2ab7f936251210d3c5ec10a63718da664",
-    "src/incumbent_tests.rs": "3fa306a003e174e2f824aa96cc82cba169ec50e7202ab53321c68cbeb2be5bbe",
-    "src/lib.rs": "0b596221adb710a152d554a37b8ac5aa3c10629302c9172510de27a5a59c66cb",
+    "src/incumbent_tests.rs": "d147908a21d2dabb9e342a78a05a785e66a7c30813115ef286f8601bab1ca66c",
+    "src/lib.rs": "b59c44a1930c2705625b46f7bf6c64fa258eccbb997fc6ad3bd309157f8dbf3f",
     "src/queue.rs": "8389aeff246eedff05921e84e8576ddc8e77c2cd3bcd6507dec2568c7030c7df",
-    "src/routes.rs": "e4c6defd492ca1534595e3fa843666ed7320f62a08dec467ec18d7330f2fb641",
+    "src/routes.rs": "c82d20be0c8100a340554f280040e057dd5f395592d07499012d6e254fcc69a8",
     "src/times.rs": "50b425c6af8cd2ae651705a71ee46b2e39bd17e53892605bdbf9e27c56cddb75"
   }
 }
