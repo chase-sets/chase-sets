@@ -4,8 +4,9 @@ The Rust host for `deployables/platform-api`. It answers the bounded contexts it
 relays every other request to the TypeScript API, unchanged apart from per-connection headers. The
 platform image holds it as `/usr/local/bin/chase-sets-platform-api`. The
 [chart](../../../infrastructure/helm/platform/README.md) runs it beside the TypeScript API in the same
-pod. In staging and previews it answers the contexts `nativeApiContexts` names in
-`scripts/render-platform-helm-values.mjs`. In production it answers none and relays everything.
+pod. In previews it answers the contexts `nativeApiContexts` names in
+`scripts/render-platform-helm-values.mjs`, and in staging those of `nativeApiStagingContexts`, which are
+the same and some more. In production it answers none and relays everything.
 
 ## What a request passes
 
@@ -70,14 +71,19 @@ Per context:
    None of them calls Collections. Nothing changes yet.
 2. The host is deployed as a relay only: `nativeHost` in the chart's values gives it the port the
    callers already use. This happens once, and undoing it is `nativeHost.enabled: false`.
-3. `PLATFORM_API_NATIVE_CONTEXTS` names the context, in staging and previews first: add it to
-   `nativeApiContexts` with the contexts it reads, then render the values. A setting only this context
-   needs also goes in `nativeApiContextSettings` there. Both servers read and append
+3. `PLATFORM_API_NATIVE_CONTEXTS` names the context, in staging first: add it to
+   `nativeApiStagingContexts`, or to `nativeApiContexts` for previews too, with the contexts it reads,
+   then render the values. A setting only this context
+   needs also goes in `nativeApiContextSettings` there. What staging is to leave to
+   the TypeScript API goes in `nativeApiStagingExcept`: `<context>:writes` for every write a context has
+   or gains, or a single route. `tests/environments.rs` starts from the values as they are rendered and
+   refuses a write that is neither left there nor among those it lists. Both servers read and append
    to the same tables under the same locks, so requests may be split between them during a rollout.
 4. When nothing has been handed back for long enough, the TypeScript routes are removed.
 
 Handing back is configuration: take the context out of `PLATFORM_API_NATIVE_CONTEXTS`, or name
-single routes in `PLATFORM_API_NATIVE_EXCEPT` (`POST /api/collections/account/list-additions`).
+in `PLATFORM_API_NATIVE_EXCEPT` single routes (`POST /api/collections/account/list-additions`) or
+all writes of a context (`collections:writes`, every route but its `GET`s).
 There is no data to convert. A name that is not known stops the process at its start, so a
 misspelled hand-back cannot pass for one.
 

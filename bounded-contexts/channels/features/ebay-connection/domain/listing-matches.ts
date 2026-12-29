@@ -79,8 +79,9 @@ export type Scan = {
   // Absent on scans committed before the listing census existed; publication
   // treats anything but "complete" as unknown listings outside Chase Sets.
   legacy?: LegacyCensus["status"];
-  // Listings Chase Sets moved into the Inventory API. Their offers carry the
-  // location eBay created for the move, so matching ignores that location.
+  // Listings Chase Sets asked eBay to move into the Inventory API, unless eBay refused.
+  // Written before the request, so a move without a clear answer is known too. Their offers
+  // carry the location eBay created for the move, so matching ignores that location.
   adopted?: string[];
 };
 type Command =
@@ -233,7 +234,10 @@ export function matchEbayListings(
       (item) =>
         item.condition !== null &&
         item.condition === offer.condition &&
-        (item.location === offer.location || adopted.has(offer.listingId)) &&
+        // A certificate names one physical card, wherever eBay says the listing ships from.
+        (item.location === offer.location ||
+          adopted.has(offer.listingId) ||
+          identifyingCertificate(offer.certificate) !== null) &&
         item.quantity === offer.quantity &&
         item.graded === Boolean(offer.certificate) &&
         item.certificate === offer.certificate,

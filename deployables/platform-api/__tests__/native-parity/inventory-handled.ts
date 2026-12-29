@@ -86,10 +86,10 @@ export async function handledEvents(bench: Bench) {
 
   const noted = (source: string) => `${source}.parity.noted`;
   const own = (source: string) => runners.filter(({ sourceContextName }) => sourceContextName === source);
-  /** The native host has no address of the other sources, so there it still waits for the checkpoint. */
+  /** The native host has the address of the stores it changes. Of the others it still waits for the checkpoint. */
   const expected = (source: string, handling: readonly Runner[]) => ({
     typescript: handling,
-    native: source === "inventory" ? handling : own(source),
+    native: source === "inventory" || source === "marketplace" ? handling : own(source),
   });
 
   // The same reads of an event nobody handles wait without the setting and are answered with it.

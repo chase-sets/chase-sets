@@ -24,9 +24,6 @@ use corten::{
 use std::{collections::HashMap, fmt, sync::Arc, time::Instant};
 use tracing::Instrument;
 
-/// As much as nginx lets through where no route says otherwise.
-const LARGEST_BODY: usize = 1024 * 1024;
-
 struct Shared {
     /// Each context's handlers, by the name of its mount.
     contexts: HashMap<&'static str, Arc<dyn Answers>>,
@@ -152,7 +149,7 @@ impl Native {
             params: rule.params(parts.uri.path()),
             query: Query::parse(parts.uri.query()),
             headers: parts.headers,
-            body: mounts::Body::new(read(body)),
+            body: mounts::Body::up_to(|most| read(body, most)),
             trace: trace(),
             commits: commits.clone(),
         };
@@ -203,8 +200,8 @@ fn pools(config: &Config) -> HashMap<&'static str, Pool> {
         .collect()
 }
 
-async fn read(body: Body) -> Result<Bytes, Unread> {
-    match bytes_up_to(body, LARGEST_BODY).await {
+async fn read(body: Body, most: usize) -> Result<Bytes, Unread> {
+    match bytes_up_to(body, most).await {
         Ok(Some(bytes)) => Ok(bytes),
         Ok(None) => Err(Unread::TooLarge),
         Err(_) => Err(Unread::Broken),

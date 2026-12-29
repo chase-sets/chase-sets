@@ -1,7 +1,8 @@
 //! Whether bulk prices are on, and where one upload stands: the reads of
-//! `bulk-reprice-ingestion/api/route.ts` and `getJob` of its `runtime.ts`.
+//! `bulk-reprice-ingestion/api/route.ts` and `getJob` of its `runtime.ts`. `upload.rs` and `cancel.rs`
+//! have its changes.
 
-use crate::{Row, counted, policy, refused, snapshot, text};
+use crate::{Row, counted, jobs::Queue, policy, refused, snapshot, text};
 use chase_sets_api_mounts::{
     Answer, Caller, Failed,
     rows::{self, Bind},
@@ -21,17 +22,32 @@ pub const STOPPED: &str = "We couldn't finish updating these prices. Download th
 /// What a seller reads once later results have settled everything either of them was about.
 pub const SETTLED: &str = "Every price now has a result. Download the results to see what changed.";
 
-const JOB: &str = "SELECT job_id, job_kind, status, payload->'rowCount' AS row_count, progress, result, error_message, \
+pub const QUEUE: Queue = Queue {
+    jobs: "pricing_bulk_reprice_jobs",
+    events: "pricing_bulk_reprice_job_events",
+};
+
+const JOB: &str = "SELECT job_id, job_kind, status, payload->'rowCount' AS row_count, \
+        payload->>'inputId' AS input_id, payload->>'rowsHash' AS rows_hash, progress, result, error_message, \
         created_at, started_at, completed_at, updated_at \
     FROM pricing_bulk_reprice_jobs WHERE job_id = $1 AND payload->>'accountId' = $2";
 
-const OUTCOMES: &str = "SELECT outcome, COUNT(*)::text AS count FROM pricing_bulk_reprice_rows \
+pub const OUTCOMES: &str = "SELECT outcome, COUNT(*)::text AS count FROM pricing_bulk_reprice_rows \
     WHERE job_id = $1 GROUP BY outcome";
 
 /// While bulk prices are off, none of their addresses is there, whoever asks.
-async fn missing(db: &Pool) -> Result<Option<Answer>, Failed> {
-    let on = policy::bulk_prices_are_on(db, &now()).await?;
-    Ok((!on).then(|| refused(StatusCode::NOT_FOUND, "not_found")))
+pub async fn policy(db: &Pool) -> Result<Result<policy::Bulk, Answer>, Failed> {
+    let policy = policy::bulk_prices(db, &now()).await?;
+    let missing = || refused(StatusCode::NOT_FOUND, "not_found");
+    Ok(policy.is_on.then_some(policy).ok_or_else(missing))
+}
+
+/// `requireBulkRepriceAccess`
+pub fn seller(caller: Option<&Caller>) -> Result<&Caller, Answer> {
+    let caller = caller.ok_or_else(signed_out)?;
+    let forbidden = || Answer::error(StatusCode::FORBIDDEN, "authorization_forbidden", FORBIDDEN);
+    let may = caller.may("listings.manage");
+    may.then_some(caller).ok_or_else(forbidden)
 }
 
 fn signed_out() -> Answer {
@@ -41,7 +57,7 @@ fn signed_out() -> Answer {
 
 /// `GET /account/bulk-reprice`
 pub async fn is_on(db: &Pool, caller: Option<&Caller>) -> Result<Answer, Failed> {
-    if let Some(missing) = missing(db).await? {
+    if let Err(missing) = policy(db).await? {
         return Ok(missing);
     }
     Ok(match caller {
@@ -52,47 +68,92 @@ pub async fn is_on(db: &Pool, caller: Option<&Caller>) -> Result<Answer, Failed>
 
 /// `GET /account/bulk-reprice/jobs/{jobId}`
 pub async fn job(db: &Pool, caller: Option<&Caller>, id: &str) -> Result<Answer, Failed> {
-    if let Some(missing) = missing(db).await? {
+    if let Err(missing) = policy(db).await? {
         return Ok(missing);
     }
-    let Some(caller) = caller else {
-        return Ok(signed_out());
+    let caller = match seller(caller) {
+        Ok(caller) => caller,
+        Err(refused) => return Ok(refused),
     };
-    if !caller.may("listings.manage") {
-        let status = StatusCode::FORBIDDEN;
-        return Ok(Answer::error(status, "authorization_forbidden", FORBIDDEN));
+    match find(db, &caller.account_id, id).await? {
+        Some(job) => counts(db, job).await.map(Answer::ok),
+        None => Ok(Answer::error(StatusCode::NOT_FOUND, "not_found", NOT_FOUND)),
     }
-    let of = [Bind::Text(id), Bind::Text(&caller.account_id)];
-    let Some(job) = rows::all(db, JOB, &of).await?.pop() else {
-        return Ok(Answer::error(StatusCode::NOT_FOUND, "not_found", NOT_FOUND));
-    };
+}
+
+/// A job of the account.
+pub async fn find(db: &Pool, account: &str, id: &str) -> Result<Option<Row>, Failed> {
+    let of = [Bind::Text(id), Bind::Text(account)];
+    Ok(rows::all(db, JOB, &of).await?.pop())
+}
+
+/// `withRowCounts`: a job as its seller sees it.
+pub async fn counts(db: &Pool, job: Row) -> Result<Value, Failed> {
     let outcomes = if is_ended(text(&job, "status")?) {
-        Some(rows::all(db, OUTCOMES, &[Bind::Text(id)]).await?)
+        let of = [Bind::Text(text(&job, "job_id")?)];
+        Some(rows::all(db, OUTCOMES, &of).await?)
     } else {
         None
     };
-    told(job, outcomes.as_deref()).map(Answer::ok)
+    told(job, outcomes.as_deref())
 }
 
 fn is_ended(status: &str) -> bool {
     ["completed", "failed"].contains(&status)
 }
 
-/// `toBulkRepriceJobStatus` of `withRowCounts`: the counts and the message of a job that has ended
-/// follow its rows, so they include a result that came after its end.
-fn told(mut job: Row, outcomes: Option<&[Row]>) -> Result<Value, Failed> {
-    if let Some(outcomes) = outcomes {
+/// How many rows of a job have each of the results that are known.
+#[derive(Clone, Copy)]
+pub struct Counts {
+    applied: i64,
+    unchanged: i64,
+    failed: i64,
+}
+
+impl Counts {
+    /// Of the rows of `OUTCOMES`.
+    pub fn of(outcomes: &[Row]) -> Result<Self, Failed> {
         let of = |outcome: &str| {
             let row = outcomes.iter().find(|row| row["outcome"] == outcome);
             row.map_or(Ok(0), |row| counted(row, "count"))
         };
-        let [applied, unchanged, failed] = [of("applied")?, of("unchanged")?, of("failed")?];
+        Ok(Self {
+            applied: of("applied")?,
+            unchanged: of("unchanged")?,
+            failed: of("failed")?,
+        })
+    }
+
+    pub fn settled(self) -> i64 {
+        self.applied + self.unchanged + self.failed
+    }
+
+    fn unconfirmed(self, total: i64) -> i64 {
+        (total - self.settled()).max(0)
+    }
+
+    /// `endedJobResult`
+    pub fn result(self, total: i64) -> Value {
+        json!({
+            "applied": self.applied,
+            "unchanged": self.unchanged,
+            "failed": self.failed,
+            "unconfirmed": self.unconfirmed(total),
+            "total": total,
+        })
+    }
+}
+
+/// `toBulkRepriceJobStatus`: the counts and the message of a job that has ended
+/// follow its rows, so they include a result that came after its end.
+fn told(mut job: Row, outcomes: Option<&[Row]>) -> Result<Value, Failed> {
+    if let Some(outcomes) = outcomes {
+        let counts = Counts::of(outcomes)?;
         let total = counted(&job, "row_count")?;
-        let settled = applied + unchanged + failed;
-        let unconfirmed = (total - settled).max(0);
+        let unconfirmed = counts.unconfirmed(total);
         let message = |stored: &Value| {
-            let is_settled =
-                unconfirmed == 0 && (stored == UNCONFIRMED || stored == STOPPED && failed == 0);
+            let is_settled = unconfirmed == 0
+                && (stored == UNCONFIRMED || stored == STOPPED && counts.failed == 0);
             if is_settled {
                 Value::from(SETTLED)
             } else {
@@ -102,21 +163,14 @@ fn told(mut job: Row, outcomes: Option<&[Row]>) -> Result<Value, Failed> {
         let progress = job.get_mut("progress").and_then(Value::as_object_mut);
         let progress = progress.ok_or_else(rows::unread)?;
         let told = progress.get("message").map(message);
-        progress.insert("completed".into(), settled.into());
+        progress.insert("completed".into(), counts.settled().into());
         progress.insert("total".into(), total.into());
         if let Some(told) = told {
             progress.insert("message".into(), told);
         }
         let error = message(&job["error_message"]);
         job.insert("error_message".into(), error);
-        let result = json!({
-            "applied": applied,
-            "unchanged": unchanged,
-            "failed": failed,
-            "unconfirmed": unconfirmed,
-            "total": total,
-        });
-        job.insert("result".into(), result);
+        job.insert("result".into(), counts.result(total));
     }
     Ok(snapshot(&job))
 }

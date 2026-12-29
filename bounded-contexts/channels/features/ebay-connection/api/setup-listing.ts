@@ -8,6 +8,7 @@ import {
 } from "../domain/setup-material";
 import { EbayConnectionError } from "../domain/oauth";
 import { readEbayProviderJson } from "./provider";
+import { EbayAnswerRefused, errorNumbers } from "./provider-answers";
 
 export type SetupList =
   | Readonly<{ status: "complete"; items: readonly SetupItem[] }>
@@ -62,6 +63,10 @@ export async function readEbaySetupJson(
         throw new EbaySelectedItemAbsent();
     }
     throw new Error("incomplete");
+  }
+  if (!response.ok) {
+    const answer = await readEbayProviderJson(response, 65536, true).catch(() => null);
+    throw new EbayAnswerRefused("provider-unavailable", response.status, errorNumbers(answer));
   }
   return readEbayProviderJson(response, 1048576);
 }

@@ -9,7 +9,7 @@
 //! What the attempt then is decides the page: succeeded redirects to the cart with the write's
 //! receipt; partial and failed-safe draw the cart with what was not applied; ambiguous draws it
 //! with the cart's writes paused until the buyer sends the same change again or refreshes.
-use corten::http::StatusCode;
+use corten::{ClientIp, http::StatusCode};
 use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -72,9 +72,15 @@ pub fn state_of(attempt: &CartAttempt) -> State {
 }
 
 /// Sends `write` as attempt `attempt` and resolves the answer, looking it up once if it may have
-/// been lost. A 401 or 403 is the caller's, not the attempt's, and is returned as it is.
-pub async fn submit(caller: &Caller<'_>, attempt: &str, write: &CartWrite) -> Result<Outcome, StatusCode> {
-    let (attempt_kept, message, receipt, refused) = match caller.cart_write(attempt, write).await {
+/// been lost. A 401 or 403 is the caller's, not the attempt's, and is returned as it is. `client` is
+/// the visitor's address: Checkout limits a guest's writes by it.
+pub async fn submit(
+    caller: &Caller<'_>,
+    attempt: &str,
+    write: &CartWrite,
+    client: Option<ClientIp>,
+) -> Result<Outcome, StatusCode> {
+    let (attempt_kept, message, receipt, refused) = match caller.cart_write(attempt, write, client).await {
         CartAnswer::Answered { status, .. } if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) => {
             return Err(status);
         }
