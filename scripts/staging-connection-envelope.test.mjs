@@ -503,9 +503,11 @@ describe("staging aggregate direct backend envelope", () => {
     const input = loadStagingConnectionEnvelopeInputs();
     // Read from the rendered worker values. The widest groups both workers list are market and market-trades: six
     // sources, the target and control.
-    // Staging lists production's groups and one of its own among them.
+    // Staging lists production's groups, one of its own among them and four after them.
     const shared = input.nativeProjectionGroups.replace(",collision-case,", ",");
-    expect(shared).toBe(input.productionNativeProjectionGroups);
+    expect(shared).toBe(
+      `${input.productionNativeProjectionGroups},inventory-supply,measure-publish,repricing-signal,order-webhook`,
+    );
     expect(nativeHostPassSessions(input.nativeProjectionGroups, true)).toBe(8);
     expect(nativeHostPassSessions("market-trades", true)).toBe(8);
     expect(input.productionNativeProjectionGroups).toBe(
