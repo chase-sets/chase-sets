@@ -290,7 +290,7 @@ export async function across(bench: Bench) {
   }
 
   for (const [n, body] of [
-    { workflow: " listing-update " },
+    { workflow: " checkout-payment " },
     { ...about("off_1/é🐉 _-"), comment: 7 },
     { workflow: "inventory-adjust", relatedEntities: [{ type: "offer", id: " " }, { type: " a:b ", id: 1.5 }, {}] },
   ].entries()) {
@@ -308,7 +308,7 @@ export async function across(bench: Bench) {
   const { native } = await compare.same(
     "whether to ask after it was put off",
     200,
-    at(`${paths.prompt}?workflow=listing-update`, "owner"),
+    at(`${paths.prompt}?workflow=checkout-payment`, "owner"),
   );
   expected(bench, "whether to ask after it was put off", native, () => native.json<Line>().reason, "snoozed");
 }

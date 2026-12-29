@@ -133,8 +133,18 @@ fn the_typescript_is_the_one_this_follows() {
             "\nfunction relatedEntitiesFromQuery(",
             0x3fa0_a4d9_cf01_43d5,
         ),
-        (EXPERIENCE, "function feedbackIdsFromBody(", FUNCTION, 0xb535_ed01_5af0_7bd1),
-        (EXPERIENCE, "app.post(\"/\", async (c) => {", ROUTE, 0x0cf0_4b4a_35b0_4cb2),
+        (
+            EXPERIENCE,
+            "function feedbackIdsFromBody(",
+            FUNCTION,
+            0xb535_ed01_5af0_7bd1,
+        ),
+        (
+            EXPERIENCE,
+            "app.post(\"/\", async (c) => {",
+            ROUTE,
+            0x0cf0_4b4a_35b0_4cb2,
+        ),
         (
             EXPERIENCE,
             "app.post(\"/dismiss\", async (c) => {",
@@ -171,7 +181,12 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTE,
             0xf01b_e912_9927_f67e,
         ),
-        (FEEDBACK, "const SEVEN_DAYS_MS =", "\n", 0x3862_f2bd_f577_b4a0),
+        (
+            FEEDBACK,
+            "const SEVEN_DAYS_MS =",
+            "\n",
+            0x3862_f2bd_f577_b4a0,
+        ),
         (
             FEEDBACK,
             "function snoozedUntil(",
@@ -184,7 +199,12 @@ fn the_typescript_is_the_one_this_follows() {
             "\n  }\n",
             0x57e8_375c_1fa6_4d33,
         ),
-        (FEEDBACK, "    const uniqueIds =", "\n  }\n", 0xe34d_c50a_62e5_59f0),
+        (
+            FEEDBACK,
+            "    const uniqueIds =",
+            "\n  }\n",
+            0xe34d_c50a_62e5_59f0,
+        ),
         (
             FEEDBACK,
             "    async submitPlatformFeedback(",
@@ -203,7 +223,12 @@ fn the_typescript_is_the_one_this_follows() {
             "\nexport function normalizeWorkflow(",
             0xeb4e_d635_60c3_17fb,
         ),
-        (FEEDBACK_RULES, "function normalizeOperatorNoteBody(", "", 0xe481_07f3_5b05_3dae),
+        (
+            FEEDBACK_RULES,
+            "function normalizeOperatorNoteBody(",
+            "",
+            0xe481_07f3_5b05_3dae,
+        ),
         (
             FEEDBACK,
             "const THIRTY_DAYS_MS =",
