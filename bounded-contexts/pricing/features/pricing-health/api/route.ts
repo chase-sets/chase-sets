@@ -7,7 +7,7 @@ import {
   type PricingHealthServices,
 } from "./services";
 import { GoalComparisonValidationError, type GoalParameterRequest } from "./goal-comparison";
-import { RepricingConfigurationConflict } from "../../repricing-policies/api/configuration";
+import { RepricingConfigurationConflict, UnstorableRepricingChange } from "../../repricing-policies/api/configuration";
 
 export function createPricingHealthRoutes(services: PricingHealthServices) {
   const app = new Hono<PricingApiEnv>();
@@ -127,6 +127,8 @@ export function createPricingHealthRoutes(services: PricingHealthServices) {
     } catch (error) {
       if (error instanceof RepricingConfigurationConflict)
         return c.json({ error: { code: "concurrency_conflict" } }, 409);
+      if (error instanceof UnstorableRepricingChange)
+        return c.json({ error: { code: "validation_failed", details: [{ message: error.message }] } }, 400);
       if (error instanceof PricingHealthApplyRefusedError)
         return c.json({ error: { code: "goal_apply_refused", reason: error.code } }, 409);
       throw error;

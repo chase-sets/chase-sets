@@ -1,7 +1,7 @@
 # Inventory API
 
 Nineteen reads of what a seller has in stock, where it came from and where it may be sold, two changes
-of where it is kept and one of how much there is, under `/api/inventory`, for the
+of where it is kept and two of how much there is, under `/api/inventory`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `inventory`. Both read and write the
 same tables, so requests may be split between them, and either answers a change the other made. Nothing
@@ -12,6 +12,7 @@ here sends a file or asks for work.
 | `GET /items` | `items.rs` |
 | `GET /items/{id}` | `items.rs`, `receipts.rs` |
 | `POST /items/{id}/adjustments` | `adjustments.rs`, `receipt_cost.rs`, `acquired.rs` |
+| `POST /items/{id}/offline-sales` | `offline_sales.rs` |
 | `GET /items/{itemId}/channel-stock-allocation` | `items.rs` |
 | `GET /catalog-items/{id}` | `cards.rs` |
 | `GET /stock-intake/cards` | `cards.rs` |
@@ -83,7 +84,7 @@ them. A test compares both with the TypeScript text they follow.
 1. `POST /items/{id}/adjustments` adds stock, takes it away, or corrects what a lot of it cost. What
    there is and what is kept of it is read from the events of the item and of its holds (`stock.rs`),
    by the rules the native order reservations go by. A history that does not hold together is refused.
-2. Less than was asked for is taken away where orders need the rest (`collisions.rs`). An owner, a
+2. Less than was asked for is taken away where orders need the rest (`reductions.rs`, `collisions.rs`). An owner, a
    manager or a platform administrator may let a sale outside Chase Sets win instead: the newest orders
    give way, each hold and its reservation in the same transaction, and each release has a receipt below
    that of the change. What a seller or a checkout set aside never gives way.
@@ -96,6 +97,20 @@ them. A test compares both with the TypeScript text they follow.
    certificate in the transaction that adds to it, or is refused.
 5. Where another change of the item was first, taking away is tried twice more on what there is then.
    Adding and correcting are 409 and can be sent again.
+
+## How a sale is recorded
+
+1. `POST /items/{id}/offline-sales` records a sale outside Chase Sets, at a price or at none. Stock goes
+   by the rules above. When orders keep all of it nothing is sold, and no sale is stored.
+2. The seller's form names the sale by `idempotencyKey`. The key, the events and what the sale came to
+   are one transaction, in `inventory_item_adjustment_idempotency`. The same sale again is told the
+   stored result, whichever API recorded it.
+3. A form takes a new key after a 400. So only what the sale itself refuses is 400: every copy of it is
+   refused alike. All else is 503 `offline_sale_unconfirmed`, whose text says what the seller can do: the
+   sale may be recorded, the stock was still changing, or the key was used with other details.
+4. Nothing is committed more than 60 seconds after the sale arrived. What the seller is told about
+   entering a sale anew rests on that limit.
+5. The log says why a sale could not be confirmed, and nothing of the sale.
 
 ## Database access
 
@@ -127,8 +142,8 @@ For its changes it also needs:
 1. `INSERT` and `UPDATE` on `inventory_mutation_attempts`, `inventory_storage_locations` and
    `event_store_streams`, `INSERT` on `event_store_events`, and `USAGE` on
    `event_store_events_global_position_seq`.
-2. `SELECT`, `INSERT` and `UPDATE` on `inventory_certificate_holders` and
-   `event_owner_stream_invalidations`, and `SELECT` and `UPDATE` on `event_owner_stream_reservations`.
+2. `SELECT`, `INSERT` and `UPDATE` on `inventory_certificate_holders`,
+   `inventory_item_adjustment_idempotency` and `event_owner_stream_invalidations`, and `SELECT` and `UPDATE` on `event_owner_stream_reservations`.
 3. In Marketplace's database, `SELECT` on `event_configuration_store_identity`, and `SELECT` and
    `UPDATE` on `event_request_terminals`.
 
@@ -163,10 +178,12 @@ For its changes it also needs:
 11. A change that waited 5 seconds for an event stream is told that another was first. The TypeScript
     says that it took too long. Both are 409 `conflict`.
 12. A body with half a character, a number no double holds or more than 128 levels of nesting is 400
-    here. A place with more than 10,000 events is 500 here.
+    here, and so is a sale in a body that is no JSON. A place with more than 10,000 events is 500 here.
 13. A change of stock without a reason, or to more than 2,147,483,647, is 400 `validation_failed` here.
     An item could not be read again after the one, nor listed after the other.
 14. A change of stock that waited 5 seconds for another one is always 409 `conflict` here.
+15. A sale whose key was taken and never ended is 503 `offline_sale_unconfirmed` here. The TypeScript looks
+    for its event first. No sale leaves such a key: it is taken and ended in one transaction.
 
 ## Proof
 

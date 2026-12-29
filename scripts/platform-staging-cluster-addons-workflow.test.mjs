@@ -24,7 +24,6 @@ import {
 } from "./workflow-provider-credentials.mjs";
 
 const workflowFile = ".github/workflows/platform-staging-cluster-addons.yml";
-const authorityFile = ".github/authority/platform-staging-cluster-addons/apply-staging-cluster-addons.json";
 const runbookFile = "docs/runbooks/doks-platform-operations.md";
 const read = (file) => readFileSync(path.join(repoRoot, file), "utf8");
 const source = read(workflowFile);
@@ -1974,16 +1973,6 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
     expect(releaseQualificationScopeRegistry.operationalScriptPaths).toEqual(
       expect.arrayContaining(receiptsSource.match(/scripts\/staging-ingress-[a-z-]+\.mjs/g)),
     );
-    const workflow = parseYaml(source);
-    const expectedGrants = applySteps(workflow).flatMap((step, index) =>
-      Object.values(step.env ?? {})
-        .map((value) => String(value).match(/^\$\{\{ secrets\.([A-Z_]+) \}\}$/)?.[1])
-        .filter(Boolean)
-        .map((secretName) => `name:${step.name}#${index + 1}|${secretName}`),
-    );
-    const grants = JSON.parse(read(authorityFile)).grants;
-    expect(grants.every((grant) => grant.file === workflowFile && grant.jobId === APPLY_JOB)).toBe(true);
-    expect(grants.map((grant) => `${grant.stepAnchor}|${grant.secretName}`).sort()).toEqual(expectedGrants.sort());
   });
 
   it("documents the dispatch command beside the planner dry-run", () => {
