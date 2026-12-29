@@ -66,6 +66,9 @@ offer in dollars then becomes the orders the incumbent's
   `ordering.order.line-item-amounts-published` at the start of its own stream,
   with the fact's tenant, audit and trace. A claim that reaches a seller's cap
   appends their `ordering.seller-capacity.reached`, and one beyond it no more.
+  The places Marketplace reserved for the source in
+  `ordering_offer_order_admissions` become `used` with the claims, also for a
+  seller who has no cap any more.
 
 For single-card blueprints, the plan reads the optional Catalog printing label
 once before claiming stock. A nonblank label is copied unchanged as
@@ -152,6 +155,9 @@ clock for the word now. It covers:
 - each input a fact waits for, and the overdue ones, alone and in a batch
 - purchase limits from pages and claims, and a seller who reaches their cap and
   passes it, alone and in a batch, with carts beside them still refused
+- the reserved places those orders use, an expired one and one of a seller with
+  no cap among them, and the ones of another source and of another seller, which
+  stay
 - each refusal with the message of a committed listing's, a deferred fact, and
   retries that stay blocked and that order
 - a ledger write that fails after the appends and rolls everything back
@@ -177,6 +183,7 @@ Beside the grants every group needs, the target role of either needs:
 - SELECT, INSERT and UPDATE on `ordering_offer_acceptance_inputs` and
   `ordering_seller_order_capacity_inputs`, and SELECT and INSERT on
   `ordering_seller_open_order_claims` and `ordering_ended_offer_batches`
+- SELECT and UPDATE on `ordering_offer_order_admissions`
 - SELECT on `ordering_market_listing_inputs`, `ordering_inventory_item_inputs`,
   `ordering_inventory_hold_inputs`, `ordering_inventory_pending_hold_claims`,
   `ordering_order_pages`, `ordering_order_line_pages`,

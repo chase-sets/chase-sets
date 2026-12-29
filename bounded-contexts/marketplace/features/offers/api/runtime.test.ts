@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { createEventStoreError, type AppendToStreamsResult, type EventStore } from "@chase-sets/event-core/event-store";
 import type { AppendToStreamInput } from "@chase-sets/event-core/storage";
-import { createMarketplaceOfferRuntime } from "./runtime";
+import { createMarketplaceOfferRuntime as createOfferRuntime } from "./runtime";
+import { uncheckedOfferOrderAdmission } from "../tests/unchecked-order-admission";
 import { MarketplaceOfferLifecycleClosedError, type MarketplaceOfferLifecycleAdmission } from "./lifecycle-admission";
 import { MarketplaceOfferAbuseControlError } from "../domain/offer-abuse-policy";
 import { Hono } from "hono";
@@ -14,6 +15,9 @@ import { getMutationResultCommandReceipt } from "@chase-sets/http/responses";
 import { hashMarketplaceRequest } from "../../mutation-recovery/api/attempt";
 import { createMarketplaceMutationLookup } from "../../mutation-recovery/api/lookup";
 import { marketplaceOfferCanonicalRequest } from "../../mutation-recovery/domain/contracts";
+
+const createMarketplaceOfferRuntime = (deps: Parameters<typeof createOfferRuntime>[0]) =>
+  createOfferRuntime({ offerOrderAdmission: uncheckedOfferOrderAdmission, ...deps });
 
 const acceptedOfferMatch = {
   offer_id: "off_1",
