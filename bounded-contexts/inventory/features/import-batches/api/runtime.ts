@@ -30,7 +30,7 @@ import {
   type InventoryProductSchema,
   type InventorySelectedOptionEntry,
 } from "../../inventory-items/integrations/catalog/versioning";
-import { classifyInventoryGradedSelection } from "../../inventory-items/integrations/catalog/graded-selection";
+import { statedCertificationNumber } from "../../inventory-items/integrations/catalog/stated-certificate";
 import { CertificateInUseError } from "../../inventory-items/api/certificate-claim";
 import type { InventoryItemServices } from "../../inventory-items/api/runtime";
 import { InventoryStockChangePending } from "../../inventory-items/api/stock-reservations";
@@ -50,7 +50,7 @@ import {
   INVENTORY_ATTEMPT_INTENT_CONFLICT,
 } from "../../../support/runtime-support/mutation-attempt";
 import { buildNativeInventoryExportCsv, buildNativeInventoryImportCsvTemplate, type ImportCsvRow } from "../domain/csv";
-import { gradingCompanyKey, rowSlab } from "../domain/ebay-import-conflicts";
+import { rowSlab } from "../domain/ebay-import-conflicts";
 import { ImportRowResolveConflict, isImportRowFingerprint, isImportRowVersion } from "../domain/row-resolve-conflict";
 import {
   INVENTORY_IMPORT_COMMIT_JOB_KIND,
@@ -1857,10 +1857,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     return [...listed, ...unlisted];
   }
 
-  /**
-   * The certificate number a row gives the item it creates: only when Catalog's options name the same grading company
-   * as the file. The item then has Catalog's name for it, so its certificate is compared under one name.
-   */
+  /** The certificate number a row gives the item it creates; null unless its grader fits the item's options. */
   async function importedCertificationNumber(
     row: Pick<InventoryImportCommitInputRow, "raw_row" | "selected_options">,
     catalogItemId: string,
@@ -1868,12 +1865,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     const slab = importedSlab(row);
     if (!slab) return null;
     const item = await deps.catalogItems.getCatalogItem(catalogItemId);
-    const graded = classifyInventoryGradedSelection(item?.product_schema ?? null, row.selected_options);
-    return graded.kind === "graded" &&
-      graded.gradingCompany &&
-      gradingCompanyKey(graded.gradingCompany) === slab.gradingCompany
-      ? slab.certificationNumber
-      : null;
+    return statedCertificationNumber(item?.product_schema ?? null, row.selected_options, slab);
   }
 
   /**

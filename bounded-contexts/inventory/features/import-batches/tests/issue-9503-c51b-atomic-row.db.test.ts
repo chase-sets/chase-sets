@@ -1662,65 +1662,6 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
           expect(await drafts()).toBe(4);
         });
 
-        it("MEASURE queries a row", async () => {
-          let queries = 0;
-          const counted = countQueries(pools.inventory, () => {
-            queries += 1;
-          });
-          const inventory = createInventoryServices(counted);
-          await pools.inventory.query(
-            "INSERT INTO inventory_catalog_items (catalog_item_id, status) SELECT 'cat_m' || n, 'active' FROM generate_series(1,9) n",
-          );
-          await pools.inventory.query(
-            "INSERT INTO inventory_catalog_external_product_references (provider_key, external_key, catalog_item_id, selected_options) SELECT 'ebay', 'listing:' || n, 'cat_slab', $1::jsonb FROM generate_series(5,9) n",
-            [JSON.stringify(options)],
-          );
-          const run = async (name: string, batch: (n: number) => Promise<string>) => {
-            const used: number[] = [];
-            for (const n of [1, 3]) {
-              const batchId = await batch(n);
-              await commitRows(inventory, batchId);
-              queries = 0;
-              await inventory.importBatches.processNextImportBatchJob(claim);
-              used.push(queries);
-              await drainInventory(inventory);
-            }
-            console.log("MEASURED", name, "per row", (used[1]! - used[0]!) / 2, "from", used.join(" and "));
-          };
-          const plain = (from: number) => async (n: number) =>
-            (
-              await checkFile(
-                inventory,
-                "native-csv",
-                [
-                  "catalogItemId,totalQuantity",
-                  ...Array.from({ length: n }, (_, i) => "cat_m" + (from + n + i) + ",1"),
-                ].join("\n"),
-                "add",
-              )
-            ).batch_id;
-          await run("new ungraded item", plain(0));
-          await run("raise of an item", plain(0));
-          await run(
-            "slab without a stored number",
-            async (n) =>
-              (
-                await checkFile(
-                  inventory,
-                  "ebay-csv",
-                  slabs(Array.from({ length: n }, (_, i) => [n + i, 1, "77" + n + i] as const)),
-                  "add",
-                )
-              ).batch_id,
-          );
-          await run("slab with a stored number", (n) =>
-            checkCards(
-              inventory,
-              Array.from({ length: n }, (_, i) => [n + i, 1, "88" + n + i] as const),
-            ),
-          );
-        });
-
         it("keeps no number when the file names another grading company than the card's options", async () => {
           const inventory = createInventoryServices(pools.inventory);
           await importChecked(inventory, await checkCards(inventory, [[1, 1, "11111111"]], "add", "CGC Cards"));

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { inventoryMutationFingerprint } from "../../../support/runtime-support/mutation-intent";
-import { EbayImportConflict, gradingCompanyKey, rowSlab } from "../domain/ebay-import-conflicts";
+import { gradingCompanyKey } from "../../inventory-items/domain/grading-company";
+import { EbayImportConflict, rowSlab } from "../domain/ebay-import-conflicts";
 import {
   isInventoryImportSafeRawRow,
   prepareInventoryImportLegacySnapshot,
