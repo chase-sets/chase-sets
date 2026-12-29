@@ -54,8 +54,13 @@ let made = 3_000;
 let asked = 3_000;
 const nextKey = () => (asked += 1);
 
-const eventsOf = (events: readonly Stored[]) =>
-  events.map(([eventType, payload]) => ({ eventType, payload: payload as never }));
+/** Stands for the order of whichever shipment an event is of. */
+const ownOrder = "its own order";
+const eventsOf = (n: number, events: readonly Stored[]) =>
+  events.map(([eventType, payload]) => ({
+    eventType,
+    payload: (payload.orderId === ownOrder ? { ...payload, orderId: id("ord", n) } : payload) as never,
+  }));
 
 /** Stores these events of a shipment on both sides, after those it has. */
 async function tell({ databases }: Bench, n: number, events: readonly Stored[], version = 0) {
@@ -64,7 +69,7 @@ async function tell({ databases }: Bench, n: number, events: readonly Stored[], 
       streamId: ofStream(n),
       expectedVersion: version || "no_stream",
       context: audit,
-      events: eventsOf(events),
+      events: eventsOf(n, events),
     });
 }
 
@@ -135,8 +140,8 @@ const labelled = did("label-attached", {
   attachedAt: ago(6 * day),
 });
 const dispatched = did("dispatched", { dispatchedAt: ago(5 * day) });
-const conflict = (origin: string) =>
-  did("cancellation-conflict-recorded", { orderId: id("ord", 1), origin, reason: "asked-for" });
+const conflict = (origin: string, orderId: string = ownOrder) =>
+  did("cancellation-conflict-recorded", { orderId, origin, reason: "asked-for" });
 const calledOff = conflict("order-cancelled");
 const voided = (refundStatus: string) => did("label-voided", { refundStatus, voidedAt: ago(day) });
 
@@ -192,6 +197,7 @@ const states: readonly (readonly [name: string, events: readonly Stored[] | numb
   ["that is packed but for the box", [started, confirmed], [...packing, "pack"]],
   ["that is called off while it is packed", [started, calledOff], [...packing, "cancel"]],
   ["that has another conflict", [started, conflict("fraud")], packing],
+  ["that is called off by another order", [started, conflict("order-cancelled", id("ord", 1))], packing],
   ["that needs a label", [started, confirmed, prepared], ["pack", "except"]],
   ["that needs a label and is called off", [prepared, calledOff], ["pack", "except", "cancel"]],
   ["that has a label", box, ["pack", "dispatch", "except"]],
@@ -430,8 +436,11 @@ export async function histories(bench: Bench) {
   };
   const before = await stored(bench);
   for (const [name, shipment] of Object.entries({ ...notTheirs, "no such shipment": 9_999, "a name": "🐉" }))
-    for (const change of all)
-      await refused(bench, `${change} of what is not theirs: ${name}`, ask(bench, shipment, changes[change]), notFound);
+    for (const change of all) {
+      // Its own seller is told that something in it is another tenant's.
+      const right = name === "tenants" ? "authority is unavailable" : notFound;
+      await refused(bench, `${change} of what is not theirs: ${name}`, ask(bench, shipment, changes[change]), right);
+    }
   for (const change of [start, dispatch, cancel]) {
     await refused(bench, `${change.to} of one with an unknown event`, ask(bench, unreadable.type, change), ours);
     await refused(bench, `${change.to} of another's that is odd`, ask(bench, unreadable.another, change), notFound);
@@ -496,12 +505,17 @@ export async function histories(bench: Bench) {
   await everywhere("ALTER TABLE parity_holds RENAME TO fulfillment_payment_fraud_review_holds");
   await compare.same("one that is not reviewed after all", 200, unread);
 
-  const gap = ofStream(await begun(bench, [started, confirmed]));
-  const move = (from: string, to: string) =>
-    everywhere("UPDATE event_store_events SET stream_id = $1 WHERE stream_id = $2 AND stream_version = 2", [to, from]);
-  await move(gap, "fulfillment.parity-hidden");
-  await compare.same("a box for a history with a gap", 400, ask(bench, made, pack()));
-  await move("fulfillment.parity-hidden", gap);
+  const gap = await begun(bench, [started, confirmed]);
+  const move = (from: number, to: number) =>
+    everywhere("UPDATE event_store_events SET stream_version = $1 WHERE stream_id = $2 AND stream_version = $3", [
+      to,
+      ofStream(gap),
+      from,
+    ]);
+  await move(2, 5);
+  await refused(bench, "a box for a history with a gap", ask(bench, gap, pack()), ours);
+  await move(5, 2);
+  await compare.same("a box for a history without one", 200, ask(bench, gap, pack()));
 }
 
 /** Somebody else has what a change needs, for a moment. */
@@ -517,7 +531,7 @@ export async function heldUp(bench: Bench) {
     (n: number): Hold =>
     (client, side) =>
       createPostgresEventStore({ pool: databases.on(side, context) }).appendToStreamsInTransaction(client, [
-        { streamId: ofStream(n), expectedVersion: version, context: audit, events: eventsOf([event]) },
+        { streamId: ofStream(n), expectedVersion: version, context: audit, events: eventsOf(n, [event]) },
       ]);
   const other = did("packing-line-unconfirmed", { lineId: second, unconfirmedAt: ago(day) });
   for (const [name, events, change, hold, status] of [
