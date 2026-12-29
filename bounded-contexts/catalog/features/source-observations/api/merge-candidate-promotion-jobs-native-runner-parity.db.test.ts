@@ -1303,12 +1303,17 @@ it.skipIf(!config)(
         for (const [label, number] of Object.entries(phyrexian)) {
           const id = await keep(ofPhyrexian(number, label === "english" ? aside : { printed_name: printed }));
           const { candidateId, snapshot } = magicCandidate(await rowsOf([id]), scope);
-          const [member] = snapshot.membership;
-          const { observationId, providerKey, sourceProfileKey, sourceProfileVersion } = member!;
-          const chosen = {
-            ...{ fieldPath: "catalogItem.name", value: printed, confidence: "manual", evidence: {} },
-            ...{ observationId, providerKey, sourceProfileKey, sourceProfileVersion },
-          } as const;
+          const { observationId, providerKey, sourceProfileKey, sourceProfileVersion } = snapshot.membership[0]!;
+          const chosen: CatalogMergeCandidateReviewSnapshot["fieldProvenance"][number] = {
+            fieldPath: "catalogItem.name",
+            value: printed,
+            observationId,
+            providerKey,
+            sourceProfileKey,
+            sourceProfileVersion,
+            confidence: "manual",
+            evidence: {},
+          };
           await created(
             label,
             candidateId,

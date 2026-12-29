@@ -495,8 +495,9 @@ async fn renamed<S: Store>(
         "subtitle": told("subtitle"),
     });
     // One that is sent as null would be written as an empty text.
-    if let Some(text) = target.told.get("description").filter(|text| !text.is_null()) {
-        revised["description"] = text.clone();
+    let description = told("description");
+    if !description.is_null() {
+        revised["description"] = description;
     }
     let rename = [revised, name.command()];
     let mut all = others;
