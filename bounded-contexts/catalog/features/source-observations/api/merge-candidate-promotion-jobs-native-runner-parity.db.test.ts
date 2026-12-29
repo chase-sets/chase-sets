@@ -1356,7 +1356,7 @@ it.skipIf(!config)(
             ofPhyrexian(
               number,
               label === "respelled" ? { printed_name: "Another" } : aside,
-              label === "incomplete" ? "rare" : undefined,
+              label === "renamed" || label === "incomplete" ? "rare" : undefined,
             ),
           );
         await pictured("x-names", await submit());
@@ -1613,7 +1613,7 @@ const RECEIPTS: readonly string[] = [
   "x-names=ran 8 8 3 0 | processed 8",
   "x-names-says=english: skipped-not-eligible Catalog Merge Candidate application is already complete.; incomplete: promoted create; refielded: skipped-not-eligible Catalog Merge Candidate application is already complete.; renamed: promoted create; respelled: skipped-not-eligible Catalog Merge Candidate application is already complete.; retitled: skipped-not-eligible Catalog Merge Candidate application is already complete.; reviewed: skipped-not-eligible Catalog Merge Candidate application is already complete.; templated: promoted create",
   "x-names-kept=0 asked, 0 kept",
-  "x-names-renamed=metadata-revised, field-value-set, display-identity-resolved | Synthetic Time Spiral card 251, degraded",
+  "x-names-renamed=field-value-set, metadata-revised, field-value-set, display-identity-resolved | Synthetic Time Spiral card 251, degraded",
   "x-names-templated=metadata-revised, field-value-set, display-identity-resolved | Synthetic Time Spiral card 252 252, resolved",
   "x-names-incomplete=field-value-set",
   "x-names-retitled=as it was",

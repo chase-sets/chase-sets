@@ -488,13 +488,16 @@ async fn renamed<S: Store>(
     others: Vec<Value>,
 ) -> Result<Vec<Written>, Failed<S>> {
     let told = |member: &str| target.told.get(member).cloned().unwrap_or_default();
-    let revised = json!({
+    let mut revised = json!({
         "type": "ReviseCatalogItemMetadata",
         "languageCode": told("languageCode"),
         "title": name.value,
         "subtitle": told("subtitle"),
-        "description": told("description"),
     });
+    // One that is sent as null would be written as an empty text.
+    if let Some(text) = target.told.get("description").filter(|text| !text.is_null()) {
+        revised["description"] = text.clone();
+    }
     let rename = [revised, name.command()];
     let mut all = others;
     all.extend(rename.iter().cloned());

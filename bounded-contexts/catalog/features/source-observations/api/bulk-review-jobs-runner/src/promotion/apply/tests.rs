@@ -553,6 +553,20 @@ fn a_name_stays_unless_it_is_still_the_one_that_was_set_aside() {
         set_aside(&mut world, "Rare");
         assert_eq!(added(&mut world, &stream), [], "{kind}");
     }
+    // Somebody names it after it was read and before it is held.
+    let (mut world, stream) = misnamed("scryfall");
+    set_aside(&mut world, "Land");
+    let edit = Entry {
+        kind: "catalog.catalog-item.metadata-revised".into(),
+        payload: json!({ "languageCode": "en", "title": own, "subtitle": null, "description": null }),
+        corrects: None,
+    };
+    world.others = vec![Some((stream.clone(), edit.clone()))];
+    let written = added(&mut world, &stream);
+    let [first, second] = written.as_slice() else {
+        panic!("{written:?}");
+    };
+    assert_eq!((first, &second.payload["value"]), (&edit, &json!("Land")));
     // The provider only spells it another way now, or none of these is Scryfall's.
     let (mut world, stream) = misnamed("scryfall");
     let card = json!({ "printed_name": "Fury Sliver" });
