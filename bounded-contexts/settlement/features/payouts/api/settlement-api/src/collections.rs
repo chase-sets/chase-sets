@@ -1,11 +1,11 @@
 //! `POST /wallet/negative-balances/evaluate-collections`: collections open for the accounts that have owed too much
 //! for too long. `evaluateNegativeBalanceCollections` of `wallets/api/runtime.ts`.
 
-use crate::{Stop, cents, operator::Operator};
+use crate::{NAME, Stop, cents, operator::Operator};
 use chase_sets_api_mounts::{Answer, Failed, coerce};
 use chase_sets_event_store::{DbError, NewEvent, Type, column, now};
 use chase_sets_projection_runner::js;
-use chase_sets_settlement_fulfillment_source_runner::wallet::{COLLECTIONS, stream};
+use chase_sets_settlement_fulfillment_source_runner::wallet::stream;
 use http::StatusCode;
 use serde_json::{Value, json};
 
@@ -65,6 +65,7 @@ impl Asked {
     fn unread(&self, code: &str) -> Option<String> {
         let days = text(self.days);
         Some(match code {
+            "22021" => "invalid byte sequence for encoding \"UTF8\": 0x00".into(),
             "22P02" => format!(
                 "invalid input syntax for type numeric: \"{}\"",
                 self.threshold
@@ -140,23 +141,22 @@ impl Operator {
             let decided = wallet
                 .collect(threshold, days, &at)
                 .map_err(|_| Failed("a wallet could not decide on collections".into()))?;
-            let has_opened = decided.iter().any(|(kind, _)| *kind == COLLECTIONS);
-            let events = decided.into_iter().map(|(kind, payload)| NewEvent {
+            let Some((kind, payload)) = decided.into_iter().next() else {
+                skipped += 1;
+                continue;
+            };
+            let opened = NewEvent {
                 kind,
                 payload,
                 metadata: Value::Null,
-            });
-            let events: Vec<_> = events.collect();
-            if !events.is_empty() && !self.append(&stream(&account), version, &events).await? {
-                return Err(refused(
-                    "Expected stream version does not match current version.",
-                ));
+            };
+            let stream = stream(&account);
+            let events = [(stream.as_str(), version as usize, opened)];
+            // Another writer who was first is a refusal too.
+            if let Err(stop) = self.maker.append(&self.db, NAME, &events).await {
+                return Err(Stop::Refused(stop.answer()?));
             }
-            if has_opened {
-                escalated += 1;
-            } else {
-                skipped += 1;
-            }
+            escalated += 1;
         }
         Ok(json!({ "escalated": escalated, "skipped": skipped }))
     }

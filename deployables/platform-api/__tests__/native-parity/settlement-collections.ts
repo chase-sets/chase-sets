@@ -132,6 +132,7 @@ export async function evaluated(bench: Bench) {
     [{ limit: 2.5 }, 'invalid input syntax for type bigint: "2.5"'],
     [{ collectionsThresholdAmount: "" }, 'invalid input syntax for type numeric: ""'],
     [{ collectionsThresholdAmount: "five \u{1f409}" }, 'invalid input syntax for type numeric: "five \u{1f409}"'],
+    [{ collectionsThresholdAmount: "5\0" }, 'invalid byte sequence for encoding "UTF8": 0x00'],
     [{ collectionsThresholdAmount: "1e200000" }, "value overflows numeric format"],
     [{ collectionsGracePeriodDays: "x" }, 'invalid input syntax for type interval: "NaN days"'],
     [{ collectionsGracePeriodDays: "Infinity" }, 'invalid input syntax for type interval: "Infinity days"'],

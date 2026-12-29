@@ -202,7 +202,7 @@ impl Operator {
                     &[
                         (&event, Type::TEXT),
                         (&SET_ASIDE, Type::TEXT),
-                        (&self.user(), Type::TEXT),
+                        (&self.user, Type::TEXT),
                         (&at, Type::TEXT),
                         (&reason, Type::TEXT),
                         (&ATTEMPTS, Type::INT4),
@@ -239,7 +239,7 @@ impl Operator {
                     &[
                         (&event, Type::TEXT),
                         (&SET_ASIDE, Type::TEXT),
-                        (&self.user(), Type::TEXT),
+                        (&self.user, Type::TEXT),
                         (&at, Type::TEXT),
                         (&reason, Type::TEXT),
                     ],
