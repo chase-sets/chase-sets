@@ -287,15 +287,22 @@ pub(crate) async fn save(
 /// The parts of the address the API refused, each marked on its field.
 fn invalid(t: Pilot, value: &Value) -> Errors {
     let f = AddressInput::FIELDS;
+    invalid_parts(t, value, [f.name, f.line1, f.line2, f.city, f.state, f.postal_code])
+}
+
+/// The same for any form that takes an address: its name, street, second line, city, state and ZIP
+/// code fields.
+pub(crate) fn invalid_parts(t: Pilot, value: &Value, fields: [FieldName<String>; 6]) -> Errors {
+    let [name, line1, line2, city, state, postal_code] = fields;
     let mut errors = Errors::new();
     for part in value["invalid"].as_array().into_iter().flatten().filter_map(Value::as_str) {
         match part {
-            "name" => errors.add(f.name, t.postage_address_enter()),
-            "line1" => errors.add(f.line1, t.postage_address_enter()),
-            "line2" => errors.add(f.line2, t.postage_address_shorten()),
-            "city" => errors.add(f.city, t.postage_address_enter()),
-            "state" => errors.add(f.state, t.postage_address_state_wrong()),
-            "postalCode" => errors.add(f.postal_code, t.postage_address_zip_wrong()),
+            "name" => errors.add(name, t.postage_address_enter()),
+            "line1" => errors.add(line1, t.postage_address_enter()),
+            "line2" => errors.add(line2, t.postage_address_shorten()),
+            "city" => errors.add(city, t.postage_address_enter()),
+            "state" => errors.add(state, t.postage_address_state_wrong()),
+            "postalCode" => errors.add(postal_code, t.postage_address_zip_wrong()),
             _ => {}
         }
     }
@@ -303,7 +310,7 @@ fn invalid(t: Pilot, value: &Value) -> Errors {
 }
 
 /// What the API said and what to do about it, as one sentence pair.
-fn words(t: Pilot, value: &Value) -> Option<String> {
+pub(crate) fn words(t: Pilot, value: &Value) -> Option<String> {
     let error = &value["error"];
     let (reason, action) = (error["message"].as_str()?, error["nextAction"].as_str()?);
     Some(t.postage_recovery(crate::text::pilot::PostageRecovery { reason, action }).to_string())

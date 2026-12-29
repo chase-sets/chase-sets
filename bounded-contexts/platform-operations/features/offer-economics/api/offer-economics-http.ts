@@ -1,6 +1,7 @@
 import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
+import { isCalendarDate } from "@chase-sets/primitives/iso-utc-timestamp";
 import type { OfferEconomicsServices } from "./offer-economics-runtime";
 
 function requireActor(c: { get(key: "actor"): AuthenticatedApiEnv["Variables"]["actor"] }) {
@@ -57,6 +58,9 @@ export function createOfferEconomicsRoutes(services: OfferEconomicsServices) {
     const access = requireActor(c);
     if (access.response) return access.response;
     const to = c.req.query("to") ?? todayUtc();
+    if (!isCalendarDate(to) || !isCalendarDate(c.req.query("from") ?? to)) {
+      return c.json({ error: { code: "validation_failed", message: t("experience.api.calendar.days.invalid") } }, 400);
+    }
     const from = c.req.query("from") ?? daysAgoUtc(59, new Date(to));
     const accountType = c.req.query("accountType") ?? undefined;
     const snapshot = await services.getOfferEconomicsSnapshot({ from, to, accountType });

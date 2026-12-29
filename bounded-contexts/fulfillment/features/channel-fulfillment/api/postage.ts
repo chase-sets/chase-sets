@@ -65,8 +65,10 @@ import {
   type NotBoughtReason,
 } from "../domain/postage";
 import { changedShipToFields, identicalShipTo, sameShipTo, shipToBasis, shipToCorrectable } from "../domain/ship-to";
+import { returnLabelKind } from "../domain/return-label";
 import { letterWeightLimit, type ChannelShippingPreferences } from "../domain/shipping-preferences";
 import type { ChannelPackagePlanPorts } from "./package-plan-ports";
+import { createReturnLabels, returnLabelPackage, returnLabelPayer, type ReturnLabelOperations } from "./return-label";
 import type { PackageRules } from "./package-rules";
 import { readSlipLines } from "../read-model/card-details";
 import type { ChannelRecordEntry } from "../read-model/pick-orders";
@@ -210,6 +212,8 @@ type Deps = Readonly<{
   visible: (access: PickAccess, recordIds: readonly string[]) => Promise<ReadonlySet<string>>;
   operations: PostageOperations;
   provider?: PostageLabelProvider;
+  /** The ledger's return label purchases. Without them no order can have a return label. */
+  returns?: ReturnLabelOperations;
   funding: ChannelLabelFunding;
   /** Reads the addresses a channel keeps. Without it, those orders get no label here. */
   shipTo?: ChannelAddressPort["channelShipToResolver"];
@@ -2768,6 +2772,13 @@ export function createChannelPostage(deps: Deps) {
     operation: PostageOperationAuthority,
     confirmations: Map<string, ReturnType<typeof readConfirmation>>,
   ) {
+    // A return label has no batch: its purchase keeps all that finishing it needs.
+    if (operation.operation_kind === returnLabelKind)
+      return {
+        pkg: returnLabelPackage(operation),
+        payer: returnLabelPayer(operation),
+        expired: now().getTime() - new Date(operation.created_at).getTime() > quoteFreshMs,
+      };
     const request = operation.request_json as Partial<StoredRequest> | null;
     if (typeof request?.batch !== "string") return null;
     // One sweep often follows many purchases of one batch: its confirmation is read once.
@@ -2835,7 +2846,9 @@ export function createChannelPostage(deps: Deps) {
         : operation.status === "ambiguous"
           ? await operations.claimAmbiguous(operation)
           : operation.status === "reserved" &&
-              (operation.closed_reason || (operation.request_json as Partial<StoredRequest> | null)?.another)
+              (operation.closed_reason ||
+                operation.operation_kind === returnLabelKind ||
+                (operation.request_json as Partial<StoredRequest> | null)?.another)
             ? await operations.claimReserved(operation)
             : null;
     // A request of the seller's holds it now, or finished it since it was listed.
@@ -3104,7 +3117,43 @@ export function createChannelPostage(deps: Deps) {
     return found;
   }
 
+  const returnLabels =
+    deps.returns &&
+    createReturnLabels({
+      operations,
+      returns: deps.returns,
+      funding,
+      provider: deps.provider,
+      now,
+      entries: async (access, recordIds) => (await deps.entries?.(access, recordIds, true)) ?? [],
+      labeled: async (sellerAccountId, recordId) =>
+        (await holding(sellerAccountId, [recordId])).get(recordId)?.status === "effect-applied",
+      shipFrom: () => deps.sources().shipFrom,
+      startWithinMs: quoteFreshMs,
+      shared: {
+        hold,
+        finishBought,
+        recordBought,
+        closeUnbought,
+        settleFound: async (claim, providerShipmentId, pkg, payer) => {
+          const found = await labelOn(providerShipmentId, {});
+          if (found) await settleFound(claim, found, pkg, payer);
+          return found !== undefined;
+        },
+        settleVoid,
+        refunds,
+        refusedBeforeBuying,
+        labelOf,
+        printed,
+        complete,
+        words,
+      },
+    });
+
   return {
+    /** Return labels, which bring an order back. Nothing else here reads or prints one. */
+    returnLabels,
+
     /**
      * Reviews the selected orders. Sending the same review again with its `attempt` continues one
      * still getting rates, and reuses the rates it already has for packages that did not change. An
@@ -3471,14 +3520,20 @@ export function createChannelPostage(deps: Deps) {
      * that began to close without a charge and stopped before its money was back, and another label
      * confirmed too long ago whose purchase never started. It
      * charges what the carrier already sold and never buys. It follows at most a fixed number each
-     * time, the longest untouched first, and names every one it could not finish.
+     * time, the longest untouched first, and names every one it could not finish. It does the same
+     * for return labels.
      */
     async settlePurchases() {
       const provider = deps.provider;
       const problems: UnfinishedLabelPurchase[] = [];
       if (!provider) return { checked: 0, finished: 0, waiting: 0, failed: 0, problems };
       const { providerName, providerMode } = provider;
-      const open = await operations.unfinishedPurchases({ providerName, providerMode, limit: purchaseSweepLimit });
+      const asked = { providerName, providerMode, limit: purchaseSweepLimit };
+      // Return labels have their own share of a pass, so neither kind keeps the other waiting.
+      const open = [
+        ...(await operations.unfinishedPurchases(asked)),
+        ...((await deps.returns?.unfinished(asked)) ?? []),
+      ];
       const confirmations = new Map<string, ReturnType<typeof readConfirmation>>();
       const counts = { finished: 0, waiting: 0, left: 0 };
       await mapLimit(open, concurrency, async (operation) => {
@@ -3608,6 +3663,13 @@ export function createChannelPostage(deps: Deps) {
             externalOrderReference: record.externalOrderReference,
             lines: unlisted ? [] : (cards.lines.get(record.channelFulfillmentRecordId) ?? []),
             ...onChannel(record, page),
+            // A return is for an order that left. A test label never ships, so it is enough in test mode.
+            ...(returnLabels &&
+            bought.state === "bought" &&
+            bought.providerMode === mode() &&
+            (test || page?.dispatchedAt)
+              ? { returnRecordId: record.channelFulfillmentRecordId }
+              : {}),
           })),
           ...(unlisted ? { contentsNotListed: true as const } : {}),
           state: bought.state,

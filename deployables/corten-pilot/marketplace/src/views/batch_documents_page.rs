@@ -297,6 +297,13 @@ pub fn BatchDocumentsPage<'a>(
                                     if let Some(record) = slip.record_id.as_deref().filter(|_| can_ship && slip.can_buy_another) {
                                         <AnotherLabel t={t} record={record} reasons={slip.another_reasons.as_deref()} />
                                     }
+                                    for order in slip.orders.iter().filter(|_| can_ship) {
+                                        if let Some(record) = order.return_record_id.as_deref() {
+                                            <a href={url::ReturnLabel { order: Some(record), number: None }}>
+                                                {t.postage_return_for(&order.external_order_reference)}
+                                            </a>
+                                        }
+                                    }
                                 </li>
                             }
                         </ol>

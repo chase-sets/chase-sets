@@ -46,7 +46,8 @@ fn reason(p: Pilot, code: &str, draft: bool) -> &'static str {
         "out-of-stock" => p.unlisted_stock_out_of_stock(),
         "inventory-item-not-found" => p.unlisted_stock_item_gone(),
         "photos-required" => p.unlisted_stock_photos_required(),
-        "certification-number-required" | "certification-number-invalid" => p.unlisted_stock_certification_number(),
+        "certification-number-required" => p.unlisted_stock_certification_number(),
+        "certification-number-invalid" => p.unlisted_stock_certification_wrong(),
         _ if draft => p.unlisted_stock_unexpected_draft(),
         _ => p.unlisted_stock_unexpected(),
     }

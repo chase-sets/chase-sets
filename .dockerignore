@@ -1160,6 +1160,9 @@ deployables/platform-worker/native/**/target
 !bounded-contexts/commercial-terms/support/runtime-support/native-public-fee-windows/**/*.rs
 !bounded-contexts/commercial-terms/support/runtime-support/native-public-fee-windows/**/Cargo.toml
 !bounded-contexts/commercial-terms/support/runtime-support/native-public-fee-windows/**/Cargo.lock
+!bounded-contexts/customer-feedback/features/csat/api/customer-feedback-api/**/*.rs
+!bounded-contexts/customer-feedback/features/csat/api/customer-feedback-api/**/Cargo.toml
+!bounded-contexts/customer-feedback/features/csat/api/customer-feedback-api/**/Cargo.lock
 !bounded-contexts/discovery/features/browse/read-model/set-browse-backend/**/*.rs
 !bounded-contexts/discovery/features/browse/read-model/set-browse-backend/**/Cargo.toml
 !bounded-contexts/discovery/features/browse/read-model/set-browse-backend/**/Cargo.lock
@@ -1237,6 +1240,7 @@ bounded-contexts/checkout/features/sessions/api/checkout-api/**/target
 bounded-contexts/collections/features/saved-lists/api/collections-api/**/target
 bounded-contexts/commercial-terms/features/home/api/commercial-terms-api/**/target
 bounded-contexts/commercial-terms/support/runtime-support/native-public-fee-windows/**/target
+bounded-contexts/customer-feedback/features/csat/api/customer-feedback-api/**/target
 bounded-contexts/discovery/features/browse/read-model/set-browse-backend/**/target
 bounded-contexts/discovery/features/categories/read-model/category-list-backend/**/target
 bounded-contexts/discovery/features/item-detail/api/discovery-api/**/target

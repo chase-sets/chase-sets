@@ -1,3 +1,4 @@
+import { isIsoInstant } from "@chase-sets/primitives/iso-utc-timestamp";
 import {
   parseResolveEconomicsInput,
   parseResolveEconomicsRequest,
@@ -48,7 +49,7 @@ export function parseAuthenticatedSetEconomicsOverrideRequest(
       expectedVersion: nonNegativeVersion(input.expectedVersion),
       factName: factName(input.factName),
       value: input.value,
-      setAt: requireRfc3339Instant(input.setAt, "setAt"),
+      setAt: commandInstant(input.setAt, "setAt"),
     },
   };
 }
@@ -68,7 +69,7 @@ export function parseAuthenticatedClearEconomicsOverrideRequest(
       type: "ClearEconomicsFactOverride",
       expectedVersion: nonNegativeVersion(input.expectedVersion),
       factName: factName(input.factName),
-      clearedAt: requireRfc3339Instant(input.clearedAt, "clearedAt"),
+      clearedAt: commandInstant(input.clearedAt, "clearedAt"),
     },
   };
 }
@@ -87,9 +88,16 @@ export function parseAuthenticatedClearAllEconomicsOverridesRequest(
     command: {
       type: "ClearAllEconomicsFactOverrides",
       expectedVersion: nonNegativeVersion(input.expectedVersion),
-      clearedAt: requireRfc3339Instant(input.clearedAt, "clearedAt"),
+      clearedAt: commandInstant(input.clearedAt, "clearedAt"),
     },
   };
+}
+
+/** The contract's own instant check also reads recorded overrides; a new one must be a time the store can hold. */
+function commandInstant(value: unknown, fieldName: string): string {
+  const instant = requireRfc3339Instant(value, fieldName);
+  if (!isIsoInstant(instant)) throw new EconomicsContractError(`${fieldName} must be a valid instant.`);
+  return instant;
 }
 
 function parseOverrideKey(

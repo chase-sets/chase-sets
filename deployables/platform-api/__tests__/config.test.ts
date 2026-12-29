@@ -248,6 +248,7 @@ function resetConfigEnv() {
   delete process.env.CHASE_SETS_OFFER_LIFECYCLE_OPEN;
   delete process.env.CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED;
   delete process.env.EBAY_LISTING_LABELS_ENABLED;
+  delete process.env.EBAY_LISTING_STOCK_ENABLED;
 }
 
 beforeEach(resetConfigEnv);
@@ -418,6 +419,12 @@ describe("platform api config", () => {
     expect(loadConfig().ebayListingLabelsEnabled).toBe(false);
     process.env.EBAY_LISTING_LABELS_ENABLED = "true";
     expect(loadConfig().ebayListingLabelsEnabled).toBe(true);
+  });
+  it("adds no stock from eBay listings unless that is turned on", () => {
+    process.env.DATABASE_URL = "postgresql://localhost/chase_sets";
+    expect(loadConfig().ebayListingStockEnabled).toBe(false);
+    process.env.EBAY_LISTING_STOCK_ENABLED = "true";
+    expect(loadConfig().ebayListingStockEnabled).toBe(true);
   });
   it("loads the shared database url", () => {
     process.env.DATABASE_URL = "postgresql://localhost/chase_sets";

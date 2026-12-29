@@ -44,9 +44,7 @@ fn days(value: f64) -> String {
 
 fn hop(t: TurnaroundMsg, hop: &TurnaroundHop) -> String {
     match hop.median_days.filter(|d| d.is_finite()) {
-        Some(median) => t
-            .hop_days(turnaround_msg::HopDays { days: &days(median), count: &t.number(hop.observations).to_string() })
-            .to_string(),
+        Some(median) => t.hop_days(turnaround_msg::HopDays { days: &days(median), count: hop.observations }).to_string(),
         None => t.unknown().to_owned(),
     }
 }
