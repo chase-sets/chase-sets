@@ -11,8 +11,8 @@ in the manifest's order:
 2. Identity's `identity.account-` streams (order 21)
 
 The worker's native host runs it as group `waitlist-email` when
-`WORKER_NATIVE_PROJECTION_GROUPS` lists it; nothing does by default, so the
-TypeScript incumbent keeps running. The pass, its recovery and the operator's
+`WORKER_NATIVE_PROJECTION_GROUPS` lists it; only staging does, so the
+TypeScript incumbent keeps running elsewhere. The pass, its recovery and the operator's
 blocked-stream retry go through the shared projection runner. The tests pin the
 projector, the intents, the signup id, the shared email definition, the outbox
 enqueue, the worker graph and `context.json`, so a TypeScript change fails here

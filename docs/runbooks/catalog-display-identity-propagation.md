@@ -17,6 +17,7 @@ What each title does today and after the job runs:
 - **Single cards lose any words beyond the card name and number.** The seeded single-card templates build the title from the card name and card number Fields; the default Pokemon template can add the printed card count. A title such as "Pikachu 58 Staff Promo" becomes the name and number. Set, variant and rarity go to the subtitle when their Fields are set. To change what buyers see, change the Field.
 - **A typed title does reach those pages through the job** where the item's own title is used: for sealed products, whose seeded templates use it, and for an item whose template misses a required Field.
 - **The cart keeps the old title.** See Turn It On.
+- **An item made by hand without a title gets its resolved one when it is published**, with or without the job. Admin stores the item's own ID as its title until then. Publishing such a draft, alone or in bulk, publishes the resolved title and subtitle just before the item itself. An item with any other title is left to the job, and so is one that was published with its ID as title before this rule.
 
 Resolved aliases follow the same rule in `catalog.catalog-item.aliases-resolved` and `catalog.reference-record.aliases-resolved`; see [Catalog Resolved Aliases](../../bounded-contexts/catalog/docs/resolved-aliases.md). The same job publishes them.
 
@@ -24,7 +25,7 @@ Resolved display identity never changes `catalog_item_id`, `product_id`, selecte
 
 ## Scheduled Job
 
-The platform worker job `catalog.display-identity-recompute` processes the display identity queue and then the two alias queues. It is **off by default**. While it is off, work is queued but nothing resolves or publishes it, so buyers keep seeing the title each item was imported with, and search does not learn of alias changes.
+The platform worker job `catalog.display-identity-recompute` processes the display identity queue and then the two alias queues. It is **off by default**. While it is off, work is queued but nothing resolves or publishes it, so buyers keep seeing the title each item was imported with, or the one it was given when it was published, and search does not learn of alias changes.
 
 - Switch: `CATALOG_DISPLAY_IDENTITY_RECOMPUTE_ENABLED` on the platform worker. It is read at startup. The interval is fixed in code.
 - Pass: every 60 seconds, at most 50 items. A pass stops taking new items after 5 seconds and finishes the one in hand. That is at most 3,000 items an hour, and fewer when items are slow.

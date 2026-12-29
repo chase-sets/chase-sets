@@ -1,5 +1,5 @@
-//! The photos of a listing as a buyer of it may see them, from the snapshot an order keeps:
-//! `evidence-gallery.ts` and `listing-photo-urls.ts`.
+//! The photos of a listing as a buyer of it may see them, from the snapshot an order keeps or from the
+//! listing itself: `evidence-gallery.ts` and `listing-photo-urls.ts`.
 //!
 //! A snapshot also holds storage keys, hashes and file names. None of them is answered. A photo's URL
 //! is made of its key and of where photos are served from now, never of what was recorded on upload.
@@ -8,7 +8,7 @@
 mod incumbent_tests;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::cmp::Ordering;
 use url::Url;
 
@@ -151,13 +151,68 @@ pub fn gallery(
     let images = images.map(|photo| image(base, listing, photo));
     let mut images: Vec<Image> = images.filter(|image| !image.assets.is_empty()).collect();
     images.sort_by(|left, right| {
-        let places = [left, right].map(|image| image.sort_order.as_f64());
-        let by_place = places[0].partial_cmp(&places[1]);
-        by_place
-            .unwrap_or(Ordering::Equal)
-            .then_with(|| compare(&left.photo_id, &right.photo_id))
+        let place = |image: &Image| image.sort_order.as_f64();
+        placed(
+            (place(left), &left.photo_id),
+            (place(right), &right.photo_id),
+        )
     });
     serde_json::to_value(images).map_err(|_| Malformed)
+}
+
+/// The order of two photos, each by its place and then by its id.
+fn placed(left: (Option<f64>, &str), right: (Option<f64>, &str)) -> Ordering {
+    let by_place = left.0.partial_cmp(&right.0);
+    by_place
+        .unwrap_or(Ordering::Equal)
+        .then_with(|| compare(left.1, right.1))
+}
+
+/// `toPublicListingGallery`: the gallery of a listing as it is now, from its photos as they are stored.
+/// `address` says where a picture made of a photo is served from. One it has no address for is left
+/// out, and the photo stays.
+pub fn current(
+    photos: &[Value],
+    address: impl Fn(&str, &Map<String, Value>) -> Option<Value>,
+) -> Result<Vec<Value>, Malformed> {
+    let is_active = |photo: &&Value| photo["status"] == "active";
+    let mut photos: Vec<&Value> = photos.iter().filter(is_active).collect();
+    let id = |photo: &Value| photo["photoId"].as_str().unwrap_or_default().to_owned();
+    photos.sort_by(|left, right| {
+        let place = |photo: &Value| photo["sortOrder"].as_f64();
+        placed((place(left), &id(left)), (place(right), &id(right)))
+    });
+    let images = photos.into_iter().map(|photo| {
+        let named = ["photoId", "slotId", "viewKind", "altText", "sortOrder"];
+        let mut image = picked(photo.as_object().ok_or(Malformed)?, &named);
+        let variants = photo["assetSet"]["variants"].as_array().ok_or(Malformed)?;
+        let mut assets = Vec::with_capacity(variants.len());
+        for variant in variants {
+            let variant = variant.as_object().ok_or(Malformed)?;
+            let Some(address) = address(&id(photo), variant) else {
+                continue;
+            };
+            let mut asset = picked(variant, &["role"]);
+            asset.insert("publicUrl".into(), address);
+            asset.append(&mut picked(variant, &["width", "height", "density"]));
+            assets.push(Value::Object(asset));
+        }
+        image.insert("assets".into(), assets.into());
+        Ok(Value::Object(image))
+    });
+    images.collect()
+}
+
+/// The members of these names that there are, in the order of the names.
+fn picked(from: &Map<String, Value>, names: &[&str]) -> Map<String, Value> {
+    let member = |name: &&str| Some(((*name).to_owned(), from.get(*name)?.clone()));
+    names.iter().filter_map(member).collect()
+}
+
+/// `listingPhotoPublicUrl`: where a picture made of a photo of `listing` is served from. None for a
+/// key that is not laid out as today's are.
+pub fn address(base: &Base, listing: &str, photo: &str, role: &str, key: &str) -> Option<String> {
+    url(base, Some(listing), photo, role, key)
 }
 
 fn image(base: &Base, listing: Option<&str>, photo: Photo) -> Image {
@@ -402,6 +457,63 @@ mod tests {
             .map(|image| image["photoId"].as_str().unwrap())
             .collect();
         assert_eq!(ids, ["z", "_", "-", "1", "a", "A", "ab", "aB", "b"]);
+    }
+
+    #[test]
+    fn a_listing_s_own_photos_are_told_by_their_place() {
+        let stored = |id: &str, place: Value, status: &str| {
+            json!({
+                "photoId": id, "originalFilename": "mine.jpg", "altText": "A corner", "slotId": "front",
+                "viewKind": null, "status": status, "sortOrder": place, "capturedAt": null,
+                "assetSet": { "sourceHash": "cd", "source": asset("source", ""), "variants": [
+                    asset("thumbnail", &key(id, "thumbnail-1.webp")),
+                    { "role": "search-card", "storageKey": "elsewhere", "width": 1 },
+                ] },
+            })
+        };
+        let photos = [
+            stored("pho_2", json!(1), "active"),
+            stored("pho_3", json!(0), "removed"),
+            stored("pho_1", json!(1), "active"),
+            stored("pho_4", json!(0.5), "active"),
+        ];
+        let base = base();
+        let rebuilt = |id: &str, variant: &Map<String, Value>| {
+            let text = |name: &str| variant.get(name)?.as_str();
+            address(&base, "lst_1", id, text("role")?, text("storageKey")?).map(Value::String)
+        };
+        let told = current(&photos, rebuilt).unwrap();
+        let ids: Vec<_> = told.iter().map(|image| image["photoId"].clone()).collect();
+        assert_eq!(ids, ["pho_4", "pho_1", "pho_2"]);
+        assert_eq!(
+            told[1].to_string(),
+            json!({
+                "photoId": "pho_1", "slotId": "front", "viewKind": null, "altText": "A corner", "sortOrder": 1,
+                "assets": [{
+                    "role": "thumbnail",
+                    "publicUrl": "https://photos.example.com/marketplace/listings/lst_1/pho_1/thumbnail-1.webp",
+                    "width": 10, "height": 20, "density": null,
+                }],
+            })
+            .to_string()
+        );
+        let recorded = |_: &str, variant: &Map<String, Value>| variant.get("publicUrl").cloned();
+        let told = current(&photos[..1], recorded).unwrap();
+        assert_eq!(told[0]["assets"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            told[0]["assets"][0]["publicUrl"],
+            "https://old.example.com/a"
+        );
+        // Every picture without an address leaves the photo, which its reader may count.
+        assert_eq!(
+            current(&photos[..1], |_, _| None).unwrap()[0]["assets"],
+            json!([])
+        );
+        assert_eq!(
+            current(&[json!({ "status": "active" })], |_, _| None),
+            Err(Malformed)
+        );
+        assert_eq!(current(&[json!("photo")], |_, _| None), Ok(vec![]));
     }
 
     #[test]

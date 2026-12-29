@@ -73,6 +73,7 @@ Session/token security lifetimes -- values, env vars, bounds, and the env-tier-b
 6. Dynamic Client Registration accepts only public OAuth clients; Auth does not issue, store, or echo client secrets.
 7. Invitation acceptance requires the emailed bearer token, consumes it through Identity exactly once, and starts the resulting session in the invited account with the invited role.
 8. Connector clients use a separate `channel-connector` scope family, PKCE codes, and rotating tokens. Connector credentials never resolve an agent grant or seller actor. Channels owns pairing and orchestrates grant revocation before lifecycle closure; Auth owns credential issuance, rotation, expiry, and revocation using the existing validated OAuth security lifetimes.
+9. While a User is suspended, no way of signing in starts a session for them, and neither their existing sessions nor a platform linked by them resolves an actor. The caller learns it (`403 user_unavailable`) only after proving who they are; requesting a link or a code answers as it does for everybody. This is the rule of the TypeScript API; the native API host follows in its own change.
 
 ## Tests
 
