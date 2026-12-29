@@ -530,8 +530,9 @@ nothing twice. Finding listings again drops the ones that were not added yet.
 
 #### The trial on one graded card
 
-Do it with one seller who agreed to it, before a second one uses it. The first try, on 2026-12-29,
-stopped at step 5 because the draft had no certificate number. Repeat it from step 1 with another card:
+It ran once, on 2026-12-29, and failed at step 5: the draft had no certificate number, so the listing
+was not matched to the new item. Do it again with one seller who agreed to it, before a second one
+uses it:
 
 1. Check the seller's eBay listings and wait until the check has finished.
 2. On the **eBay listings** page, open **Add graded cards from eBay** and find the graded cards.

@@ -19,7 +19,7 @@ import { context, fixture, owner } from "../../ebay-connection/tests/db-support"
 import { choice, setupRead } from "../../ebay-connection/tests/setup-fixtures";
 import { createEbayListingLabels } from "../../ebay-listing-labels/api/runtime";
 import { CHANNEL_STOCK_ALLOCATION_BUFFER_POLICY_FALLBACK } from "../../listing-composition/domain/allocation";
-import { createEbayListingStock } from "../api/runtime";
+import { createEbayListingStock, type ListedSlabPort } from "../api/runtime";
 
 const f = fixture("listed_slab_match");
 const listingId = "110000000001";
@@ -205,7 +205,7 @@ describe("a graded card added from an eBay listing", () => {
       db,
       ebayConnection: r.service,
       enabled: true,
-      slabs: createInventoryListedSlabPort(() => inventory),
+      slabs: createInventoryListedSlabPort(() => inventory) as ListedSlabPort,
       post,
       censusLimits: generous,
     });
