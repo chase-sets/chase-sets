@@ -886,10 +886,7 @@ pub(crate) async fn create(
             Ok(receipt) => (Some("publication_succeeded"), receipt.or(created_receipt)),
             // The listing's own page says what the draft still needs, with the form for each.
             Err(error)
-                if matches!(
-                    error.code(),
-                    Some("listing_evidence_incomplete" | "listing_certification_number_required")
-                ) =>
+                if matches!(error.code(), Some("listing_evidence_incomplete" | "listing_certification_number_required")) =>
             {
                 (Some("publication_blocked"), created_receipt)
             }
