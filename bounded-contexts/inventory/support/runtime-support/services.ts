@@ -1,8 +1,7 @@
-import { createPostgresEventStore, createPostgresProjectionStore } from "@chase-sets/event-core-postgres";
+import { createPostgresProjectionStore } from "@chase-sets/event-core-postgres";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { AppendToStreamsResult } from "@chase-sets/event-core/event-store";
 import type { AppendToStreamInput, EventStoreContext } from "@chase-sets/event-core/storage";
-import { createEventStoreWakeNotificationConfigForSourceContext } from "@chase-sets/platform-runtime/source-context-wake-registry";
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { BcCreateServicesOptions } from "@chase-sets/bounded-context-module";
 import type { ProjectionHandlerSet } from "@chase-sets/event-core/projector";
@@ -38,7 +37,6 @@ import {
   type ListedSlabServices,
 } from "../../features/inventory-items/api/listed-slab-intake";
 import type { StockMarketPriceReader } from "../../features/inventory-items/api/stock-intake";
-import { createInventoryStockReservations } from "../../features/inventory-items/api/stock-reservations";
 import { createInventoryStockAuthority } from "../../features/inventory-items/api/stock-authority";
 import type { RecordExternalChannelSaleCommand } from "../../features/channel-sales/api/contracts";
 import { createInventoryReservationRuntime } from "../../features/reservations/api/runtime";
@@ -46,6 +44,7 @@ import { createRestockDecisionRuntime } from "../../features/restock-decisions/a
 import { createTurnaroundRuntime, type TurnaroundServices } from "../../features/turnaround/api/runtime";
 import { createRecoveredItemRuntime } from "../../features/recovered-items/api/runtime";
 import { createStorageLocationRuntime } from "../../features/storage-locations/api/runtime";
+import { createInventoryEventReader, createInventoryEventStore } from "./event-store";
 import { createInventoryMutationRuntime } from "./mutation-attempt";
 import type { InventoryCheckoutReservationAuthority } from "../../features/holds/api/checkout-reservation-authority";
 import { readCutoverOutboundHold } from "../../features/import-batches/read-model/cutover";
@@ -244,7 +243,7 @@ export function createInventoryConnectorShadowImportPort(
 export function createInventoryHoldCleanupAuthorityForPool(
   pool: PgTransactionalPool,
 ): InventoryHoldCleanupAuthorityServices {
-  return createInventoryHoldCleanupAuthority({ eventStore: createPostgresEventStore({ pool }), db: pool });
+  return createInventoryHoldCleanupAuthority({ eventStore: createInventoryEventReader(pool), db: pool });
 }
 
 /**
@@ -256,11 +255,7 @@ export function createInventoryExternalChannelSaleRecorderForPool(
   context: EventStoreContext,
   consumerPool?: PgTransactionalPool,
 ): RecordExternalChannelSale {
-  const eventStore = createPostgresEventStore({
-    pool,
-    wakeNotifications: createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName: "inventory" }),
-  });
-  const stockReservations = createInventoryStockReservations(pool, eventStore, consumerPool);
+  const { stockReservations } = createInventoryEventStore(pool, consumerPool);
   const deps = {
     eventStore: stockReservations.persistence,
     stockReservations,
@@ -276,16 +271,8 @@ export function createInventoryServices(
   ports: InventoryHostPorts = {},
   options: BcCreateServicesOptions<PgTransactionalPool> = {},
 ): InventoryServices {
-  const postgresEventStore = createPostgresEventStore({
-    pool,
-    wakeNotifications: createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName: "inventory" }),
-  });
-  const stockReservations = createInventoryStockReservations(
-    pool,
-    postgresEventStore,
-    ports.stockReservationConsumerPool,
-  );
-  const mutations = createInventoryMutationRuntime(pool, postgresEventStore, stockReservations);
+  const { events, stockReservations } = createInventoryEventStore(pool, ports.stockReservationConsumerPool);
+  const mutations = createInventoryMutationRuntime(pool, events, stockReservations);
   const { eventStore } = mutations;
   const appendToStreams = eventStore.appendToStreams;
   if (!appendToStreams) {
@@ -378,10 +365,9 @@ export function createInventoryServices(
 
 /** Owner capability only. Marketplace abort-port and host wiring are composed separately. */
 export function createInventoryStockAuthorityForPool(pool: PgTransactionalPool, consumerPool?: PgTransactionalPool) {
-  const store = createPostgresEventStore({ pool });
-  const reservations = createInventoryStockReservations(pool, store, consumerPool);
+  const { events, stockReservations: reservations } = createInventoryEventStore(pool, consumerPool);
   return {
-    ...createInventoryStockAuthority(pool, store, reservations),
+    ...createInventoryStockAuthority(pool, events, reservations),
     status: reservations.status,
     invalidateStock: reservations.invalidateStock,
     async settleInboundSale(evidenceId: string) {
