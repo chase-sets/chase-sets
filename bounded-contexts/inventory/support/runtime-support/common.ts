@@ -84,10 +84,23 @@ export function ensureRecordableStock(quantity: number) {
   if (quantity > MAX_STOCK_QUANTITY) throw new StockLimitError();
 }
 
-/** Why stock changed, as it is recorded. */
-export function ensureStockChangeReason(value: string): string {
+const RETURN_RESTOCKED = "return-restocked";
+
+/**
+ * Why stock changed, as it is recorded. Only a return that is put back into stock, which names its order, is recorded
+ * as one: later returns of the same item read those entries.
+ */
+export function ensureStockChangeReason(
+  value: string,
+  change: Readonly<{ reasonCode?: string; sourceRef?: object | null }> = {},
+): string {
   const reason = normalizeLabel(value);
   assert(reason.length > 0, "Choose why the quantity changed.");
+  assert(
+    (reason !== RETURN_RESTOCKED && change.reasonCode !== RETURN_RESTOCKED) ||
+      (change.sourceRef && "orderId" in change.sourceRef),
+    "Copies from a return go back into stock from the return. Choose another reason.",
+  );
   return reason;
 }
 

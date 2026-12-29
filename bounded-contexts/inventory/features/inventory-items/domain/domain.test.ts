@@ -79,6 +79,8 @@ describe("inventory item domain", () => {
     expect(adjust(most + 10, -1)).toHaveLength(1);
     for (const reason of ["", " \n"])
       for (const delta of [1, -1]) expect(() => adjust(5, delta, reason)).toThrow("Choose why the quantity changed.");
+    for (const delta of [1, -1])
+      expect(() => adjust(5, delta, " return-restocked ")).toThrow("Copies from a return go back into stock");
   });
   it("requires a source-authored uppercase currency alongside every acquisition amount", () => {
     const create = {

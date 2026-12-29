@@ -91,7 +91,7 @@ describe("developer article compiler", () => {
         reason: { type: "string" },
         reasonCode: {
           type: "string",
-          enum: ["sold-offline", "damaged", "lost", "found", "correction", "intake", "return-restocked"],
+          enum: ["sold-offline", "damaged", "lost", "found", "correction", "intake"],
         },
         note: { type: "string" },
       },

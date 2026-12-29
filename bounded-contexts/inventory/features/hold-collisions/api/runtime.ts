@@ -139,7 +139,7 @@ export function createInventoryHoldCollisionRuntime(deps: InventoryRuntimeDeps):
     reduceItem: async (params, context) => {
       // Checked here too: when holds leave nothing to take, the collision is all that gets recorded.
       ensureRecordableStock(params.requestedQuantity);
-      ensureStockChangeReason(params.reason);
+      ensureStockChangeReason(params.reason, params);
       const mode = params.mode ?? "protect-orders";
       const normalizedNote = params.note === undefined ? undefined : normalizeInventoryAdjustmentNote(params.note);
       const offlineSale = normalizeOfflineSaleReduction(params.offlineSale);

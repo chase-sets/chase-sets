@@ -273,7 +273,7 @@ export const decideInventoryItem: AggregateDecider<InventoryItemState, Inventory
           data: {
             itemId: state.id!,
             quantityDelta: command.quantityDelta,
-            reason: ensureStockChangeReason(command.reason),
+            reason: ensureStockChangeReason(command.reason, command),
             ...(command.reasonCode !== undefined ? { reasonCode: command.reasonCode } : {}),
             ...(command.note !== undefined ? { note: normalizeOptionalText(command.note) } : {}),
             sourceRef: command.sourceRef ?? null,

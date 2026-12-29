@@ -11,6 +11,7 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
+import { createId } from "@chase-sets/primitives/typed-ids";
 import { buildInventoryApi, type InventoryApiEnv } from "../api";
 import { module as inventoryModule } from "../index";
 import { withInventoryMutationAttempt } from "../support/runtime-support/mutation-attempt";
@@ -202,6 +203,79 @@ describeDb("stock changes that could not be read or shown afterwards", () => {
       withInventoryMutationAttempt(context, randomUUID()),
     );
   });
+
+  it("answers a hold the item can't take with the reason", async () => {
+    const itemId = await add(2);
+    const before = await stored();
+    expect(await hold(itemId, 3, "For a show")).toMatchObject(
+      refused("Holds cannot exceed the available quantity for an inventory item."),
+    );
+    expect(await hold(createId("inv"), 1, "For a show")).toMatchObject(refused("Inventory item not found."));
+    expect(await stored()).toEqual(before);
+    expect(await hold(itemId, 2, "For a show")).toMatchObject({ status: 201 });
+  });
+
+  const returned = "return-restocked";
+  const pendingReturn = (itemId: string, quantity: number) =>
+    services.restockDecisions.markPending(
+      {
+        accountId: "acc_seller",
+        orderId: createId("ord"),
+        itemId,
+        quantity,
+        reservationRequestId: createId("rsv"),
+        source: "shipment-returned",
+        shipmentId: null,
+        returnReason: null,
+        pendingAt: "2026-12-29T00:00:00.000Z",
+      },
+      context,
+    );
+  const decide = (decisionId: string, outcome: string) =>
+    post(`/restock-decisions/${decisionId}/decision`, { outcome, expectedVersion: 1 });
+
+  it("leaves the reason of a restocked return to the return itself", async () => {
+    const itemId = await add(5);
+    const before = await stored();
+    for (const quantityDelta of [1, -1]) {
+      expect(await adjust(itemId, { quantityDelta, reason: "Back in stock", reasonCode: returned })).toMatchObject(
+        noReason,
+      );
+      expect(await adjust(itemId, { quantityDelta, reason: ` ${returned} ` })).toMatchObject(
+        refused("Copies from a return go back into stock from the return. Choose another reason."),
+      );
+    }
+    expect(await stored()).toEqual(before);
+
+    const { decisionId } = await pendingReturn(itemId, 2);
+    expect(await decide(decisionId, "restocked")).toMatchObject({ status: 200 });
+    expect(await total(itemId)).toBe(7);
+  });
+
+  it.each(["restocked", "written-off"])(
+    "takes a decision (%s) for an item whose stock was once changed by hand with that reason",
+    async (outcome) => {
+      const itemId = await add(5);
+      expect(await adjust(itemId, { quantityDelta: 1, reason: "Found", reasonCode: "found" })).toMatchObject({
+        status: 200,
+      });
+      // What an earlier release stored when a seller chose it.
+      await pools.inventory.query(
+        `UPDATE event_store_events
+         SET payload = payload || jsonb_build_object('reason', $1::text, 'reasonCode', $1::text)
+         WHERE event_type = 'inventory.item.adjusted'`,
+        [returned],
+      );
+      const { decisionId } = await pendingReturn(itemId, 2);
+      expect(await decide(decisionId, outcome)).toMatchObject({ status: 200 });
+      expect(await total(itemId)).toBe(outcome === "restocked" ? 8 : 6);
+
+      // The next return of the same item reads the one before it as well.
+      const next = await pendingReturn(itemId, 1);
+      expect(await decide(next.decisionId, "restocked")).toMatchObject({ status: 200 });
+      expect(await total(itemId)).toBe(outcome === "restocked" ? 9 : 7);
+    },
+  );
 
   it("still answers a repeat of a change that was stored without a reason", async () => {
     const itemId = await add(5);
