@@ -28,11 +28,21 @@ impl List {
         only: Option<(&str, &[&str])>,
         search: Option<&str>,
     ) -> Result<Answer, Failed> {
+        let (rows, total) = self.asked(db, query, only, search).await?;
+        Ok(told(rows, total))
+    }
+
+    async fn asked(
+        &self,
+        db: &Pool,
+        query: &Query,
+        only: Option<(&str, &[&str])>,
+        search: Option<&str>,
+    ) -> Result<(Vec<Row>, i64), Failed> {
         let limit = held(query.decoded("limit"), 50, 1, 500);
         let offset = held(query.decoded("offset"), 0, 0, 10_000);
         let status = asked(query, "status");
-        let (rows, total) = self.rows(db, only, status, search, (limit, offset)).await?;
-        Ok(told(rows, total))
+        self.rows(db, only, status, search, (limit, offset)).await
     }
 
     /// The rows of a page, and how many there are on all of them. `only` holds them to what the caller may
@@ -89,16 +99,29 @@ impl List {
         db: &Pool,
         query: &Query,
         is_admin: bool,
-        (own, whose): (&str, &str),
+        own: (&str, &str),
         by: &str,
     ) -> Result<Answer, Failed> {
+        let (rows, total) = self.scoped_rows(db, query, is_admin, own, by).await?;
+        Ok(told(rows, total))
+    }
+
+    /// The rows of such a page, and how many there are on all of them.
+    pub async fn scoped_rows(
+        &self,
+        db: &Pool,
+        query: &Query,
+        is_admin: bool,
+        (own, whose): (&str, &str),
+        by: &str,
+    ) -> Result<(Vec<Row>, i64), Failed> {
         if !is_admin {
-            return self.page(db, query, Some((own, &[whose])), None).await;
+            return self.asked(db, query, Some((own, &[whose])), None).await;
         }
         let named = query.decoded("accountId").map(js::trim);
         let named = named.filter(|account| !account.is_empty()).map(|it| [it]);
         let only = named.as_ref().map(|account| (by, account.as_slice()));
-        self.page(db, query, only, asked(query, "search")).await
+        self.asked(db, query, only, asked(query, "search")).await
     }
 
     /// The statement that reads one row by the column that names it.

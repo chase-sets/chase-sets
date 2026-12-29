@@ -181,7 +181,6 @@ const memberRoutes: readonly RouteCase[] = [
   ["PUT", "/users/:id", () => ({ displayName: "Name", givenName: "Given", familyName: "Family" })],
   ["POST", "/users/:id/auth-methods", () => ({ authMethod: "passkey" })],
   ["DELETE", "/users/:id/auth-methods/:authMethod", noBody],
-  ["POST", "/users/:id/suspend", () => ({})],
   ["GET", "/users/:id", noBody],
   [
     "POST",
@@ -218,6 +217,7 @@ const adminRoutes: readonly RouteCase[] = [
     () => ({ contactMethodId: "ctm_1", contactMethodType: "email", value: "a@b.test" }),
   ],
   ["POST", "/users/:id/contact-methods/:contactMethodId/verify", () => ({})],
+  ["POST", "/users/:id/suspend", () => ({})],
   ["POST", "/users/:id/reactivate", () => ({})],
 ];
 
@@ -339,7 +339,6 @@ const memberTools: readonly ToolCase[] = [
   ],
   ["identity.enable-user-auth-method", (side) => ({ userId: `usr_${side}`, authMethod: "passkey" })],
   ["identity.disable-user-auth-method", (side) => ({ userId: `usr_${side}`, authMethod: "passkey" })],
-  ["identity.suspend-user", (side) => ({ userId: `usr_${side}` })],
   ["identity.get-api-key", (side) => ({ apiKeyId: `key_${side}` })],
   ["identity.revoke-api-key", (side) => ({ apiKeyId: `key_${side}` })],
   ["identity.get-membership", (side) => ({ membershipId: `mbr_${side}` })],
@@ -371,6 +370,7 @@ const adminTools: readonly ToolCase[] = [
     (side) => ({ userId: `usr_${side}`, contactMethodType: "email", value: "a@b.test" }),
   ],
   ["identity.verify-user-contact-method", (side) => ({ userId: `usr_${side}`, contactMethodId: "ctm_1" })],
+  ["identity.suspend-user", (side) => ({ userId: `usr_${side}` })],
   ["identity.reactivate-user", (side) => ({ userId: `usr_${side}` })],
 ];
 

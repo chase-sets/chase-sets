@@ -6,7 +6,7 @@ import {
   type McpResourceHandler,
   type McpToolHandler,
 } from "@chase-sets/platform-runtime/mcp";
-import { accountAccessHubFocus, type AccessHubServices } from "./runtime";
+import { accountAccessHubFocus, accountAccessHubReader, type AccessHubServices } from "./runtime";
 
 export type AccessHubMcpHandlers = Readonly<{
   toolHandlers: Readonly<Record<string, McpToolHandler>>;
@@ -39,7 +39,7 @@ export function createAccessHubMcpHandlers(services: AccessHubServices): AccessH
       },
       scopedActor.userId,
     );
-    const hub = await services.getAccount(accountId, focus);
+    const hub = await services.getAccount(accountId, accountAccessHubReader(scopedActor), focus);
     if (!hub) throw new Error("Account not found.");
     return hub;
   };

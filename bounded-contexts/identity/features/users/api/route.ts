@@ -191,7 +191,7 @@ export function userRoutes(services: UserServices, accountManagement?: AccountMa
 
   app.post("/:id/suspend", async (c) => {
     const userId = parseTypedIdBoundary(c.req.param("id"), "usr", "userId");
-    if (!canManageUser(c.var.actor, userId)) {
+    if (!isPlatformAdmin(c.var.actor)) {
       return c.json(forbidden(), 403);
     }
     const result = await services.commandHandler({

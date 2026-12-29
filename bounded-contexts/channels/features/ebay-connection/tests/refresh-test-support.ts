@@ -7,7 +7,7 @@ import type { ChannelHealthObservation } from "../../connection-health/domain/co
 import { createConnectionHealthRuntime } from "../../connection-health/api/runtime";
 import { resolveChannelHealthPolicy } from "../../connection-health/api/policy";
 import { createConnectorLivenessReader } from "../../connector-feed/read-model/liveness";
-import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
+import { createChannelsEventStore } from "../../connections/api/owner-epochs";
 
 export const secretMarker = "synthetic-refresh-secret-marker";
 // Shape only, derived through the executable mapper. S1 B#1/B#2 omitted refresh_token.
@@ -50,7 +50,7 @@ export function refreshFixture(name: string) {
       identity: vi.fn(async () => "synthetic-seller"),
       revoke: vi.fn(async () => 200),
     } satisfies EbayOAuthProvider;
-    const eventStore = createPostgresEventStore({ pool: f.db() });
+    const eventStore = createChannelsEventStore({ pool: f.db() });
     const health = createConnectionHealthRuntime({
       db: f.db(),
       eventStore,
