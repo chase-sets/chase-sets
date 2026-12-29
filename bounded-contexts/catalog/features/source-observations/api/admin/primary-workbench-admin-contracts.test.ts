@@ -600,6 +600,17 @@ describe("Catalog primary workbench admin contracts", () => {
       );
     }
     expect(writes.some((action) => action.blockerCategories.includes("destructive-confirmation-required"))).toBe(true);
+    expect(writes.filter((action) => action.confirmationRequired).map((action) => action.key)).toEqual([
+      "provider-profile.activate",
+      "provider-profile.rollback",
+      "provider-profile.deprecate",
+      "provider-profile.retire",
+      "observation.promote",
+      "observation.reject",
+      "candidate.promote",
+      "candidate.split",
+      "candidate.ignore",
+    ]);
   });
 
   it("maps every downstream Stage 2 and hardening issue to owned sections and fields", () => {

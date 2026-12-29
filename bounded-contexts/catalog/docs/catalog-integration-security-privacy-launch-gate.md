@@ -1,6 +1,6 @@
 # Catalog Integration Security Privacy Launch Gate
 
-These are the security and privacy rules of the Catalog Control Plane: provider import, Source Observation review and promotion. Ordinary tests enforce them, so a change that breaks one fails its pull request.
+These are the security and privacy rules of the Catalog Control Plane: provider import, Source Observation review and promotion. The table says what each test proves. It does not claim more than that.
 
 ## Rules And Their Tests
 
@@ -8,13 +8,15 @@ Paths without a folder are under `bounded-contexts/catalog/features/source-obser
 
 | Rule | Test |
 | --- | --- |
-| A request without an actor gets 401 and one without the action's permission gets 403. Every destructive action needs `catalog.manage`. | `api/admin/admin-control-plane-rbac.test.ts` |
-| Every workbench write needs `catalog.manage` and an idempotency key, and stays on the Catalog Admin API. Destructive work asks for confirmation. | `api/admin/primary-workbench-admin-contracts.test.ts` |
-| Stopped or restricted provider units refuse work. | `api/runtime-rollout-unit-enforcement.test.ts` |
-| Every provider data class has a retention, redaction, access, export and logging policy. Raw payloads are not retained or exported, and credentials, seller facts, personal data and commerce values are redacted. | `api/governance/catalog-integration-data-governance.test.ts` |
-| High-impact actions leave redaction-safe audit evidence. | `api/governance/catalog-integration-audit-evidence.test.ts` |
-| The real-provider proof keeps no raw payloads, full URLs, credentials or provider labels, and writes nothing. | `tests/catalog-integration-real-provider-proof.test.ts` |
-| Retired admin surfaces stay removed, and an unsupported deploy skew names the fallbacks it forbids. | `api/admin/primary-workbench-admin-contracts.test.ts` |
+| The permission guard answers 401 without an actor and 403 without the action's permission. Every destructive action needs `catalog.manage`. | `api/admin/admin-control-plane-rbac.test.ts` |
+| The write routes refuse an actor who can only view. | `api/route-modules/route-review-controls.test.ts` |
+| Every workbench write is declared with `catalog.manage`, an idempotency key and a Catalog Admin API route. The writes that ask for confirmation are listed. | `api/admin/primary-workbench-admin-contracts.test.ts` |
+| A stopped provider unit refuses imports, promotion, reapply and replay. | `api/runtime-provider-integration-jobs.test.ts`, `api/runtime-rollout-unit-enforcement.test.ts` |
+| Every provider data class declares a retention, redaction, access, export and logging policy. Redaction removes credentials, seller facts, personal data and commerce values. | `api/governance/catalog-integration-data-governance.test.ts` |
+| The audit evidence format covers the high-impact events and redacts what it holds. | `api/governance/catalog-integration-audit-evidence.test.ts` |
+| The real-provider proof packet refuses raw payloads, full URLs and provider labels. | `tests/catalog-integration-real-provider-proof.test.ts` |
+| Retired admin pages and their anchors stay removed. | `bounded-contexts/catalog/tests/catalog-current-page-retirement.test.ts` |
+| An unsupported deploy skew names the fallbacks it forbids. | `api/admin/primary-workbench-admin-contracts.test.ts` |
 | The one-time reset stays retired, and its archived production NOT RUN record is unchanged. | `scripts/check-structure/catalog-integration-security-privacy-launch-gate.test.mjs` |
 
 ## Release Approval

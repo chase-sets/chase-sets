@@ -53,4 +53,5 @@ SELECT COUNT(*) AS profile_sections FROM catalog_provider_profile_version_sectio
 SELECT COUNT(*) AS profile_section_diagnostics FROM catalog_provider_profile_version_section_diagnostics;
 SELECT COUNT(*) AS provider_option_query_cache_entries FROM catalog_provider_option_query_cache;
 SELECT COUNT(*) AS provider_option_rate_limits FROM catalog_tcgplayer_automation_domain_rate_limits;
+SELECT COUNT(*) AS provider_option_rate_limits_above_floor FROM catalog_tcgplayer_automation_domain_rate_limits WHERE effective_request_delay_ms <> min_request_delay_ms OR effective_learned_min_delay_ms <> min_request_delay_ms OR shared_success_streak <> 0;
 ```

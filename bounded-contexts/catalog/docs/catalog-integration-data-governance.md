@@ -8,7 +8,7 @@ The authoritative executable policy lives in `bounded-contexts/catalog/features/
 
 - Catalog source-observations owns the policy contract, Source Observation payload references, dry-run evidence, fixture evidence, diagnostics, audit summaries, job summaries, and Admin Control Plane read-model constraints.
 - Provider adapters own raw transport payload acquisition, provider endpoint DTOs, credentials, sessions, throttling, provenance envelopes, and sanitized transport diagnostics.
-- Ops, Security, and Legal own provider-data approval decisions. Catalog owns the launch gate that prevents retained real-provider samples or raw-provider evidence views from shipping without that approval or an explicit retained-data exception.
+- Ops, Security, and Legal own provider-data approval decisions. Catalog declares the policy for each data class. No automated check can tell whether an approval was given, so a pull request that starts to retain real-provider samples or show raw provider evidence must link the approval or the retained-data exception.
 
 ## Governed Data Classes
 
@@ -30,7 +30,7 @@ Raw provider payload bodies are not Catalog truth. Catalog truth is normalized S
 
 ## Approval Gate
 
-Provider-data policy/legal review and approval is required before any release, fixture set, dry-run workflow, Admin view, or launch evidence does one of these things for a real provider. `evaluateCatalogIntegrationProviderDataUse` reports each use below that lacks this approval or its retained-data exception:
+Provider-data policy/legal review and approval is required before any release, fixture set, dry-run workflow, Admin view, or launch evidence does one of these things for a real provider. `evaluateCatalogIntegrationProviderDataUse` reports the uses that a data class's own policy lists as needing it; it does not cover every use below for every class:
 
 - stores a raw provider body;
 - retains a real-provider sample;
