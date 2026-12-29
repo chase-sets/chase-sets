@@ -10,7 +10,9 @@ import type {
   CatalogSyncProviderParticipationPreview,
   CatalogSyncProviderParticipationUnit,
 } from "../api/catalog-sync-scope-planner";
+import type { CatalogIntegrationRolloutControl } from "./contracts";
 import { actionStateForBlockers } from "./primary-workbench-read-model-support";
+import { isRolloutStopBlocker, rolloutStopBlocker, rolloutStopsFor } from "./primary-workbench-rollout-stops";
 import { scopeDisplayLabel } from "./primary-workbench-scope-context";
 
 export function catalogSyncFor(input: {
@@ -19,13 +21,18 @@ export function catalogSyncFor(input: {
   catalogSyncPreview?: CatalogSyncProviderParticipationPreview | null;
   creditLimitUnitKeys?: readonly string[];
   readinessBlockers: readonly CatalogPrimaryWorkbenchBlockerCategory[];
+  rolloutControls?: readonly CatalogIntegrationRolloutControl[];
   routeContext: CatalogPrimaryWorkbenchRouteContext;
   sourceScopeWorkset: CatalogPrimaryWorkbenchReadModel["sourceScopeWorkset"];
 }): CatalogPrimaryWorkbenchCatalogSyncReadModel {
   const scope = catalogSyncScope(input.routeContext, input.sourceScopeWorkset);
-  const units = input.catalogSyncPreview
+  const plannedUnits = input.catalogSyncPreview
     ? catalogSyncUnitsFromPreview(input.catalogSyncPreview, input.creditLimitUnitKeys ?? [])
     : input.sourceScopeWorkset.units.map((unit, index) => catalogSyncUnit(unit, index));
+  // The planned preview does not ask the rollout controls. The API refuses a
+  // stopped unit's import and still runs the others, so the page does the same.
+  const stopsByUnit = plannedUnits.map((unit) => rolloutStopsFor(input.rolloutControls ?? [], unit));
+  const units = plannedUnits.map((unit, index) => catalogSyncUnitWithStops(unit, stopsByUnit[index] ?? []));
   const initialSelectedUnitKeys = new Set(
     units.flatMap((unit) => (unit.selected && unit.unitKey ? [unit.unitKey] : [])),
   );
@@ -35,12 +42,14 @@ export function catalogSyncFor(input: {
     scopeReady: scope.hasConcreteScope && Boolean(scope.productDomain && scope.languageCode),
     selectedEligibleUnitCount: selectedEligibleUnits.length,
     readinessBlockers: input.readinessBlockers,
+    stopBlockers: catalogSyncStopBlockers(scope.hasConcreteScope, units, stopsByUnit, input.readinessBlockers),
   });
   const blockers = catalogSyncActionBlockers(baseBlockers, input.catalogSyncPreview);
   const status = catalogSyncStatusFromPreview({
     hasConcreteScope: scope.hasConcreteScope,
     blockers,
     preview: input.catalogSyncPreview,
+    hasStoppedUnit: stopsByUnit.some((stops) => stops.length > 0),
     selectedEligibleUnitCount: selectedEligibleUnits.length,
     units,
   });
@@ -79,7 +88,7 @@ export function catalogSyncFor(input: {
         },
         initialSelectedUnitKeys,
       ),
-      explanation: input.catalogSyncPreview
+      explanation: input.catalogSyncPreview && !blockers.some(isRolloutStopBlocker)
         ? input.catalogSyncPreview.explanation
         : blockers.length === 0
           ? "Selected provider units can pull Source Observations for this Catalog scope."
@@ -90,7 +99,7 @@ export function catalogSyncFor(input: {
     action: {
       key: "scope.sync",
       state:
-        blockers.length === 0 && input.catalogSyncPreview?.status === "degraded"
+        blockers.length === 0 && input.catalogSyncPreview && status === "degraded"
           ? "degraded"
           : actionStateForBlockers(blockers, input.canManage ? "available" : "denied"),
       blockers,
@@ -204,11 +213,51 @@ function catalogSyncUnit(
   };
 }
 
+function catalogSyncUnitWithStops(
+  unit: CatalogPrimaryWorkbenchCatalogSyncUnitReadModel,
+  stops: readonly CatalogIntegrationRolloutControl[],
+): CatalogPrimaryWorkbenchCatalogSyncUnitReadModel {
+  if (stops.length === 0) {
+    return unit;
+  }
+  return {
+    ...unit,
+    selected: false,
+    eligibility: "blocked",
+    blockers: [
+      ...stops.map((stop) => ({
+        code: "provider-rollout-blocked",
+        severity: "error" as const,
+        message: stop.message,
+      })),
+      ...unit.blockers,
+    ],
+  };
+}
+
+// The sync as a whole is stopped only when stops leave no unit to start. A page
+// that lists no unit falls back to the stops of its own selection.
+function catalogSyncStopBlockers(
+  hasConcreteScope: boolean,
+  units: readonly CatalogPrimaryWorkbenchCatalogSyncUnitReadModel[],
+  stopsByUnit: readonly (readonly CatalogIntegrationRolloutControl[])[],
+  readinessBlockers: readonly CatalogPrimaryWorkbenchBlockerCategory[],
+): readonly CatalogPrimaryWorkbenchBlockerCategory[] {
+  if (units.length === 0) {
+    return readinessBlockers.filter(isRolloutStopBlocker);
+  }
+  const stopped = hasConcreteScope
+    ? units.every((unit) => unit.eligibility === "blocked")
+    : stopsByUnit.every((stops) => stops.length > 0);
+  return stopped ? stopsByUnit.flat().map(rolloutStopBlocker) : [];
+}
+
 function catalogSyncBlockers(input: {
   canManage: boolean;
   scopeReady: boolean;
   selectedEligibleUnitCount: number;
   readinessBlockers: readonly CatalogPrimaryWorkbenchBlockerCategory[];
+  stopBlockers: readonly CatalogPrimaryWorkbenchBlockerCategory[];
 }): readonly CatalogPrimaryWorkbenchBlockerCategory[] {
   const blockers = new Set<CatalogPrimaryWorkbenchBlockerCategory>();
   if (!input.canManage) {
@@ -220,10 +269,11 @@ function catalogSyncBlockers(input: {
   if (input.selectedEligibleUnitCount === 0) {
     blockers.add("unit-selection-required");
   }
-  for (const blocker of input.readinessBlockers) {
-    if (blocker === "kill-switch-active" || blocker === "rollout-disabled" || blocker === "read-model-unavailable") {
-      blockers.add(blocker);
-    }
+  for (const blocker of input.stopBlockers) {
+    blockers.add(blocker);
+  }
+  if (input.readinessBlockers.includes("read-model-unavailable")) {
+    blockers.add("read-model-unavailable");
   }
 
   return [...blockers];
@@ -261,6 +311,7 @@ function catalogSyncStatus(
 function catalogSyncStatusFromPreview(input: {
   hasConcreteScope: boolean;
   blockers: readonly CatalogPrimaryWorkbenchBlockerCategory[];
+  hasStoppedUnit: boolean;
   preview: CatalogSyncProviderParticipationPreview | null | undefined;
   selectedEligibleUnitCount: number;
   units: readonly CatalogPrimaryWorkbenchCatalogSyncUnitReadModel[];
@@ -275,7 +326,7 @@ function catalogSyncStatusFromPreview(input: {
     return "blocked";
   }
 
-  return input.preview.status;
+  return input.preview.status === "ready" && input.hasStoppedUnit ? "degraded" : input.preview.status;
 }
 
 function catalogSyncUnitsFromPreview(

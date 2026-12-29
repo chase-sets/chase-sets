@@ -9,7 +9,7 @@ import {
   type CatalogPrimaryWorkbenchReadModel,
   type CatalogPrimaryWorkbenchRouteContext,
 } from "../api/primary-workbench-admin-contracts";
-import type { CatalogIntegrationControlPlaneOverview } from "./contracts";
+import type { CatalogIntegrationControlPlaneOverview, CatalogIntegrationRolloutControl } from "./contracts";
 import {
   catalogPrimaryWorkbenchReturnPath,
   catalogPrimaryWorkbenchSupportingHref,
@@ -35,13 +35,15 @@ export function governanceControlsFor(input: {
   healthTriage: CatalogPrimaryWorkbenchHealthTriageReadModel;
   importJobs: CatalogPrimaryWorkbenchReadModel["importJobs"]["jobs"];
   readinessBlockers: readonly CatalogPrimaryWorkbenchBlockerCategory[];
-  rolloutEnabled: boolean;
+  rolloutStops: readonly CatalogIntegrationRolloutControl[];
   routeContext: CatalogPrimaryWorkbenchRouteContext;
   sourceObservationReview: CatalogPrimaryWorkbenchReadModel["sourceObservationReview"];
 }): GovernanceControls {
   const auditEvidenceUrl = catalogPrimaryWorkbenchSupportingHref(input.routeContext, "audit-evidence");
   const rolloutControls = input.controlPlaneOverview?.readiness.rolloutControls.controls ?? [];
   const activeRolloutStops = rolloutControls.filter((control) => control.status === "blocked").length;
+  // Stops on other units are counted and listed, but do not stop this page's selection or the workers.
+  const stopped = input.rolloutStops.length > 0;
   const controls = [
     ...rolloutControls.map((control) =>
       governanceRolloutControlFor(control, {
@@ -49,7 +51,7 @@ export function governanceControlsFor(input: {
       }),
     ),
     governanceWorkerControlFor({
-      activeRolloutStops,
+      paused: stopped,
       auditEvidenceUrl,
       importJobs: input.importJobs,
     }),
@@ -77,9 +79,9 @@ export function governanceControlsFor(input: {
   const status: GovernanceControls["status"] =
     !input.controlPlaneOverview && degradedSignals > 0
       ? "degraded"
-      : activeRolloutStops > 0 || deniedCommands > 0 || blockedCommands > 0
+      : stopped || deniedCommands > 0 || blockedCommands > 0
         ? "blocked"
-        : degradedSignals > 0
+        : activeRolloutStops > 0 || degradedSignals > 0
           ? "degraded"
           : "ready";
 
@@ -99,25 +101,25 @@ export function governanceControlsFor(input: {
     },
     rolloutMode: {
       label:
-        activeRolloutStops > 0
+        stopped
           ? "Staged rollout stopped"
           : rolloutControls.length > 0
             ? "Staged rollout open"
             : "Launch rollout open",
       state:
-        activeRolloutStops > 0
+        stopped
           ? "stopped"
-          : rolloutControls.some((control) => control.status === "degraded")
+          : rolloutControls.some((control) => control.status !== "open")
             ? "degraded"
             : rolloutControls.length > 0
               ? "staged"
               : "open",
-      rolloutEnabled: input.rolloutEnabled,
-      workerState: activeRolloutStops > 0 ? "paused" : input.controlPlaneOverview ? "running" : "unknown",
+      rolloutEnabled: !stopped,
+      workerState: stopped ? "paused" : input.controlPlaneOverview ? "running" : "unknown",
       providerEmergencyStopCount: rolloutControls.filter((control) => control.defaultState === "quarantined").length,
-      importKillSwitchActive: hasCapabilityStop(rolloutControls, "import"),
-      promotionKillSwitchActive: hasCapabilityStop(rolloutControls, "promotion"),
-      reapplyKillSwitchActive: hasCapabilityStop(rolloutControls, "reapply"),
+      importKillSwitchActive: hasCapabilityStop(input.rolloutStops, "import"),
+      promotionKillSwitchActive: hasCapabilityStop(input.rolloutStops, "promotion"),
+      reapplyKillSwitchActive: hasCapabilityStop(input.rolloutStops, "reapply"),
     },
     controls,
     rbacMatrix,
@@ -149,12 +151,12 @@ function governanceRolloutControlFor(
 }
 
 function governanceWorkerControlFor(input: {
-  activeRolloutStops: number;
+  paused: boolean;
   auditEvidenceUrl: string;
   importJobs: CatalogPrimaryWorkbenchReadModel["importJobs"]["jobs"];
 }): GovernanceControlRow {
   const activeJobs = input.importJobs.filter((job) => job.state === "queued" || job.state === "running").length;
-  const paused = input.activeRolloutStops > 0;
+  const { paused } = input;
 
   return {
     controlId: "catalog-import-worker-state",

@@ -12,7 +12,7 @@ import type {
 
 type DailyFlowInput = Pick<
   CatalogPrimaryWorkbenchReadModel,
-  "routeContext" | "readiness" | "importJobs" | "sourceObservationReview" | "promotionPreview" | "promotionResult"
+  "routeContext" | "readiness" | "catalogSync" | "importJobs" | "sourceObservationReview" | "promotionPreview" | "promotionResult"
 >;
 
 type DailyStatusInput = Pick<
@@ -28,7 +28,10 @@ export function catalogPrimaryWorkbenchDailyFlowFor(input: DailyFlowInput): Cata
   const syncDone = input.importJobs.jobs.length > 0 || review.counts.changed > 0;
   const createDone = Boolean(input.promotionResult);
   const blocked: Record<CatalogPrimaryWorkbenchFlowStageKey, boolean> = {
-    "run-sync": input.readiness.blockers.length > 0,
+    // A stop blocks this stage only when it leaves the sync no unit to start.
+    "run-sync":
+      input.readiness.blockers.some((blocker) => !governanceStopBlockers.has(blocker)) ||
+      input.catalogSync.action.blockers.some((blocker) => governanceStopBlockers.has(blocker)),
     "review-changes": false,
     "create-items": input.promotionPreview.blockers.length > 0,
   };
