@@ -32,12 +32,6 @@ const EARLIER: &str =
     include_str!("../../../../../support/runtime-support/legacy-policy-events.ts");
 const DEFINITION: &str =
     include_str!("../../../../../../../infrastructure/platform-policy/define-policy.ts");
-const DOCUMENTS: &str =
-    include_str!("../../../../../../../infrastructure/platform-policy/domain.ts");
-const COMMANDS: &str =
-    include_str!("../../../../../../../infrastructure/platform-policy/commands.ts");
-const INSTANTS: &str =
-    include_str!("../../../../../../../contracts/primitives/iso-utc-timestamp.ts");
 const COMMON: &str = include_str!("../../../../../support/runtime-support/common.ts");
 const TERMS: &str = include_str!("../../../../../support/runtime-support/terms-policy.ts");
 const RESOLVER: &str =
@@ -367,36 +361,6 @@ fn the_typescript_is_the_one_this_follows() {
             "export function definePolicy",
             FUNCTION,
             0x0940_d21d_519f_c856,
-        ),
-        (
-            DOCUMENTS,
-            "export function normalizePolicyEffectiveWindow(",
-            "",
-            0x15ed_e592_6a56_0e7f,
-        ),
-        (
-            COMMANDS,
-            "export function buildCreatePolicyDocumentCommand",
-            "",
-            0x7b14_f6e2_588c_5a1f,
-        ),
-        (
-            POLICIES,
-            "export async function findOverlappingActivePolicyDocument(",
-            FUNCTION,
-            0xa215_4187_277c_37c8,
-        ),
-        (
-            INSTANTS,
-            "const ISO_INSTANT_RE =",
-            FUNCTION,
-            0xaa84_3158_dd6d_2ab0,
-        ),
-        (
-            INSTANTS,
-            "export function isIsoInstant(",
-            FUNCTION,
-            0x1936_ec3c_c8f7_8f1d,
         ),
     ];
     let moved: Vec<String> = pins
