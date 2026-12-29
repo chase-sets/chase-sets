@@ -212,9 +212,18 @@ pub struct Hub {
     pub api_key_total: Option<u64>,
     #[serde(default)]
     pub active_api_key_total: Option<u64>,
+    /// The parts Identity left out because the viewer may not see them: `member_contacts`,
+    /// `invitations`, `api_keys`, `former_members`.
+    #[serde(default)]
+    pub withheld: Vec<String>,
 }
 
 impl Hub {
+    /// Whether Identity left `part` out for this viewer, so an empty list says nothing about the account.
+    pub fn withholds(&self, part: &str) -> bool {
+        self.withheld.iter().any(|named| named == part)
+    }
+
     /// How many people are on the team: the memberships and the pending invitations.
     pub fn team_count(&self) -> u64 {
         let pending = self.invitations.iter().filter(|i| i.status == "pending").count() as u64;

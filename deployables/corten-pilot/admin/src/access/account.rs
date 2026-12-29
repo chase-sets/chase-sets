@@ -5,7 +5,7 @@
 //!
 //! Each form posts an `intent` to the workspace, as admin-web's do, and is refused (403) unless
 //! the viewer has what admin-web shows it for: `accounts.manage` for the profile and lifecycle,
-//! the platform admin role for badges, `memberships.manage` for memberships and invitations,
+//! the platform admin role for badges and for a user's status and contact methods, `memberships.manage` for memberships and invitations,
 //! and `security.manage` for users and API keys (a user's own, unless a platform admin). A write
 //! goes back to its tab, read after its receipt. A key's create or rotate answers with the page
 //! and its one-time secret (never in an address). A refusal (4xx) is the page with the API's
@@ -336,19 +336,19 @@ fn call(viewer: &Viewer, account: &str, form: &HubForm) -> Option<Result<Call, S
                 Tab::Team,
             ),
         ),
-        "suspend-user" => allow(user, write(Method::POST, format!("/users/{}/suspend", s(&form.user_id)), empty, Tab::Team)),
+        "suspend-user" => allow(admin, write(Method::POST, format!("/users/{}/suspend", s(&form.user_id)), empty, Tab::Team)),
         "reactivate-user" => {
-            allow(user, write(Method::POST, format!("/users/{}/reactivate", s(&form.user_id)), empty, Tab::Team))
+            allow(admin, write(Method::POST, format!("/users/{}/reactivate", s(&form.user_id)), empty, Tab::Team))
         }
         "add-user-contact-method" => {
             let body = json!({
                 "contactMethodId": crate::catalog::form::new_id("ctm"),
                 "contactMethodType": form.contact_method_type, "value": form.contact_method_value,
             });
-            allow(user, write(Method::POST, format!("/users/{}/contact-methods", s(&form.user_id)), Some(body), Tab::Team))
+            allow(admin, write(Method::POST, format!("/users/{}/contact-methods", s(&form.user_id)), Some(body), Tab::Team))
         }
         "verify-user-contact-method" => allow(
-            user,
+            admin,
             write(
                 Method::POST,
                 format!("/users/{}/contact-methods/{}/verify", s(&form.user_id), s(&form.contact_method_id)),

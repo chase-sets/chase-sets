@@ -615,6 +615,9 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
         if rest == "access-hub/accounts/acc_big" {
             return big_account_hub(uri.query());
         }
+        if rest == "access-hub/accounts/acc_held" {
+            return held_account_hub();
+        }
         return identity_api(&method, rest, &body);
     }
     if uri.path() == "/api/catalog/alias-review/commands" {
@@ -724,6 +727,26 @@ fn big_account_hub(query: Option<&str>) -> Response {
         "audit_events": [],
         "user_total": 7619, "membership_total": 7619, "invitation_total": 6100, "pending_invitation_total": 6000,
         "api_key_total": 3, "active_api_key_total": 2,
+    }))
+    .into_response()
+}
+
+/// An account as Identity answers it to a viewer who manages neither its members nor security.
+fn held_account_hub() -> Response {
+    Json(json!({
+        "account": {
+            "account_id": "acc_held", "name": "Held LLC", "display_name": "Held", "account_type": "business",
+            "status": "active", "updated_at": "2026-10-01T12:00:00.000Z",
+        },
+        "users": [{ "user_id": "usr_1", "display_name": "Own", "primary_email": "own@example.test", "status": "active" }],
+        "memberships": [{
+            "membership_id": "mem_held", "user_id": "usr_held", "user_display_name": "Dana", "user_primary_email": null,
+            "account_id": "acc_held", "role_key": "viewer", "status": "active",
+        }],
+        "invitations": [], "api_keys": [], "audit_events": [],
+        "user_total": 2, "membership_total": 2, "invitation_total": null, "pending_invitation_total": null,
+        "api_key_total": null, "active_api_key_total": null,
+        "withheld": ["member_contacts", "invitations", "api_keys", "former_members"],
     }))
     .into_response()
 }
@@ -7906,6 +7929,18 @@ async fn a_large_accounts_workspace_shows_its_first_page_and_links_the_rest() {
 
     let (_, _, html) = pilot.send(get("/access/accounts/acc_1?tab=team", Some("access-admin"))).await;
     assert!(!html.contains("Showing "), "a workspace that holds every row says nothing more: {html}");
+}
+
+/// What Identity withholds from the viewer is said to be withheld, never shown as an empty list.
+#[tokio::test]
+async fn a_workspace_says_which_lists_the_viewer_may_not_see() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/access/accounts/acc_held?tab=team", Some("accounts-only"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Team (2)") && html.contains("Dana") && !html.contains("API Access ("), "{html}");
+    assert!(html.contains("You need permission to manage members to see invitations."), "{html}");
+    assert!(html.contains("You need permission to manage security to see API keys."), "{html}");
+    assert!(!html.contains("No invitations yet") && !html.contains("No API keys yet"), "{html}");
 }
 
 /// A membership beyond the first page that the address names is read and drawn with its forms.

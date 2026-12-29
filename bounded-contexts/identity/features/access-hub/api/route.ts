@@ -3,7 +3,7 @@ import { t } from "@chase-sets/localization";
 import { hasPermission } from "@chase-sets/platform-runtime/auth";
 import { Hono } from "hono";
 import type { IdentityApiEnv } from "../../../api";
-import { accountAccessHubFocus, type AccessHubServices } from "./runtime";
+import { accountAccessHubFocus, accountAccessHubReader, type AccessHubServices } from "./runtime";
 
 function forbidden() {
   return {
@@ -28,6 +28,7 @@ export function accessHubRoutes(services: AccessHubServices) {
         search: c.req.query("search"),
         scopeAccountId: actsAsPlatformAdmin(actor) ? null : actor.accountId,
         includeMemberships: hasPermission(actor, "memberships.view"),
+        includeInvitations: hasPermission(actor, "memberships.manage"),
         includeApiKeys: hasPermission(actor, "security.manage"),
       }),
     );
@@ -42,7 +43,7 @@ export function accessHubRoutes(services: AccessHubServices) {
 
     const { userId, membershipId, invitationId, apiKeyId } = c.req.query();
     const focus = accountAccessHubFocus({ userId, membershipId, invitationId, apiKeyId }, actor.userId);
-    const hub = await services.getAccount(accountId, focus);
+    const hub = await services.getAccount(accountId, accountAccessHubReader(actor), focus);
     if (!hub) {
       return c.json(
         { error: { code: "not_found", message: t("identity.features.accounts.api.route.account.not.found") } },
