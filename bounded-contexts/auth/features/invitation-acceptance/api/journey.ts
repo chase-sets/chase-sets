@@ -272,7 +272,8 @@ export async function acceptInvitationAttempt(
                 });
               }
               // Somebody who could sign in already is told of the new way. Whoever this attempt registered
-              // has neither a method nor a confirmed email yet.
+              // has neither a method nor a confirmed email yet, and neither has an account nobody finished
+              // making: its only address is the one this invitation was just opened from.
               if (authority.user && (authority.user.emailVerified || authority.user.authMethods.length > 0))
                 await enqueueSignInMethodChanged(db, {
                   userId: binding.userId,
