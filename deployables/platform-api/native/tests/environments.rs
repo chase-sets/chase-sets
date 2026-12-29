@@ -20,6 +20,9 @@ const CHANGES: &[&str] = &[
     "POST /api/collections/account/list-operations/{id}/confirm",
     "POST /api/collections/account/saved-list-intents/{id}/claim",
     "POST /api/collections/guest/saved-list-intents",
+    // The two readiness routes only ask, with a body: they store nothing.
+    "POST /api/marketplace/account/cart/readiness",
+    "POST /api/marketplace/guest/cart/readiness",
     "POST /api/notifications/center/read-all",
     "POST /api/notifications/center/{deliveryId}/read",
     "POST /api/notifications/preferences/{key}",

@@ -28,7 +28,7 @@ type Cart = Readonly<{
   readiness: Readonly<{ loaded: Snapshot; estimatedSubtotal: Readonly<{ amount: string }> | null }>;
 }>;
 
-const owned = (cart?: string) => ({
+const owned = (cart?: string): Readonly<{ headers: Record<string, string> }> => ({
   headers: cart === undefined ? {} : { "x-checkout-anonymous-cart-id": cart },
 });
 
@@ -219,13 +219,14 @@ export async function appliedInline(bench: Bench) {
   /** Stores a stream of these events on both sides. */
   const append = async (streamId: string, eventTypes: readonly string[]) => {
     const position = await fresh.append(bench, "checkout", streamId, eventTypes);
-    const ids = sides.map(async (side) => {
+    const idsOn = async (side: Side) => {
       const { rows } = await databases.on(side, "checkout").query<{
         event_id: string;
       }>("SELECT event_id FROM event_store_events WHERE stream_id = $1 ORDER BY global_position", [streamId]);
-      return [side, rows.map(({ event_id }) => event_id)] as const;
-    });
-    return { position, streamId, events: Object.fromEntries(await Promise.all(ids)) as Stored };
+      return rows.map(({ event_id }) => event_id);
+    };
+    const events: Stored = { native: await idsOn("native"), typescript: await idsOn("typescript") };
+    return { position, streamId, events };
   };
   type Written = Awaited<ReturnType<typeof append>>;
   /** Says what became of one of its events. */
