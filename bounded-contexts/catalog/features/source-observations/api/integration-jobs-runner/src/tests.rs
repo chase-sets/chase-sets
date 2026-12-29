@@ -141,6 +141,37 @@ fn a_printed_name_that_nobody_can_read_is_set_aside() {
 }
 
 #[test]
+fn a_two_sided_card_has_its_fronts_picture() {
+    let of = |card: Value| payloads(CARDS, card).unwrap().remove(0);
+    let said = |card: &str| format!(r#"{{"kind":"single-card","card":{card}}}"#);
+    let faces =
+        json!([{ "image_uris": { "normal": "front" } }, { "image_uris": { "normal": "back" } }]);
+    let sides = r#"[{"image_uris":{"normal":"front"}},{"image_uris":{"normal":"back"}}]"#;
+    // Beside its other members, before a name that is set aside.
+    let card = json!({ "id": "c", "printed_name": "|A.", "lang": "ph", "card_faces": faces });
+    let expected = format!(
+        r#"{{"id":"c","lang":"ph","card_faces":{sides},"image_uris":{{"normal":"front"}},"unreadable_printed_name":"|A."}}"#
+    );
+    assert_eq!(of(card), said(&expected));
+    // Its own picture is the card's, and a card that names none keeps its place for it.
+    let own = json!({ "id": "c", "image_uris": { "normal": "own" }, "card_faces": faces });
+    let expected = format!(r#"{{"id":"c","image_uris":{{"normal":"own"}},"card_faces":{sides}}}"#);
+    assert_eq!(of(own), said(&expected));
+    let none = json!({ "id": "c", "image_uris": null, "card_faces": faces });
+    let expected =
+        format!(r#"{{"id":"c","image_uris":{{"normal":"front"}},"card_faces":{sides}}}"#);
+    assert_eq!(of(none), said(&expected));
+    // Two halves printed on one side say nothing of pictures.
+    let halves = json!({ "id": "c", "card_faces": [{ "name": "A" }, { "name": "B" }] });
+    let expected = r#"{"id":"c","card_faces":[{"name":"A"},{"name":"B"}]}"#;
+    assert_eq!(of(halves), said(expected));
+
+    let card = json!({ "id": "c", "card_faces": [{ "image_uris": { "normal": "front" } }] });
+    let record = payloads(PICTURES, card).unwrap().remove(0);
+    assert!(record.ends_with(r#""imageUris":{"normal":"front"}}"#));
+}
+
+#[test]
 fn a_picture_record_says_the_pictures_beside_the_card() {
     let of = |card: Value| payloads(PICTURES, card).unwrap().remove(0);
     let card = json!({ "id": 9, "image_uris": { "normal": "a" } });
