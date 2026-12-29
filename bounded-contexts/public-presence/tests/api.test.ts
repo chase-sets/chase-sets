@@ -919,6 +919,74 @@ describe("public presence API", () => {
     expect(query).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["POST", "/promo-bar-messages"],
+    ["PUT", "/promo-bar-messages/pbm_created"],
+  ])("answers a database failure on %s %s without the driver's words", async (method, path) => {
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const query = vi.fn(async () => {
+      throw Object.assign(new Error("connect ECONNREFUSED 10.0.0.4:5432"), { code: "ECONNREFUSED" });
+    });
+    const app = adminPromoBarAppFor(createPromoBarRuntime({ query } as never));
+    app.onError(errorHandler);
+
+    const response = await app.request(path, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "Fee holiday" }),
+    });
+
+    expect(query).toHaveBeenCalledOnce();
+    expect(response.status).toBe(500);
+    await expect(response.text()).resolves.not.toContain("ECONNREFUSED");
+    quiet.mockRestore();
+  });
+
+  it.each([
+    [{ title: " " }, "Promo bar title is required."],
+    [{ title: { toString: 1 } }, "Promo bar title is required."],
+    [{ title: "a", startsAt: "soon" }, "Promo bar dates must be valid dates with a time zone."],
+    [{ title: "a", startsAt: "0000-01-01T00:00Z" }, "Promo bar dates must be valid dates with a time zone."],
+    [{ title: "a", endsAt: "9999-12-31T23:59-05:00" }, "Promo bar dates must be valid dates with a time zone."],
+    [
+      { title: "a", startsAt: "2026-01-02T00:00Z", endsAt: "2026-01-01T00:00Z" },
+      "Promo bar end date must be after the start date.",
+    ],
+    [{ title: "a", href: "browse" }, "Promo bar links must be internal paths or HTTPS URLs."],
+    ...[2 ** 31, "-2147483649", 1e21, { toString: 1 }].map(
+      (displayOrder) =>
+        [
+          { title: "a", displayOrder },
+          "Promo bar display order must be a number from -2,147,483,648 to 2,147,483,647.",
+        ] as const,
+    ),
+    ...[
+      { title: "a\0b" },
+      { title: "a", description: "\0" },
+      { title: "a", href: "/a\0" },
+      { title: "a", linkLabel: "a\0" },
+    ].map((body) => [body, "Promo bar texts must not hold a null character."] as const),
+  ])("refuses the promo bar message %j before the database", async (body, message) => {
+    const query = vi.fn();
+    const app = adminPromoBarAppFor(createPromoBarRuntime({ query } as never));
+    app.onError(errorHandler);
+
+    for (const [method, path] of [
+      ["POST", "/promo-bar-messages"],
+      ["PUT", "/promo-bar-messages/pbm_created"],
+    ] as const) {
+      const response = await app.request(path, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+      expect(response.status, method).toBe(400);
+      await expect(response.json(), method).resolves.toEqual({ error: { code: "validation_failed", message } });
+    }
+    expect(query).not.toHaveBeenCalled();
+  });
+
   it("returns command snapshots for promo bar management writes", async () => {
     const createdMessage = {
       id: "pbm_created",
