@@ -96,6 +96,9 @@ pub struct Listing {
     pub quantity: Option<i64>,
     pub certificate: Option<String>,
     pub status: String,
+    /// Why Chase Sets can't manage a listing that is `unsupported`, where the listing says so.
+    #[serde(default)]
+    pub blocker: Option<String>,
     pub leave_key: Option<String>,
     pub choices: Vec<Choice>,
 }

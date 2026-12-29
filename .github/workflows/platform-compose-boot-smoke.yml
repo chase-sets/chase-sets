@@ -93,18 +93,29 @@ jobs:
             fail "expected_base_sha must be a lowercase 40-character hexadecimal commit SHA (received '$EXPECTED_BASE_SHA')."
           }
 
+          # A commit that exists can still be refused for a moment, so git is asked three times and its own
+          # answer stays in the log.
+          fetch_commit() {
+            local attempt
+            for attempt in 1 2 3; do
+              if git fetch --quiet --no-tags --no-recurse-submodules origin "$1"; then return 0; fi
+              if [ "$attempt" -lt 3 ]; then sleep "$((attempt * 5))"; fi
+            done
+            return 1
+          }
+
           git init --quiet
           git remote add origin "$REPOSITORY_URL"
 
-          if ! git fetch --quiet --no-tags --no-recurse-submodules origin "$TARGET_SHA" >/dev/null 2>&1; then
-            fail "target_sha object does not exist in the repository: $TARGET_SHA."
+          if ! fetch_commit "$TARGET_SHA"; then
+            fail "target_sha could not be fetched from the repository: $TARGET_SHA."
           fi
           if ! git cat-file -e "${TARGET_SHA}^{commit}" 2>/dev/null; then
             fail "target_sha object is not a commit: $TARGET_SHA."
           fi
 
-          if ! git fetch --quiet --no-tags --no-recurse-submodules origin "$EXPECTED_BASE_SHA" >/dev/null 2>&1; then
-            fail "expected_base_sha object does not exist in the repository: $EXPECTED_BASE_SHA."
+          if ! fetch_commit "$EXPECTED_BASE_SHA"; then
+            fail "expected_base_sha could not be fetched from the repository: $EXPECTED_BASE_SHA."
           fi
           if ! git cat-file -e "${EXPECTED_BASE_SHA}^{commit}" 2>/dev/null; then
             fail "expected_base_sha object is not a commit: $EXPECTED_BASE_SHA."

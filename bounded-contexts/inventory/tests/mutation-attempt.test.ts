@@ -5,7 +5,12 @@ import {
   type PgTransactionalPool,
   type PgQueryResult,
 } from "@chase-sets/event-core-postgres";
-import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import {
+  getEventCommitMetadata,
+  recordCommittedEvents,
+  runWithEventCommitMetadata,
+} from "@chase-sets/event-core/consistency";
+import type { EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
 import {
   createInventoryMutationRuntime,
   withInventoryMutationAttempt,
@@ -283,6 +288,57 @@ describe("issue-7169-ac2-single-target-replay: owner transaction", () => {
     expect(work).toHaveBeenCalledTimes(1);
     expect(rows.size).toBe(1);
     expect(committedFacts).toEqual(["created"]);
+  });
+
+  describe("the events a request says it committed", () => {
+    const record = (id: string) => {
+      recordCommittedEvents([{ eventId: id, streamId: "inventory.synthetic", globalPosition: "1" } as StoredEvent]);
+      return {};
+    };
+    const named = (work: () => Promise<unknown>) =>
+      runWithEventCommitMetadata(async () => {
+        await work();
+        return getEventCommitMetadata().eventIds;
+      });
+    const refused = async () => {
+      record("refused");
+      throw new Error("Synthetic refusal");
+    };
+    const run = (
+      runtime: ReturnType<typeof harness>["runtime"],
+      attempted: EventStoreContext,
+      work: () => Promise<unknown>,
+    ) => runtime.execute("location-create", "draft", "acc_synthetic", location, attempted, work);
+
+    it("names those of work that was kept, once it is, and none of work that was rolled back", async () => {
+      const { runtime } = harness();
+      const attempted = () => withInventoryMutationAttempt(context, randomUUID());
+      for (const start of [
+        (work: () => Promise<unknown>) => run(runtime, attempted(), work),
+        (work: () => Promise<unknown>) => runtime.transaction(context, work),
+      ]) {
+        expect(await named(() => start(async () => record("kept")))).toEqual(["kept"]);
+        expect(await named(() => expect(start(refused)).rejects.toThrow("Synthetic refusal"))).toEqual([]);
+      }
+    });
+
+    it("leaves out a nested attempt that was refused while the work around it went on", async () => {
+      const { runtime } = harness();
+      const attempted = withInventoryMutationAttempt(context, randomUUID());
+      const nested = (child: string, work: () => Promise<unknown>) =>
+        run(runtime, withInventoryMutationChildAttempt(attempted, child), work);
+      expect(
+        await named(() =>
+          run(runtime, attempted, async () => {
+            record("before");
+            await expect(nested("refused", refused)).rejects.toThrow("Synthetic refusal");
+            await nested("kept", async () => record("nested"));
+            record("after");
+            return {};
+          }),
+        ),
+      ).toEqual(["before", "nested", "after"]);
+    });
   });
 
   it.each(["acceptance", "fact", "receipt"])("atomically rolls back after %s", async (phase) => {

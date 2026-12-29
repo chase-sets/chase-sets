@@ -657,7 +657,14 @@ describe("Sandbox inventory and offer observations", () => {
       "https://api.sandbox.ebay.com/sell/inventory/v1/offer?sku=a+%2F%2B%23&limit=100&offset=0",
     ]);
     expect(result).toEqual([
-      { ...offer, variation: expect.stringMatching(/^[a-f0-9]{64}$/u), sold: null, soldOut: false },
+      {
+        ...offer,
+        variation: expect.stringMatching(/^[a-f0-9]{64}$/u),
+        sold: null,
+        soldOut: false,
+        // The item says "LIKE_NEW" and gives no grader, grade or certificate.
+        undescribed: true,
+      },
     ]);
     expect(JSON.stringify(result)).not.toContain(inventory.sku);
     expect(JSON.stringify(result)).not.toContain("synthetic-token");
