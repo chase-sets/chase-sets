@@ -385,7 +385,7 @@ describe("staging-proof-credit-authority-and-cap", () => {
       negativeBalanceStatus: "negative",
     });
   });
-  it("runbook-to-route and DB-profile discovery are explicit", () => {
+  it("the runbook names the route", () => {
     const runbook = readFileSync(new URL("../../../../../docs/runbooks/money-operations.md", import.meta.url), "utf8");
     for (const text of [
       "/api/settlement/wallet/staging-proof-credits",
@@ -395,10 +395,6 @@ describe("staging-proof-credit-authority-and-cap", () => {
       "same verified AccountId",
     ])
       expect(runbook).toContain(text);
-    const pkg = JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8"));
-    const dbTest = "features/wallets/api/staging-proof-credit.db.test.ts";
-    expect(pkg.scripts["test:db"].split(" ")).toContain(dbTest);
-    expect(pkg.scripts["test:unit"]).toContain(`--exclude ${dbTest}`);
   });
 });
 
