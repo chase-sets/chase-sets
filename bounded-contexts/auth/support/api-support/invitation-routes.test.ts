@@ -22,6 +22,7 @@ import {
 } from "@chase-sets/http/responses";
 import * as journey from "../../features/invitation-acceptance/api/journey";
 import { InvitationAttemptError } from "../../features/invitation-acceptance/domain/attempt";
+import { WeakPasswordError } from "../../features/sign-in/domain/password-strength";
 import type { AuthServices, RegistrationAdmissionHostConfig } from "../runtime-support/services";
 import { createInvitationProjectionFreshnessWaiter } from "../runtime-support/invitation-projection-freshness";
 import { registerInvitationRoutes } from "./invitation-routes";
@@ -359,6 +360,21 @@ describe("invitation auth routes", () => {
       const response = await buildApp(createServices()).request("/invitations/accept", keyedRequest);
       expect(response.status).toBe(400);
       await expect(response.json()).resolves.toEqual({ error: rejection });
+    } finally {
+      accept.mockRestore();
+    }
+  });
+  it("does not count a keyed attempt refused for a password that is easy to guess", async () => {
+    const accept = vi
+      .spyOn(journey, "acceptInvitationAttempt")
+      .mockRejectedValue(new WeakPasswordError("password_too_short"));
+    try {
+      const app = buildApp(createServices());
+      for (let attempt = 0; attempt < 12; attempt++) {
+        const response = await app.request("/invitations/accept", keyedRequest);
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toMatchObject({ error: { code: "password_too_short" } });
+      }
     } finally {
       accept.mockRestore();
     }
@@ -946,6 +962,26 @@ describe("invitation auth routes", () => {
       expect(mockUpsertPasswordCredential).not.toHaveBeenCalled();
     },
   );
+
+  it("does not count a password that is easy to guess against the attempts at an invitation", async () => {
+    const services = createServices();
+    mockCreateIdentityAuthRequestClient.mockReturnValue(createIdentityMutations());
+    const app = buildApp(services);
+    const accept = (password: string) =>
+      app.request("/invitations/accept", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-forwarded-for": "203.0.113.95" },
+        body: JSON.stringify({ invitationId: "ivt_many_easy_passwords", token: "invite_token", password }),
+      });
+
+    // More than the ten an address and the five an invitation may have in an hour.
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const response = await accept("Password1234");
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toMatchObject({ error: { code: "password_too_common" } });
+    }
+    expect((await accept("a passphrase nobody guesses")).status).toBe(200);
+  });
 
   it("still takes an existing password that is shorter than a new one may be", async () => {
     const services = createServices();
