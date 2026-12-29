@@ -9,8 +9,8 @@ use crate::{
     postage, postage_changes,
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Reaction,
-    Reader, Refusals, Relayed, Rule, Setting, Subscription, Waits,
+    Access, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Mount, Projection,
+    Reaction, Reader, Refusals, Relayed, Rule, Setting, Subscription, Waits,
 };
 use chase_sets_event_store::Pool;
 use chase_sets_marketplace_public_gallery::{
@@ -22,6 +22,8 @@ use std::sync::Arc;
 
 const PURCHASES: &str = "/api/marketplace/account/purchases";
 const ACCEPTED_OFFERS: &str = "/api/marketplace/account/purchases/accepted-offers";
+const PREVIEW: &str = "/api/marketplace/account/purchases/checkout/preview";
+const CONFIRM: &str = "/api/marketplace/account/purchases/checkout";
 const CHECKOUT_ORDERS: &str = "/api/marketplace/account/purchases/checkout/orders";
 const PURCHASE: &str = "/api/marketplace/account/purchases/{id}";
 const CANCEL_PURCHASE: &str = "/api/marketplace/account/purchases/{id}/cancel";
@@ -114,6 +116,25 @@ const fn relayed(path: &'static str) -> Relayed {
     }
 }
 
+/// A confirm that names an evidence window, which the TypeScript host admits.
+const fn windowed(header: &'static str) -> Relayed {
+    Relayed {
+        method: Method::POST,
+        path: CONFIRM,
+        asked: Some(Asked::Header(header)),
+    }
+}
+
+const fn optional(name: &'static str) -> Setting {
+    Setting {
+        name,
+        is_needed: false,
+    }
+}
+
+const DEPLOYMENT: &str = "DEPLOYMENT_ENVIRONMENT";
+const TAX_QUOTES: &str = "TAX_PROVIDER_BACKED_QUOTES_REQUIRED";
+
 /// Each source a projection reads, with the version its checkpoint carries.
 macro_rules! projections {
     ($($name:literal: $($source:literal $version:literal),+;)+) => {
@@ -148,6 +169,8 @@ pub static CONTEXT: Context = Context {
             read(POLICY, OPERATOR, POSTAGE),
             change(Method::POST, CANCEL_PURCHASE, CANCELS),
             change(Method::POST, CANCEL_SALE, CANCELS),
+            change(Method::POST, PREVIEW, Access::SignedIn),
+            change(Method::POST, CONFIRM, Access::SignedIn),
             change(Method::POST, POLICY_PREVIEW, MANAGER),
             change(Method::POST, POLICIES, MANAGER),
             change(Method::PUT, POLICY, MANAGER),
@@ -159,6 +182,8 @@ pub static CONTEXT: Context = Context {
         relayed: &[
             relayed("/api/marketplace/account/sales/channel-shipping-preferences"),
             relayed("/api/marketplace/account/sales/shipments"),
+            windowed("x-evidence-window-id"),
+            windowed("x-evidence-window-sub-invocation"),
         ],
         // In the order the TypeScript API reports them.
         projections: projections! {
@@ -182,35 +207,24 @@ pub static CONTEXT: Context = Context {
                 "payments" "v1", "platform-operations" "v1", "settlement" "v1";
         },
     },
-    // The reaction's events are Marketplace's.
-    reads: &["marketplace"],
+    // The reaction's events are Marketplace's. A checkout's holds are Checkout's, and the fee of an
+    // authenticity check is a policy of Commercial Terms.
+    reads: &["marketplace", "checkout", "commercial-terms"],
     settings: &[
-        Setting {
-            name: PHOTO_BASE,
-            is_needed: false,
-        },
-        Setting {
-            name: PHOTO_STORAGE,
-            is_needed: false,
-        },
-        Setting {
-            name: ENVIRONMENT,
-            is_needed: false,
-        },
-        Setting {
-            name: CATALOG_BASE,
-            is_needed: false,
-        },
-        Setting {
-            name: PROFILE,
-            is_needed: false,
-        },
+        optional(PHOTO_BASE),
+        optional(PHOTO_STORAGE),
+        optional(ENVIRONMENT),
+        optional(CATALOG_BASE),
+        optional(PROFILE),
+        optional(DEPLOYMENT),
+        optional(TAX_QUOTES),
     ],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
 struct Routes {
     ordering: Pool,
+    sources: checkout::Sources,
     photos: Option<Base>,
 }
 
@@ -218,9 +232,23 @@ impl Routes {
     fn new(hosted: &Hosted) -> Self {
         Self {
             ordering: hosted.database(NAME),
+            sources: checkout::Sources {
+                ordering: hosted.database(NAME),
+                checkout: hosted.database("checkout"),
+                terms: hosted.database("commercial-terms"),
+                needs_tax_quotes: needs_tax_quotes(|name| hosted.setting(name)),
+            },
             photos: Base::configured(|name| hosted.setting(name)),
         }
     }
+}
+
+/// `createTaxQuoteHostPort`. An environment that has no name is taken for production.
+fn needs_tax_quotes<'a>(setting: impl Fn(&str) -> Option<&'a str>) -> bool {
+    let said = |name| setting(name).map(|said| said.trim().to_lowercase());
+    let is_required =
+        said(TAX_QUOTES).is_some_and(|said| ["1", "true", "yes", "on"].contains(&&*said));
+    is_required && said(DEPLOYMENT).is_none_or(|said| said.is_empty() || said == "production")
 }
 
 impl Answers for Routes {
@@ -271,6 +299,12 @@ impl Routes {
             match rule.path {
                 CANCEL_PURCHASE => cancel::cancel(db, Side::Buyer, id, maker).await,
                 CANCEL_SALE => cancel::cancel(db, Side::Seller, id, maker).await,
+                PREVIEW => checkout::preview(&self.sources, &body.await?, maker).await,
+                CONFIRM => {
+                    let may = |permission| caller.permissions.contains(&permission);
+                    let is_guest = !may("orders.manage") && may("guest-checkout.manage");
+                    checkout::confirm(&self.sources, &body.await?, is_guest, maker).await
+                }
                 POLICY_PREVIEW => postage_changes::preview(&body.await?),
                 POLICIES => postage_changes::create(db, &body.await?, maker).await,
                 POLICY => postage_changes::revise(db, id, &body.await?, maker).await,
@@ -309,7 +343,7 @@ mod tests {
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         let hosted = Hosted::new(
-            HashMap::from([(NAME, pool.clone())]),
+            HashMap::from([NAME, "checkout", "commercial-terms"].map(|name| (name, pool.clone()))),
             HashMap::new(),
             Arc::new(Limits::new(pool)),
         );
@@ -341,6 +375,7 @@ mod tests {
     #[tokio::test]
     async fn every_rule_has_a_handler_that_asks_the_database() {
         let body = r#"{
+            "checkoutSessionId": "chk_1", "sourceType": "buy-now", "lines": [{}],
             "label": "Winter", "policyVersion": "v1", "maxLetterUnits": 1,
             "maxLetterWeightOunces": 1, "maxLetterThicknessInches": 1
         }"#;
@@ -369,6 +404,22 @@ mod tests {
             assert_eq!(told == unread, !is_empty, "{}", rule.path);
         }
         assert_eq!(seen, 6);
+    }
+
+    #[test]
+    fn tax_is_quoted_only_where_production_says_so() {
+        let needs = |deployment: Option<&'static str>, required: Option<&'static str>| {
+            needs_tax_quotes(|name| {
+                if name == TAX_QUOTES {
+                    required
+                } else {
+                    deployment
+                }
+            })
+        };
+        assert!(needs(Some("production"), Some(" TRUE ")) && needs(None, Some("1")));
+        assert!(!needs(Some("staging"), Some("true")));
+        assert!(!needs(Some("production"), Some("false")) && !needs(Some("production"), None));
     }
 
     #[tokio::test]

@@ -113,7 +113,13 @@ impl Basis {
 
     /// The best plan for these lines, once the buyer may have it.
     pub fn plan(&self, ready: &[Ready<'_>], until: Instant) -> Result<Plan, Stop> {
-        let Self { supply, asked, postage, holds, .. } = self;
+        let Self {
+            supply,
+            asked,
+            postage,
+            holds,
+            ..
+        } = self;
         let plan = plan(supply, ready, asked.goal, postage, holds, until)?;
         // ´assertPlanPurchaseLimits´
         let is_over = |(listing, units): (usize, i64)| units > supply.listings[listing].allowed;
@@ -161,11 +167,17 @@ impl Basis {
         let plan = self.plan(&ready, until)?;
         self.taxed(&plan)?;
         let offer = self.check(&plan)?;
-        let keys = ready.iter().enumerate().map(|(at, ready)| ready.line.key(at));
+        let keys = ready
+            .iter()
+            .enumerate()
+            .map(|(at, ready)| ready.line.key(at));
         let keys: Vec<String> = keys.collect();
         let mut of_product: HashMap<&str, VecDeque<&str>> = HashMap::new();
         for (ready, key) in ready.iter().zip(&keys) {
-            of_product.entry(ready.line.signature()?).or_default().push_back(key);
+            of_product
+                .entry(ready.line.signature()?)
+                .or_default()
+                .push_back(key);
         }
         let is_locked = |key: &str| {
             let at = keys.iter().position(|other| other == key);
@@ -252,7 +264,9 @@ impl Basis {
         let package = &draft.quote.package;
         let policy = &package["postagePolicySnapshot"];
         let packages = package["packages"].as_array().ok_or_else(rows::unread)?;
-        let levels = packages.iter().map(|package| package["serviceLevel"].as_str());
+        let levels = packages
+            .iter()
+            .map(|package| package["serviceLevel"].as_str());
         let mut levels: Vec<Option<&str>> = levels.collect();
         for (field, level) in [
             ("signatureRequired", "signature-required"),
@@ -310,7 +324,14 @@ async fn active(db: &Pool, key: &str) -> Result<Option<Value>, Stop> {
 }
 
 fn unsold(not: &Unavailable<'_>) -> Value {
-    let Line { catalog, product, title, summary, quantity, .. } = not.line;
+    let Line {
+        catalog,
+        product,
+        title,
+        summary,
+        quantity,
+        ..
+    } = not.line;
     json!({
         "lineKey": not.key,
         "catalogItemId": catalog,
@@ -335,7 +356,9 @@ fn requirements(policy: &Value) -> Value {
         "insuredValueAmount",
         "shippingEvidenceTier",
     ];
-    kept.iter().map(|name| ((*name).to_owned(), policy[*name].clone())).collect()
+    kept.iter()
+        .map(|name| ((*name).to_owned(), policy[*name].clone()))
+        .collect()
 }
 
 /// ´previewRevision´: what a buyer agreed to, which a confirm compares with what it would order.
@@ -353,7 +376,11 @@ fn revision(preview: &Value) -> String {
     let groups = groups.map(|group| {
         let (postage, estimate) = (&group["postageRequirements"], &group["deliveryEstimate"]);
         let either = |field: &str, yes: &str, no: &str| {
-            if postage[field] == true { yes.to_owned() } else { no.to_owned() }
+            if postage[field] == true {
+                yes.to_owned()
+            } else {
+                no.to_owned()
+            }
         };
         let lines = group["lines"].as_array().into_iter().flatten().map(|line| {
             let line = [
@@ -444,7 +471,10 @@ pub mod tests {
         // The line's key has its place among the lines that can be sold.
         assert_eq!(preview["readyLineKeys"], json!(["p:0"]));
         assert_eq!(preview["unavailableLineKeys"], json!(["lst_9"]));
-        assert_eq!(preview["unavailableLines"][0]["quantity"].to_string(), "1.5");
+        assert_eq!(
+            preview["unavailableLines"][0]["quantity"].to_string(),
+            "1.5"
+        );
         let group = &preview["sellerGroups"][0];
         assert_eq!(group["sellerDisplayName"], "Shop");
         assert_eq!(group["lines"][0]["itemTitle"], "Asked");
@@ -464,11 +494,22 @@ pub mod tests {
         let line = json!([{ "lockedListingId": "lst_0", "productId": "p", "quantity": 1 }]);
         let listing = json!({ "price_amount": "100.00" });
         let total = |asked: Value| {
-            let preview = basis(&asked, std::slice::from_ref(&listing), Vec::new()).preview(soon()).unwrap();
+            let preview = basis(&asked, std::slice::from_ref(&listing), Vec::new())
+                .preview(soon())
+                .unwrap();
             assert_eq!(preview["authenticityCheckOffer"]["fee_amount"], "10.00");
-            assert_eq!(preview["sellerGroups"][0]["lines"][0]["priceState"], "locked");
+            assert_eq!(
+                preview["sellerGroups"][0]["lines"][0]["priceState"],
+                "locked"
+            );
             let days = &preview["sellerGroups"][0]["deliveryEstimate"]["minimumTransitDays"];
-            (preview["totals"]["totalAmount"].as_str().unwrap().to_owned(), days.as_i64())
+            (
+                preview["totals"]["totalAmount"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+                days.as_i64(),
+            )
         };
         let (plain, days) = total(json!({ "lines": line }));
         assert_eq!((plain.as_str(), days), ("100.99", Some(4)));
@@ -480,9 +521,15 @@ pub mod tests {
     #[test]
     fn a_preview_of_nothing_says_only_why() {
         let preview = basis(&json!({}), &[], Vec::new()).preview(soon()).unwrap();
-        assert_eq!(preview["materialChangeReasons"], json!(["unavailable-lines"]));
+        assert_eq!(
+            preview["materialChangeReasons"],
+            json!(["unavailable-lines"])
+        );
         assert_eq!(preview["totals"]["packageCount"], 0);
-        assert_eq!(preview["revision"], "lowest-total####0.00#no-authenticity-check-offer");
+        assert_eq!(
+            preview["revision"],
+            "lowest-total####0.00#no-authenticity-check-offer"
+        );
         let line = json!([{ "productId": "p", "quantity": 1 }]);
         let mut basis = basis(&json!({ "lines": line }), &[json!({})], Vec::new());
         basis.needs_tax_quotes = true;

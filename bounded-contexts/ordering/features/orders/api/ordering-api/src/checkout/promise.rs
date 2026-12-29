@@ -52,7 +52,10 @@ impl Clocks {
         let clocks = rows.iter().map(|row| {
             let day: i32 = column(row, 0)?;
             let minute = column(row, 1)?;
-            Ok::<_, Stop>(Clock { day: day.into(), minute })
+            Ok::<_, Stop>(Clock {
+                day: day.into(),
+                minute,
+            })
         });
         clocks.collect::<Result<_, _>>().map(Self)
     }
@@ -121,7 +124,10 @@ fn region(address: Option<&Value>, usual: &str) -> String {
         return usual.to_owned();
     };
     let parts = ["city", "state"].map(|name| text(address, name));
-    let parts: Vec<_> = parts.into_iter().filter(|part| !js::trim(part).is_empty()).collect();
+    let parts: Vec<_> = parts
+        .into_iter()
+        .filter(|part| !js::trim(part).is_empty())
+        .collect();
     let country = js::trim(text(address, "country"));
     match parts.join(", ") {
         parts if !parts.is_empty() => parts,
@@ -142,9 +148,8 @@ impl Shipment<'_> {
         let to = self.to.unwrap_or(&nowhere);
         let countries = (upper(self.from, "country"), upper(to, "country"));
         let states = (upper(self.from, "state"), upper(to, "state"));
-        let is_abroad = !countries.0.is_empty()
-            && !countries.1.is_empty()
-            && countries.0 != countries.1;
+        let is_abroad =
+            !countries.0.is_empty() && !countries.1.is_empty() && countries.0 != countries.1;
         let (least, most, basis) = if is_abroad {
             (least + 2, most + 4, "cross-border")
         } else if REMOTE.contains(&states.1.as_str()) {
@@ -250,10 +255,18 @@ pub mod tests {
         // 2026-01-02 was a Friday.
         let told = promise(clocks(2026, 1, 2, 959));
         let dates = |told: &Value| {
-            ["packingStartDate", "carrierHandoffDate", "earliestDate", "latestDate"]
-                .map(|name| told[name].as_str().unwrap().to_owned())
+            [
+                "packingStartDate",
+                "carrierHandoffDate",
+                "earliestDate",
+                "latestDate",
+            ]
+            .map(|name| told[name].as_str().unwrap().to_owned())
         };
-        assert_eq!(dates(&told), ["2026-01-02", "2026-01-05", "2026-01-09", "2026-01-14"]);
+        assert_eq!(
+            dates(&told),
+            ["2026-01-02", "2026-01-05", "2026-01-09", "2026-01-14"]
+        );
         assert_eq!(told["serviceLevel"], "tracked parcel, signature required");
         assert_eq!(
             told["basis"],
@@ -271,17 +284,30 @@ pub mod tests {
     fn a_window_goes_by_where_it_is_sent() {
         let from = at("Troy", "NY", "US");
         let window = |option, to: Option<&Value>, is_checked| {
-            let shipment = Shipment { option, is_checked, ..shipment(&from, to) };
+            let shipment = Shipment {
+                option,
+                is_checked,
+                ..shipment(&from, to)
+            };
             shipment.window()
         };
         let told = |least, most, basis: &str| (least, most, basis.to_owned());
         let same = at("Utica", " ny", "us");
         assert_eq!(window("standard", None, false), told(4, 7, "domestic"));
-        assert_eq!(window("priority", Some(&same), false), told(1, 2, "same-state"));
+        assert_eq!(
+            window("priority", Some(&same), false),
+            told(1, 2, "same-state")
+        );
         let abroad = at("Paris", "NY", "FR");
-        assert_eq!(window("expedited", Some(&abroad), false), told(4, 8, "cross-border"));
+        assert_eq!(
+            window("expedited", Some(&abroad), false),
+            told(4, 8, "cross-border")
+        );
         let remote = at("Juneau", "AK", "");
-        assert_eq!(window("standard", Some(&remote), false), told(6, 11, "remote-region"));
+        assert_eq!(
+            window("standard", Some(&remote), false),
+            told(6, 11, "remote-region")
+        );
         let checked = told(6, 11, "domestic, authenticity check");
         assert_eq!(window("standard", None, true), checked);
     }

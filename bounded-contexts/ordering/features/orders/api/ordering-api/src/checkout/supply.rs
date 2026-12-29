@@ -16,7 +16,7 @@ use chase_sets_projection_runner::{
     postgres::row::node_row,
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::HashMap;
 
 /// The select of `listOrderingSupplyCandidates` and `getOrderingSupplyCandidateByListingId`, whose
@@ -214,7 +214,11 @@ impl Supply {
         let own: Vec<&str> = own.iter().map(|hold| hold.id.as_str()).collect();
         let mut supply = Self::default();
         for line in &asked.lines {
-            let read = Read { asked, buyer, own: &own };
+            let read = Read {
+                asked,
+                buyer,
+                own: &own,
+            };
             match line.locked.as_deref() {
                 Some("") => {}
                 Some(id) if !supply.of_listing.contains_key(id) => {
@@ -242,20 +246,17 @@ impl Supply {
         sql: &str,
         id: &str,
     ) -> Result<Found<Vec<usize>>, Stop> {
-        let of: [Param<'_>; 2] = [(&id, Type::TEXT), (&read.own, Type::TEXT_ARRAY)];
-        let rows = match session.query(sql, &of).await.map_err(Stop::from) {
+        let rows = match sold(session, sql, id, read.own).await {
             Ok(rows) => rows,
             Err(Stop::Refused(reason)) => return Ok(Err(reason)),
             Err(stop) => return Err(stop),
         };
         let mut found = Vec::with_capacity(rows.len());
-        for row in &rows {
-            let row = node_row(row).map_err(|_| rows::unread())?;
-            let row: Row = rows::read(Value::Object(row))?;
-            if row.available_quantity <= 0 {
-                continue;
-            }
-            let known = self.listings.iter().position(|known| known.id == row.listing_id);
+        for row in rows {
+            let known = self
+                .listings
+                .iter()
+                .position(|known| known.id == row.listing_id);
             found.push(match known {
                 Some(known) => known,
                 None => {
@@ -323,6 +324,50 @@ impl Supply {
     }
 }
 
+/// The rows with stock.
+async fn sold(session: &mut Session, sql: &str, id: &str, own: &[&str]) -> Result<Vec<Row>, Stop> {
+    let of: [Param<'_>; 2] = [(&id, Type::TEXT), (&own, Type::TEXT_ARRAY)];
+    let mut sold = Vec::new();
+    for row in &session.query(sql, &of).await? {
+        let row = node_row(row).map_err(|_| rows::unread())?;
+        let row: Row = rows::read(Value::Object(row))?;
+        if row.available_quantity > 0 {
+            sold.push(row);
+        }
+    }
+    Ok(sold)
+}
+
+/// How much of a listing one buyer may have.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Limits {
+    pub order: Option<i64>,
+    pub day: Option<i64>,
+    pub customer: Option<i64>,
+}
+
+/// The limits of a listing now, unless it has none or can no longer be bought.
+pub async fn limits(
+    session: &mut Session,
+    listing: &str,
+    own: &[&str],
+) -> Result<Option<Limits>, Stop> {
+    let rows = sold(session, OF_LISTING, listing, own).await?;
+    Ok(rows.first().and_then(Row::limits))
+}
+
+impl Row {
+    fn limits(&self) -> Option<Limits> {
+        let limits = Limits {
+            order: self.max_units_per_order,
+            day: self.max_units_per_day,
+            customer: self.max_units_per_customer_account,
+        };
+        let given = limits.order.or(limits.day).or(limits.customer);
+        given.map(|_| limits)
+    }
+}
+
 struct Read<'a> {
     asked: &'a Asked,
     buyer: &'a str,
@@ -338,15 +383,14 @@ struct Used {
 
 impl Read<'_> {
     async fn used(&self, session: &mut Session, row: &Row) -> Result<Used, Stop> {
-        let limits = [
-            row.max_units_per_order,
-            row.max_units_per_day,
-            row.max_units_per_customer_account,
-        ];
-        if limits == [None; 3] {
+        if row.limits().is_none() {
             return Ok(Used::default());
         }
-        let (day, customer) = usage(session, self.asked, self.buyer, &row.listing_id).await?;
+        let Asked {
+            source, checkout, ..
+        } = self.asked;
+        let of = [self.buyer, &row.listing_id, source, checkout];
+        let (day, customer) = usage(session, of).await?;
         let (day, customer) = (day.into(), customer.into());
         Ok(Used { day, customer })
     }
@@ -364,21 +408,19 @@ impl Used {
     }
 }
 
-/// `loadPurchaseLimitUsage`: the units the buyer has of a listing, today and in all, without what this
-/// checkout has claimed.
+/// `loadPurchaseLimitUsage`: the units a buyer has of a listing, today and in all, without what a
+/// checkout, with its type and its id, has claimed.
 pub async fn usage(
     session: &mut Session,
-    asked: &Asked,
-    buyer: &str,
-    listing: &str,
+    [buyer, listing, source, checkout]: [&str; 4],
 ) -> Result<(i32, i32), Stop> {
     let midnight = format!("{}T00:00:00.000Z", today());
     let of: [Param<'_>; 5] = [
         (&buyer, Type::TEXT),
         (&listing, Type::TEXT),
         (&midnight, Type::TEXT),
-        (&asked.source, Type::TEXT),
-        (&asked.checkout, Type::TEXT),
+        (&source, Type::TEXT),
+        (&checkout, Type::TEXT),
     ];
     let used = session.query(USAGE_SQL, &of).await?;
     let used = used.first().ok_or_else(rows::unread)?;
@@ -393,7 +435,9 @@ pub fn today() -> String {
 /// `availableFeeLocks`: the last recorded units are sold first.
 fn locks(row: &Row) -> Vec<Lock> {
     let recorded = row.fee_locks.as_array().into_iter().flatten();
-    let mut locks: Vec<Lock> = recorded.filter_map(|lock| recorded_lock(lock, row)).collect();
+    let mut locks: Vec<Lock> = recorded
+        .filter_map(|lock| recorded_lock(lock, row))
+        .collect();
     if locks.is_empty() {
         let fee_unit = row.marketplace_sales_fee_unit_amount.clone();
         let terms = fee_unit.and_then(|fee_unit| {
@@ -430,13 +474,16 @@ fn recorded_lock(lock: &Value, row: &Row) -> Option<Lock> {
     let said = |name: &str| terms.get(name).filter(|value| !value.is_null());
     let text = |name: &str| said(name).and_then(Value::as_str);
     let terms = || {
-        let fee_unit = lock.get("marketplaceSalesFeeUnitAmount").and_then(coerce::string)?;
+        let fee_unit = lock
+            .get("marketplaceSalesFeeUnitAmount")
+            .and_then(coerce::string)?;
         let bps = said("marketplaceSalesFeePercentageBps").and_then(Value::as_f64);
         let allowance = Fields(terms).number("shippingAllowancePercentageBps", 500.0);
         let resolved = Fields(terms).text("termsResolvedAt", &row.terms_resolved_at);
         Some(Terms {
             fee_bps: share(bps.unwrap_or(0.0))?,
-            fee_fixed: Cents::read(text("marketplaceSalesFeeFixedAmount").unwrap_or(&fee_unit)).ok()?,
+            fee_fixed: Cents::read(text("marketplaceSalesFeeFixedAmount").unwrap_or(&fee_unit))
+                .ok()?,
             fee_cap: match text("marketplaceSalesFeeCapAmount") {
                 Some(cap) => Some(Cents::read(cap).ok()?),
                 None => None,
@@ -461,6 +508,8 @@ fn share(bps: f64) -> Option<i64> {
 
 #[cfg(test)]
 pub mod tests {
+    use serde_json::json;
+
     use super::*;
 
     /// A supply of these listings, each a row with what differs from the usual one.
@@ -471,7 +520,10 @@ pub mod tests {
             let (id, product) = (row.listing_id.clone(), row.product_id.clone());
             let at = supply.add(row, Used::default()).unwrap();
             supply.of_listing.insert(id, Ok(Some(at)));
-            let listed = supply.of_product.entry(product).or_insert_with(|| Ok(Vec::new()));
+            let listed = supply
+                .of_product
+                .entry(product)
+                .or_insert_with(|| Ok(Vec::new()));
             listed.as_mut().unwrap().push(at);
         }
         supply
@@ -523,11 +575,14 @@ pub mod tests {
     #[test]
     fn a_limit_leaves_a_buyer_what_they_do_not_have_yet() {
         let leaves = |limits: [Option<i64>; 3], day, customer| {
-            let row = row(0, &json!({
-                "max_units_per_order": limits[0],
-                "max_units_per_day": limits[1],
-                "max_units_per_customer_account": limits[2],
-            }));
+            let row = row(
+                0,
+                &json!({
+                    "max_units_per_order": limits[0],
+                    "max_units_per_day": limits[1],
+                    "max_units_per_customer_account": limits[2],
+                }),
+            );
             Used { day, customer }.leaves(&row)
         };
         assert_eq!(leaves([None; 3], 9, 9), 4);
@@ -554,21 +609,42 @@ pub mod tests {
         ]);
         let locks = |recorded: Value| locks(&row(0, &json!({ "fee_locks": recorded })));
         let told = locks(recorded);
-        let told: Vec<_> = told.iter().map(|lock| (lock.units, lock.terms.clone().unwrap())).collect();
+        let told: Vec<_> = told
+            .iter()
+            .map(|lock| (lock.units, lock.terms.clone().unwrap()))
+            .collect();
         assert_eq!(told.len(), 2);
-        assert_eq!((told[0].0, told[0].1.fee_fixed.to_string()), (2, "0.30".into()));
-        assert_eq!((told[1].0, told[1].1.fee_fixed.to_string()), (2, "0.10".into()));
+        assert_eq!(
+            (told[0].0, told[0].1.fee_fixed.to_string()),
+            (2, "0.30".into())
+        );
+        assert_eq!(
+            (told[1].0, told[1].1.fee_fixed.to_string()),
+            (2, "0.10".into())
+        );
         let terms = &told[0].1;
-        assert_eq!((terms.fee_bps, terms.fee_cap, terms.allowance_bps), (0, None, 500));
+        assert_eq!(
+            (terms.fee_bps, terms.fee_cap, terms.allowance_bps),
+            (0, None, 500)
+        );
         assert_eq!(terms.schedule.as_deref(), Some("sch_1"));
         assert_eq!(terms.resolved_at, "2026-01-01 00:00:00+00");
         // Without any, the listing's own fee is one.
         let usual = locks(json!([lock(json!(0), "0.10")]));
         assert_eq!((usual.len(), usual[0].units), (1, 4));
-        assert_eq!(usual[0].terms.as_ref().unwrap().fee_fixed.to_string(), "0.50");
+        assert_eq!(
+            usual[0].terms.as_ref().unwrap().fee_fixed.to_string(),
+            "0.50"
+        );
         // One that is not a fee is known only by its units.
         let odd = locks(json!([{ "unitCount": 1, "marketplaceSalesFeeUnitAmount": "free" }]));
-        assert_eq!(odd, [Lock { units: 1, terms: None }]);
+        assert_eq!(
+            odd,
+            [Lock {
+                units: 1,
+                terms: None
+            }]
+        );
     }
 
     #[test]
@@ -576,7 +652,11 @@ pub mod tests {
         let same = json!({ "seller_account_id": "acc_0" });
         let nowhere = json!({ "ship_from_address": {} });
         let supply = supply(&[json!({}), same, json!({}), nowhere]);
-        let places: Vec<_> = supply.listings.iter().map(|listing| listing.place).collect();
+        let places: Vec<_> = supply
+            .listings
+            .iter()
+            .map(|listing| listing.place)
+            .collect();
         assert_eq!(places[..3], [Ok(0), Ok(0), Ok(1)]);
         let says = places[3].unwrap_err().says("Shipping origin");
         assert_eq!(says, "Shipping origin name is required.");

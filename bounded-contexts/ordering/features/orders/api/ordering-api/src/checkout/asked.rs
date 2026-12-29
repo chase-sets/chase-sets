@@ -172,8 +172,7 @@ fn line(given: &Value) -> Result<Line, Stop> {
     optional(given, "sellerPreferenceId")?;
     // `isLockedCheckoutLine`
     let named = js::trim(listing.as_deref().unwrap_or_default());
-    line.locked =
-        (mode == Some("locked-listing") || !named.is_empty()).then(|| named.to_owned());
+    line.locked = (mode == Some("locked-listing") || !named.is_empty()).then(|| named.to_owned());
     line.id = cart_line.or(listing);
     Ok(line)
 }
@@ -206,10 +205,16 @@ mod tests {
         full["optimizationGoal"] = json!("fewest-shipments");
         full["authenticityCheckOptIn"] = json!({ "selected": true, "quoteFingerprint": " q " });
         let asked = Asked::read(&full, false).unwrap();
-        assert_eq!((asked.option, asked.goal), ("priority", Goal::FewestShipments));
+        assert_eq!(
+            (asked.option, asked.goal),
+            ("priority", Goal::FewestShipments)
+        );
         assert_eq!(asked.check.as_deref(), Some("q"));
         assert_eq!(asked.address.unwrap()["name"], "7");
-        for not in [json!({ "selected": 1, "quoteFingerprint": "q" }), json!({ "selected": true })] {
+        for not in [
+            json!({ "selected": 1, "quoteFingerprint": "q" }),
+            json!({ "selected": true }),
+        ] {
             full["authenticityCheckOptIn"] = not;
             assert_eq!(Asked::read(&full, false).unwrap().check, None);
         }
@@ -243,14 +248,33 @@ mod tests {
         for (given, key, locked) in [
             (json!({ "productId": "p" }), "p:3", None),
             (json!({ "cartLineId": "" }), "", None),
-            (json!({ "cartLineId": "cli_1", "listingId": " lst_1 " }), "cli_1", Some("lst_1")),
-            (json!({ "listingId": "lst_1", "lockedListingId": "lst_2" }), "lst_2", Some("lst_2")),
-            (json!({ "listingId": "lst_1", "lockedListingId": " " }), " ", None),
-            (json!({ "fulfillmentMode": "locked-listing" }), ":3", Some("")),
+            (
+                json!({ "cartLineId": "cli_1", "listingId": " lst_1 " }),
+                "cli_1",
+                Some("lst_1"),
+            ),
+            (
+                json!({ "listingId": "lst_1", "lockedListingId": "lst_2" }),
+                "lst_2",
+                Some("lst_2"),
+            ),
+            (
+                json!({ "listingId": "lst_1", "lockedListingId": " " }),
+                " ",
+                None,
+            ),
+            (
+                json!({ "fulfillmentMode": "locked-listing" }),
+                ":3",
+                Some(""),
+            ),
             (json!(7), ":3", None),
         ] {
             let line = line(given);
-            assert_eq!((line.key(3).as_str(), line.locked.as_deref()), (key, locked));
+            assert_eq!(
+                (line.key(3).as_str(), line.locked.as_deref()),
+                (key, locked)
+            );
         }
         assert_eq!(line(json!({ "quantity": "2" })).quantity, 2.0);
         assert!(line(json!({ "quantity": "two" })).quantity.is_nan());

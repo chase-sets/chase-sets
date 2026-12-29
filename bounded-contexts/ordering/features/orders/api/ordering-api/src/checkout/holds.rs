@@ -96,9 +96,11 @@ mod tests {
                 "status": status, "expiresAt": until,
             })
         };
-        let started = json!({ "sessionId": "chk_1", "buyerAccountId": "acc_b", "sourceType": "cart" });
+        let started =
+            json!({ "sessionId": "chk_1", "buyerAccountId": "acc_b", "sourceType": "cart" });
         let later = "2026-01-01T00:00:01.000Z";
-        let reserved = |holds: Value| event("reservations-recorded", json!({ "reservations": holds }));
+        let reserved =
+            |holds: Value| event("reservations-recorded", json!({ "reservations": holds }));
         let history = vec![
             event("started", started),
             reserved(json!([hold("hld_0", "active", later)])),
@@ -112,7 +114,8 @@ mod tests {
         let Parsed::Ms(now) = time::parse("2026-01-01T00:00:00.000Z") else {
             panic!("a time");
         };
-        let held = |history: &[Stored], source, buyer| held(history, &asked(source), buyer, now).unwrap();
+        let held =
+            |history: &[Stored], source, buyer| held(history, &asked(source), buyer, now).unwrap();
         let holds = held(&history, "cart-checkout", "acc_b");
         assert_eq!(holds.len(), 1);
         assert_eq!((holds[0].id.as_str(), holds[0].quantity), ("hld_1", 2.0));
@@ -122,7 +125,10 @@ mod tests {
         for ended in ["cancelled", "orders-created"] {
             let mut history = history.clone();
             history.push(event(ended, json!({})));
-            assert!(held(&history, "cart-checkout", "acc_b").is_empty(), "{ended}");
+            assert!(
+                held(&history, "cart-checkout", "acc_b").is_empty(),
+                "{ended}"
+            );
         }
     }
 }

@@ -23,8 +23,7 @@ use serde_json::Value;
 use std::{collections::HashMap, time::Instant};
 
 const NO_MONEY: &str = "Money cents must be between 0 and 999999999999.";
-const NO_NET: &str =
-    "Money amount must be a non-negative decimal at or below 9999999999.99.";
+const NO_NET: &str = "Money amount must be a non-negative decimal at or below 9999999999.99.";
 const NO_MEASURE: &str = "Product measurements are required before checkout can be confirmed.";
 /// The share of a sale a seller ships for where no line says one.
 const USUAL_ALLOWANCE_BPS: i64 = 500;
@@ -151,7 +150,9 @@ fn demands<'a>(
     ready: &[Ready<'_>],
     until: Instant,
 ) -> Result<Vec<Demand<'a>>, Stop> {
-    let locked = ready.iter().filter_map(|ready| Some((ready, ready.locked?)));
+    let locked = ready
+        .iter()
+        .filter_map(|ready| Some((ready, ready.locked?)));
     let locked = locked.map(|(ready, listing)| Take {
         listing,
         units: ready.line.quantity,
@@ -164,7 +165,9 @@ fn demands<'a>(
         locked.iter().filter(is_of_it).copied().collect()
     };
     let missing = |title: &str| {
-        Stop::Refused(format!("Not enough active supply is available for {title}."))
+        Stop::Refused(format!(
+            "Not enough active supply is available for {title}."
+        ))
     };
     // By product, in the order the lines name them.
     let mut open: Vec<(&str, usize, f64)> = Vec::new();
@@ -362,9 +365,7 @@ impl Plan {
         let total = self.total.cmp(&other.total);
         let order = match goal {
             Goal::FewestShipments => orders.then(total),
-            Goal::LowestTotal => total
-                .then(self.subtotal.cmp(&other.subtotal))
-                .then(orders),
+            Goal::LowestTotal => total.then(self.subtotal.cmp(&other.subtotal)).then(orders),
         };
         order.is_lt()
     }
@@ -373,7 +374,10 @@ impl Plan {
     pub fn units(&self) -> Vec<(usize, i64)> {
         let mut units: Vec<(usize, i64)> = Vec::new();
         for sold in self.drafts.iter().flat_map(|draft| &draft.lines) {
-            match units.iter_mut().find(|(listing, _)| *listing == sold.listing) {
+            match units
+                .iter_mut()
+                .find(|(listing, _)| *listing == sold.listing)
+            {
                 Some((_, units)) => *units += sold.units,
                 None => units.push((sold.listing, sold.units)),
             }
@@ -391,9 +395,8 @@ fn priced(supply: &Supply, takes: &[Take], postage: &Postage) -> Result<Plan, St
     let mut open: Vec<Open> = Vec::new();
     for take in takes {
         let listing = &supply.listings[take.listing];
-        let nowhere = |missing: rules::address::Missing| {
-            Stop::Refused(missing.says("Shipping origin"))
-        };
+        let nowhere =
+            |missing: rules::address::Missing| Stop::Refused(missing.says("Shipping origin"));
         let place = listing.place.map_err(nowhere)?;
         let earlier = taken.entry(take.listing).or_default();
         let sold = sold(listing, take, *earlier)?;
@@ -405,7 +408,10 @@ fn priced(supply: &Supply, takes: &[Take], postage: &Postage) -> Result<Plan, St
         });
         let (_, lines, reservations) = &mut open[at];
         lines.extend(sold);
-        match reservations.iter_mut().find(|known| known.item == listing.item) {
+        match reservations
+            .iter_mut()
+            .find(|known| known.item == listing.item)
+        {
             Some(known) => known.units += take.units,
             None => reservations.push(Reserved {
                 item: listing.item.clone(),
@@ -483,11 +489,19 @@ fn sold(listing: &Listing, take: &Take, earlier: f64) -> Result<Vec<Sold>, Stop>
         return Err(refused("does not have enough fee-locked units."));
     }
     let sold = parts.into_iter().map(|(lock, units)| {
-        let terms = listing.locks[lock].terms.as_ref().ok_or_else(rows::unread)?;
-        let fee = listing.price.share_up(terms.fee_bps)?.plus(terms.fee_fixed)?;
+        let terms = listing.locks[lock]
+            .terms
+            .as_ref()
+            .ok_or_else(rows::unread)?;
+        let fee = listing
+            .price
+            .share_up(terms.fee_bps)?
+            .plus(terms.fee_fixed)?;
         let fee_unit = terms.fee_cap.map_or(fee, |cap| cap.min(fee));
         if fee_unit.to_string() != terms.fee_unit {
-            return Err(refused("fee snapshot does not reproduce its locked unit fee."));
+            return Err(refused(
+                "fee snapshot does not reproduce its locked unit fee.",
+            ));
         }
         let whole = rows::whole(units).ok_or_else(|| {
             let units = js::stringify(&Value::from(units));
@@ -514,7 +528,10 @@ fn sold(listing: &Listing, take: &Take, earlier: f64) -> Result<Vec<Sold>, Stop>
 
 impl Sold {
     fn terms<'a>(&self, listing: &'a Listing) -> Result<&'a Terms, Failed> {
-        listing.locks[self.lock].terms.as_ref().ok_or_else(rows::unread)
+        listing.locks[self.lock]
+            .terms
+            .as_ref()
+            .ok_or_else(rows::unread)
     }
 
     /// Its line of an order. `ready` are the lines it was planned for.
@@ -529,22 +546,16 @@ impl Sold {
         let place = listing.place.map_err(|_| rows::unread())?;
         let (terms, place) = (self.terms(listing)?, &supply.places[place]);
         let asked = self.described_by.map(|at| ready[at].line);
-        let title = asked.map_or("Item", |line| &line.title);
-        let own_options = asked.map(|line| Value::from(line.options.clone()));
-        let options = match (&listing.options, &own_options) {
-            (options @ Value::Array(_), _) | (options, None) => options,
-            (_, Some(own)) => own,
-        };
         let described = Described {
             listing: &listing.id,
             item: &listing.item,
             catalog: &listing.catalog,
             product: &listing.product,
-            title: listing.title.as_deref().unwrap_or(title),
+            title: self.title(supply, ready),
             subtitle: (listing.subtitle.as_deref())
                 .or_else(|| asked.and_then(|line| line.subtitle.as_deref())),
             summary: self.summary(supply, ready),
-            options,
+            options: &self.options(supply, ready),
             graded: &listing.graded,
             evidence: &Value::Null,
         };
@@ -575,6 +586,20 @@ impl Sold {
         })
     }
 
+    /// What the seller gets of it.
+    pub fn net(&self, supply: &Supply) -> Result<Cents, Stop> {
+        let net = supply.listings[self.listing].price.less(self.fee_unit)?;
+        Ok(net.times(self.units)?)
+    }
+
+    pub fn options(&self, supply: &Supply, ready: &[Ready<'_>]) -> Value {
+        let own = self.described_by.map(|at| &ready[at].line.options);
+        match (&supply.listings[self.listing].options, own) {
+            (options @ Value::Array(_), _) | (options, None) => options.clone(),
+            (_, Some(own)) => own.clone().into(),
+        }
+    }
+
     pub fn title<'a>(&self, supply: &'a Supply, ready: &[Ready<'a>]) -> &'a str {
         let asked = self.described_by.map(|at| ready[at].line);
         let title = supply.listings[self.listing].title.as_deref();
@@ -582,7 +607,9 @@ impl Sold {
     }
 
     pub fn summary<'a>(&self, supply: &'a Supply, ready: &[Ready<'a>]) -> Option<&'a str> {
-        let asked = self.described_by.and_then(|at| ready[at].line.summary.as_deref());
+        let asked = self
+            .described_by
+            .and_then(|at| ready[at].line.summary.as_deref());
         let summary = supply.listings[self.listing].summary.as_deref();
         rules::plan::optional(summary.or(asked))
     }
@@ -621,7 +648,10 @@ mod tests {
         let lines = Asked::read(&body, false).unwrap().lines;
         let ready = lines.iter().map(|line| Ready {
             line,
-            locked: line.locked.as_deref().map(|id| supply.listing(id).unwrap().unwrap()),
+            locked: line
+                .locked
+                .as_deref()
+                .map(|id| supply.listing(id).unwrap().unwrap()),
         });
         let ready: Vec<_> = ready.collect();
         let postage = Postage {
@@ -633,7 +663,10 @@ mod tests {
         let drafts = plan.drafts.iter().map(|draft| {
             let lines = draft.lines.iter();
             let lines = lines.map(|sold| (sold.listing, sold.units, sold.fee_unit.to_string()));
-            let reserved = draft.reservations.iter().map(|one| (one.item.clone(), one.units));
+            let reserved = draft
+                .reservations
+                .iter()
+                .map(|one| (one.item.clone(), one.units));
             (lines.collect(), reserved.collect())
         });
         Ok((drafts.collect(), plan.subtotal))
@@ -644,7 +677,9 @@ mod tests {
     }
 
     fn sold(told: &Told) -> Vec<Vec<(usize, i64)>> {
-        let of = told.iter().map(|(lines, _)| lines.iter().map(|(at, units, _)| (*at, *units)));
+        let of = told
+            .iter()
+            .map(|(lines, _)| lines.iter().map(|(at, units, _)| (*at, *units)));
         of.map(Iterator::collect).collect()
     }
 
@@ -654,7 +689,10 @@ mod tests {
         let one = |price: &str| json!({ "price_amount": price, "available_quantity": 1 });
         let all = [one("1.00"), one("1.00"), json!({ "price_amount": "5.00" })];
         let (told_, subtotal) = told(&all, open(2.0), Goal::LowestTotal).unwrap();
-        assert_eq!((sold(&told_), subtotal), (vec![vec![(0, 1)], vec![(1, 1)]], 200));
+        assert_eq!(
+            (sold(&told_), subtotal),
+            (vec![vec![(0, 1)], vec![(1, 1)]], 200)
+        );
         let (told_, subtotal) = told(&all, open(2.0), Goal::FewestShipments).unwrap();
         assert_eq!((sold(&told_), subtotal), (vec![vec![(2, 2)]], 1000));
         // Of two that cost the same, the listing that is found first.
@@ -684,10 +722,16 @@ mod tests {
             })
         };
         let units = |own: Value, units: f64| {
-            let told = told(&[same(own.clone()), same(own)], open(units), Goal::LowestTotal);
+            let told = told(
+                &[same(own.clone()), same(own)],
+                open(units),
+                Goal::LowestTotal,
+            );
             told.map(|(told, _)| told[0].1.clone())
         };
-        let refused = Err(Stop::refused("Not enough active supply is available for Asked."));
+        let refused = Err(Stop::refused(
+            "Not enough active supply is available for Asked.",
+        ));
         assert_eq!(units(json!([2]), 1.0), Ok(vec![("itm_0".to_owned(), 1.0)]));
         assert_eq!(units(json!([2]), 2.0), Ok(vec![("itm_0".to_owned(), 2.0)]));
         // Not a hold and one more, and not two holds.
@@ -697,9 +741,7 @@ mod tests {
 
     #[test]
     fn units_are_sold_under_the_fees_they_were_listed_with() {
-        let lock = |units: i64, fee: &str| {
-            json!({ "unitCount": units, "marketplaceSalesFeeUnitAmount": fee })
-        };
+        let lock = |units: i64, fee: &str| json!({ "unitCount": units, "marketplaceSalesFeeUnitAmount": fee });
         let locks = |second: &str| json!({ "fee_locks": [lock(3, "0.10"), lock(1, second)] });
         let lines = json!([
             { "lockedListingId": "lst_0", "productId": "p", "quantity": 2 },
@@ -708,7 +750,10 @@ mod tests {
         let (told_, _) = told(&[locks("0.20")], lines.clone(), Goal::LowestTotal).unwrap();
         let fee = |fee: &str| (0, 1, fee.to_owned());
         assert_eq!(told_[0].0, [fee("0.20"), fee("0.10"), fee("0.10")]);
-        assert_eq!(told(&[locks("11.00")], lines, Goal::LowestTotal), Err(Stop::refused(NO_NET)));
+        assert_eq!(
+            told(&[locks("11.00")], lines, Goal::LowestTotal),
+            Err(Stop::refused(NO_NET))
+        );
     }
 
     #[test]
@@ -720,26 +765,33 @@ mod tests {
                 told => panic!("{}", told.is_ok()),
             }
         };
-        let locked = |units: f64| {
-            json!([{ "lockedListingId": "lst_0", "productId": "p", "quantity": units }])
-        };
+        let locked = |units: f64| json!([{ "lockedListingId": "lst_0", "productId": "p", "quantity": units }]);
         let none = "Not enough active supply is available for";
         assert_eq!(says(json!({}), locked(5.0)), format!("{none} Card."));
-        assert_eq!(says(json!({ "item_title": null }), locked(5.0)), format!("{none} Item."));
+        assert_eq!(
+            says(json!({ "item_title": null }), locked(5.0)),
+            format!("{none} Item.")
+        );
         assert_eq!(says(json!({}), open(5.0)), format!("{none} Asked."));
         assert_eq!(
             says(json!({}), locked(1.5)),
             "The number 1.5 cannot be converted to a BigInt because it is not an integer"
         );
-        assert_eq!(says(json!({ "product_measure_snapshot": null }), open(1.0)), NO_MEASURE);
+        assert_eq!(
+            says(json!({ "product_measure_snapshot": null }), open(1.0)),
+            NO_MEASURE
+        );
         assert_eq!(
             says(json!({ "ship_from_address": {} }), open(1.0)),
             "Shipping origin name is required."
         );
         assert_eq!(
-            says(json!({ "fee_locks": [
+            says(
+                json!({ "fee_locks": [
                 { "unitCount": 1, "marketplaceSalesFeeUnitAmount": "0.10" },
-            ] }), open(2.0)),
+            ] }),
+                open(2.0)
+            ),
             "Listing lst_0 does not have enough fee-locked units."
         );
         assert_eq!(told(&[], json!([]), Goal::LowestTotal), Ok((Vec::new(), 0)));
@@ -762,7 +814,11 @@ mod tests {
         let draft = |item: &str| Draft {
             place: 0,
             lines: Vec::new(),
-            reservations: vec![Reserved { item: item.into(), units: 1.0, hold: None }],
+            reservations: vec![Reserved {
+                item: item.into(),
+                units: 1.0,
+                hold: None,
+            }],
             quote: Quote::of(
                 Cents::default(),
                 0,

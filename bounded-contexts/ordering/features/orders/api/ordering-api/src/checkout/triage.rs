@@ -29,11 +29,7 @@ pub struct Triage<'a> {
     pub unavailable: Vec<Unavailable<'a>>,
 }
 
-pub fn triage<'a>(
-    supply: &Supply,
-    lines: &'a [Line],
-    until: Instant,
-) -> Result<Triage<'a>, Stop> {
+pub fn triage<'a>(supply: &Supply, lines: &'a [Line], until: Instant) -> Result<Triage<'a>, Stop> {
     let unavailable = |at: usize, reason: String| Unavailable {
         key: lines[at].key(at),
         line: &lines[at],
@@ -65,7 +61,11 @@ pub fn triage<'a>(
         }
         for (at, dropped) in &of[kept..] {
             ready.retain(|(other, _)| other != at);
-            let reason = if dropped.locked.is_some() { TOO_FEW } else { NO_SUPPLY };
+            let reason = if dropped.locked.is_some() {
+                TOO_FEW
+            } else {
+                NO_SUPPLY
+            };
             not.push(unavailable(*at, reason.into()));
         }
     }
@@ -145,7 +145,11 @@ fn fit_together(
             None => open.push(ready.line.quantity),
         }
     }
-    let listings = if open.is_empty() { &[][..] } else { supply.product(product)? };
+    let listings = if open.is_empty() {
+        &[][..]
+    } else {
+        supply.product(product)?
+    };
     let units = open.iter().sum::<f64>();
     let is_enough = units <= most_of(supply, listings);
     Ok(is_enough && is_covered(supply, units, listings, &locked, until)?)
@@ -161,9 +165,16 @@ pub fn settled<'a>(supply: &Supply, lines: &[&'a Line]) -> Result<Vec<Ready<'a>>
             continue;
         };
         if id.is_empty() {
-            return Err(Stop::refused("Locked checkout line must reference a listing."));
+            return Err(Stop::refused(
+                "Locked checkout line must reference a listing.",
+            ));
         }
-        let missing = || Stop::Refused(format!("Locked listing is not available for {}.", line.title));
+        let missing = || {
+            Stop::Refused(format!(
+                "Locked listing is not available for {}.",
+                line.title
+            ))
+        };
         let at = supply.listing(id)?.ok_or_else(missing)?;
         let listing = &supply.listings[at];
         if listing.product != js::trim(&line.product) {
@@ -177,7 +188,10 @@ pub fn settled<'a>(supply: &Supply, lines: &[&'a Line]) -> Result<Vec<Ready<'a>>
             let told = format!("Not enough active supply is available for {title}.");
             return Err(Stop::Refused(told));
         }
-        ready.push(Ready { line, locked: Some(at) });
+        ready.push(Ready {
+            line,
+            locked: Some(at),
+        });
     }
     for ready in ready.iter().filter(|ready| ready.locked.is_none()) {
         ready.line.signature()?;
@@ -203,26 +217,36 @@ mod tests {
         let lines = lines(given);
         let until = Instant::now() + Duration::from_secs(5);
         let triage = triage(supply, &lines, until).unwrap();
-        let place = |line: &Line| lines.iter().position(|other| std::ptr::eq(other, line)).unwrap();
-        let ready = triage.ready.iter().map(|ready| ready.line.key(place(ready.line)));
+        let place = |line: &Line| {
+            lines
+                .iter()
+                .position(|other| std::ptr::eq(other, line))
+                .unwrap()
+        };
+        let ready = triage
+            .ready
+            .iter()
+            .map(|ready| ready.line.key(place(ready.line)));
         let not = triage.unavailable.into_iter();
-        (ready.collect(), not.map(|not| (not.key, not.reason)).collect())
+        (
+            ready.collect(),
+            not.map(|not| (not.key, not.reason)).collect(),
+        )
     }
 
     #[test]
     fn a_line_that_cannot_be_sold_says_why() {
         let limited = json!({ "max_units_per_order": 1 });
         let supply = supply(&[json!({}), limited]);
-        let locked = |id: &str, product: &str, quantity: f64| {
-            json!([{ "lockedListingId": id, "productId": product, "quantity": quantity }])
-        };
-        let open = |product: &str, quantity: Value, options: Value| {
-            json!([{ "productId": product, "quantity": quantity, "selectedOptions": options }])
-        };
+        let locked = |id: &str, product: &str, quantity: f64| json!([{ "lockedListingId": id, "productId": product, "quantity": quantity }]);
+        let open = |product: &str, quantity: Value, options: Value| json!([{ "productId": product, "quantity": quantity, "selectedOptions": options }]);
         let function = "entry.optionId.trim is not a function";
         for (given, reason) in [
             (locked("lst_9", "p", 1.0), "Locked listing is unavailable."),
-            (locked("lst_0", "q", 1.0), "Locked listing does not match this product."),
+            (
+                locked("lst_0", "q", 1.0),
+                "Locked listing does not match this product.",
+            ),
             (locked("lst_0", "p", 5.0), TOO_FEW),
             (locked("lst_1", "p", 2.0), LIMIT_REACHED),
             (open("p", json!(6), json!([])), NO_SUPPLY),
@@ -242,7 +266,14 @@ mod tests {
                 open("p", json!(1), json!(["x"])),
                 "Cannot read properties of undefined (reading 'trim')",
             ),
-            (open("p", json!(1), json!([{ "dimensionId": "d", "optionId": 1 }])), function),
+            (
+                open(
+                    "p",
+                    json!(1),
+                    json!([{ "dimensionId": "d", "optionId": 1 }]),
+                ),
+                function,
+            ),
         ] {
             let (ready, not) = told(&supply, given);
             assert!(ready.is_empty(), "{reason}");
@@ -266,7 +297,10 @@ mod tests {
             ]),
         );
         assert_eq!(ready, ["a", "b", "c"]);
-        let not: Vec<_> = not.iter().map(|(key, reason)| (key.as_str(), reason.as_str())).collect();
+        let not: Vec<_> = not
+            .iter()
+            .map(|(key, reason)| (key.as_str(), reason.as_str()))
+            .collect();
         assert_eq!(not, [("d", NO_SUPPLY), ("e", TOO_FEW)]);
     }
 
@@ -277,10 +311,12 @@ mod tests {
             let lines = lines(json!([given]));
             let lines: Vec<&Line> = lines.iter().collect();
             let ready = settled(&supply, &lines);
-            ready.map(|ready| ready[0].locked).map_err(|stop| match stop {
-                Stop::Refused(told) => told,
-                stop => panic!("{stop:?}"),
-            })
+            ready
+                .map(|ready| ready[0].locked)
+                .map_err(|stop| match stop {
+                    Stop::Refused(told) => told,
+                    stop => panic!("{stop:?}"),
+                })
         };
         let locked = |id: &str, product: &str, quantity: Value| {
             json!({
@@ -291,8 +327,14 @@ mod tests {
         assert_eq!(told(locked("lst_0", "p", json!(1))), Ok(Some(0)));
         assert_eq!(told(json!({ "productId": "p" })), Ok(None));
         for (given, says) in [
-            (locked("", "p", json!(1)), "Locked checkout line must reference a listing."),
-            (locked("lst_9", "p", json!(1)), "Locked listing is not available for Card."),
+            (
+                locked("", "p", json!(1)),
+                "Locked checkout line must reference a listing.",
+            ),
+            (
+                locked("lst_9", "p", json!(1)),
+                "Locked listing is not available for Card.",
+            ),
             (
                 locked("lst_0", "q", json!(1)),
                 "Locked listing does not match the selected product.",

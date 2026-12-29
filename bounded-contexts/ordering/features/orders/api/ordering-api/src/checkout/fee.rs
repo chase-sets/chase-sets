@@ -47,8 +47,17 @@ impl Quote {
     }
 
     pub fn fingerprint(&self) -> String {
-        let eligible = if self.is_eligible { "eligible" } else { "ineligible" };
-        let Self { value, threshold, fee, .. } = self;
+        let eligible = if self.is_eligible {
+            "eligible"
+        } else {
+            "ineligible"
+        };
+        let Self {
+            value,
+            threshold,
+            fee,
+            ..
+        } = self;
         format!("{VERSION}|{eligible}|{value}|{threshold}|any|{fee}")
     }
 
@@ -115,7 +124,10 @@ mod tests {
             ("900.00", true, "60.00"),
         ] {
             let quote = quote(value);
-            assert_eq!((quote.is_eligible, quote.fee.to_string()), (is_eligible, fee.to_owned()));
+            assert_eq!(
+                (quote.is_eligible, quote.fee.to_string()),
+                (is_eligible, fee.to_owned())
+            );
         }
         assert_eq!(
             quote("100").fingerprint(),
