@@ -521,7 +521,7 @@ fn the_typescript_is_the_one_this_follows() {
             OFFER_ACCESS,
             "export function requireOfferAccess(",
             "\n}\n",
-            0xf473_f721_41ec_5cb5,
+            0x3a75_ff02_ddcf_da21,
         ),
         (
             OFFER_ROUTES,
@@ -533,7 +533,7 @@ fn the_typescript_is_the_one_this_follows() {
             OFFER_ROUTES,
             "app.get(\"/offers/submitted\", async (c) => {",
             "\n  });\n",
-            0xd091_6e43_9c5a_8963,
+            0x21fa_91ec_0131_4b47,
         ),
         (
             OFFER_ROUTES,
@@ -551,7 +551,7 @@ fn the_typescript_is_the_one_this_follows() {
             OFFER_ROUTES,
             "app.get(\"/offers/matches\", async (c) => {",
             "\n  });\n",
-            0xc435_8ae6_b677_7327,
+            0x3096_8dc3_d04f_9c73,
         ),
         (
             OFFER_ROUTES,

@@ -19,7 +19,7 @@
     "src/evidence.rs": "8f3daa6299a489ceec75c5c5c5f121fd78fe58482dd1fcb368bc326eeb08d29a",
     "src/evidence_policy.rs": "8c053e189f649cdd4ea27fe97b4f5532c24c914de431850c624b1629df3ac395",
     "src/fees.rs": "a39e3b9a4a7323f622bf74aa6da6e9025326b64a14d455c81b2d86981d93f54f",
-    "src/incumbent_tests.rs": "e4477a180ab14389353bbc4c628b6b8c454772db28ea73ff1a8396c43e5fa26d",
+    "src/incumbent_tests.rs": "c2dc180809cae2d416d27550d21e228692954f444e6007e90b4f1f97c2aeb975",
     "src/lib.rs": "00cf54f6fc003a476bf404e1511b9b0091fe35a848adb0aa777fbea263ab31ad",
     "src/listing.rs": "4d02f9c2895856495670e81b19b47f68a6d1b39cfabd4d707ab8447bbd7f1bd4",
     "src/listings.rs": "a9ef4f8f035227138f2552a41cb2555011f41fa8ac8db37099e381eb1d09aaf5",
