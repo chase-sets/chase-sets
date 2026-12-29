@@ -401,6 +401,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -2748,19 +2749,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "chase-sets-payments-fraud-alert-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "chrono",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
 name = "chase-sets-payments-order-input-runner"
 version = "0.1.0"
 dependencies = [
@@ -3118,7 +3106,6 @@ dependencies = [
  "chase-sets-ordering-support-cancellation-runner",
  "chase-sets-payments-account-risk-runner",
  "chase-sets-payments-dispute-evidence-runner",
- "chase-sets-payments-fraud-alert-runner",
  "chase-sets-payments-order-input-runner",
  "chase-sets-payments-payment-email-runner",
  "chase-sets-payments-payment-outcome-runner",

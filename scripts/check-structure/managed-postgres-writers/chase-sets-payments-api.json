@@ -18,6 +18,6 @@
     "src/methods.rs": "4a4499ebd1a7226a9869d6cb2a5097f9a52d15a3063ae798ddaa6337812e00ec",
     "src/orders.rs": "9c0f4aabf34c77fbd1955160a1c88e0bda3a76e6dda307022e59155c0361d47c",
     "src/payments.rs": "20f163a25627c4ddfd2fd4ad2640646f6748b34eae3dce8041c173c1c0b7d617",
-    "src/routes.rs": "d6f1f02e46786f84e1c300137c9569fc8c19c9b33d7f15f1b36db422cae2639b"
+    "src/routes.rs": "136f97a01ee7ba00451d9f66f714e00e47de920fb5551d7b0df3c765ad8219fe"
   }
 }

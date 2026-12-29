@@ -1653,7 +1653,7 @@ pub fn EbayMatchesPage<'a>(
                                             {t.ebay_matches_unmatched()}
                                         </span>
                                     }
-                                    _ => { <span class={Muted}>{t.ebay_matches_unsupported()}</span> }
+                                    _ => { <span class={Muted}>{unsupported_words(t, row.blocker.as_deref())}</span> }
                                 }
                             </div>
                             <h2 class={PartTitle {}}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</h2>
@@ -2688,6 +2688,20 @@ fn blocker_words(t: ChannelsMsg, blocker: &str) -> &str {
         "unmatched" => t.ebay_matches_legacy_blocker_unmatched(),
         "stock" => t.ebay_matches_legacy_blocker_stock(),
         _ => t.ebay_matches_unsupported(),
+    }
+}
+
+/// Why Chase Sets can't manage a listing it can already read, and what the seller can do about it.
+fn unsupported_words(t: ChannelsMsg, blocker: Option<&str>) -> &str {
+    match blocker {
+        Some("ended" | "inactive") => t.ebay_matches_blocker_inactive(),
+        Some("format") => t.ebay_matches_blocker_format(),
+        Some("sold-out" | "copies") => t.ebay_matches_legacy_blocker_quantity(),
+        Some("grader" | "grade" | "certificate") => t.ebay_matches_legacy_blocker_grading(),
+        Some("descriptors" | "unreadable") => t.ebay_matches_blocker_details(),
+        Some("contradiction") => t.ebay_matches_blocker_contradiction(),
+        Some(shared) => blocker_words(t, shared),
+        None => t.ebay_matches_unsupported(),
     }
 }
 
