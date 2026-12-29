@@ -951,6 +951,8 @@ components:
       - name: "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE"
         secret: true
         secretKey: "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE"
+      - name: "WORKER_NATIVE_IDLE_CHECK"
+        value: "native"
       - name: "EBAY_OAUTH_RUNAME"
         secret: true
         secretKey: "EBAY_PRODUCTION_RUNAME"
