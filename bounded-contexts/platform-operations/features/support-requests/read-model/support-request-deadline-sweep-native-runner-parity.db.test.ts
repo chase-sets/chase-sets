@@ -902,8 +902,7 @@ it.skipIf(!config)(
             await propose(id, false);
             await correct(id);
           },
-          // An answer stored before the proposal counts once, by its key: the case
-          // still waits for one where its page has it already.
+          // An answer stored before the proposal counts once, by its key.
           foretold: async (id) => {
             await cover(id, "failed-terminal");
             await propose(id);

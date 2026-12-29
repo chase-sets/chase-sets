@@ -167,7 +167,7 @@ It differs from the incumbent in these ways:
   so does one of the shapes this port refuses above;
 - a stored resolution whose finding is not text leaves the case alone, where
   the incumbent's plain error ends the pass;
-- the seven days are counted in UTC, as above.
+- the seven days, and a return's 24 and 120 hours, are counted in UTC, as above.
 
 `support-request-deadline-sweep-native-runner-parity.db.test.ts` compares the
 appended events, stream heads, row counts and schedules with the worker's own
