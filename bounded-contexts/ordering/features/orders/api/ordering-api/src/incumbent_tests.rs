@@ -391,19 +391,19 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "  const createOrdersFromPlan = async (",
             "\n  const buildAcceptedOfferPlan",
-            0xc065_31c3_d0bd_f33a,
+            0x2330_b45c_d0c1_8f1f,
         ),
         (
             RUNTIME,
             "    previewCheckoutFulfillment: async (",
             "\n    findCheckoutOrderIds:",
-            0xe7c0_dfef_3f52_04f2,
+            0x668c_eb4b_8369_8671,
         ),
         (
             RUNTIME,
             "    createOrdersFromCheckout: async (",
             "\n    createOrdersFromAcceptedOffer,",
-            0x84ec_c61c_6013_4e49,
+            0x9c6a_85dd_df98_fdca,
         ),
         (
             CAPACITY,
@@ -433,7 +433,7 @@ fn the_typescript_is_the_one_this_follows() {
             LIMITS,
             "export const listingPurchaseLimitReachedReason",
             "\n/** Runs in the transaction",
-            0xbb4d_8772_eee9_3a10,
+            0x0542_3411_623c_2459,
         ),
         (
             LIMITS,
