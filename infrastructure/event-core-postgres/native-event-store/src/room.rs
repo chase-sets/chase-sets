@@ -433,3 +433,232 @@ impl Held {
 /// Room that comes free when this is dropped.
 #[derive(Debug)]
 pub struct Kept(#[expect(dead_code, reason = "held for its drop")] Taken);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+
+    const SMALL: Sizes = Sizes {
+        small: 8 * PIECE,
+        small_each: 2 * PIECE,
+        large: 16 * PIECE,
+        most: 8 * PIECE,
+    };
+    const WAIT: Duration = Duration::from_millis(200);
+
+    fn room() -> Room {
+        Room::new(SMALL, WAIT)
+    }
+
+    fn free(room: &Room) -> (usize, usize) {
+        let Parts { small, large, .. } = &*room.0;
+        (small.available_permits(), large.available_permits())
+    }
+
+    /// What a statement does with rows that cost so many pieces. False is a write that was refused.
+    async fn rows(costs: &[usize]) -> bool {
+        let mut counted = Counted::new(Weight::ANSWER);
+        for cost in costs {
+            counted.owed += cost * PIECE;
+            if !counted.settle(SHARE.get()).await {
+                return false;
+            }
+        }
+        match counted.end().await {
+            Rows::All(_) => true,
+            Rows::Short => match Counted::give_up().await {},
+            Rows::Refused => false,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_small_read_runs_once_and_keeps_what_its_answer_needs() {
+        let room = room();
+        let (answer, held) = room.read(|| rows(&[1, 1]), || true).await.unwrap();
+        assert!(answer);
+        assert_eq!(free(&room), (6, 16));
+        let kept = held.keep(PIECE);
+        assert_eq!(free(&room), (7, 16));
+        drop(kept);
+        assert_eq!(free(&room), (8, 16));
+    }
+
+    #[tokio::test]
+    async fn a_larger_read_is_run_again_with_room_for_all_of_it() {
+        let room = room();
+        let mut runs = 0;
+        let begin = || {
+            runs += 1;
+            rows(&[1, 1, 1, 1])
+        };
+        let (_, held) = room.read(begin, || true).await.unwrap();
+        assert_eq!(runs, 2);
+        // Four, and a quarter more for what may follow.
+        assert_eq!(free(&room), (8, 11));
+        drop(held);
+        assert_eq!(free(&room), (8, 16));
+    }
+
+    #[tokio::test]
+    async fn a_read_with_more_statements_than_expected_asks_for_more() {
+        let room = room();
+        let mut runs = 0;
+        let begin = || {
+            runs += 1;
+            let others_hold_it = runs == 2;
+            async move {
+                // As much as another request would have taken meanwhile.
+                let all = Arc::clone(&SHARE.get().parts.large);
+                let _other = others_hold_it.then(|| all.try_acquire_many_owned(12).unwrap());
+                rows(&[3]).await && rows(&[4]).await
+            }
+        };
+        let (_, held) = room.read(begin, || true).await.unwrap();
+        assert_eq!(runs, 3);
+        assert_eq!(free(&room), (8, 8));
+        drop(held);
+    }
+
+    #[tokio::test]
+    async fn a_read_over_the_most_or_not_to_be_repeated_is_given_up_at_once() {
+        let room = room();
+        let from = Instant::now();
+        assert!(room.read(|| rows(&[9]), || true).await.is_none());
+        assert!(room.read(|| rows(&[4, 9]), || true).await.is_none());
+        assert!(room.read(|| rows(&[3]), || false).await.is_none());
+        assert!(from.elapsed() < WAIT);
+        assert_eq!(free(&room), (8, 16));
+    }
+
+    #[tokio::test]
+    async fn a_small_read_passes_large_ones_and_a_large_one_waits_so_long() {
+        let room = room();
+        let mut large = Vec::new();
+        for _ in 0..2 {
+            large.push(room.read(|| rows(&[7]), || true).await.unwrap());
+        }
+        assert_eq!(free(&room), (8, 0));
+        assert!(room.read(|| rows(&[2]), || true).await.is_some());
+        let from = Instant::now();
+        assert!(room.read(|| rows(&[7]), || true).await.is_none());
+        assert!(from.elapsed() >= WAIT);
+
+        let waiting = tokio::spawn({
+            let room = room.clone();
+            async move { room.read(|| rows(&[7]), || true).await.is_some() }
+        });
+        tokio::task::yield_now().await;
+        large.pop();
+        assert!(waiting.await.unwrap());
+        drop(large);
+        assert_eq!(free(&room), (8, 16));
+    }
+
+    #[tokio::test]
+    async fn many_reads_at_once_are_all_answered() {
+        let room = Room::new(SMALL, Duration::from_secs(20));
+        let reads: Vec<_> = (0..64)
+            .map(|number| {
+                let room = room.clone();
+                tokio::spawn(async move {
+                    let begin = || async move {
+                        let all = rows(&[1 + number % 7]).await;
+                        tokio::task::yield_now().await;
+                        all
+                    };
+                    room.read(begin, || true).await.is_some()
+                })
+            })
+            .collect();
+        for read in reads {
+            assert!(read.await.unwrap());
+        }
+        assert_eq!(free(&room), (8, 16));
+    }
+
+    #[tokio::test]
+    async fn a_reader_who_leaves_gives_everything_back() {
+        let room = room();
+        for costs in [[1, 0], [5, 1]] {
+            let begin = || async move {
+                rows(&costs).await;
+                pending::<()>().await
+            };
+            let left = timeout(WAIT / 4, room.read(begin, || true)).await;
+            assert!(left.is_err());
+            assert_eq!(free(&room), (8, 16));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_write_is_never_run_again_and_may_hold_more_than_a_read() {
+        let room = room();
+        let (stored, held) = room.write(rows(&[1, 3, 5, 6])).await;
+        assert!(stored);
+        // One of the small part, eight in one piece, and what was still free for the rest.
+        assert_eq!(free(&room), (7, 2));
+        drop(held);
+        assert!(!room.write(rows(&[17])).await.0);
+        assert!(!room.write(rows(&[9, 8])).await.0);
+        assert_eq!(free(&room), (8, 16));
+    }
+
+    #[tokio::test]
+    async fn a_write_waits_for_room_and_is_refused_after_a_while() {
+        let room = room();
+        let (_, first) = room.write(rows(&[3])).await;
+        let (_, second) = room.write(rows(&[3])).await;
+        assert!(room.write(rows(&[2])).await.0);
+        let from = Instant::now();
+        assert!(!room.write(rows(&[3])).await.0);
+        assert!(from.elapsed() >= WAIT);
+        let went_on = AtomicBool::new(false);
+        let waiting = room.write(async {
+            let all = rows(&[3]).await;
+            went_on.store(true, Ordering::Relaxed);
+            all
+        });
+        let leaving = async {
+            tokio::task::yield_now().await;
+            assert!(!went_on.load(Ordering::Relaxed));
+            drop(first);
+        };
+        let ((stored, _), ()) = tokio::join!(waiting, leaving);
+        assert!(stored);
+        drop(second);
+        assert_eq!(free(&room), (8, 16));
+    }
+
+    #[tokio::test]
+    async fn a_body_has_its_room_before_it_is_read() {
+        let room = room();
+        // Outside a room nothing is counted.
+        assert!(takes_in(usize::MAX).await);
+        for (bytes, is_there, left) in [
+            (0, true, (8, 16)),
+            (PIECE / 20, true, (7, 16)),
+            (PIECE, true, (8, 8)),
+            // Three times this is all there is.
+            (16 * PIECE / 3, true, (8, 0)),
+            (16 * PIECE / 3 + 1, false, (8, 16)),
+            (usize::MAX, false, (8, 16)),
+        ] {
+            let (taken, held) = room.write(takes_in(bytes)).await;
+            assert_eq!((taken, free(&room)), (is_there, left), "{bytes}");
+            drop(held);
+        }
+    }
+
+    #[test]
+    fn the_parts_leave_half_of_the_container_to_the_rest() {
+        let Sizes {
+            small,
+            small_each,
+            large,
+            most,
+        } = SIZES;
+        assert_eq!(small + large, 64 * MIB);
+        assert!(small_each < most && 2 * most <= large && 8 * small_each <= small);
+    }
+}
