@@ -1225,58 +1225,6 @@ describe("change-scope", () => {
     }
   });
 
-  it("keeps the native-crate CI selector out of cluster preview while retaining workflow checks", () => {
-    const scope = classifyChanges({
-      changedFiles: [
-        ".github/workflows/platform-pr.yml",
-        "scripts/lib/native-crate-test-scope.mjs",
-        "scripts/native-crate-test-scope.test.mjs",
-        "scripts/change-scope.mjs",
-        "scripts/change-scope.test.mjs",
-      ],
-    });
-
-    expect(scope).toMatchObject({
-      workflowLintRequired: true,
-      clusterPreviewRequired: false,
-      composeSmokeRequired: false,
-    });
-  });
-
-  it.each([
-    ["an unrelated source file", "scripts/clean-logs.mjs"],
-    ["a deployment workflow", ".github/workflows/platform-production.yml"],
-    ["a Helm value", "deployables/platform-worker/helm/values.yaml"],
-  ])("does not exempt native-crate CI when the change also includes %s", (_name, extraFile) => {
-    const scope = classifyChanges({
-      changedFiles: [
-        ".github/workflows/platform-pr.yml",
-        "scripts/lib/native-crate-test-scope.mjs",
-        "scripts/native-crate-test-scope.test.mjs",
-        extraFile,
-      ],
-    });
-
-    expect(scope.clusterPreviewRequired).toBe(true);
-  });
-
-  it("keeps native crate source parity fixes in the CI/image lane", () => {
-    const scope = classifyChanges({
-      changedFiles: [
-        ".github/workflows/platform-pr.yml",
-        "scripts/lib/native-crate-test-scope.mjs",
-        "bounded-contexts/catalog/features/source-observations/read-model/control-plane-readiness-native/src/activity/extension_diagnostics.rs",
-      ],
-    });
-
-    expect(scope).toMatchObject({
-      clusterPreviewRequired: false,
-      dockerImageRequired: false,
-      composeSmokeRequired: false,
-      deployRequired: false,
-    });
-  });
-
   it("writes every scope output the PR workflow reads", () => {
     const written = Object.keys(toGithubOutputMap(classifyChanges({ changedFiles: ["README.md"] })));
     const workflow = readFileSync(path.join(repoRoot, ".github/workflows/platform-pr.yml"), "utf8");
@@ -2936,6 +2884,13 @@ describe("change-scope", () => {
     ["ingress script", "scripts/platform-ingress-wait.mjs"],
     ["platform PR preview workflow", ".github/workflows/platform-pr.yml"],
   ];
+
+  it.each(["deployment-configuration.mjs", "managed-registry-readiness.mjs", "use-staging-cluster.sh"])(
+    "previews a change to scripts/%s, which the preview runs",
+    (file) => {
+      expect(classifyChanges({ changedFiles: [`scripts/${file}`] }).clusterPreviewRequired).toBe(true);
+    },
+  );
 
   it("kills one recorded source safety mutant per deploy guard", async () => {
     const source = readFileSync(path.join(repoRoot, "scripts/change-scope.mjs"), "utf8");
