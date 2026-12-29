@@ -301,9 +301,9 @@ fn every_statement_is_the_incumbent_text() {
         (&projection, PENDING_PAYMENT_SQL, 1),
         (&projection, CANCELLED_SQL, 1),
         (&projection, READY_SQL, 1),
-        // The incumbent's cancellation reads the order's shipments from the events;
-        // this runner still finds one by its page.
-        (&runtime, PAGE_SQL, 0),
+        // A ready order asks for its first shipment, and a cancellation for all.
+        (&runtime, SHIPMENT_SQL, 1),
+        (&runtime, SHIPMENTS_SQL, 1),
         (&runtime, ORDER_SQL, 1),
         (&runtime, LINES_SQL, 1),
     ] {
