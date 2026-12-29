@@ -10,7 +10,7 @@ import {
   createPublicWaitlistRoutes,
   type PublicPresenceApiEnv,
 } from "../api";
-import type { PromoBarServices } from "../features/promo-bar/api/runtime";
+import { createPromoBarRuntime, type PromoBarServices } from "../features/promo-bar/api/runtime";
 import type { PromoBarMessage } from "../features/promo-bar/api/contracts";
 import type { WaitlistServices } from "../features/waitlist/api/runtime";
 import { PublicPresenceDomainError } from "../features/waitlist/domain/common";
@@ -899,6 +899,24 @@ describe("public presence API", () => {
         linkLabel: "Seller fees",
       }),
     );
+  });
+
+  it.each([
+    ["POST", "/promo-bar-messages"],
+    ["PUT", "/promo-bar-messages/pbm_created"],
+  ])("asks for a title when the body of %s %s is not an object", async (method, path) => {
+    const query = vi.fn();
+    const app = adminPromoBarAppFor(createPromoBarRuntime({ query } as never));
+
+    for (const body of ["null", "[]", "1", '"a"', "{", ""]) {
+      const response = await app.request(path, { method, headers: { "Content-Type": "application/json" }, body });
+
+      expect(response.status, body).toBe(400);
+      await expect(response.json(), body).resolves.toEqual({
+        error: { code: "validation_failed", message: "Promo bar title is required." },
+      });
+    }
+    expect(query).not.toHaveBeenCalled();
   });
 
   it("returns command snapshots for promo bar management writes", async () => {

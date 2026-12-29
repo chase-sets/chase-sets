@@ -474,7 +474,7 @@ export function createAdminPromoBarRoutes(services: PromoBarServices) {
       return access.response;
     }
 
-    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const body = (await readJsonObject(c.req)) ?? {};
     try {
       const message = await services.createPromoBarMessage(readPromoBarMessageBody(body));
       return c.json(message, 201);
@@ -489,7 +489,7 @@ export function createAdminPromoBarRoutes(services: PromoBarServices) {
       return access.response;
     }
 
-    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const body = (await readJsonObject(c.req)) ?? {};
     try {
       const message = await services.updatePromoBarMessage(c.req.param("messageId"), readPromoBarMessageBody(body));
       if (!message) {
