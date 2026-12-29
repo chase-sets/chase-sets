@@ -45,15 +45,19 @@ const SAME: &str = "SELECT intent_id FROM discovery_anonymous_product_alert_inte
     ORDER BY updated_at DESC LIMIT 1";
 const AGAIN: &str = "UPDATE discovery_anonymous_product_alert_intents \
     SET source_path = $2, product_summary = $3, expires_at = $4::timestamptz, updated_at = now() \
-    WHERE intent_id = $1 RETURNING *";
+    WHERE intent_id = $1";
 const ACTIVE: &str = "SELECT intent_id FROM discovery_anonymous_product_alert_intents \
     WHERE anonymous_owner_id = $1 AND status = 'active' AND expires_at > now()";
 const KEEP: &str = "INSERT INTO discovery_anonymous_product_alert_intents \
         (intent_id, anonymous_owner_id, source_path, market_side, catalog_catalog_item_id, \
         product_id, selected_options, product_summary, threshold_amount, \
         threshold_currency_code, expires_at) \
-    VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9::numeric, $10, $11::timestamptz) \
-    RETURNING *";
+    VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9::numeric, $10, $11::timestamptz)";
+/// What a guest is told of it.
+const TOLD: &str = "RETURNING intent_id, anonymous_owner_id, source_path, market_side, \
+    catalog_catalog_item_id AS catalog_item_id, product_id, selected_options, product_summary, \
+    threshold_amount::text AS threshold_amount, threshold_currency_code, status, \
+    claimed_account_id, claimed_alert_id, claimed_at, expires_at, created_at, updated_at";
 
 /// How often one address may ask, until a policy says otherwise.
 pub fn limiter() -> Limiter {
@@ -138,7 +142,7 @@ pub async fn keep(
             summary,
             Bind::Text(&until),
         ];
-        rows::all(db, AGAIN, &again).await?
+        rows::all(db, &format!("{AGAIN} {TOLD}"), &again).await?
     } else {
         if rows::all(db, ACTIVE, &asked[..1]).await?.len() >= MOST {
             return Err(Stop::said(TOO_MANY));
@@ -159,9 +163,9 @@ pub async fn keep(
             currency,
             Bind::Text(&until),
         ];
-        rows::all(db, KEEP, &kept).await?
+        rows::all(db, &format!("{KEEP} {TOLD}"), &kept).await?
     };
-    let intent = stored.first().ok_or_else(unread)?;
+    let intent = stored.into_iter().next().ok_or_else(unread)?;
     Ok(Answer::new(StatusCode::CREATED, told(intent, collation)?))
 }
 
@@ -179,38 +183,20 @@ fn until() -> Option<String> {
     time::iso(until.as_millis().try_into().ok()?)
 }
 
-/// `normalizeAnonymousProductAlertIntentRow`
-fn told(row: &Map<String, Value>, collation: &EnglishOfferCollation) -> Result<Value, Stop> {
-    let of = |name: &str| row.get(name).cloned().ok_or_else(unread);
+/// A row with its options in order: `normalizeAnonymousProductAlertIntentRow`
+fn told(row: Map<String, Value>, collation: &EnglishOfferCollation) -> Result<Value, Stop> {
+    let mut intent = Value::Object(row);
     let mut chosen = Vec::new();
-    for one in of("selected_options")?.as_array().into_iter().flatten() {
+    for one in intent["selected_options"].as_array().into_iter().flatten() {
         chosen.push(Chosen {
             dimension: text(one.get("dimensionId"))?,
             option: text(one.get("optionId"))?,
         });
     }
     let chosen = in_order(chosen, |left, right| collation.compare_text(left, right));
-    Ok(json!({
-        "intent_id": of("intent_id")?,
-        "anonymous_owner_id": of("anonymous_owner_id")?,
-        "source_path": of("source_path")?,
-        "market_side": of("market_side")?,
-        "catalog_item_id": of("catalog_catalog_item_id")?,
-        "product_id": of("product_id")?,
-        "selected_options": options(&chosen),
-        "product_summary": of("product_summary")?,
-        "threshold_amount": of("threshold_amount")?,
-        "threshold_currency_code": of("threshold_currency_code")?,
-        "status": of("status")?,
-        "claimed_account_id": of("claimed_account_id")?,
-        "claimed_alert_id": of("claimed_alert_id")?,
-        "claimed_at": of("claimed_at")?,
-        "expires_at": of("expires_at")?,
-        "created_at": of("created_at")?,
-        "updated_at": of("updated_at")?,
-    }))
+    intent["selected_options"] = options(&chosen);
+    Ok(intent)
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,39 +251,25 @@ mod tests {
     }
 
     #[test]
-    fn what_is_kept_is_told_without_columns_of_another_release() {
-        let row = json!({
-            "intent_id": "pai_1",
-            "anonymous_owner_id": "anon_1",
-            "source_path": "/",
-            "market_side": "offer",
-            "catalog_catalog_item_id": "cat_1",
-            "product_id": "cat_1::",
-            "selected_options": [
-                { "optionId": "x", "dimensionId": "b", "more": 1 },
-                { "optionId": 5, "dimensionId": "a" },
-                { "optionId": null, "dimensionId": "c" },
-            ],
-            "product_summary": null,
-            "threshold_amount": "300.00",
-            "threshold_currency_code": "USD",
-            "status": "active",
-            "claimed_account_id": null,
-            "claimed_alert_id": null,
-            "claimed_at": null,
-            "expires_at": "2026-01-31T00:00:00.000Z",
-            "created_at": "2026-01-01T00:00:00.000Z",
-            "updated_at": "2026-01-01T00:00:00.000Z",
-            "of_another_release": true,
-        });
-        let collation = EnglishOfferCollation::try_new().unwrap();
-        let intent = told(row.as_object().unwrap(), &collation).unwrap();
-        assert_eq!(intent["catalog_item_id"], "cat_1");
+    fn what_is_kept_is_told_with_its_options_in_order() {
+        let told = |options: Value| {
+            let row = json!({ "intent_id": "pai_1", "selected_options": options });
+            let collation = EnglishOfferCollation::try_new().unwrap();
+            let Value::Object(row) = row else {
+                unreachable!()
+            };
+            told(row, &collation).unwrap()
+        };
+        let intent = told(json!([
+            { "optionId": "x", "dimensionId": "b", "more": 1 },
+            { "optionId": 5, "dimensionId": "A" },
+            { "optionId": null, "dimensionId": "c" },
+        ]));
+        assert_eq!(intent["intent_id"], "pai_1");
         assert_eq!(
             intent["selected_options"].to_string(),
-            r#"[{"dimensionId":"a","optionId":"5"},{"dimensionId":"b","optionId":"x"}]"#
+            r#"[{"dimensionId":"A","optionId":"5"},{"dimensionId":"b","optionId":"x"}]"#
         );
-        assert_eq!(intent.as_object().unwrap().len(), 17);
-        assert_eq!(told(&Map::new(), &collation), Err(unread().into()));
+        assert_eq!(told(json!({}))["selected_options"], json!([]));
     }
 }

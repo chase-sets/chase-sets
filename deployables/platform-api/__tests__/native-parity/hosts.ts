@@ -56,10 +56,12 @@ export function composeTypeScriptApi(urls: ContextUrls) {
       searchEmbeddingConfig,
     },
   });
-  // As the worker does, a tail without an event for the group is saved at once.
+  // As the worker does, a tail without an event for the group is saved at once. What only the native
+  // worker applies stays as it is.
   const sync = async (context: PlatformApiContextName) => {
     for (const group of runtime.projectionGroups)
-      if (group.targetContextName === context) await syncProjectionGroup(group, { settleIdleCheckpoints: true });
+      if (group.targetContextName === context && !group.subscriptionRunners.some(({ nativeHost }) => nativeHost))
+        await syncProjectionGroup(group, { settleIdleCheckpoints: true });
   };
   return { pools, runtime, sync, close: () => closePlatformApiPools(pools) };
 }
