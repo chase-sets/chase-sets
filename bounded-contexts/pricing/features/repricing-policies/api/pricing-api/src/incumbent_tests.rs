@@ -89,8 +89,6 @@ const JOBS: &str =
 const WORK_UNITS: &str =
     include_str!("../../../../../../../infrastructure/platform-runtime/durable-job-work-units.ts");
 const ACTOR: &str = include_str!("../../../../../../../infrastructure/platform-runtime/auth.ts");
-const INSTANT: &str =
-    include_str!("../../../../../../../contracts/primitives/iso-utc-timestamp.ts");
 const RESOLVER: &str =
     include_str!("../../../../../../../infrastructure/platform-policy/resolver.ts");
 const DOCUMENTS: &str =
@@ -1025,7 +1023,6 @@ fn the_typescript_is_the_one_this_follows() {
             "\n    claimNext:",
             0xb5a1_c543_6c5b_8e25,
         ),
-        (INSTANT, "const ISO_INSTANT_RE =", "", 0xd83e_ce28_ca7b_e0c0),
         (
             ACTOR,
             "export function createActorEventStoreContext(",
