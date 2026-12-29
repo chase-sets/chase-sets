@@ -1286,6 +1286,18 @@ pub struct PublishPreview {
     pub candidates: Vec<PublishCandidate>,
 }
 
+impl PublishPreview {
+    /// How many of the blocked items are published already, and how many are retired or archived. The API
+    /// blocks them only because a publish takes drafts, so nobody has anything to fix on them.
+    pub fn past_draft(&self) -> (u32, u32) {
+        let count = |statuses: &[&str]| {
+            let blocked = self.candidates.iter().filter(|c| c.outcome == "blocked");
+            blocked.filter(|c| statuses.contains(&c.status.as_str())).count() as u32
+        };
+        (count(&["active"]), count(&["retired", "archived"]))
+    }
+}
+
 /// `BulkPublishResult`.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct PublishOutcome {
