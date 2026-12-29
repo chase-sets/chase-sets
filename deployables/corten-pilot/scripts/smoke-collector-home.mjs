@@ -611,6 +611,10 @@ try {
   await printsAsInLight(browser, origin, "terms", null, async (page) => {
     await page.goto("/terms");
     await expect(page.getByRole("button", { name: "Print", exact: false }).first()).toBeVisible();
+    // The gold mark beside the name keeps the screen's shade on paper: its colors stay out of print.css.
+    const marks = page.locator("svg:has(linearGradient)");
+    await expect(marks.first()).toBeVisible();
+    await marks.evaluateAll((all) => all.forEach((mark) => (mark.style.visibility = "hidden")));
   });
   assert.deepEqual(errors, []);
   console.log("Collector landing: four widths, both themes, keyboard, Back, waitlist role sync and no-script passed.");
