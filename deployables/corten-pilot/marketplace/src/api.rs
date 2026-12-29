@@ -10937,6 +10937,12 @@ impl SupportRequest {
         self.remedy.as_ref().is_some_and(|r| !r.is_null()) || self.customer_remedy_status.as_ref().is_some_and(proposed)
     }
 
+    /// Whether a proposed remedy ran out of time. Nobody can say then when the refund goes out: it waits for
+    /// support, unless support had already sent the proposal back.
+    pub fn remedy_ran_out(&self) -> bool {
+        !self.remedy_decides() && self.customer_remedy_status.as_ref().is_some_and(|s| s.state == RemedyState::Expired)
+    }
+
     /// The return this case's refund waits for, with how far it is. None once the return ended or its refund
     /// was let go. An item being checked is back, whatever its carrier last said.
     pub fn open_return(&self) -> Option<(&ReturnShipping, ReturnStage)> {

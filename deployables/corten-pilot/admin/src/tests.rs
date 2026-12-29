@@ -1224,13 +1224,21 @@ fn support_requests(method: &Method, rest: &str, body: &str, remedies: bool) -> 
             Method::GET,
             "/ops/req_return_waits" | "/ops/req_return_back" | "/ops/req_return_disputed" | "/ops/req_return_waits_remedy"
             | "/ops/req_return_back_remedy" | "/ops/req_return_back_proposed" | "/ops/req_return_back_refused"
-            | "/ops/req_return_disputed_remedy",
+            | "/ops/req_return_disputed_remedy" | "/ops/req_return_waits_expired" | "/ops/req_return_back_expired"
+            | "/ops/req_return_back_corrected",
         ) => {
             // The last word says whether a remedy decides its refund.
             let (rest, remedy) = match rest.rsplit_once('_') {
                 Some((rest, "remedy")) => (rest, json!({ "remedy": { "remedyId": "rmd_9", "effects": [] } })),
                 Some((rest, "proposed")) => (rest, json!({ "remedy_approval": { "status": "approval-pending" } })),
                 Some((rest, "refused")) => (rest, json!({ "remedy_approval": { "status": "correction-requested" } })),
+                Some((rest, "expired")) => {
+                    (rest, json!({ "remedy_approval": { "status": "expired", "auditTrail": [{ "action": "reservation-reserved" }] } }))
+                }
+                // Support sent it back, and its time ran out after that.
+                Some((rest, "corrected")) => {
+                    (rest, json!({ "remedy_approval": { "status": "expired", "auditTrail": [{ "action": "correction-requested" }] } }))
+                }
                 _ => (rest, json!({})),
             };
             let (id, gate, due, disputed) = match rest {
@@ -9695,8 +9703,18 @@ async fn support_releases_a_returns_refund_or_records_that_the_item_came_back() 
     assert!(waits.contains(record) && waits.contains("so this doesn’t send it"), "{waits}");
     assert!(!waits.contains("releases the refund") && !waits.contains("within minutes"), "{waits}");
     // A proposal that support sent back decides nothing.
-    let refused = sheet("req_return_back_refused").await;
-    assert!(refused.contains("The buyer’s refund goes out after that") && refused.contains(release), "{refused}");
+    for id in ["req_return_back_refused", "req_return_back_corrected"] {
+        let html = sheet(id).await;
+        assert!(html.contains("The buyer’s refund goes out after that") && html.contains(release), "{id}: {html}");
+        assert!(!html.contains("ran out of time"), "{id}: {html}");
+    }
+    // One that ran out holds the refund until support sends it, so no page says that it goes out by itself.
+    let ran_out = sheet("req_return_back_expired").await;
+    assert!(ran_out.contains("ran out of time") && ran_out.contains(release), "{ran_out}");
+    assert!(ran_out.contains("The seller has until May 22, 2099") && !ran_out.contains("refund goes out after"), "{ran_out}");
+    let waits = sheet("req_return_waits_expired").await;
+    assert!(waits.contains(record) && waits.contains("You can send it once the return is recorded"), "{waits}");
+    assert!(!waits.contains("releases the refund") && !waits.contains("within minutes"), "{waits}");
     for id in ["req_1", "req_done", "req_ended_closed"] {
         let html = sheet(id).await;
         assert!(!html.contains(release) && !html.contains(record), "{id}: no return is waited for: {html}");

@@ -423,6 +423,8 @@ fn OpenReturn<'a>(
     let check = match (waits, buyer, &refund_after) {
         (Some(ReturnCheck::Disputed), true, _) => Some(p.support_check_buyer_reported().to_owned()),
         (Some(ReturnCheck::Disputed), false, _) => Some(p.support_check_seller_reported().to_owned()),
+        (Some(ReturnCheck::Open), true, _) if request.remedy_ran_out() => Some(p.support_check_buyer_unsent().to_owned()),
+        (Some(ReturnCheck::Open), false, _) if request.remedy_ran_out() => Some(p.support_check_seller_unsent().to_owned()),
         (Some(ReturnCheck::Open), true, Some(at)) => Some(p.support_check_buyer_after(at).to_string()),
         (Some(ReturnCheck::Open), false, Some(at)) => Some(p.support_check_seller_after(at).to_string()),
         _ => None,
@@ -474,6 +476,7 @@ fn refund_progress(t: SupportMsg, p: Pilot, request: &SupportRequest) -> String 
             {
                 p.support_check_progress()
             }
+            Some((_, ReturnStage::Back)) if request.remedy_ran_out() => p.support_check_unsent(),
             Some((_, ReturnStage::Back)) => t.page_resolution_refund_waits_check(),
             Some(_) => t.page_resolution_refund_waits_return(),
             None => t.page_resolution_refund_pending(),
