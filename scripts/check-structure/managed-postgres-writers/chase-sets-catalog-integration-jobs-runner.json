@@ -1,0 +1,31 @@
+{
+  "dir": "bounded-contexts/catalog/features/source-observations/api/integration-jobs-runner",
+  "holds": "The Catalog integration jobs runner reads the provider profile versions, the import jobs and the streams of the Source Observations a provider sent, appends what each import records of them, gives a job its attempts back once a set has an outcome, keeps what a sync run's scope is told of its imports, and binds the durable job lane to the shared runner.",
+  "manifest": "2189141197377c13af3168b1c6440551607eff0965df5c8a46cf205dbd2112e4",
+  "consumers": {
+    "examples/catalog_integration_jobs_runner_parity.rs": "efd9913fda6a2f382022501b304c80002bdcfda1cde4cf5abf74273d6d1a3dac",
+    "src/candidates.rs": "4dae227834e0be3f08d640930e77e98642a91c8546e4386a328b8c18bd910d67",
+    "src/candidates/matching.rs": "03eeccf905f9d508cc5b1d4b6521182a29ff923dc10958bf831c39f44300d574",
+    "src/candidates/plan.rs": "2c50fde2bbd25ec8d47cf731e1100ed3aaf42b2f3bd35c77121bc75c437a2e84",
+    "src/candidates/stored.rs": "f1ab8298c35e47149fd6ea6b1355b1d5846b91cd28aa42c88de7a4d99adcfb75",
+    "src/candidates/tests.rs": "36bf97a35acef8fe24e92735d383965def7462bcc568dde4108ba0bf44bd1861",
+    "src/job.rs": "c19dc36727d9d3209d7796c339caf583beaae9905249a9125171b86bd616e96f",
+    "src/json.rs": "c6b0f2a9f7266fed7809b618fcbd6f0c0ea510e1ed9bc3c5b8171033f9e8be8c",
+    "src/lib.rs": "28e8bccd31b79d7bfd42d9d0760f2a1a24d9537ea78c46bc9ac813b3d72674d9",
+    "src/mapping.rs": "0d1b9ee8bad14eaf13779eb8bcb124dfa4ba664b9f55147280c8c9494d86e4ef",
+    "src/mapping/tests.rs": "c93163b72d5afa82b83647d64029cb486f24c1b35fb3cf25d758ebde9ed55a81",
+    "src/normalize.rs": "4a523b28804e347a2080d4f228db9b3920a511b2319268b1bf7503256368ea01",
+    "src/normalize/tests.rs": "db5a34adfcc42633c28906201fec27b553ba1169624b0ec776c5a65d28561dd7",
+    "src/postgres.rs": "c0f22d9a119ac3117d41dc83fa7f30153f7725f4d37b741dea25cd63e63a05ce",
+    "src/postgres/candidates.rs": "197e526dba1afba53e7dcac12949fdfcc3b16b9336b0ae4f251643e4d69dcf8f",
+    "src/profile.rs": "69d2d4d0bb319a2b6abc1525728de6c2e0015e23b214050ec92db7c4e34f62a4",
+    "src/record.rs": "b516eb3f2bd205e71586fae553f891a6712743b2c1a6f0d699357c82b46e18b6",
+    "src/record/tests.rs": "7b82214bc8ea72fd01cd7a60215e6833d90d8adf43f094e37fed38b781111fd4",
+    "src/scryfall.rs": "c5a3a59bdb839c57fc7ceb96c9c5e6923c61736c7573afe128bfb1cd927123de",
+    "src/sync.rs": "35f6e9f477a237d551050083c0c51e3169b5ad9bedbe341f8a25837ad87cae60",
+    "src/target.rs": "5c63640e3846b103ecd4949873938ce343817202b92c4005d410d9077cc70b35",
+    "src/tests.rs": "79ac891d4d2217bf3e47ab63e938f3894e80f7c652cc66301b3b6a3f1af9e04e",
+    "src/tests/jobs.rs": "8e6166ab124888e9f403f4f83e7aa2e97945ea478f5af1710d2aa87ba92d64fa",
+    "src/tests/text.rs": "20fbdc555804e8d3774ebfe87121e6505797f589abb3215f8c8279b263e3c8a2"
+  }
+}

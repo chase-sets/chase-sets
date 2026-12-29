@@ -88,7 +88,8 @@ pub(crate) const WEEKLY: &str = "SELECT external_key, week_start::text, catalog_
      FROM pricing_external_weekly_sale_buckets
      WHERE provider_key = $1 AND catalog_item_id = $2 AND week_start >= $3::text::date AND last_observed_at <= $4::text::timestamptz
      ORDER BY external_key, week_start";
-/// Beside the incumbent's columns, the one its `ownSellerExclusion` reads.
+/// Beside the incumbent's columns, the one its `ownSellerExclusion` reads. With a time as `$4`, the
+/// newest since then with good listings.
 pub(crate) const CAPTURE: &str = "SELECT capture_id, external_key, capture_started_at::text, capture_completed_at::text,
             signal_pass_started_at::text, signal_policy_revision_id, products_per_pass,
             observation_policy_revision_id, stat_hygiene_policy_revision_id, captures_per_pass,
@@ -97,6 +98,9 @@ pub(crate) const CAPTURE: &str = "SELECT capture_id, external_key, capture_start
             own_seller_exclusion_applied
      FROM pricing_external_market_captures
      WHERE provider_key = $1 AND catalog_item_id = $2 AND capture_started_at <= $3::text::timestamptz
+       AND ($4::text::timestamptz IS NULL
+         OR (capture_started_at >= $4::text::timestamptz AND listings_status = 'observed'
+             AND listings_coverage NOT IN ('inconsistent','unknown')))
      ORDER BY capture_started_at DESC, capture_id DESC
      LIMIT 1";
 pub(crate) const PROVIDER_SALES: &str = "SELECT s.sale_fingerprint, s.observed_occurrence_count, s.provider_condition, s.provider_variant,
@@ -106,6 +110,7 @@ pub(crate) const PROVIDER_SALES: &str = "SELECT s.sale_fingerprint, s.observed_o
      JOIN pricing_external_market_captures c ON c.capture_id = s.capture_id
      WHERE c.provider_key = $1 AND c.catalog_item_id = $2
        AND s.sold_at >= $3::text::timestamptz AND s.sold_at < $4::text::timestamptz
+       AND c.sales_coverage NOT IN ('inconsistent','unknown')
      ORDER BY s.sold_at, s.sale_fingerprint, c.capture_started_at, s.capture_id";
 pub(crate) const TRADES: &str = "SELECT chosen.unit_price_amount,chosen.currency_code,chosen.sold_at,chosen.verified,chosen.buyer_account_id
            FROM (
@@ -130,6 +135,7 @@ pub(crate) const SNAPSHOTS: &str = "WITH ranked_observed_captures AS (
        WHERE provider_key = $1
          AND catalog_item_id = $2
          AND listings_status = 'observed'
+         AND listings_coverage NOT IN ('inconsistent','unknown')
          AND (capture_started_at AT TIME ZONE 'UTC')::date >= $3::text::date
      )
      SELECT s.observed_on::text, s.provider_variant, s.provider_language, s.provider_condition,
@@ -499,8 +505,9 @@ async fn close(handler: &mut Handler<'_>, item: &Candidate) -> Result<bool, Erro
     let catalog_item = &item.catalog_item;
     let read: [&(dyn ToSql + Sync); 4] = [&PROVIDER, catalog_item, &pass.since, &pass.now];
     let weekly = rows(handler, WEEKLY, &read).await?;
-    let capture = rows(handler, CAPTURE, &[&PROVIDER, catalog_item, &pass.now]).await?;
-    let capture = capture.first();
+    let read: [&(dyn ToSql + Sync); 4] =
+        [&PROVIDER, catalog_item, &pass.now, &Option::<&str>::None];
+    let mut captures = rows(handler, CAPTURE, &read).await?;
 
     let mut bound: HashSet<Option<&str>> = HashSet::new();
     let mut siblings = HashMap::new();
@@ -519,6 +526,20 @@ async fn close(handler: &mut Handler<'_>, item: &Candidate) -> Result<bool, Erro
     if bound != HashSet::from([Some(item.product.as_str())]) {
         return supersede(handler, item).await;
     }
+    let coverage = match captures.first() {
+        Some(row) => get::<Option<&str>>(row, 16)?,
+        None => None,
+    };
+    // Listings that contradict themselves set no price. The newest good ones do, while they are fresh.
+    if matches!(coverage, Some("inconsistent" | "unknown")) {
+        let since = iso(pass.at - policy.fresh_for_hours * HOUR_MS).ok_or(Error::State)?;
+        let read: [&(dyn ToSql + Sync); 4] = [&PROVIDER, catalog_item, &pass.now, &Some(since)];
+        let usable = rows(handler, CAPTURE, &read).await?;
+        if !usable.is_empty() {
+            captures = usable;
+        }
+    }
+    let capture = captures.first();
 
     let mut sales = provider_sales(handler, item).await?;
     sales.extend(trades(handler, item).await?);

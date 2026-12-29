@@ -42,28 +42,46 @@ const PAGE: Duration = Duration::from_secs(5);
 pub struct Providers {
     client: Client,
     stand_in: Option<String>,
+    /// How each address starts that is asked, whoever named it.
+    within: String,
 }
 
-/// Why there is no whole answer.
-enum Unread {
+/// Why there is no whole answer. A code is the one Node gives such a failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unread {
+    /// It is not asked for at a plain HTTPS address, or not where these may be asked.
+    Unasked,
     Unreached(Option<&'static str>),
     Refused(u16),
-    Cut(Option<&'static str>),
+    /// It stopped before its end. The status is the one it began with.
+    Cut(u16, Option<&'static str>),
+    /// It is longer than is read of it.
     Endless,
+    /// It was not whole in time.
+    Late,
 }
 
 impl Providers {
     /// `stand_in` answers for `https://host/path` at `<stand_in>/host/path`. None where
     /// it is not a plain HTTP address of this machine.
     pub fn new(stand_in: Option<&str>) -> Option<Self> {
+        Self::below("https://", stand_in)
+    }
+
+    /// `new` for what is found below `place`, an `https://host/` with its last slash, and
+    /// nothing else.
+    pub fn below(place: &str, stand_in: Option<&str>) -> Option<Self> {
+        let place = place.strip_prefix("https://")?;
         let stand_in = match stand_in {
             None => None,
             Some(base) => Some(here(base)?),
         };
+        let base = stand_in.as_deref().unwrap_or("https:/");
+        let within = format!("{base}/{place}");
         // An answer may send the client on only to where it would have asked.
-        let within = stand_in.clone().unwrap_or_else(|| "https:/".into()) + "/";
+        let own = within.clone();
         let redirects = Policy::custom(move |attempt| {
-            let known = attempt.url().as_str().starts_with(&within);
+            let known = attempt.url().as_str().starts_with(&own);
             if known && plain(attempt.url()) && attempt.previous().len() <= REDIRECTS {
                 attempt.follow()
             } else {
@@ -83,7 +101,11 @@ impl Providers {
             .redirect(redirects)
             .build()
             .ok()?;
-        Some(Self { client, stand_in })
+        Some(Self {
+            client,
+            stand_in,
+            within,
+        })
     }
 
     /// The list at `url`, read by `until`, which is `limit` after its provider was first
@@ -95,26 +117,41 @@ impl Providers {
         until: Instant,
         limit: Duration,
     ) -> Result<Vec<u8>, String> {
-        let address = self.address(url).ok_or_else(|| source.unasked())?;
+        let again = |code| source.again(code);
+        let read = self.read(url, LONGEST_LIST, until, again).await;
+        read.map(|(_, body)| body).map_err(|unread| match unread {
+            Unread::Unasked => source.unasked(),
+            Unread::Unreached(code) => source.unreached(code),
+            Unread::Refused(status) => source.refused(status, url),
+            Unread::Cut(_, code) => source.cut(code),
+            Unread::Endless => source.endless(),
+            Unread::Late => source.late(limit),
+        })
+    }
+
+    /// The status and the whole body at `url`, of at most `longest` bytes, read by `until`.
+    /// Where it was not reached and `again` takes the code of that, it is asked once more.
+    pub async fn read(
+        &self,
+        url: &str,
+        longest: usize,
+        until: Instant,
+        again: impl Fn(Option<&'static str>) -> bool,
+    ) -> Result<(u16, Vec<u8>), Unread> {
+        let address = self.address(url).ok_or(Unread::Unasked)?;
         let read = async {
             let answer = match self.answer(&address).await {
-                Err(Unread::Unreached(code)) if source.again(code) => {
+                Err(Unread::Unreached(code)) if again(code) => {
                     tokio::time::sleep(AGAIN_AFTER).await;
                     self.answer(&address).await?
                 }
                 answer => answer?,
             };
-            body(answer, LONGEST_LIST).await
+            let status = answer.status().as_u16();
+            Ok((status, body(answer, longest).await?))
         };
-        match timeout_at(until, read).await {
-            Err(_) => Err(source.late(limit)),
-            Ok(read) => read.map_err(|unread| match unread {
-                Unread::Unreached(code) => source.unreached(code),
-                Unread::Refused(status) => source.refused(status, url),
-                Unread::Cut(code) => source.cut(code),
-                Unread::Endless => source.endless(),
-            }),
-        }
+        let read = timeout_at(until, read).await;
+        read.unwrap_or(Err(Unread::Late))
     }
 
     /// The pages at `urls`, in their order. None for one that could not be read by
@@ -146,14 +183,18 @@ impl Providers {
         timeout(PAGE, read).await.ok()?.ok()
     }
 
-    /// Where a page is asked for. None for anything but a plain HTTPS address.
+    /// Where a page is asked for. None for anything but a plain HTTPS address of theirs.
     fn address(&self, url: &str) -> Option<Url> {
         let url = Url::parse(url).ok().filter(plain)?;
         let page = url.as_str().strip_prefix("https://")?;
-        match &self.stand_in {
-            Some(base) => Url::parse(&format!("{base}/{page}")).ok(),
-            None => Some(url),
-        }
+        let address = match &self.stand_in {
+            Some(base) => Url::parse(&format!("{base}/{page}")).ok()?,
+            None => url,
+        };
+        address
+            .as_str()
+            .starts_with(&self.within)
+            .then_some(address)
     }
 
     async fn answer(&self, address: &Url) -> Result<Response, Unread> {
@@ -168,13 +209,14 @@ impl Providers {
 }
 
 async fn body(mut answer: Response, longest: usize) -> Result<Vec<u8>, Unread> {
+    let status = answer.status().as_u16();
     let mut body = Vec::new();
     loop {
         match answer.chunk().await {
             Ok(Some(part)) if part.len() > longest - body.len() => return Err(Unread::Endless),
             Ok(Some(part)) => body.extend_from_slice(&part),
             Ok(None) => return Ok(body),
-            Err(error) => return Err(Unread::Cut(code(&error))),
+            Err(error) => return Err(Unread::Cut(status, code(&error))),
         }
     }
 }

@@ -590,6 +590,27 @@ describe("Catalog primary workbench admin contracts", () => {
       expect(action.routePattern).not.toContain("/admin/catalog/source-observations");
       expect(action.routePattern).not.toMatch(/raw-json|legacy|compat/i);
     }
+
+    const writes = catalogPrimaryWorkbenchActions.filter((action) => action.method !== "GET");
+    for (const action of writes) {
+      expect(action.requiredPermission, action.key).toBe("catalog.manage");
+      expect(action.idempotencyRequired, action.key).toBe(true);
+      expect(action.routePattern, action.key).toMatch(
+        /^\/api\/catalog\/(?:source-observations\/admin\/|source-observations\/catalog-sync-scope\/runs$|alias-equivalence\/admin\/review$)/,
+      );
+    }
+    expect(writes.some((action) => action.blockerCategories.includes("destructive-confirmation-required"))).toBe(true);
+    expect(writes.filter((action) => action.confirmationRequired).map((action) => action.key)).toEqual([
+      "provider-profile.activate",
+      "provider-profile.rollback",
+      "provider-profile.deprecate",
+      "provider-profile.retire",
+      "observation.promote",
+      "observation.reject",
+      "candidate.promote",
+      "candidate.split",
+      "candidate.ignore",
+    ]);
   });
 
   it("maps every downstream Stage 2 and hardening issue to owned sections and fields", () => {
