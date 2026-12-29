@@ -14,7 +14,7 @@ use chase_sets_policy_documents::{
     body::{Fields, Window},
     found, history,
     instant::instant,
-    overlap, status, unknown,
+    missing, overlap, status, unknown,
 };
 use chase_sets_projection_runner::{
     js,
@@ -248,6 +248,9 @@ async fn store(
             Some(made) => made,
             None => {
                 held = stored(&own)?;
+                if held.policy != policy {
+                    return Err(missing());
+                }
                 &held
             }
         };

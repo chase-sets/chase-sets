@@ -170,6 +170,7 @@ dependencies = [
  "chase-sets-support-request-page-runner",
  "http",
  "serde_json",
+ "sha2",
  "tokio",
 ]
 

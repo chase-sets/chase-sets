@@ -139,21 +139,20 @@ Of a change:
    invitation is 403, before anything else in it is looked at.
 2. Feedback has a whole rating from 1 to 5, one of seven topics, one of seven workflows and the path it was
    given on. A comment has at most 1,000 UTF-16 units and a note 2,000. A comment that is no text is none.
-3. An account speaks of one thing once, and of a workflow without a thing once in 30 days. This is judged by
-   the pages, so feedback that has not reached them yet does not count.
+3. An account speaks of one thing once: what it says of it has the same id on every host, so its events are
+   there once too. Of a workflow without a thing it speaks once in 30 days, which is judged by the pages.
 4. A question that is put off is not asked for a week from the last time.
 5. What staff do needs the page of the feedback, and what the feedback is by now is read from its events.
    What was reviewed or put away already is answered as before and stored once. What was put away is not
    reviewed any more. A note is stored each time it is sent.
-6. Many are reviewed or put away one after the other. At the first that cannot be, the answer is 400, and
-   what was done before it stays.
-7. A change waits for no projection. When another writer was first the answer is 400
-   `validation_failed` with the text of the event store, and nothing was stored.
+6. Many are looked for before the first of them is reviewed or put away. Where one is not there the answer is
+   400, and nothing was changed. One that was put away in the meantime is skipped.
+7. A change waits for no projection. When another writer was first the answer is 409
+   `conflict` with the text of the event store, and nothing was stored.
 8. A body on `/platform-feedback` or `/dismiss` that is no JSON is 400, where the TypeScript answers 500.
-   What staff send may be no JSON, and then says nothing. A body that is `null` and a value without a text
-   are 400 in other words than the TypeScript's. So is a null character, and half of a surrogate pair.
-9. A failure of the database, and a stored event nobody writes, are 500. For feedback the TypeScript
-   answers 400.
+   What staff send may be no JSON, and then says nothing. A value without a text is 400 too, as are a null
+   character, half of a surrogate pair and a note that is `null`, where the TypeScript answers 500.
+9. A failure of the database, and a stored event nobody writes, are 500.
 10. An action names a listing, a review or an account's profile that the queue has a report of, and is one
     of those its kind allows. To withdraw a review or a reply, or to blank a review's text or a profile's
     name, needs a note. A body says `action` and `note` and nothing else. Every refusal has a `reason` of
