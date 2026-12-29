@@ -22,7 +22,7 @@ use serde::Deserialize;
 use crate::{
     app::{Shared, url},
     home::{Game, Role, Variant},
-    presence::{Cohort, Presence, Referrals},
+    presence::{Cohort, Presence, Referrals, Standing},
     text::{HomeMsg, Pilot},
     views::{self, HomeLayout},
 };
@@ -50,6 +50,15 @@ pub struct Arrival {
 }
 
 impl Arrival {
+    /// The mark a signup's answer leaves on the address: a new signup, or one that was there before.
+    pub fn after(standing: Standing) -> Arrival {
+        let one = Some("1".to_owned());
+        match standing {
+            Standing::Joined => Arrival { fresh: one, ..Arrival::default() },
+            Standing::AlreadyJoined => Arrival { already: one, ..Arrival::default() },
+        }
+    }
+
     /// The signup's id, as public-web accepts it: `wls_` and lowercase letters and digits.
     pub fn signup_id(&self) -> Option<String> {
         let id = self.signup.as_deref()?.trim().to_ascii_lowercase();

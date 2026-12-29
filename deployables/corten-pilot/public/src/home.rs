@@ -718,15 +718,13 @@ pub(crate) async fn join(
                 }
             }
             let arrival = crate::welcome::Arrival {
-                already: joined.already().then(|| "1".into()),
-                fresh: (!joined.already()).then(|| "1".into()),
-                key: joined.answers_key,
                 signup: Some(joined.id),
+                key: joined.answers_key,
                 role: Some(role_text.to_owned()),
                 variant: Some(role.unwrap_or_default().variant().as_str().into()),
                 game: games,
                 attributed: optional(&form.referred_by_signup_id).map(|_| "1".into()),
-                saved: None,
+                ..crate::welcome::Arrival::after(joined.status)
             };
             req.redirect(&crate::app::url::files::Welcome { arrival })
         }

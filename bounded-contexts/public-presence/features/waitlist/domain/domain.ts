@@ -73,6 +73,7 @@ function normalizeCohortQuality(
   };
 }
 
+/** What a signup's own events say about it. */
 export type WaitlistSignupState = Readonly<{
   signupId: string | null;
   email: string | null;

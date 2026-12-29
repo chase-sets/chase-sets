@@ -111,14 +111,17 @@ pub struct Joined {
     /// What saves this signup's answers later. An address that joins again gets none.
     pub answers_key: Option<String>,
     #[serde(default)]
-    status: String,
+    pub status: Standing,
 }
 
-impl Joined {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Standing {
     /// The address was on the list before, and what it said stays as it was.
-    pub fn already(&self) -> bool {
-        self.status == "already-joined"
-    }
+    AlreadyJoined,
+    #[default]
+    #[serde(other)]
+    Joined,
 }
 
 /// `GET /api/public-presence/waitlist/{id}/referral-summary` as the welcome page reads it
@@ -240,7 +243,19 @@ impl Presence for Caller<'_> {
 mod tests {
     use serde_json::json;
 
-    use super::{Cohort, Promo, Referrals, Tone};
+    use super::{Cohort, Joined, Promo, Referrals, Standing, Tone};
+
+    #[test]
+    fn only_already_joined_is_not_a_new_signup() {
+        for (answer, standing) in [
+            (json!({ "id": "wls_1", "status": "already-joined" }), Standing::AlreadyJoined),
+            (json!({ "id": "wls_1", "status": "joined", "answersKey": "k" }), Standing::Joined),
+            (json!({ "id": "wls_1", "status": "another" }), Standing::Joined),
+            (json!({ "id": "wls_1" }), Standing::Joined),
+        ] {
+            assert_eq!(serde_json::from_value::<Joined>(answer).unwrap().status, standing);
+        }
+    }
 
     #[test]
     fn a_promo_reads_as_the_shell_reads_it() {
