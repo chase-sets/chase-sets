@@ -3,8 +3,8 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, aliases, blueprints, categories, components, dimensions, fields, items, jobs,
-    mappings, publishing, references, scopes, templates, uses,
+    CONTEXT, acceptance, aliases, blueprints, categories, components, dimensions, fields, items,
+    jobs, mappings, publishing, references, scopes, templates, uses,
 };
 use chase_sets_api_mounts::Waits;
 use http::Method;
@@ -138,6 +138,21 @@ const DISCOVERY_STORE: &str =
     include_str!("../../../../features/provider-scope-discovery/api/refresh-schedule-store.ts");
 const PROPOSAL_QUERIES: &str =
     include_str!("../../../../features/provider-scope-discovery/read-model/proposal-queries.ts");
+const ACCEPTANCE: &str =
+    include_str!("../../../../features/provider-scope-discovery/api/proposal-acceptance.ts");
+const PROPOSALS: &str = include_str!(
+    "../../../../features/provider-scope-discovery/api/scope-record-proposal-store.ts"
+);
+const CREATIONS: &str =
+    include_str!("../../../../features/provider-scope-discovery/api/proposal-bulk-creation.ts");
+const DISCOVERY_RUNTIME: &str =
+    include_str!("../../../../features/provider-scope-discovery/api/runtime.ts");
+const DISCOVERY_TARGETS: &str =
+    include_str!("../../../../features/provider-scope-discovery/api/discovery-targets.ts");
+const MATCHER: &str =
+    include_str!("../../../../features/provider-scope-discovery/api/scope-observation-matcher.ts");
+const DISCOVERY_WORDS: &str =
+    include_str!("../../../../features/provider-scope-discovery/ui/localization/locales/en.ts");
 const JOBS: &str = include_str!("../../bulk-authoring-jobs.ts");
 const JOB_STORE: &str =
     include_str!("../../../../../../infrastructure/platform-runtime/durable-job-store.ts");
@@ -825,6 +840,95 @@ fn the_typescript_is_the_one_this_follows() {
             0x2632_4d13_d4f0_52fe,
         ),
         (
+            DISCOVERY_ROUTES,
+            "  app.post(\"/canonical-scope-record-proposals/:proposalId/accept\"",
+            "\n  app.",
+            0,
+        ),
+        (
+            DISCOVERY_ROUTES,
+            "const acceptRefusalMessageKeys =",
+            "\ntype ScopeCreationOutcomes =",
+            0,
+        ),
+        (
+            DISCOVERY_ROUTES,
+            "export function parseScopeRecordProposalAcceptRequest(",
+            "\nfunction stringQueryValue(",
+            0,
+        ),
+        (DISCOVERY_ROUTES, "function actorLabel(", "\n}\n", 0),
+        (ACCEPTANCE, "const MAX_CONCURRENCY_ATTEMPTS =", "", 0),
+        (
+            PROPOSALS,
+            "export async function getCanonicalScopeRecordProposal(",
+            "\nexport function computeCanonicalScopeRecordProposalId(",
+            0,
+        ),
+        (
+            PROPOSALS,
+            "export function normalizeScopeIdentifierKey(",
+            "\nfunction normalizeProposal(",
+            0,
+        ),
+        (PROPOSALS, "function toProposalRecord(", "", 0),
+        (
+            PROPOSAL_QUERIES,
+            "export async function listUnprojectedAcceptedScopes(",
+            "",
+            0,
+        ),
+        (
+            CREATIONS,
+            "export function withScopeCreationLease<",
+            "\n}\n",
+            0,
+        ),
+        (
+            DISCOVERY_RUNTIME,
+            "    acceptCanonicalScopeRecordProposal: (input) =>",
+            "\n    createScopesFromProposals:",
+            0,
+        ),
+        (
+            DISCOVERY_RUNTIME,
+            "  async function answerWhenBusy<",
+            "\n  }\n",
+            0,
+        ),
+        (
+            DISCOVERY_TARGETS,
+            "const SCOPE_DISCOVERY_QUERY_SCOPES:",
+            "\nfunction discoveryLanguageCodes(",
+            0,
+        ),
+        (
+            MATCHER,
+            "export function scopeRecordIdentityKeys(",
+            "\nfunction isUnqualifiedLanguage(",
+            0,
+        ),
+        (
+            SCOPE_CONTRACT,
+            "export const catalogScopeProductDomainContracts:",
+            "\n};\n",
+            0,
+        ),
+        (
+            SCOPE_CONTRACT,
+            "export function extractCatalogScopeRecordAttributes(",
+            "\n}\n",
+            0,
+        ),
+        (SCOPE_CONTRACT, "function optionalStringAttribute(", "", 0),
+        (MAPPING, "function normalizeCoordinates(", "", 0),
+        (
+            REFERENCES,
+            "export function isLegalReferenceRecordTransition(",
+            "\nexport const evolveReferenceRecord:",
+            0,
+        ),
+        (
             JOBS,
             "export function toCatalogAuthoringBulkJob(",
             "\nasync function executeCatalogAuthoringBulkJob(",
@@ -986,7 +1090,7 @@ const FEATURES: [(&str, &str, &str, &[&str]); 13] = [
 ];
 
 /// What the TypeScript API still answers of these features, besides the jobs of a lifecycle.
-const LEFT: [(&str, &str); 14] = [
+const LEFT: [(&str, &str); 13] = [
     ("POST", "/api/catalog/items/bulk-edit/confirm"),
     ("POST", "/api/catalog/items/bulk-publish/confirm"),
     ("POST", "/api/catalog/items/bulk-remove-drafts/confirm"),
@@ -1016,10 +1120,6 @@ const LEFT: [(&str, &str); 14] = [
     (
         "POST",
         "/api/catalog/provider-scope-discovery/refresh-schedule/{providerKey}/run",
-    ),
-    (
-        "POST",
-        "/api/catalog/provider-scope-discovery/canonical-scope-record-proposals/{proposalId}/accept",
     ),
     (
         "POST",
@@ -1306,6 +1406,10 @@ fn a_caller_reads_the_same_words() {
             jobs::NOT_FOUND
         ),
     );
+    for (code, told) in acceptance::tests::reasons() {
+        said(DISCOVERY_WORDS, told);
+        assert!(ACCEPTANCE.contains(&format!("\"{code}\"")), "{code}");
+    }
     let words = part(ALIAS_WORDS, "export const ", "");
     let labels: Vec<&str> = words
         .split(": \"")

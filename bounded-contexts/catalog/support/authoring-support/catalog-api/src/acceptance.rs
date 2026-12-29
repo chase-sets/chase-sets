@@ -916,6 +916,15 @@ pub async fn command(
 pub mod tests {
     use super::*;
 
+    /// The code of every reason, and what a caller is told of it.
+    pub fn reasons() -> [(&'static str, &'static str); 13] {
+        [
+            MISSING, REJECTED, ELSEWHERE, CANDIDATES, NO_LINE, KEY, HISTORY, BUSY, TARGET, KIND,
+            FIELD, PARENT, ATTRIBUTE,
+        ]
+        .map(|Reason(_, code, told)| (code, told))
+    }
+
     pub fn a_proposal(more: Value) -> Proposal {
         let mut told = json!({
             "proposalId": "a", "scopeRecordId": "proposed-scope-a", "productDomain": "magic",
