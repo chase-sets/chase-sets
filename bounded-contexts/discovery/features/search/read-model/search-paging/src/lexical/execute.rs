@@ -234,15 +234,14 @@ pub async fn read_lexical_page<P: LexicalQueryPort>(
             .map_err(LexicalReadError::Port)?;
         let batch = compile_facet_group_reads(request, terms, &summaries, collate)
             .map_err(LexicalReadError::Plan)?;
-        if batch.reads().is_empty() {
+        let rows = if batch.reads().is_empty() {
             Vec::new()
         } else {
-            let rows = port
-                .facet_values(batch.reads())
+            port.facet_values(batch.reads())
                 .await
-                .map_err(LexicalReadError::Port)?;
-            batch.finish(rows).map_err(LexicalReadError::FacetRows)?
-        }
+                .map_err(LexicalReadError::Port)?
+        };
+        batch.finish(rows).map_err(LexicalReadError::FacetRows)?
     } else {
         Vec::new()
     };
