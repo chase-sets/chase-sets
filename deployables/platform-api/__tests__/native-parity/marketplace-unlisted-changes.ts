@@ -157,7 +157,7 @@ export async function reviewRefusals(bench: Bench) {
     ] as const
   ).entries())
     await refused(bench, `prices that are none ${n}`, reason, post(bench, prices, { revision: 3, prices: given }));
-  // A revision no column holds, which the TypeScript route asks the database for.
+  // A revision no column holds.
   for (const [path, body] of [
     [prices, { revision: 2 ** 31, prices: good }],
     [confirm, { revision: 2 ** 31 }],

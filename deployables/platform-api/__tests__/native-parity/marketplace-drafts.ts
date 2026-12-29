@@ -47,7 +47,7 @@ const kept = ({ compare, databases }: Bench, name: string) =>
     `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY anonymous_owner_id, created_at`,
   );
 
-/** What the TypeScript routes mean to refuse, and answer as a failure because they do not know the error. */
+/** What the native host refuses, by the code its route has for it. */
 async function rejects(bench: Bench, name: string, ask: Ask | ((side: Side) => Ask), door: Door = "front") {
   const of = (side: Side) => (typeof ask === "function" ? ask(side) : ask);
   await bench.compare.alone(name, "typescript", of("typescript"), door, 500);

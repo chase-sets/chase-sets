@@ -258,23 +258,21 @@ The host reads `DATABASE_URL_MARKETPLACE`, besides what every context needs. For
     cannot be read is `history_incomplete`.
 14. A review that is stored and then cannot be shown is told as that failure. The same request again is
     answered that it is stored.
-15. Limits that are none are 400 `listing_gate_policy_invalid`. Whatever else keeps them from being set, such as
-    two documents at one time or an id nobody has, is 500, as in the TypeScript.
+15. Limits out of their range are 400 `listing_gate_policy_invalid`. Whatever else keeps them from being set,
+    such as a limit that is no number, two documents at one time or an id nobody has, is 500.
 16. The first thing wrong with a draft is told in the words of the TypeScript route. A rule that names a
     dimension or an option by an id with any character but letters, digits, `-`, `_`, `:` and `.` is refused
     here, because no reader of the policy could tell where it goes among the others.
-17. A limit of open orders over 2,147,483,647 is 400 `order_capacity_invalid`. The TypeScript route stores it,
-    and the columns it goes to are `integer`.
+17. A limit of open orders is a whole number from 1 to 2,147,483,647. Any other is 400 `order_capacity_invalid`.
 18. When a seller leaves or comes back is a date, or a date and a time in ISO form, in UTC unless it has an
-    offset. The TypeScript route also takes the other forms JavaScript reads, such as `Jun 1 2050`. Here they are
-    400 `listing_command_rejected`. So is a body that is `null`, which is 500 there.
+    offset. The other forms JavaScript reads, such as `Jun 1 2050`, are 400 `listing_command_rejected`, and so
+    is a body that is `null`.
 19. An event no command writes among those of a setting is 500, and a stream with a gap, or that cannot be
-    read, 409 `history_incomplete`, as in the TypeScript.
-20. A revision over 2,147,483,647 is one no review of stock has, and 409 `review-changed`. It is 500 there. So is
-    an item named with half a surrogate pair, which is 400 `invalid-request` here.
+    read, 409 `history_incomplete`. A setting sent again is answered without the headers that name its events.
+20. A revision over 2,147,483,647 is one no review of stock has, and 409 `review-changed`. An item named with
+    half a surrogate pair is 400 `invalid-request`.
 21. A draft of something that cannot be sold, such as without a price or with a path to another site, is 400
-    `listing_command_rejected`, and so are one too many and a claim of a draft that is gone or another's. The
-    TypeScript routes allow that answer, but their runtime refuses with an error they do not know, which is 500.
+    `listing_command_rejected`, and so are one too many and a claim of a draft that is gone or another's.
 
 ## Proof
 
