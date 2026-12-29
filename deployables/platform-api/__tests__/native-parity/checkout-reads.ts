@@ -21,6 +21,10 @@ import { expected } from "./payments-reads";
 type Lines = readonly Readonly<Record<string, unknown>>[];
 type Items = Readonly<{ items: Lines }>;
 
+export const cart = "/account/cart";
+export const judged = `${cart}/readiness`;
+export const guestCart = "/guest/cart";
+export const guestJudged = `${guestCart}/readiness`;
 export const list = "/account/sell-list";
 export const readiness = `${list}/payout-readiness`;
 export const addresses = `${list}/ship-from-addresses`;
@@ -271,6 +275,7 @@ export async function callers(bench: Bench) {
   for (const name of names)
     for (const method of ["GET", "HEAD"]) {
       for (const [path, others, guest] of [
+        [cart, 200, 200],
         [list, 200, 403],
         [readiness, 200, 403],
         [addresses, 200, 403],
@@ -285,8 +290,14 @@ export async function callers(bench: Bench) {
         const status = refusal(fixture.callers[name], "a caller") ?? (name === "checkout guest" ? guest : others);
         await compare.same(`${method} ${path} by ${name}`, status, at(path, name, { method }));
       }
-      await compare.same(`${method} ${guestList} by ${name}`, 200, at(guestList, name, { method }));
+      for (const path of [guestList, guestCart])
+        await compare.same(`${method} ${path} by ${name}`, 200, at(path, name, { method }));
       const lookup = attempt(commands.anonymousCart, "guest");
       await compare.same(`${method} a guest's attempt by ${name}`, 400, at(lookup, name, { method }));
     }
+  for (const name of names) {
+    const post = { method: "POST", body: {} };
+    await compare.same(`a cart judged by ${name}`, refusal(fixture.callers[name], "a caller") ?? 200, at(judged, name, post));
+    await compare.same(`a guest's cart judged by ${name}`, 400, at(guestJudged, name, post));
+  }
 }

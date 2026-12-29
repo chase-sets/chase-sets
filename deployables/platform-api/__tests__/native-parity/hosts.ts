@@ -68,9 +68,14 @@ export function composeTypeScriptApi(urls: ContextUrls) {
   return { pools, runtime, sync, close: () => closePlatformApiPools(pools) };
 }
 
-export async function startTypeScriptApi(urls: ContextUrls, handledEventsOnly = false) {
+export async function startTypeScriptApi(
+  urls: ContextUrls,
+  handledEventsOnly = false,
+  projectionInlineApplyEnabled = false,
+) {
   const { runtime, sync, close } = composeTypeScriptApi(urls);
   const app = buildPlatformApiApp(runtime, {
+    projectionInlineApplyEnabled,
     readConsistency: { ...patience, routeTuning: CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, handledEventsOnly },
     resolveActor: (request) =>
       resolveActorFromRequest(runtime.services.auth as Parameters<typeof resolveActorFromRequest>[0], request, {

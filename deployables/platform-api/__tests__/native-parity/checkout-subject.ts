@@ -13,6 +13,7 @@ export const checkout: Subject = {
       `SELECT ON checkout_sell_offer_pages, checkout_marketplace_seller_options, checkout_seller_accounts,
         checkout_buyer_offer_standing`,
       "SELECT ON checkout_session_pages, checkout_payment_summary_pages, checkout_payment_affordance_pages",
+      "SELECT ON checkout_cart_line_pages, checkout_cart_claims, checkout_catalog_item_pictures",
       `SELECT ON event_projection_blocked_streams, event_projection_group_generations,
         event_projection_group_revisions, event_projection_poison_events, event_projection_recovery_markers,
         event_store_events, event_subscription_applications, event_subscription_checkpoints`,

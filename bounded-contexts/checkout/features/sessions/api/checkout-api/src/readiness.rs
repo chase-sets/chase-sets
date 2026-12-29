@@ -1021,10 +1021,10 @@ mod tests {
 
     #[test]
     fn a_total_past_all_money_is_not_told() {
-        let dear = Line {
-            quantity: i64::from(i32::MAX),
-            ..line("cli_1", Some("lst_1"), &[])
-        };
+        let mut dear = line("cli_1", Some("lst_1"), &[]);
+        dear.quantity = i64::from(i32::MAX);
+        assert!(read(std::slice::from_ref(&dear), None).is_ok());
+        dear.chosen.amount = Some("9999999999.99");
         assert!(read(&[dear], None).is_err());
     }
 }
