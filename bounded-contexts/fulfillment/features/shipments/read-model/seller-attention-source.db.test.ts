@@ -60,7 +60,7 @@ describeDb("Fulfillment's Seller Desk ship-by source against PostgreSQL", () => 
     expect(queue.items.map((item) => item.id)).toEqual(["fulfillment-ship-by:shp_attention"]);
   });
 
-  it("names each shipment's first line and counts its lines, and still reads one without lines", async () => {
+  it("names each shipment's first line with its printing and counts its lines, and still reads one without lines", async () => {
     await pool.query(
       `INSERT INTO fulfillment_shipment_pages (
          shipment_id, tenant_id, order_id, buyer_account_id, seller_account_id, shipping_option,
@@ -79,6 +79,18 @@ describeDb("Fulfillment's Seller Desk ship-by source against PostgreSQL", () => 
                 ('shp_other', 'spl_c', 0, 'oli_c', 'cat_c', 'cat_c::', 'Another seller''s card', 1)`,
     );
 
+    await pool.query(
+      `INSERT INTO fulfillment_order_sources (
+         order_id, buyer_account_id, seller_account_id, shipping_option, status, created_at, updated_at
+       ) VALUES ('ord_older', 'acc_buyer', 'acc_seller', 'standard', 'paid', now(), now())`,
+    );
+    await pool.query(
+      `INSERT INTO fulfillment_order_source_lines (
+         order_id, line_id, line_index, catalog_catalog_item_id, product_id, item_title, card_variant, quantity
+       ) VALUES ('ord_older', 'oli_a', 1, 'cat_a', 'cat_a::', 'Pikachu', 'Reverse Holofoil', 2),
+                ('ord_older', 'oli_b', 0, 'cat_b', 'cat_b::', 'Charizard ex', 'Holofoil', 1)`,
+    );
+
     const center = buildFulfillmentCommandCenter(
       await listSellerCommandCenterShipments(pool, { sellerAccountId: "acc_seller" }),
     );
@@ -86,11 +98,23 @@ describeDb("Fulfillment's Seller Desk ship-by source against PostgreSQL", () => 
       expect.objectContaining({
         shipmentId: "shp_older",
         firstItemTitle: "Charizard ex",
+        firstItemCardVariant: "Holofoil",
         lineCount: 2,
         totalQuantity: 3,
         observedAt: "2026-07-12T00:00:00.000Z",
       }),
-      expect.objectContaining({ shipmentId: "shp_attention", firstItemTitle: null, lineCount: 0, totalQuantity: 0 }),
+      expect.objectContaining({
+        shipmentId: "shp_attention",
+        firstItemTitle: null,
+        firstItemCardVariant: null,
+        lineCount: 0,
+        totalQuantity: 0,
+      }),
     ]);
+
+    // An order placed before printings were kept has none, though a later line of it does.
+    await pool.query("UPDATE fulfillment_order_source_lines SET card_variant = NULL WHERE line_id = 'oli_b'");
+    const [older] = await listSellerCommandCenterShipments(pool, { sellerAccountId: "acc_seller" });
+    expect(older).toMatchObject({ first_item_title: "Charizard ex", first_item_card_variant: null, line_count: 2 });
   });
 });

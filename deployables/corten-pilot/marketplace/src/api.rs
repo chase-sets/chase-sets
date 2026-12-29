@@ -5030,6 +5030,8 @@ pub struct CommandCenterItem {
     pub current_exception_notes: Option<String>,
     /// The title of its first line, of `line_count`.
     pub first_item_title: Option<String>,
+    /// The printing its order keeps for that line.
+    pub first_item_card_variant: Option<String>,
     pub line_count: u64,
     pub total_quantity: u64,
     /// When the shipment was created, which is when its order was paid.
