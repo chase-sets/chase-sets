@@ -33,7 +33,13 @@ export const inventory: Subject = {
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
     ],
     // Its requests rest on what there is in stock.
-    marketplace: ["SELECT ON event_configuration_store_identity", "SELECT, UPDATE ON event_request_terminals"],
+    marketplace: [
+      "SELECT ON event_configuration_store_identity",
+      "SELECT, UPDATE ON event_request_terminals",
+      // To wait for handled events alone, as the host's README says.
+      "SELECT ON event_store_events",
+      "USAGE ON SEQUENCE event_store_events_global_position_seq",
+    ],
   },
   seed: seedInventory,
 };
