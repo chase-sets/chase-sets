@@ -2,7 +2,7 @@
 use crate::{Creation, Decision, address, price};
 use chase_sets_marketplace_inventory_draft_consumer_runner::{
     Refused,
-    draft::{self, Described},
+    draft::{self, Described, Misfit},
 };
 use chase_sets_marketplace_inventory_supply_runner::{
     policy::{Digits, Snapshot},
@@ -157,19 +157,15 @@ fn graded(stored: &Value, formats: &[Digits]) -> Result<Value, Decision> {
     if !kept(stored) {
         return Ok(Value::Null);
     }
-    let entered = match stored.get("certificationNumber") {
-        None | Some(Value::Null) => "",
-        Some(entered) => entered.as_str().ok_or(Decision::Unknown)?,
+    let refused = |refused| match refused {
+        Refused::Rejected => Decision::refused(POPULATION),
+        _ => Decision::Unknown,
     };
-    let number = entered.chars().filter(|c| !js::is_whitespace(*c));
-    let number: String = number.collect();
+    let number = draft::certificate(stored).map_err(refused)?;
     if !number.is_empty() {
         fits(&number, stored, formats)?;
     }
-    let mut card = draft::graded(stored).map_err(|refused| match refused {
-        Refused::Rejected => Decision::refused(POPULATION),
-        _ => Decision::Unknown,
-    })?;
+    let mut card = draft::graded(stored).map_err(refused)?;
     if !number.is_empty() {
         card["certificationNumber"] = number.into();
     }
@@ -178,18 +174,17 @@ fn graded(stored: &Value, formats: &[Digits]) -> Result<Value, Decision> {
 
 /// `normalizeCertificationNumber` of a number that is there.
 fn fits(number: &str, stored: &Value, formats: &[Digits]) -> Result<(), Decision> {
-    if number.chars().any(char::is_control) {
-        return Err(Decision::refused(CONTROL));
-    }
-    for format in formats {
-        let (least, most) = (format.minimum_digits, format.maximum_digits);
-        let digits = number.bytes().all(|b| b.is_ascii_digit());
-        if !digits || !(least as usize..=most as usize).contains(&number.len()) {
+    match draft::fits(number, formats) {
+        Ok(()) => Ok(()),
+        Err(Misfit::Control) => Err(Decision::refused(CONTROL)),
+        Err(Misfit::Digits(Digits {
+            minimum_digits,
+            maximum_digits,
+        })) => {
             let company = stored["gradingCompany"].as_str().ok_or(Decision::Unknown)?;
-            return Err(Decision::Refused(format!(
-                "{company}{DIGITS}{least} to {most} digits."
-            )));
+            Err(Decision::Refused(format!(
+                "{company}{DIGITS}{minimum_digits} to {maximum_digits} digits."
+            )))
         }
     }
-    Ok(())
 }

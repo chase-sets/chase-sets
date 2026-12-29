@@ -8,7 +8,7 @@ import { privacyProductTruthBindings } from "../bounded-contexts/public-presence
 import { readCitedSourceSlice } from "../bounded-contexts/public-presence/features/policies/integrations/privacy-product-truth-inventory.mjs";
 import { classifyChanges } from "./change-scope.mjs";
 import { listWorkspacePackages } from "./lib/repo.mjs";
-import { nativeCrateClosure } from "./native-host-sources.mjs";
+import { nativeCrateInputs, rustSourceInputs, testOnlyCrateFile } from "./lib/native-crate-test-scope.mjs";
 
 // The platform image's build stage compiles the public policies, and that compile reads every
 // source a Privacy fact or a settled canonical claim cites (the Privacy fingerprint hashes the
@@ -83,19 +83,12 @@ const citedPaths = [
   ),
 ].sort();
 
-const isRustTest = (file) => /(?:^|\/)(?:tests|examples|benches)\/|(?:^|\/)(?:\w+_)?tests\.rs$/u.test(file);
-
-/** The files a Rust source compiles in by a literal path. A path a macro builds (`concat!`) is not
- *  read. An include counts as test code in a test file or below its file's first `#[cfg(test)]`. */
-function rustIncludes(source) {
-  const text = readFileSync(path.join(repo, source), "utf8");
-  const firstTest = text.indexOf("#[cfg(test)]");
-  return [...text.matchAll(/\binclude_(?:str|bytes)!\s*\(\s*"([^"]+)"/gu)].map((match) => ({
-    source,
-    file: path.posix.join(path.posix.dirname(source), match[1]),
-    test: isRustTest(source) || (firstTest !== -1 && match.index > firstTest),
-  }));
-}
+/** A Rust source without the test modules, constants and imports it declares. A module that only its
+ *  parent marks as a test counts as shipped, which can ask for an image build but never hide one. */
+const shippedRust = (text) =>
+  text
+    .replace(/#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:mod|const|static|use)\b[^;{]*;/gu, "")
+    .replace(/#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*mod\s+\w+\s*\{[\s\S]*$/u, "");
 
 const pilotPrefix = "deployables/corten-pilot/";
 
@@ -140,30 +133,45 @@ describe("the platform image's build context", () => {
   // The image compiles the native hosts, and their crates compile in SQL, JSON and TypeScript text
   // from anywhere in the repository. A file the context leaves out fails that build, and one that
   // change scope does not know would change a host without an image build.
-  it("carries every file the native hosts compile in, and an edit to one they ship builds the image", () => {
-    const crates = [
-      ...new Set([...nativeCrateClosure(repo), ...nativeCrateClosure(repo, "deployables/platform-api/native")]),
-    ];
-    const sources = execFileSync("git", ["ls-files", "-z", "--", ...crates], {
+  it("carries every file the native hosts compile in, and an edit to one they ship builds the image", async () => {
+    const hosts = (await nativeCrateInputs(repo)).filter(({ crate }) =>
+      /^deployables\/platform-(?:api|worker)\//u.test(crate),
+    );
+    expect(hosts).toHaveLength(2);
+    const crates = [...new Set(hosts.flatMap(({ crate, dependencies }) => [crate, ...dependencies]))];
+    const tracked = execFileSync("git", ["ls-files", "-z"], {
       cwd: repo,
       encoding: "utf8",
       maxBuffer: 64 * 1024 * 1024,
     })
       .split("\0")
-      .filter((file) => /(?:\.rs|\/Cargo\.(?:toml|lock))$/u.test(file) && existsSync(path.join(repo, file)));
+      .filter((file) => file !== "" && existsSync(path.join(repo, file)));
+    const sources = crates.flatMap((crate) =>
+      tracked
+        .filter((file) => file.startsWith(`${crate}/`) && /(?:\.rs|\/Cargo\.(?:toml|lock))$/u.test(file))
+        .map((file) => ({ file, test: testOnlyCrateFile(file.slice(crate.length + 1)) })),
+    );
     // A source folder may not be named `target`, except for tests: the image build compiles none.
-    expect(sources.filter((file) => excludedFromBuildContext(rules, file) && !isRustTest(file))).toEqual([]);
+    expect(sources.filter(({ file, test }) => !test && excludedFromBuildContext(rules, file))).toEqual([]);
 
-    const compiledIn = sources.filter((file) => file.endsWith(".rs")).flatMap(rustIncludes);
-    expect(compiledIn.length).toBeGreaterThan(1_000);
-    const missing = compiledIn.filter(({ file }) => excludedFromBuildContext(rules, file));
-    expect(missing).toEqual([]);
+    // A path a macro builds has `*` for the part it is given; only tests have those.
+    const included = (file, text) =>
+      rustSourceInputs(text)
+        .filter((input) => !input.includes("*"))
+        .map((input) => path.posix.join(path.posix.dirname(file), input));
+    const compiledIn = new Set();
+    const shipped = new Set(crates.flatMap((crate) => [`${crate}/Cargo.toml`, `${crate}/src/lib.rs`]));
+    for (const { file, test } of sources.filter(({ file }) => file.endsWith(".rs"))) {
+      const text = readFileSync(path.join(repo, file), "utf8");
+      for (const input of included(file, text)) compiledIn.add(input);
+      if (!test) for (const input of included(file, shippedRust(text))) shipped.add(input);
+    }
+    expect(compiledIn.size).toBeGreaterThan(1_000);
+    const tests = new Set(sources.filter(({ test }) => test).map(({ file }) => file));
+    expect([...compiledIn].filter((file) => !tests.has(file) && excludedFromBuildContext(rules, file))).toEqual([]);
 
     const workspaces = listWorkspacePackages();
-    const shipped = [...new Set(compiledIn.filter(({ test }) => !test).map(({ file }) => file))];
-    expect(shipped.length).toBeGreaterThan(0);
-    const manifests = crates.flatMap((crate) => [`${crate}/Cargo.toml`, `${crate}/src/lib.rs`]);
-    const unselected = [...manifests, ...shipped].filter(
+    const unselected = [...shipped].filter(
       (file) => !classifyChanges({ changedFiles: [file], workspaces }).dockerImageRequired,
     );
     expect(unselected).toEqual([]);
