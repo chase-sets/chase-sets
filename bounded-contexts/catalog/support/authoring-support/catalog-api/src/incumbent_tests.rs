@@ -1164,7 +1164,8 @@ fn the_names_there_are_to_choose_from_are_the_same() {
         "\n]",
     );
     let told = |name: &str| -> Vec<&str> {
-        let values = policies.split(&format!("    {name}: \"")).skip(1);
+        let line = format!("    {name}: \"");
+        let values = policies.split(&line).skip(1);
         values.map(|rest| rest.split('"').next().unwrap()).collect()
     };
     assert_eq!(told("category"), aliases::SOURCES.map(|(key, ..)| key));
