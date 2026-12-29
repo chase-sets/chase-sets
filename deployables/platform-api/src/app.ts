@@ -89,6 +89,7 @@ import {
   createInventoryChannelSkuLabelReader,
   createInventoryChannelSkuNameReader,
   createInventoryChannelSkuReadPort,
+  createInventoryListedSlabPort,
   createInventoryExternalChannelSaleRecorderForPool,
   createInventorySavedListImportBatchCreator,
   createInventoryStockAuthorityForPool,
@@ -684,6 +685,7 @@ export function createPlatformApiHost(
       ...(inventoryPool
         ? {
             channelSkuReads: createInventoryChannelSkuReadPort(() => runtime?.services.inventory),
+            listedSlabs: createInventoryListedSlabPort(() => runtime?.services.inventory),
             readSoldStockCosts: (accountId: string, sales: Parameters<typeof readSoldStockCosts>[2]) =>
               readSoldStockCosts(inventoryPool, accountId, sales),
           }

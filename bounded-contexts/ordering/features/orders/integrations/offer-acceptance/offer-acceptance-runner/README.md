@@ -4,7 +4,9 @@ The opt-in `native-postgres` feature runs one leased pass, one leased recovery
 step or an operator's blocked-stream retry of either of Ordering's two offer
 acceptance reactions, on the shared runner's `run_fenced`, `recover_fenced` and
 `retry_fenced`. Both groups are at revision 1, and the native host registers
-each off unless a worker selects it:
+each off unless a worker selects it. Select neither yet: a batch is still every
+offer with its id here, while the incumbent counts one seller's offers of one
+size and looks each offer up on the order pages by itself.
 
 - `ordering-marketplace-offer-acceptance`, the host's `offer-accept`, reads
   Marketplace into Ordering under the lease

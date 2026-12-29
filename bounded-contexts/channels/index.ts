@@ -6,6 +6,7 @@ import {
   createChannelsEbaySellerSetupReconciliationRunners,
   createChannelsEbayListingCheckRunners,
   createChannelsEbayListingLabelRunners,
+  createChannelsEbayListingStockRunners,
   createChannelsEbayListingComparisonRunners,
   createChannelsOutboundRunners,
   createChannelsScheduledReconciliationRunners,
@@ -197,6 +198,9 @@ import {
 import { createEbayListingLabels } from "./features/ebay-listing-labels/api/runtime";
 import { ebayListingLabelRetention } from "./features/ebay-listing-labels/read-model/retention-policy";
 import { ebayListingLabelMigrations } from "./features/ebay-listing-labels/read-model/store";
+import { createEbayListingStock, type ListedSlabPort } from "./features/ebay-listing-stock/api/runtime";
+import { ebayListingStockRetention } from "./features/ebay-listing-stock/read-model/retention-policy";
+import { ebayListingStockMigrations } from "./features/ebay-listing-stock/read-model/store";
 import { createEbayOutsideChanges } from "./features/ebay-publication/api/outside-changes";
 import {
   ebayListingLookMigrations,
@@ -346,6 +350,10 @@ type ChannelsHostPorts = ChannelConnectionHostPorts &
     sellerListingPhotos?: SellerListingPhotos;
     /** Lets sellers give their existing eBay listings custom labels; absent or false, none is offered or sent. */
     ebayListingLabelsEnabled?: boolean;
+    /** Lets sellers add the graded cards in their eBay listings to inventory; absent or false, nothing is read or added. */
+    ebayListingStockEnabled?: boolean;
+    /** Inventory's one item and draft listing per confirmed eBay listing; absent, sellers see nothing of it. */
+    listedSlabs?: ListedSlabPort;
     /** Compares managed eBay listings with Chase Sets; absent or false, none is looked at. */
     ebayListingComparisonEnabled?: boolean;
     /** Inventory's check of each automatic TCGplayer Live export; absent, exports persist as snapshots only. */
@@ -375,6 +383,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
     ...ebayOrderSchemaMigrations,
     ...ebayNewListingMigrations,
     ...ebayListingLabelMigrations,
+    ...ebayListingStockMigrations,
     ...ebayListingLookMigrations,
     ...ebayDeletionConsumerSchemaMigrations,
     ...channelListingCompositionSchemaMigrations,
@@ -408,6 +417,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
     ...fulfillmentObservationRetentionExemptions,
     ...ebayListingCheckRetention,
     ...ebayListingLabelRetention,
+    ...ebayListingStockRetention,
     ...ebayOrderRetentionExemptions,
     ...ebayListingLookRetentionExemptions,
   ],
@@ -671,6 +681,12 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         readHold: readAdditionalOutboundHold,
         resolveBuffer,
       }),
+      ebayListingStock: createEbayListingStock({
+        db: pool,
+        ebayConnection,
+        enabled: ports.ebayListingStockEnabled ?? false,
+        slabs: ports.listedSlabs,
+      }),
       ebayOutsideChanges,
       providerRegistry: channelProviderRegistryWith(ebayPublication.descriptors),
       ebaySellerSetupReconciliation: createEbaySellerSetupReconciliation({
@@ -847,6 +863,7 @@ export const module = {
     createChannelsEbaySellerSetupReconciliationRunners,
     createChannelsEbayListingCheckRunners,
     createChannelsEbayListingLabelRunners,
+    createChannelsEbayListingStockRunners,
     createChannelsEbayListingComparisonRunners,
     createChannelsOutboundRunners,
     createChannelsScheduledReconciliationRunners,

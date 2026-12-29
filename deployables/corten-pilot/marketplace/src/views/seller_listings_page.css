@@ -343,11 +343,12 @@
 .main .tags {
   min-width: 0;
 }
-.main .badges {
-  margin-inline-end: auto;
-}
-.main .badges + .hint {
-  flex-basis: 100%;
+/* The title, its set and its printing, above the badges. */
+.name {
+  display: grid;
+  flex: 1 0 100%;
+  gap: var(--space-1);
+  min-width: 0;
 }
 .listing > .lines,
 .listing > .open {

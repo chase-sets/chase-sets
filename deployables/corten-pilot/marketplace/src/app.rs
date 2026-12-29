@@ -243,7 +243,7 @@ pub mod url {
     pub use consents::Consents;
     pub use desk::Desk;
     pub use desk_offers::DeskOffers;
-    pub use ebay::{EbayConnect, EbayLabels, EbayMatches, EbayNewListings, EbayOrders};
+    pub use ebay::{EbayConnect, EbayLabels, EbayMatches, EbayNewListings, EbayOrders, EbayStock};
     pub use guest_claims::GuestClaim;
     pub use guest_payments::{GuestPayment, GuestPaymentStatus};
     pub use home::{FakeCdnAsset, Home, Sitemap, SitemapPage, SocialSignIn};
@@ -1582,6 +1582,13 @@ pub mod url {
             pub id: &'a str,
             #[route(query)]
             pub place: crate::ebay_labels::Place,
+        }
+
+        /// Graded cards in the seller's eBay listings that inventory does not have. A post asks for the list, or adds
+        /// the listings the seller chose a card for.
+        #[route("/account/channels/ebay/{id}/stock", get = crate::ebay_stock::page, post = crate::ebay_stock::write, no_store)]
+        pub struct EbayStock<'a> {
+            pub id: &'a str,
         }
 
         /// What the seller has for sale here and eBay does not. A post asks Channels to list it there.

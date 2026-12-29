@@ -35,6 +35,7 @@ mod ebay;
 mod ebay_labels;
 mod ebay_matches;
 mod ebay_new_listings;
+mod ebay_stock;
 mod email_verification;
 mod form;
 mod guest_claim;

@@ -72,10 +72,14 @@ const box = (page, key) => page.getByRole("row", { name: new RegExp(key) }).getB
   }
   check((await page.getByRole("row", { name: new RegExp(prefix) }).count()) === 2, "the two new dimensions are listed");
   check((await count(page)) === "Matching Dimensions: 2", "the bar counts what the filters match");
-  const preview = page.getByRole("button", { name: "Preview", exact: true });
+  const preview = page.locator('#catalog-bulk button[name="mode"][value="ids"]');
+  const matching = page.locator('#catalog-bulk button[name="mode"][value="filter"]');
+  const words = async (selected, every) =>
+    (await preview.textContent())?.trim() === selected && (await matching.textContent())?.trim() === every;
   const clear = page.getByRole("button", { name: "Clear Selection" });
   const all = page.getByRole("checkbox", { name: "Select all rows" });
   check(await preview.isDisabled(), "Preview waits for a checked row");
+  check(await words("Preview selected", "Preview all 2 matching"), "and the other one says how many the filters match");
   check(!(await clear.isVisible()) && (await all.isVisible()), "the script shows select-all and hides Clear Selection");
 
   let requests = 0;
@@ -85,17 +89,20 @@ const box = (page, key) => page.getByRole("row", { name: new RegExp(key) }).getB
   check((await count(page)) === "Selected Dimensions: 1", "a checked row is counted");
   check(await all.evaluate((b) => /** @type {HTMLInputElement} */ (b).indeterminate), "select-all is mixed");
   check(await preview.isEnabled(), "and Preview is enabled");
+  check(await words("Preview 1 selected", "Preview all 2 matching"), "each says how many it takes");
   await all.check();
   check(
     (await box(page, `${prefix}_b`).isChecked()) && (await count(page)) === "Selected Dimensions: 2",
     "select-all checks every row",
   );
+  check(await words("Preview 2 selected", "Preview all 2 matching"), "and follows select-all");
   await page.getByLabel("Action").selectOption("deprecate");
   await clear.click();
   check(
     !(await box(page, `${prefix}_a`).isChecked()) && (await count(page)) === "Matching Dimensions: 2",
     "Clear Selection clears the rows",
   );
+  check(await words("Preview selected", "Preview all 2 matching"), "and Preview says none are");
   check((await page.getByLabel("Action").inputValue()) === "deprecate", "and keeps the action");
   page.off("request", counting);
   check(requests === 0, `selecting made no request (${requests})`);
@@ -159,6 +166,7 @@ const box = (page, key) => page.getByRole("row", { name: new RegExp(key) }).getB
   });
   check(await box(page, `${prefix}_a`).isChecked(), "a checked box keeps its mark through a live redraw");
   check((await count(page)) === "Selected Dimensions: 1", "and the count is taken again");
+  check(await words("Preview 1 selected", "Preview all 3 matching"), "on the buttons too");
   check(
     await page
       .getByRole("checkbox", { name: "Select all rows" })
@@ -183,7 +191,11 @@ const box = (page, key) => page.getByRole("row", { name: new RegExp(key) }).getB
     "without JavaScript select-all is hidden",
   );
   await page.getByLabel("Action").selectOption("deprecate");
-  await page.getByRole("button", { name: "Preview matching items" }).click();
+  check(
+    await page.getByRole("button", { name: "Preview selected", exact: true }).isVisible(),
+    "without the script Preview says it takes the checked rows",
+  );
+  await page.getByRole("button", { name: "Preview all 3 matching", exact: true }).click();
   await page.waitForLoadState();
   const dialog = page.locator("#catalog-bulk-preview");
   check((await dialog.getAttribute("open")) !== null, "the preview is the list with its dialog drawn open");
