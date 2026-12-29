@@ -10,7 +10,7 @@ A dry run changes nothing. The lane writes the dry run, its traces and its job, 
 login for Marketplace. It appends no event and queues no work.
 
 The worker's native host runs it once `WORKER_NATIVE_JOBS` names
-`job:pricing.repricing-dry-run-jobs.lane-1`, which no environment does. It takes the
+`job:pricing.repricing-dry-run-jobs.lane-1`, which only staging does. It takes the
 incumbent's lease, so the two take turns while both know the lane. The lease is
 `job:` and the runner's name: `job:job:pricing.repricing-dry-run-jobs.lane-1`.
 

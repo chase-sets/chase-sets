@@ -25,6 +25,7 @@ import {
   discoverySearchEmbeddingEnrichmentEnabled,
   discoverySearchRescueEnabled,
 } from "../../features/search/domain/embedding-rollout";
+import { createQueryEmbeddingBudget } from "../../features/search/domain/query-embedding-budget";
 import { createQueryEmbeddingCache } from "../../features/search/domain/query-embedding-cache";
 import { queryVocabularyPolicy } from "../../features/search/domain/query-vocabulary-policy";
 import {
@@ -142,6 +143,7 @@ export function createDiscoveryServices(pool: PgTransactionalPool, ports: Discov
           maxEntries: embeddingConfig?.queryCacheMaxEntries,
           ttlMs: embeddingConfig?.queryCacheTtlMs,
           timeoutMs: embeddingConfig?.queryTimeoutMs,
+          budget: createQueryEmbeddingBudget(),
         })
       : undefined,
     rescueEnabled:
