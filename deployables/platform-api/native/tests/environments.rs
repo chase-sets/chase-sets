@@ -27,6 +27,8 @@ const CHANGES: &[&str] = &[
 
 /// The changes only previews make natively.
 const IN_PREVIEWS: &[&str] = &[
+    "POST /api/marketplace/account/purchases/checkout",
+    "POST /api/marketplace/account/purchases/checkout/preview",
     "POST /api/marketplace/account/purchases/{id}/cancel",
     "POST /api/marketplace/account/sales/{id}/cancel",
     "POST /api/marketplace/admin/postage-policies",
