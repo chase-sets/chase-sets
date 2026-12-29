@@ -1,6 +1,7 @@
+import { createHash } from "node:crypto";
 import type { Bench } from "./bench";
 import type { CallerName } from "./callers";
-import type { Ask } from "./compare";
+import { readable, type Answer, type Ask } from "./compare";
 import { parityConfig } from "./config";
 import type { Side } from "./databases";
 import { after, applied, type Subscribed } from "./freshness";
@@ -104,8 +105,15 @@ async function joins(bench: Bench) {
     inventorySize: "under_100",
     source: { pagePath: "/", referrer: "https://example.test/", utmSource: "source-1" },
   };
-  const joined = await compare.same("someone signs up", 201, post("/waitlist", signup), relay);
+  // Each side mints a key of its own.
+  const keyless = {
+    told: ({ text }: Answer) => readable(text.replace(/"answersKey":"[\w-]{32}"/u, '"answersKey":"one"')),
+  };
+  const joined = await compare.same("someone signs up", 201, post("/waitlist", signup), { ...relay, ...keyless });
+  const keyOf = (side: Side) => joined[side].json<{ answersKey: string }>().answersKey;
   if (joined.native.status !== 201) return;
+  const digest = (side: Side) => createHash("sha256").update(keyOf(side)).digest("hex");
+  compare.twins.pair(digest("typescript"), digest("native"));
   const one = joined.native.json<{ id: string }>().id;
   const place = async (when: string) =>
     (await compare.same(`their place ${when}`, 200, elsewhere(at(standing(one), "nobody")))).native;
@@ -123,7 +131,9 @@ async function joins(bench: Bench) {
   expected(bench, "how many there are", known, () => known.json<Row>().totalSignups, people.length + 1);
   const { native: brought } = await compare.same("who brought them", 200, elsewhere(at(standing(host), "nobody")));
   expected(bench, "who brought them", brought, () => brought.json<Row>().referralCount, 5);
-  const quality = post(`/waitlist/${one}/cohort-quality`, { games: ["yu-gi-oh"], hasStoreLink: true });
+  await compare.same("the same address again", 200, post("/waitlist", signup), relay);
+  const quality = (side: Side) =>
+    post(`/waitlist/${one}/cohort-quality`, { answersKey: keyOf(side), games: ["yu-gi-oh"], hasStoreLink: true });
   await compare.same("what they sell", 200, quality);
   await bench.sync();
   for (const path of [`${paths.list}?search=${newcomer}`, paths.list, paths.metrics, paths.campaign])
@@ -260,7 +270,17 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     const rows = await compare.rows(table, on, `SELECT ${row} FROM ${table} row WHERE ${only} ORDER BY ${key}`);
     compare.note(`${table} at all`, rows > 0 ? null : "none");
   }
-  const unspoken = [network, person(1), address(10), crowd, newcomer, checks[0], "shouting", documents.usual];
+  const unspoken = [
+    network,
+    person(1),
+    address(10),
+    crowd,
+    newcomer,
+    checks[0],
+    "shouting",
+    "the-key-of-",
+    documents.usual,
+  ];
   for (const [name, text, word] of [
     ["the logs", hosts.logs(), "HTTP request completed."],
     ["what was exported", hosts.exported(), `/api/${own}${paths.metrics}`],

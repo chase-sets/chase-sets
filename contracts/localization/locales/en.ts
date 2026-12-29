@@ -12168,6 +12168,8 @@ export const englishTranslations = {
   "publicPresence.routes.terms.meta.description": "Read the Chase Sets terms of service for public-site access and marketplace workflows.",
   "publicPresence.routes.terms.meta.title": "Terms | Chase Sets",
   "publicPresence.routes.welcome.meta.title": "You're on the list | Chase Sets",
+  "publicPresence.waitlist.already.description": "This address was already on the early access list, so your place and your answers stay as they were. Joining again doesn't turn on product updates. Access is by invitation.",
+  "publicPresence.waitlist.already.title": "You are already on the list",
   "publicPresence.waitlist.badge": "Early access",
   "publicPresence.waitlist.compactDescription": "Joining the list is free. Access is by invitation.",
   "publicPresence.waitlist.counter.label": "Join {count}+ collectors and sellers already on the list",

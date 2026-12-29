@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import type { ResolvedActor } from "@chase-sets/auth-context";
+import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import {
   createAdminPromoBarRoutes,
   createAdminWaitlistRoutes,
@@ -12,11 +13,12 @@ import {
 import type { PromoBarServices } from "../features/promo-bar/api/runtime";
 import type { PromoBarMessage } from "../features/promo-bar/api/contracts";
 import type { WaitlistServices } from "../features/waitlist/api/runtime";
+import { PublicPresenceDomainError } from "../features/waitlist/domain/common";
 
 function createServices(overrides: Partial<WaitlistServices> = {}) {
   const services = {
     commandHandler: vi.fn() as never,
-    submitWaitlistSignup: vi.fn(async () => ({ signupId: "wls_test", version: 1 })),
+    submitWaitlistSignup: vi.fn(async () => ({ signupId: "wls_test", version: 1, answersKey: "key_test" })),
     provideWaitlistCohortQuality: vi.fn(async () => ({ signupId: "wls_test", version: 2 })),
     provisionReferralLink: vi.fn(async () => ({
       schemaVersion: "referral-link-provisioning/v1" as const,
@@ -195,7 +197,7 @@ const validSignup = {
 
 describe("public presence API", () => {
   it("allows unauthenticated waitlist signup", async () => {
-    const submitWaitlistSignup = vi.fn(async () => ({ signupId: "wls_test", version: 1 }));
+    const submitWaitlistSignup = vi.fn(async () => ({ signupId: "wls_test", version: 1, answersKey: "key_test" }));
     const response = await publicAppFor(createServices({ submitWaitlistSignup })).request("/waitlist", {
       method: "POST",
       headers: {
@@ -206,7 +208,12 @@ describe("public presence API", () => {
     });
 
     expect(response.status).toBe(201);
-    await expect(response.json()).resolves.toEqual({ id: "wls_test", version: 1, status: "joined" });
+    await expect(response.json()).resolves.toEqual({
+      id: "wls_test",
+      version: 1,
+      status: "joined",
+      answersKey: "key_test",
+    });
     expect(submitWaitlistSignup).toHaveBeenCalledWith(
       expect.objectContaining({
         email: "todd@example.com",
@@ -218,6 +225,21 @@ describe("public presence API", () => {
         tenantId: "tnt_public_presence",
       }),
     );
+  });
+
+  it("says an address is already on the list, without a key", async () => {
+    const submitWaitlistSignup = vi.fn(async () => ({ signupId: "wls_test", version: 3, answersKey: null }));
+    const response = await publicAppFor(createServices({ submitWaitlistSignup })).request("/waitlist", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-forwarded-for": "203.0.113.14",
+      },
+      body: JSON.stringify(validSignup),
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ id: "wls_test", version: 3, status: "already-joined" });
   });
 
   it("rejects honeypot submissions", async () => {
@@ -235,7 +257,7 @@ describe("public presence API", () => {
   });
 
   it("accepts a signup without optional marketing consent", async () => {
-    const submitWaitlistSignup = vi.fn(async () => ({ signupId: "wls_test", version: 1 }));
+    const submitWaitlistSignup = vi.fn(async () => ({ signupId: "wls_test", version: 1, answersKey: "key_test" }));
     const app = publicAppFor(createServices({ submitWaitlistSignup }));
     const { marketingConsent: _marketingConsent, ...signupWithoutConsent } = validSignup;
     const response = await app.request("/waitlist", {
@@ -445,8 +467,29 @@ describe("public presence API", () => {
     });
   });
 
+  it.each(["null", "[]", '"text"', "{"])("refuses a wave admission whose body is not an object: %s", async (body) => {
+    const services = createServices();
+    const response = await adminAppFor(services, actorWithPermissions(["public-presence.manage"])).request(
+      "/waitlist/waves/1/admit",
+      { method: "POST", headers: { "Content-Type": "application/json" }, body },
+    );
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({ error: { code: "validation_failed" } });
+    expect(services.admitWave).not.toHaveBeenCalled();
+  });
+
+  it("admits wave 1 without a body, as the runbook calls it", async () => {
+    const services = createServices();
+    const response = await adminAppFor(services, actorWithPermissions(["public-presence.manage"])).request(
+      "/waitlist/waves/1/admit",
+      { method: "POST" },
+    );
+    expect(response.status).toBe(201);
+    expect(services.admitWave).toHaveBeenCalledOnce();
+  });
+
   it("forwards cohort-quality signup fields to submitWaitlistSignup", async () => {
-    const submitWaitlistSignup = vi.fn(async () => ({ signupId: "wls_seller", version: 1 }));
+    const submitWaitlistSignup = vi.fn(async () => ({ signupId: "wls_seller", version: 1, answersKey: "key_test" }));
     const app = publicAppFor(createServices({ submitWaitlistSignup }));
     const response = await app.request("/waitlist", {
       method: "POST",
@@ -486,7 +529,7 @@ describe("public presence API", () => {
         "Content-Type": "application/json",
         "x-forwarded-for": "203.0.113.40",
       },
-      body: JSON.stringify({ games: ["pokemon"] }),
+      body: JSON.stringify({ answersKey: "key_test", games: ["pokemon"] }),
     });
 
     expect(response.status).toBe(200);
@@ -494,9 +537,86 @@ describe("public presence API", () => {
     // Individual save: only the games field travels; inventory/store fields
     // must stay absent so the domain leaves them untouched.
     expect(provideWaitlistCohortQuality).toHaveBeenCalledWith(
-      { signupId: "wls_public", games: ["pokemon"] },
+      { signupId: "wls_public", answersKey: "key_test", games: ["pokemon"] },
       expect.anything(),
     );
+  });
+
+  it.each([{}, { answersKey: 7 }])("reads a key that is not text as none: %j", async (key) => {
+    const provideWaitlistCohortQuality = vi.fn(async () => ({ signupId: "wls_public", version: 2 }));
+    await publicAppFor(createServices({ provideWaitlistCohortQuality })).request(
+      "/waitlist/wls_public/cohort-quality",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-forwarded-for": "203.0.113.41",
+        },
+        body: JSON.stringify({ ...key, games: ["pokemon"] }),
+      },
+    );
+
+    expect(provideWaitlistCohortQuality).toHaveBeenCalledWith(
+      { signupId: "wls_public", answersKey: null, games: ["pokemon"] },
+      expect.anything(),
+    );
+  });
+
+  it.each(['"text"', "7", "true", "null", "[]", "{"])("refuses a body that is not an object: %s", async (body) => {
+    const services = createServices();
+    const app = publicAppFor(services);
+    for (const path of ["/waitlist", "/waitlist/wls_public/cohort-quality"]) {
+      const response = await app.request(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-forwarded-for": "203.0.113.42" },
+        body,
+      });
+      expect(response.status, path).toBe(400);
+      await expect(response.json()).resolves.toMatchObject({ error: { code: "validation_failed" } });
+    }
+    expect(services.submitWaitlistSignup).not.toHaveBeenCalled();
+    expect(services.provideWaitlistCohortQuality).not.toHaveBeenCalled();
+  });
+
+  it("answers a failure of its own without the driver's words, and a refusal with its reason", async () => {
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const driver = async (): Promise<never> => {
+      throw new Error("connect ECONNREFUSED 10.0.0.4:5432");
+    };
+    const refusal = async (): Promise<never> => {
+      throw new PublicPresenceDomainError("A reason to show.");
+    };
+    const post = (app: Hono<PublicPresenceApiEnv>, path: string) => {
+      app.onError(errorHandler);
+      return app.request(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-forwarded-for": "203.0.113.43" },
+        body: JSON.stringify(validSignup),
+      });
+    };
+    const answers = (fails: () => Promise<never>) => {
+      const services = createServices({
+        submitWaitlistSignup: fails,
+        provideWaitlistCohortQuality: fails,
+        admitWave: fails,
+      });
+      return Promise.all([
+        post(publicAppFor(services), "/waitlist"),
+        post(publicAppFor(services), "/waitlist/wls_public/cohort-quality"),
+        post(adminAppFor(services, actorWithPermissions(["public-presence.manage"])), "/waitlist/waves/1/admit"),
+      ]);
+    };
+
+    for (const response of await answers(driver)) {
+      expect(response.status).toBe(500);
+      await expect(response.text()).resolves.not.toContain("ECONNREFUSED");
+    }
+    const refused = await answers(refusal);
+    expect(refused.map((response) => response.status)).toEqual([400, 400, 409]);
+    for (const response of refused) {
+      await expect(response.json()).resolves.toMatchObject({ error: { message: "A reason to show." } });
+    }
+    quiet.mockRestore();
   });
 
   it("rejects a cohort-quality save for a malformed signup id", async () => {
@@ -529,7 +649,7 @@ describe("public presence API", () => {
   });
 
   it("attributes a signup submitted with a referral code", async () => {
-    const submitWaitlistSignup = vi.fn(async () => ({ signupId: "wls_referred", version: 1 }));
+    const submitWaitlistSignup = vi.fn(async () => ({ signupId: "wls_referred", version: 1, answersKey: "key_test" }));
     const app = publicAppFor(createServices({ submitWaitlistSignup }));
     const response = await app.request("/waitlist", {
       method: "POST",
