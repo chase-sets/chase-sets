@@ -463,12 +463,12 @@ impl Routes {
             }
             DRAFT | CLAIM => return self.draft(rule, call).await,
             PREVIEW => {
-                let account = &call.signed_in()?.account_id;
-                return previews::listing(&self.terms, account, call.body).await;
+                let account = call.signed_in()?.account_id.clone();
+                return previews::listing(&self.terms, &account, call.body).await;
             }
             READINESS => {
-                let account = &call.signed_in()?.account_id;
-                return previews::readiness(db, account, call.body).await;
+                let account = call.signed_in()?.account_id.clone();
+                return previews::readiness(db, &account, call.body).await;
             }
             STANDARD => {
                 let wait = self.quoted.limited(&self.limits, &call.address()).await;

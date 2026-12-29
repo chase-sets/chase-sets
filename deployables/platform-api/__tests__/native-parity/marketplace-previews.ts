@@ -218,10 +218,9 @@ export async function knownByIdentity(bench: Bench) {
   await quote("a seller told of without a kind", 500, "stranger");
   // What Commercial Terms knows comes first.
   await held(bench, [schedule(1)]);
-  const { schedule_id } = { schedule_id: id("pol", 101) };
   says(bench, "a seller both know", await quote("a seller both know", 200, "owner"), {
     account_type: "personal",
-    schedule_id,
+    schedule_id: id("pol", 101),
   });
 }
 
