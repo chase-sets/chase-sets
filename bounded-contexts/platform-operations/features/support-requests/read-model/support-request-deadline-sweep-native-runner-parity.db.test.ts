@@ -136,9 +136,9 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   // Platform Operations' whole deployed schema, its migrations included.
   for (const target of [native, inc]) await bootstrapContextDatabase(platformOperations, target);
   for (const c of [control, otherControl]) await c.query(platformControlPlaneSchemaSql);
-  // The sweep reads the projected pages and appends to the cases' streams. It
+  // The sweep reads the projected pages and return labels and appends to the cases' streams. It
   // writes no projected row.
-  await native.query(`GRANT SELECT ON support_request_pages TO support_deadlines_target_writer;
+  await native.query(`GRANT SELECT ON support_request_pages,support_return_label_sources TO support_deadlines_target_writer;
         GRANT SELECT,INSERT ON event_store_events TO support_deadlines_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_store_streams TO support_deadlines_target_writer;
         GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO support_deadlines_target_writer`);
@@ -200,8 +200,12 @@ async function leased<T>(
 
 const all = async (db: PgQueryable, sql: string, values: readonly unknown[] = []) =>
   (await db.query<Record<string, unknown>>(sql, values)).rows;
-const stampSql =
-  "COALESCE(payload->>'escalatedAt',payload->>'remindedAt',payload->>'closedAt',payload->>'releasedAt',payload#>>'{resolution,resolvedAt}')";
+// A return's window of 120 hours starts at the delivery, or at the pass's own
+// time when that is known too late.
+const lateSql =
+  "COALESCE((payload->>'returnRefundReleaseDueAt')::timestamptz-interval '120 hours'<>(payload->>'deliveredAt')::timestamptz,false)";
+const stampSql = `COALESCE(payload->>'escalatedAt',payload->>'remindedAt',payload->>'closedAt',payload->>'releasedAt',payload#>>'{resolution,resolvedAt}',
+  CASE WHEN ${lateSql} THEN to_char(((payload->>'returnRefundReleaseDueAt')::timestamptz-interval '120 hours') AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END)`;
 // Every column of the target's events but their ids and times. The sweep stamps
 // what it appends with its own time, which must be recent.
 const events = (db: PgQueryable) =>
@@ -209,10 +213,11 @@ const events = (db: PgQueryable) =>
     db,
     `SELECT stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,
         (CASE WHEN performed_by_user_id<>'usr_identity_system' THEN payload
-          ELSE payload-'escalatedAt'-'remindedAt'-'closedAt'-'releasedAt'-'autoCloseDueAt'#-'{resolution,resolvedAt}' END)::text AS payload,
+          ELSE payload-'escalatedAt'-'remindedAt'-'closedAt'-'releasedAt'-'autoCloseDueAt'
+          -CASE WHEN ${lateSql} THEN 'returnRefundReleaseDueAt' ELSE '' END#-'{resolution,resolvedAt}' END)::text AS payload,
         metadata::text AS metadata,performed_by_user_id,for_account_id,trace_id,span_id,parent_span_id,trace_state,
         event_id ~ '^evt_(seed_\\d+|moved_\\d+|[0-9A-HJKMNP-TV-Z]{26})$' AS minted,occurred_at=recorded_at AS one_time,
-        performed_by_user_id<>'usr_identity_system' OR (stamp ~ '^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$'
+        performed_by_user_id<>'usr_identity_system' OR (event_type='support.support-request.return-delivered' AND stamp IS NULL) OR (stamp ~ '^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$'
           AND stamp::timestamptz BETWEEN recorded_at-interval '1 minute' AND recorded_at
           AND COALESCE((payload->>'autoCloseDueAt')::timestamptz=stamp::timestamptz+interval '168 hours',true)) AS stamped,
         recorded_at BETWEEN now()-interval '10 minutes' AND now()+interval '1 minute' AS recent
@@ -315,7 +320,7 @@ async function withProbe(
 
 const config = configuration();
 it.skipIf(!config)(
-  "resolves, reminds, escalates, closes and releases support requests natively with the incumbent's due rows, appended events, stream heads, refusals, failures, wakes and handback",
+  "resolves, reminds, escalates, closes, starts return windows and releases support requests natively with the incumbent's due rows, appended events, stream heads, refusals, failures, wakes and handback",
   async () => {
     if (!config) throw new Error("missing support request deadline sweep fixture");
     const pools = createMultiContextTestPools({ admin: config.url.href });
@@ -457,6 +462,87 @@ it.skipIf(!config)(
         await resolve(id, hours, resolutionType);
       };
 
+      // A remedy's terms, with or without the platform's coverage.
+      const terms = (id: string, covered = true) =>
+        normalizeRemedyAuthorization(
+          ("sup_" + id) as never,
+          {
+            type: "AuthorizeSupportRemedy",
+            remedyId: "rmd_1",
+            coverageId: covered ? "cov_1" : null,
+            remedy: { kind: "partial-refund", amount: "6.00", currencyCode: "usd" },
+            allocation: {
+              sellerFundedAmount: covered ? "0.00" : "6.00",
+              platformFundedAmount: covered ? "6.00" : "0.00",
+              currencyCode: "usd",
+              fundingKind: covered ? "platform-funded" : "seller-funded",
+            },
+            returnDirective: "no-return",
+            refundTrigger: "immediate",
+            policyVersion: "coverage-2026-07",
+            reasonCode: "goodwill",
+            idempotencyKey: "authorize-1",
+            authorizedAt: ago(170),
+          } as never,
+        );
+      // A proposal waits for its coverage, or for an approval where it has none to wait for.
+      const propose = (id: string, covered = true) =>
+        act(id, {
+          type: "ProposeSupportRemedy",
+          terms: terms(id, covered),
+          proposedByAccountId: "acc_op",
+          permissionUsed: "support.remedies.propose",
+          rationale: "Support found for the buyer.",
+          evidenceReferences: ["review-1"],
+          reservationExpiresAt: null,
+          requiredApprovalCount: 1,
+          requiresElevatedApproval: false,
+          returnOverrideUsed: false,
+          returnExceptionReasonCode: null,
+        });
+      const approve = (id: string) =>
+        stored(id, fact("remedy-approved"), {
+          remedyId: "rmd_1",
+          approval: {
+            approvedByAccountId: "acc_op_2",
+            permissionUsed: "support.remedies.approve",
+            reasonCode: "goodwill",
+            rationale: "Agreed.",
+            evidenceReferences: ["review-1"],
+            idempotencyKey: "approve-1",
+            approvedAt: ago(1),
+          },
+        });
+      const cover = (id: string, outcome: "satisfied" | "failed-terminal") =>
+        stored(id, fact("remedy-effect-recorded"), {
+          remedyId: "rmd_1",
+          coverageId: "cov_1",
+          fact: {
+            effect: "coverage-reservation",
+            outcome,
+            sourceFactType: "settlement.coverage",
+            sourceFactId: "cov_1:" + outcome,
+            idempotencyKey: "cov_1:" + outcome,
+            occurredAt: ago(1),
+            reasonCode: "coverage-answer",
+            refundId: null,
+            amount: null,
+            currencyCode: null,
+            allocation: null,
+          },
+        });
+      const correct = (id: string) =>
+        act(id, {
+          type: "RequestSupportRemedyCorrection",
+          requestedByAccountId: "acc_op",
+          permissionUsed: "support.remedies.propose",
+          reasonCode: "wrong-amount",
+          rationale: "The amount is wrong.",
+          evidenceReferences: ["review-2"],
+          idempotencyKey: "correct-1",
+          requestedAt: ago(1),
+        });
+
       // The worker's projection fills the pages of both targets.
       const project = async () => {
         for (const [db, c] of [
@@ -518,7 +604,9 @@ it.skipIf(!config)(
                   ]
                 : data.deadlineOutcome
                   ? [data.deadlineOutcome.resolutionType ?? "support"]
-                  : [];
+                  : kind === "return-delivered"
+                    ? [data.returnRefundReleaseDueAt ? "in time" : "late"]
+                    : [];
             return [String(data.supportRequestId).slice(4), kind, ...detail].join(" ");
           })
           .join("; ");
@@ -541,7 +629,7 @@ it.skipIf(!config)(
           // One pass gives everything it appends the same time.
           const stamps = await all(
             native,
-            `SELECT DISTINCT ${stampSql} AS stamp FROM event_store_events WHERE global_position>$1::text::bigint`,
+            `SELECT DISTINCT ${stampSql} AS stamp FROM event_store_events WHERE global_position>$1::text::bigint AND ${stampSql} IS NOT NULL`,
             [before?.at],
           );
           expect(stamps.length).toBeLessThanOrEqual(1);
@@ -629,32 +717,7 @@ it.skipIf(!config)(
         await decided("f_remedy_open", 190);
         await decided("f_remedy_done", 180);
         await project();
-        for (const id of ["f_remedy_open", "f_remedy_done"])
-          await stored(
-            id,
-            fact("remedy-authorized.v1"),
-            normalizeRemedyAuthorization(
-              ("sup_" + id) as never,
-              {
-                type: "AuthorizeSupportRemedy",
-                remedyId: "rmd_1",
-                coverageId: "cov_1",
-                remedy: { kind: "partial-refund", amount: "6.00", currencyCode: "usd" },
-                allocation: {
-                  sellerFundedAmount: "0.00",
-                  platformFundedAmount: "6.00",
-                  currencyCode: "usd",
-                  fundingKind: "platform-funded",
-                },
-                returnDirective: "no-return",
-                refundTrigger: "immediate",
-                policyVersion: "coverage-2026-07",
-                reasonCode: "goodwill",
-                idempotencyKey: "authorize-1",
-                authorizedAt: ago(170),
-              } as never,
-            ),
-          );
+        for (const id of ["f_remedy_open", "f_remedy_done"]) await stored(id, fact("remedy-authorized.v1"), terms(id));
         await stored("f_remedy_done", fact("remedy-completed.v1"), {
           remedyId: "rmd_1",
           completedAt: ago(169),
@@ -782,6 +845,98 @@ it.skipIf(!config)(
         await gone();
         console.info("m: a case that left its list meanwhile");
 
+        // A return starts its window once the carrier has delivered it.
+        const labelled = (id: string, at: string, status = "delivered") =>
+          onBoth(
+            `INSERT INTO support_return_label_sources (support_request_id,return_shipment_id,status,label_status,cost_payer,
+              ship_by_deadline_at,return_by_deadline_at,updated_at)
+              VALUES ($1,'rsh_' || $1,$2,'ready','seller',$3::timestamptz,$3::timestamptz,$3::timestamptz)`,
+            ["sup_" + id, status, at],
+          );
+        // PostgreSQL keeps a time to the microsecond, which the worker cuts off.
+        const micros = (hours: number) => ago(hours).replace("Z", "987Z");
+        const returning = async (id: string, hours: number) => {
+          await decided(id, 100, "return-for-refund");
+          await labelled(id, micros(hours));
+        };
+        await returning("n_in_time", 10);
+        await returning("n_day", 23.9);
+        await returning("n_late", 24.1);
+        await returning("n_closed", 9);
+        await act("n_closed", { type: "CloseSupportRequest", closedAt: ago(20) });
+        await returning("n_future", -1);
+        await decided("n_kept", 100);
+        await labelled("n_kept", ago(8));
+        await decided("n_shipped", 100, "return-for-refund");
+        await labelled("n_shipped", ago(8), "in-transit");
+        await labelled("n_unknown", ago(8));
+        await project();
+        await again("n-delivered");
+        await again("n-stale");
+        await project();
+        await again("n-projected");
+        await gone();
+
+        // Its refund goes with a remedy, or with one support is still deciding on.
+        const proposed: Record<string, (id: string) => Promise<void>> = {
+          reserving: (id) => propose(id),
+          reserved: async (id) => {
+            await propose(id);
+            await cover(id, "satisfied");
+          },
+          approving: (id) => propose(id, false),
+          approved: async (id) => {
+            await propose(id, false);
+            await approve(id);
+          },
+          authorized: async (id) => {
+            await propose(id, false);
+            await approve(id);
+            await stored(id, fact("remedy-authorized.v1"), terms(id, false));
+          },
+          rejected: async (id) => {
+            await propose(id);
+            await cover(id, "failed-terminal");
+          },
+          corrected: async (id) => {
+            await propose(id, false);
+            await correct(id);
+          },
+          // An answer stored before the proposal counts once, by its key: the case
+          // still waits for one where its page has it already.
+          foretold: async (id) => {
+            await cover(id, "failed-terminal");
+            await propose(id);
+            await cover(id, "failed-terminal");
+          },
+        };
+        const each = async (tag: string, seen: boolean, start: (id: string) => Promise<void>) => {
+          const ids = Object.keys(proposed).map((state) => `${tag}_${state}`);
+          for (const id of ids) await start(id);
+          if (!seen) await project();
+          for (const [i, move] of Object.values(proposed).entries()) await move(ids[i]!);
+          if (seen) await project();
+        };
+        let hours = 20;
+        await each("p", true, (id) => returning(id, hours--));
+        await again("p-listed");
+        await gone();
+        // Proposed after the page was read: one refusal does not hold up the next.
+        hours = 20;
+        await each("q", false, (id) => returning(id, hours--));
+        await again("q-decided");
+        await gone();
+        // The same while the window runs.
+        hours = 140;
+        await each("r", true, (id) => delivered(id, 150, hours--));
+        await again("r-listed");
+        await gone();
+        hours = 140;
+        await each("s", false, (id) => delivered(id, 150, hours--));
+        await again("s-decided");
+        await gone();
+        console.info("n to s: returns the carrier delivered");
+
         // A host given Platform Operations as a wake context notifies as the
         // incumbent does.
         await open("k");
@@ -867,6 +1022,13 @@ const RECEIPTS = [
   "j-raced=database refused | failed | ",
   "j-again=ran 1 1 1 | processed 1 | j resolved return-for-refund 15.15",
   "m-left=ran 3 3 1 | processed 1 | m_silent resolved return-for-refund 15.15",
+  "n-delivered=ran 4 4 4 | processed 4 | n_late return-delivered late; n_day return-delivered in time; n_in_time return-delivered in time; n_closed return-delivered in time",
+  "n-stale=ran 4 4 0 | processed 0 | ",
+  "n-projected=ran 0 0 0 | processed 0 | ",
+  "p-listed=ran 3 3 2 | processed 2 | p_rejected return-delivered in time; p_corrected return-delivered in time",
+  "q-decided=ran 8 8 2 | processed 2 | q_rejected return-delivered in time; q_corrected return-delivered in time",
+  "r-listed=ran 3 3 2 | processed 2 | r_rejected return-refund-released; r_corrected return-refund-released",
+  "s-decided=ran 8 8 2 | processed 2 | s_rejected return-refund-released; s_corrected return-refund-released",
   "k-woke=ran 1 1 1",
   "l-native=ran 1 1 1",
   "l-incumbent-waits=processed 0",
