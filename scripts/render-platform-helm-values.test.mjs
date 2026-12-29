@@ -869,7 +869,7 @@ describe("render platform Helm values", () => {
     ]);
     expect(new Set(doksProductionNativeProjectionGroups).size).toBe(doksProductionNativeProjectionGroups.length);
     // Staging lists production's groups first, in the same order, with the payment page still in its place among
-    // them, then its own two steps.
+    // them, then its own three steps.
     const stagingShared = doksStagingNativeProjectionGroups.filter((group) => group !== "payment-page");
     expect(doksProductionNativeProjectionGroups).not.toContain("payment-page");
     expect(doksStagingNativeProjectionGroups[doksStagingNativeProjectionGroups.indexOf("policy-payments") - 1]).toBe(
@@ -882,7 +882,11 @@ describe("render platform Helm values", () => {
     expect(stagingShared.slice(doksProductionNativeProjectionGroups.length).join(",")).toBe(
       "item-facts,channel-connect,sync-run,policy-channels,waitlist,policy-presence," +
         "wallets,cart-picture,listing-picture,policy-terms,seller-evidence," +
-        "channel-catalog,channel-stock,channel-listing,channel-state,support-return",
+        "channel-catalog,channel-stock,channel-listing,channel-state,support-return," +
+        "fraud-alert,order-email,payout-email,payment-email,refund-email," +
+        "shipment-email,support-email,waitlist-email,alert-notify," +
+        "hold-reaction,scoring-reaction,moderate-review,moderate-listing," +
+        "moderate-profile,founder-number,founders-window,payout-hold",
     );
     const [stagingList, ...stagingBindings] = doksStagingWorkerNativeGroupsEnv;
     expect(stagingList).toEqual({
