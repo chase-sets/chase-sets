@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { expect, it } from "vitest";
 import {
   composeModuleSchemaSql,
@@ -21,6 +22,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { ProjectionRunContext } from "@chase-sets/event-core/projector";
 import {
   createPostgresEventStore,
+  EVENT_STORE_GLOBAL_APPEND_ADVISORY_LOCK_KEY,
   withPgTransaction,
   type PgQueryable,
   type PgTransactionalPool,
@@ -535,6 +537,41 @@ it.skipIf(!config)(
         await parity();
         console.info("b: handback to the incumbent and back on one fenced target with increasing tokens");
 
+        // A pass waits for an append in progress. One that outlasts the head
+        // read's five seconds ends the pass with nothing recorded, and the next
+        // pass goes on from the same checkpoint.
+        const duringAppend = async (endsAfterMs?: number) => {
+          const append = await pools.admin.connect();
+          try {
+            await append.query("BEGIN");
+            await append.query("SELECT pg_advisory_xact_lock_shared($1::bigint)", [
+              EVENT_STORE_GLOBAL_APPEND_ADVISORY_LOCK_KEY,
+            ]);
+            const startedAt = performance.now();
+            const passing = probe();
+            if (endsAfterMs !== undefined) {
+              await delay(endsAfterMs);
+              await append.query("COMMIT");
+            }
+            return { receipt: await passing, ms: performance.now() - startedAt };
+          } finally {
+            await append.query("ROLLBACK");
+            append.release();
+          }
+        };
+        const stored = await checkpoint(native);
+        const longest = await duringAppend();
+        note("h-long-append", longest.receipt);
+        expect(longest.ms).toBeGreaterThan(5_000);
+        expect(await checkpoint(native)).toEqual(stored);
+        await parity();
+        const shorter = await duringAppend(2_000);
+        note("h-short-append", shorter.receipt);
+        expect(shorter.ms).toBeGreaterThan(2_000);
+        expect(await checkpoint(native)).toMatchObject({ pos: stored!.pos, marker: stored!.marker });
+        await parity();
+        console.info(`h: an append in progress held a pass for ${Math.round(longest.ms)} ms`);
+
         // A lost recovery marker makes the native step replay over the kept
         // rows (replay-only clears no table) and settle revision 1, as the
         // incumbent's own sync does on its target. The replay converges on
@@ -624,6 +661,8 @@ it.skipIf(!config)(
         "a=applied 15 13",
         "b-incumbent=1",
         "b-native=applied 17 1",
+        "h-long-append=pass refused",
+        "h-short-append=applied 17 0",
         "f-steps=reset,completed",
         "f-incumbent=completed",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
