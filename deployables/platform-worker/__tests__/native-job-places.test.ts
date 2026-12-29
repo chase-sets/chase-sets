@@ -153,6 +153,34 @@ describe("what a lane of durable work asks before it takes the host", () => {
     );
   });
 
+  it("asks for no pass of a job that waits for one of its units, where its lane says so", () => {
+    const { backoff, ...units } = { table: "example_units", kinds: ["c"], backoff: true } as const;
+    const open = "(unit.state = 'queued' OR (unit.state = 'running' AND unit.claimed_until <= now()))";
+    const [always, waits] = [units, { ...units, backoff }].map((asked) =>
+      durableLaneWork(LANE, { jobs: "example_jobs", units: asked }),
+    );
+    expect(waits).toBe(
+      always!.replace(
+        open,
+        `(${open} AND (job.status = 'queued' OR unit.job_id NOT IN (SELECT job_id FROM example_units` +
+          " WHERE state = 'queued' AND attempt_count > 0 AND updated_at > now()" +
+          " - LEAST(60000, 1000 * power(2, LEAST(attempt_count - 1, 10))) * interval '1 millisecond')))",
+      ),
+    );
+    // The host's own claim, and how long it has a unit wait.
+    const host = (file: string) =>
+      readFileSync(new URL(`../../../infrastructure/platform-runtime/native/src/${file}.rs`, import.meta.url), "utf8")
+        .replace(/\s+/gu, " ")
+        .replace(/ \)/gu, ")");
+    const claim = host("durable_job_work_units");
+    expect(claim).toContain(
+      "WHERE state = 'queued' AND attempt_count > 0 AND updated_at > now() - (LEAST($3::numeric," +
+        " $2::numeric * power(2::numeric, LEAST(attempt_count - 1, 10)))::integer::text || ' milliseconds')::interval",
+    );
+    expect(claim).toContain("AND (job.status = 'queued' OR waiting.job_id IS NULL)");
+    expect(host("durable_job_acquire")).toContain("fn default() -> Self { Self::new(10, 1_000, 60_000) }");
+  });
+
   it("finds what the stores' own claims would", () => {
     const flat = (text: string) => text.replace(/\s+/gu, "");
     const store = (name: string) =>
