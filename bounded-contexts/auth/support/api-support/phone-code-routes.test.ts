@@ -271,7 +271,7 @@ describe("phone code auth routes", () => {
         hashSecret: vi.fn((value: string) => `hashed:${value}`),
       },
       identity: {
-        getUserByPhone: vi.fn(async () => ({ user_id: "usr_existing" })),
+        getUserByPhone: vi.fn(async () => ({ user_id: "usr_existing", status: "active" })),
       },
       registrationAdmission: {
         mode: "open",
@@ -495,7 +495,7 @@ describe("phone code auth routes", () => {
       },
       identity: {
         getUserByPhone: vi.fn(async () => null),
-        getUser: vi.fn(async () => ({ user_id: "usr_existing", auth_methods: ["sms-code"] })),
+        getUser: vi.fn(async () => ({ user_id: "usr_existing", status: "active", auth_methods: ["sms-code"] })),
       },
       registrationAdmission: {
         mode: "open",

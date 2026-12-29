@@ -650,38 +650,6 @@ export function classifySqlExecutionSurface({ repoRoot, files }) {
   };
 }
 
-export function exceptionalSqlPartition(files, result) {
-  const expected = files.map(normalizeRepoPath).sort();
-  const actual = result.modules.map((module) => module.file);
-  if (
-    new Set(expected).size !== expected.length ||
-    new Set(actual).size !== actual.length ||
-    actual.length !== expected.length ||
-    actual.some((file, index) => file !== expected[index]) ||
-    result.modules.some((module) => !["sql-executing", "unprovable-form", "not-sql"].includes(module.outcome))
-  ) {
-    throw new SqlExecutionGuardError(
-      "SQL_PARTITION_INCOMPLETE",
-      "tracked SQL module classification is not a closed partition",
-    );
-  }
-  const { count, fileList, fileCounts } = result.unresolvedMemberRoots;
-  if (
-    fileList.some((file) => !expected.includes(file) || !Number.isInteger(fileCounts[file]) || fileCounts[file] < 1) ||
-    Object.keys(fileCounts).length !== fileList.length ||
-    fileList.reduce((sum, file) => sum + fileCounts[file], 0) !== count
-  ) {
-    throw new SqlExecutionGuardError("SQL_PARTITION_UNRESOLVED", "unresolved member-root counts are incomplete");
-  }
-  return {
-    sqlExecuting: result.modules.filter((module) => module.outcome === "sql-executing").map((module) => module.file),
-    unprovableForm: result.modules
-      .filter((module) => module.outcome === "unprovable-form")
-      .map((module) => module.file),
-    unresolvedMemberRoots: { count, fileCounts },
-  };
-}
-
 function parseChangedFilesJson(changedFilesJson) {
   let parsed;
   try {
@@ -758,10 +726,12 @@ export function listNonTestTypeScriptModules(repoRoot, { execGit = execFileSync 
   return tracked.split("\0").filter(Boolean).map(normalizeRepoPath).filter(isGovernedProductionModule).sort();
 }
 
-export function runSqlExecutionSurfaceGuard({ repoRoot, changedFilesJson, execGit } = {}) {
+export function runSqlExecutionSurfaceGuard({ repoRoot, changedFilesJson } = {}) {
+  const candidates =
+    changedFilesJson === undefined
+      ? listNonTestTypeScriptModules(repoRoot)
+      : [...new Set(deriveChangedSqlExecutionFiles({ repoRoot, changedFilesJson }))];
   // Deleted paths and rename sources have no working-tree module to classify.
-  const files = [...new Set(deriveChangedSqlExecutionFiles({ repoRoot, changedFilesJson, execGit }))].filter((file) =>
-    existsSync(path.join(repoRoot, ...file.split("/"))),
-  );
+  const files = candidates.filter((file) => existsSync(path.join(repoRoot, ...file.split("/"))));
   return classifySqlExecutionSurface({ repoRoot, files });
 }

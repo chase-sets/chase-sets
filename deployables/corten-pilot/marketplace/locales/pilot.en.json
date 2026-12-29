@@ -1519,7 +1519,12 @@
     "open_for": "Open {buyer}'s offer for {title}",
     "rating": "{rating} out of 5 from {reviews} reviews",
     "new_buyer": "New",
-    "seller_terms": "Seller terms"
+    "seller_terms": "Seller terms",
+    "limit_title": "You're at your open order limit",
+    "limit": "Your limit is {limit}. You can't take another order until you ship one or raise the limit.",
+    "limit_next": "Ship an order or raise your limit first. Then add this offer to your Sell List to review the final fees and what you get.",
+    "limit_change": "Change the limit",
+    "limit_badge": "At your order limit"
   },
   "sell_list": {
     "one_photo": "Choose one photo to add.",

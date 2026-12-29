@@ -58,6 +58,59 @@ it.each([
   expect(commandHandler).toHaveBeenCalledTimes(status === 201 ? 1 : 0);
 });
 
+describe("adding a contact method", () => {
+  const admin: ResolvedActor = {
+    ...actor,
+    roleKey: "platform-admin",
+    permissions: ROLE_PERMISSIONS["platform-admin"],
+  };
+  const otherId = "usr_01ARZ3NDEKTSV4RRFFQ69G5FAW";
+  const add = (contactMethodType: string, value: string) => ({
+    path: `/users/${userId}/contact-methods`,
+    body: { contactMethodId: "ctm_01ARZ3NDEKTSV4RRFFQ69G5FAV", contactMethodType, value },
+  });
+  const create = {
+    path: "/users",
+    body: { userId: "usr_synthetic_new", displayName: "Synthetic user", primaryEmail: "held@example.test" },
+  };
+
+  async function send(holderId: string | null, { path, body }: { path: string; body: object }) {
+    const commandHandler = vi.fn(async () => ({ version: 2, state: { status: "active" } }));
+    const holder = vi.fn(async () => (holderId ? { user_id: holderId, display_name: "Somebody Else" } : null));
+    const app = buildApp(
+      { commandHandler: commandHandler as never, getUserByEmail: holder as never, getUserByPhone: holder as never },
+      undefined,
+      admin,
+    );
+    const response = await app.request(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return { response, commandHandler, holder };
+  }
+
+  it.each([
+    ["an email", add("email", "held@example.test"), "held@example.test"],
+    ["a phone number", add("phone", "+15555550100"), "+15555550100"],
+    ["a new user's email", create, "held@example.test"],
+  ] as const)("answers a conflict for %s another user has, without naming them", async (_what, request, value) => {
+    const { response, commandHandler, holder } = await send(otherId, request);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      error: { code: "contact_method_in_use", message: "Another user already has this contact method." },
+    });
+    expect(holder).toHaveBeenCalledExactlyOnceWith(value);
+    expect(commandHandler).not.toHaveBeenCalled();
+  });
+
+  it.each([null, userId])("adds one that nobody else has (holder %s)", async (holderId) => {
+    const { response, commandHandler } = await send(holderId, add("email", "free@example.test"));
+    expect(response.status).toBe(200);
+    expect(commandHandler).toHaveBeenCalledOnce();
+  });
+});
+
 describe("user API profile update", () => {
   it("refuses a direct update's blank display name with the field that is blank", async () => {
     const commandHandler = vi.fn(async () => {

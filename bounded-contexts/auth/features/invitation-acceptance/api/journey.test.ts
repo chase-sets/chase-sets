@@ -103,7 +103,8 @@ function fixture(
     pool: { query, connect: async () => ({ query, release: vi.fn() }) },
     pendingRegistrationLocks: { query: lockQuery, connect: async () => ({ query: lockQuery, release: lockRelease }) },
     identity: {
-      getUserByEmail: async () => (existing ? { user_id: userId } : null),
+      getUser: async () => (existing ? { user_id: userId, status: "active" } : null),
+      getUserByEmail: async () => (existing ? { user_id: userId, status: "active" } : null),
       normalizeEmail: (email: string) => email.trim().toLowerCase(),
     },
     auth: {

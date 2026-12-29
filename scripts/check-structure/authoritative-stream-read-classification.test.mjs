@@ -101,6 +101,7 @@ describe("authoritative-stream-read-classification-acceptance-control", () => {
       ["bounded-contexts/checkout/features/command-attempts/api/sell-list-attempt.test-support.ts", "CANONICAL"],
       ["bounded-contexts/fulfillment/features/channel-fulfillment/api/pick-session.ts", "CANONICAL"],
       ["bounded-contexts/fulfillment/features/seller-checkout-readiness/api/test-support.ts", "CANONICAL"],
+      ["bounded-contexts/fulfillment/features/shipments/domain/mutation-attempt.ts", "CANONICAL"],
       ["bounded-contexts/identity/api.ts", "CANONICAL"],
       ["bounded-contexts/identity/features/account-capabilities/api/assignment-contract.test-support.ts", "CANONICAL"],
       ["bounded-contexts/identity/features/account-capabilities/api/assignment-contract.test-support.ts", "CANONICAL"],

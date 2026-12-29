@@ -3,8 +3,9 @@ import { createId, parseStrictTypedUlid } from "@chase-sets/primitives/typed-ids
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { Hono } from "hono";
 import type { FulfillmentApiEnv } from "../../../api";
-import { FulfillmentDomainError } from "../domain/common";
+import { isFulfillmentRefusal } from "../domain/common";
 import type { ReturnIntakeDiscrepancy, ReturnIntakeEvidenceAttachment } from "../domain/facility-intake";
+import { ReturnIntakeEvidenceError } from "./evidence";
 import type { FulfillmentReturnShipmentServices } from "./runtime";
 import { unidentifiedReturnPackageStreamId } from "./runtime";
 
@@ -41,8 +42,14 @@ function isConcurrencyConflict(error: unknown): boolean {
   return (error as { code?: string }).code === "concurrency_conflict";
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "Return intake request failed.";
+/** Answers a refusal in its own words. Anything else is a failure, which the shared handler logs and answers. */
+function refusalResponse(error: unknown, code: string, status: 400 | 409 = 400) {
+  if (isConcurrencyConflict(error)) return jsonError("stale_intake", (error as Error).message, 409);
+  if (error instanceof ReturnIntakeEvidenceError) {
+    return jsonError(code, error.message, error.code === "storage-unavailable" ? 503 : status);
+  }
+  if (isFulfillmentRefusal(error)) return jsonError(code, error.message, status);
+  throw error;
 }
 
 /** The id a form gives its package, a new one when it gives none, or null when it is not one. */
@@ -86,13 +93,13 @@ export function createReturnIntakeRoutes(services: FulfillmentReturnShipmentServ
   app.post("/evidence", async (c) => {
     const access = requireIntakeAccess(c, "return-intake.manage");
     if (access.response) return access.response;
+    const formData = await c.req.formData().catch(() => null);
+    const facilityId = requiredFacilityId(formData?.get("facilityId"));
+    const file = formData?.get("evidence");
+    if (!facilityId || !(file instanceof File)) {
+      return jsonError("validation_failed", "Facility and evidence file are required.", 400);
+    }
     try {
-      const formData = await c.req.formData();
-      const facilityId = requiredFacilityId(formData.get("facilityId"));
-      const file = formData.get("evidence");
-      if (!facilityId || !(file instanceof File)) {
-        return jsonError("validation_failed", "Facility and evidence file are required.", 400);
-      }
       const attachment = await services.uploadEvidence({
         facilityId,
         uploadedAt: new Date().toISOString(),
@@ -104,12 +111,7 @@ export function createReturnIntakeRoutes(services: FulfillmentReturnShipmentServ
       });
       return c.json({ attachment }, 201);
     } catch (error) {
-      const code = (error as { code?: string }).code;
-      return jsonError(
-        code ?? "evidence_upload_failed",
-        errorMessage(error),
-        code === "storage-unavailable" ? 503 : 400,
-      );
+      return refusalResponse(error, error instanceof ReturnIntakeEvidenceError ? error.code : "evidence_upload_failed");
     }
   });
 
@@ -194,12 +196,7 @@ export function createReturnIntakeRoutes(services: FulfillmentReturnShipmentServ
         ),
       });
     } catch (error) {
-      const storageUnavailable = (error as { code?: string }).code === "storage-unavailable";
-      return jsonError(
-        isConcurrencyConflict(error) ? "stale_intake" : "intake_failed",
-        errorMessage(error),
-        isConcurrencyConflict(error) ? 409 : storageUnavailable ? 503 : 400,
-      );
+      return refusalResponse(error, "intake_failed");
     }
   });
 
@@ -242,11 +239,7 @@ export function createReturnIntakeRoutes(services: FulfillmentReturnShipmentServ
       });
       return c.json({ returnShipmentId: resolved.shipment.return_shipment_id, version: result.version });
     } catch (error) {
-      return jsonError(
-        isConcurrencyConflict(error) ? "stale_intake" : "correction_failed",
-        errorMessage(error),
-        isConcurrencyConflict(error) ? 409 : 400,
-      );
+      return refusalResponse(error, "correction_failed");
     }
   });
 
@@ -291,11 +284,7 @@ export function createReturnIntakeRoutes(services: FulfillmentReturnShipmentServ
       });
       return c.json({ unidentifiedPackageId, version: result.version }, 201);
     } catch (error) {
-      return jsonError(
-        "unidentified_package_failed",
-        errorMessage(error),
-        (error as { code?: string }).code === "storage-unavailable" ? 503 : 400,
-      );
+      return refusalResponse(error, "unidentified_package_failed");
     }
   });
 
@@ -330,9 +319,7 @@ export function createReturnIntakeRoutes(services: FulfillmentReturnShipmentServ
         version: result.version,
       });
     } catch (error) {
-      if (isConcurrencyConflict(error)) return jsonError("stale_intake", errorMessage(error), 409);
-      if (error instanceof FulfillmentDomainError) return jsonError("reconciliation_conflict", error.message, 409);
-      throw error;
+      return refusalResponse(error, "reconciliation_conflict", 409);
     }
   });
 
