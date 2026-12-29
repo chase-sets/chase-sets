@@ -195,7 +195,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME,
             "async function findExistingShipmentIdForOrder(",
             "async function hasActivePaymentFraudReviewHold(",
-            0x60cf_a20c_47cb_9e4e,
+            0xd12d_1b68_9d02_dd24,
         ),
         (
             RUNTIME,
@@ -207,7 +207,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME,
             "    createShipmentForReadyOrder: async",
             "    cancelShipment: async",
-            0xe77c_41bf_0a9c_a47c,
+            0x0509_88fd_83c6_af4e,
         ),
         (
             DOMAIN,
@@ -301,8 +301,9 @@ fn every_statement_is_the_incumbent_text() {
         (&projection, PENDING_PAYMENT_SQL, 1),
         (&projection, CANCELLED_SQL, 1),
         (&projection, READY_SQL, 1),
-        // One statement for each of the two commands.
-        (&runtime, PAGE_SQL, 2),
+        // A ready order asks for its first shipment, and a cancellation for all.
+        (&runtime, SHIPMENT_SQL, 1),
+        (&runtime, SHIPMENTS_SQL, 1),
         (&runtime, ORDER_SQL, 1),
         (&runtime, LINES_SQL, 1),
     ] {
