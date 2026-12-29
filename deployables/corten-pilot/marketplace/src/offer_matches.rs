@@ -33,7 +33,7 @@ use corten::{
     prelude::*,
 };
 use futures_util::StreamExt;
-use platform::{post_write::Surface, realtime::Tick, receipt::Receipt};
+use platform::{post_write::Surface, receipt::Receipt};
 
 use crate::{
     api::{AcceptanceTerms, ApiError, CartWrite, CommandError, OfferMatch, OfferMatchCalls as _, SellerListingList as _},
@@ -132,16 +132,9 @@ pub(crate) async fn live(
     let clock = Clock::of_stream(&req);
     let (t, p): (OfferMatchesMsg, Pilot) = (req.t(), req.t());
     let topic = format!("account:{}:offer-matches", viewer.actor.account_id);
-    let changes = config.platform.caller(&headers, config.proto, None).changes(&[&topic], since.0);
+    let changes = config.platform.caller(&headers, config.proto, None).redraws(&[&topic], since.0);
     let fragments = changes
-        .take_while(|tick| std::future::ready(!matches!(tick, Tick::Refused(_))))
-        .filter_map(|tick| {
-            std::future::ready(match tick {
-                Tick::Changed(cursor, _) => Some(cursor),
-                Tick::Opened(_) | Tick::Refused(_) => None,
-            })
-        })
-        .then(move |cursor| {
+        .then(move |(cursor, _)| {
             let (config, headers) = (config.clone(), headers.clone());
             async move {
                 let caller = config.platform.caller(&headers, config.proto, None);

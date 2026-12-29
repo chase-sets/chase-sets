@@ -42,7 +42,7 @@ use corten::{
     prelude::*,
 };
 use futures_util::StreamExt;
-use platform::{api::Actor, post_write::Surface, realtime::Tick, receipt::Receipt};
+use platform::{api::Actor, post_write::Surface, receipt::Receipt};
 use serde::Deserialize;
 
 use crate::{
@@ -470,16 +470,9 @@ pub(crate) async fn live(
     let (manage, change) = (may_follow(&viewer.actor), may_change(&viewer.actor));
     let (time_away, may_open) = (viewer.actor.can(LISTINGS_VIEW), viewer.actor.can(ORDERS_VIEW));
     let topic = format!("account:{}:offers", viewer.actor.account_id);
-    let changes = config.platform.caller(&headers, config.proto, None).changes(&[&topic], since.0);
+    let changes = config.platform.caller(&headers, config.proto, None).redraws(&[&topic], since.0);
     let fragments = changes
-        .take_while(|tick| std::future::ready(!matches!(tick, Tick::Refused(_))))
-        .filter_map(|tick| {
-            std::future::ready(match tick {
-                Tick::Changed(cursor, _) => Some(cursor),
-                Tick::Opened(_) | Tick::Refused(_) => None,
-            })
-        })
-        .then(move |cursor| {
+        .then(move |(cursor, _)| {
             let (config, headers, place) = (config.clone(), headers.clone(), place.clone());
             async move {
                 let mut offers = match read(&config, &headers, place.status(), None).await {

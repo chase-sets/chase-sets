@@ -33,7 +33,7 @@ use corten::{
     route::Params,
 };
 use futures_util::StreamExt;
-use platform::{realtime::Tick, receipt::Receipt};
+use platform::receipt::Receipt;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -1393,15 +1393,13 @@ pub(crate) async fn live(
     let session = session.as_deref();
     let (t, viewing, address): (ItemMsg, _, _) = (req.t(), Viewing::of(session), Address::read(&raw));
     let topic = format!("item:{id}");
-    let changes = config.platform.caller(&headers, config.proto, None).client(client).changes(&[&topic], since.0);
+    let changes = config.platform.caller(&headers, config.proto, None).client(client).redraws(&[&topic], since.0);
     let mut redraw = MarketRedraw::default();
     let fragments = changes
-        .take_while(|tick| std::future::ready(!matches!(tick, Tick::Refused(_))))
-        .then(move |tick| {
+        .then(move |(cursor, change)| {
             let (config, headers, id, address, viewing) =
                 (config.clone(), headers.clone(), id.clone(), address.clone(), viewing.clone());
             async move {
-                let Tick::Changed(cursor, change) = tick else { return None };
                 let caller = config.platform.caller(&headers, config.proto, None);
                 let mut item = match caller.item(&id).await {
                     Ok(Some(item)) => item,

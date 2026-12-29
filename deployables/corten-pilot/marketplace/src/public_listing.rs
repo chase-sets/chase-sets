@@ -26,7 +26,6 @@ use corten::{
     security::cookie,
 };
 use futures_util::StreamExt;
-use platform::realtime::Tick;
 use serde_json::json;
 
 use crate::{
@@ -115,14 +114,12 @@ pub(crate) async fn live(
     let (t, p): (ListingMsg, Pilot) = (req.t(), req.t());
     let (slug, id) = (route.slug.to_owned(), route.id.to_owned());
     let topic = format!("listing:{id}");
-    let changes = config.platform.caller(&headers, config.proto, None).client(client).changes(&[&topic], since.0);
+    let changes = config.platform.caller(&headers, config.proto, None).client(client).redraws(&[&topic], since.0);
     let mut redraw = crate::items::MarketRedraw::default();
     let fragments = changes
-        .take_while(|tick| std::future::ready(!matches!(tick, Tick::Refused(_))))
-        .then(move |tick| {
+        .then(move |(cursor, change)| {
             let (config, headers, slug, id) = (config.clone(), headers.clone(), slug.clone(), id.clone());
             async move {
-                let Tick::Changed(cursor, change) = tick else { return None };
                 let caller = config.platform.caller(&headers, config.proto, None);
                 let (parts, ends) = match caller.public_listing(&slug).await {
                     Ok(Some(mut listing)) if listing.listing.listing_id == id => {

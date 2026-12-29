@@ -35,7 +35,7 @@ use corten::{
     prelude::*,
 };
 use futures_util::StreamExt;
-use platform::{post_write::Surface, realtime::Tick, receipt::Receipt};
+use platform::{post_write::Surface, receipt::Receipt};
 
 use crate::{
     api::{
@@ -830,16 +830,9 @@ pub(crate) async fn live(
     let (t, p): (SellerListingsMsg, Pilot) = (req.t(), req.t());
     let filters = Filters::read(&place);
     let topic = format!("account:{}:listings", viewer.actor.account_id);
-    let changes = config.platform.caller(&headers, config.proto, None).changes(&[&topic], since.0);
+    let changes = config.platform.caller(&headers, config.proto, None).redraws(&[&topic], since.0);
     let fragments = changes
-        .take_while(|tick| std::future::ready(!matches!(tick, Tick::Refused(_))))
-        .filter_map(|tick| {
-            std::future::ready(match tick {
-                Tick::Changed(cursor, _) => Some(cursor),
-                Tick::Opened(_) | Tick::Refused(_) => None,
-            })
-        })
-        .then(move |cursor| {
+        .then(move |(cursor, _)| {
             let (config, headers, filters) = (config.clone(), headers.clone(), filters.clone());
             async move {
                 let caller = config.platform.caller(&headers, config.proto, None);
