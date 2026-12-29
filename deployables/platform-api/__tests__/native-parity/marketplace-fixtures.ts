@@ -6,6 +6,11 @@ import { noteEvents } from "./freshness";
 import { composeTypeScriptApi } from "./hosts";
 import { seedBatches } from "./marketplace-batches";
 import { seedHistories } from "./marketplace-histories";
+import { seedMetrics } from "./marketplace-metrics";
+import { seedSelectors } from "./marketplace-policies";
+import { seedUnlisted } from "./marketplace-unlisted";
+import { seedAgents, seedOffers } from "./marketplace-offers";
+import { seedReviews } from "./marketplace-reviews";
 import {
   address,
   card,
@@ -413,6 +418,9 @@ async function seedTables(db: PgTransactionalPool) {
           status: "active",
           badges: "{}",
           rating_count_as_seller: 5,
+          average_rating_as_seller: "4.5",
+          rating_count_as_buyer: 8,
+          average_rating_as_buyer: "4.25",
         },
         { account_id: accounts.recovery, display_name: "Away", status: "active" },
       ],
@@ -481,7 +489,13 @@ export async function seedMarketplace(urls: ContextUrls): Promise<Fixture> {
     // After those a read is made to wait for.
     await seedHistories(db);
     await seedBatches(db);
-    return { callers, secrets: [...tokens, ownWords, odd, photoId(1)] };
+    await seedOffers(db);
+    await seedReviews(db);
+    await seedMetrics(db);
+    await seedUnlisted(db);
+    await seedSelectors(db);
+    const agents = await seedAgents(api.pools.identity);
+    return { callers, secrets: [...tokens, ...agents, ownWords, odd, photoId(1)] };
   } finally {
     await api.close();
   }

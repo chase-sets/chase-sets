@@ -5,8 +5,10 @@ import { holding, trap, until, type Caught } from "./collections-failures";
 import { send, type Ask } from "./compare";
 import type { Side } from "./databases";
 import { committing, inserted } from "./identity-attempts";
+import { preset, scoped } from "./pricing-drafts";
 import { dryRuns } from "./pricing-dry-runs";
 import { health } from "./pricing-health";
+import { halt, policies } from "./pricing-policies";
 import { jobPath, recommendation, recommendations } from "./pricing-recommendations";
 import { words } from "./pricing-words";
 
@@ -40,8 +42,16 @@ export async function writers(bench: Bench) {
     ["POST", dismiss, 400],
     ["POST", publish(999), 400],
     ["POST", dryRuns, 400],
+    ["POST", preset, 400],
+    ["POST", scoped, 400],
     ["POST", `${health}/${id("rpp", 999)}/compute`, 404],
     ["POST", `${health}/${id("rpp", 999)}/compare`, 400],
+    ["POST", `${health}/${id("rpp", 999)}/apply-goal`, 400],
+    ["POST", policies, 409],
+    ["POST", halt, 400],
+    ...["revise", "shipping-terms", "pause", "resume", "delete"].map(
+      (what) => ["POST", `${policies}/${id("rpp", 999)}/${what}`, 404] as const,
+    ),
   ]);
 }
 
@@ -441,8 +451,15 @@ const added: Caught = {
 };
 
 /** Kills the host at a write, which is lost or, once it is done with, stored. */
-export async function strike(bench: Bench, name: string, ask: Ask, write: Caught, isStored: boolean) {
-  const native = bench.databases.on("native", "pricing");
+export async function strike(
+  bench: Bench,
+  name: string,
+  ask: Ask,
+  write: Caught,
+  isStored: boolean,
+  context: "pricing" | "marketplace" = "pricing",
+) {
+  const native = bench.databases.on("native", context);
   const undo = await trap(native, !isStored, write);
   await holding(native, async (caught) => {
     const answer = send(bench.native().port, ask).then(

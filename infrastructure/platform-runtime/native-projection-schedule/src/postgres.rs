@@ -510,8 +510,8 @@ const PUBLISH: &str = "WITH current_fence AS (
        RETURNING fencing_token";
 const LEASE_HELD: &str = "SELECT 1 FROM platform_control_leases
        WHERE lease_name = 'projection-group:' || $1 AND expires_at > now()";
-const HELD_BY_OTHER: &str = "SELECT 1 FROM platform_control_leases
-       WHERE lease_name = $1 AND owner_id <> $2 AND expires_at > now()";
+const HELD_BY_OTHER: &str = "SELECT sum(fencing_token)::bigint FROM platform_control_leases
+       WHERE lease_name IN ($1, $2) AND owner_id <> $3 AND expires_at > now()";
 const CLEAR_READINESS: &str = "DELETE FROM platform_projection_checkpoint_readiness
         WHERE checkpoint_key = ANY($1::text[])";
 
@@ -802,8 +802,21 @@ impl Leases for Control<'_> {
         .await
     }
 
-    async fn held_by_other(&self, name: &str, owner: &str) -> Result<bool, Failure> {
-        self.any(HELD_BY_OTHER, &[(&name, Type::TEXT), (&owner, Type::TEXT)])
+    async fn held_by_other(
+        &self,
+        [first, second]: [&str; 2],
+        owner: &str,
+    ) -> Result<Option<i64>, Failure> {
+        let params: [Param<'_>; 3] = [
+            (&first, Type::TEXT),
+            (&second, Type::TEXT),
+            (&owner, Type::TEXT),
+        ];
+        self.pooled
+            .with(STEP_LIMIT, async |client| {
+                let rows = query(client, HELD_BY_OTHER, &params).await?;
+                rows.first().map_or(Ok(None), |row| cell(row, 0))
+            })
             .await
     }
 }

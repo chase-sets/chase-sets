@@ -6,7 +6,6 @@ import type {
   InventoryProducerAdjustmentReason,
 } from "@chase-sets/event-core/public-event-payloads";
 import type { GradedCardDetails } from "../domain/domain";
-import { certificationKeySql, namesOneCard } from "./certified-slabs";
 import type { InventoryHoldRow } from "../../holds/read-model/queries";
 import {
   readStoredSchema,
@@ -451,25 +450,6 @@ export async function listNativeInventoryExportItems(
   return exported;
 }
 
-/** Whether the account already has this slab in stock: one card carries each company's certification number. */
-export async function hasSlabInStock(
-  db: PgQueryable,
-  params: Readonly<{ accountId: string; gradingCompany: string; certificationNumber: string }>,
-) {
-  if (!namesOneCard(params.certificationNumber)) return false;
-  const result = await db.query(
-    `SELECT 1
-     FROM inventory_items AS item
-     WHERE item.account_id = $1
-       AND item.total_quantity > 0
-       AND upper(item.graded_card->>'gradingCompany') = upper($2::text)
-       AND ${certificationKeySql("item.graded_card->>'certificationNumber'")} = ${certificationKeySql("$3::text")}
-     LIMIT 1`,
-    [params.accountId, params.gradingCompany, params.certificationNumber],
-  );
-  return result.rows.length > 0;
-}
-
 export async function getInventoryItem(db: PgQueryable, itemId: string, accountId: string) {
   const result = await db.query<BaseInventoryItemRow>(
     `SELECT
@@ -605,7 +585,8 @@ export async function getInventoryHoldableItem(
 export async function getInventoryItemForListingStock(
   db: PgQueryable,
   params: Readonly<{
-    itemId: string;
+    /** The ids the item can have, the preferred one first. */
+    itemIds: readonly string[];
     accountId: string;
     catalogItemId: string;
     productId: string;
@@ -629,17 +610,17 @@ export async function getInventoryItemForListingStock(
      ) AS active_holds
        ON true
      WHERE item.account_id = $1
-       AND item.item_id = $2
+       AND item.item_id = ANY($2::text[])
        AND item.catalog_catalog_item_id = $3
        AND item.product_id = $4
        AND item.selected_options = $5::jsonb
        AND item.graded_card IS NOT DISTINCT FROM $6::jsonb
        AND item.storage_location_id = $7
-     ORDER BY item.created_at ASC, item.item_id ASC
+     ORDER BY array_position($2::text[], item.item_id)
      LIMIT 1`,
     [
       params.accountId,
-      params.itemId,
+      params.itemIds,
       params.catalogItemId,
       params.productId,
       JSON.stringify(params.selectedOptions),

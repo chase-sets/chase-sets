@@ -62,6 +62,7 @@ export function buildRevisePolicyDocumentCommand<Value>(
 
   return {
     type: "RevisePolicyDocument",
+    policyKey: definition.policyKey,
     status: params.status,
     value,
     effectiveFrom: params.effectiveFrom,

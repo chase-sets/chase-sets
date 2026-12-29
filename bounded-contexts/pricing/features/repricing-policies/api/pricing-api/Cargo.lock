@@ -150,6 +150,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-owner-writes"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+]
+
+[[package]]
 name = "chase-sets-platform-runtime"
 version = "0.1.0"
 dependencies = [
@@ -163,6 +175,7 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-event-store",
+ "chase-sets-owner-writes",
  "chase-sets-platform-runtime",
  "chase-sets-pricing-economics-override-runner",
  "chase-sets-pricing-economics-resolver",
@@ -176,6 +189,7 @@ dependencies = [
  "icu_locale_core",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "tokio-postgres",
  "tracing",

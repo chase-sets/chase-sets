@@ -1,5 +1,6 @@
 import { getApplicableProductSelectionOptions } from "@chase-sets/product-selection";
 import type { ProductDimension, ProductSchema } from "../../../support/client-support/contracts";
+import { DiscoveryDomainError } from "../../../support/runtime-support/domain-error";
 
 type ProductOptionChoice = ProductDimension["allowedOptions"][number];
 
@@ -164,12 +165,12 @@ export function createDiscoveryProductDescriptor(
 }> {
   const catalogItemId = input.catalogItemId.trim();
   if (!catalogItemId) {
-    throw new Error("Catalog item id is required.");
+    throw new DiscoveryDomainError("Catalog item id is required.");
   }
 
   if (!input.productSchema || input.productSchema.dimensions.length === 0) {
     if (input.selection.length > 0) {
-      throw new Error("Selection is not allowed for this catalog item.");
+      throw new DiscoveryDomainError("Selection is not allowed for this catalog item.");
     }
 
     return {
@@ -186,14 +187,14 @@ export function createDiscoveryProductDescriptor(
     findInapplicableSelection(input.productSchema, selections) ??
     findInapplicableSelection(input.productSchema, normalizedSelection);
   if (inapplicable) {
-    throw new Error(
+    throw new DiscoveryDomainError(
       `Selection must use an option for ${inapplicable.dimensionName} that applies to the other options.`,
     );
   }
 
   for (const dimension of getOrderedActiveDimensions(input.productSchema, normalizedSelection)) {
     if (dimension.required && normalizedSelection[dimension.dimensionId] === undefined) {
-      throw new Error(`Selection must include ${dimension.dimensionName}.`);
+      throw new DiscoveryDomainError(`Selection must include ${dimension.dimensionName}.`);
     }
   }
 

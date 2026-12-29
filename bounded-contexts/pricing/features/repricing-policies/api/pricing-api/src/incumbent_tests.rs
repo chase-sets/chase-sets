@@ -3,8 +3,8 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, activity, bulk, dry_runs, health, market, market_pages, policy, recommendations,
-    requests,
+    CONTEXT, activity, bulk, cancel, dry_runs, health, market, market_pages, policy,
+    recommendations, requests, upload,
 };
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
@@ -13,6 +13,7 @@ use serde_json::Value;
 const API: &str = include_str!("../../../../../api.ts");
 const POLICY_ROUTES: &str = include_str!("../../route.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
+const ACTIVATION: &str = include_str!("../../activation.ts");
 const CONFIGURATION: &str = include_str!("../../configuration.ts");
 const SHIPPING_TERMS: &str = include_str!("../../shipping-terms.ts");
 const RECEIPT: &str = include_str!("../../../domain/configuration-receipt.ts");
@@ -79,6 +80,10 @@ const BULK_ROUTES: &str = include_str!("../../../../bulk-reprice-ingestion/api/r
 const BULK_RUNTIME: &str = include_str!("../../../../bulk-reprice-ingestion/api/runtime.ts");
 const BULK_POLICY: &str = include_str!("../../../../bulk-reprice-ingestion/domain/policy.ts");
 const BULK_QUERIES: &str = include_str!("../../../../bulk-reprice-ingestion/read-model/queries.ts");
+const BULK_OUTCOMES: &str = include_str!("../../../../bulk-reprice-ingestion/api/wave-outcomes.ts");
+const BULK_CSV: &str = include_str!("../../../../bulk-reprice-ingestion/domain/csv.ts");
+const SCHEMA: &str = include_str!("../../../read-model/schema.ts");
+const ENGINE_QUERIES: &str = include_str!("../../../../repricing-engine/read-model/queries.ts");
 const JOBS: &str =
     include_str!("../../../../../../../infrastructure/platform-runtime/durable-job-store.ts");
 const WORK_UNITS: &str =
@@ -1027,6 +1032,264 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0xbffd_d5fe_f99b_bd9e,
         ),
+        (
+            POLICY_ROUTES,
+            "  app.post(\"/presets/compile\", async (c) => {",
+            "\n  app.post(\"/\", async (c) => {",
+            0xd62d_0d46_125a_5555,
+        ),
+        (
+            POLICY_ROUTES,
+            "function presetInput(",
+            "",
+            0x91e0_9849_63c2_5f3e,
+        ),
+        (
+            CONTROLS,
+            "export async function previewRepricingScope(",
+            "",
+            0xabf5_1519_722a_b058,
+        ),
+        (
+            SCHEMA,
+            "export function scopeMatchSql(",
+            "\nexport const pricingRepricingHaltSchemaSql",
+            0x90bf_42d9_cf90_509e,
+        ),
+        (
+            ENGINE_QUERIES,
+            "export const repricingCandidateCte =",
+            "\nconst productKeysCte",
+            0xe126_6530_1e74_6b0d,
+        ),
+        (
+            BULK_ROUTES,
+            "function refusalResponse(",
+            "\n}\n",
+            0x754a_ae1e_6675_1557,
+        ),
+        (
+            BULK_ROUTES,
+            "async function parseCreateJobRequest(",
+            "\n}\n",
+            0x47f8_ac24_3f62_996a,
+        ),
+        (
+            BULK_ROUTES,
+            "  app.post(\"/\", async (c) => {",
+            "\n  });\n",
+            0x1535_dd96_1ad9_ae06,
+        ),
+        (
+            BULK_ROUTES,
+            "  app.post(\"/jobs/:jobId/cancel\", async (c) => {",
+            "\n  });\n",
+            0x5627_28ba_d471_2f9c,
+        ),
+        (
+            BULK_RUNTIME,
+            "const BULK_REPRICE_ATTEMPT_KEY =",
+            "\n/** One target attempt per job row",
+            0xa593_313c_8150_ef07,
+        ),
+        (
+            BULK_RUNTIME,
+            "const ACTIVE_JOB_INDEX_NAME =",
+            "\nfunction isEligibleListingStatus(",
+            0xd3b0_51fb_2435_a509,
+        ),
+        (
+            BULK_RUNTIME,
+            "  async function loadInputRows(",
+            "\n  /** An ended job",
+            0xca83_0c03_98aa_1cd1,
+        ),
+        (
+            BULK_RUNTIME,
+            "  async function settleCancelledRows(",
+            "\n  /** The rows of an ended job include",
+            0x3e8e_f2a2_c54c_39aa,
+        ),
+        (
+            BULK_OUTCOMES,
+            "export function storableMoneyOrNull(",
+            "",
+            0x6b77_e4fc_eb11_1bfb,
+        ),
+        (
+            BULK_CSV,
+            "const MONEY_PATTERN =",
+            "\n",
+            0xaf7b_b66c_adc8_9d47,
+        ),
+        (
+            BULK_CSV,
+            "function validateRow(",
+            "\nfunction csvCell(",
+            0x027d_6364_e6a3_68a4,
+        ),
+        (
+            BULK_CSV,
+            "function parseRecords(",
+            "",
+            0x6d95_d91f_85bc_2133,
+        ),
+        (
+            BULK_QUERIES,
+            "export async function upsertBulkRepriceRows(",
+            "\n}\n",
+            0xf5e8_b860_ddca_8b47,
+        ),
+        (
+            BULK_QUERIES,
+            "export async function listSettledBulkRepriceRowNumbers(",
+            "\n}\n",
+            0x59cd_7757_b5ce_b438,
+        ),
+        (
+            BULK_QUERIES,
+            "export async function checkBulkRepriceCreateRateLimit(",
+            "\n}\n",
+            0x9edd_e6cf_827b_94d6,
+        ),
+        (
+            JOBS,
+            "    cancel: async (input) => {",
+            "\n    waitForEvents:",
+            0x6581_8115_5f33_ddf9,
+        ),
+        (
+            POLICY_ROUTES,
+            "  app.onError((error, c) => {",
+            "\n  });\n",
+            0xaf3f_6e24_063b_ac4a,
+        ),
+        (
+            POLICY_ROUTES,
+            "  app.post(\"/halt\", async (c) => {",
+            "\n  });\n",
+            0x7594_03b5_d3f7_5b54,
+        ),
+        (
+            POLICY_ROUTES,
+            "  app.post(\"/\", async (c) => {",
+            "\n  });\n",
+            0xabcb_4e95_6326_7d0f,
+        ),
+        (
+            POLICY_ROUTES,
+            "  app.post(\"/:policyId/shipping-terms\", async (c) => {",
+            "\n}\n",
+            0x8244_ee8c_f245_7801,
+        ),
+        (
+            RUNTIME,
+            "  const policyAggregate = (",
+            "\n  const loadOwnedRepricingPolicy =",
+            0xcda9_f563_f075_b2d9,
+        ),
+        (
+            RUNTIME,
+            "  const requireHaltReleased = (",
+            "\n  });\n",
+            0x4d89_b65d_b0fa_cd01,
+        ),
+        (
+            RUNTIME,
+            "    executeOwnedRepricingPolicy: async ({",
+            "\n    getPolicyConfigurationStatus: async (",
+            0xb64c_01f0_2614_a853,
+        ),
+        (
+            RUNTIME,
+            "    retryPolicyConfiguration: (accountId,",
+            "\n    getBudget:",
+            0xe2f2_c0b4_a5cc_e6ca,
+        ),
+        (
+            ACTIVATION,
+            "  const codec = createPassthroughDomainEventCodec<",
+            "\n}\n",
+            0x5fe7_7515_c0c9_c690,
+        ),
+        (
+            CONFIGURATION,
+            "const sourceIncarnation =",
+            "\ntype RequestRow =",
+            0x31a8_c067_0801_c4b8,
+        ),
+        (
+            CONFIGURATION,
+            "export const repricingStandingKey =",
+            "\nexport async function restoreClosedRepricingStanding(",
+            0xdcf8_80a3_787c_f754,
+        ),
+        (
+            CONFIGURATION,
+            "export function createRepricingConfigurationEpochStore(",
+            "\n  async function head(",
+            0xdff5_5153_8ba5_607d,
+        ),
+        (
+            CONFIGURATION,
+            "const CLEARS_UNSTORABLE =",
+            "\n}\n",
+            0x511d_511f_158e_28d8,
+        ),
+        (
+            CONFIGURATION,
+            "  async function waitingRequest(",
+            "\n  return {\n    captureAccount,",
+            0x0df0_0f01_659a_22cb,
+        ),
+        (
+            CONFIGURATION,
+            "    async retry<State>(",
+            "\n    async status<State>(",
+            0xa459_a7ba_40ff_a8ce,
+        ),
+        (
+            DOMAIN,
+            "function isPolicyBodyUnchanged(",
+            "\n}\n",
+            0xbbaf_e71d_5b2f_038e,
+        ),
+        (
+            DOMAIN,
+            "    case \"ReviseRepricingPolicy\": {",
+            "\nexport const evolveRepricingPolicy:",
+            0x1eba_abef_2bd6_dc74,
+        ),
+        (
+            HALT,
+            "export const decideRepricingHalt:",
+            "\nexport const evolveRepricingHalt:",
+            0x2adb_5001_3e36_412b,
+        ),
+        (
+            SHIPPING_TERMS,
+            "const amount = z",
+            "",
+            0x01ed_48b8_5f57_af31,
+        ),
+        (
+            INTENT,
+            "export function bindGoalAuthoringIntent<",
+            "",
+            0x210d_3b8f_3d19_bf64,
+        ),
+        (
+            HEALTH_ROUTES,
+            "  app.post(\"/:policyId/apply-goal\", async (c) => {",
+            "",
+            0xf51d_c664_784c_debb,
+        ),
+        (
+            HEALTH_SERVICES,
+            "    applyGoal: async (",
+            "\nfunction createRequestScopedEconomicsResolver(",
+            0xaf64_932b_d970_dedd,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -1049,22 +1312,8 @@ const LEFT: [&str; 5] = [
     "/api/marketplace/account/repricing-policies/dry-runs/{dryRunId}/events",
 ];
 
-/// Those that change something, which the TypeScript still answers, and three that work something out.
-const CHANGES_LEFT: [&str; 13] = [
-    "/api/marketplace/account/bulk-reprice",
-    "/api/marketplace/account/bulk-reprice/jobs/{jobId}/cancel",
-    "/api/marketplace/account/economics/resolve",
-    "/api/marketplace/account/pricing-health/{policyId}/apply-goal",
-    "/api/marketplace/account/repricing-policies",
-    "/api/marketplace/account/repricing-policies/halt",
-    "/api/marketplace/account/repricing-policies/presets/compile",
-    "/api/marketplace/account/repricing-policies/scope-preview",
-    "/api/marketplace/account/repricing-policies/{policyId}/delete",
-    "/api/marketplace/account/repricing-policies/{policyId}/pause",
-    "/api/marketplace/account/repricing-policies/{policyId}/resume",
-    "/api/marketplace/account/repricing-policies/{policyId}/revise",
-    "/api/marketplace/account/repricing-policies/{policyId}/shipping-terms",
-];
+/// One that works something out.
+const CHANGES_LEFT: [&str; 1] = ["/api/marketplace/account/economics/resolve"];
 
 /// The function that registers the routes of each part, and the file that has it.
 const PARTS: [(&str, &str); 9] = [
@@ -1270,6 +1519,14 @@ fn a_caller_reads_the_same_words() {
         ),
         ("bulkRepriceIngestion.api.route.forbidden", bulk::FORBIDDEN),
         (
+            "bulkRepriceIngestion.api.route.rate.limited",
+            upload::LIMITED,
+        ),
+        (
+            "bulkRepriceIngestion.api.route.request.failed",
+            upload::UNREAD,
+        ),
+        (
             "bulkRepriceIngestion.api.route.job.not.found",
             bulk::NOT_FOUND,
         ),
@@ -1329,6 +1586,16 @@ fn a_caller_reads_the_same_words() {
         (DRY_RUN_ROUTES, dry_runs::REFUSED),
         (HEALTH_ROUTES, health::UNPARSED),
         (HEALTH_ROUTES, health::ONLY_GOALS),
+        (BULK_RUNTIME, upload::EMPTY),
+        (BULK_RUNTIME, upload::UNNAMED),
+        (BULK_RUNTIME, upload::USED),
+        (BULK_RUNTIME, upload::ACTIVE),
+        (BULK_RUNTIME, upload::QUEUED),
+        (BULK_RUNTIME, cancel::CANCELLED),
+        (BULK_RUNTIME, cancel::CANCELLED_PROGRESS),
+        (BULK_RUNTIME, cancel::CANCELLED_ROW),
+        (BULK_RUNTIME, cancel::NOT_CANCELLED),
+        (BULK_OUTCOMES, cancel::UNCONFIRMED_ROW),
     ] {
         assert_eq!(source.matches(&format!("\"{told}\"")).count(), 1, "{told}");
     }

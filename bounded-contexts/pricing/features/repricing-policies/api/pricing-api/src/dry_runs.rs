@@ -116,18 +116,7 @@ pub async fn request(db: &Pool, maker: &Maker, body: Body) -> Result<Answer, Fai
     };
     let kept = match authored::kept(&given) {
         Ok(kept) => kept,
-        Err(Refused::Told(message)) => {
-            let error = json!({
-                "code": "validation_failed",
-                "message": REFUSED,
-                "details": [{ "message": message }],
-            });
-            return Ok(Answer::new(
-                StatusCode::BAD_REQUEST,
-                json!({ "error": error }),
-            ));
-        }
-        Err(Refused::Unread) => return Ok(invalid()),
+        Err(refused) => return Ok(unkept(refused)),
     };
     match ask(&mut db.session().await?, maker, &kept, replacing).await {
         Ok(run) => Ok(run.map_or_else(missing, |run| Answer::new(StatusCode::ACCEPTED, run))),
@@ -135,6 +124,19 @@ pub async fn request(db: &Pool, maker: &Maker, body: Body) -> Result<Answer, Fai
         Err(DbError::Refused(code)) if code.starts_with("22") => Ok(invalid()),
         Err(error) => Err(error.into()),
     }
+}
+
+/// What is wrong with a body no policy keeps.
+pub fn unkept(refused: Refused) -> Answer {
+    let Refused::Told(message) = refused else {
+        return invalid();
+    };
+    let error = json!({
+        "code": "validation_failed",
+        "message": REFUSED,
+        "details": [{ "message": message }],
+    });
+    Answer::new(StatusCode::BAD_REQUEST, json!({ "error": error }))
 }
 
 /// Has the workers run a body that can be kept, and tells the run: `enqueueDryRun`. None when the

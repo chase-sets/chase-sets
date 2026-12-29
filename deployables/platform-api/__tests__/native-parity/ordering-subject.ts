@@ -5,7 +5,17 @@ export const ordering: Subject = {
   context: "ordering",
   prefix: "marketplace",
   // What it follows: a TypeScript host asks them how far they are.
-  others: ["catalog", "marketplace", "inventory", "fulfillment", "checkout", "payments", "settlement"],
+  others: [
+    "catalog",
+    "marketplace",
+    "inventory",
+    "fulfillment",
+    "checkout",
+    "payments",
+    "settlement",
+    // Whose policy says what an authenticity check costs.
+    "commercial-terms",
+  ],
   grants: {
     ordering: [
       `SELECT ON ordering_order_pages, ordering_order_line_pages, ordering_order_hold_pages,
@@ -22,6 +32,8 @@ export const ordering: Subject = {
         event_store_events, event_subscription_applications, event_subscription_checkpoints`,
     ],
     marketplace: ["SELECT ON event_store_events"],
+    checkout: ["SELECT ON event_store_events"],
+    "commercial-terms": ["SELECT ON platform_policy_documents"],
   },
   seed: seedOrdering,
 };

@@ -4,6 +4,8 @@ import type { ResolvedActor } from "@chase-sets/auth-context";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPlatformFeedbackRoutes, type ExperienceApiEnv } from "../features/platform-feedback/api/http";
 import type { PlatformFeedbackServices } from "../features/platform-feedback/api/runtime";
+import { ExperienceDomainError } from "../features/platform-feedback/domain/common";
+import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 
 const context = {
   tenantId: "tnt_test" as never,
@@ -122,6 +124,45 @@ describe("experience platform feedback API", () => {
       },
       context,
     );
+  });
+
+  it.each([
+    ["POST", "/", "submitPlatformFeedback"],
+    ["POST", "/dismiss", "dismissPrompt"],
+    ["POST", "/pfb_test/review", "markReviewed"],
+    ["POST", "/pfb_test/archive", "archive"],
+    ["POST", "/pfb_test/notes", "recordOperatorNote"],
+    ["POST", "/bulk/review", "bulkMarkReviewed"],
+    ["POST", "/bulk/archive", "bulkArchive"],
+  ] as const)("names its own refusals and not other faults on %s %s", async (method, path, service) => {
+    const answer = async (error: unknown) => {
+      const fail = vi.fn(async () => {
+        throw error;
+      });
+      const app = appFor(createServices({ [service]: fail }), actorWithPermissions(["platform-feedback.manage"]));
+      app.onError(errorHandler);
+      const response = await app.request(path, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ topic: "checkout-payment", workflow: "checkout-payment" }),
+      });
+      expect(fail).toHaveBeenCalledOnce();
+      return { status: response.status, body: await response.text() };
+    };
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const refused = await answer(new ExperienceDomainError("Platform feedback not found."));
+      expect(refused).toMatchObject({ status: 400, body: expect.stringContaining("Platform feedback not found.") });
+
+      const failed = await answer(new Error('relation "experience_pages" does not exist'));
+      expect(failed.status).toBe(500);
+      expect(failed.body).not.toContain("experience_pages");
+
+      const conflict = await answer(Object.assign(new Error("Changed."), { code: "concurrency_conflict" }));
+      expect(conflict.status).toBe(409);
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   it("requires view permission for admin queue, filters, detail, and metrics", async () => {

@@ -32,7 +32,8 @@ registers the group as `order-reserve`, off unless a worker selects it.
   `inventory_mutation_attempts`: one for the request and one for its reservation
   or its hold. A repeated fact finds them and changes nothing.
 - What is available, and whether a cancelled order's hold is still active, is
-  read from the item's and the holds' own streams, not from a read model.
+  read from the item's and the holds' own streams, not from a read model. Why
+  either changed must be text there, and may be blank.
 - An item's stock changes may carry a Channels label in place of the seller's
   tenant, if they name the seller's account. Any other event of an item, and
   every event of a hold, carries the seller's tenant.
@@ -180,6 +181,7 @@ through:
 - the rejections, a retry that is still blocked, and ones that decide once the
   fact or the stock is right, with the fact deferred behind one
 - an item whose history carries a Channels label, and histories where it may not
+- an item and a hold that say no reason for a change
 
 A replay reserves nothing twice: each request finds its receipt, or the
 reservation its own stream already resolved. A request that was never resolved is

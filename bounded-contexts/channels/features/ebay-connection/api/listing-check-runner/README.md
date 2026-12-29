@@ -20,7 +20,9 @@ No transaction is open while eBay is asked.
    reads the seller's inventory and offers, then the listings they made without the Inventory
    API, within the calls the seller's request reserved. What it found is compared with the
    stock here in one transaction, which links what the seller confirmed and records the scan.
-   Listings the seller chose to move to the Inventory API are moved after that commit.
+   Listings the seller chose to move to the Inventory API are moved after that commit, which
+   already says that eBay was asked to. Where eBay refuses some, the scan is recorded again
+   without them.
 2. New listings are claimed for five minutes, up to 100 of one seller, and five are sent at
    once. Each is drafted, read here again, and published only if nothing about it changed. All
    that eBay took are then linked in one transaction.
@@ -39,14 +41,35 @@ looked for first.
 stopped, and `acted` those that came to something. A pass in which one failed is not recorded
 as completed.
 
+## What eBay answers
+
+- A page may count its rows or its pages. The link to the next page shows which, and only its
+  number is read. Ids may be whole numbers.
+- That a SKU has no such offer is an empty list, unless something is linked with that SKU
+  here. Then the check stops, as only a whole list says that an offer is gone.
+- An item with a condition descriptor that has no single readable value is shown and never
+  linked.
+- An offer without a quantity has the item's own. With both, the smaller one counts.
+- A card whose details the Inventory API leaves out, as for a listing made elsewhere and moved,
+  has the condition, grader, grade and certificate that the listing search of the same check
+  gives for the same listing and SKU (`described.rs`). What the Inventory API does say stands. Where
+  the two differ, or the search did not finish, the listing is not linked. One already managed
+  here stays managed.
+- A listing that can't be managed keeps the first reason why in the scan, as `blocker`.
+- A slab eBay names by its certificate is that one card, wherever eBay says that it ships
+  from. Everything else about it still has to agree.
+- A listing has moved when it has an offer id beside a success. It was refused when it has
+  none beside a status from 400 to 499. Any other answer, or none, leaves the move uncertain.
+
 ## When a pass ends early
 
 - A check that was cut off goes on from the offers it had read, unless the seller's inventory
   changed. It starts over at most twice, and is tried three times.
-- eBay is not asked again to move listings when its answer is lost or cannot be recorded. The
-  check ends as `adoption-uncertain`, and the next scan shows what eBay moved. Where the worker
-  died, or the pass was cut off before it could record that, the next try reads eBay again. It
-  ends as `generation-conflict` if that shows a move, and otherwise asks for the same move.
+- eBay is never asked twice for one move. That it is about to be asked is stored first, with
+  the check and in the scan. When its answer is lost, unclear or cannot be recorded, the check
+  ends as `adoption-uncertain`. It ends so too, without asking eBay anything, when another
+  worker of either runtime takes it over after that. The next scan links what eBay did move.
+  A worker that died before it was stored had asked for nothing, and the next try moves them.
 - That a listing is about to be published is stored before eBay is asked. The next pass finds
   the listing on eBay and links it. While eBay may have it without showing it, no other is made.
 - What eBay was told is recorded even where the worker lost the job's lease meanwhile. Nothing
@@ -83,6 +106,9 @@ as completed.
   an answer that is malformed there does not end the check as `incomplete`.
 - A title eBay cut in the middle of a character ends in a replacement character.
 - Offers kept with a check have their members in another order.
+- The incumbent logs which part of eBay's answer stopped a check, left a move uncertain or
+  made a condition unreadable, and which facts of the listings were missing. Nothing is logged
+  here, so only the reasons kept with the check and its listings say it.
 - A host with a commit wake context is told of this job's Channels events. The incumbent tells
   nobody.
 - Requests to eBay have the incumbent's method, address, credentials and body, without the
@@ -93,13 +119,15 @@ as completed.
 `../ebay-listing-checks-native-runner-parity.db.test.ts` runs the job against the incumbent,
 each over its own copy of the deployed Channels and Inventory schemas, with one stand-in for
 eBay on the same machine. After each pass it compares the requests eBay got, the rows and
-events written, the schedule and the commit wakes. It covers matches of every kind, moves,
-changes made while a check reads, eBay's failures, new listings, a setup that is broken and
+events written, the schedule and the commit wakes. It covers matches of every kind, moves
+with clear and unclear answers, moved listings that lack a quantity or a card's details, what
+eBay writes otherwise than it documents, changes made
+while a check reads, eBay's failures, new listings, a setup that is broken and
 graded cards eBay has already.
 For the native job alone it ends the process at each step above, takes its lease away, cuts
 its sessions, locks its rows for longer than a statement waits and keeps eBay silent. It also
-hands a check from one runtime to the other halfway, and runs both at once over the same
-databases.
+hands a check from one runtime to the other halfway, also while eBay is asked for a move, and
+runs both at once over the same databases.
 
 The Channels role needs:
 

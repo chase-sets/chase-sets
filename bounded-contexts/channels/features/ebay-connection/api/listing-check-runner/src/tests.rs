@@ -7,6 +7,7 @@ use tokio::{
 };
 
 mod conditions;
+mod described;
 mod inventory;
 #[cfg(feature = "native-postgres")]
 mod job;
@@ -24,16 +25,21 @@ const PROVIDER_TS: &str = include_str!("../../../../ebay-publication/api/provide
 /// The incumbent's rules this crate has its own copy of, each with the digest of its text
 /// without line breaks and indentation. One that changes has to be read again, and its
 /// change made here.
-const RULES: [(&str, &str, &str); 8] = [
+const RULES: [(&str, &str, &str); 10] = [
     (
         "condition.ts",
         include_str!("../../../domain/condition.ts"),
-        "297fc153f6ac8402bcbcf4ebf63abca258452dd53317ee952774f88dd08ad81f",
+        "0615cb498f71a00753ecf8145e823f2d0da201aa27874979280b6b5d5a394466",
     ),
     (
         "listing-matches.ts",
         include_str!("../../../domain/listing-matches.ts"),
-        "f388c24ce4b6780afbeee2c2922b8e857aaf74cad03d43089200f7916ddc5310",
+        "c2713a9f5e1b64fcec6b25228a15a455efa01d7d834b1a34d0469479f037ac89",
+    ),
+    (
+        "offer-details.ts",
+        include_str!("../../../domain/offer-details.ts"),
+        "80be56f7caa8fb4802002b977802cc180812f3af57ce85aa8d7362f74fd1fc85",
     ),
     (
         "legacy-listings.ts",
@@ -43,12 +49,17 @@ const RULES: [(&str, &str, &str); 8] = [
     (
         "legacy-discovery.ts",
         DISCOVERY_TS,
-        "9e097952f2f3f517aa1d3316315d1c00d002e1e6e4b94e8e8f5d1abe490da10b",
+        "c15934be4855c006479d8d76b774b2a4613ea7ac342cf2d48e09283c41b952aa",
     ),
     (
         "listing-discovery.ts",
         include_str!("../../listing-discovery.ts"),
-        "79fb6441b492ced79bdb01a5a79dce4c289b7e161e5960622740505bd66e0dd0",
+        "688a00f91fbf6d8423d5444cc2a0a40a4aa5eb5e93b6a0c5321bf4cd5b4bfd00",
+    ),
+    (
+        "provider-answers.ts",
+        include_str!("../../provider-answers.ts"),
+        "b7626f099a6deeaec88521aa50d3e9397434e848a3d54aa4e208ff3ba289be29",
     ),
     (
         "new-listing.ts",
@@ -63,7 +74,7 @@ const RULES: [(&str, &str, &str); 8] = [
     (
         "api/listing-matches.ts",
         include_str!("../../listing-matches.ts"),
-        "d98d4ca296c693c77e6d4e4c1c5acf4b89d469374fcb258317691308ba1d4cc3",
+        "44773cb8edea17ce3e2ea103b4c5fc601083b2a49319167dc1798595da7f55fb",
     ),
 ];
 

@@ -53,6 +53,7 @@ import {
   decideInventoryItem,
   evolveInventoryItem,
   initialInventoryItemState,
+  normalizeGradedCardDetails,
   type GradedCardDetails,
   type InventoryItemCommand,
   type InventoryItemEvent,
@@ -60,12 +61,7 @@ import {
 } from "../domain/domain";
 import { buildInventoryItemProjectionHandlers } from "../read-model/projection";
 import { buildInventoryItemLedgerProjectionHandlers } from "../read-model/ledger-projection";
-import {
-  getInventoryItem,
-  getInventoryItemForListingStock,
-  hasSlabInStock,
-  listInventoryItems,
-} from "../read-model/queries";
+import { getInventoryItem, getInventoryItemForListingStock, listInventoryItems } from "../read-model/queries";
 import type { InventoryEnsuredListingStock } from "./contracts";
 import { createStockIntakeServices, type StockIntakeServices } from "./stock-intake";
 
@@ -182,8 +178,10 @@ export type InventoryItemServices = Readonly<{
     context: EventStoreContext,
   ) => Promise<{ itemId: string; version: number; receiptEntryId?: string }>;
   listItems: (params: Parameters<typeof listInventoryItems>[1]) => ReturnType<typeof listInventoryItems>;
-  /** One item's total from its own events, for a caller that can't wait for the stock list to show it. */
-  readCurrentTotal: (params: Readonly<{ accountId: AccountId; itemId: string }>) => Promise<number>;
+  /** One item's stock from its own events, for a caller that can't wait for the stock list to show it. */
+  readCurrentStock: (
+    params: Readonly<{ accountId: AccountId; itemId: string }>,
+  ) => Promise<Readonly<{ totalQuantity: number; certificationNumber: string | null }>>;
   getItem: (
     itemId: string,
     accountId: string,
@@ -310,19 +308,8 @@ export function createInventoryItemRuntime(
           version: existing.version,
         };
       }
-      if (
-        gradedCard?.certificationNumber &&
-        (await hasSlabInStock(deps.db, {
-          accountId: params.accountId,
-          gradingCompany: gradedCard.gradingCompany,
-          certificationNumber: gradedCard.certificationNumber,
-        }))
-      ) {
-        throw new InventoryDomainError(
-          `${gradedCard.gradingCompany} certification number ${gradedCard.certificationNumber} is already in your inventory.`,
-        );
-      }
 
+      // Storing the item refuses a certificate that another item in stock has.
       const result = await commandHandler({
         streamId,
         command: {
@@ -497,10 +484,13 @@ export function createInventoryItemRuntime(
       };
     },
     listItems: (params) => listInventoryItems(deps.db, params),
-    readCurrentTotal: async ({ accountId, itemId }) => {
+    readCurrentStock: async ({ accountId, itemId }) => {
       const { state } = await loadItemStock(repository, itemId);
       if (state.id !== itemId || state.accountId !== accountId) throw new StockHistoryUnreadableError();
-      return state.totalQuantity;
+      return {
+        totalQuantity: state.totalQuantity,
+        certificationNumber: state.gradedCard?.certificationNumber ?? null,
+      };
     },
     getItem: async (itemId, accountId) => {
       const item = await getInventoryItem(deps.db, itemId, accountId);
@@ -534,7 +524,9 @@ export function createInventoryItemRuntime(
       }
 
       // The selection already names the grading company and grade; the certificate is optional, as for an item.
-      const gradedCard = createListingStockGradedCard(graded, params.gradedCard);
+      const evidence = createListingStockGradedCard(graded, params.gradedCard);
+      // As the item stores it, so a later request finds the item by it.
+      const gradedCard = normalizeGradedCardDetails(evidence);
 
       let location = await findDefaultListingStockLocation(params.accountId);
       let createdStorageLocation = false;
@@ -568,15 +560,20 @@ export function createInventoryItemRuntime(
         throw new InventoryDomainError("Listing stock location could not be loaded.");
       }
 
-      const existingItem = await getInventoryItemForListingStock(deps.db, {
-        itemId: createListingStockInventoryItemId({
+      const storageLocationId = location.storage_location_id;
+      const itemIdFor = (card: GradedCardDetails | null) =>
+        createListingStockInventoryItemId({
           accountId: params.accountId,
           catalogItemId: params.catalogItemId,
           productId: catalogVersion.productId,
           selectedOptions: catalogVersion.selection,
-          gradedCard,
-          storageLocationId: location.storage_location_id,
-        }),
+          gradedCard: card,
+          storageLocationId,
+        });
+      const itemId = itemIdFor(gradedCard);
+      const existingItem = await getInventoryItemForListingStock(deps.db, {
+        // Items used to be named after the evidence as it was sent.
+        itemIds: [itemId, itemIdFor(evidence)],
         accountId: params.accountId,
         catalogItemId: params.catalogItemId,
         productId: catalogVersion.productId,
@@ -606,14 +603,6 @@ export function createInventoryItemRuntime(
       }
 
       if (!inventoryItemId) {
-        const itemId = createListingStockInventoryItemId({
-          accountId: params.accountId,
-          catalogItemId: params.catalogItemId,
-          productId: catalogVersion.productId,
-          selectedOptions: catalogVersion.selection,
-          gradedCard,
-          storageLocationId: location.storage_location_id,
-        });
         await child(
           "listing-item",
           "item-create",

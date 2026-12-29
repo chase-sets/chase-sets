@@ -10,16 +10,14 @@ use super::{
 use crate::{
     Keep, Refusal,
     census::{self, Census},
+    described::described,
     matching::{Action, Facts, Scan, Screen, matched},
     moves,
     offers::{self, Before, Checkpoint, Observed},
 };
-use chase_sets_projection_runner::{
-    js,
-    postgres::{
-        Error, Handler,
-        append::{Context, Decided},
-    },
+use chase_sets_projection_runner::postgres::{
+    Error, Handler,
+    append::{Context, Decided},
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -55,7 +53,9 @@ pub(crate) const SAVE: &str = "UPDATE channels_ebay_listing_checks SET checked=$
    restarts=restarts+CASE WHEN $3=0 AND checkpoint IS NOT NULL AND ($5::text)::jsonb->'legacy' IS NULL THEN 1 ELSE 0 END,
    attempts=CASE WHEN checked<$3 THEN 1 ELSE attempts END
    WHERE binding_id=$1 AND lease_id=$2::text::uuid AND due_at>clock_timestamp() RETURNING restarts";
-pub(crate) const EXTEND: &str = "UPDATE channels_ebay_listing_checks SET due_at=least(deadline_at,clock_timestamp()+interval '90 seconds')
+/// It also says that the move was asked for, which nobody who takes the check over asks again.
+pub(crate) const EXTEND: &str = "UPDATE channels_ebay_listing_checks SET fence=$3,request=request||'{\"moving\":true}'::jsonb,
+   due_at=least(deadline_at,clock_timestamp()+interval '90 seconds')
    WHERE binding_id=$1 AND lease_id=$2::text::uuid AND due_at>clock_timestamp() RETURNING binding_id";
 pub(crate) const FINISH: &str = "UPDATE channels_ebay_listing_checks SET state='complete',result=$3::text::jsonb,fence=$4,skus=coalesce($5::text::jsonb,skus),
    request=NULL,checkpoint=NULL,lease_id=NULL
@@ -113,6 +113,8 @@ struct Claim {
     lease: String,
     /// None for what cannot be read, which ends as a check that failed.
     action: Option<Action>,
+    /// A worker went on to ask eBay for the move the seller confirmed.
+    moving: bool,
     context: Option<Context>,
     checkpoint: Option<String>,
     skus: HashMap<String, String>,
@@ -138,8 +140,9 @@ struct Read {
 struct Moving {
     listings: Vec<String>,
     screen: Screen,
+    /// What was found, without these listings among those that eBay was asked to move.
     scan: Scan,
-    /// The version of the seller's scan they were chosen from.
+    /// The version of the seller's scan that says they were asked for.
     version: i64,
     skus: String,
 }
@@ -175,6 +178,10 @@ pub(crate) async fn run(pass: &Pass<'_, '_>) -> Result<bool, Error> {
 }
 
 async fn check(pass: &Pass<'_, '_>, job: &Claim) -> Result<(), Trouble> {
+    // Whoever went on to ask eBay stopped before it could say what eBay answered.
+    if job.moving {
+        return Err(Refusal::AdoptionUncertain.into());
+    }
     if job.restarts >= RESTARTS {
         return Err(Refusal::InventoryChanging.into());
     }
@@ -260,8 +267,10 @@ async fn read(pass: &Pass<'_, '_>, job: &Claim, before: &State) -> Result<Read, 
         } else {
             Census::NeedsAccess
         };
+        let links = before.head.as_ref();
+        let links = links.map_or(&[][..], |head| &head.scan.assigned);
         Ok(Read {
-            offers: found.offers,
+            offers: described(found.offers, &census, &job.connection, links),
             skus: found.skus,
             quantities,
             census,
@@ -387,13 +396,16 @@ async fn compare(
         sales::start(handler, &job.account, link, &since).await?;
     }
     let scan = found.scan;
+    // A move is recorded before it is asked for: its answer may never come, and a listing
+    // that eBay did move could not be linked without this.
+    let asked = scan.moving(&found.adopt);
     let changed = previous.is_none_or(|before| {
         (&before.proof, &before.legacy, &before.adopted)
-            != (&scan.proof, &scan.legacy, &scan.adopted)
+            != (&asked.proof, &asked.legacy, &asked.adopted)
     });
     let mut version = state.head.as_ref().map_or(0, |head| head.version);
     if changed {
-        commit(handler, context, &state.stream, version, &scan).await?;
+        commit(handler, context, &state.stream, version, &asked).await?;
         version += 1;
     }
     let skus: HashMap<&str, &str> = scan
@@ -406,9 +418,10 @@ async fn compare(
         })
         .collect();
     let skus = serde_json::to_string(&skus).map_err(|_| Error::State)?;
+    let fence = state.fence(Some(version))?;
     if !found.adopt.is_empty() {
         // The move comes after this commit, so the check stays held for it.
-        job.extend(handler).await?;
+        job.extend(handler, &fence).await?;
         return Ok(Some(Moving {
             listings: found.adopt,
             screen: found.screen,
@@ -417,7 +430,6 @@ async fn compare(
             skus,
         }));
     }
-    let fence = state.fence(Some(version))?;
     job.finish(handler, &fence, screen, Some(&skus)).await?;
     if !changed {
         job.announce(handler, context).await?;
@@ -437,13 +449,13 @@ async fn moved(
 ) -> Result<(), Stop> {
     let state = state::read(pass, handler, &job.account, &job.connection).await?;
     let mut fence = state.standing()?;
-    if !outcome.moved.is_empty() {
-        // The scan says which listings Chase Sets moved, so that their offers can link
-        // despite the location eBay made for them.
-        let mut scan = moving.scan.clone();
-        scan.adopted.extend(outcome.moved.iter().cloned());
-        js::sort(&mut scan.adopted);
-        scan.adopted.dedup();
+    if !outcome.refused.is_empty() {
+        // eBay did not move these, so the scan stops saying that it was asked to.
+        let scan = moving.scan.moving(&outcome.moved);
+        let adopted = json!(scan.adopted);
+        let mut scan = serde_json::to_value(scan).map_err(|_| Error::State)?;
+        // The incumbent writes the list here even when it is empty.
+        scan["adopted"] = adopted;
         commit(handler, context, &state.stream, moving.version, &scan).await?;
         fence = state.fence(Some(moving.version + 1))?;
     }
@@ -459,7 +471,7 @@ async fn moved(
     });
     job.finish(handler, &fence, screen, Some(&moving.skus))
         .await?;
-    if outcome.moved.is_empty() {
+    if outcome.refused.is_empty() {
         job.announce(handler, context).await?;
     }
     Ok(())
@@ -486,6 +498,7 @@ impl Claim {
             fence: get(row, "fence")?,
             lease: get(row, "lease")?,
             action: serde_json::from_value(request["action"].clone()).ok(),
+            moving: request["moving"] == true,
             context: context(&request["context"]),
             checkpoint: get(row, "checkpoint")?,
             skus: serde_json::from_value(skus).map_err(|_| Error::State)?,
@@ -520,8 +533,11 @@ impl Claim {
         Ok(get(saved, "restarts")?)
     }
 
-    async fn extend(&self, handler: &Handler<'_>) -> Result<(), Stop> {
-        let held = handler.rows(EXTEND, &[&self.binding, &self.lease]).await?;
+    /// Holds it for the move, under the fence of the scan that says so.
+    async fn extend(&self, handler: &Handler<'_>, fence: &str) -> Result<(), Stop> {
+        let held = handler
+            .rows(EXTEND, &[&self.binding, &self.lease, &fence])
+            .await?;
         held.first().ok_or(Refusal::GenerationConflict)?;
         Ok(())
     }

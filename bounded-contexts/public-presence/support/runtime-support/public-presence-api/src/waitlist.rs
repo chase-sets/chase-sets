@@ -21,7 +21,7 @@ pub const REAL: &str = "(SELECT * FROM public_presence_waitlist_signups \
     WHERE NOT (email LIKE 'ops+%@chasesets.com' OR email LIKE 'ops+%@chasesets.test'))";
 
 /// `isSyntheticWaitlistEmail`: a release check signed up with this address.
-fn is_release_check(email: &str) -> bool {
+pub fn is_release_check(email: &str) -> bool {
     let at = ["@chasesets.com", "@chasesets.test"];
     email.starts_with("ops+") && at.iter().any(|domain| email.ends_with(domain))
 }

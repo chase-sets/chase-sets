@@ -1,6 +1,9 @@
 //! The routes themselves: who may call each, and the read behind it. `api.ts` and `route.ts`.
 
-use crate::{NAME, account, batches, evidence, fees, listings, public, supply, targets};
+use crate::{
+    NAME, account, batches, evidence, evidence_policy, fees, gate, listings, metrics,
+    offer_payment, offer_policies, offers, public, reviews, supply, targets, unlisted,
+};
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
     Rule, Setting, Subscription, Waits,
@@ -9,7 +12,7 @@ use chase_sets_event_store::Pool;
 use chase_sets_marketplace_public_gallery::{
     Base, CATALOG_BASE, ENVIRONMENT, PHOTO_BASE, PHOTO_STORAGE, PROFILE,
 };
-use http::Method;
+use http::{Method, StatusCode};
 use std::sync::Arc;
 
 const LISTINGS: &str = "/api/marketplace/account/listings";
@@ -23,34 +26,131 @@ const STOCK: &str = "/api/marketplace/account/listing-inventory";
 const LOCATION: &str = "/api/marketplace/account/supply-locations/exists";
 const AVAILABILITY: &str = "/api/marketplace/account/listing-availability";
 const CAPACITY: &str = "/api/marketplace/account/order-capacity";
+const SUBMITTED: &str = "/api/marketplace/account/offers/submitted";
+const SUBMITTED_ONE: &str = "/api/marketplace/account/offers/submitted/{id}";
+const OFFER: &str = "/api/marketplace/account/offers/public/{id}";
+const MATCHES: &str = "/api/marketplace/account/offers/matches";
+const MATCH: &str = "/api/marketplace/account/offers/matches/{id}";
+const POLICIES: &str = "/api/marketplace/account/offer-policies";
+const POLICY: &str = "/api/marketplace/account/offer-policies/{id}";
+const PAYMENT: &str = "/api/marketplace/account/offer-payment";
 const SUMMARY: &str = "/api/marketplace/products/{productId}/market-summary";
 const OFFERED: &str = "/api/marketplace/products/{productId}/listings";
+const WRITTEN: &str = "/api/marketplace/reviews/written";
+const RECEIVED: &str = "/api/marketplace/reviews/received";
+const OPPORTUNITY: &str = "/api/marketplace/reviews/opportunities/orders/{orderId}";
+const REVIEW: &str = "/api/marketplace/reviews/{id}";
+const RATED: &str = "/api/marketplace/accounts/{accountId}/review-summary";
+const REVIEWS: &str = "/api/marketplace/accounts/{accountId}/reviews";
+const METRICS: &str = "/api/marketplace/account/seller-metrics";
+const CHIPS: &str = "/api/marketplace/accounts/{accountId}/behavioral-metrics-chips";
+const UNLISTED: &str = "/api/marketplace/account/unlisted-stock";
+const UNLISTED_ITEMS: &str = "/api/marketplace/account/unlisted-stock/items";
+const GATE: &str = "/api/marketplace/listing-gate-policy";
+const GATE_ONE: &str = "/api/marketplace/listing-gate-policy/{id}";
+
+const EVIDENCE: &str = "/api/marketplace/listing-evidence-policy";
+const SELECTORS: &str = "/api/marketplace/listing-evidence-policy/selectors";
 
 const PAGES: Waits = Waits::On(&["marketplace-listing-projection"]);
 
-/// A read of the seller's own.
-const fn read(path: &'static str, waits: Waits) -> Rule {
+const MATCHED: Waits = Waits::On(&[
+    "marketplace-offer-projection",
+    "marketplace-offer-policy-projection",
+    "marketplace-managed-offer-projection",
+]);
+
+const REVIEWED: Waits = Waits::On(&["marketplace-review-projection"]);
+
+pub const FORBIDDEN: &str = "Forbidden.";
+
+const WORDS: Refusals = Refusals {
+    signed_out: Some("Authentication required."),
+    forbidden: Some(FORBIDDEN),
+};
+
+const fn permitted(
+    path: &'static str,
+    permission: &'static str,
+    refusals: Refusals,
+    waits: Waits,
+) -> Rule {
     Rule {
         method: Method::GET,
         path,
-        access: Access::Permission("listings.view"),
-        refusals: Refusals {
-            signed_out: Some("Authentication required."),
-            forbidden: Some("Forbidden."),
-        },
+        access: Access::Permission(permission),
+        refusals,
         waits,
     }
 }
 
+/// A read of the seller's own.
+const fn read(path: &'static str, waits: Waits) -> Rule {
+    permitted(path, LISTINGS_VIEW, WORDS, waits)
+}
+
+const LISTINGS_VIEW: &str = "listings.view";
+pub const REPUTATION_VIEW: &str = "reputation.view";
+
+/// A read of the seller's own, which is refused with a code for its words.
+const fn unlisted_read(path: &'static str) -> Rule {
+    let refusals = Refusals {
+        signed_out: Some("authentication_required"),
+        forbidden: Some("authorization_forbidden"),
+    };
+    permitted(path, LISTINGS_VIEW, refusals, Waits::All)
+}
+
+/// A read of an operator's.
+const fn operator_read(path: &'static str, waits: Waits) -> Rule {
+    let refusals = Refusals {
+        signed_out: Some("Authentication is required."),
+        forbidden: Some("You do not have permission to manage Listing Evidence Policy."),
+    };
+    permitted(path, "listing-evidence-policy.view", refusals, waits)
+}
+
+/// A read of offers.
+const fn offer_read(path: &'static str, waits: Waits) -> Rule {
+    permitted(path, "offers.view", WORDS, waits)
+}
+
+/// A read of the reviews an account wrote or was given.
+const fn review_read(path: &'static str, waits: Waits) -> Rule {
+    permitted(path, REPUTATION_VIEW, WORDS, waits)
+}
+
+/// A read of what the platform's operators decided.
+const fn policy_read(path: &'static str) -> Rule {
+    permitted(path, "platform-policy.view", WORDS, Waits::All)
+}
+
+/// A read of what the caller lets be done with offers, which nobody is refused with a word who is not
+/// signed in.
+const fn standing_read(path: &'static str) -> Rule {
+    let refusals = Refusals {
+        signed_out: None,
+        forbidden: Some(FORBIDDEN),
+    };
+    permitted(path, "offers.view", refusals, Waits::All)
+}
+
+const SILENT: Refusals = Refusals {
+    signed_out: None,
+    forbidden: None,
+};
+
 const fn open(path: &'static str) -> Rule {
+    for_anyone(path, Access::Open)
+}
+
+/// A read for anyone, which may tell a caller who is known more.
+const fn for_anyone(path: &'static str, access: Access) -> Rule {
     Rule {
         method: Method::GET,
         path,
-        access: Access::Open,
-        refusals: Refusals {
-            signed_out: None,
-            forbidden: None,
-        },
+        access,
+        refusals: SILENT,
         waits: Waits::All,
     }
 }
@@ -101,8 +201,33 @@ pub static CONTEXT: Context = Context {
             read(COVERAGE, Waits::All),
             read(FEES, Waits::All),
             read(BATCH, Waits::All),
+            offer_read(SUBMITTED, Waits::All),
+            offer_read(SUBMITTED_ONE, Waits::On(&["marketplace-offer-projection"])),
+            offer_read(OFFER, Waits::All),
+            offer_read(MATCHES, MATCHED),
+            offer_read(MATCH, MATCHED),
+            standing_read(POLICIES),
+            standing_read(POLICY),
+            standing_read(PAYMENT),
             open(SUMMARY),
             open(OFFERED),
+            review_read(WRITTEN, REVIEWED),
+            review_read(RECEIVED, REVIEWED),
+            review_read(OPPORTUNITY, Waits::All),
+            review_read(REVIEW, REVIEWED),
+            open(RATED),
+            for_anyone(REVIEWS, Access::Optional),
+            read(METRICS, Waits::All),
+            open(CHIPS),
+            unlisted_read(UNLISTED),
+            unlisted_read(UNLISTED_ITEMS),
+            policy_read(GATE),
+            policy_read(GATE_ONE),
+            operator_read(
+                EVIDENCE,
+                Waits::On(&["platform-policy-document-projection"]),
+            ),
+            operator_read(SELECTORS, Waits::All),
         ],
         relayed: &[],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
@@ -176,9 +301,22 @@ impl Routes {
         match rule.path {
             SUMMARY => return public::summary(db, named("productId")).await,
             OFFERED => return public::listings(db, photos, named("productId"), query).await,
+            RATED => return reviews::summary(db, named("accountId")).await,
+            REVIEWS => {
+                let caller = call.caller.as_ref();
+                return reviews::public(db, caller, named("accountId"), query).await;
+            }
+            CHIPS => return metrics::chips(db, named("accountId")).await,
             _ => {}
         }
-        let account = &call.signed_in()?.account_id;
+        let caller = call.signed_in()?;
+        let account = &caller.account_id;
+        // A match tells of the seller's own listings and stock.
+        if matches!(rule.path, MATCHES | MATCH) && !caller.may(LISTINGS_VIEW) {
+            let refused =
+                Answer::error(StatusCode::FORBIDDEN, "authorization_forbidden", FORBIDDEN);
+            return Ok(refused);
+        }
         match rule.path {
             TARGETS => Ok(targets::read(db, account, query.get("targets")).await),
             LISTINGS => listings::list(db, photos, account, query).await,
@@ -191,6 +329,25 @@ impl Routes {
             COVERAGE => evidence::coverage(db, account, named("id"), query.get("now")).await,
             FEES => fees::history(db, account, named("id")).await,
             BATCH => Ok(batches::recovery(db, account, named("batchId"), query).await),
+            SUBMITTED => offers::submitted(db, account, query).await,
+            SUBMITTED_ONE => offers::submitted_one(db, account, named("id")).await,
+            OFFER => offers::public_one(db, named("id")).await,
+            MATCHES => offers::matched(db, account, query).await,
+            MATCH => offers::matched_one(db, account, named("id")).await,
+            POLICIES => offer_policies::list(db, account, query).await,
+            POLICY => Ok(offer_policies::single(db, account, named("id")).await),
+            PAYMENT => offer_payment::read(db, account).await,
+            WRITTEN => reviews::written(db, account, query).await,
+            RECEIVED => reviews::received(db, account, query).await,
+            OPPORTUNITY => reviews::opportunity(db, account, named("orderId")).await,
+            REVIEW => reviews::single(db, account, named("id")).await,
+            METRICS => metrics::own(db, account).await,
+            UNLISTED => unlisted::summary(db, account).await,
+            UNLISTED_ITEMS => unlisted::list(db, account, query).await,
+            GATE => gate::in_force(db).await,
+            GATE_ONE => gate::single(db, named("id")).await,
+            EVIDENCE => evidence_policy::overview(db).await,
+            SELECTORS => evidence_policy::selectors(db).await,
             _ => Err(unhandled()),
         }
     }
@@ -204,13 +361,21 @@ fn unhandled() -> Failed {
 mod tests {
     use super::*;
     use chase_sets_api_mounts::{Body, Caller, Commits, Limits, Query};
-    use http::{HeaderMap, StatusCode};
+    use http::HeaderMap;
     use std::{collections::HashMap, time::Duration};
 
     const KEY: &str = "0123456789abcdefghijkl_pauseListing";
 
     /// What a route answers over a database that never does.
     async fn answered(rule: &'static Rule, query: &str) -> Result<Answer, Failed> {
+        answered_to(rule, query, vec!["listings.view", "offers.view"]).await
+    }
+
+    async fn answered_to(
+        rule: &'static Rule,
+        query: &str,
+        permissions: Vec<&'static str>,
+    ) -> Result<Answer, Failed> {
         let limits = chase_sets_event_store::Limits {
             connections: 1,
             idle: Duration::ZERO,
@@ -227,9 +392,10 @@ mod tests {
             tenant_id: "tnt_1".into(),
             user_id: "usr_1".into(),
             account_id: "acc_1".into(),
-            permissions: vec!["listings.view"],
+            permissions,
         };
         let path = rule.path.split('/').map(|segment| match segment {
+            "{id}" if rule.path.contains("/offers/") => "off_1",
             "{id}" | "{productId}" => "lst_1",
             "{batchId}" => KEY,
             segment => segment,
@@ -255,12 +421,23 @@ mod tests {
     async fn every_rule_has_a_handler_that_asks_the_database() {
         let query = "name=Shelf&family=listing.pause&bulk=false&targets=[{\"listingId\":\"lst_1\",\"target\":{\"kind\":\"native-marketplace\"}}]";
         for rule in CONTEXT.mount.rules {
+            // It takes no name it does not know.
+            let query = if rule.path == UNLISTED_ITEMS {
+                ""
+            } else {
+                query
+            };
             let told = answered(rule, query).await;
             assert_ne!(told, Err(unhandled()), "{}", rule.path);
             match rule.path {
                 // Whatever keeps a price or a batch from being read is answered alike.
                 TARGETS => assert_eq!(told.unwrap().status, StatusCode::CONFLICT),
                 BATCH => assert_eq!(told.unwrap().body["phase"], "ambiguous"),
+                POLICY => {
+                    let told = told.unwrap();
+                    assert_eq!(told.status, StatusCode::CONFLICT);
+                    assert_eq!(told.body["error"]["code"], "history_incomplete");
+                }
                 path => assert!(told.is_err(), "{path}"),
             }
         }
@@ -277,6 +454,15 @@ mod tests {
             (TARGETS, "targets={}", "invalid_input"),
             (TARGETS, "targets=", "invalid_input"),
             (BATCH, "family=listing.pause", "invalid_attempt"),
+            (SUBMITTED, "limit=ten", "invalid_query"),
+            (MATCHES, "offset=1.5", "invalid_query"),
+            (POLICIES, "after=a%20b", "invalid_authority"),
+            (POLICIES, "limit=ten", "invalid_query"),
+            (WRITTEN, "limit=ten", "invalid_query"),
+            (RECEIVED, "offset=1.5", "invalid_query"),
+            (REVIEWS, "offset=Infinity", "invalid_query"),
+            (UNLISTED_ITEMS, "limit=0", "invalid-request"),
+            (UNLISTED_ITEMS, "page=1", "invalid-request"),
             (OFFERED, "listingId=", "invalid_input"),
             (OFFERED, "listingId=a%00", "invalid_input"),
             (OFFERED, "listingId=a&listingId=b", "invalid_input"),
@@ -284,6 +470,16 @@ mod tests {
             let refused = answered(rule(path), query).await.unwrap();
             assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{path} {query}");
             assert_eq!(refused.body["error"]["code"], code, "{path} {query}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_match_is_told_to_who_may_see_the_listings_too() {
+        for path in [MATCHES, MATCH] {
+            let refused = answered_to(rule(path), "", vec!["offers.view"]).await;
+            let refused = refused.unwrap();
+            assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path}");
+            assert_eq!(refused.body["error"]["code"], "authorization_forbidden");
         }
     }
 

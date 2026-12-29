@@ -62,8 +62,12 @@ A **Waitlist Signup** is a request for Chase Sets early access, qualified by acc
 Notes:
 
 - Waitlist Signup is owned by Public Presence.
-- Duplicate normalized email submissions update the existing signup.
+- One normalized email address has one signup. Submitting it again changes no answers; leaving product updates unticked turns them off, and ticking them does not turn them on.
 - Waitlist Signup is not an Account, User, Buyer, or Seller.
+
+## Waitlist Address
+
+A **Waitlist Address** is the event-language noun for the normalized email address of a Waitlist Signup. Its first event reserves the address, by its SHA-256 digest, for one signup and records the digest of the key that saves the signup's optional answers.
 
 ## Synthetic Waitlist Signup
 
@@ -121,6 +125,7 @@ Notes:
 - Cohort Quality Signals are owned by Public Presence, stored on the Waitlist Signup read model.
 - Never a condition of joining the waitlist; every field is optional and defaults to "unset" rather than blocking signup.
 - Collected progressively: optionally at signup, and field-by-field from the post-signup welcome page's wave-placement step, where each answer saves individually (no submit wall).
+- Saved after signup only with the answers key that the first answer to the signup carried. An address that joins again gets no key.
 - Feeds the Wave-1 Admission Bar and the Campaign Analytics dashboard; not a Seller, Listing, or Inventory record in the Marketplace/Inventory bounded-context sense.
 
 ## Qualified Seller Signup

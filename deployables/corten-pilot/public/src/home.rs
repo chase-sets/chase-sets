@@ -710,7 +710,7 @@ pub(crate) async fn join(
     let client = client.map(|corten::ClientIp(ip)| ip.to_string());
     let caller = config.platform.caller(&headers, config.proto(), None);
     match caller.join(&signup, client.as_deref()).await {
-        Ok(id) => {
+        Ok(joined) => {
             let mut games: Vec<String> = Vec::new();
             for game in &form.games {
                 if !games.contains(game) {
@@ -718,13 +718,13 @@ pub(crate) async fn join(
                 }
             }
             let arrival = crate::welcome::Arrival {
-                signup: Some(id),
-                fresh: Some("1".into()),
+                signup: Some(joined.id),
+                key: joined.answers_key,
                 role: Some(role_text.to_owned()),
                 variant: Some(role.unwrap_or_default().variant().as_str().into()),
                 game: games,
                 attributed: optional(&form.referred_by_signup_id).map(|_| "1".into()),
-                saved: None,
+                ..crate::welcome::Arrival::after(joined.status)
             };
             req.redirect(&crate::app::url::files::Welcome { arrival })
         }

@@ -145,45 +145,57 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             EXPERIENCE,
+            "function changeRefused(",
+            FUNCTION,
+            0xba79_471e_be2d_81a4,
+        ),
+        (
+            EXPERIENCE,
+            "function bodyRecord(",
+            FUNCTION,
+            0x7abc_5389_0c9a_c758,
+        ),
+        (
+            EXPERIENCE,
             "app.post(\"/\", async (c) => {",
             ROUTE,
-            0x0cf0_4b4a_35b0_4cb2,
+            0x352f_0f19_5abf_a37d,
         ),
         (
             EXPERIENCE,
             "app.post(\"/dismiss\", async (c) => {",
             ROUTE,
-            0xcd29_c372_0259_ff4b,
+            0xac68_4796_1ce6_e304,
         ),
         (
             EXPERIENCE,
             "app.post(\"/bulk/review\", async (c) => {",
             ROUTE,
-            0x0cef_445a_647b_7248,
+            0x34a5_18b2_a843_d151,
         ),
         (
             EXPERIENCE,
             "app.post(\"/bulk/archive\", async (c) => {",
             ROUTE,
-            0x59b1_ca5b_cd10_8096,
+            0xbc21_c504_84fb_fadb,
         ),
         (
             EXPERIENCE,
             "app.post(\"/:id/notes\", async (c) => {",
             ROUTE,
-            0x3f62_a2a2_c220_f420,
+            0xcab5_3790_c048_1159,
         ),
         (
             EXPERIENCE,
             "app.post(\"/:id/review\", async (c) => {",
             ROUTE,
-            0xa1f2_9b0c_d641_b3d2,
+            0x4bb7_c3fc_8e57_eb2f,
         ),
         (
             EXPERIENCE,
             "app.post(\"/:id/archive\", async (c) => {",
             ROUTE,
-            0xf01b_e912_9927_f67e,
+            0x9c62_aaf2_d526_edd3,
         ),
         (
             FEEDBACK,
@@ -195,25 +207,25 @@ fn the_typescript_is_the_one_this_follows() {
             FEEDBACK,
             "function snoozedUntil(",
             "\nexport function createPlatformFeedbackRuntime(",
-            0x778b_5944_2691_b374,
+            0x5fdb_6f17_aeec_f7f2,
         ),
         (
             FEEDBACK,
             "  async function ensureSubmissionAllowed(",
             "\n  }\n",
-            0x57e8_375c_1fa6_4d33,
+            0x8df0_9fb6_2910_558c,
         ),
         (
             FEEDBACK,
             "    const uniqueIds =",
             "\n  }\n",
-            0xe34d_c50a_62e5_59f0,
+            0x04c2_5a8a_9724_9769,
         ),
         (
             FEEDBACK,
             "    async submitPlatformFeedback(",
             "\n    async getPromptEligibility(",
-            0xd945_ecfe_81c0_9571,
+            0x038b_a19d_6b36_3f3f,
         ),
         (
             FEEDBACK,
@@ -425,6 +437,54 @@ fn the_typescript_is_the_one_this_follows() {
             "app.get(\"/:id\", async (c) => {",
             ROUTE,
             0x85a0_7bd3_e21b_cceb,
+        ),
+        (
+            LIMITS,
+            "function policyValueFromBody(",
+            FUNCTION,
+            0xb028_5939_cfbd_4bce,
+        ),
+        (
+            LIMITS,
+            "function documentCommandBody(",
+            FUNCTION,
+            0x27fe_a8c8_e55a_282f,
+        ),
+        (
+            LIMITS,
+            "app.post(\"/\", async (c) => {",
+            ROUTE,
+            0xe9f7_2613_821d_ef6f,
+        ),
+        (
+            LIMITS,
+            "app.put(\"/:id\", async (c) => {",
+            ROUTE,
+            0xfd9f_09ee_80c5_ab54,
+        ),
+        (
+            DEADLINES,
+            "function policyValueFromBody(",
+            FUNCTION,
+            0xfd5d_0f05_0fc0_ae46,
+        ),
+        (
+            DEADLINES,
+            "function documentCommandBody(",
+            FUNCTION,
+            0x27fe_a8c8_e55a_282f,
+        ),
+        (
+            DEADLINES,
+            "app.post(\"/\", async (c) => {",
+            ROUTE,
+            0x52a8_3e9f_bcfe_989e,
+        ),
+        (
+            DEADLINES,
+            "app.put(\"/:id\", async (c) => {",
+            ROUTE,
+            0x65b9_949f_aef4_fc55,
         ),
         (
             LIMIT_VALUES,
@@ -874,6 +934,8 @@ fn what_is_said_is_refused_with_the_same_words() {
         (FEEDBACK_WORDS, saying::LONG_COMMENT),
         (FEEDBACK, saying::AGAIN),
         (FEEDBACK, saying::NOT_FOUND),
+        (FEEDBACK, saying::NONE_CHANGED),
+        (FEEDBACK_RULES, saying::SAID),
         (FEEDBACK_RULES, saying::NO_PATH),
         (FEEDBACK_RULES, saying::NOT_SUBMITTED),
         (FEEDBACK_RULES, saying::IS_ARCHIVED),
@@ -1163,6 +1225,19 @@ fn the_queue_knows_the_same_filters() {
     assert_eq!(known("STATUSES")[1..], queue::STATUSES);
     assert_eq!(known("PRIORITIES"), queue::PRIORITIES);
     assert_eq!(known("FLOW_TYPES"), queue::flows());
+}
+
+#[test]
+fn a_policy_is_declared_the_same_way() {
+    for (policy, source, name) in [
+        (Policy::Limits, LIMIT_VALUES, "rateLimitPolicy"),
+        (Policy::Deadlines, DEADLINE_VALUES, "supportDeadlinePolicy"),
+    ] {
+        let declared = part(source, &format!("export const {name}:"), "\n});\n");
+        for told in [policy.key(), crate::NAME, policy.schema()] {
+            assert!(declared.contains(&format!("\"{told}\",")), "{told}");
+        }
+    }
 }
 
 /// The deadlines at launch are those of the catalog of cases, in its order.
