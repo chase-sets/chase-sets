@@ -87,7 +87,11 @@ const CHUNK: usize = 64 * 1024;
 async fn chunk((id, at): (String, usize)) -> Result<(Bytes, Option<(String, usize)>), Failed> {
     let next = Some((id.clone(), at + 1));
     match (id.as_str(), at) {
-        ("broken", 1) => Err(Failed("the second part could not be read".into())),
+        ("broken", 1) => {
+            // As a database does. What fails at once takes along what was not sent yet.
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            Err(Failed("the second part could not be read".into()))
+        }
         ("endless", _) => {
             MADE.fetch_add(1, Ordering::Relaxed);
             Ok((vec![b'x'; CHUNK].into(), next))
