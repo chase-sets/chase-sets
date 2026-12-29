@@ -208,7 +208,19 @@ describeDb("own predicate writer enrollment with Pricing projection delivery hel
       marketplaceModule.createServices(db, {
         commercialTermsResolver: terms,
         // Fixture Listings are created for a raw item; most cases never create it in Inventory.
-        inventoryItemGradedCardAuthority: { resolve: async () => ({ gradedCard: null, selectedOptions: [] }) },
+        inventoryItemGradedCardAuthority: {
+          resolve: async () => ({
+            gradedCard: null,
+            selectedOptions: [],
+            catalogItemId,
+            productId,
+            storageLocationId: locationId,
+            totalQuantity: 2,
+            acquisitionCostAmount: null,
+            acquisitionCostCurrencyCode: null,
+            streamVersion: 1,
+          }),
+        },
         // Inventory's current record of that item, as `createFixtureListing` sends it.
         inventoryCurrentItemAuthority: {
           resolve: async () => ({
