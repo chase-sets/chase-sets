@@ -112,7 +112,10 @@ const itemsOf: Readonly<Record<keyof typeof stock, Item>> = {
   tooMuchHeld: { quantity: 1, holds: [ofOrder(32, 2)] },
   letGo: { quantity: 2, holds: [ofOrder(33, 2, { isLetGo: true })] },
   sold: { quantity: 30, cost: "4.25" },
-  soldPromised: { quantity: 10, holds: [{ n: 51, quantity: 2 }, ofOrder(52, 2, { isConverted: true }), ofOrder(53, 4)] },
+  soldPromised: {
+    quantity: 10,
+    holds: [{ n: 51, quantity: 2 }, ofOrder(52, 2, { isConverted: true }), ofOrder(53, 4)],
+  },
   soldKept: { quantity: 3, holds: [ofOrder(55, 3)] },
   soldDecided: { quantity: 9 },
   soldHeld: { quantity: 19 },

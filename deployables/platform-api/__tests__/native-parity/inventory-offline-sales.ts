@@ -160,11 +160,7 @@ export async function callers(bench: Bench) {
       ["a sale nobody confirmed", deciders.has(name) ? 400 : 403, honored(1, { confirmSellerCannotFulfill: false })],
       ["a fault before who may do it", 400, honored(1, { quantity: 0 })],
     ] as const)
-      await bench.compare.same(
-        `${what} by ${name}`,
-        turned ?? status,
-        sell(bench, 999, body, name as CallerName),
-      );
+      await bench.compare.same(`${what} by ${name}`, turned ?? status, sell(bench, 999, body, name as CallerName));
   }
 }
 
