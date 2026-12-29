@@ -1629,6 +1629,14 @@ describe("change-scope", () => {
     expect(sweep.affectedWorkspaces).toEqual([]);
   });
 
+  it("treats a lockfile change as a runtime change of every workspace", () => {
+    const workspaces = listWorkspacePackages({ repoRoot });
+    const scope = classifyChanges({ changedFiles: ["pnpm-lock.yaml"], workspaces, baseDir: repoRoot });
+    const on = Object.keys(scope).filter((key) => scope[key] === true);
+    expect(on.sort()).toEqual([...runtimeChange, ...servedInBrowsers].sort());
+    expect(scope.affectedWorkspaces).toEqual(workspaces.map(({ name }) => name));
+  });
+
   it.each(changeKinds)(
     "requires for $name only what that change needs",
     ({ changedFiles, flags, suites = [], affected, direct, exposure = [] }) => {

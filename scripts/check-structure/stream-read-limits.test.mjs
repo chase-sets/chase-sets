@@ -21,6 +21,11 @@ describe("stream read limits", () => {
     "await store.readStream?.({ streamId } as ReadStreamInput);",
     "const { readStream } = store;\nawait readStream({ streamId });",
     "await store.readStream(all ? { streamId } : { streamId, limit: 1 });",
+    "await store.readStream(input ?? { streamId });",
+    "await store.readStream!({ streamId });",
+    "await store.readStream({ streamId, limit: undefined });",
+    "const request = { streamId };\nawait store.readStream(request);",
+    "const page = { streamId };\nawait store.readStream({ ...page, fromVersion: 1 });",
   ])("rejects a read that silently returns one page: %s", (content) => {
     expect(violationsIn(content)).toEqual([{ line: content.split("\n").length, message: firstPageOnly }]);
   });
@@ -34,6 +39,9 @@ describe("stream read limits", () => {
   it.each([
     "await store.readStream({ streamId, limit: 1 });",
     "await store.readStream({ streamId, fromVersion, limit });",
+    "const request = { streamId, limit: 1 };\nawait store.readStream(request);",
+    "const page = { streamId };\nawait store.readStream({ ...page, fromVersion, limit: 1 });",
+    "const request = { streamId };\nconst reader = { readStream: (request) => store.readStream(request) };",
     "await store.readStream({ streamId, limit: 5, ...(omit ? { omitPayloadOf: omit } : {}) });",
     "const reader = { readStream: (input) => store.readStream(input) };",
     "const reader = { readStream: (input) => store.readStreamInTransaction(client, input) };",

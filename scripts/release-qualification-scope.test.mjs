@@ -740,10 +740,15 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
   // What keeps each ruling narrow. A ruling lets a caller stay out of persistent qualification, so it may not
   // reach files the registry itself names as migration or seed machinery, or a money context's entry point.
   const rulingProblems = (rulings) => {
-    const { moneyMovementContexts, migrationSurfacePatterns, seedBootstrapImportReconciliationPatterns } =
-      releaseQualificationScopeRegistry;
+    const {
+      moneyMovementContexts,
+      migrationSurfacePatterns,
+      seedBootstrapImportReconciliationPatterns,
+      operationalScriptPaths,
+    } = releaseQualificationScopeRegistry;
     const persistentPatterns = [...migrationSurfacePatterns, ...seedBootstrapImportReconciliationPatterns];
     const persistentPaths = [
+      ...operationalScriptPaths,
       ...moneyMovementContexts.map((name) => `bounded-contexts/${name}/index.ts`),
       ...trackedFiles.filter((file) => persistentPatterns.some((pattern) => pattern.test(file))),
     ];
@@ -764,6 +769,7 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
     [/^bounded-contexts\/[^/]+\/index\.ts$/, "covers bounded-contexts/checkout/index.ts, which must stay persistent"],
     [/^deployables\//, "covers deployables/"],
     [/^bounded-contexts\/identity\/support\//, "covers bounded-contexts/identity/support/"],
+    [/^scripts\/staging-/, "covers scripts/staging-"],
     [/^scripts\/no-such-bootstrap\.mjs$/, "covers no tracked file"],
   ])("refuses the ruling %s", (pattern, problem) => {
     expect(rulingProblems([{ pattern }])).toEqual([expect.stringContaining(problem)]);

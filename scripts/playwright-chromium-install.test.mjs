@@ -170,6 +170,9 @@ const attemptsIn = (step) => (step.run ?? "").split(installCommand).length - 1;
 // The installer stops an attempt after 600 seconds and gives it 5 more to end; a retry follows 5 seconds later.
 const attemptSeconds = (attempts) => 605 * attempts + 5 * (attempts - 1);
 
+// Tests below add up the whole job for these two, whose browser steps carry no limit of their own.
+const usesTimedApart = new Set(["E2E Tests (${{ matrix.suite_batch }})", "Deploy Staging"]);
+
 function workflowJobs() {
   return readdirSync(".github/workflows")
     .filter((file) => /\.ya?ml$/.test(file))
@@ -207,8 +210,14 @@ function installationProblems(job, at) {
     !install.env?.PLAYWRIGHT_INSTALL_SITE && "sets no PLAYWRIGHT_INSTALL_SITE",
     /cache-hit/.test(install.if ?? "") && "must check the browser on a cache hit too",
     install["continue-on-error"] !== undefined && "must not set continue-on-error",
+    attemptsIn(install) === 1 &&
+      install.run.trim() !== installCommand &&
+      "must run the installer alone, or it can hide a failure",
     !((install["timeout-minutes"] ?? 0) * 60 >= needed) && `needs ${needed} seconds for its attempts`,
     !(needed + useSeconds + 55 <= job["timeout-minutes"] * 60) && "job limit is too short for the install and its use",
+    !usesTimedApart.has(job.name) &&
+      uses.some((step) => !step["timeout-minutes"]) &&
+      "a step uses the browser without a limit",
     (!browsers || uses.some((step) => step.env.PLAYWRIGHT_BROWSERS_PATH !== browsers)) &&
       "install and use must share the same browser path",
     uses.length === 0 && "no later step uses the browser",
@@ -331,7 +340,7 @@ describe("Playwright Chromium installer primitive", () => {
     const problems = found.flatMap(({ where, job, at }) =>
       installationProblems(job, at).map((each) => `${where}: ${each}`),
     );
-    expect(problems.filter((each) => each !== accepted)).toEqual([]);
+    expect(problems).toEqual([accepted]);
     const sites = found.map(({ job, at }) => job.steps[at].env.PLAYWRIGHT_INSTALL_SITE);
     expect(sites.filter((site, position) => sites.indexOf(site) !== position)).toEqual([]);
     const raw = workflowJobs().filter(({ job }) =>
@@ -345,6 +354,8 @@ describe("Playwright Chromium installer primitive", () => {
     ["no site", ({ install }) => delete install.env.PLAYWRIGHT_INSTALL_SITE, "PLAYWRIGHT_INSTALL_SITE"],
     ["a cache-hit skip", ({ install }) => (install.if = "steps.cache.outputs.cache-hit != 'true'"), "cache hit"],
     ["an ignored failure", ({ install }) => (install["continue-on-error"] = true), "continue-on-error"],
+    ["a hidden failure", ({ install }) => (install.run += " || true"), "must run the installer alone"],
+    ["a use without a limit", ({ use }) => delete use["timeout-minutes"], "uses the browser without a limit"],
     ["no limit", ({ install }) => delete install["timeout-minutes"], "needs 605 seconds"],
     ["a limit below one attempt", ({ install }) => (install["timeout-minutes"] = 10), "needs 605 seconds"],
     ["a job too short for its steps", ({ job }) => (job["timeout-minutes"] = 60), "job limit"],

@@ -1,7 +1,7 @@
+import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { EVENT_STORE_READ_PAGE_SIZE_MAX, type StoredEvent } from "@chase-sets/event-core/storage";
 import {
   parsePlatformOperationsListingRemovalDirectedPayload,
   parsePlatformOperationsReportedContentActionRecordedPayload,
@@ -61,16 +61,7 @@ export function createReportedContentRuntime(deps: ReportedContentRuntimeDeps): 
       for (let attempt = 0; attempt < 8; attempt++) {
         const item = await getReportedContentQueueItem(deps.db, params.targetType, params.targetId);
         if (!item) throw new ReportedContentActionRejectedError("target-not-queued");
-        const history: StoredEvent[] = [];
-        for (;;) {
-          const page = await deps.eventStore.readStream({
-            streamId,
-            fromVersion: (history.at(-1)?.streamVersion ?? 0) + 1,
-            limit: EVENT_STORE_READ_PAGE_SIZE_MAX,
-          });
-          history.push(...page);
-          if (page.length < EVENT_STORE_READ_PAGE_SIZE_MAX) break;
-        }
+        const history = await readCompleteStream(deps.eventStore, { streamId });
         const startedAt = item.response_started_at ?? item.first_reported_at;
         const action = [...history]
           .reverse()

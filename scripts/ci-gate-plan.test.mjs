@@ -253,6 +253,7 @@ function gateWiringProblems(source, definitions = CI_GATE_DEFINITIONS) {
   const checks = JSON.stringify(jobs["pr-required"].steps);
   const reads = (text, id) => new RegExp(`needs(?:\\['${id}'\\]|\\.${id})\\.result\\b`).test(text);
   const problems = needs.filter((id) => !reads(checks, id)).map((id) => `PR Required never checks the result of ${id}`);
+  if (jobs["pr-required"]["continue-on-error"] !== undefined) problems.push("PR Required ignores its own failure");
   for (const { id, name } of definitions.filter((definition) => definition.id !== "pr-required")) {
     const output = `${id.replaceAll("-", "_")}_required`;
     const fromPlan = `needs['change-scope'].outputs.${output}`;
@@ -974,6 +975,12 @@ describe("shared CI gate plan", () => {
       replacement:
         "  forgotten-check:\n    name: Forgotten Check\n    runs-on: ubuntu-latest\n    steps: []\n\n  pr-required:\n",
       problem: "forgotten-check is neither required nor advisory",
+    },
+    {
+      name: "a PR Required that passes when it fails",
+      text: "    name: PR Required\n",
+      replacement: "    name: PR Required\n    continue-on-error: true\n",
+      problem: "PR Required ignores its own failure",
     },
   ])("reports $name", ({ text, replacement, problem }) => {
     expect(headWorkflow.split(text)).toHaveLength(2);
