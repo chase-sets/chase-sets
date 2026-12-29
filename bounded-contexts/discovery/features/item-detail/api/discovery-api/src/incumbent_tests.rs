@@ -943,7 +943,7 @@ fn a_caller_reads_the_same_words() {
                 "collections.features.savedLists.api.route.sign.in.required",
                 "collections.features.savedLists.api.route.account.forbidden",
             ),
-            path if path.starts_with("/account/product-alerts") => (
+            path if path.starts_with("/account/product-alert") => (
                 WORDS,
                 "discovery.features.productAlerts.api.route.sign.in.to.manage.product.alerts",
                 "discovery.features.productAlerts.api.route.account.cannot.manage.product.alerts",
