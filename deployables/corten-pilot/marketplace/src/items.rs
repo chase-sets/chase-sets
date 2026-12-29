@@ -664,7 +664,10 @@ impl ItemScreen {
         let visible: Vec<&Listing> =
             buyable.iter().copied().filter(|l| schema.is_none() || matches(&l.selected_options, &picks)).collect();
         let explicit_listing = address.listing.as_ref().and_then(|id| visible.iter().copied().find(|l| &l.listing_id == id));
-        let selected_listing = explicit_listing.or(visible.first().copied());
+        // Best available is one that can be bought, so a seller with no room for another order is
+        // passed over; with nobody left, the first is shown as what it is.
+        let open = visible.iter().copied().find(|l| !l.seller_at_capacity);
+        let selected_listing = explicit_listing.or(open).or(visible.first().copied());
         let single = (!complete && visible.len() == 1).then(|| visible[0]);
         let explicit_product = complete.then(|| product_id(&item.catalog_item_id, schema, &picks));
         let offers: Vec<&Offer> = item_offers
@@ -793,6 +796,13 @@ impl ItemScreen {
 
     pub fn selected_listing(&self) -> Option<&Listing> {
         self.listing_id.as_ref().and_then(|id| self.listings.iter().find(|l| &l.listing_id == id))
+    }
+
+    /// Whether the Buy side of `address` has a product to make an offer on: the one the options
+    /// name, or else the one of the listing it shows.
+    pub fn can_offer(&self, address: &Address) -> bool {
+        let cleared = address.filtered && address.options.is_empty();
+        self.complete || (!cleared && !self.listings.is_empty())
     }
 
     pub fn selected_offer(&self) -> Option<&Offer> {

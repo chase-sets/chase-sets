@@ -291,6 +291,11 @@ export async function lists(bench: Bench) {
     "\u72b6\u614b",
     "\u{1f409}",
     "a".repeat(2_000),
+    // An item is also found by its description, and by its whole id but no part of one.
+    "OF-AN-Operator",
+    item.signs,
+    item.signs.slice(0, -1),
+    item.signs.toUpperCase(),
   ])
     await listed(`?search=${encodeURIComponent(search)}`);
   for (const search of ["a+b", "a%2Bb", "%zz", "%E0%A4%A"]) await listed(`?search=${search}`);

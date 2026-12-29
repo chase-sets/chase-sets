@@ -1,0 +1,14 @@
+{
+  "dir": "bounded-contexts/pricing/features/bulk-reprice-ingestion/api/bulk-reprice-jobs-runner",
+  "holds": "Runs Pricing's bulk price jobs on the shared runner's lane: it reads the rows a seller uploaded, finds their listings, stores what became of each row, and saves the jobs and their progress in the same transactions. Prices go out through Marketplace's listing commands, and a seller's SKUs are looked up in Inventory.",
+  "manifest": "08fa74dd1caf5a82d74ad6a0ac7a49b5836d715f78f1baa2b6e7cdb2676ae599",
+  "consumers": {
+    "examples/pricing_bulk_reprice_jobs_runner_parity.rs": "2b3bd3841130e1f363ecad23e67451929c942d8b067a28b757ec6d0765a49a49",
+    "src/lib.rs": "b3cd4927cef0cc11e9541982f3e9ea12cdc329a3234375e62e44494eb523af36",
+    "src/policy.rs": "046592a9f3b3a36eb845a0e7581418be0ef71816fd9e5e70c4c02760a1b93c5e",
+    "src/postgres.rs": "823bb07416b792b4100aed686c4e462a21a10e008d3eb3bfaf0dd19e94e1aaa2",
+    "src/skus.rs": "f78f040a08f5ce870196f1544b6914b81b4f8d1c3ab2b4d9729daed52e745002",
+    "src/tests.rs": "95caa80baa2d732088f3533c8ab2ddef0bea644fddfa569b06d78684bb081925",
+    "src/wave.rs": "74a8d6023923ccc2ca928a7ea8783815102dbdcaf3cbd0bbe0f493dca8c22621"
+  }
+}

@@ -1,4 +1,5 @@
 import type { AggregateDecider, AggregateEvolver } from "@chase-sets/event-core";
+import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 import type { CsatSurveySubmittedEvent } from "../../csat/domain/invitation";
 import { classifyFeedbackAttention } from "../../attention/domain/attention";
 import {
@@ -806,5 +807,5 @@ function fail(code: FeedbackCaseDecisionErrorCode, message: string, feedbackCase
 }
 
 function assertNever(value: never): never {
-  throw new Error(`Unsupported feedback case value: ${JSON.stringify(value)}`);
+  throw new Error(unhandledVariantMessage(value));
 }

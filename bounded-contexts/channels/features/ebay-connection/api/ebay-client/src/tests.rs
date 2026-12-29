@@ -14,6 +14,7 @@ use tokio::{
 
 #[cfg(feature = "native-postgres")]
 mod disconnecting;
+mod feeding;
 mod sending;
 
 const PROVIDER_TS: &str = include_str!("../../provider.ts");

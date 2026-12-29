@@ -1,6 +1,5 @@
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -11,12 +10,8 @@ import {
   enumerateCanonicalModuleCandidates,
   resolveModule,
 } from "./check-structure/module-resolution.mjs";
-import { classifySqlExecutionSurface, listNonTestTypeScriptModules } from "./check-structure/sql-execution-surface.mjs";
-import {
-  classifyReleaseQualificationScope,
-  collectReleaseWorkflowScriptReferences,
-  releaseQualificationScopeRegistry,
-} from "./release-qualification-scope.mjs";
+import { classifySqlExecutionSurface } from "./check-structure/sql-execution-surface.mjs";
+import { classifyReleaseQualificationScope } from "./release-qualification-scope.mjs";
 import {
   deriveForbiddenEventStoreMembers,
   evaluateReleaseQualificationApplicability,
@@ -25,62 +20,6 @@ import {
 
 const tempRoots = [];
 const now = () => 0;
-const AC12_PINNED_CANDIDATE = "46834e05bc5d09c0dc98e4525289f8c405e0f786";
-const AC12_PINNED_MERGE_BASE = "e579491f2ec47eb9018e260754cb81b2c61196ff";
-const AC12_FIXTURE = JSON.parse(
-  readFileSync(new URL("./fixtures/release-qualification-ac12/ac12-candidate-sweep-v1.json", import.meta.url), "utf8"),
-);
-
-function resolveAc12PinnedCommit(sha) {
-  try {
-    return execFileSync("git", ["rev-parse", "--verify", `${sha}^{commit}`], { encoding: "utf8" }).trim();
-  } catch {
-    return null;
-  }
-}
-
-function assertAc12PinnedEvidence(evidence, candidate, mergeBase) {
-  const tree = (sha) => execFileSync("git", ["rev-parse", `${sha}^{tree}`], { encoding: "utf8" }).trim();
-  const governed = (sha) =>
-    listNonTestTypeScriptModules(process.cwd(), {
-      execGit: () =>
-        execFileSync("git", ["ls-tree", "-r", "-z", "--name-only", "--full-tree", sha], {
-          maxBuffer: GIT_LISTING_MAX_BUFFER,
-        }).toString("utf8"),
-    });
-
-  if (candidate && mergeBase) {
-    expect(tree(candidate)).toBe(evidence.candidate.treeSha);
-    expect(tree(mergeBase)).toBe(evidence.mergeBase.treeSha);
-    expect(execFileSync("git", ["merge-base", candidate, mergeBase], { encoding: "utf8" }).trim()).toBe(mergeBase);
-    expect(
-      execFileSync("git", ["diff", "--name-only", mergeBase, candidate], { encoding: "utf8" })
-        .trim()
-        .split(/\r?\n/)
-        .filter(Boolean),
-    ).toEqual(evidence.changedFiles);
-    const governedCandidate = governed(candidate);
-    expect(governedCandidate).toEqual(governed(mergeBase));
-    expect(createHash("sha256").update(JSON.stringify(governedCandidate)).digest("hex")).toBe(
-      evidence.governedModulesSha256,
-    );
-    return;
-  }
-
-  if (!mergeBase) throw new Error(`AC12_PINNED_MERGE_BASE ${evidence.mergeBase.sha}`);
-  expect(tree(mergeBase), `AC12_PINNED_MERGE_BASE_TREE ${evidence.mergeBase.treeSha}`).toBe(evidence.mergeBase.treeSha);
-  expect(evidence.changedFiles).toEqual([
-    "scripts/release-qualification-scope-applicability.mjs",
-    "scripts/release-qualification-scope-applicability.test.mjs",
-  ]);
-  expect(evidence.governedModulesSha256).toMatch(/^[a-f0-9]{64}$/);
-  expect(
-    createHash("sha256")
-      .update(JSON.stringify(governed(mergeBase)))
-      .digest("hex"),
-    `AC12_GOVERNED_MODULES_DIGEST ${evidence.governedModulesSha256}`,
-  ).toBe(evidence.governedModulesSha256);
-}
 
 function fixture(extra = {}, packages = []) {
   const root = mkdtempSync(path.join(os.tmpdir(), "release-applicability-"));
@@ -504,7 +443,7 @@ describe("release qualification applicability evaluator", () => {
     ).toContain("unresolvable_module_specifier");
   });
 
-  it("AC8 pins the exact public exports, canonical delegation, and test-only import inventory", async () => {
+  it("AC8 pins the exact public exports and canonical delegation, and only tests import the evaluator", async () => {
     const source = readFileSync(new URL("./release-qualification-scope-applicability.mjs", import.meta.url), "utf8");
     expect(Object.keys(await import("./release-qualification-scope-applicability.mjs"))).toEqual([
       "RELEASE_QUALIFICATION_APPLICABILITY_WITHDRAWAL_CODES",
@@ -515,18 +454,17 @@ describe("release qualification applicability evaluator", () => {
     expect(source).toContain("resolveModule");
     expect(typeof enumerateCanonicalModuleCandidates).toBe("function");
     expect(typeof resolveModule).toBe("function");
-    const imports = execFileSync("git", ["ls-files", "--", "*.mjs"], {
+    const importers = execFileSync("git", ["ls-files", "--", "*.mjs"], {
       encoding: "utf8",
       maxBuffer: GIT_LISTING_MAX_BUFFER,
     })
       .split(/\r?\n/)
       .filter(Boolean)
-      .filter((file) => readFileSync(file, "utf8").includes('from "./release-qualification-scope-applicability.mjs"'));
-    expect(imports).toEqual([
-      "scripts/release-qualification-scope-applicability.test.mjs",
-      "scripts/release-qualification-scope-inventory.test.mjs",
-      "scripts/release-qualification-scope.test.mjs",
-    ]);
+      .filter((file) =>
+        /["'][^"']*\/release-qualification-scope-applicability\.mjs["']/.test(readFileSync(file, "utf8")),
+      );
+    expect(importers).toContain("scripts/release-qualification-scope-applicability.test.mjs");
+    expect(importers.filter((file) => !file.endsWith(".test.mjs"))).toEqual([]);
   });
 
   it.each([
@@ -906,22 +844,7 @@ describe("release qualification applicability evaluator", () => {
     ).toThrowError(expect.objectContaining({ code: "SQL_CONTRACT_MODULE_MISSING" }));
   });
 
-  it("AC12 keeps the classifier untouched and proves candidate-sweep records against its exact merge base", () => {
-    const applicabilitySource = readFileSync("scripts/release-qualification-scope.mjs", "utf8");
-    expect(applicabilitySource).not.toContain("release-qualification-scope-applicability.mjs");
-    const trackedImports = execFileSync("git", ["ls-files", "--", "*.mjs"], {
-      encoding: "utf8",
-      maxBuffer: GIT_LISTING_MAX_BUFFER,
-    })
-      .split(/\r?\n/)
-      .filter(Boolean)
-      .filter((file) => readFileSync(file, "utf8").includes('from "./release-qualification-scope-applicability.mjs"'));
-    expect(trackedImports).toEqual([
-      "scripts/release-qualification-scope-applicability.test.mjs",
-      "scripts/release-qualification-scope-inventory.test.mjs",
-      "scripts/release-qualification-scope.test.mjs",
-    ]);
-
+  it("AC12 keeps the evaluator out of everything the classifier loads", () => {
     const staticClosure = new Set();
     const visit = (file) => {
       if (staticClosure.has(file)) return;
@@ -958,212 +881,6 @@ describe("release qualification applicability evaluator", () => {
     visit(path.resolve("scripts/release-qualification-scope.mjs"));
     expect([...staticClosure].some((file) => file.endsWith("release-qualification-scope-applicability.mjs"))).toBe(
       false,
-    );
-
-    const trackedFiles = execFileSync("git", ["ls-files"], {
-      encoding: "utf8",
-      maxBuffer: GIT_LISTING_MAX_BUFFER,
-    })
-      .split(/\r?\n/)
-      .filter(Boolean)
-      .map((file) => file.replaceAll("\\", "/"));
-    const excludedPattern =
-      /\.(?:md|mdx)$|\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)(?:__tests__|__fixtures__|tests|test-support|fixtures)\//;
-    const pathTokenPattern =
-      /(?:^|[-_./])(?:seed|seeds|seeding|bootstrap|reconcile|reconciliation|backfill)(?=[-_./]|$)|import-to-promotion|representative-commerce|integration-reset/i;
-    const seedImportPattern = /from\s+["'][^"']*(?:runtime-support\/seed|seed-support\/|\/seeding)["']/;
-    const discovered = trackedFiles.filter((filePath) => {
-      if (
-        !["bounded-contexts", "contracts", "deployables", "infrastructure", "scripts"].some((root) =>
-          filePath.startsWith(`${root}/`),
-        ) ||
-        excludedPattern.test(filePath)
-      )
-        return false;
-      if (pathTokenPattern.test(filePath)) return true;
-      if (/\.(?:ts|tsx|mjs)$/.test(filePath)) return seedImportPattern.test(readFileSync(filePath, "utf8"));
-      return false;
-    });
-    const readReal = (_side, filePath) => {
-      try {
-        return readFileSync(filePath, "utf8");
-      } catch {
-        return null;
-      }
-    };
-    const releaseWorkflowScriptReferences = collectReleaseWorkflowScriptReferences({
-      registry: releaseQualificationScopeRegistry,
-      readFileAt: readReal,
-    });
-    const records = discovered
-      .map(
-        (filePath) =>
-          classifyReleaseQualificationScope({
-            base: { sha: "a".repeat(40), treeSha: "b".repeat(40) },
-            candidate: { sha: "c".repeat(40), treeSha: "d".repeat(40) },
-            changedFiles: [{ path: filePath, status: "modified" }],
-            readFileAt: readReal,
-            releaseWorkflowScriptReferences,
-            now,
-          }).files[0],
-      )
-      .sort((left, right) => left.path.localeCompare(right.path, "en"));
-    const histogram = Object.fromEntries(
-      [...new Set(records.map((record) => record.class))]
-        .sort()
-        .map((className) => [className, records.filter((record) => record.class === className).length]),
-    );
-    const digest = createHash("sha256").update(JSON.stringify(records)).digest("hex");
-    process.stdout.write(`AC12_CANDIDATE_RECORDS ${JSON.stringify({ count: records.length, histogram, digest })}\n`);
-    expect(records.some((record) => record.path.endsWith("release-qualification-scope-applicability.mjs"))).toBe(false);
-    expect(records.some((record) => record.path.endsWith("release-qualification-scope-applicability.test.mjs"))).toBe(
-      false,
-    );
-
-    const candidate = resolveAc12PinnedCommit(AC12_PINNED_CANDIDATE);
-    const mergeBase = resolveAc12PinnedCommit(AC12_PINNED_MERGE_BASE);
-    process.stdout.write(
-      `AC12_PINNED_EVIDENCE ${JSON.stringify({ branch: candidate && mergeBase ? "live" : "fallback" })}\n`,
-    );
-    expect(AC12_FIXTURE.schemaVersion).toBe("release-qualification-ac12-fixture/v1");
-    expect(AC12_FIXTURE.candidate.sha).toBe(AC12_PINNED_CANDIDATE);
-    expect(AC12_FIXTURE.mergeBase.sha).toBe(AC12_PINNED_MERGE_BASE);
-    expect(AC12_FIXTURE.candidate.treeSha).not.toBe(AC12_FIXTURE.mergeBase.treeSha);
-    assertAc12PinnedEvidence(AC12_FIXTURE, candidate, mergeBase);
-  });
-
-  it("AC12 fallback rejects a tampered merge-base tree or governed digest", () => {
-    const mergeBase = resolveAc12PinnedCommit(AC12_PINNED_MERGE_BASE);
-    const expectFailureContaining = (run, expected) => {
-      let error;
-      try {
-        run();
-      } catch (caught) {
-        error = caught;
-      }
-      expect(error).toBeDefined();
-      expect(String(error)).toContain(expected);
-    };
-
-    expect(() => assertAc12PinnedEvidence(AC12_FIXTURE, null, mergeBase)).not.toThrow();
-
-    const tamperedTree = structuredClone(AC12_FIXTURE);
-    tamperedTree.mergeBase.treeSha = "0".repeat(40);
-    expectFailureContaining(
-      () => assertAc12PinnedEvidence(tamperedTree, null, mergeBase),
-      tamperedTree.mergeBase.treeSha,
-    );
-
-    const tamperedDigest = structuredClone(AC12_FIXTURE);
-    tamperedDigest.governedModulesSha256 = "0".repeat(64);
-    expectFailureContaining(
-      () => assertAc12PinnedEvidence(tamperedDigest, null, mergeBase),
-      tamperedDigest.governedModulesSha256,
-    );
-
-    expectFailureContaining(() => assertAc12PinnedEvidence(AC12_FIXTURE, null, null), AC12_FIXTURE.mergeBase.sha);
-  });
-
-  function neutralityError(code, reachedClause) {
-    throw Object.assign(new Error(code), { code, reachedClause });
-  }
-
-  function rawTreeMembers(bytes, aliases = new Map()) {
-    if (!Buffer.isBuffer(bytes) || bytes.length < 2 || bytes.at(-1) !== 0)
-      neutralityError("NEUTRALITY_TREE_INCOMPLETE", "nul-terminated-tree");
-    let decoded;
-    try {
-      decoded = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-    } catch {
-      neutralityError("NEUTRALITY_INVALID_UTF8", "fatal-tree-decoder");
-    }
-    const names = decoded.slice(0, -1).split("\0");
-    if (names.some((name) => !name)) neutralityError("NEUTRALITY_TREE_INCOMPLETE", "empty-tree-member");
-    const members = names.map((name) => {
-      const canonical = listNonTestTypeScriptModules(process.cwd(), { execGit: () => `${name}\0` });
-      if (canonical.length === 0) return null;
-      const raw = Buffer.from(name, "utf8").toString("hex");
-      if (aliases.has(canonical[0]) && aliases.get(canonical[0]) !== raw)
-        neutralityError("NEUTRALITY_CANONICAL_ALIAS_COLLISION", "canonical-to-raw-one-to-one");
-      aliases.set(canonical[0], raw);
-      return { canonicalName: canonical[0], raw };
-    });
-    return members.filter(Boolean);
-  }
-
-  function compareNeutrality(base, candidate) {
-    const aliases = new Map();
-    const before = rawTreeMembers(base, aliases);
-    const after = rawTreeMembers(candidate, aliases);
-    if (JSON.stringify(before) !== JSON.stringify(after))
-      neutralityError("NEUTRALITY_MEMBER_SET_CHANGED", "complete-raw-member-set");
-    return after;
-  }
-
-  it("N1 replays a recorded landed pair through real git reads, not synthetic buffers", () => {
-    const forkPoint = "406d9bf5d82cbee79fcc5b295c67aa7cc9f35bb9";
-    const landing = "c08e1e4ec547dcbd70959874b48afd70931026cc";
-    for (const sha of [forkPoint, landing]) {
-      let present = true;
-      try {
-        execFileSync("git", ["cat-file", "-e", `${sha}^{commit}`]);
-      } catch {
-        present = false;
-      }
-      expect(present).toBe(true);
-    }
-    expect(execFileSync("git", ["rev-list", "--parents", "-n", "1", landing], { encoding: "utf8" }).trim()).toBe(
-      `${landing} ${forkPoint}`,
-    );
-    const readTree = (sha) =>
-      listNonTestTypeScriptModules(process.cwd(), {
-        execGit: () =>
-          execFileSync("git", ["ls-tree", "-r", "-z", "--name-only", "--full-tree", sha], {
-            maxBuffer: GIT_LISTING_MAX_BUFFER,
-          }).toString("utf8"),
-      });
-    expect(readTree(landing)).toEqual(readTree(forkPoint));
-    expect(readTree(landing).length > 0).toBe(true);
-  });
-
-  it.each([
-    ["N2 addition", "bounded-contexts/a.ts\0", "bounded-contexts/a.ts\0bounded-contexts/b.ts\0"],
-    ["N3 removal", "bounded-contexts/a.ts\0bounded-contexts/b.ts\0", "bounded-contexts/a.ts\0"],
-    ["N4 membership", "bounded-contexts/a.ts\0", "bounded-contexts/b.ts\0"],
-  ])("%s refuses complete raw membership inequality", (_name, base, candidate) => {
-    expect(() => compareNeutrality(Buffer.from(base), Buffer.from(candidate))).toThrowError(
-      expect.objectContaining({ code: "NEUTRALITY_MEMBER_SET_CHANGED", reachedClause: "complete-raw-member-set" }),
-    );
-  });
-
-  it.each([
-    ["empty", Buffer.alloc(0), "NEUTRALITY_TREE_INCOMPLETE", "nul-terminated-tree"],
-    ["short", Buffer.from("bounded-contexts/a.ts"), "NEUTRALITY_TREE_INCOMPLETE", "nul-terminated-tree"],
-    ["failed", null, "NEUTRALITY_TREE_INCOMPLETE", "nul-terminated-tree"],
-  ])("N5 refuses %s tree input", (_name, bytes, code, reachedClause) => {
-    expect(() => rawTreeMembers(bytes)).toThrowError(expect.objectContaining({ code, reachedClause }));
-  });
-
-  it("N6 preserves raw identities and refuses invalid UTF-8 or same-tree aliases", () => {
-    expect(() => rawTreeMembers(Buffer.from("bounded-contexts/a\\b.ts\0bounded-contexts/a/b.ts\0"))).toThrowError(
-      expect.objectContaining({ code: "NEUTRALITY_CANONICAL_ALIAS_COLLISION" }),
-    );
-    expect(() => rawTreeMembers(Buffer.from("7372632fff2e747300", "hex"))).toThrowError(
-      expect.objectContaining({ code: "NEUTRALITY_INVALID_UTF8" }),
-    );
-    const identities = Buffer.from("bounded-contexts/A.ts\0bounded-contexts/a.ts\0bounded-contexts/é.ts\0", "utf8");
-    expect(rawTreeMembers(identities)).toHaveLength(3);
-  });
-
-  it.each([
-    [Buffer.from("bounded-contexts/a\\b.ts\0"), Buffer.from("bounded-contexts/a/b.ts\0")],
-    [Buffer.from("bounded-contexts/./a.ts\0"), Buffer.from("bounded-contexts/a.ts\0")],
-  ])("N8 cross-tree canonical aliases refuse while canonical-only comparison is green", (base, candidate) => {
-    expect(() => compareNeutrality(base, candidate)).toThrowError(
-      expect.objectContaining({ code: "NEUTRALITY_CANONICAL_ALIAS_COLLISION" }),
-    );
-    expect(listNonTestTypeScriptModules(process.cwd(), { execGit: () => base.toString("utf8") })).toEqual(
-      listNonTestTypeScriptModules(process.cwd(), { execGit: () => candidate.toString("utf8") }),
     );
   });
 

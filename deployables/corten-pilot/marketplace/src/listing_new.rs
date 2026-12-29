@@ -15,6 +15,11 @@
 //! `GET`s answer the form's parts as a patch, so the photos chosen stay chosen, and a changed
 //! option or inventory item draws them at once.
 //!
+//! The product is one or the other: with an inventory item chosen the page shows its own options and
+//! asks for none, Choose and another item leave it, and a post says which it was drawn with
+//! (`stockShown`), so a stock choice the page had not shown yet is shown before it is listed. A
+//! catalog item's required options start unchosen, unless there is only one choice.
+//!
 //! The create is one attempt (the form's `SubmitKey`): the Listing stock's ensure applies once
 //! per attempt and the listing's id is made from it (`listingIdOverride`), so the same form sent
 //! again is the same listing, where marketplace's creates another. The form posts its photos as
@@ -31,8 +36,8 @@ use platform::post_write::Surface;
 
 use crate::{
     api::{
-        ApiError, CatalogItem, ClaimedDraft, CreatedListing, EvidenceReadiness, ListingCreate as _, Listings as _, Photo, Schema,
-        Selected, Suggestion, SupplyItem, TermsPreview,
+        ApiError, CatalogItem, ClaimedDraft, CreatedListing, Dimension, EvidenceReadiness, ListingCreate as _, Listings as _,
+        Photo, Schema, Selected, Suggestion, SupplyItem, TermsPreview,
     },
     app::{LISTINGS_VIEW, Shared, read_failed, sign_in},
     auth::{ListingSeller, Viewer},
@@ -73,6 +78,8 @@ pub struct ListingFields {
     pub recommended_price: String,
     pub claim_listing_intent: String,
     pub inventory_item_id: String,
+    /// The inventory item the form was drawn with, empty for none.
+    pub stock_shown: String,
     pub price_amount: String,
     pub price_currency_code: String,
     pub quantity_cap: String,
@@ -147,7 +154,7 @@ pub struct Draft {
     pub catalog_item_id: String,
     /// The options as given (`option.<id>`, else marketplace's `selectedOptions` JSON).
     pub options: Picks,
-    /// The item was just chosen: its options start at their defaults.
+    /// The item was just chosen: its options start unchosen.
     pub chosen: bool,
     pub inventory_item_id: String,
     /// In US dollars, the only currency a sale can be paid in.
@@ -246,7 +253,9 @@ impl Draft {
         let price = in_dollars(price, &get(f.price_currency_code));
         let given =
             |name: FieldName<String>, or: &str| Some(get(name)).filter(|v| !v.is_empty()).unwrap_or_else(|| or.to_owned());
-        let inventory_item_id = get(f.inventory_item_id);
+        // Another item is not the stock that was chosen.
+        let left = change || !chosen.is_empty();
+        let inventory_item_id = if left { String::new() } else { get(f.inventory_item_id) };
         let quantity_cap = if inventory_item_id.is_empty() { given(f.quantity_cap, "1") } else { get(f.quantity_cap) };
         Draft {
             q: get(f.q),
@@ -290,14 +299,19 @@ impl Draft {
     }
 }
 
-/// `picks` as `normalizeProductSelection` makes them: each dimension that applies keeps an
-/// option it allows, and a required one without takes its first; the rest are dropped.
-pub fn with_defaults(schema: &Schema, picks: &Picks) -> Picks {
+/// `picks` with each dimension that applies keeping an option it allows, and a required one without
+/// taking its only choice; the rest are dropped. Marketplace's `normalizeProductSelection` takes the
+/// first of several, which made a raw card Graded for a seller who did not look: here they choose.
+pub fn with_only_choices(schema: &Schema, picks: &Picks) -> Picks {
     let mut next = picks.clone();
     for dimension in items::ordered_dimensions(schema) {
         let applies = items::applies(&dimension.applies_when, &next);
-        let first = items::applicable_options(dimension, &next).next();
-        match (applies, items::has_option(dimension, &next), first) {
+        let only = {
+            let mut options = items::applicable_options(dimension, &next);
+            let first = options.next();
+            first.filter(|_| options.next().is_none())
+        };
+        match (applies, items::has_option(dimension, &next), only) {
             (false, ..) => {
                 next.remove(&dimension.dimension_id);
             }
@@ -315,18 +329,32 @@ pub fn with_defaults(schema: &Schema, picks: &Picks) -> Picks {
 
 /// The options a chosen item shows, and whether some given ones are no longer offered
 /// (`restoreListingOptions`): those are dropped and the rest kept as they are, so the seller
-/// chooses again; otherwise each required option is filled.
+/// chooses again. One that only stopped applying (a raw card's condition, once it is Graded) went
+/// with the seller's own choice, and nothing is said of it.
 pub fn resolve(schema: &Schema, given: &Picks, chosen: bool) -> (Picks, bool) {
     if chosen {
-        return (with_defaults(schema, &Picks::new()), false);
+        return (with_only_choices(schema, &Picks::new()), false);
     }
-    let kept = items::normalize(schema, given);
-    if given.iter().any(|(d, o)| kept.get(d) != Some(o)) { (kept, true) } else { (with_defaults(schema, given), false) }
+    let mut kept = items::normalize(schema, given);
+    kept.retain(|id, _| schema.dimensions.iter().any(|d| &d.dimension_id == id));
+    let gone = |id: &String| {
+        let dimension = schema.dimensions.iter().find(|d| &d.dimension_id == id);
+        dimension.is_none_or(|d| items::applies(&d.applies_when, &kept))
+    };
+    if given.iter().any(|(d, o)| kept.get(d) != Some(o) && gone(d)) {
+        return (kept, true);
+    }
+    (with_only_choices(schema, &kept), false)
+}
+
+/// Whether a dimension that applies still needs the seller's choice.
+pub fn unchosen(dimension: &Dimension, picks: &Picks) -> bool {
+    dimension.required && !items::has_option(dimension, picks)
 }
 
 /// Every required option that applies is chosen (`listingOptionsComplete`).
 pub fn complete(schema: &Schema, picks: &Picks) -> bool {
-    items::active_dimensions(schema, picks).iter().all(|d| !d.required || items::has_option(d, picks))
+    !items::active_dimensions(schema, picks).into_iter().any(|d| unchosen(d, picks))
 }
 
 /// The options as the API takes them, in the order a product id names them
@@ -371,6 +399,14 @@ impl Catalog {
     pub fn inactive(&self) -> bool {
         matches!(self, Catalog::Chosen { item, .. } if item.status != "active")
     }
+
+    /// The names of the chosen item's options still to choose.
+    pub fn unchosen(&self) -> Vec<&str> {
+        let Catalog::Chosen { item, picks, .. } = self else { return Vec::new() };
+        let Some(schema) = item.product_schema.as_ref().filter(|_| !self.inactive()) else { return Vec::new() };
+        let asked = items::active_dimensions(schema, picks).into_iter();
+        asked.filter(|d| unchosen(d, picks)).map(|d| d.dimension_name.as_str()).collect()
+    }
 }
 
 /// The page.
@@ -384,6 +420,8 @@ pub struct NewListingScreen {
     pub readiness: Option<EvidenceReadiness>,
     pub preview: Option<TermsPreview>,
     pub errors: Errors,
+    /// A write was refused: an option it lacked says so.
+    pub refused: bool,
     /// A refused form drawn as a page: its photos are not kept.
     pub photos_lost: bool,
     /// A listing saved as a draft whose publication was refused.
@@ -401,9 +439,11 @@ impl NewListingScreen {
         self.selected().is_some_and(|i| i.product_measure_snapshot.is_none())
     }
 
-    /// Neither an inventory item nor a complete catalog choice: nothing can be written.
+    /// Neither the seller's stock nor an item the catalog offers: nothing can be written, or priced.
+    /// An item whose options are still to choose can be sent, and is answered with what is missing.
     pub fn blocks_writes(&self) -> bool {
-        self.draft.inventory_item_id.is_empty() && self.catalog.ready().is_none()
+        let offered = matches!(self.catalog, Catalog::Chosen { .. }) && !self.catalog.inactive();
+        self.selected().is_none() && !offered
     }
 
     /// Create and publish is on once the evidence is complete (`!evidenceReadiness?.coverage.complete`).
@@ -563,6 +603,7 @@ async fn screen(
         readiness,
         preview,
         errors,
+        refused: false,
         photos_lost: false,
         draft_saved: None,
     })
@@ -726,8 +767,14 @@ pub(crate) async fn create(
         }
         None => {}
     }
+    // Without the script the stock can be changed under what the page still shows, and a page drawn
+    // before `stockShown` cannot say what it showed: stock it did not show is not listed.
+    let unseen = first(raw, f.stock_shown.as_str()) != draft.inventory_item_id;
+    if unseen {
+        errors.add_form(p.listing_new_stock_unseen());
+    }
     // The product: the inventory item, or the catalog item read again with every option chosen.
-    let product = match draft.inventory_item_id.is_empty() {
+    let product = match draft.inventory_item_id.is_empty() && !unseen {
         false => None,
         true => match caller.catalog_item(&draft.catalog_item_id).await {
             Ok(Some(item)) if item.status != "active" => {
@@ -820,10 +867,13 @@ pub(crate) async fn create(
     let (created, created_receipt): (CreatedListing, _) = match created {
         Ok(created) => created,
         Err(error) => {
+            // The number is the stock's, and this form has no field for it.
+            let wrong_number = error.code() == Some("listing_certification_number_invalid");
             return match failed(error) {
                 Failed::SignIn => sign_in(&req),
                 Failed::Error(error) => Err(error),
                 Failed::Refused(message) => {
+                    let message = if wrong_number { p.unlisted_stock_certification_wrong().to_owned() } else { message };
                     refuse(&req, &viewer, &caller, draft, refused(message), sent_photos, StatusCode::UNPROCESSABLE_ENTITY).await
                 }
             };
@@ -834,7 +884,12 @@ pub(crate) async fn create(
         Intent::Publish if created.is_active() => (Some("publication_succeeded"), created_receipt),
         Intent::Publish => match caller.publish_listing(&created.id, created.fee_quote_fingerprint.as_deref()).await {
             Ok(receipt) => (Some("publication_succeeded"), receipt.or(created_receipt)),
-            Err(error) if error.code() == Some("listing_evidence_incomplete") => (Some("publication_blocked"), created_receipt),
+            // The listing's own page says what the draft still needs, with the form for each.
+            Err(error)
+                if matches!(error.code(), Some("listing_evidence_incomplete" | "listing_certification_number_required")) =>
+            {
+                (Some("publication_blocked"), created_receipt)
+            }
             Err(error) => {
                 return match failed(error) {
                     Failed::SignIn => sign_in(&req),
@@ -872,6 +927,7 @@ async fn refuse(
         Ok(screen) => screen,
         Err(answer) => return *answer,
     };
+    screen.refused = true;
     // Drawn as a page, the file input is new: the photos must be chosen again. As a patch the
     // input is not replaced, so they stay chosen.
     screen.photos_lost = sent_photos && req.mode != corten::Mode::Action;
@@ -881,7 +937,7 @@ async fn refuse(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::{Clause, Dimension, DimensionOption, DimensionRef};
+    use crate::api::{Clause, DimensionOption, DimensionRef};
     use crate::items::Values;
 
     fn raw(pairs: &[(&str, &str)]) -> Raw {
@@ -960,6 +1016,10 @@ mod tests {
 
     #[test]
     fn choose_starts_an_item_fresh_and_another_item_clears_it() {
+        for left in ["choose", "change"] {
+            let draft = Draft::read(&raw(&[("inventoryItemId", "inv_1"), (left, "cat_2")]));
+            assert_eq!((draft.inventory_item_id.as_str(), draft.quantity_cap.as_str()), ("", "1"), "{left} leaves the stock");
+        }
         let draft = Draft::read(&raw(&[("catalogItemId", "cat_1"), ("option.form", "raw"), ("choose", "cat_2")]));
         assert_eq!((draft.catalog_item_id.as_str(), draft.chosen, draft.redraw), ("cat_2", true, true));
         assert!(draft.options.is_empty());
@@ -968,12 +1028,18 @@ mod tests {
     }
 
     #[test]
-    fn options_are_filled_dropped_or_reset_as_marketplace_does() {
+    fn options_are_the_sellers_to_choose_and_dropped_or_reset_as_marketplace_does() {
         let s = schema();
-        assert_eq!(resolve(&s, &Picks::new(), true), (picks(&[("form", "graded"), ("grade", "10")]), false));
-        assert_eq!(resolve(&s, &picks(&[("form", "raw")]), false), (picks(&[("form", "raw"), ("condition", "nm")]), false));
+        assert_eq!(resolve(&s, &Picks::new(), true), (Picks::new(), false));
+        assert_eq!(resolve(&s, &picks(&[("form", "raw")]), false), (picks(&[("form", "raw")]), false));
         // A given option no longer offered: the rest kept as they are, nothing filled.
         assert_eq!(resolve(&s, &picks(&[("form", "raw"), ("condition", "mint")]), false), (picks(&[("form", "raw")]), true));
+        // One that went with another choice is not the catalog's doing.
+        let regraded = picks(&[("form", "graded"), ("condition", "nm")]);
+        assert_eq!(resolve(&s, &regraded, false), (picks(&[("form", "graded")]), false));
+        // One the catalog stopped asking for altogether is.
+        let retired = picks(&[("form", "raw"), ("condition", "lp"), ("finish", "foil")]);
+        assert_eq!(resolve(&s, &retired, false), (picks(&[("form", "raw"), ("condition", "lp")]), true));
         assert!(!complete(&s, &picks(&[("form", "raw")])));
         assert!(complete(&s, &picks(&[("form", "raw"), ("condition", "lp")])));
         let sent = entries(&s, &picks(&[("condition", "lp"), ("form", "raw")]));
@@ -981,7 +1047,7 @@ mod tests {
     }
 
     #[test]
-    fn an_option_is_offered_filled_and_kept_only_while_it_applies() {
+    fn an_option_is_offered_and_kept_only_while_it_applies_and_filled_only_when_it_is_the_only_one() {
         let mut s = schema();
         // A tenth grade only for a graded slab, a ninth for either.
         s.dimensions[1].allowed_options.push(option("slab"));
@@ -993,8 +1059,8 @@ mod tests {
         };
         assert_eq!(shown("slab"), ["10", "9"]);
         assert_eq!(shown("graded"), ["9"]);
-        assert_eq!(with_defaults(&s, &picks(&[("form", "slab")])), picks(&[("form", "slab"), ("grade", "10")]));
-        assert_eq!(with_defaults(&s, &picks(&[("form", "graded")])), picks(&[("form", "graded"), ("grade", "9")]));
+        assert_eq!(with_only_choices(&s, &picks(&[("form", "slab")])), picks(&[("form", "slab")]));
+        assert_eq!(with_only_choices(&s, &picks(&[("form", "graded")])), picks(&[("form", "graded"), ("grade", "9")]));
         let stale = picks(&[("form", "graded"), ("grade", "10")]);
         assert!(!complete(&s, &stale));
         assert_eq!(resolve(&s, &stale, false), (picks(&[("form", "graded")]), true));

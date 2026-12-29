@@ -51,6 +51,9 @@ pub trait Keep {
 
     /// Takes one call of those the check reserved. False when none is left.
     fn spend(&mut self) -> impl Future<Output = Result<bool, Refusal>>;
+
+    /// Sees each page of listings as eBay answered it, before anything else is made of it.
+    fn page(&mut self, _body: &serde_json::Value) {}
 }
 
 /// SHA-256 as the incumbent writes it.

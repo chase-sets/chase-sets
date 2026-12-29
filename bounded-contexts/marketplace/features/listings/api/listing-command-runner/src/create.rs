@@ -20,8 +20,9 @@ pub(crate) const NO_ITEM: &str = "Inventory item not found.";
 pub(crate) const UNMEASURED: &str = "Listings require a resolved shipping measure before creation.";
 
 pub(crate) const CAP: &str = "Listing quantity cap must be a positive whole number.";
-pub(crate) const UNCERTIFIED: &str = "Graded cards require a certification number.";
 pub(crate) const CONTROL: &str = "Certification numbers cannot contain control characters.";
+/// What follows the grading company when its rule asks for other digits.
+pub(crate) const DIGITS: &str = " certification numbers must use ";
 pub(crate) const POPULATION: &str =
     "Population metadata must use whole numbers greater than or equal to zero.";
 
@@ -149,8 +150,9 @@ pub(crate) fn limits() -> Value {
     })
 }
 
-/// `normalizeGradedCardDetails`: the item's card, whose certification number is
-/// in every one of the `formats`.
+/// `normalizeGradedCardDetails` of a native listing: the item's card, whose
+/// certification number is in every one of the `formats`. A card without one
+/// makes a draft without one, which cannot be published until its seller sets it.
 fn graded(stored: &Value, formats: &[Digits]) -> Result<Value, Decision> {
     if !kept(stored) {
         return Ok(Value::Null);
@@ -161,9 +163,21 @@ fn graded(stored: &Value, formats: &[Digits]) -> Result<Value, Decision> {
     };
     let number = entered.chars().filter(|c| !js::is_whitespace(*c));
     let number: String = number.collect();
-    if number.is_empty() {
-        return Err(Decision::refused(UNCERTIFIED));
+    if !number.is_empty() {
+        fits(&number, stored, formats)?;
     }
+    let mut card = draft::graded(stored).map_err(|refused| match refused {
+        Refused::Rejected => Decision::refused(POPULATION),
+        _ => Decision::Unknown,
+    })?;
+    if !number.is_empty() {
+        card["certificationNumber"] = number.into();
+    }
+    Ok(card)
+}
+
+/// `normalizeCertificationNumber` of a number that is there.
+fn fits(number: &str, stored: &Value, formats: &[Digits]) -> Result<(), Decision> {
     if number.chars().any(char::is_control) {
         return Err(Decision::refused(CONTROL));
     }
@@ -173,14 +187,9 @@ fn graded(stored: &Value, formats: &[Digits]) -> Result<Value, Decision> {
         if !digits || !(least as usize..=most as usize).contains(&number.len()) {
             let company = stored["gradingCompany"].as_str().ok_or(Decision::Unknown)?;
             return Err(Decision::Refused(format!(
-                "{company} certification numbers must use {least} to {most} digits."
+                "{company}{DIGITS}{least} to {most} digits."
             )));
         }
     }
-    let mut card = draft::graded(stored).map_err(|refused| match refused {
-        Refused::Rejected => Decision::refused(POPULATION),
-        _ => Decision::Unknown,
-    })?;
-    card["certificationNumber"] = number.into();
-    Ok(card)
+    Ok(())
 }

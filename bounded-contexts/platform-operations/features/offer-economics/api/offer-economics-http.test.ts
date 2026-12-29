@@ -69,6 +69,24 @@ describe("platform-operations offer-economics routes (#4075)", () => {
     expect(new Date(call!.from).getTime()).toBeLessThan(new Date(call!.to).getTime());
   });
 
+  it.each(["to=2026-02-30", "from=2026-02-30", "to=2026", "from=nonsense&to=2026-07-12"])(
+    "answers 400 to the range %s",
+    async (range) => {
+      const getOfferEconomicsSnapshot = vi.fn();
+      const response = await createApp({ getOfferEconomicsSnapshot }, ["insights-dashboards.view"]).request(
+        `/summary?${range}`,
+      );
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: {
+          code: "validation_failed",
+          message: "from and to must be real dates written as YYYY-MM-DD, for example 2026-12-28.",
+        },
+      });
+      expect(getOfferEconomicsSnapshot).not.toHaveBeenCalled();
+    },
+  );
+
   it("rejects actors without insights-dashboards.view", async () => {
     const getOfferEconomicsSnapshot = vi.fn();
     const app = createApp({ getOfferEconomicsSnapshot }, ["accounts.view"]);

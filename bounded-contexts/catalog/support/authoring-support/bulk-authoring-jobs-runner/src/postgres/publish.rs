@@ -87,7 +87,8 @@ async fn command(
     }
     titled(found.resolved.as_ref().ok_or(Error::State)?)?;
     let payload = json!({ "blueprintId": state.blueprint });
-    if !append(handler, context, &stream, &history, PUBLISHED, payload).await? {
+    let events = found.naming()?.into_iter().chain([(PUBLISHED, payload)]);
+    if !append(handler, context, &stream, &history, events).await? {
         return Err(failed().into());
     }
     Ok(())
@@ -102,10 +103,13 @@ async fn refresh(handler: &Handler<'_>, found: &mut Found) -> Result<(), Stop> {
     if identity.language != found.row.language {
         return Err(Refused::Identity(Readiness::Outdated).into());
     }
+    let stored = Stored::of(identity);
     if !found.refresh(handler).await? {
         return Err(Error::Database.into());
     }
-    found.row.stored = Some(Stored::of(identity));
-    found.readiness = found.row.readiness(Some(identity), found.collation);
+    found.row.stored = Some(stored);
+    found.readiness = found
+        .row
+        .readiness(found.resolved.as_ref(), found.collation);
     Ok(())
 }

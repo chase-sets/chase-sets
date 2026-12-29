@@ -1,12 +1,13 @@
 import type { Context } from "hono";
 import { conflictResponse, internalErrorResponse, validationFailedResponse } from "@chase-sets/http/responses";
+import { isUnhandledVariant } from "@chase-sets/primitives/unhandled-variant";
 
 type EventStoreErrorLike = Readonly<{
   code: string;
   message: string;
 }>;
 
-function isDomainError(error: unknown): error is Error {
+export function isDomainError(error: unknown): error is Error {
   return error instanceof Error && typeof error.name === "string" && error.name.endsWith("DomainError");
 }
 
@@ -20,7 +21,7 @@ function isEventStoreError(error: unknown): error is EventStoreErrorLike {
 }
 
 export function errorHandler(error: unknown, c: Context): Response {
-  if (isDomainError(error)) {
+  if (isDomainError(error) && !isUnhandledVariant(error)) {
     return c.json(validationFailedResponse(error.message), 400);
   }
 

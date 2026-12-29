@@ -2,15 +2,18 @@ import {
   loadSubscriptionWriterReceipt,
   restoreZeroSubscriptionRecoveryMarker,
   type ContextProjectionGroup,
+  type ContextProjectionGroupStatus,
   type RefreshedContextProjectionGroupStatus,
 } from "@chase-sets/bounded-context-runtime";
 import type { createProjectionReceiptPublisher } from "./control-plane";
+import { databaseFailureCode, isConnectTimeout } from "./database-failure";
 import { restingLines, type ProjectionRest } from "./projection-idle-check";
 import {
   categoryHostFingerprint,
   PROJECTION_HOST_UNAVAILABLE,
   ProjectionRequestNotRunError,
   type HostDatabases,
+  type HostRefusal,
   type HostSetting,
   type ProjectionPort,
   type RecoveryReply,
@@ -90,9 +93,15 @@ export const UNVERIFIED = "Unverified projection dispatch; handback required.";
 function refuse(): never {
   throw new Error(UNVERIFIED);
 }
+const OVERRAN = "Projection pass ran out of time on its host.";
+/** A pass the host did not finish, by its reply. */
+export function refuseFailed(reply: Extract<HostRefusal, { kind: "failed" }>): never {
+  throw new Error(reply.overran ? OVERRAN : UNVERIFIED);
+}
 
 // One pass, including queue-free preflight, socket IPC (160 s) and durable
-// readback. Two serialized passes fit a 330 s delegated wake claim.
+// readback. Two serialized passes fit a 330 s delegated wake claim, unless they first wait for
+// the native schedule's turn (60 s at most each); then the claim can lapse and is taken again.
 const PASS_LIMIT_MS = 165_000;
 
 // Every host pass opens three direct database sessions, so a poll that finds the
@@ -243,35 +252,29 @@ export type PassFailure = Readonly<{
   /** `readiness` is the caller's own record of an applied pass. */
   stage: "attest" | "before" | "lease" | "run" | "after" | "confirm" | "readiness";
   /**
-   * `deadline`: the pass ran out of time. `refused`: a check did not hold, or (at `run`)
-   * the host reported a failed pass. `host`: the
-   * socket did not answer, or not with a valid reply. `not-run`: the host did not get
-   * the request, or refused it. `connect`: no database connection in time. `database`: a database error, with its code.
+   * `deadline`: the pass ran out of time here. `overrun`: it did on the host, which
+   * stopped it and serves its other groups. `refused`: a check did not hold, or (at
+   * `run`) the host reported a failed pass. `host`: the socket did not answer, or not
+   * with a valid reply. `not-run`: the host did not get the request, or refused it.
+   * `connect`: no database connection in time. `database`: a database error, with its code.
    */
-  cause: "deadline" | "refused" | "host" | "not-run" | "connect" | "database" | "error";
+  cause: "deadline" | "overrun" | "refused" | "host" | "not-run" | "connect" | "database" | "error";
   code?: string;
 }>;
 export type PassProgress = { stage: PassFailure["stage"] };
 
-// pg-pool's two, which carry no code: no pooled client came free, or a new one did not connect.
-const CONNECT_TIMEOUTS: ReadonlySet<string> = new Set([
-  "timeout exceeded when trying to connect",
-  "Connection terminated due to connection timeout",
-]);
 const passFailures = new WeakMap<object, PassFailure>();
 
 export function describePassFailure(error: unknown, stage: PassFailure["stage"], expired = false): PassFailure {
   if (expired) return { stage, cause: "deadline" };
   if (!(error instanceof Error)) return { stage, cause: "error" };
   if (error.message === UNVERIFIED) return { stage, cause: "refused" };
+  if (error.message === OVERRAN) return { stage, cause: "overrun" };
   if (error instanceof ProjectionRequestNotRunError) return { stage, cause: "not-run" };
   if (error.message === PROJECTION_HOST_UNAVAILABLE) return { stage, cause: "host" };
-  if (CONNECT_TIMEOUTS.has(error.message)) return { stage, cause: "connect" };
-  const code = (error as { code?: unknown }).code;
-  // A SQLSTATE or a Node system error name.
-  if (typeof code === "string" && /^(?:[0-9A-Z]{5}|E[A-Z]{2,20})$/u.test(code))
-    return { stage, cause: "database", code };
-  return { stage, cause: "error" };
+  if (isConnectTimeout(error)) return { stage, cause: "connect" };
+  const code = databaseFailureCode(error);
+  return code ? { stage, cause: "database", code } : { stage, cause: "error" };
 }
 
 /** The same error, which projectionPassFailure then explains. */
@@ -302,11 +305,45 @@ export function restingMember(
   };
 }
 
+/**
+ * A natively hosted group's rebuild has replayed everything but cannot complete while a
+ * stream is blocked. Its other streams are current up to `status`, and each further
+ * recovery applies what arrived since, as the TypeScript runner does in that state.
+ */
+export class ProjectionRebuildBlockedError extends Error {
+  constructor(readonly status: ContextProjectionGroupStatus) {
+    super("Native projection group rebuild cannot complete with blocked streams; retry them.");
+    this.name = "ProjectionRebuildBlockedError";
+  }
+}
+
 // Local admission pressure, not a host outcome: callers defer without charging.
 export class ProjectionDispatchBusyError extends Error {
   constructor() {
     super("Projection dispatch busy; a pass is already queued.");
     this.name = "ProjectionDispatchBusyError";
+  }
+}
+
+/**
+ * Keeps the native host's own schedule away from a group until the returned function is
+ * called. Undefined while the schedule cannot let go of it.
+ */
+export type ScheduleHold = (signal: AbortSignal) => Promise<(() => void) | undefined>;
+
+/** Runs `work` while the host's schedule, if it has one, leaves the group alone. */
+export async function whileHeld<T>(
+  hold: ScheduleHold | undefined,
+  signal: AbortSignal,
+  work: () => Promise<T>,
+): Promise<T> {
+  if (!hold) return work();
+  const release = await hold(signal);
+  if (!release) throw new ProjectionDispatchBusyError();
+  try {
+    return await work();
+  } finally {
+    release();
   }
 }
 
@@ -322,6 +359,8 @@ export function createProjectionDispatch(
      * to be refused.
      */
     leaseHeld?: (signal: AbortSignal) => Promise<boolean>;
+    /** Present while the host schedules the group's passes itself. */
+    hold?: ScheduleHold;
     /** Monotonic milliseconds; defaults to performance.now(). */
     now?: () => number;
     /**
@@ -447,18 +486,22 @@ export function createProjectionDispatch(
     checkpointKey?: string;
   }>;
   async function execute(admission: Admission) {
-    const limit = deadlineSignal(PASS_LIMIT_MS);
+    let limit: ReturnType<typeof deadlineSignal> | undefined;
     const progress: PassProgress = { stage: "attest" };
+    const signal = AbortSignal.any([...(admission.signal ? [admission.signal] : []), drain.signal]);
     try {
-      return await executeWithin(admission, limit.signal, progress);
+      return await whileHeld(input.hold, signal, () => {
+        // The wait for a scheduled turn to end has a limit of its own.
+        limit = deadlineSignal(PASS_LIMIT_MS);
+        return executeWithin(admission, AbortSignal.any([signal, limit.signal]), progress);
+      });
     } catch (error) {
-      throw explainPassFailure(error, progress.stage, limit.signal.aborted);
+      throw explainPassFailure(error, progress.stage, limit?.signal.aborted ?? false);
     } finally {
-      limit.clear();
+      limit?.clear();
     }
   }
-  async function executeWithin(admission: Admission, limit: AbortSignal, progress: PassProgress) {
-    const signal = AbortSignal.any([...(admission.signal ? [admission.signal] : []), drain.signal, limit]);
+  async function executeWithin(admission: Admission, signal: AbortSignal, progress: PassProgress) {
     if (admission.checkpointKey !== undefined && admission.checkpointKey !== binding.checkpointKey) refuse();
     function check() {
       if (signal.aborted) refuse();
@@ -563,7 +606,7 @@ export function createProjectionDispatch(
     progress.stage = "run";
     const reply = await port.run(fingerprint, signal);
     check();
-    if (reply.kind === "failed") refuse();
+    if (reply.kind === "failed") refuseFailed(reply);
     progress.stage = "after";
     const after = await read();
     check();
@@ -722,7 +765,7 @@ export function createProjectionDispatch(
       if (exclusiveHeld) return Promise.reject<T>(new ProjectionDispatchBusyError());
       exclusiveHeld = true;
       const result = tail
-        .then(() => track(work))
+        .then(() => track(() => whileHeld(input.hold, drain.signal, work)))
         .finally(() => {
           exclusiveHeld = false;
         });

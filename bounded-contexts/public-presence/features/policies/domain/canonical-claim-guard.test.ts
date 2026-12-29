@@ -805,7 +805,7 @@ const registrationCitationAuthorityRows: readonly RegistrationCitationAuthorityR
     occurrence: {
       policyKey: "privacy-policy",
       sectionId: "data-categories-and-sources",
-      fieldPath: "reviewManifest.productTruthRefs[35]",
+      fieldPath: "reviewManifest.productTruthRefs[36]",
       ref: registrationFieldsRef,
     },
     union: "fields",
@@ -1167,7 +1167,11 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // of the card payment request, which moved from 1577-1598 to 1488-1509. C1-C7 normalization is unchanged.
   // Repinned for the byte-identical move of that same request from 1488-1509 to 1493-1514, after five lines were added
   // above it. C1-C7 normalization is unchanged.
-  [citationFencePaths.privacyPolicy]: "bf2fe307b3c0735b1bbb7cebffb9bc1750202c6714769304d616134392df2a27",
+  // Repinned for #13726: the categories section says that a buyer's name and address a seller enters for a return
+  // label go to the postage provider and that only a hash of the reviewed shipment is kept. Its new pilot-evidenced
+  // ref moves the registration ref from productTruthRefs[35] to [36] with its citation unchanged. C1-C7
+  // normalization is unchanged.
+  [citationFencePaths.privacyPolicy]: "d9602299a57f469032dd9b3fe47192b0e037b6ad12a3936dacebdf32f9b19e08",
   // Repinned for #11849: the quote function ref follows the same move to 79-105.
   // Repinned after the fee band category lists were deleted: the policy definition ref moved to 138-145 and
   // the quote function ref to 70-94.
@@ -1197,7 +1201,11 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // one it named checked those skills. No rule or path changed; C1-C7 normalization is unchanged.
   // Repinned when the generated workflow inventory was deleted: its verify:static surface entry leaves with it. No
   // other entry changed; C1-C7 normalization is unchanged.
-  [citationFencePaths.staticSurfaces]: "c294c7b7fdf53e496fc98cd3aab7332f3c22c2ccafedb1d441b3b6d616e54ca5",
+  // Repinned when the consent authorization guard's test became plain tables: that entry's evidence range and wording
+  // follow the new test. No rule or path changed; C1-C7 normalization is unchanged.
+  // Repinned when the SQL surface partition was deleted: that test's evidence lines and the structure scan's wording
+  // follow. No rule or path changed; C1-C7 normalization is unchanged.
+  [citationFencePaths.staticSurfaces]: "4489c3954a6ccd7533d197b9f165a03626f04baf010925a275a9c5f325e45042",
 };
 
 const citationFenceOccurrences: Readonly<Record<string, readonly RegExp[]>> = {

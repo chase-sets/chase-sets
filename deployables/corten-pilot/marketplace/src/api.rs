@@ -4656,6 +4656,9 @@ pub struct OrderLine {
     pub item_title: String,
     pub item_subtitle: Option<String>,
     pub product_summary: Option<String>,
+    /// Which printing of a card was sold. Null for anything else, and in an order made before
+    /// Ordering kept it.
+    pub card_variant: Option<String>,
     pub unit_price_amount: String,
     pub quantity: u64,
     pub line_total_amount: String,
@@ -5316,6 +5319,8 @@ pub struct ShipmentLine {
     pub item_title: String,
     pub item_subtitle: Option<String>,
     pub product_summary: Option<String>,
+    /// As [`OrderLine::card_variant`].
+    pub card_variant: Option<String>,
     pub quantity: u64,
     /// The references a packer scans (the packing page).
     pub order_line_id: String,
@@ -5327,6 +5332,11 @@ pub struct ShipmentLine {
 }
 
 impl ShipmentLine {
+    /// The item in words, where only its title is said.
+    pub fn name(&self) -> String {
+        crate::printing::named(&self.item_title, self.card_variant.as_deref())
+    }
+
     /// How many are packed (`packedQuantity`).
     pub fn packed(&self) -> u64 {
         self.packing_confirmed_quantity.unwrap_or(if self.packing_confirmed_at.is_some() { self.quantity } else { 0 })
@@ -5798,12 +5808,15 @@ pub struct SecurityUser {
     pub updated_at: String,
 }
 
-/// The signed-in user's passkeys (Auth's `GET /api/auth/passkeys`), newest first. `can_remove` is false
-/// while the one listed is their only way to sign in.
+/// The signed-in user's passkeys (Auth's `GET /api/auth/passkeys`), newest first. `other_ways` is how else
+/// they can sign in without one of them (`passkey` is another one), and `can_remove` is false while there
+/// is none.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Passkeys {
     pub items: Vec<Passkey>,
+    #[serde(default)]
+    pub other_ways: Vec<String>,
     pub can_remove: bool,
 }
 
@@ -7647,6 +7660,10 @@ pub trait SellerListingList {
     async fn seller_metrics(&self) -> Result<SellerMetrics, ApiError>;
     /// Ordering's count of the account's open orders (the "N" of "N of M").
     async fn open_order_count(&self) -> Result<u64, ApiError>;
+    /// The account's open order limit, when it has one and has as many open orders. None below it,
+    /// and none when either read fails or the reader may not see the orders: a page that says it
+    /// is not worth failing for it.
+    async fn reached_order_limit(&self) -> Option<u64>;
     /// Sends `setting` under `attempt`, the batch id of the reference Marketplace prepared it as.
     async fn seller_setting(&self, setting: &SellerSetting, attempt: &str) -> Result<Option<Receipt>, CommandError>;
 }
@@ -7679,6 +7696,13 @@ impl SellerListingList for Caller<'_> {
 
     async fn open_order_count(&self) -> Result<u64, ApiError> {
         Ok(self.read::<OpenOrders>(&format!("{ACCOUNT}/sales/order-capacity"), ORDERING).await?.open_order_count)
+    }
+
+    async fn reached_order_limit(&self) -> Option<u64> {
+        let unread = |error: &ApiError| tracing::debug!("the open order limit was not read: {error}");
+        let limit = self.order_capacity().await.inspect_err(unread).ok()?.max_open_orders?;
+        let open = self.open_order_count().await.inspect_err(unread).ok()?;
+        (open >= limit).then_some(limit)
     }
 
     async fn seller_setting(&self, setting: &SellerSetting, attempt: &str) -> Result<Option<Receipt>, CommandError> {

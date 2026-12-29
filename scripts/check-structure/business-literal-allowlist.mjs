@@ -134,6 +134,22 @@ export const businessLiteralAllowlist = [
     ref: "#13808",
   },
   {
+    file: "bounded-contexts/fulfillment/features/channel-fulfillment/read-model/return-labels.ts",
+    pattern: "interval '6 hours'",
+    reason:
+      "How often the worker comes back to a return label purchase still unfinished a day after it began, the same pace as an order's own label. It only paces the worker's own follow-up: no hold, charge, deadline or state changes when it passes.",
+    owner: "fulfillment",
+    ref: "#13726",
+  },
+  {
+    file: "bounded-contexts/fulfillment/features/channel-fulfillment/read-model/return-labels.ts",
+    pattern: "interval '1 day'",
+    reason:
+      "How long the worker comes back to an unfinished return label purchase every five minutes before slowing to every six hours, the same pace as an order's own label. It only paces the worker's own follow-up: the purchase is still followed after it, and no hold, charge, deadline or state changes when it passes.",
+    owner: "fulfillment",
+    ref: "#13726",
+  },
+  {
     file: "bounded-contexts/pricing/features/repricing-engine/api/activity.ts",
     pattern: "interval '1 day'",
     reason:

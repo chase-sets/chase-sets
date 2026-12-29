@@ -480,6 +480,8 @@ async fn set_password(
         (_, Some("current_password_required")) => password.add(f.current_password, p.account_pages_security_password_ask()),
         (_, Some("new_password_required")) => password.add(f.new_password, p.account_pages_security_password_empty()),
         (_, Some("new_password_unchanged")) => password.add(f.new_password, p.account_pages_security_password_same()),
+        (_, Some("password_too_short")) => password.add(f.new_password, p.sign_in_error_password_short()),
+        (_, Some("password_too_common")) => password.add(f.new_password, p.sign_in_error_password_common()),
         (_, Some("recent_sign_in_required")) => password.add_form(p.account_pages_security_password_stale()),
         (_, Some("password_change_conflict")) => {
             status = StatusCode::CONFLICT;

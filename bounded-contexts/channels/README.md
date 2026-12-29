@@ -65,9 +65,15 @@ keeps it closed for ten seconds or longer. The connector's request budget spaces
 requests to each TCGplayer host either way. Every five minutes one order read
 lists only the orders waiting to ship, and their details are read before the
 rest, so a sale waits for neither a long first import nor the hourly pass. A
-connector that does not say `newOrders` keeps listing every order. While automatic
+connector that does not say `newOrders` keeps listing every order. TCGplayer lists
+three months of orders. One that sold here, left that list and was not cancelled,
+delivered or completed is read by its number once a day, at most 25 in a pass,
+until 120 days after its sale. While automatic
 sales are on, a connector that says `shipping` also answers how a waiting order
-ships and where to; one read without that answer is read once more. If the worker crashes before completion, the
+ships and where to; one read without that answer is read once more. A letter can
+carry the buyer's shipped message only to a connector that says
+`letterMessages`; every other connector is handed the same letter without it and
+still marks the order shipped. If the worker crashes before completion, the
 window holds through lease expiry plus at least a minute. Order rereads during
 recovery need a new window. The stricter staged and per-pull request pacing
 still applies within a dispatch.
@@ -474,10 +480,9 @@ unknown versions report `upgrade-required` with zero writes or deletes, without
 normalizing retained bytes. Revision exhaustion refuses rather than wrapping.
 
 The slice-owned `extension-connector-scope-separation.db.test.ts` composes the
-real Auth connector OAuth service and Channels credential routes. It is listed
-in the unnumbered `test:db` and excluded by `test:unit`; Auth is an existing
-declared dependency used by this test, not a browser-domain dependency. It does
-not import a deployable or add an API/bootstrap test duplicate.
+real Auth connector OAuth service and Channels credential routes. Auth is an
+existing declared dependency used by this test, not a browser-domain dependency.
+It does not import a deployable or add an API/bootstrap test duplicate.
 
 `ChannelsServices.credentials` is server-only. Callers supply their transaction
 executor to create, replace, or rewrap a `ChannelCredentialEnvelope/v1`; custody
@@ -834,7 +839,7 @@ and exception text never enter pairing events or audit rows.
 ## Tests
 
 Run `pnpm --filter @chase-sets/channels run test:watch` for the watch-mode inner
-loop. Use `test:unit` for the finite non-database partition and `test:db` for the
-explicitly enrolled disposable-Postgres suites, including health replay, policy
-revision, generation interleavings, the complete day-after state matrix, and
-manual-sync projection rebuild and seed scenarios.
+loop. Use `test:unit` for the tests that need no database and `test:db` for every
+`*.db.test.ts` file, which need a disposable PostgreSQL. They include health
+replay, policy revision, generation interleavings, the complete day-after state
+matrix, and manual-sync projection rebuild and seed scenarios.

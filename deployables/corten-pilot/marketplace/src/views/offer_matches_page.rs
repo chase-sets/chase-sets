@@ -74,13 +74,37 @@ fn gap(t: OfferMatchesMsg, amount: &str) -> String {
     if over { t.gap_over_ask(&usd).to_string() } else { t.gap_below_ask(&usd).to_string() }
 }
 
+/// That the account has as many open orders as its limit allows, on each page an offer is accepted
+/// from: Ordering makes no order for a seller at the limit (`SellerListingList::reached_order_limit`).
+#[component]
+pub fn AtOrderLimit(p: Pilot, limit: Option<u64>) -> impl Render {
+    html! {
+        if let Some(limit) = limit {
+            <div class={Callout::WARNING}>
+                <p><strong>{p.offer_matches_limit_title()}</strong></p>
+                <p>{p.offer_matches_limit(limit)}</p>
+                <p>
+                    <a
+                        class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}
+                        href={url::SellerListings::default()}
+                    >
+                        {p.offer_matches_limit_change()}
+                    </a>
+                </p>
+            </div>
+        }
+    }
+}
+
 /// Whether the seller can take it, in marketplace's order: listings off, a managed state, else
-/// whether there is supply.
-fn readiness(t: OfferMatchesMsg, offer: &OfferMatch) -> (String, BadgeTone) {
+/// whether there is supply, and room for the order it would become.
+fn readiness(t: OfferMatchesMsg, p: Pilot, offer: &OfferMatch, limit: Option<u64>) -> (String, BadgeTone) {
     if offer.seller_listing_availability_status == "unavailable" {
         (t.list_listings_unavailable().to_owned(), BadgeTone::Warning)
     } else if let Some(state) = offer.managed_status.as_deref() {
         (managed(t, state).to_owned(), BadgeTone::Warning)
+    } else if offer.can_fulfill && limit.is_some() {
+        (p.offer_matches_limit_badge().to_owned(), BadgeTone::Warning)
     } else if offer.can_fulfill {
         (t.list_can_fulfill().to_owned(), BadgeTone::Success)
     } else {
@@ -146,9 +170,15 @@ fn InventoryAction<'a>(t: OfferMatchesMsg, offer: &'a OfferMatch, variant: Butto
     }
 }
 
-/// The list.
+/// The list. `limit` is the account's open order limit, once it is reached.
 #[component(css)]
-pub fn OfferMatchesPage<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, matches: &'a OfferMatches) -> impl Render {
+pub fn OfferMatchesPage<'a>(
+    t: OfferMatchesMsg,
+    p: Pilot,
+    clock: Clock,
+    matches: &'a OfferMatches,
+    limit: Option<u64>,
+) -> impl Render {
     html! {
         <header class={(HeadRow {}, Header)}>
             <div class={HeadStack {}}>
@@ -167,10 +197,10 @@ pub fn OfferMatchesPage<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, matches:
                 </a>
             </p>
         </header>
-        <Snapshot t={t} matches={matches} />
+        <Snapshot t={t} p={p} matches={matches} limit={limit} />
         <section class={Section} aria-labelledby="matches-title">
             <h2 id="matches-title" class={PartTitle {}}>{t.list_best_offer_matches()}</h2>
-            <Rows t={t} p={p} clock={clock} matches={matches} />
+            <Rows t={t} p={p} clock={clock} matches={matches} limit={limit} />
         </section>
         // The snapshot and the rows again on each change to the account's offers
         // (`offer_matches::live`).
@@ -179,20 +209,27 @@ pub fn OfferMatchesPage<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, matches:
 }
 
 /// The parts of the list `<corten-live>` draws again.
-pub fn offer_matches_live_parts<'a>(clock: Clock, t: OfferMatchesMsg, p: Pilot, matches: &'a OfferMatches) -> impl Render + 'a {
+pub fn offer_matches_live_parts<'a>(
+    clock: Clock,
+    t: OfferMatchesMsg,
+    p: Pilot,
+    matches: &'a OfferMatches,
+    limit: Option<u64>,
+) -> impl Render + 'a {
     html! {
-        <Snapshot t={t} matches={matches} />
-        <Rows t={t} p={p} clock={clock} matches={matches} />
+        <Snapshot t={t} p={p} matches={matches} limit={limit} />
+        <Rows t={t} p={p} clock={clock} matches={matches} limit={limit} />
     }
 }
 
-/// The offers' figures (`MarketplaceDashboardPanel`), and that listings are off. The price and
-/// listings-off figures are the listings' matches only, since a match from inventory has no ask.
+/// The offers' figures (`MarketplaceDashboardPanel`), and that listings are off or there is no room
+/// for another order. The price and listings-off figures are the listings' matches only, since a
+/// match from inventory has no ask.
 #[component(css = OfferMatchesPage)]
-fn Snapshot<'a>(t: OfferMatchesMsg, matches: &'a OfferMatches) -> impl Patch {
+fn Snapshot<'a>(t: OfferMatchesMsg, p: Pilot, matches: &'a OfferMatches, limit: Option<u64>) -> impl Patch {
     let items = &matches.items;
     let listed = || items.iter().filter(|o| !o.is_from_inventory());
-    let ready = items.iter().filter(|o| o.can_fulfill).count();
+    let ready = items.iter().filter(|o| o.can_fulfill && limit.is_none()).count();
     let at_ask = listed().filter(|o| o.offer_to_listing_price_bps >= 10_000).count();
     let best = listed().map(|o| o.offer_to_listing_price_bps).max().map_or_else(|| "\u{2013}".to_owned(), |best| bps(t, best));
     let count = |n: usize| t.number(u64::try_from(n).unwrap_or(u64::MAX)).to_string();
@@ -213,13 +250,16 @@ fn Snapshot<'a>(t: OfferMatchesMsg, matches: &'a OfferMatches) -> impl Patch {
                     <p>{t.list_turn_listings_on_before_accepting()}</p>
                 </Alert>
             }
+            if !items.is_empty() {
+                <AtOrderLimit p={p} limit={limit} />
+            }
         </div>
     }
 }
 
 /// The matches, or that there are none.
 #[component(css = OfferMatchesPage)]
-fn Rows<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, matches: &'a OfferMatches) -> impl Patch {
+fn Rows<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, matches: &'a OfferMatches, limit: Option<u64>) -> impl Patch {
     html! {
         <div id={OfferRowsId} class={(KitStack { gap: Gap::App }, gap_3(), Stack)}>
             if matches.items.is_empty() {
@@ -229,7 +269,7 @@ fn Rows<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, matches: &'a OfferMatche
             } else {
                 <ul class={Matches}>
                     for offer in &matches.items {
-                        <li class={Match}><MatchRow t={t} p={p} clock={clock} offer={offer} /></li>
+                        <li class={Match}><MatchRow t={t} p={p} clock={clock} offer={offer} limit={limit} /></li>
                     }
                 </ul>
             }
@@ -241,11 +281,11 @@ fn Rows<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, matches: &'a OfferMatche
 /// how it compares with a listing's price, the quantities and the actions, each labelled, since a
 /// phone shows them one under another. The status shows only once the offer is no longer open.
 #[component(css = OfferMatchesPage)]
-fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, offer: &'a OfferMatch) -> impl Render {
+fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, offer: &'a OfferMatch, limit: Option<u64>) -> impl Render {
     let open = url::OfferMatch { id: &offer.offer_id };
     let submitted = offer.status == "submitted";
     let inventory = offer.is_from_inventory();
-    let (ready, tone) = readiness(t, offer);
+    let (ready, tone) = readiness(t, p, offer, limit);
     let available = if inventory { offer.inventory_available_quantity } else { offer.seller_available_quantity };
     let f = OfferForm::FIELDS;
     let (who, name) = (buyer(offer), named(&offer.item_title, offer.card_variant.as_deref()));
@@ -393,7 +433,7 @@ fn Buyer<'a>(t: OfferMatchesMsg, p: Pilot, offer: &'a OfferMatch) -> impl Render
                     <span
                         class={Hint}
                         role="img"
-                        aria-label={p.offer_matches_rating(crate::text::pilot::OfferMatchesRating { rating: &format!("{r:.1}"), reviews: offer.buyer_review_count }).to_string()}
+                        aria-label={p.offer_matches_rating(crate::text::pilot::OfferMatchesRating { rating: &format!("{r:.1}"), count: offer.buyer_review_count }).to_string()}
                     >
                         <span aria-hidden="true">"\u{2605} " {format!("{r:.1}")} " (" {offer.buyer_review_count} ")"</span>
                     </span>
@@ -440,6 +480,9 @@ fn InventoryMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen)
         </div>
         if let Some(state) = offer.managed_status.as_deref() {
             <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}><p>{managed(t, state)}</p></Alert>
+        }
+        if submitted {
+            <AtOrderLimit p={p} limit={screen.limit} />
         }
         <section class={Section} aria-labelledby="overview-title">
             <h2 id="overview-title" class={PartTitle {}}>{t.detail_offer_match_overview()}</h2>
@@ -491,7 +534,7 @@ fn InventoryMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen)
 fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, screen: &'a OfferScreen) -> impl Render {
     let offer = &screen.offer;
     let submitted = offer.status == "submitted";
-    let (ready, tone) = readiness(t, offer);
+    let (ready, tone) = readiness(t, p, offer, screen.limit);
     let offer_price = price(t, offer);
     let listing_price = money(&offer.listing_price_amount, Some(&offer.listing_price_currency_code), t);
     html! {
@@ -511,6 +554,9 @@ fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, screen: &'a 
         </div>
         if let Some(state) = offer.managed_status.as_deref() {
             <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}><p>{managed(t, state)}</p></Alert>
+        }
+        if submitted {
+            <AtOrderLimit p={p} limit={screen.limit} />
         }
         if offer.seller_listing_availability_status == "unavailable" {
             <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
@@ -577,7 +623,7 @@ fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, screen: &'a 
                         <p class={Muted}>{t.detail_accepting_this_offer_earns_percentage_toward_shipping(&bps(t, rate))}</p>
                     </div>
                 }
-                <Next t={t} offer={offer} />
+                <Next t={t} p={p} offer={offer} limit={screen.limit} />
             </div>
             if submitted {
                 <OfferActions t={t} offer={offer} price={&offer_price} ready={&ready} />
@@ -659,9 +705,10 @@ fn Terms<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, terms: &'a AcceptanceTe
 /// What happens next (`MarketplaceStatusTimeline`): nothing once it is accepted, else how to accept
 /// it or what stands in the way.
 #[component(css = OfferMatchesPage)]
-fn Next<'a>(t: OfferMatchesMsg, offer: &'a OfferMatch) -> impl Render {
+fn Next<'a>(t: OfferMatchesMsg, p: Pilot, offer: &'a OfferMatch, limit: Option<u64>) -> impl Render {
     let words = match offer.status.as_str() {
         "accepted" => t.detail_this_offer_match_has_already_been(),
+        "submitted" if offer.can_fulfill && limit.is_some() => p.offer_matches_limit_next(),
         "submitted" if offer.can_fulfill => t.detail_accept_this_match_to_create_the_sale(),
         "submitted" => t.detail_add_enough_available_supply_before_accepting(),
         _ => t.detail_no_longer_open(),

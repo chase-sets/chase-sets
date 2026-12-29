@@ -664,10 +664,18 @@ function buildCatalogItemConditions(params: CatalogItemListParams): { where: str
   }
 
   if (params.search) {
+    // An id only as a whole: every id starts alike, and the rest of it is random letters.
     conditions.push(
-      `(item.title ILIKE $${paramIndex} ESCAPE '\\'
+      `(item.catalog_item_id = $${paramIndex + 1}
+        OR item.title ILIKE $${paramIndex} ESCAPE '\\'
         OR item.subtitle ILIKE $${paramIndex} ESCAPE '\\'
         OR item.tags::text ILIKE $${paramIndex} ESCAPE '\\'
+        OR EXISTS (
+          SELECT 1
+          FROM catalog_admin_catalog_item_detail_pages AS detail
+          WHERE detail.catalog_item_id = item.catalog_item_id
+            AND detail.description ILIKE $${paramIndex} ESCAPE '\\'
+        )
         OR EXISTS (
           SELECT 1
           FROM catalog_external_product_references AS source_search
@@ -680,7 +688,7 @@ function buildCatalogItemConditions(params: CatalogItemListParams): { where: str
             AND (source_search.provider_key ILIKE $${paramIndex} ESCAPE '\\' OR source_search.external_key ILIKE $${paramIndex} ESCAPE '\\')
         ))`,
     );
-    values.push(`%${escapeLikePattern(params.search)}%`);
+    values.push(`%${escapeLikePattern(params.search)}%`, params.search);
   }
 
   return {

@@ -112,13 +112,13 @@ pub(crate) const MOVE: &str =
 pub(crate) const PENDING: &str = "SELECT provider_event_id,account_id,record,state,revision::text,received_at,sequence::text,line_outcomes,
           sale_started,sale_targets
         FROM channel_order_observations WHERE connection_id=$1 AND state IN ('pending','processing','gap')
-        ORDER BY attempted_at,sequence LIMIT 100";
+        ORDER BY attempted_at,channel_order_observations.sequence LIMIT 100";
 pub(crate) const BEGIN: &str =
     "UPDATE channel_order_observations SET state='processing',revision=revision+1
             WHERE provider_event_id=$1 AND revision=$2";
 pub(crate) const OTHERS: &str = "SELECT pull_id,sequence::text,record,line_outcomes,sale_started FROM channel_order_observations
      WHERE account_id=$1 AND connection_id=$2 AND order_reference=$3 AND provider_event_id<>$4
-     ORDER BY (pull_id=$5) DESC NULLS LAST,sequence DESC LIMIT $6";
+     ORDER BY (pull_id=$5) DESC NULLS LAST,channel_order_observations.sequence DESC LIMIT $6";
 /// `readRow` of the sale absorption, of what an order needs.
 pub(crate) const CUTOFF: &str =
     "SELECT absorb_from,interval_from,snapshot_captured_at,revision::text

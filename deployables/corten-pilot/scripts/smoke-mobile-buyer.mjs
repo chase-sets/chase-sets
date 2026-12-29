@@ -220,8 +220,36 @@ async function assertCheckoutRouteWidths(page) {
       `checkout route overflow at ${width}`,
     );
     if (width < 768) assert.deepEqual(await wrappedNavLabels(page), [], `phone navigation labels wrap at ${width}`);
+    assert.equal(await unevenSteps(page, width < 640), null, `checkout steps at ${width}`);
   }
   await page.setViewportSize(original);
+}
+
+/**
+ * What is wrong with the row of checkout steps: a step on a second line, a word broken in two or, on
+ * a phone, a step the line does not reach.
+ */
+function unevenSteps(page, phone) {
+  return page.evaluate((phone) => {
+    const current = document.querySelector("main ol > li [aria-current='step']");
+    if (!current) return null;
+    const steps = [...current.closest("ol").children];
+    const name = (li) => li.querySelector("a, span").firstChild.data.trim();
+    const top = steps[0].getBoundingClientRect().top;
+    const second = steps.find((li) => Math.abs(li.getBoundingClientRect().top - top) > 1);
+    if (second) return `"${name(second)}" starts a second line`;
+    for (const li of steps) {
+      const text = li.querySelector("a, span").firstChild;
+      for (const word of text.data.matchAll(/\S+/g)) {
+        const range = document.createRange();
+        range.setStart(text, word.index);
+        range.setEnd(text, word.index + word[0].length);
+        if (range.getClientRects().length > 1) return `"${word[0]}" is broken in two`;
+      }
+    }
+    const loose = phone && steps.slice(1).find((li) => getComputedStyle(li, "::after").content === "none");
+    return loose ? `no line leads to "${name(loose)}"` : null;
+  }, phone);
 }
 
 /** The phone navigation's labels that do not fit on one line. */
@@ -464,6 +492,43 @@ async function storefront(page, js, theme) {
   await page.setViewportSize({ width: 390, height: 844 });
 }
 
+// Browse with open offers is for selling: Sell leads, the asking price says it is one, and the item opens on its
+// Sell side. Back finds the results as they were.
+async function browseToSell(page, js, theme) {
+  const tile = page.locator("#result-1");
+  const links = tile.locator(".search-page__intents > a");
+  const sells = async (where) => {
+    await expect(links, where).toHaveText(["Sell", "Buy", "Watch"]);
+    await expect(tile.locator(".search-page__price"), where).toHaveText("For sale from $26.90");
+  };
+  for (const [width, height] of [
+    [320, 640],
+    [1280, 900],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await visit(page, "/search?marketActivity=offers");
+    await sells("at " + width);
+    assert(
+      (await linesOf(links)).every((lines) => lines === 1),
+      "Sell, Buy and Watch keep their words whole at " + width,
+    );
+    const edges = await links.evaluateAll((all) => all.map((link) => getComputedStyle(link).borderTopColor));
+    assert(edges[0] !== edges[1] && edges[1] === edges[2], "only Sell is outlined at " + width);
+    if (js && width !== 320) await capture(page, "search-offers-" + width, theme);
+  }
+  await tile.locator("h3 a").click();
+  await page.waitForURL((url) => url.pathname === "/items/luna-plush" && url.searchParams.get("market") === "sell");
+  await expect(page.locator("h1")).toHaveText("Luna plush");
+  // The held dock names the side on a phone, the switcher beside the rail on a wide screen.
+  await expect(page.locator('#item-dock a[aria-current="page"]:visible')).toHaveText("Sell");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(page.locator('[data-market-intents] a[aria-current="page"]:visible')).toHaveText("Sell");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goBack({ waitUntil: "commit" });
+  await sells("after Back");
+}
+
 // A young catalog: one new arrival, an item without a picture, and one nobody sells.
 async function emptyCatalog(page, js, theme) {
   await visit(page, "/");
@@ -496,6 +561,25 @@ async function emptyCatalog(page, js, theme) {
   await expect(page.locator("#item-dock")).toContainText("No listings");
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "an unsold product fits");
   if (js) await capture(page, "catalog-product-unlisted", theme);
+  // Someone who chose Sell to make an offer is one link from the offer.
+  for (const [width, height] of [
+    [1280, 900],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await visit(page, "/items/unlisted?market=sell&dimension.dim_form=chc_raw&dimension.dim_condition=chc_nm");
+    const none = page.getByText("There are no offers to accept right now.", { exact: true });
+    await none.scrollIntoViewIfNeeded();
+    await expect(page.getByText("Want to buy it? Make an offer", { exact: true })).toBeVisible();
+    if (js) await capture(page, "catalog-sell-unwanted-" + width, theme);
+    await page.getByRole("link", { name: "Make an offer", exact: true }).click();
+    await expect(page).toHaveURL(/#make-offer$/);
+    assert(!new URL(page.url()).searchParams.has("market"), "the offer is on the Buy side");
+    const offer = page.locator("#make-offer");
+    await expect(offer.locator("summary")).toBeInViewport({ ratio: 1 });
+    await offer.locator("summary").click();
+    await expect(offer.locator("#offer-price")).toBeVisible();
+  }
 }
 
 // A set's items: two tiles to a row on a phone, none of them pushing the page sideways, each with a
@@ -2462,13 +2546,16 @@ async function ownPasskeys(js, theme, forcedColors = "none") {
     await expect(asks).toBeVisible();
     assert(await asks.evaluate((el) => el.matches(":modal")), "removing a passkey asks in a modal");
     await inside(asks, "The question");
+    await expect(asks.getByText(/You can still sign in with your password, an email link,/)).toBeInViewport({
+      ratio: 1,
+    });
     if (js) await auditPanel(page, asks, "Remove a passkey", theme);
     await capture(page, "account-passkey-remove-" + width, theme, js);
     await asks.getByRole("button", { name: "Cancel", exact: true }).tap();
     await expect(asks).toBeHidden();
     await removes.last().tap();
     await asks.getByRole("button", { name: "Remove passkey", exact: true }).tap();
-    await expect(main.getByText("Your passkey was removed. You're signed out everywhere else.")).toBeInViewport({
+    await expect(main.getByText(/^Your passkey was removed\. You're signed out everywhere else\./)).toBeInViewport({
       ratio: 1,
     });
 
@@ -2498,7 +2585,10 @@ async function ownPasskeys(js, theme, forcedColors = "none") {
 async function addPasskey() {
   const host = origin.replace("127.0.0.1", "localhost");
   const context = await browser.newContext({ baseURL: host, serviceWorkers: "block" });
-  await context.addCookies([{ name: "chase_sets_session", value: "account_owner", url: host }]);
+  await context.addCookies([
+    { name: "chase_sets_session", value: "account_owner", url: host },
+    { name: "chase_sets_color_mode", value: "light", url: host },
+  ]);
   const page = await context.newPage();
   page.setDefaultTimeout(7000);
   page.on("pageerror", (error) => errors.push(error.message));
@@ -2515,6 +2605,8 @@ async function addPasskey() {
     },
   });
   const made = async () => (await cdp.send("WebAuthn.getCredentials", { authenticatorId })).credentials.length;
+  const held = async () =>
+    (await cdp.send("WebAuthn.getCredentials", { authenticatorId })).credentials.map((one) => one.credentialId);
   const add = page.getByRole("button", { name: "Add a passkey", exact: true });
 
   await page.goto("/account/security");
@@ -2526,6 +2618,30 @@ async function addPasskey() {
   await add.click();
   await expect(page.getByText("Your passkey was added. You can sign in with it now.")).toBeVisible();
   assert.equal(await made(), 1);
+
+  // Another one leaves the first on the device: both are listed, so both must still sign in.
+  const first = await held();
+  await page.goto("/account/security");
+  await add.click();
+  await expect(page.getByText("Your passkey was added. You can sign in with it now.")).toBeVisible();
+  assert.equal(await made(), 2, "a second passkey does not replace the first on the device");
+  assert((await held()).includes(first[0]), "the first passkey is still on the device");
+
+  // Auth has neither (this one's answers are made up), so the browser stops offering the one it used.
+  const both = await held();
+  const use = page.getByRole("button", { name: "Use a passkey", exact: true });
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto("/sign-in?signInIdentifier=collector%40example.test&signInMethod=passkey");
+  await use.click();
+  const unknown = page.getByText(/^We don't know this passkey\. It may have been removed\./);
+  await expect(unknown).toBeInViewport({ ratio: 1 });
+  await capture(page, "sign-in-passkey-unknown-320", "light");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(unknown).toBeInViewport({ ratio: 1 });
+  await capture(page, "sign-in-passkey-unknown-1280", "light");
+  await expect.poll(made, { message: "the browser forgets a passkey Auth does not have" }).toBe(1);
+  assert(both.includes((await held())[0]), "only that one");
+  await expect(use).toBeEnabled();
   await context.close();
 }
 /** From an accepted offer to its order and from the order to its payment, with the time left to pay. */
@@ -2981,6 +3097,7 @@ try {
     await photos.first().press("ArrowRight");
     assert(await photos.nth(1).isChecked());
     await emptyCatalog(page, js, theme);
+    await browseToSell(page, js, theme);
     await setPage(page);
     await printings(page, js, theme);
     await outlineFill(page, theme);

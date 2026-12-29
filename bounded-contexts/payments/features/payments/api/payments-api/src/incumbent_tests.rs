@@ -3,7 +3,7 @@
 //! take the hash the failure names.
 
 use crate::{CONTEXT, checkout, fees, fold, orders, payments, routes};
-use chase_sets_api_mounts::Waits;
+use chase_sets_api_mounts::{Asked, Waits};
 use http::Method;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -618,7 +618,9 @@ fn every_read_of_an_account_is_here_or_left_on_purpose() {
 /// The host asks no provider, so a read that does is left to the TypeScript.
 #[test]
 fn a_read_that_asks_the_provider_is_relayed() {
-    let (name, value) = routes::ASKS_PROVIDER;
+    let Asked::Query(name, value) = routes::ASKS_PROVIDER else {
+        panic!("the query says so");
+    };
     let asks = format!("c.req.query(\"{name}\") === \"{value}\"");
     assert_eq!(ROUTES.matches(&asks).count(), 1);
     let [relayed] = CONTEXT.mount.relayed else {

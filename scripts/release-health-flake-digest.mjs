@@ -780,12 +780,15 @@ async function collectActionsShard(options, window, depth) {
     if (failed) return unknownSource(failed.reasons[0] ?? "shard-incomplete", authority, childValues);
     const merged = uniqueByIdentity(childValues, "actions-run");
     if (merged.error) return unknownSource(merged.error, authority, merged.values);
+    // The shards are read after this sample, and some runs are always in progress. One that moved on meanwhile counts
+    // in its later state. One that is gone, or came back in an earlier state, means the shards missed something.
     const mergedById = new Map(merged.values.map((run) => [String(run.id), run]));
-    const movedSample = rootSample.values.find(
-      (run) => JSON.stringify(mergedById.get(String(run.id))) !== JSON.stringify(run),
-    );
-    if (movedSample) {
-      return unknownSource(`moving-snapshot-sample:${movedSample.id}`, authority, merged.values);
+    const lostSample = rootSample.values.find((run) => {
+      const later = mergedById.get(String(run.id));
+      return !later || later.run_attempt < run.run_attempt || Date.parse(later.updated_at) < Date.parse(run.updated_at);
+    });
+    if (lostSample) {
+      return unknownSource(`moving-snapshot-sample:${lostSample.id}`, authority, merged.values);
     }
     const saturated = reportedTotal === ACTIONS_COUNT_SATURATION;
     if (saturated ? merged.values.length < reportedTotal : merged.values.length !== reportedTotal) {

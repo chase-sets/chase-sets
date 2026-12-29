@@ -266,6 +266,33 @@ describe("registration auth routes", () => {
       expect(mockStartInteractiveAuth).not.toHaveBeenCalled();
     });
 
+    it("refuses an easy password before any Identity effect, and counts none of the tries against the limit", async () => {
+      const services = servicesWithExistingAccount();
+      const createPersonalIdentity = identityRefusal(409, { error: { code: "conflict", message: "Conflict." } });
+      const send = (password: string) =>
+        buildApp(services).request("/register", {
+          method: "POST",
+          headers: registrationRequestHeaders("198.51.100.40"),
+          body: JSON.stringify({ email: "new.user@chasesets.test", password, displayName: "New User" }),
+        });
+
+      for (const [password, code] of [
+        ["elevenchars", "password_too_short"],
+        ["Password1234", "password_too_common"],
+        ["qwerty123456", "password_too_common"],
+        ["short", "password_too_short"],
+      ]) {
+        const response = await send(password);
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toMatchObject({ error: { code } });
+      }
+      expect(createPersonalIdentity).not.toHaveBeenCalled();
+      expect(services.auth.hashPassword).not.toHaveBeenCalled();
+
+      await send("a synthetic password");
+      expect(createPersonalIdentity).toHaveBeenCalledOnce();
+    });
+
     it.each([
       [21, 409, { error: { code: "display_name_already_taken", message: "Display name is already taken." } }],
       [22, 409, { error: { code: "registration_operation_consent_disagreement", message: "Consent disagreement." } }],
@@ -856,7 +883,7 @@ describe("registration auth routes", () => {
       const response = await register({
         email: "evasion-a@chasesets.test",
         displayName: "Evasion A",
-        password: "hunter2hunter2",
+        password: "a synthetic password",
       });
 
       expect(response.status).toBe(400);

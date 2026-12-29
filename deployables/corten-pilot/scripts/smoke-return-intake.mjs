@@ -2,6 +2,7 @@
 // intake form keeps what was typed and the page starts at the refusal, with and without JavaScript.
 import assert from "node:assert/strict";
 import { chromium, expect } from "@playwright/test";
+import { printsAsInLight } from "./printed-light.mjs";
 
 const origin = process.argv[2];
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
@@ -71,6 +72,11 @@ async function station(browser, width, javaScriptEnabled) {
 const browser = await chromium.launch();
 try {
   for (const width of [320, 1280]) for (const js of [false, true]) await station(browser, width, js);
+  // The sheet with a package's custody identifier.
+  await printsAsInLight(browser, origin, "custody", "intake-manager", async (page) => {
+    await page.goto("/commerce/return-intake?facilityId=fac_1&identifier=RS-DONE");
+    await expect(page.getByRole("button", { name: "Print custody identifier" })).toBeVisible();
+  });
 } finally {
   await browser.close();
 }

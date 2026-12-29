@@ -31,7 +31,7 @@ mod tests;
 use std::{error::Error, fmt};
 
 pub use anchors::{AnchorSource, AnchorTrace, ExhaustedAnchor, GoalTrace, Stratum};
-pub use curve::{Forecast, ForecastStatus};
+pub use curve::{Forecast, ForecastStatus, net_proceeds, read_back};
 pub use evaluate::{Action, Clamps, Evaluation, Flag, SkipReason};
 pub use forecast::{ConditionSales, ForecastCurve, SellTime, forecasts};
 pub use goals::{
@@ -44,7 +44,7 @@ pub use input::*;
 pub use last_sold::CountedSale;
 pub use market::InputState;
 pub use portfolio::{Counts, Plan, PlanListing, PlanOutcome, PlanStatus, ReachableRange, sha256};
-pub use round::{Planned, plan_round, reads_demand_curve, requires_goal_economics};
+pub use round::{Planned, market_source, plan_round, reads_demand_curve, requires_goal_economics};
 
 /// Why a round has no plan.
 #[derive(Clone, Debug, PartialEq, Eq)]

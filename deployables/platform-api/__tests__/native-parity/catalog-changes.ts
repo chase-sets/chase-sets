@@ -610,12 +610,18 @@ const tables = {
   "product contents": "SELECT to_jsonb(row)::text AS row FROM catalog_resolved_product_contents row ORDER BY line_id",
 } as const;
 
-/** A page of items by their ids: the API orders them by title alone, and some have the same one by now. */
-function byId({ text }: Answer) {
-  const page = JSON.parse(readable(text)) as { items: { catalog_item_id: string }[] };
-  page.items.sort((left, right) => (left.catalog_item_id < right.catalog_item_id ? -1 : 1));
-  return JSON.stringify(page);
-}
+/** A page by the ids on it: the API orders these by title or name alone, and some have the same one by now. */
+const byId =
+  (member: string) =>
+  ({ text }: Answer) => {
+    const page = JSON.parse(readable(text)) as { items: Record<string, string>[] };
+    page.items.sort((left, right) => (left[member]! < right[member]! ? -1 : 1));
+    return JSON.stringify(page);
+  };
+const named: Readonly<Record<string, string>> = {
+  items: "catalog_item_id",
+  "reference-records": "reference_record_id",
+};
 
 /** Everything stored on both sides, and nothing a caller wrote in what the native host tells others. */
 export async function stored(bench: Bench) {
@@ -627,7 +633,7 @@ export async function stored(bench: Bench) {
   }
   for (const kind of kinds)
     await compare.same(`${kind} after it all`, 200, at(`/${kind}?limit=500`, "platform admin"), {
-      ...(kind === "items" ? { told: byId } : {}),
+      ...(named[kind] ? { told: byId(named[kind]) } : {}),
     });
   for (const dimensionId of [id("dim", 200), ...Object.values(dimension).filter((one) => one !== dimension.missing)])
     await compare.same(`${dimensionId} after it all`, 200, at(`/dimensions/${dimensionId}`, "platform admin"));
@@ -641,25 +647,30 @@ export async function stored(bench: Bench) {
   }
 }
 
+type Held = Awaited<ReturnType<ReturnType<Bench["databases"]["on"]>["connect"]>>;
+/** A statement with its key, or whatever else holds something until its transaction ends. */
+export type Lock = readonly [sql: string, key: string] | ((client: Held) => Promise<unknown>);
+
 /** Holds a stream, so that nobody else can append to it. */
 export const heldStream = (stream: string) =>
   ["SELECT FROM event_store_streams WHERE stream_id = $1 FOR UPDATE", stream] as const;
 
 /**
  * Asks while a lock is held, one after the other as each waits for it, and lets go when all of them
- * wait. They get the lock in that order. `meanwhile` runs before that.
+ * wait. They get the lock in that order. `meanwhile` runs before that and may end the transaction.
  */
 export async function whileHeld(
   { databases }: Bench,
   side: Side,
-  [lock, key]: readonly [sql: string, key: string],
+  lock: Lock,
   asks: readonly (() => Promise<Answer>)[],
-  meanwhile: () => Promise<void> = async () => {},
+  meanwhile: (client: Held, side: Side) => Promise<unknown> = async () => {},
 ) {
   const client = await databases.on(side, "catalog").connect();
   try {
     await client.query("BEGIN");
-    await client.query(lock, [key]);
+    if (typeof lock === "function") await lock(client);
+    else await client.query(lock[0], [lock[1]]);
     const deadline = Date.now() + 10_000;
     const answers: Promise<Answer>[] = [];
     for (const ask of asks) {
@@ -674,7 +685,7 @@ export async function whileHeld(
         await new Promise((resolve) => setTimeout(resolve, 20));
       }
     }
-    await meanwhile();
+    await meanwhile(client, side);
     await client.query("COMMIT");
     return await Promise.all(answers);
   } finally {
@@ -704,9 +715,10 @@ export async function bothAtOnce(
 export async function inTurn(
   bench: Bench,
   name: string,
-  lock: Parameters<typeof whileHeld>[2],
+  lock: Lock,
   asks: readonly (readonly [door: "back" | "front", status: number, ask: Ask])[],
   hashOf: (answer: Answer) => string | null = () => null,
+  meanwhile?: Parameters<typeof whileHeld>[4],
 ) {
   const { compare } = bench;
   const told = await Promise.all(
@@ -720,6 +732,7 @@ export async function inTurn(
             () =>
               compare.alone(name, side, ask, door),
         ),
+        meanwhile,
       ),
     ),
   );

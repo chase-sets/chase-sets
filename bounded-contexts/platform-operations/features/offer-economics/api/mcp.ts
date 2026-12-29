@@ -1,4 +1,5 @@
 import type { McpResourceHandler, McpToolHandler } from "@chase-sets/platform-runtime/mcp";
+import { isCalendarDate } from "@chase-sets/primitives/iso-utc-timestamp";
 import type { OfferEconomicsServices } from "./offer-economics-runtime";
 
 export type OfferEconomicsMcpHandlers = Readonly<{
@@ -19,9 +20,18 @@ function ensureInsightsViewer(actor: { permissions: readonly string[] } | null):
   }
 }
 
-function readOptionalDate(args: Readonly<Record<string, unknown>>, key: string): string | undefined {
+function readOptionalText(args: Readonly<Record<string, unknown>>, key: string): string | undefined {
   const value = args[key];
   return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function readOptionalDate(args: Readonly<Record<string, unknown>>, key: string): string | undefined {
+  const value = readOptionalText(args, key);
+  if (value === undefined) return undefined;
+  if (!isCalendarDate(value)) {
+    throw new Error(`${key} must be a real date written as YYYY-MM-DD, for example 2026-12-28.`);
+  }
+  return value;
 }
 
 function todayUtc(): string {
@@ -37,7 +47,7 @@ export function createOfferEconomicsMcpHandlers(services: OfferEconomicsServices
     ensureInsightsViewer(actor);
     const to = readOptionalDate(args, "to") ?? todayUtc();
     const from = readOptionalDate(args, "from") ?? daysAgoUtc(59, new Date(to));
-    const accountType = readOptionalDate(args, "accountType");
+    const accountType = readOptionalText(args, "accountType");
     const snapshot = await services.getOfferEconomicsSnapshot({ from, to, accountType });
     return { snapshot };
   };

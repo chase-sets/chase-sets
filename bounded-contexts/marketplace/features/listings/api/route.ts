@@ -1389,6 +1389,7 @@ export function createAccountListingRoutes(
         "listing-not-found",
         "inventory-item-not-found",
         "shipping-measure-missing",
+        "certification-number-invalid",
         "command-rejected",
         "evidence-invalid",
         "photos-busy",

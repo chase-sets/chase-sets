@@ -108,6 +108,16 @@ pub fn quote(terms: &Terms, units: i64, amount: &str, at: &str) -> Result<Value,
     })
 }
 
+/// `quote` for a price of a batch, which is refused for a seller Commercial Terms does
+/// not have yet: the batch keeps that answer, and its seller is told that nothing was
+/// changed.
+pub(crate) fn quoted(terms: &Terms, amount: &str, at: &str) -> Result<(), Decision> {
+    if terms.account.is_none() {
+        return Err(Decision::refused(TERMS));
+    }
+    quote(terms, 1, amount, at).map(|_| ())
+}
+
 /// A stored lock at another amount. A lock that would do at a high enough one is
 /// sound, so it is the amount its fee does not fit.
 fn requoted(lock: &Value, amount: &str) -> Result<Value, Decision> {

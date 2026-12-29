@@ -505,11 +505,14 @@ pub struct AttentionCoverage {
     pub import_job: KindCoverage,
     pub alias_candidate: KindCoverage,
     pub stale_scope_sync: KindCoverage,
+    /// None from an API that does not count this kind yet, as while a release rolls out.
+    #[serde(default)]
+    pub missing_required_field: Option<KindCoverage>,
 }
 
 impl AttentionCoverage {
     /// Each kind with its coverage, in the queue's order (`CATALOG_ATTENTION_ITEM_KINDS`).
-    pub fn kinds(&self) -> [(AttentionKind, &KindCoverage); 6] {
+    pub fn kinds(&self) -> impl Iterator<Item = (AttentionKind, &KindCoverage)> {
         [
             (AttentionKind::UnmappedScope, &self.unmapped_scope),
             (AttentionKind::MergeConflict, &self.merge_conflict),
@@ -518,6 +521,8 @@ impl AttentionCoverage {
             (AttentionKind::AliasCandidate, &self.alias_candidate),
             (AttentionKind::StaleScopeSync, &self.stale_scope_sync),
         ]
+        .into_iter()
+        .chain(self.missing_required_field.iter().map(|c| (AttentionKind::MissingRequiredField, c)))
     }
 }
 
@@ -606,6 +611,7 @@ pub enum AttentionKind {
     ImportJob,
     AliasCandidate,
     StaleScopeSync,
+    MissingRequiredField,
 }
 
 impl AttentionKind {
@@ -618,6 +624,7 @@ impl AttentionKind {
             AttentionKind::ImportJob,
             AttentionKind::AliasCandidate,
             AttentionKind::StaleScopeSync,
+            AttentionKind::MissingRequiredField,
         ]
         .into_iter()
         .find(|kind| kind.as_str() == text)
@@ -632,6 +639,7 @@ impl AttentionKind {
             AttentionKind::ImportJob => "import-job",
             AttentionKind::AliasCandidate => "alias-candidate",
             AttentionKind::StaleScopeSync => "stale-scope-sync",
+            AttentionKind::MissingRequiredField => "missing-required-field",
         }
     }
 }
@@ -1027,6 +1035,31 @@ pub struct Readiness {
     pub missing_tokens: Vec<String>,
     #[serde(default)]
     pub retryable: bool,
+    #[serde(default)]
+    pub precondition: Option<Precondition>,
+}
+
+/// What a draft still needs before its name matters (`CatalogItemPublicationPreconditionDto`).
+#[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
+pub struct Precondition {
+    pub code: String,
+    #[serde(default)]
+    pub missing_fields: Vec<MissingField>,
+}
+
+/// A required field the item has no value for.
+#[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
+pub struct MissingField {
+    pub field_id: String,
+    pub name: String,
+}
+
+/// What a person does next so that a draft can be published, by the API's code.
+#[derive(Clone, Copy, Debug)]
+pub enum Need<'a> {
+    Blueprint,
+    ActiveBlueprint,
+    Fields(&'a [MissingField]),
 }
 
 /// Why an item has no name to publish with yet, by the API's status (`CatalogItemPublicationReadiness`).
@@ -1057,6 +1090,23 @@ impl Readiness {
         }
     }
 
+    /// The first thing the API says the draft needs. None for nothing, and for a code this page does
+    /// not know, where publishing says what it is.
+    pub fn need(&self) -> Option<Need<'_>> {
+        let precondition = self.precondition.as_ref()?;
+        match precondition.code.as_str() {
+            "blueprint-missing" => Some(Need::Blueprint),
+            "blueprint-inactive" => Some(Need::ActiveBlueprint),
+            "fields-missing" => Some(Need::Fields(&precondition.missing_fields)),
+            _ => None,
+        }
+    }
+
+    /// Whether the API already says it would refuse to publish the item.
+    pub fn refuses(&self) -> bool {
+        self.need().is_some() || matches!(self.naming(), Naming::NoTemplate | Naming::Missing)
+    }
+
     /// The values the template needs, without the words of its syntax: `field.card-number` is
     /// `card-number` and `reference.expansion.attributes.code` is `expansion code`.
     pub fn missing_values(&self) -> String {
@@ -1074,6 +1124,7 @@ impl Readiness {
     /// What the page says when the API has none (admin-web's fallback).
     pub fn unavailable() -> Self {
         Readiness {
+            precondition: None,
             status: "unavailable".into(),
             reason_code: Some("display-identity-unavailable".into()),
             missing_tokens: Vec::new(),
@@ -1233,6 +1284,18 @@ pub struct PublishPreview {
     pub blocked_count: u32,
     #[serde(default)]
     pub candidates: Vec<PublishCandidate>,
+}
+
+impl PublishPreview {
+    /// How many of the blocked items are published already, and how many are retired or archived. The API
+    /// blocks them only because a publish takes drafts, so nobody has anything to fix on them.
+    pub fn past_draft(&self) -> (u32, u32) {
+        let count = |statuses: &[&str]| {
+            let blocked = self.candidates.iter().filter(|c| c.outcome == "blocked");
+            blocked.filter(|c| statuses.contains(&c.status.as_str())).count() as u32
+        };
+        (count(&["active"]), count(&["retired", "archived"]))
+    }
 }
 
 /// `BulkPublishResult`.

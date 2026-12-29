@@ -18,6 +18,15 @@ export function createEconomicsRoutes(
 ) {
   const app = new Hono<AuthenticatedApiEnv>();
 
+  // Resolving is a read, although it is sent as a POST. Everything else here changes the account's costs.
+  app.use("*", async (c, next) => {
+    const actor = c.get("actor");
+    if (!actor) return c.json({ error: { code: "authentication_required" } }, 401);
+    const permission = c.req.path.endsWith("/resolve") ? "pricing.view" : "pricing.manage";
+    if (!actor.permissions.includes(permission)) return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    await next();
+  });
+
   app.post("/resolve", async (c) => {
     const actor = c.get("actor");
     if (!actor) return c.json({ error: { code: "authentication_required" } }, 401);

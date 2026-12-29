@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { scopeSyncBatchRoutes } from "./route";
+import { parseConfirmRequest, scopeSyncBatchRoutes } from "./route";
 import { createScopeSyncCountRuntime } from "./count-runtime";
 import { ScopeSyncBatchStalePreviewError } from "../domain/batch";
 import { heldSetExportContract } from "../domain/held-set-export";
@@ -649,6 +649,30 @@ describe("Scope Sync Batch routes", () => {
     expect(preview).toHaveBeenCalledWith(
       expect.objectContaining({ context, selection: { mode: "matching-scope", query: expect.any(Object) } }),
     );
+  });
+
+  it("passes the choice to import again to preview and confirm", async () => {
+    const preview = vi.fn().mockResolvedValue({ status: "ready" });
+    const confirm = vi.fn().mockResolvedValue({ batchId: "batch-1" });
+    const body = { selection: { mode: "ids", scopeRecordIds: ["scope-1"] }, planFingerprint: "plan" };
+    const post = (path: string, value: unknown) =>
+      app({ preview, confirm }).request(path, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(value),
+      });
+
+    for (const [path, service] of [
+      ["/preview", preview],
+      ["/confirm", confirm],
+    ] as const) {
+      await post(path, body);
+      await post(path, { ...body, importAgain: true, previewedAt: "2026-12-28T10:00:00.000Z" });
+      expect(service.mock.calls.map(([input]) => input.importAgain)).toEqual([false, true]);
+    }
+    expect(confirm.mock.calls.map(([input]) => input.previewedAt)).toEqual([undefined, "2026-12-28T10:00:00.000Z"]);
+    expect(() => parseConfirmRequest({ ...body, importAgain: true })).toThrow("previewedAt");
+    expect(() => parseConfirmRequest({ ...body, importAgain: true, previewedAt: "yesterday" })).toThrow("previewedAt");
   });
 
   it("fails confirm closed with the current preview when evidence is stale", async () => {

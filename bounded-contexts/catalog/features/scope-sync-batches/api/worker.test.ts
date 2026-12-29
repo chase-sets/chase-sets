@@ -301,8 +301,16 @@ describe("Scope Sync Batch worker", () => {
 
     await worker.processNext(turn);
     expect(enqueueCatalogSyncRun).toHaveBeenCalledTimes(2);
-    expect(enqueueCatalogSyncRun).toHaveBeenNthCalledWith(1, { scope: first.plan.scope, context });
-    expect(enqueueCatalogSyncRun).toHaveBeenNthCalledWith(2, { scope: second.plan.scope, context });
+    expect(enqueueCatalogSyncRun).toHaveBeenNthCalledWith(1, {
+      scope: first.plan.scope,
+      context,
+      creditLimitApplied: true,
+    });
+    expect(enqueueCatalogSyncRun).toHaveBeenNthCalledWith(2, {
+      scope: second.plan.scope,
+      context,
+      creditLimitApplied: true,
+    });
     expect(repository.recordTerminal).toHaveBeenLastCalledWith({
       claim: { ...second, state: "running", syncRunId: "run-2" },
       state: "completed",
@@ -311,6 +319,28 @@ describe("Scope Sync Batch worker", () => {
     expect(scopeSyncBatchStatusFromUnits(repository.recordTerminal.mock.calls.map(([unit]) => unit.state))).toBe(
       "completed",
     );
+  });
+
+  it("tells the sync run since when a batch that imports again counts an import as new", async () => {
+    const again = claim({ importAgainSince: "2026-12-28T10:00:00.000Z" });
+    const enqueueCatalogSyncRun = vi.fn().mockResolvedValue(run("running"));
+    const worker = createScopeSyncBatchWorker({
+      repository: {
+        claimNext: vi.fn().mockResolvedValueOnce(again),
+        recordRunning: vi.fn(),
+        recordTerminal: vi.fn(),
+      },
+      enqueueCatalogSyncRun,
+      getCatalogSyncRun: vi.fn(),
+    });
+
+    await worker.processNext({ claimOwnerId: "worker-1", claimTtlMs: 30_000 });
+    expect(enqueueCatalogSyncRun).toHaveBeenCalledExactlyOnceWith({
+      scope: again.plan.scope,
+      context,
+      importAgainSince: "2026-12-28T10:00:00.000Z",
+      creditLimitApplied: true,
+    });
   });
 
   it("processes no more than the configured scopes per worker turn", async () => {

@@ -1,6 +1,7 @@
 //! The cart page's parts, after marketplace's design-system ones: a line (`MarketplaceCartLineItem`),
 //! the page's one notice (`CheckoutNoticeStack`), the totals (`CheckoutTotals`), the checkout bar
 //! (`StickyCtaBar`) and the empty cart (`MarketplaceEmptyState`).
+use corten::script::ElementId;
 use corten::{prelude::*, view::AttrValue};
 use corten_ui::{Number, NumberField};
 use platform::{
@@ -120,6 +121,10 @@ struct OrderSummaryId;
 #[derive(Id)]
 struct CartCostsId;
 
+/// What says that a cart change was not confirmed, so Check out did not go on.
+#[derive(Id)]
+struct CartUnconfirmedId;
+
 #[component(css = CartItem)]
 pub fn ChangedSummary(t: CartMsg) -> impl Patch {
     html! {
@@ -132,8 +137,10 @@ pub fn ChangedSummary(t: CartMsg) -> impl Patch {
     }
 }
 
+/// The cart's totals and its way on. `paused` offers no checkout while a change is not known to have
+/// applied, as it may still land after the checkout started: the way on is the cart, read again.
 #[component(css = CartItem)]
-pub fn OrderSummary<'a>(t: CartMsg, screen: &'a CartScreen, document: bool) -> impl Patch {
+pub fn OrderSummary<'a>(t: CartMsg, screen: &'a CartScreen, paused: bool, document: bool) -> impl Patch {
     let readiness = screen.readiness.as_ref();
     let subtotal = readiness.and_then(|r| r.estimated_subtotal.as_ref());
     let checkout = readiness.map(|r| &r.declined).filter(|s| s.status == "ready");
@@ -181,11 +188,14 @@ pub fn OrderSummary<'a>(t: CartMsg, screen: &'a CartScreen, document: bool) -> i
             }
             <CheckoutBar
                 t={t}
+                p={Pilot::default()}
                 total={&total}
                 delivered={delivered}
                 review={readiness.is_some() && !screen.ready()}
                 primary={html! {
-                    if let Some(snapshot) = checkout {
+                    if paused {
+                        <CheckoutLink href={&url::Cart::default().href()} label={t.page_refresh_cart()} primary />
+                    } else if let Some(snapshot) = checkout {
                         <CheckoutForm
                             snapshot={(!matches!(screen.delivery, Delivery::Failed)).then_some(snapshot)}
                             label={t.page_check_out()} primary quoted={quote.is_some()}
@@ -431,6 +441,7 @@ pub fn CartItem<'a>(t: CartMsg, p: Pilot, line: &'a Line, paused: bool, unsaved:
                     data-unsaved={unsaved}
                     on:connect={handlers::sendsItself(target)}
                     on:change={handlers::commit(event)}
+                    on:submit={handlers::inTurn(event, target)}
                     on:corten:error={handlers::unsent(target)}
                 >
                     {SubmitKey::field(f.attempt)}
@@ -637,9 +648,11 @@ pub fn CartTotals<'a>(t: CartMsg, items: u64, total: &'a MoneyDisplay, known: bo
 }
 
 /// The checkout bar (`StickyCtaBar`): the total, what checkout will add, and the actions.
+/// The script shows that a change was not confirmed (`cart_item.js`), which the server cannot know.
 #[component(css = CartItem)]
 pub fn CheckoutBar<'a, A: Render>(
     t: CartMsg,
+    p: Pilot,
     total: &'a MoneyDisplay,
     delivered: Option<&'a QuoteFigure>,
     review: bool,
@@ -662,6 +675,11 @@ pub fn CheckoutBar<'a, A: Render>(
                 </p>
             </div>
             <div class={BarActions}>{primary}</div>
+            <p class={BarSaid} role="status">
+                <span id={CartUnconfirmedId} hidden>
+                    {p.cart_unconfirmed()} " " <a href={url::Cart::default()}>{t.page_refresh_cart()}</a>
+                </span>
+            </p>
         </section>
     }
 }
@@ -681,13 +699,20 @@ pub fn CheckoutLink<'a>(href: &'a str, label: &'a str, primary: bool) -> impl Re
 /// Check out, or Use lower price (marketplace's `CheckoutForm`): posts the offer's decision as
 /// `snapshot` was read with it. The pilot starts the checkout session and the browser follows the
 /// redirect to marketplace's checkout, which the app's policy allows (`form_action`). A plain
-/// form, so the browser leaves the page whether or not the script runs.
+/// form, so the browser leaves the page whether or not the script runs; with it, once the cart's
+/// writes that are out are in (`cart_item.js`).
 #[component(css = CartItem)]
 pub fn CheckoutForm<'a>(snapshot: Option<&'a Snapshot>, label: &'a str, primary: bool, quoted: bool) -> impl Render {
     let input = snapshot.map(CheckoutInput::of).unwrap_or_default();
     let f = CheckoutInput::FIELDS;
     html! {
-        <form class={Post} method="post" action={url::CartCheckout}>
+        <form
+            class={Post}
+            method="post"
+            action={url::CartCheckout}
+            data-checks-out
+            on:submit={handlers::checkOut(event, target, ElementId::of(&CartUnconfirmedId))}
+        >
             if let (true, Some(snapshot)) = (quoted, snapshot) {
                 <input type="hidden" name={f.snapshot} value={&snapshot.snapshot_id}>
             }

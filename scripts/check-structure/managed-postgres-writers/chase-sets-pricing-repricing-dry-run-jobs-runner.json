@@ -1,0 +1,14 @@
+{
+  "dir": "bounded-contexts/pricing/features/repricing-engine/api/dry-run-jobs-runner",
+  "holds": "Runs Pricing's repricing dry run jobs on the shared runner's lane: it plans what a policy that is not saved would do to each listing of its seller, and stores the traces with their Pricing Health, the dry run's place, its summary and the job in the same transactions. It appends no event and writes no listing.",
+  "manifest": "1986e30717c3fdfa94152172a937b41af9a85c926b91602b710280b437f897a5",
+  "consumers": {
+    "examples/pricing_repricing_dry_run_jobs_runner_parity.rs": "fb4d4d08b1a116c00032912615b7378e487f736b351f02b8cb741af578157a11",
+    "examples/pricing_repricing_dry_run_parity.rs": "b4d9db0580961ee43724346d35567a796500325350cae4756b9a0c3e82e023eb",
+    "src/health.rs": "4808e4051cf74ce71a5c5b74686e947ac4acb1d63789660db93a5858e179b4e8",
+    "src/lib.rs": "719e74e50350c6b20a731ad7eeb948692c26e27feeb25b7096ecb0614e18891d",
+    "src/postgres.rs": "9ea24a4b236a8305ea87c59a545516d8a8c7a09f07f26cb417e7039741fa860c",
+    "src/tests.rs": "acdecf1a7a595a6b23e90da95416a0599971d243ee38a978247b859dada7e5d1",
+    "src/trace.rs": "559dbdb41013a94767866eca573a68b138e29882ed80e292291672a7016fbff3"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "dir": "infrastructure/platform-runtime/native-projection-schedule",
+  "holds": "A native host's schedule reads each group's checkpoints and publishes its passes' receipts, readiness and admission lease.",
+  "manifest": "88ef31aebcc79de0f26325b9818568d7810de259a98f5fb7c17014a62dcd283a",
+  "through": ["chase-sets-managed-postgres"],
+  "consumers": {
+    "src/admission.rs": "b672e1cd755561c083de570f7eaf753df72f6ec035cb4ae6ffde2de59c2320b5",
+    "src/admission_tests.rs": "2c60a464fca2277283fcc59d5e4d5cb4dc7ff870e5beb68d32a8cca20589590e",
+    "src/decide.rs": "9e6725aa4535627de626fea6f305a6c7ba58a514b9cf6bbe68232c61219a1690",
+    "src/decide_tests.rs": "2d626efda8f620281d48caa423c0ae733b2669816df008068814c06e213cd551",
+    "src/failover_tests.rs": "686ae9e0010a6f9149363987539bb504d44b84d673c0da38c9bc0d07100ab97b",
+    "src/lib.rs": "f1a813e9cc8a1e7a9eb09d0d07c5979e075770d0e2928495dae13f379f3416ed",
+    "src/pace.rs": "59a47a76741b142803ab94a0148b9f413b2148b0620f0a69af91dc541275ed16",
+    "src/places.rs": "dcd99478b20de5654adc2149fcf877e1ac12a62a37f984d4d5c82407286a8d92",
+    "src/postgres.rs": "cd00db6c4781aebada017a7326e62d089c499e6c61c6f2b6372f03e277dd6e10",
+    "src/postgres_tests.rs": "4409e0851ac941a1ac6823de97caad64d3e9c66a19e5162c16c6e3ad3384343f",
+    "src/recent.rs": "f278b3267633894fe950809e10902cffbb004ca7184fde1239ac7d5b996eb3bd",
+    "src/recovery.rs": "a532dd45c0b63dfbb757aeb3f4a1e2dacaf8493c71cf2ece8e205a3fc5e4b7fb",
+    "src/schedule.rs": "1106410f917b4b87bc1827c03b708c2563a5c68572e2884750723cdedc18a4fe",
+    "src/schedule_tests.rs": "74e1522502eb601dd5876ed5f023d2a5d2766af344121ff0071c5b7468611307",
+    "src/status.rs": "ad54da2a9c4db81ded0bb80b2b57b38338a495316f94da15dab6cd574e8cf95c",
+    "src/status_tests.rs": "5d89d044b3b966ccb59609ad6e20a35a4d56d9f8163ddaadbd3258eae08943c6",
+    "src/wire.rs": "ed965128b4e283060d34f1c24d40ccb5c7334e900f41804b39f3211b749e2455",
+    "src/wire_tests.rs": "0fb644c15efa074797f595aa88f2ec7c01db81ea5f96539f3d944ee9e434caa8"
+  }
+}

@@ -38,6 +38,31 @@ If a run asks for several, the last in the order of `Completion` holds.
 Under `run_steps_to_end_fenced` a run that was not completed is due again within a
 minute, not after the job's interval. Use it for a list that one pass may not finish.
 
+## When a group's pass runs out of time
+
+A pass, recovery or stream retry of a group that reaches its `pass_timeout` stops where it
+is. What it finished stands, the event it was at rolls back, its lease is given back and
+the group goes on from there at its next turn. The host and the other groups go on too.
+
+- A page's events share one transaction. No further event starts once a quarter of the
+  pass's time is over, and what is done then is committed.
+- An event that is still running at half that time rolls the page back. The page's events
+  then run one by one, each in its own transaction, starting until three quarters.
+- The page's first event, and one that runs alone, has until the end. If that is not enough,
+  the pass returns `Error::Overrun`, or what the call did before it.
+
+An event that ran out of time is not a failed event: nothing is recorded of it, and it
+never counts towards quarantine. One that needs more than a whole pass therefore keeps its
+own group behind until the handler or the limit changes.
+
+Every statement ends with the pass, also one that waits for another session's lock: the
+runner shortens `statement_timeout` for the open transaction once less time is left than
+`statement_seconds`. A handler must not set that timeout in its own SQL. If a pass has not
+ended 5 seconds after its time, nobody knows whether its transaction committed: it returns
+`Error::Drain` and the host starts again.
+
+Jobs and lanes keep their own limits, and one that overruns still ends as `Error::Drain`.
+
 ## Writes that a repricing request may have reserved
 
 An append that changes a listing, an item's stock or the categories an item is in returns
@@ -106,4 +131,9 @@ lanes use.
   given back, that jobs no unit is left to end are ended, and that nothing is written for a
   claim another lane took or a job an operator ended. Where the TypeScript job stores have the
   same operation, it compares the rows, events and notifications of both.
+- `../../platform-runtime/pass-deadline-native-runner-parity.db.test.ts` runs two small groups
+  (`examples/pass_deadline_runner_parity.rs`) into their time limit on PostgreSQL: with slow
+  events, an event no pass has time for, a locked row, a blocked stream's retry and a
+  recovery. It ends the process in the middle of a page, and compares rows, ledger,
+  quarantine and position with a clean TypeScript replay.
 - Each job and lane has a parity test of its own beside its crate.

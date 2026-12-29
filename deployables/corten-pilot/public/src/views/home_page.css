@@ -691,7 +691,7 @@
   font: 500 0.8125rem/1.3 var(--font-body);
   overflow-wrap: anywhere;
 }
-.catalog-print-link img:not([hidden]) {
+.catalog-print-link img {
   display: block;
   width: 100%;
   height: auto;
@@ -1257,7 +1257,7 @@
   .catalog-print-link {
     gap: 0.125rem;
   }
-  .catalog-print-link img:not([hidden]) {
+  .catalog-print-link img {
     height: 7rem;
     aspect-ratio: auto;
     margin-bottom: 0.25rem;
