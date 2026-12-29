@@ -198,14 +198,12 @@ async fn made(db: &Pool, maker: &Maker, attempt: &Attempt, report: &Report) -> R
         "recovery": attempt.recovery(),
     });
     let own = stream(review, &reporter);
-    match maker
-        .store(db, &own, 0, &[event(SUBMITTED, submitted)])
-        .await
-    {
-        Ok(version) => Ok(Done {
+    // The answer names the event of the attempt alone, which is stored after this one.
+    match maker.put(db, &own, 0, &[event(SUBMITTED, submitted)]).await {
+        Ok(_) => Ok(Done {
             id,
             reply: None,
-            version,
+            version: 1,
         }),
         // Another send of it was first.
         Err(Stop::Overtaken) => prior(db, attempt).await?.ok_or(Stop::Overtaken),

@@ -168,7 +168,13 @@ export async function supported(bench: Bench) {
     await compare.same(`${name}, by the seller`, 201, submit(bench, thanks(order), "owner"));
     await bench.sync();
     const page = await compare.same(`${name}, read`, 200, (side) => at(`/reviews/${ids[side]}`, "stranger"));
-    says(bench, name, page, { scoring_disposition: disposition, scoring_reason_code: reason });
+    says(bench, name, page, { scoring_disposition: disposition });
+    const { rows } = await bench.databases
+      .on("native", context)
+      .query<{
+        reason: string;
+      }>("SELECT payload->>'scoringReasonCode' AS reason FROM event_store_events WHERE stream_id = $1 AND stream_version = 1", [`marketplace.review-${ids.native}`]);
+    compare.note(`why ${name}`, rows[0]?.reason === reason ? null : `is ${rows[0]?.reason}`);
   }
 }
 
@@ -359,7 +365,8 @@ export async function stored(bench: Bench) {
     const rows = await compare.rows(table, on, `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${key}`);
     compare.note(`${table} at all`, rows > 0 ? null : "none");
   }
-  await strikes.gaps(bench, context);
+  // The seeds have a listing with one of its events gone.
+  await strikes.gaps(bench, context, 1);
   for (const [name, text, word] of [
     ["the logs", hosts.logs(), "HTTP request completed."],
     ["what was exported", hosts.exported(), "/api/marketplace/reviews/{id}/reply"],

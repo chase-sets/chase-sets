@@ -13,7 +13,6 @@ describeParity(
   async () => (await import("./native-parity/marketplace-subject")).marketplace,
   {
     "every caller on every route": async () => (await reviews()).callers,
-    "more than an account may send": async () => (await together()).limited,
     "reviews that are refused": async () => (await reviews()).refusals,
     "reviews and what follows": async () => (await reviews()).written,
     "reviews that are taken back": async () => (await reviews()).withdrawn,
@@ -34,6 +33,7 @@ describeParity(
     "everything stored": async () => (await states()).stored,
     "many at once": async () => (await together()).races,
     "many policies at once": async () => (await policies()).policyRaces,
+    "more than an account may send": async () => (await together()).limited,
   },
   limits,
 );

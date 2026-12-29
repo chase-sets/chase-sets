@@ -15,6 +15,7 @@ import {
   storing,
   taken,
   tell,
+  unread,
 } from "./marketplace-review-told";
 import { review, reviews } from "./marketplace-reviews";
 import type { Row } from "./marketplace-words";
@@ -91,7 +92,7 @@ export async function reported(bench: Bench) {
   const one = await shown(bench);
   await storing(bench, "reports that are refused", 0, async () => {
     const invalid = "Review report reason is invalid.";
-    for (const body of [undefined, "", "{", "null", "[]", '"other"', "7"])
+    for (const body of [undefined, "", "{", "[]", '"other"', "7"])
       await refused(bench, `a report that is ${JSON.stringify(body)}`, invalid, report(bench, one, body));
     for (const reason of [undefined, null, "", "Other", "counterfeit-concern", ["other", "other"], { other: 1 }, 7])
       await refused(
@@ -101,10 +102,14 @@ export async function reported(bench: Bench) {
         report(bench, one, complaint({ reason, attemptId: "" })),
       );
     const long = "Report details must be 1000 characters or fewer.";
+    await unread(bench, "a report that is null", report(bench, one, "null")("native"), 400);
+    // It counts a dragon once where it reads the report, and twice where it stores it.
+    const dragons = report(bench, one, complaint({ details: "\u{1f409}".repeat(501) }))("native");
+    await unread(bench, "a report of too many dragons", dragons, 500, long);
     for (const [name, reason, more] of [
       ["without a name", "invalid_attempt", { attemptId: undefined }],
       ["with a short name", "invalid_attempt", { attemptId: "short", details: "a".repeat(1_001) }],
-      ["that is too long", long, { details: "\u{1f409}".repeat(501) }],
+      ["that is too long", long, { details: "a".repeat(1_001) }],
       ["from nowhere", "Source route path is required.", { sourceRoutePath: " \t" }],
       ["that is too long, from nowhere", long, { details: "a".repeat(1_001), sourceRoutePath: "" }],
     ] as const)

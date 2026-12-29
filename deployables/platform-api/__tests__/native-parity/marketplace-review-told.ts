@@ -65,8 +65,9 @@ export async function tell(
   streamId: string,
   told: readonly (readonly [eventType: string, payload: Row])[],
   version = 0,
+  on: readonly Side[] = sides,
 ) {
-  for (const side of sides) {
+  for (const side of on) {
     const store = createPostgresEventStore({ pool: databases.on(side, context) });
     await store.appendToStream({
       streamId,
@@ -127,6 +128,21 @@ export async function refused(
   const { error } = native.json<{ error?: Readonly<{ code: string; message: string }> }>();
   const is = reason.includes(" ") ? error?.message : error?.code;
   bench.compare.note(name, is === reason ? null : `is told ${native.text}`);
+}
+
+/** Refused by both, there in the words of a library or as a failure and here in words of our own. */
+export async function unread(
+  { compare }: Bench,
+  name: string,
+  ask: Ask,
+  typescript: number,
+  words = "The request body could not be read.",
+) {
+  await compare.alone(name, "typescript", ask, "front", typescript);
+  const { json, text } = await compare.alone(name, "native", ask, "front", 400);
+  const { code, message } = json<{ error: Readonly<{ code: string; message: string }> }>().error;
+  const isTold = code === "validation_failed" && message === words;
+  compare.note(name, isTold ? null : `is told ${text}`);
 }
 
 /** Runs one change, which stores this many events. */
