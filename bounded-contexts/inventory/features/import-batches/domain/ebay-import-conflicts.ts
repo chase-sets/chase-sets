@@ -14,25 +14,46 @@ export class EbayImportConflict extends InventoryDomainError {
   }
 }
 
-// A certificate identifies one physical card within its grader, not one copy per
-// listing, grade or SKU. Keep significant leading zeroes and ignore placeholders.
-function slabIdentity(row: NormalizedInventoryImportRow) {
-  const grader = row.values.ebayGrader.normalize("NFKC").trim().toUpperCase().replace(/\s+/gu, " ");
-  const certificate = row.values.ebayCertificate
+/** Other names of the grading companies Catalog has. eBay writes most of them as "Certified Guaranty Company (CGC)". */
+const gradingCompanyNames: ReadonlyMap<string, string> = new Map([
+  ["PROFESSIONAL SPORTS AUTHENTICATOR", "PSA"],
+  ["BECKETT", "BGS"],
+  ["BGS/BECKETT", "BGS"],
+  ["BECKETT GRADING SERVICES", "BGS"],
+  ["CGC CARDS", "CGC"],
+  ["CERTIFIED GUARANTY COMPANY", "CGC"],
+  ["SPORTSCARD GUARANTY CORPORATION", "SGC"],
+  ["ACE GRADING", "ACE"],
+  ["TAG GRADING", "TAG"],
+  ["TECHNICAL AUTHENTICATION & GRADING", "TAG"],
+]);
+
+/** One name for a grading company, however a file or Catalog writes it. */
+export function gradingCompanyKey(name: string): string {
+  const company = name.normalize("NFKC").trim().toUpperCase().replace(/\s+/gu, " ");
+  return /\((PSA|BGS|CGC|SGC|ACE|TAG)\)$/u.exec(company)?.[1] ?? gradingCompanyNames.get(company) ?? company;
+}
+
+/**
+ * The card a row's grader and certificate number name, or null when they name none. A certificate identifies one
+ * physical card within its grader, not one copy per listing, grade or SKU. Keep significant leading zeroes and
+ * ignore placeholders.
+ */
+export function rowSlab(
+  values: Readonly<{ ebayGrader?: string; ebayCertificate?: string }>,
+): Readonly<{ gradingCompany: string; certificationNumber: string }> | null {
+  const gradingCompany = gradingCompanyKey(values.ebayGrader ?? "");
+  const certificationNumber = (values.ebayCertificate ?? "")
     .normalize("NFKC")
     .toUpperCase()
     .replace(/\s+/gu, "")
     .replace(/^#/u, "");
-  if (!grader || !/\d/u.test(certificate) || /^0+$/u.test(certificate) || !/^[A-Z0-9-]+$/u.test(certificate))
-    return null;
-  const abbreviation = /\((PSA|BGS|CGC|SGC|TAG)\)$/u.exec(grader)?.[1];
-  const company = grader === "TECHNICAL AUTHENTICATION & GRADING" ? "TAG" : (abbreviation ?? grader);
-  return JSON.stringify([company, certificate]);
-}
-
-/** Whether the row names one physical card, by its grader and certificate number. */
-export function namesOneCard(row: NormalizedInventoryImportRow): boolean {
-  return Boolean(row.values.ebayGrader && row.values.ebayCertificate) && slabIdentity(row) !== null;
+  return gradingCompany &&
+    /\d/u.test(certificationNumber) &&
+    !/^0+$/u.test(certificationNumber) &&
+    /^[A-Z0-9-]+$/u.test(certificationNumber)
+    ? { gradingCompany, certificationNumber }
+    : null;
 }
 
 function variationKey(values: NormalizedInventoryImportRow["values"]) {
@@ -80,8 +101,9 @@ export function checkEbayImportConflicts(
       report({ kind: "notation", row: rowNumber });
       continue;
     }
-    const slab = slabIdentity(row);
-    if (slab) {
+    const named = rowSlab(values);
+    if (named) {
+      const slab = JSON.stringify([named.gradingCompany, named.certificationNumber]);
       if (Number(values.totalQuantity) > 1) report({ kind: "quantity", row: rowNumber });
       const first = slabs.get(slab);
       if (first !== undefined) report({ kind: "slab", first, second: rowNumber });

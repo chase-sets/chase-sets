@@ -682,7 +682,7 @@ function itemServices(
     intakeStock: vi.fn(async () => undefined) as never,
     listItems: async () => ({ items: [], total: 0 }),
     getItem: async () => null,
-    readCurrentTotal: async () => {
+    readCurrentStock: async () => {
       throw new Error("Not used by import batch tests.");
     },
     projectors: [],
