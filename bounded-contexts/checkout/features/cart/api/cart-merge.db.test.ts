@@ -334,6 +334,19 @@ describeDb("moving a guest's cart into an account against real PostgreSQL", () =
       expect(await quantities(GUEST)).toEqual({});
     });
 
+    it("does not add a line twice when a server of the previous release adds it meanwhile", async () => {
+      await add(GUEST, "cli_first", { quantity: 2 });
+      await project(GUEST);
+      const h = cartRuntime();
+      h.hooks.beforeAppend = () => add(ACCOUNT, "cli_first", { quantity: 2 });
+
+      await h.runtime.mergeCartIntoAccount(merge, context);
+
+      expect(await eventTypes(ACCOUNT)).toEqual(["line-added"]);
+      expect(await quantities(ACCOUNT)).toEqual({ cli_first: 2 });
+      expect(await quantities(GUEST)).toEqual({});
+    });
+
     it("moves each line once when two merges run together", async () => {
       await add(GUEST, "cli_first", { quantity: 2 });
       await add(GUEST, "cli_second");
