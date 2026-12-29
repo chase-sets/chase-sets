@@ -1198,11 +1198,15 @@ describe("parsed combined-parcel workflow authority", () => {
       await mkdir(authorityDirectory, { recursive: true });
       await writeFile(
         join(authorityDirectory, "synthetic-boundary-control.json"),
-        JSON.stringify({
-          "uses:./.github/actions/export-managed-postgres-authority": {
-            DIGITALOCEAN_ACCESS_TOKEN: "managed-postgres-boundary",
+        `${JSON.stringify(
+          {
+            "uses:./.github/actions/export-managed-postgres-authority": {
+              DIGITALOCEAN_ACCESS_TOKEN: "managed-postgres-boundary",
+            },
           },
-        }),
+          null,
+          2,
+        )}\n`,
       );
       if (present) await writeFile(join(directory, grantFile), grants);
       const gitAdd = spawnSync("git", ["add", "-A", "--", ".github/authority"], {
