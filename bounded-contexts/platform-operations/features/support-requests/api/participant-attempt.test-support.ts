@@ -213,16 +213,6 @@ export function participantFixture(store?: EventStore, database?: PgQueryable) {
       },
       actorContext(asActor),
     );
-  const requestOpen = (body: unknown, key = attemptId) =>
-    app.request("/support-requests", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "Idempotency-Key": key,
-        "X-Support-Request-Hash": requestHash("open-support-request", body),
-      },
-      body: JSON.stringify(body),
-    });
   const lookup = (actionKind: ParticipantAction, body: unknown, targetId?: string, key = attemptId, asActor = buyer) =>
     runtime.getParticipantAttempt({
       actionKind,
@@ -237,7 +227,6 @@ export function participantFixture(store?: EventStore, database?: PgQueryable) {
     runtime,
     app,
     executeParticipant,
-    requestOpen,
     lookup,
     storage,
     db,

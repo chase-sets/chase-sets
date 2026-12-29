@@ -22,7 +22,7 @@ import type { JsonObject } from "@chase-sets/primitives/json";
 import { module as platformOperationsModule } from "../../../index";
 import type { SupportFlowType } from "../domain/common";
 import { shipmentSourceCheckpointKey } from "../read-model/order-delivery";
-import { actorContext, buyer, participantFixture } from "./participant-attempt.test-support";
+import { actorContext, attemptId, buyer, participantFixture, requestHash } from "./participant-attempt.test-support";
 import { createSupportRequestRuntime } from "./runtime";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -135,7 +135,7 @@ describeDb("opening a support request while the order's deliveries are not all k
     await shipped("shp_1", recent);
     const attempts = participantFixture(createPostgresEventStore({ pool: db() }), db());
     const body = { orderId: "ord_attempt", flowType: "product-not-received" };
-    const refused = await attempts.requestOpen(body);
+    const refused = await requestOpen(attempts.app, body);
     expect(refused.status).toBe(503);
     expect(await refused.json()).toEqual({
       error: { code: "order-delivery-unknown", message: "order-delivery-unknown" },
@@ -143,7 +143,7 @@ describeDb("opening a support request while the order's deliveries are not all k
     expect(await attempts.lookup("open-support-request", body)).toEqual({ outcome: "not-recorded" });
 
     await syncProjectionGroup(group());
-    expect((await attempts.requestOpen(body)).status).toBe(201);
+    expect((await requestOpen(attempts.app, body)).status).toBe(201);
     expect(await opened()).toEqual([recent]);
   });
 
@@ -161,6 +161,17 @@ describeDb("opening a support request while the order's deliveries are not all k
       actorContext(buyer),
     );
   }
+
+  const requestOpen = (app: ReturnType<typeof participantFixture>["app"], body: unknown) =>
+    app.request("/support-requests", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "Idempotency-Key": attemptId,
+        "X-Support-Request-Hash": requestHash("open-support-request", body),
+      },
+      body: JSON.stringify(body),
+    });
 
   /** The delivery each opened request was given. */
   async function opened() {
