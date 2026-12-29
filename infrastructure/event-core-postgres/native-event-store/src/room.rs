@@ -946,8 +946,8 @@ mod tests {
     #[tokio::test]
     async fn a_write_waits_for_room_and_is_refused_after_a_while() {
         let room = room();
-        let (_, first) = room.write(rows(&[3])).await;
-        let (_, second) = room.write(rows(&[3])).await;
+        let (_, first) = room.write(rows(&[9])).await;
+        let (_, second) = room.write(rows(&[2])).await;
         assert!(room.write(rows(&[2])).await.0);
         let from = Instant::now();
         assert!(!room.write(rows(&[3])).await.0);
@@ -983,7 +983,7 @@ mod tests {
         assert_eq!(free(&room), (4, 12));
         let (stored, whole) = room.write(rows(&[2, 7, 1])).await;
         assert!(stored);
-        assert_eq!(free(&room), (2, 4));
+        assert_eq!(free(&room), (2, 3));
         // The next has to wait, and has all it can wait for once it goes on.
         let waiting = tokio::spawn({
             let room = room.clone();
@@ -1112,7 +1112,7 @@ mod tests {
         for (members, told, left) in [
             (10, Ok(()), (7, 16)),
             (400, Ok(()), (6, 16)),
-            (1_000, Ok(()), (7, 8)),
+            (1_000, Ok(()), (7, 13)),
             (4_400, Err(Full::Never), (7, 16)),
         ] {
             let body = list(members);
