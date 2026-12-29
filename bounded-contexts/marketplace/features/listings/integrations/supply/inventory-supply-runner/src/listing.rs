@@ -15,6 +15,10 @@ pub const COMMITTED: &str = "marketplace.inventory-listing-capacity.committed";
 /// The reason of every pause a reconciliation decides, and of none a seller does.
 pub const CAPACITY: &str = "inventory-capacity";
 
+/// The reason of a listing whose orders used up the quantity its seller typed. Its cap
+/// keeps the last number, which is nothing for sale.
+pub const SOLD: &str = "quantity-sold";
+
 /// What a stored value is refused as when no command writes it.
 fn stalled<T>(value: Option<T>) -> Result<T, Stop> {
     value.ok_or(Stop::Stall)
@@ -113,6 +117,8 @@ pub struct Listing {
     measured: bool,
     graded: Graded,
     reason: Option<Value>,
+    /// `pauseReasonBeforeSold`: what keeps it off sale once it offers units again.
+    before_sold: Option<Value>,
     block: Option<Value>,
 }
 
@@ -178,6 +184,7 @@ impl Listing {
                     listing.settle(Status::Paused);
                     let member = |key: &str| data.get(key).filter(|v| !v.is_null()).cloned();
                     listing.reason = member("reason");
+                    listing.before_sold = member("reasonBeforeSold");
                     if listing.capacity_paused() {
                         listing.block = member("inventoryCapacityRecoveryBlock");
                     }
@@ -217,6 +224,7 @@ impl Listing {
             measured: data.get("productMeasureSnapshot").is_some_and(truthy),
             graded,
             reason: None,
+            before_sold: None,
             block: None,
         })
     }
@@ -225,6 +233,7 @@ impl Listing {
     fn settle(&mut self, status: Status) {
         self.status = status;
         self.reason = None;
+        self.before_sold = None;
         self.block = None;
     }
 
@@ -236,6 +245,16 @@ impl Listing {
     /// Whether it is paused, and for this reason.
     pub fn paused_for(&self, reason: &str) -> bool {
         self.reason() == Some(reason)
+    }
+
+    /// `isListingQuantitySold`.
+    pub fn sold_out(&self) -> bool {
+        self.paused_for(SOLD)
+    }
+
+    /// Whether this reason keeps a sold-out listing off sale once it offers units again.
+    pub fn waits_for(&self, reason: &str) -> bool {
+        self.before_sold.as_ref().and_then(Value::as_str) == Some(reason)
     }
 
     fn capacity_paused(&self) -> bool {

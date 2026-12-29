@@ -50,6 +50,7 @@ export const listings = {
   eventsAlone: 14,
   ofStranger: 21,
   ofAway: 31,
+  usedUp: 32,
   ofUnnamed: 41,
 } as const;
 /** A product so many listings offer, more than are told at once. */

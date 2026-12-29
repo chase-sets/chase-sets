@@ -197,7 +197,7 @@ async fn put_back(
     let Some(listing) = run.listing(&history, id).map_err(stopped)? else {
         return Ok(());
     };
-    if !listing.native || !listing.certified() || !listing.measured() {
+    if !listing.native || listing.sold_out() || !listing.certified() || !listing.measured() {
         return Ok(());
     }
     let Some(price) = listing.price().map_err(stopped)? else {

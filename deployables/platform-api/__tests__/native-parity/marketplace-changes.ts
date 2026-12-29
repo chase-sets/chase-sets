@@ -253,11 +253,13 @@ const follows = {
   ],
   inventory: [
     ["marketplace-inventory-supply-projection", 1],
+    ["marketplace-listing-quantity-reaction", 1],
     ["marketplace-listing-stock-reaction", 1],
   ],
   ordering: [
     ["marketplace-review-order-source-projection", 1],
     ["marketplace-seller-metrics-order-source-projection", 1],
+    ["marketplace-listing-quantity-reaction", 1],
   ],
   fulfillment: [
     ["marketplace-review-shipment-source-projection", 1],

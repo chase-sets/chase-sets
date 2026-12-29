@@ -21,7 +21,8 @@ stream while it decides:
    certified Item and a shipping measure, its photos and seller satisfy the Listing
    Evidence Policy, and its item's stock has room for it beside the others on sale. Its
    requirements are recorded first, then the item's capacity and the publication.
-5. A listing that moved since is left as it is. The clamp's state becomes `recovery`.
+5. A listing that moved since is left as it is. The clamp's state becomes `recovery`. One
+   that is sold out is not published.
 
 The ids and the metadata of a publication come from the run, the listing and the version,
 so a repeated release finds its own events. `Recovered` says how many listings the run
