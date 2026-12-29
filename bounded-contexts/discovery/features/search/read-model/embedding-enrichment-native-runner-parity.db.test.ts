@@ -417,12 +417,15 @@ const titled = (...ids: string[]): Item[] => ids.map((id) => ({ id, title: `Titl
 /** As the search projection leaves an item whose text changed. */
 const dropped = "search_embedding=NULL,embedding_model=NULL,embedding_updated_at=NULL";
 
+const itemColumns =
+  "catalog_item_id,status,title,title_i18n,subtitle,subtitle_i18n,description,description_i18n,category_names,field_values_text,updated_at";
+
 async function put(db: PgQueryable, items: Item[]) {
   await db.query("DELETE FROM discovery_search_items");
   await db.query("DELETE FROM discovery_search_catalog_items");
   for (const item of items) {
     await db.query(
-      `INSERT INTO discovery_search_items (catalog_item_id,status,title,title_i18n,subtitle,subtitle_i18n,description,description_i18n,category_names,field_values_text,updated_at)
+      `INSERT INTO discovery_search_items (${itemColumns})
         VALUES ($1,$2,$3,$4::jsonb,$5,$6::jsonb,$7,$8::jsonb,$9::jsonb,$10,'2026-01-01')`,
       [
         item.id,
@@ -451,8 +454,7 @@ const rebuild = (db: PgTransactionalPool) =>
   withPgTransaction(db, async (tx) => {
     for (const sql of [
       "CREATE TABLE discovery_search_items_rebuild (LIKE discovery_search_items INCLUDING ALL)",
-      "INSERT INTO discovery_search_items_rebuild SELECT * FROM discovery_search_items",
-      `UPDATE discovery_search_items_rebuild SET ${dropped}`,
+      `INSERT INTO discovery_search_items_rebuild (${itemColumns},embedded_text_hash) SELECT ${itemColumns},embedded_text_hash FROM discovery_search_items`,
       "LOCK TABLE discovery_search_items IN ACCESS EXCLUSIVE MODE",
       `UPDATE discovery_search_items_rebuild AS shadow SET search_embedding=active.search_embedding,embedding_model=active.embedding_model,embedding_updated_at=active.embedding_updated_at
         FROM discovery_search_items AS active WHERE shadow.catalog_item_id=active.catalog_item_id

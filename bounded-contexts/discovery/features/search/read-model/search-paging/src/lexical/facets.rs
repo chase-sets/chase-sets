@@ -69,14 +69,14 @@ fn summary_arm(kind: FacetKind, filter: &BaseFilter) -> String {
         ..
     } = shape(kind);
     let (from, conditions) = (&filter.from, filter.conditions.join(" AND "));
-    let items = if kind == FacetKind::Field {
-        format!(
+    let items = match kind {
+        FacetKind::Field => format!(
             "SELECT item.field_filter_values AS elements, 1 AS items FROM {from} WHERE {conditions}"
-        )
-    } else {
-        format!(
-            "SELECT item.{name}_filter_values AS elements, COUNT(*) AS items FROM {from} WHERE {conditions} GROUP BY item.{name}_filter_values"
-        )
+        ),
+        FacetKind::Reference => format!(
+            "SELECT item.reference_filter_values AS elements, COUNT(*) AS items FROM {from} WHERE {conditions} GROUP BY item.reference_filter_values"
+        ),
+        FacetKind::Dimension => items_by_dimension_list(filter),
     };
     let elements = if kind == FacetKind::Field {
         " WHERE COALESCE(element->>'valueType', '') <> 'reference'"
@@ -114,6 +114,23 @@ fn summary_arm(kind: FacetKind, filter: &BaseFilter) -> String {
              ) AS facet_values
            ) AS ranked
            GROUP BY id"
+    )
+}
+
+/// The distinct dimension lists of the items, each with its number of items.
+/// Grouping by the list's key leaves the lists themselves packed.
+fn items_by_dimension_list(filter: &BaseFilter) -> String {
+    format!(
+        "SELECT sample.dimension_filter_values AS elements, counted.items
+           FROM (
+             SELECT MIN(item.catalog_item_id) AS catalog_item_id, COUNT(*) AS items
+             FROM {}
+             WHERE {}
+             GROUP BY item.dimension_list_key
+           ) AS counted
+           INNER JOIN discovery_search_items AS sample ON sample.catalog_item_id = counted.catalog_item_id",
+        filter.from,
+        filter.conditions.join(" AND "),
     )
 }
 
@@ -274,20 +291,34 @@ pub fn compile_facet_values(
         let group_slot = filter.next();
         let selected_slot = group_slot + 1;
         let sort_fields = sort_columns(kind);
+        let (from, elements, count, conditions) = if kind == FacetKind::Dimension {
+            (
+                format!("({}) AS listed", items_by_dimension_list(&filter)),
+                "listed.elements".to_owned(),
+                "COALESCE(SUM(listed.items) FILTER (WHERE facet.counts_item), 0)",
+                String::new(),
+            )
+        } else {
+            (
+                filter.from.clone(),
+                format!("item.{body}_filter_values"),
+                "COUNT(*) FILTER (WHERE facet.counts_item)",
+                format!(" WHERE {}", filter.conditions.join(" AND ")),
+            )
+        };
         let sql = format!(
             "WITH facet_values AS (
                SELECT
                  facet.value->>'{option}' AS {column},
                  MAX(facet.value->>'{label}') AS label,
-                 COUNT(*) FILTER (WHERE facet.counts_item)::integer AS count,{sort_fields},
+                 {count}::integer AS count,{sort_fields},
                  BOOL_OR(facet.value->>'{option}' = ANY(${selected_slot}::text[])) AS selected
-               FROM {}
+               FROM {from}
                CROSS JOIN LATERAL (
                  SELECT element AS value, ROW_NUMBER() OVER (PARTITION BY element->>'{option}') = 1 AS counts_item
-                 FROM jsonb_array_elements(item.{body}_filter_values) AS elements(element)
+                 FROM jsonb_array_elements({elements}) AS elements(element)
                  WHERE element->>'{key}' = ${group_slot}
-               ) AS facet
-               WHERE {}
+               ) AS facet{conditions}
                GROUP BY facet.value->>'{option}'
              ),
              ranked AS (
@@ -297,9 +328,7 @@ pub fn compile_facet_values(
              SELECT {column}, label, count
              FROM ranked
              WHERE selected OR facet_rank <= {FACET_VALUE_LIMIT}
-             ORDER BY selected DESC, {order}",
-            filter.from,
-            filter.conditions.join(" AND "),
+             ORDER BY selected DESC, {order}"
         );
         let mut bindings = filter.bindings;
         bindings.extend([

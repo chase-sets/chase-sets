@@ -9,7 +9,12 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import { createNoopNotificationOutbox, type NotificationOutbox } from "@chase-sets/outbound-messaging";
-import { roundDownWaitlistCounterForDisplay, stableWaitlistSignupId, type WaitlistSource } from "../domain/common";
+import {
+  PublicPresenceDomainError,
+  roundDownWaitlistCounterForDisplay,
+  stableWaitlistSignupId,
+  type WaitlistSource,
+} from "../domain/common";
 import {
   decideWaitlistSignup,
   evolveWaitlistSignup,
@@ -354,16 +359,16 @@ export function createWaitlistRuntime(deps: WaitlistRuntimeDeps): WaitlistServic
       const resolved = await deps.policies.resolvePolicy(betaWavePolicy, { at: admittedAt });
       const wave = resolved.value.waves.find((candidate) => candidate.waveNumber === params.waveNumber);
       if (!wave) {
-        throw new Error(`Wave ${params.waveNumber} is not configured.`);
+        throw new PublicPresenceDomainError(`Wave ${params.waveNumber} is not configured.`);
       }
       if (Date.parse(admittedAt) < Date.parse(wave.opensAt)) {
-        throw new Error(`Wave ${params.waveNumber} cannot open before ${wave.opensAt}.`);
+        throw new PublicPresenceDomainError(`Wave ${params.waveNumber} cannot open before ${wave.opensAt}.`);
       }
       const quality = await getCampaignQualityMetrics(deps.db);
       const operationsGates = resolved.value.operationsGates;
       if (params.waveNumber === 1) {
         if (!evaluateWaveOneAdmissionBar(quality).admitted) {
-          throw new Error("Wave 1 admission bar has not passed.");
+          throw new PublicPresenceDomainError("Wave 1 admission bar has not passed.");
         }
       } else if (
         !Number.isFinite(params.checkoutFailureRatePercent) ||
@@ -371,7 +376,7 @@ export function createWaitlistRuntime(deps: WaitlistRuntimeDeps): WaitlistServic
         (operationsGates.requireNearRealTimeProjections && params.projectionsNearRealTime !== true) ||
         (operationsGates.requireSupportWithinSoloOperatorCapacity && params.supportWithinSoloOperatorCapacity !== true)
       ) {
-        throw new Error("Between-wave operations gates have not passed.");
+        throw new PublicPresenceDomainError("Between-wave operations gates have not passed.");
       }
 
       const selected = selectWaveCohort(

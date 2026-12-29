@@ -15,6 +15,7 @@ import { buildDiscoveryItemDetailProjectionHandlers } from "../features/item-det
 import { buildProductAlertPageProjectionHandlers } from "../features/product-alerts/read-model/projection";
 import { buildDiscoverySearchItemProjectionHandlers } from "../features/search/read-model/projection";
 import { previewBulkAddSearchResults } from "../features/search/read-model/queries";
+import { discoverySearchDimensionListKeySql } from "../features/search/read-model/schema";
 import { buildGoogleShoppingFeedRowProjectionHandlers } from "../features/google-shopping-operations/api/projection";
 import { buildDiscoveryMarketProjectionHandlers } from "../support/market-support/projection";
 import { discoverySchemaSql } from "../support/runtime-support/schema";
@@ -45,6 +46,7 @@ describeDb("discovery projection row identity", () => {
     nextGlobalPosition = 0;
     await resetMultiContextTestSchemas({ discovery: pool });
     await pool.query(discoverySchemaSql);
+    await pool.query(discoverySearchDimensionListKeySql);
   });
 
   afterAll(async () => {
