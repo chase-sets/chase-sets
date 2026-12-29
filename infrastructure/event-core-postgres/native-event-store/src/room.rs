@@ -7,10 +7,16 @@
 //! No read waits while it holds rows. One that finds no room gives up what it has, waits with empty
 //! hands for room of the size it now knows it needs, and is run again. A write cannot be run again, so
 //! it waits with what it has, for all it may ever need in one piece.
+//!
+//! What a request made of its rows cannot be seen here, so they count until it is answered. Only a
+//! statement that is sent again counts once: a command that lost a race reads its stream anew.
 
+use crate::pool::Param;
 use std::{
+    collections::HashMap,
     convert::Infallible,
     future::{Future, pending, poll_fn},
+    hash::{DefaultHasher, Hash, Hasher},
     pin::pin,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -186,6 +192,7 @@ impl Room {
             is_read,
             used: AtomicUsize::new(0),
             taken: Mutex::new(Taken { small: None, large }),
+            read: Mutex::default(),
             short: Notify::new(),
         })
     }
@@ -221,6 +228,8 @@ struct Share {
     /// What the request holds by its count, also where there was no room for it.
     used: AtomicUsize,
     taken: Mutex<Taken>,
+    /// What each larger statement cost.
+    read: Mutex<HashMap<u64, usize>>,
     /// Told when a read has to give up.
     short: Notify,
 }
@@ -322,24 +331,49 @@ pub(crate) enum Rows {
 }
 
 /// Counts rows as they come. Outside a [`Room`] nothing is counted.
-pub(crate) struct Counted {
+pub(crate) struct Counted<'a> {
     share: Option<Arc<Share>>,
+    sql: &'a str,
+    params: &'a [Param<'a>],
     weight: Weight,
     rows: Vec<Row>,
     /// Counted and not yet taken.
     owed: usize,
+    /// Taken for this statement.
+    cost: usize,
     is_short: bool,
 }
 
-impl Counted {
-    pub(crate) fn new(weight: Weight) -> Self {
-        Self {
+impl<'a> Counted<'a> {
+    pub(crate) fn new(sql: &'a str, params: &'a [Param<'a>], weight: Weight) -> Self {
+        let counted = Self {
             share: SHARE.try_with(Arc::clone).ok(),
+            sql,
+            params,
             weight,
             rows: Vec::new(),
             owed: 0,
+            cost: 0,
             is_short: false,
+        };
+        if let Some(share) = &counted.share {
+            let mut read = share.read.lock().unwrap_or_else(PoisonError::into_inner);
+            let before = (!read.is_empty()).then(|| read.remove(&counted.key()));
+            if let Some(cost) = before.flatten() {
+                share.used.fetch_sub(cost, Ordering::Relaxed);
+            }
         }
+        counted
+    }
+
+    /// The same for the same statement with the same parameters.
+    fn key(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        self.sql.hash(&mut hasher);
+        for (value, _) in self.params {
+            format!("{value:?}").hash(&mut hasher);
+        }
+        hasher.finish()
     }
 
     /// Whether to go on reading. A read that can have no room at all does not come back.
@@ -357,6 +391,7 @@ impl Counted {
 
     async fn settle(&mut self, share: Arc<Share>) -> bool {
         let owed = std::mem::take(&mut self.owed);
+        self.cost += owed;
         if !share.is_read {
             return share.waits(owed).await;
         }
@@ -380,18 +415,21 @@ impl Counted {
             return Rows::Refused;
         }
         if self.is_short {
-            Rows::Short
-        } else {
-            Rows::All(self.rows)
+            return Rows::Short;
         }
+        if let Some(share) = self.share.as_ref().filter(|_| self.cost >= PIECE) {
+            let mut read = share.read.lock().unwrap_or_else(PoisonError::into_inner);
+            read.insert(self.key(), self.cost);
+        }
+        Rows::All(self.rows)
     }
+}
 
-    /// Ends the read whose rows were [`Rows::Short`].
-    pub(crate) async fn give_up() -> Infallible {
-        match SHARE.try_with(Arc::clone) {
-            Ok(share) => share.give_up().await,
-            Err(_) => unreachable!("only a read in a room is short"),
-        }
+/// Ends the read whose rows were [`Rows::Short`].
+pub(crate) async fn give_up() -> Infallible {
+    match SHARE.try_with(Arc::clone) {
+        Ok(share) => share.give_up().await,
+        Err(_) => unreachable!("only a read in a room is short"),
     }
 }
 
@@ -458,7 +496,8 @@ mod tests {
 
     /// What a statement does with rows that cost so many pieces. False is a write that was refused.
     async fn rows(costs: &[usize]) -> bool {
-        let mut counted = Counted::new(Weight::ANSWER);
+        let sql = format!("{costs:?}");
+        let mut counted = Counted::new(&sql, &[], Weight::ANSWER);
         for cost in costs {
             counted.owed += cost * PIECE;
             if !counted.settle(SHARE.get()).await {
@@ -467,9 +506,26 @@ mod tests {
         }
         match counted.end().await {
             Rows::All(_) => true,
-            Rows::Short => match Counted::give_up().await {},
+            Rows::Short => match give_up().await {},
             Rows::Refused => false,
         }
+    }
+
+    #[tokio::test]
+    async fn a_statement_sent_again_counts_once() {
+        let room = room();
+        let again = async {
+            let mut all = true;
+            for _ in 0..5 {
+                all &= rows(&[6]).await;
+            }
+            all && rows(&[7]).await
+        };
+        let (all, held) = room.write(again).await;
+        assert!(all);
+        assert_eq!(held.0.used.load(Ordering::Relaxed), 13 * PIECE);
+        drop(held);
+        assert_eq!(free(&room), (8, 16));
     }
 
     #[tokio::test]

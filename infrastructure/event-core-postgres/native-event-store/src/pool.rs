@@ -6,7 +6,7 @@
 //! closed, which rolls the transaction back. The server first works on a statement it was sent to its
 //! end, so such a connection counts among the pool's until it has ended.
 
-use crate::room::{Counted, Rows, Weight};
+use crate::room::{Counted, Rows, Weight, give_up};
 use chase_sets_managed_postgres::{ManagedClient, PeerLoss, connect_noticing};
 use futures_core::Stream;
 use std::{
@@ -274,7 +274,7 @@ impl Session {
         let ask = async |client: &tokio_postgres::Client| {
             let given = params.iter().map(|(value, ty)| (*value, ty.clone()));
             let mut rows = pin!(client.query_typed_raw(sql, given).await?);
-            let mut counted = Counted::new(weight);
+            let mut counted = Counted::new(sql, params, weight);
             while let Some(row) = poll_fn(|cx| rows.as_mut().poll_next(cx)).await {
                 if !counted.push(row?).await {
                     return Ok(Rows::Refused);
@@ -284,9 +284,13 @@ impl Session {
         };
         match self.exchange(ask, then).await? {
             Rows::All(rows) => Ok(rows),
-            Rows::Short => match Counted::give_up().await {},
+            Rows::Short => match give_up().await {},
             Rows::Refused => {
                 self.state = State::Busy;
+                tracing::warn!(
+                    r#type = "event-store.no-room",
+                    "A write was ended for the size of what it reads."
+                );
                 Err(DbError::Lost)
             }
         }
