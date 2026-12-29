@@ -181,7 +181,9 @@ Of a checkout:
 2. A checkout id is 1 to 256 bytes. The TypeScript says so only where evidence windows are configured.
 3. A checkout that an evidence window has bound is refused without the window's headers, everywhere.
 4. A checkout is worked out for 10 seconds at most, and then it is 500. The TypeScript goes on.
-5. A checkout that would make no order is refused and leaves nothing.
+5. A checkout that would make no order is refused before anything is claimed. The TypeScript claims first and
+   gives that back, which leaves a row of order capacity for a seller without a limit.
+6. Shipping rates are read for each request. The TypeScript uses them for a second.
 
 ## Proof
 

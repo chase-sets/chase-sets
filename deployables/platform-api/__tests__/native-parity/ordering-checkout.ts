@@ -208,6 +208,7 @@ export async function confirms(bench: Bench) {
     [106, "one that costs enough for a check", [locked("dear", 2)], 1],
     [107, "a variant", [locked("variant"), locked("another")], 2, { shippingOption: "priority" }],
     [108, "one without a title", [locked("untitled")], 1],
+    [116, "one without any title", [locked("untitled", 1, 1, { itemTitle: " " })], 1],
     [109, "one that is graded", [locked("graded", 2)], 1],
     [110, "many that weigh much", [locked("heavy", 60)], 1],
     [111, "one of those that cannot be", [open("withheld"), locked("plain")], 1],
@@ -283,11 +284,6 @@ export async function confirms(bench: Bench) {
       "Authenticity check is no longer available for this order.",
       { authenticityCheckOptIn: { selected: true, quoteFingerprint: "x" } },
     ],
-    [
-      "no title at all",
-      [locked("untitled", 1, 1, { itemTitle: " " })],
-      "Order lines must include an item title snapshot.",
-    ],
   ] as const satisfies readonly (readonly [string, readonly Line[], string, Line?, CallerName?])[]) {
     const asked = post(bench, confirmPath, body(150, lines, more), caller);
     const { native, typescript } = await compare.same(`${name} is refused`, 400, asked);
@@ -298,6 +294,9 @@ export async function confirms(bench: Bench) {
     if (typescript.status !== 400) break;
   }
   must(bench, "the events of what is refused", await count(bench), before);
+  // The TypeScript API claims before it looks at the lines. Giving that back leaves a row for each seller
+  // without a limit.
+  await bench.databases.on("typescript", context).query(withoutLimit, [[accounts.owner, sellers.usual]]);
   await align(bench);
   await made(
     bench,
@@ -306,6 +305,9 @@ export async function confirms(bench: Bench) {
     1,
   );
 }
+
+const withoutLimit =
+  "DELETE FROM ordering_seller_order_capacity_inputs WHERE seller_account_id = ANY($1) AND max_open_orders IS NULL";
 
 /** The claims a checkout left. */
 async function left({ databases }: Bench, n: number, side: Side = "native") {
@@ -499,6 +501,8 @@ export async function rates(bench: Bench) {
       ago(day),
     ],
   );
+  // The TypeScript API uses the rates it read for a second.
+  await new Promise((resolve) => setTimeout(resolve, 1_500));
   for (const [n, lines, shippingOption] of [
     [401, [locked("another", 3)], "standard"],
     [402, [locked("another", 2)], "standard"],
@@ -550,12 +554,7 @@ export async function failures(bench: Bench) {
     }
   }
   // Giving back a claim looks at each of its sellers, which leaves a row for one without a limit.
-  await databases
-    .on("native", context)
-    .query(
-      "DELETE FROM ordering_seller_order_capacity_inputs WHERE seller_account_id = $1 AND max_open_orders IS NULL",
-      [sellers.usual],
-    );
+  await databases.on("native", context).query(withoutLimit, [[sellers.usual]]);
 }
 
 const crowd = 12;
