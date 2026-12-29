@@ -39680,7 +39680,10 @@ async fn a_purchase_intent_is_the_pilots_page_and_submit_offer_shows_the_offer()
     // Another address is one step away.
     let (_, _, delivery) = pilot.send(get("/checkout/buy/session/chk_offer?edit=delivery", Some("payer"))).await;
     assert!(delivery.contains(r#"data-step="delivery""#), "{delivery}");
-    assert!(delivery.contains(r#"<option value="__manual""#) && delivery.contains(r#"<option value="adr_home" selected"#), "{delivery}");
+    assert!(
+        delivery.contains(r#"<option value="__manual""#) && delivery.contains(r#"<option value="adr_home" selected"#),
+        "{delivery}"
+    );
     assert!(text(&delivery).contains("Add the address this would ship to if a seller accepts."), "{delivery}");
     // The email stays optional.
     let (_, _, contact) = pilot.send(get("/checkout/buy/session/chk_offer?edit=contact", Some("payer"))).await;
