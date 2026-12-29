@@ -31098,6 +31098,9 @@ fn support_api(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, b
     let lost = |attempt: &str| [APPLIED_BEFORE, NO_RECORD, CHECK_DOWN].contains(&attempt);
     let attempt = headers.get("idempotency-key").and_then(|v| v.to_str().ok()).unwrap_or_default();
     Some(match (method.as_str(), path) {
+        ("GET", id) if live_return(id, session == "case_ended").is_some() => {
+            Json(live_return(id, session == "case_ended").unwrap()).into_response()
+        }
         ("GET", id) if ended_return(id, session == "case_ended").is_some() => {
             Json(ended_return(id, session == "case_ended").unwrap()).into_response()
         }
@@ -31671,6 +31674,34 @@ fn ended_return(id: &str, buyer: bool) -> Option<Value> {
     Some(row)
 }
 
+/// A return that is still going, by how far it is: its label is being made, it is ready to send, with the
+/// carrier, or back. No platform remedy runs, as when the two parties agreed on the return themselves.
+fn live_return(id: &str, buyer: bool) -> Option<Value> {
+    let (status, label, gate) = match id {
+        "sup_making" => ("requested", "pending", "awaiting-return-delivery"),
+        "sup_send" => ("ready-to-ship", "ready", "awaiting-return-delivery"),
+        "sup_moving" => ("in-transit", "ready", "awaiting-return-delivery"),
+        "sup_back" => ("delivered", "ready", "awaiting-return-inspection"),
+        "sup_refunded" => ("delivered", "ready", "return-refund-released"),
+        _ => return None,
+    };
+    let mut row = ended_return("sup_failed", buyer)?;
+    row["support_request_id"] = json!(id);
+    row["case_presentation"] = json!("decision-made");
+    row["return_refund_gate_status"] = json!(gate);
+    row["returnEnding"] = Value::Null;
+    let shipping = &mut row["return_shipping"];
+    shipping["status"] = json!(status);
+    shipping["label_status"] = json!(label);
+    shipping["ship_by_deadline_at"] = json!("2099-01-20 00:00:00+00");
+    if label == "pending" {
+        for field in ["tracking_identifier", "label_document_url", "postage_amount_cents", "postage_currency"] {
+            shipping[field] = Value::Null;
+        }
+    }
+    Some(row)
+}
+
 fn ended_returns(buyer: bool) -> Response {
     let items: Vec<Value> = ENDED_RETURNS.iter().filter_map(|id| ended_return(id, buyer)).collect();
     Json(json!({ "total": items.len(), "count": items.len(), "items": items })).into_response()
@@ -31861,6 +31892,61 @@ async fn an_ended_return_says_why_and_the_one_thing_left_to_do() {
             assert!(html.contains("No action is needed right now."), "{id}, {page}: {html}");
             assert!(!html.contains(next), "the buyer's next step is not the seller's: {id}, {page}: {html}");
         }
+    }
+}
+
+/// The case page is where a return is followed: the buyer gets the label and the day to ship by there, and
+/// both sides see how far the item is.
+#[tokio::test]
+async fn a_case_with_a_return_shows_its_label_and_how_far_it_is() {
+    let pilot = Pilot::new().await;
+    let case = async |id: &str, session: &str| {
+        let (status, _, html) = pilot.send(get(&format!("{SUPPORT_LIST}/{id}"), Some(session))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        html
+    };
+    for (id, buyer_told, seller_told) in [
+        (
+            "sup_making",
+            ["We&#39;re making your return label", "Don&#39;t send the item back without it."],
+            ["We&#39;re making the buyer&#39;s return label", "No action is needed right now."],
+        ),
+        (
+            "sup_send",
+            ["Send the item back", "Ship it with your return label by Jan 20, 2099, 12:00 AM UTC."],
+            ["The buyer is sending the item back", "They need to ship it by Jan 20, 2099, 12:00 AM UTC."],
+        ),
+        (
+            "sup_moving",
+            ["The item is on its way back", "Your refund is sent after the item is back and has been checked."],
+            ["The item is on its way back", "Tracking: 9400TEST"],
+        ),
+        (
+            "sup_back",
+            ["The item is back", "Your refund is sent after the item is back and has been checked."],
+            ["The item is back", "Tracking: 9400TEST"],
+        ),
+    ] {
+        for (session, told) in [("case_ended", buyer_told), ("case_ended_seller", seller_told)] {
+            let html = case(id, session).await;
+            let shown = text(&html);
+            for words in told {
+                assert!(shown.contains(words), "{id}, {session}: {words}: {shown}");
+            }
+            // The label is the buyer's, for as long as it can be used.
+            let label = hrefs(&html, "Open return label");
+            assert_eq!(label.len(), usize::from(id == "sup_send" && session == "case_ended"), "{id}, {session}: {html}");
+            assert!(!shown.contains("Your refund") || session == "case_ended", "{id}: the refund is the buyer's: {shown}");
+            assert!(!shown.contains("details will appear here"), "nothing more about the refund comes to this page: {shown}");
+            let progress = if id == "sup_back" { "Waiting for the item to be checked" } else { "Waiting for the item to come back" };
+            assert!(shown.contains(progress), "{id}, {session}: {progress}: {shown}");
+        }
+    }
+    // Once the refund is on its way the return is done, and the order's page has the refund.
+    for session in ["case_ended", "case_ended_seller"] {
+        let shown = text(&case("sup_refunded", session).await);
+        assert!(!shown.contains("The item is back") && !shown.contains("Waiting for the item"), "{shown}");
+        assert!(shown.contains("The order page shows the refund as it goes through."), "{shown}");
     }
 }
 
