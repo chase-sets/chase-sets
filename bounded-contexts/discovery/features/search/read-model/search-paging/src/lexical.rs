@@ -667,7 +667,7 @@ mod tests {
                 LexicalListProjection::Ranked(LexicalRankTransport::PostgresText)
             );
             assert_eq!(native.count.is_none(), continuation);
-            assert!(incumbent.list.sql.starts_with("SELECT *, (SELECT CASE "));
+            assert!(incumbent.list.sql.starts_with("SELECT *, (SELECT nullif("));
             assert!(
                 native
                     .list

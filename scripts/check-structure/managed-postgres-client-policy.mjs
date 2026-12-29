@@ -119,7 +119,7 @@ const nativeProof = {
         "../search-paging/src/lib.rs": "18fe91d4c8b04a5b8f3c9b9ea810af0beb9a51a8f4bef3f1dffcfb3e62ab0ad4",
         "../search-paging/src/cursor.rs": "8645bc2b4f79e2c0b888d8f029af54b3800b6482e7134cae5d69a307edb53e1b",
         "../search-paging/src/bulk_cart.rs": "fce2d7daf7918dd5cecaa244266171f7364005be14c0c526a571e371624401a0",
-        "../search-paging/src/lexical.rs": "b80ab637e99db726437b3f67d6a95ccb55b5c01787813778c5ab5a5bb4e9849c",
+        "../search-paging/src/lexical.rs": "5e0b95defddb8ad55475b5f112434b0707d5d7152acb3f47d647d6a756b742dd",
         "../search-paging/src/lexical/correction.rs":
           "ebdd11abeb9defcea5bdb726ea7b4d5aad6d595e656c27527f45f9ccf1f0d42b",
         "../search-paging/src/lexical/execute.rs": "270be91c206b8139e525e576556aa9b9f4d7873223238ab700c1ea83e650c500",

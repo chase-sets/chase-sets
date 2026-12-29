@@ -146,7 +146,7 @@ fn the_typescript_is_the_one_this_follows() {
             QUERIES,
             "async function loadCatalogItemSummaries(",
             "\nexport async function listNativeInventoryExportItems(",
-            0xc8d5_11f4_60aa_5ea0,
+            0x7861_3c98_6a80_97fb,
         ),
         (
             QUERIES,
