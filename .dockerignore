@@ -883,6 +883,9 @@ infrastructure/**/target
 !infrastructure/platform-policy/native-fresh-window/**/*.rs
 !infrastructure/platform-policy/native-fresh-window/**/Cargo.toml
 !infrastructure/platform-policy/native-fresh-window/**/Cargo.lock
+!infrastructure/platform-policy/native-policy-documents/**/*.rs
+!infrastructure/platform-policy/native-policy-documents/**/Cargo.toml
+!infrastructure/platform-policy/native-policy-documents/**/Cargo.lock
 !infrastructure/platform-policy/native-projection-runner/**/*.rs
 !infrastructure/platform-policy/native-projection-runner/**/Cargo.toml
 !infrastructure/platform-policy/native-projection-runner/**/Cargo.lock
@@ -1183,6 +1186,7 @@ infrastructure/event-core-postgres/native-review-scoring/**/target
 infrastructure/google-merchant/native/**/target
 infrastructure/object-storage/native/**/target
 infrastructure/platform-policy/native-fresh-window/**/target
+infrastructure/platform-policy/native-policy-documents/**/target
 infrastructure/platform-policy/native-projection-runner/**/target
 infrastructure/platform-runtime/native/**/target
 infrastructure/platform-runtime/native-projection-schedule/**/target

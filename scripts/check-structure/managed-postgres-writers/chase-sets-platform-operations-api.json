@@ -5,6 +5,7 @@
   "through": [
     "chase-sets-api-mounts",
     "chase-sets-event-store",
+    "chase-sets-policy-documents",
     "chase-sets-projection-runner",
     "chase-sets-support-request-page-runner"
   ],

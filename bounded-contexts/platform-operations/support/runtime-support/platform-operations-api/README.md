@@ -1,8 +1,8 @@
 # Platform Operations API
 
 Twenty-one reads, for the staff who work through what waits for them and set the limits of the site, and
-for the buyer and the seller of a support request. Nine changes: what people say of the site, what staff
-make of it, and what they do about something that was reported. They are for the
+for the buyer and the seller of a support request. Thirteen changes: what people say of the site, what staff
+make of it, what they do about something that was reported, and the limits themselves. They are for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `platform-operations`. Both read the same
 tables and write the same events, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT` hands
@@ -21,7 +21,9 @@ single routes back, such as `POST /api/experience/platform-feedback/{id}/archive
 | `GET /api/platform/commercial-terms-attention` | `platform-policy.view` | `attention.rs` |
 | `GET /api/platform/insights/ops/reconciliation-runs` | `insights-dashboards.view` | `comparisons.rs` |
 | `GET /api/platform/rate-limit-policy` and `/{id}` | `security.platform.manage` | `policies.rs` |
+| `POST /api/platform/rate-limit-policy` and `PUT /{id}` | `security.platform.manage` | `policies.rs` |
 | `GET /api/platform/support-deadline-policy` and `/{id}` | `support.platform.view` | `policies.rs` |
+| `POST /api/platform/support-deadline-policy` and `PUT /{id}` | `support.platform.manage` | `policies.rs` |
 | `GET /api/marketplace/support-requests/ops` | `support.platform.view` | `queue.rs` |
 | `GET /api/marketplace/support-requests/purchases`, `/sales` and `/{id}` | `support.view` | `parties.rs` |
 | `GET /api/marketplace/support-requests/flows` | `support.view` | `parties.rs` |
@@ -32,7 +34,9 @@ account.
 
 [`native-rate-limit-window`](../../../features/rate-limit-policy/read-model/native-rate-limit-window) and
 [`native-deadline-window`](../../../features/support-requests/read-model/native-deadline-window) read the
-stored text of the two policies and hold what each was at launch. The responsibility a decision names is
+stored text of the two policies and hold what each was at launch.
+[`native-policy-documents`](../../../../../infrastructure/platform-policy/native-policy-documents) stores a
+document that is made or changed. The responsibility a decision names is
 checked by the same code that
 [projects support requests](../../../features/support-requests/read-model/support-request-page-runner).
 Which action fits what was reported, and what an id looks like, comes from
@@ -49,8 +53,7 @@ with which every consumer reads those events. `flows.rs` holds the kinds of case
 4. What is put together from other contexts: `/api/platform/policy-console`, `/provider-connections`,
    `/support-reference-lookup/{reference}`, `/operations-attention`, `/insights/ops/summary`,
    `/insights/ops/series` and `/insights/offer-economics/summary`.
-5. The other `POST`s, and every `PUT`: what is done about an alert, the two policies, and what changes a
-   support request.
+5. The other `POST`s: what is done about an alert, and what changes a support request.
 
 A test fails when the context has a `GET` that is neither served nor in this list, and when the feedback has a route
 or a permission this host does not know.
@@ -168,6 +171,18 @@ Of a change:
     times. After that the answer is 500, and nothing was stored.
 16. A time in `If-Match` that only JavaScript reads, such as one that ends with `GMT+2`, is refused, where
     the TypeScript takes it. Half of a surrogate pair in a note is 400, where the TypeScript answers 500.
+17. A policy is set by a document with an id of its own, or a document is changed whole: what the body leaves
+    out is not kept from before. It holds from now where the body does not say from when, and is in force
+    unless `status` is `inactive`. No two in force may be of one policy at one time, which the table is asked.
+18. The value is checked before it is stored, and stored as it was asked for: the limits with their numbers
+    made numbers, the deadlines with everything `flows` holds. A limit that is no number is stored as null, and
+    counts as not given.
+19. A document is changed by the route of its own policy. Any other id is refused like one that does not
+    exist. There is no key to send with a change, so one that is sent twice is stored twice.
+20. Every refusal of these is 400 `validation_failed` with its reason. A body that is no JSON is 500, as in the
+    TypeScript, and so is one with half of a surrogate pair or with a number no double holds. A time is a day,
+    or a day with a time and a zone; of the odd ones the TypeScript refuses some in other words. A connection
+    or a commit that was lost is 500, where the TypeScript answers 400.
 
 ## Proof
 

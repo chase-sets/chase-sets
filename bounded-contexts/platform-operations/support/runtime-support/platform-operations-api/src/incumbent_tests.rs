@@ -427,6 +427,54 @@ fn the_typescript_is_the_one_this_follows() {
             0x85a0_7bd3_e21b_cceb,
         ),
         (
+            LIMITS,
+            "function policyValueFromBody(",
+            FUNCTION,
+            0xb028_5939_cfbd_4bce,
+        ),
+        (
+            LIMITS,
+            "function documentCommandBody(",
+            FUNCTION,
+            0x27fe_a8c8_e55a_282f,
+        ),
+        (
+            LIMITS,
+            "app.post(\"/\", async (c) => {",
+            ROUTE,
+            0xe9f7_2613_821d_ef6f,
+        ),
+        (
+            LIMITS,
+            "app.put(\"/:id\", async (c) => {",
+            ROUTE,
+            0xfd9f_09ee_80c5_ab54,
+        ),
+        (
+            DEADLINES,
+            "function policyValueFromBody(",
+            FUNCTION,
+            0xfd5d_0f05_0fc0_ae46,
+        ),
+        (
+            DEADLINES,
+            "function documentCommandBody(",
+            FUNCTION,
+            0x27fe_a8c8_e55a_282f,
+        ),
+        (
+            DEADLINES,
+            "app.post(\"/\", async (c) => {",
+            ROUTE,
+            0x52a8_3e9f_bcfe_989e,
+        ),
+        (
+            DEADLINES,
+            "app.put(\"/:id\", async (c) => {",
+            ROUTE,
+            0x65b9_949f_aef4_fc55,
+        ),
+        (
             LIMIT_VALUES,
             "export const RATE_LIMIT_POLICY_DEFAULT_VALUE:",
             "\n/**\n * Applies",
@@ -1163,6 +1211,19 @@ fn the_queue_knows_the_same_filters() {
     assert_eq!(known("STATUSES")[1..], queue::STATUSES);
     assert_eq!(known("PRIORITIES"), queue::PRIORITIES);
     assert_eq!(known("FLOW_TYPES"), queue::flows());
+}
+
+#[test]
+fn a_policy_is_declared_the_same_way() {
+    for (policy, source, name) in [
+        (Policy::Limits, LIMIT_VALUES, "rateLimitPolicy"),
+        (Policy::Deadlines, DEADLINE_VALUES, "supportDeadlinePolicy"),
+    ] {
+        let declared = part(source, &format!("export const {name}:"), "\n});\n");
+        for told in [policy.key(), crate::NAME, policy.schema()] {
+            assert!(declared.contains(&format!("\"{told}\",")), "{told}");
+        }
+    }
 }
 
 /// The deadlines at launch are those of the catalog of cases, in its order.

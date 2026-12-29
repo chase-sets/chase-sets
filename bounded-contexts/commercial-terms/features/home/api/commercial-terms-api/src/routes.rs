@@ -2,7 +2,7 @@
 //! mounts.
 
 use crate::{
-    NAME, agreements, body, changes::Maker, fee_changes, fees, home, preview, schedules, terms,
+    NAME, agreements, fee_changes, fees, home, preview, schedules, terms,
     terms::Kind,
 };
 use chase_sets_api_mounts::{
@@ -11,6 +11,7 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_commercial_terms_public_fee_windows::Policy;
 use chase_sets_event_store::Pool;
+use chase_sets_policy_documents::{Maker, body};
 use http::Method;
 use std::sync::Arc;
 
