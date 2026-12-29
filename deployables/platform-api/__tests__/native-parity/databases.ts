@@ -5,6 +5,7 @@ import {
   createMultiContextTestPools,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { bootstrapPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
 import type { PlatformApiContextName } from "../../src/config";
 import { apiContextRegistry } from "../../src/context-registry";
 import { clusterName, type ParityConfig } from "./config";
@@ -17,6 +18,8 @@ export type ContextUrls = Readonly<Record<PlatformApiContextName, string>>;
 const contextNames = apiContextRegistry.map(({ contextName }) => contextName);
 /** The native host's only login. It owns nothing. */
 const role = "platform_api_native";
+/** The platform's own database, which both sides share. The streams of every host are counted there. */
+const controlName = "platform_control";
 
 export type Databases = Readonly<{
   /** The superuser's address of every context's database. One that is not part of the test does not exist. */
@@ -25,6 +28,8 @@ export type Databases = Readonly<{
   nativeUrls: (port: number, ca: string) => Readonly<Record<string, string>>;
   /** SQL as the superuser, on one side's database of a context. */
   on: (side: Side, context: PlatformApiContextName) => PgTransactionalPool;
+  /** SQL as the superuser on the platform's own database, where the test has one. */
+  control: () => PgTransactionalPool;
   close: () => Promise<void>;
 }>;
 
@@ -39,6 +44,7 @@ export async function createDatabases(
   contexts: readonly PlatformApiContextName[],
   grants: Readonly<Partial<Record<PlatformApiContextName, readonly string[]>>>,
   seed: (urls: ContextUrls) => Promise<void>,
+  hasStreams = false,
 ): Promise<Databases> {
   const name = (owner: string, context: string) => `${owner}_${context.replaceAll("-", "_")}`;
   const urlsOf = (owner: string) =>
@@ -79,6 +85,7 @@ export async function createDatabases(
     await seed(templates);
 
     await admin.admin.query(`CREATE ROLE ${role} LOGIN PASSWORD '${password}'`);
+    if (hasStreams) await admin.admin.query(`CREATE DATABASE ${controlName}`);
     for (const context of contexts) {
       await admin.admin.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1", [
         name("template", context),
@@ -96,18 +103,33 @@ export async function createDatabases(
   const poolsOf = (side: Side) =>
     createMultiContextTestPools(Object.fromEntries(contexts.map((context) => [context, urls[side][context]])));
   const pools = { typescript: poolsOf("typescript"), native: poolsOf("native") };
+  const controlUrl = new URL(config.url);
+  controlUrl.pathname = `/${controlName}`;
+  const shared = createMultiContextTestPools<string>(hasStreams ? { control: controlUrl.href } : {});
+  const control = () => {
+    const pool = shared.control;
+    if (!pool) throw new Error("the platform's own database is not part of this test");
+    return pool;
+  };
   const on = (side: Side, context: PlatformApiContextName) => {
     const pool = pools[side][context];
     if (!pool) throw new Error(`${context} is not part of this test`);
     return pool;
   };
   const close = async () => {
+    await closeMultiContextTestPools(shared);
     for (const side of sides) await closeMultiContextTestPools(pools[side]);
   };
   try {
     for (const context of contexts) {
       const allowed = grants[context] ?? [];
       for (const grant of allowed) await on("native", context).query(`GRANT ${grant} TO ${role}`);
+    }
+    if (hasStreams) {
+      await bootstrapPlatformControlPlane(control());
+      await control().query(
+        `GRANT SELECT, INSERT, UPDATE, DELETE ON platform_realtime_stream_leases, platform_realtime_stream_counters TO ${role}`,
+      );
     }
   } catch (error) {
     await close();
@@ -116,22 +138,27 @@ export async function createDatabases(
   return {
     urls,
     on,
+    control,
     close,
-    nativeUrls: (port, ca) =>
-      Object.fromEntries(
-        contexts
+    nativeUrls: (port, ca) => {
+      const its = (href: string) => {
+        const url = new URL(href);
+        url.username = role;
+        url.password = password;
+        url.hostname = "localhost";
+        url.port = String(port);
+        url.search = String(new URLSearchParams({ sslmode: "verify-full", uselibpqcompat: "true", sslrootcert: ca }));
+        return url.href;
+      };
+      return Object.fromEntries([
+        ...contexts
           .filter((context) => grants[context])
-          .map((context) => {
-            const url = new URL(urls.native[context]);
-            url.username = role;
-            url.password = password;
-            url.hostname = "localhost";
-            url.port = String(port);
-            url.search = String(
-              new URLSearchParams({ sslmode: "verify-full", uselibpqcompat: "true", sslrootcert: ca }),
-            );
-            return [`DATABASE_URL_${context.replaceAll("-", "_").toUpperCase()}`, url.href];
-          }),
-      ),
+          .map((context) => [
+            `DATABASE_URL_${context.replaceAll("-", "_").toUpperCase()}`,
+            its(urls.native[context]),
+          ]),
+        ...(hasStreams ? [["PLATFORM_CONTROL_DATABASE_URL", its(controlUrl.href)]] : []),
+      ]) as Readonly<Record<string, string>>;
+    },
   };
 }

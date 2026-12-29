@@ -1,3 +1,8 @@
+import {
+  configureDefaultDurableJobStreamLimiter,
+  createDurableJobStreamLimiterFromRealtime,
+} from "@chase-sets/platform-runtime/durable-job-events";
+import { createPostgresRealtimeStreamLimiter } from "@chase-sets/platform-runtime/realtime";
 import type { PlatformApiContextName } from "../../src/config";
 import { refusal, type Caller, type CallerName, type Needs } from "./callers";
 import { Comparison, type Ask } from "./compare";
@@ -23,6 +28,8 @@ export type Subject = Readonly<{
   /** What the native host's login may do for this context. Its README lists the same. */
   grants: Grants;
   seed: (urls: ContextUrls) => Promise<Fixture>;
+  /** Whether some of its routes answer with a stream, which every host counts in the platform's own database. */
+  hasStreams?: boolean;
 }>;
 
 /** What the native host's login needs whichever context it answers. The host's README lists the same. */
@@ -69,11 +76,15 @@ async function runGroups(databases: Databases, { projectionGroups }: TypeScriptA
     }
 }
 
+type Ports = Readonly<Record<Side, Readonly<Record<"front" | "back", number>>>>;
+
 export type Bench = Readonly<{
   compare: Comparison;
   fixture: Fixture;
   databases: Databases;
   hosts: NativeHosts;
+  /** Where each side is asked now. */
+  ports: () => Ports;
   /** The native host that is in front now. */
   native: () => NativeHost;
   /** Puts a new native host in front. */
@@ -90,7 +101,7 @@ export type Bench = Readonly<{
 }>;
 
 export async function openBench(config: ParityConfig, subject: Subject): Promise<Bench> {
-  const { context, prefix = context, others, grants, seed } = subject;
+  const { context, prefix = context, others, grants, seed, hasStreams = false } = subject;
   const opened: (() => Promise<void>)[] = [];
   const close = async () => {
     for (const end of opened.splice(0).reverse()) await end();
@@ -103,10 +114,27 @@ export async function openBench(config: ParityConfig, subject: Subject): Promise
     const needed = neededFor(grants);
     const widened = Object.entries(needed).map(([name, own]) => [name, [...own, ...toJudge]] as const);
     const given: Grants = handledEvents ? Object.fromEntries(widened) : needed;
-    const databases = await createDatabases(config, contexts, given, async (urls) => {
-      fixture = await seed(urls);
-    });
+    const databases = await createDatabases(
+      config,
+      contexts,
+      given,
+      async (urls) => {
+        fixture = await seed(urls);
+      },
+      hasStreams,
+    );
     opened.push(databases.close);
+    if (hasStreams) {
+      // As `main.ts` does, with what its settings are when nothing sets them.
+      const places = createPostgresRealtimeStreamLimiter({
+        pool: databases.control(),
+        leaseTtlMs: 30_000,
+        renewIntervalMs: 10_000,
+      });
+      const limits = { maxActiveStreams: 1_000, maxActiveStreamsPerConnectionKey: 6 };
+      configureDefaultDurableJobStreamLimiter(createDurableJobStreamLimiterFromRealtime(places, limits));
+      opened.push(async () => configureDefaultDurableJobStreamLimiter(undefined));
+    }
     const { callers, secrets } = fixture!;
     const incumbent = (side: Side, only: boolean) =>
       startTypeScriptApi(databases.urls[side], only, contexts.includes("marketplace"));
@@ -122,14 +150,13 @@ export async function openBench(config: ParityConfig, subject: Subject): Promise
       await native.stop("SIGTERM");
       native = await hosts.start({ ...setting(handledEvents), ...settings });
     };
+    const ports = (): Ports => ({
+      typescript: { front: alone.port, back: alone.port },
+      native: { front: native.port, back: behind.port },
+    });
     return {
-      compare: new Comparison(
-        () => ({
-          typescript: { front: alone.port, back: alone.port },
-          native: { front: native.port, back: behind.port },
-        }),
-        handledEvents,
-      ),
+      compare: new Comparison(ports, handledEvents),
+      ports,
       fixture: { callers, secrets },
       databases,
       hosts,
