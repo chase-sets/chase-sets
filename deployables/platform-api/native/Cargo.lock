@@ -349,6 +349,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-customer-feedback-api"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chase-sets-api-mounts",
+ "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "http",
+ "icu_collator",
+ "icu_locale_core",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-discovery-account-detail"
 version = "0.1.0"
 dependencies = [
@@ -698,6 +712,7 @@ dependencies = [
  "chase-sets-checkout-api",
  "chase-sets-collections-api",
  "chase-sets-commercial-terms-api",
+ "chase-sets-customer-feedback-api",
  "chase-sets-discovery-api",
  "chase-sets-event-store",
  "chase-sets-inventory-api",
