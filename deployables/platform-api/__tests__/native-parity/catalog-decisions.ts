@@ -160,7 +160,11 @@ export async function names(bench: Bench) {
   // Those before the one that is refused stay decided about.
   await decide("one of two that can be revoked", 400, { intent: "revoke", aliasHashes: of(2, 4), reason: "a" });
   await decide("of a source nobody knows", 200, { intent: "accept", aliasHashes: of("unknown") });
-  await decide("that source, only if eligible", 500, { intent: "accept", aliasHashes: of("unknown"), eligibleOnly: true });
+  await decide("that source, only if eligible", 500, {
+    intent: "accept",
+    aliasHashes: of("unknown"),
+    eligibleOnly: true,
+  });
   await bench.sync();
   await decide("only what is eligible", 200, {
     intent: "accept",
@@ -203,7 +207,15 @@ export async function mappings(bench: Bench) {
   for (const name of ["scopeRecordId", "providerKey", "unitKey"])
     for (const value of [undefined, null, "", " \t", []])
       await propose(`${name} is ${JSON.stringify(value)}`, 400, { ...about, [name]: value });
-  for (const coordinates of [undefined, null, [], "setId", {}, { setId: " ", setName: 7, seriesId: null }, { other: "a" }])
+  for (const coordinates of [
+    undefined,
+    null,
+    [],
+    "setId",
+    {},
+    { setId: " ", setName: 7, seriesId: null },
+    { other: "a" },
+  ])
     await propose(`coordinates are ${JSON.stringify(coordinates)}`, 400, { ...about, coordinates });
   const none = { ...about, coordinates: {}, disposition: "no-equivalent" };
   for (const dispositionReason of [undefined, null, " ", 7])
@@ -301,7 +313,11 @@ export async function mappings(bench: Bench) {
   await decide("one that waits, revoked", 400, { intent: "revoke", mappingIds: [one], reason: "a" });
   await decide("a body that is null", 400, "null");
   for (const intent of ["accept", "reject", { toString: 1 }])
-    await decide(`to ${JSON.stringify(intent)} for no text`, 400, { intent, mappingIds: [one], reason: { toString: 1 } });
+    await decide(`to ${JSON.stringify(intent)} for no text`, 400, {
+      intent,
+      mappingIds: [one],
+      reason: { toString: 1 },
+    });
   await decide("none, for no text", 400, { intent: "accept", mappingIds: [], reason: { toString: 1 } });
 
   await decide("rejected", 200, { intent: "reject", mappingIds: [one, 7, one, nothing], reason: ` ${words}` });
