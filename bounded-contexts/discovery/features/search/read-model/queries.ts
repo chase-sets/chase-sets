@@ -25,6 +25,7 @@ import {
   buyerVisibleOfferPredicateSql,
 } from "../../../support/market-support/listing-visibility";
 import { cardVariantColumnSql } from "./card-variant";
+import type { SearchFacetCache, SearchFacets } from "./search-facet-cache";
 import { dimensionFacetValueOrderSql, facetGroupDecisionPriority, fieldFacetValueOrderSql } from "./facet-ordering";
 
 const FACET_VALUE_LIMIT = 50;
@@ -691,6 +692,7 @@ export async function searchDiscoveryItems(
     loadMarketSummaries?: boolean;
     searchQueries?: SearchSynonymQueries;
     protectedQuery?: string;
+    facetCache?: SearchFacetCache;
   }>,
 ): Promise<ListResult<DiscoverySearchItemRow>> {
   const searchQueries =
@@ -868,8 +870,15 @@ export async function searchDiscoveryItems(
           params.dimensionFilters,
         );
   const loadFacets = options.loadFacets !== false && !continuing;
-  const facets = loadFacets ? await loadSearchFacets(db, params, searchQueries) : [];
-  const category_counts = loadFacets ? await loadSearchCategoryCounts(db, params, searchQueries) : [];
+  const readFacets = async (): Promise<SearchFacets> => ({
+    facets: await loadSearchFacets(db, params, searchQueries),
+    category_counts: await loadSearchCategoryCounts(db, params, searchQueries),
+  });
+  const { facets, category_counts } = !loadFacets
+    ? { facets: [], category_counts: [] }
+    : options.facetCache
+      ? await options.facetCache.read(searchFacetsKey(params, searchQueries), readFacets)
+      : await readFacets();
 
   return {
     items: rows.map(
@@ -891,6 +900,18 @@ export async function searchDiscoveryItems(
     nextCursor:
       hasNextPage && lastRow ? encodeSearchCursor(lastRow, relevance, usesSelectedPriceOrdering(params)) : null,
   };
+}
+
+/** Everything the facet statements depend on: the request without its page, and the words it was read as. */
+function searchFacetsKey(params: DiscoverySearchParams, searchQueries: SearchSynonymQueries | undefined): string {
+  const { limit: _limit, offset: _offset, cursor: _cursor, includeTotal: _includeTotal, sort, ...scope } = params;
+  return JSON.stringify([
+    Object.entries(scope)
+      .filter(([, value]) => value !== undefined)
+      .sort(([left], [right]) => (left < right ? -1 : 1)),
+    sort === "price_asc" || sort === "price_desc",
+    searchQueries ?? null,
+  ]);
 }
 
 export async function lookupDiscoveryCorrectionTerms(db: PgQueryable, token: string): Promise<SearchCorrectionTerms> {
@@ -1545,42 +1566,69 @@ async function loadSearchFacets(
   const selectedFields = groupFieldFilters(params.fieldFilters);
   const selectedReferences = groupReferenceFilters(params.referenceFilters);
   const selectedDimensions = groupDimensionFilters(params.dimensionFilters);
+  // Each item's first element of a group stands for the item, and grouping by value first
+  // leaves few rows to count. COUNT(DISTINCT ...) sorts every element of every item instead,
+  // which spills to disk on a large catalog.
   const summarySql = `
     SELECT *
     FROM (
       SELECT
         'field'::text AS kind,
-        facet.value->>'fieldId' AS id,
-        MAX(facet.value->>'label') AS label,
-        COUNT(DISTINCT item.catalog_item_id)::integer AS coverage,
-        COUNT(DISTINCT facet.value->>'value')::integer AS distinct_count
-      FROM ${filter.from}
-      CROSS JOIN LATERAL jsonb_array_elements(item.field_filter_values) AS facet(value)
-      ${filter.where}
-        AND COALESCE(facet.value->>'valueType', '') <> 'reference'
-      GROUP BY facet.value->>'fieldId'
+        id,
+        MAX(label) AS label,
+        SUM(items)::integer AS coverage,
+        COUNT(value)::integer AS distinct_count
+      FROM (
+        SELECT facet.id, facet.value, MAX(facet.label) AS label, COUNT(*) FILTER (WHERE facet.counts_item) AS items
+        FROM ${filter.from}
+        CROSS JOIN LATERAL (
+          SELECT element->>'fieldId' AS id, element->>'value' AS value, element->>'label' AS label,
+            ROW_NUMBER() OVER (PARTITION BY element->>'fieldId') = 1 AS counts_item
+          FROM jsonb_array_elements(item.field_filter_values) AS elements(element)
+          WHERE COALESCE(element->>'valueType', '') <> 'reference'
+        ) AS facet
+        ${filter.where}
+        GROUP BY facet.id, facet.value
+      ) AS field_values
+      GROUP BY id
       UNION ALL
       SELECT
         'reference'::text AS kind,
-        facet.value->>'typeKey' AS id,
-        MAX(facet.value->>'label') AS label,
-        COUNT(DISTINCT item.catalog_item_id)::integer AS coverage,
-        COUNT(DISTINCT facet.value->>'referenceId')::integer AS distinct_count
-      FROM ${filter.from}
-      CROSS JOIN LATERAL jsonb_array_elements(item.reference_filter_values) AS facet(value)
-      ${filter.where}
-      GROUP BY facet.value->>'typeKey'
+        id,
+        MAX(label) AS label,
+        SUM(items)::integer AS coverage,
+        COUNT(value)::integer AS distinct_count
+      FROM (
+        SELECT facet.id, facet.value, MAX(facet.label) AS label, COUNT(*) FILTER (WHERE facet.counts_item) AS items
+        FROM ${filter.from}
+        CROSS JOIN LATERAL (
+          SELECT element->>'typeKey' AS id, element->>'referenceId' AS value, element->>'label' AS label,
+            ROW_NUMBER() OVER (PARTITION BY element->>'typeKey') = 1 AS counts_item
+          FROM jsonb_array_elements(item.reference_filter_values) AS elements(element)
+        ) AS facet
+        ${filter.where}
+        GROUP BY facet.id, facet.value
+      ) AS reference_values
+      GROUP BY id
       UNION ALL
       SELECT
         'dimension'::text AS kind,
-        facet.value->>'dimensionId' AS id,
-        MAX(facet.value->>'label') AS label,
-        COUNT(DISTINCT item.catalog_item_id)::integer AS coverage,
-        COUNT(DISTINCT facet.value->>'optionId')::integer AS distinct_count
-      FROM ${dimensionFilter.from}
-      CROSS JOIN LATERAL jsonb_array_elements(item.dimension_filter_values) AS facet(value)
-      ${dimensionFilter.where}
-      GROUP BY facet.value->>'dimensionId'
+        id,
+        MAX(label) AS label,
+        SUM(items)::integer AS coverage,
+        COUNT(value)::integer AS distinct_count
+      FROM (
+        SELECT facet.id, facet.value, MAX(facet.label) AS label, COUNT(*) FILTER (WHERE facet.counts_item) AS items
+        FROM ${dimensionFilter.from}
+        CROSS JOIN LATERAL (
+          SELECT element->>'dimensionId' AS id, element->>'optionId' AS value, element->>'label' AS label,
+            ROW_NUMBER() OVER (PARTITION BY element->>'dimensionId') = 1 AS counts_item
+          FROM jsonb_array_elements(item.dimension_filter_values) AS elements(element)
+        ) AS facet
+        ${dimensionFilter.where}
+        GROUP BY facet.id, facet.value
+      ) AS dimension_values
+      GROUP BY id
     ) AS summaries
     WHERE id IS NOT NULL
       AND label IS NOT NULL
@@ -1700,15 +1748,18 @@ async function loadReferenceFacetValues(
        SELECT
          facet.value->>'referenceId' AS reference_id,
          MAX(facet.value->>'referenceLabel') AS label,
-         COUNT(DISTINCT item.catalog_item_id)::integer AS count,
+         COUNT(*) FILTER (WHERE facet.counts_item)::integer AS count,
          MAX(facet.value->>'sortKind') AS sort_kind,
          MAX(facet.value->>'sortValue') AS sort_value,
          MAX(NULLIF(facet.value->>'sortValue', '')::numeric) FILTER (WHERE facet.value->>'sortKind' = 'number-desc') AS sort_number,
          BOOL_OR(facet.value->>'referenceId' = ANY($${filter.nextParamIndex + 1}::text[])) AS selected
        FROM ${filter.from}
-       CROSS JOIN LATERAL jsonb_array_elements(item.reference_filter_values) AS facet(value)
+       CROSS JOIN LATERAL (
+         SELECT element AS value, ROW_NUMBER() OVER (PARTITION BY element->>'referenceId') = 1 AS counts_item
+         FROM jsonb_array_elements(item.reference_filter_values) AS elements(element)
+         WHERE element->>'typeKey' = $${filter.nextParamIndex}
+       ) AS facet
        ${filter.where}
-         AND facet.value->>'typeKey' = $${filter.nextParamIndex}
        GROUP BY facet.value->>'referenceId'
      ),
      ranked AS (
@@ -1759,15 +1810,18 @@ async function loadFieldFacetValues(
        SELECT
          facet.value->>'value' AS value,
          MAX(facet.value->>'valueLabel') AS label,
-         COUNT(DISTINCT item.catalog_item_id)::integer AS count,
+         COUNT(*) FILTER (WHERE facet.counts_item)::integer AS count,
          MAX(facet.value->>'sortKind') AS sort_kind,
          MAX(facet.value->>'sortValue') AS sort_value,
          MAX(NULLIF(facet.value->>'sortValue', '')::numeric) FILTER (WHERE facet.value->>'sortKind' = 'number-desc') AS sort_number,
          BOOL_OR(facet.value->>'value' = ANY($${filter.nextParamIndex + 1}::text[])) AS selected
        FROM ${filter.from}
-       CROSS JOIN LATERAL jsonb_array_elements(item.field_filter_values) AS facet(value)
+       CROSS JOIN LATERAL (
+         SELECT element AS value, ROW_NUMBER() OVER (PARTITION BY element->>'value') = 1 AS counts_item
+         FROM jsonb_array_elements(item.field_filter_values) AS elements(element)
+         WHERE element->>'fieldId' = $${filter.nextParamIndex}
+       ) AS facet
        ${filter.where}
-         AND facet.value->>'fieldId' = $${filter.nextParamIndex}
        GROUP BY facet.value->>'value'
      ),
      ranked AS (
@@ -1955,15 +2009,18 @@ async function loadDimensionFacetValues(
        SELECT
          facet.value->>'optionId' AS option_id,
          MAX(facet.value->>'optionLabel') AS label,
-         COUNT(DISTINCT item.catalog_item_id)::integer AS count,
+         COUNT(*) FILTER (WHERE facet.counts_item)::integer AS count,
          MAX(facet.value->>'valueKind') AS value_kind,
          MIN(NULLIF(facet.value->>'displayOrder', '')::integer) AS display_order,
          MAX(NULLIF(facet.value->>'numericValue', '')::numeric) AS numeric_value,
          BOOL_OR(facet.value->>'optionId' = ANY($${filter.nextParamIndex + 1}::text[])) AS selected
        FROM ${filter.from}
-       CROSS JOIN LATERAL jsonb_array_elements(item.dimension_filter_values) AS facet(value)
+       CROSS JOIN LATERAL (
+         SELECT element AS value, ROW_NUMBER() OVER (PARTITION BY element->>'optionId') = 1 AS counts_item
+         FROM jsonb_array_elements(item.dimension_filter_values) AS elements(element)
+         WHERE element->>'dimensionId' = $${filter.nextParamIndex}
+       ) AS facet
        ${filter.where}
-         AND facet.value->>'dimensionId' = $${filter.nextParamIndex}
        GROUP BY facet.value->>'optionId'
      ),
      ranked AS (

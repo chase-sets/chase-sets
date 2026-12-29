@@ -244,6 +244,55 @@ describeDb("reviewing and listing everything in stock", () => {
     expect(await f.listings()).toMatchObject([{ status }]);
   });
 
+  it("keeps graded stock without its certification number as one draft the seller can finish", async () => {
+    const f = await fixture(pools.marketplace, 2, 2);
+    await f.graded("inv_0000");
+    await f.review.start(seller);
+    await f.settle();
+    const { revision } = (await f.review.read(seller)).review!;
+    await f.review.confirm({ accountId: seller, revision }, context);
+    await f.settle();
+    const [item] = await f.items("not-listed");
+    expect(item).toMatchObject({
+      inventoryItemId: "inv_0000",
+      reason: "certification-number-required",
+      listingId: expect.stringMatching(/^lst_/),
+    });
+    expect(await f.items("listed")).toMatchObject([{ inventoryItemId: "inv_0001" }]);
+    const drafts = async () => (await f.listings()).filter((row) => row.inventory_item_id === "inv_0000");
+    expect(await drafts()).toMatchObject([{ status: "draft", price_amount: "4.99" }]);
+
+    // A worker that stopped before it could record the item ends with the same draft.
+    await pools.marketplace.query(
+      `UPDATE marketplace_unlisted_stock_review_items SET outcome = NULL, reason = NULL, listing_id = NULL
+       WHERE inventory_item_id = 'inv_0000'`,
+    );
+    await pools.marketplace.query("UPDATE marketplace_unlisted_stock_reviews SET status = 'listing'");
+    await f.settle();
+    expect(await f.items("not-listed")).toEqual([item]);
+    expect(await drafts()).toHaveLength(1);
+
+    // Working prices out again leaves the draft to the seller.
+    expect((await f.review.read(seller)).unlisted).toEqual({ items: 0, units: 0 });
+    await f.review.start(seller);
+    await f.settle();
+    const again = (await f.review.read(seller)).review!;
+    await expect(f.review.confirm({ accountId: seller, revision: again.revision }, context)).rejects.toMatchObject({
+      code: "nothing-ready",
+    });
+    expect(await drafts()).toHaveLength(1);
+
+    // With its number, only the photos every graded card needs are left.
+    const draft = { accountId: seller, listingId: item!.listingId! };
+    await f.runtime.setListingCertificationNumber(
+      { ...draft, certificationNumber: "12345678", idempotencyKey: "certification_attempt_0001" },
+      context,
+    );
+    await expect(
+      f.runtime.publishListing({ ...draft, idempotencyKey: "publish_certified_attempt_01" }, context),
+    ).rejects.toThrow("Listing evidence is incomplete.");
+  });
+
   it("does not list an item that was sold or listed after it was priced", async () => {
     const f = await fixture(pools.marketplace, 3, 3);
     await f.review.start(seller);
@@ -341,6 +390,7 @@ async function fixture(
   );
   return {
     review,
+    runtime: listings,
     project,
     /** Runs the worker until it finds nothing to do, then lets the Listing pages catch up. */
     settle: async () => {
@@ -369,6 +419,18 @@ async function fixture(
          VALUES ($1, $2, $3, $3 || '::', $4, $5)`,
         [itemId, accountId, catalogItemId, accountId === seller ? "loc_seller" : "loc_other", quantity],
       ),
+    /** Makes an item a graded card whose certification number the seller did not give. */
+    graded: (itemId: string) =>
+      pool.query("UPDATE marketplace_supply_items SET graded_card = $2 WHERE item_id = $1", [
+        itemId,
+        JSON.stringify({
+          gradingCompany: "PSA",
+          grade: "10",
+          certificationNumber: null,
+          population: null,
+          conditionDescriptors: [],
+        }),
+      ]),
     hold: (itemId: string, quantity: number) =>
       pool.query(
         `INSERT INTO marketplace_supply_holds (hold_id, account_id, item_id, quantity, purpose, status)

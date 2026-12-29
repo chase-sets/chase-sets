@@ -11,13 +11,13 @@ use tokio::sync::Notify;
 
 /// A listener for one test, under a name unique to this process.
 #[cfg(unix)]
-fn bind_test(name: &str) -> (Listener, PathBuf) {
+pub(crate) fn bind_test(name: &str) -> (Listener, PathBuf) {
     let path = std::env::temp_dir().join(format!("{name}-{}.sock", std::process::id()));
     (UnixListener::bind(&path).unwrap(), path)
 }
 
 #[cfg(windows)]
-fn bind_test(name: &str) -> (Listener, PathBuf) {
+pub(crate) fn bind_test(name: &str) -> (Listener, PathBuf) {
     let path = PathBuf::from(format!(
         r"\\.\pipe\chase-sets-test-{name}-{}",
         std::process::id()
@@ -26,13 +26,13 @@ fn bind_test(name: &str) -> (Listener, PathBuf) {
 }
 
 #[cfg(unix)]
-async fn connect(path: &Path) -> UnixStream {
+pub(crate) async fn connect(path: &Path) -> UnixStream {
     UnixStream::connect(path).await.unwrap()
 }
 
 /// Every instance may be taken for a moment; a busy pipe is retried.
 #[cfg(windows)]
-async fn connect(path: &Path) -> tokio::net::windows::named_pipe::NamedPipeClient {
+pub(crate) async fn connect(path: &Path) -> tokio::net::windows::named_pipe::NamedPipeClient {
     const ERROR_PIPE_BUSY: i32 = 231;
     loop {
         match tokio::net::windows::named_pipe::ClientOptions::new().open(path) {
@@ -46,13 +46,13 @@ async fn connect(path: &Path) -> tokio::net::windows::named_pipe::NamedPipeClien
 }
 
 #[cfg(unix)]
-fn unbind(path: &Path) {
+pub(crate) fn unbind(path: &Path) {
     fs::remove_file(path).unwrap();
 }
 
 /// A pipe goes away with its last handle.
 #[cfg(windows)]
-fn unbind(_: &Path) {}
+pub(crate) fn unbind(_: &Path) {}
 
 /// Two connected ends whose writer can signal EOF.
 #[cfg(unix)]
@@ -4566,6 +4566,71 @@ fn the_idle_check_comes_with_a_pooled_address_for_each_context_its_groups_use() 
     assert!(idle_config(&[], true).is_none());
 }
 
+/// The schedule comes with the idle check, the control plane's pooled address, the worker's
+/// lease owner and the jobs it admits itself, and with nothing else.
+#[test]
+fn the_schedule_comes_with_the_idle_check_and_the_control_planes_pooled_address() {
+    #[cfg(unix)]
+    const SOCKET: &str = "/private/schedule.sock";
+    #[cfg(windows)]
+    const SOCKET: &str = r"\\.\pipe\chase-sets-test-schedule";
+    const CONTROL: &str = "DISCOVERY_CATEGORY_CONTROL_POOLED_URL";
+    let on = [
+        ("DISCOVERY_SCHEDULE_SOCKET", Some(SOCKET)),
+        ("DISCOVERY_SCHEDULE_OWNER", Some("worker-1:7")),
+        ("DISCOVERY_SCHEDULE_APART", Some("")),
+        (
+            CONTROL,
+            Some("postgresql://control_role:fixture@pooler:25061/control-runtime"),
+        ),
+    ];
+    let with = |edits: &[(&'static str, Option<&'static str>)]| {
+        let kept = on
+            .iter()
+            .filter(|(key, _)| !edits.iter().any(|(edited, _)| edited == key));
+        kept.chain(edits).copied().collect::<Vec<_>>()
+    };
+    let off = idle_config(&[], false).unwrap();
+    assert!(off.schedule.is_none() && off.schedule_binding().is_none());
+    assert!(off.schedule_control().is_none());
+
+    let config = idle_config(&on, false).unwrap();
+    let schedule = config.schedule.as_ref().unwrap();
+    assert_eq!(schedule.socket, SOCKET);
+    let binding = config.schedule_binding().unwrap();
+    assert_eq!(
+        binding,
+        config.idle_binding().unwrap()
+            + " control=control_db.control.control_role@pooler:25061/control-runtime"
+    );
+    assert_eq!(
+        schedule_fingerprint("build-1", schedule, &binding).unwrap(),
+        format!("fingerprint v1 build=build-1 check=schedule owner=worker-1:7 apart= {binding}\n")
+    );
+    let contexts = config.schedule_contexts().unwrap();
+    assert_eq!(contexts.len(), 5);
+    assert_eq!(contexts[2].0, "ordering");
+    assert_eq!(contexts[2].1.schema, "ordering");
+    assert_eq!(config.schedule_control().unwrap().role, "control_role");
+
+    let refused =
+        |edits: &[(&'static str, Option<&'static str>)]| idle_config(&with(edits), false).is_none();
+    for (key, _) in on {
+        assert!(refused(&[(key, None)]), "{key}");
+    }
+    for (key, value) in [
+        ("DISCOVERY_SCHEDULE_OWNER", ""),
+        ("DISCOVERY_SCHEDULE_OWNER", "worker 1"),
+        // Not a job this host runs.
+        ("DISCOVERY_SCHEDULE_APART", "search-embeddings"),
+        ("DISCOVERY_SCHEDULE_SOCKET", IDLE_SOCKET),
+        (CONTROL, "postgresql://other:fixture@pooler:25061/control"),
+    ] {
+        assert!(refused(&[(key, Some(value))]), "{key}={value}");
+    }
+    assert!(affected_line_config(&with(&[]), false).is_none(), "alone");
+}
+
 /// A reply is whole only when it ends with `end`; a context that was not read says so.
 #[test]
 fn an_idle_reply_lists_every_context_and_then_ends() {
@@ -4898,6 +4963,7 @@ async fn an_uncertain_search_drain_stops_category_after_its_pass_drains() {
     let (category_stopped, search_stopped) = (Notify::new(), Notify::new());
     let category_starts = Cell::new(0);
     let served = serve_all(
+        watch::Sender::new(false),
         std::future::pending(),
         vec![
             boxed(|stopping, stop| {
@@ -4966,6 +5032,7 @@ async fn an_uncertain_picker_drain_stops_category_and_search() {
     let (picker_listener, picker_path) = bind_test("trio-drain-picker");
     let stopped = [Notify::new(), Notify::new(), Notify::new()];
     let served = serve_all(
+        watch::Sender::new(false),
         std::future::pending(),
         vec![
             boxed(|stopping, stop| {
@@ -5030,6 +5097,7 @@ async fn termination_stops_every_service_and_category_alone_serves() {
     let (picker_listener, picker_path) = bind_test("pair-term-picker");
     let stopped = [Notify::new(), Notify::new(), Notify::new()];
     let all = serve_all(
+        watch::Sender::new(false),
         async {},
         vec![
             boxed(|stopping, stop| {
@@ -5071,6 +5139,7 @@ async fn termination_stops_every_service_and_category_alone_serves() {
     let (alone, alone_path) = bind_test("pair-term-alone");
     let alone_stopped = Notify::new();
     let single = serve_all(
+        watch::Sender::new(false),
         async {},
         vec![boxed(|stopping, stop| {
             pair_service(

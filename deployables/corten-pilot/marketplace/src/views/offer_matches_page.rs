@@ -433,7 +433,7 @@ fn Buyer<'a>(t: OfferMatchesMsg, p: Pilot, offer: &'a OfferMatch) -> impl Render
                     <span
                         class={Hint}
                         role="img"
-                        aria-label={p.offer_matches_rating(crate::text::pilot::OfferMatchesRating { rating: &format!("{r:.1}"), reviews: offer.buyer_review_count }).to_string()}
+                        aria-label={p.offer_matches_rating(crate::text::pilot::OfferMatchesRating { rating: &format!("{r:.1}"), count: offer.buyer_review_count }).to_string()}
                     >
                         <span aria-hidden="true">"\u{2605} " {format!("{r:.1}")} " (" {offer.buyer_review_count} ")"</span>
                     </span>

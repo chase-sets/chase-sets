@@ -40,6 +40,7 @@ const familyExpressions = [
     "catalogItems",
     "storageLocations",
     "items",
+    "listedSlabs",
     "importBatches",
     "holds",
     "holdCleanupAuthority",

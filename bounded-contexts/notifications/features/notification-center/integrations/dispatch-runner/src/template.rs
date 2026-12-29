@@ -123,6 +123,18 @@ fn lines(template: &str, data: &Map<String, Value>) -> Vec<String> {
             line(""),
             line("This link expires soon. If you did not request this email, you can ignore it."),
         ],
+        "auth_sign_in_method_changed" => vec![
+            of("headline"),
+            line("If this was you, you don't need to do anything."),
+            line(
+                "If it wasn't you, someone else may be able to sign in to your account. Set a new password, which signs out every other browser, and remove any passkey you don't recognize:",
+            ),
+            of("securityLink"),
+            line(""),
+            line(
+                "If you can't sign in, ask for an email link on the sign-in page. If you need help, contact support@chasesets.com.",
+            ),
+        ],
         "waitlist_signup_confirmation" => vec![
             or("headline", "You are on the Chase Sets early access list."),
             or(

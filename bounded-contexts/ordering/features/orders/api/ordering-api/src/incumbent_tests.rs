@@ -107,7 +107,7 @@ fn the_typescript_is_the_one_this_follows() {
         (
             QUERIES,
             "const baseOrderSelect",
-            "\nexport async function hasOrderForSource(",
+            "\n/**\n * Which of these recorded Offers ",
             0x71a7_dba0_64ce_f4c9,
         ),
         (
@@ -162,7 +162,7 @@ fn the_typescript_is_the_one_this_follows() {
             POSTAGE_QUERIES,
             "const selectPostagePolicySql",
             "",
-            0xb528_72fd_abdb_e88d,
+            0xe51a_f025_5136_bdfd,
         ),
         (
             POSTAGE_RUNTIME,

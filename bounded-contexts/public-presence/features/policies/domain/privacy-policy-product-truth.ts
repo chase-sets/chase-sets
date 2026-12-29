@@ -541,7 +541,7 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
   {
     factId: "tcgplayer-order-shipping",
     reason:
-      "The seller's browser extension reads TCGplayer orders without buyer details, and adds the name and delivery address of an order ready to ship only while its sale is recorded here. Channels keeps them with that read for 90 days, puts them in no event, and gives Fulfillment the latest one while the order waits to ship. A seller's correction of that address is kept in Fulfillment beside it, in no event, and deleted 90 days after the latest read of the address it stands beside arrived or once the seller's account is closed; the label and slip use it while the marketplace still gives the address it corrects.",
+      "The seller's browser extension reads TCGplayer orders without buyer details, and adds the name and delivery address of an order ready to ship only while its sale is recorded here. Channels keeps them with that read for 90 days, puts them in no event, and gives Fulfillment the latest one while the order waits to ship. A seller's correction of that address is kept in Fulfillment beside it, in no event, and deleted 90 days after the latest read of the address it stands beside arrived or once the seller's account is closed; the label and slip use it while the marketplace still gives the address it corrects. For a return label of an eBay or TCGplayer order the seller enters the buyer's name and address; Fulfillment passes them to the postage provider and keeps a hash of the reviewed shipment.",
     evidence: [
       {
         ref: `${tcgplayerOrders}/domain/history.ts#order-facts`,
@@ -602,6 +602,12 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
         token: "export const shipToCorrectionExpirySql =",
         before: 5,
         after: 4,
+      },
+      {
+        ref: `${channelFulfillment}/domain/return-label.ts#entered-address`,
+        token: "export type ReturnLabelIntent = Readonly<{",
+        before: 1,
+        after: 12,
       },
     ],
   },
@@ -1147,11 +1153,22 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     inventorySubject: "tcgplayer-order-shipping",
     evidenceRefs: pilotEvidenceRefs("tcgplayer-order-shipping"),
     factualSummary:
-      "When a seller connects a TCGplayer account and allows the Chase Sets browser extension to read orders, the extension reads them in the seller's own signed-in browser and sends each order's number, sale time, status, items, amounts, fees and refunds, and nothing about the buyer. While automatic sales are on, it also sends the shipping choice and the buyer's name and delivery address of an order that is ready to ship. Channels keeps them with that read, which is deleted 90 days after it arrived or when the Chase Sets account closes, and records them in no event. That closure also ends the extension's access and deletes the imported order history; recorded sales, orders and imported stock stay without the buyer's name or address. When the seller reviews or buys the order's label or prints its slip, Fulfillment takes the latest address from Channels, passes it to the postage provider and the slip, and keeps a SHA-256 hash of the reviewed shipment. A seller may correct that address before buying the label. Fulfillment keeps the correction beside the original, in no event, uses it for the postage provider and the slip in place of the original, and deletes it 90 days after the latest read of the original arrived or once the seller's account is closed.",
+      "When a seller connects a TCGplayer account and allows the Chase Sets browser extension to read orders, the extension reads them in the seller's own signed-in browser and sends each order's number, sale time, status, items, amounts, fees and refunds, and nothing about the buyer. While automatic sales are on, it also sends the shipping choice and the buyer's name and delivery address of an order that is ready to ship. Channels keeps them with that read, which is deleted 90 days after it arrived or when the Chase Sets account closes, and records them in no event. That closure also ends the extension's access and deletes the imported order history; recorded sales, orders and imported stock stay without the buyer's name or address. When the seller reviews or buys the order's label or prints its slip, Fulfillment takes the latest address from Channels, passes it to the postage provider and the slip, and keeps a SHA-256 hash of the reviewed shipment. A seller may correct that address before buying the label. Fulfillment keeps the correction beside the original, in no event, uses it for the postage provider and the slip in place of the original, and deletes it 90 days after the latest read of the original arrived or once the seller's account is closed. For a return label of a shipped eBay or TCGplayer order the seller enters the buyer's name and address. Fulfillment passes them to the postage provider with the review and the purchase, and keeps only a SHA-256 hash of the reviewed shipment.",
     disclosures: [
       {
         sectionId: sourcesSection,
-        requiredTokens: ["tcgplayer", "browser", "buyer", "name", "address", "label", "slip", "90", "correct"],
+        requiredTokens: [
+          "tcgplayer",
+          "browser",
+          "buyer",
+          "name",
+          "address",
+          "label",
+          "slip",
+          "90",
+          "correct",
+          "return label",
+        ],
       },
     ],
   },

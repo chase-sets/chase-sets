@@ -1793,6 +1793,19 @@ describe("support request routes", () => {
     expect(fabricatedFinancialFact.status).toBe(400);
     expect(recordRemedyEffect).toHaveBeenCalledTimes(1);
 
+    const impossibleDay = await app.request("/support-requests/ops/sup_1/remedies/rmd_1/effects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        effect: "operator-release",
+        idempotencyKey: "operator-release-2",
+        occurredAt: "2026-02-30T00:00:00Z",
+        reasonCode: "operator-reviewed-return-evidence",
+      }),
+    });
+    expect(impossibleDay.status).toBe(400);
+    expect(recordRemedyEffect).toHaveBeenCalledTimes(1);
+
     const invalidRemedyId = await app.request("/support-requests/ops/sup_1/remedies/not-a-remedy/effects", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

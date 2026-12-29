@@ -32,6 +32,10 @@ import {
   type InventoryDraftListingDelivery,
 } from "../../features/import-batches/api/runtime";
 import { createInventoryItemRuntime } from "../../features/inventory-items/api/runtime";
+import {
+  createListedSlabServices,
+  type ListedSlabServices,
+} from "../../features/inventory-items/api/listed-slab-intake";
 import type { StockMarketPriceReader } from "../../features/inventory-items/api/stock-intake";
 import { createInventoryStockReservations } from "../../features/inventory-items/api/stock-reservations";
 import { createInventoryStockAuthority } from "../../features/inventory-items/api/stock-authority";
@@ -59,6 +63,8 @@ export type InventoryServices = Readonly<{
   catalogItems: ReturnType<typeof createInventoryCatalogItemRuntime>;
   storageLocations: ReturnType<typeof createStorageLocationRuntime>;
   items: ReturnType<typeof createInventoryItemRuntime>;
+  /** Adds the graded cards a seller already sells on a channel, one item and draft listing each. */
+  listedSlabs: ListedSlabServices;
   importBatches: ReturnType<typeof createInventoryImportBatchRuntime>;
   holds: ReturnType<typeof createInventoryHoldRuntime>;
   /**
@@ -182,6 +188,21 @@ export function createInventoryChannelSkuReadPort(getInventoryServices: () => un
   };
 }
 
+/** Channels adds the slabs a seller confirms from their eBay listings here, bound lazily to the mounted services. */
+export function createInventoryListedSlabPort(getInventoryServices: () => unknown) {
+  const slabs = (): ListedSlabServices => {
+    const services = getInventoryServices();
+    if (services && typeof services === "object" && "listedSlabs" in services && services.listedSlabs)
+      return services.listedSlabs as ListedSlabServices;
+    throw new Error("Inventory listed slabs are unavailable.");
+  };
+  return {
+    readKnownSlabs: async (params: Parameters<ListedSlabServices["readKnownSlabs"]>[0]) =>
+      slabs().readKnownSlabs(params),
+    addListedSlab: async (...input: Parameters<ListedSlabServices["addListedSlab"]>) => slabs().addListedSlab(...input),
+  };
+}
+
 /**
  * Channels hands each admitted TCGplayer Live export here, bound lazily to the mounted Inventory
  * services; Inventory checks it as an import batch that is never applied. An export Inventory could
@@ -285,6 +306,14 @@ export function createInventoryServices(
     ),
     mutations,
   );
+  const listedSlabs = createListedSlabServices({
+    db,
+    catalogItems,
+    items: pendingItems,
+    itemExists: async (itemId) =>
+      (await eventStore.readStream({ streamId: `inventory.item-${itemId}`, limit: 1 })).length > 0,
+    transaction: mutations.transaction,
+  });
   const importBatches = recoverInventoryImportCreates(
     createInventoryImportBatchRuntime({
       db,
@@ -317,6 +346,7 @@ export function createInventoryServices(
     catalogItems,
     storageLocations,
     items,
+    listedSlabs,
     importBatches,
     holds,
     holdCleanupAuthority,

@@ -8,6 +8,7 @@ const checkedMembers = Object.freeze({
   catalogItems: "FAMILY",
   storageLocations: "FAMILY",
   items: "FAMILY",
+  listedSlabs: "FAMILY",
   importBatches: "FAMILY",
   holds: "FAMILY",
   holdCleanupAuthority: "FAMILY",
