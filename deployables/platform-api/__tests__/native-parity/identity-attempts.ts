@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresEventStore, type PgPoolClient } from "@chase-sets/event-core-postgres";
+import type { PlatformApiContextName } from "../../src/config";
 import { atOnce, type Bench } from "./bench";
 import { accounts, id, refusal, type CallerName } from "./callers";
 import { holding, trap, until, type Caught } from "./collections-failures";
@@ -98,9 +99,13 @@ export const isOld = { outcome: "committed", newlyCommitted: false };
 export const conflict = (code: string) => ({ outcome: "conflict", code });
 
 /** How many events the native side has. */
-export const events = async ({ databases }: Bench, side: Side = "native") =>
+export const events = async (
+  { databases }: Bench,
+  side: Side = "native",
+  context: PlatformApiContextName = "identity",
+) =>
   Number(
-    (await databases.on(side, "identity").query<{ count: string }>("SELECT count(*) FROM event_store_events")).rows[0]!
+    (await databases.on(side, context).query<{ count: string }>("SELECT count(*) FROM event_store_events")).rows[0]!
       .count,
   );
 
@@ -371,8 +376,9 @@ export async function blocking<T>(
   { databases }: Bench,
   hold: (client: PgPoolClient, side: Side) => Promise<unknown>,
   during: (release: () => Promise<void>) => Promise<T>,
+  context: PlatformApiContextName = "identity",
 ): Promise<T> {
-  const clients = await Promise.all(sides.map((side) => databases.on(side, "identity").connect()));
+  const clients = await Promise.all(sides.map((side) => databases.on(side, context).connect()));
   try {
     for (const [index, client] of clients.entries()) {
       await client.query("BEGIN");
@@ -390,11 +396,11 @@ export async function blocking<T>(
 }
 
 /** Until somebody waits for a lock on each side. */
-export const waiting = ({ databases }: Bench) =>
+export const waiting = ({ databases }: Bench, context: PlatformApiContextName = "identity") =>
   until("the wait of both sides", async () => {
     const all = await Promise.all(
       sides.map(async (side) => {
-        const { rows } = await databases.on(side, "identity").query<{
+        const { rows } = await databases.on(side, context).query<{
           waits: boolean;
         }>("SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock') AS waits");
         return rows[0]?.waits === true;
@@ -407,16 +413,16 @@ export const waiting = ({ databases }: Bench) =>
  * Gives the next event the same position on both sides. The TypeScript API takes one for its receipt
  * before it finds the name held, and the native host finds that out first; one that nobody uses means nothing.
  */
-export async function align({ databases }: Bench) {
+export async function align({ databases }: Bench, context: PlatformApiContextName = "identity") {
   const next = await Promise.all(
     sides.map(async (side) => {
       const sql = "SELECT nextval('event_store_events_global_position_seq')::text AS next";
-      return Number((await databases.on(side, "identity").query<{ next: string }>(sql)).rows[0]!.next);
+      return Number((await databases.on(side, context).query<{ next: string }>(sql)).rows[0]!.next);
     }),
   );
   for (const side of sides)
     await databases
-      .on(side, "identity")
+      .on(side, context)
       .query("SELECT setval('event_store_events_global_position_seq', $1)", [Math.max(...next)]);
 }
 

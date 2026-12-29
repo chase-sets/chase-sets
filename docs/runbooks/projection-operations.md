@@ -111,6 +111,8 @@ Replayable read-model tables use PostgreSQL `UNLOGGED` storage. The source event
 
 Do not convert outboxes, webhook inboxes/provider event ledgers, idempotency or reaction-effect tables, durable jobs/work queues, authentication tokens, provider operations, or other non-event-rebuildable state to unlogged storage. Their rows participate in delivery, deduplication, reconciliation, or authorization and must survive a database crash.
 
+While `support-shipment-source-projection` has not finished its first replay or a rebuild, a buyer cannot open a support request that has to be made within a time after delivery: the API answers 503 `order-delivery-unknown`, stores nothing, and the same request can be sent again. An order also gets this answer while one of its shipments is a blocked stream of that projection, so resolve that stream first. Requests without such a time, for example about authenticity or a cancellation, still open.
+
 ## Rebuild RTO Benchmark
 
 Full projection rebuild wall time is the recovery-time objective for disposable or unlogged projection storage. Measure it against staging-scale representative commerce state before choosing cheaper projection storage, splitting projection stores, or accepting rebuild-on-crash recovery.

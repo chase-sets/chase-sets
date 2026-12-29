@@ -31442,6 +31442,8 @@ async fn a_lost_answer_is_looked_up_once_and_check_status_never_sends_it_again()
 const SUPPORT_LIST: &str = "/account/support";
 const SUPPORT_REVIEW: &str = "/account/support?orderId=ord_two&flow=product-damaged&step=review&line=ln_1";
 const BATCH: &str = "sao_01J9Z00000000000000000000B";
+/// An open under this attempt is refused until the order's deliveries are known.
+const DELIVERY_UNKNOWN: &str = "77777777-7777-4777-8777-777777777777";
 
 /// Platform Operations' reads for the support page and its intake's writes, for the parties
 /// (`case_buyer`, `case_seller`). The buyer's case `sup_2` has a platform-funded refund whose return
@@ -31467,6 +31469,9 @@ fn support_list_api(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
                 "validation_failed",
                 "Add the required evidence photos before opening this case.",
             ));
+        }
+        if attempt == DELIVERY_UNKNOWN {
+            return Some(refusal(StatusCode::SERVICE_UNAVAILABLE, "order-delivery-unknown", "order-delivery-unknown"));
         }
         return Some(if [APPLIED_BEFORE, NO_RECORD, CHECK_DOWN].contains(&attempt) {
             StatusCode::BAD_GATEWAY.into_response()
@@ -32004,6 +32009,22 @@ async fn a_staging_that_loses_its_answer_is_not_sent_again() {
     assert!(headers[header::LOCATION].to_str().unwrap().starts_with("/account/support/sup_new"));
     assert_eq!((opens(&pilot), stagings(&pilot)), (1, 2));
     assert!(intake_calls(&pilot).iter().any(|(p, _)| *p == staged_at(fresh)));
+}
+
+#[tokio::test]
+async fn an_open_refused_until_the_delivery_is_known_keeps_the_form_for_another_try() {
+    let pilot = Pilot::new().await;
+    let photo = [("attachments", "a.png", "image/png", PNG)];
+    let (status, _, html) = pilot.send(open_post(SUPPORT_REVIEW, &[("attempt", DELIVERY_UNKNOWN)], &photo)).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{html}");
+    assert!(plain_text(&html).contains("Try again in a few minutes."), "{html}");
+    assert!(!html.contains(r#"name="check_attempt""#), "nothing to check: {html}");
+    assert!(!html.contains(r#"<fieldset class="support-list-page__plain" disabled>"#), "the form is on: {html}");
+    assert!(html.contains(&format!(r#"name="attempt" value="{DELIVERY_UNKNOWN}""#)), "the same attempt: {html}");
+    assert!(html.contains(r#"name="refs" value="support-attachment:v1:sea_1:"#), "the staged photos are kept: {html}");
+    let looked_up =
+        pilot.stand.calls.lock().unwrap().iter().any(|c| c.method == Method::GET && c.path.contains(DELIVERY_UNKNOWN));
+    assert!(!looked_up, "the answer already says nothing was opened");
 }
 
 #[tokio::test]
