@@ -7663,6 +7663,7 @@ export const englishTranslations = {
   "fulfillment.shippingSetup.savedGuest": "Your shipping setup is saved for this Sell List. To finish a sale, sign in and save your shipping setup in your account.",
   "fulfillment.shippingSetup.savedPending": "Your shipping setup is saved, but shipping is turned off for it. You can't finish a sale until it's on. Contact support to turn it on.",
   "fulfillment.shippingSetup.savedSupported": "Your shipping setup is saved. Go back to your Sell List to continue.",
+  "fulfillment.shippingSetup.savedWaiting": "Your shipping setup is saved, but shipping isn't on for your account yet. Reload this page in a minute. If it's still off, contact support.",
   "fulfillment.shippingSetup.saveError": "We couldn't save your shipping setup. What you entered is still here, so you can try again.",
   "fulfillment.shippingSetup.saving": "Saving shipping setup",
   "fulfillment.shippingSetup.state": "State or region",
