@@ -20,13 +20,10 @@ function check(ok, what) {
 }
 
 // After a write the page waits for the write's projection; when the API's freshness wait runs
-// out it answers "preparing" (503) and asks for a refresh. Do what it asks, for up to 90 s.
+// out it answers that the change is saved (503) and opens the page itself. Wait for that, up to 90 s.
 async function settled(page) {
-  const start = Date.now();
-  while ((await page.getByText("Refresh in a moment").count()) && Date.now() - start < 90_000) {
-    await page.waitForTimeout(2_000);
-    await page.reload();
-  }
+  const saved = page.getByRole("heading", { name: "Your change is saved" });
+  await saved.waitFor({ state: "hidden", timeout: 90_000 });
 }
 
 async function navigated(page) {
@@ -56,13 +53,12 @@ async function context(javaScriptEnabled, viewport = { width: 1280, height: 900 
 }
 
 /** Creates a draft item from the list's dialog; its id, from the form. */
-async function create(page, description) {
+async function create(page) {
   await page.goto(`${base}/catalog/catalog-items`);
   await navigated(page);
   await page.getByRole("button", { name: "New Catalog Item" }).click();
   const dialog = page.locator("#catalog-create-dialog");
   const id = await dialog.locator('input[name="item_id"]').inputValue();
-  await dialog.getByLabel("Description").fill(description);
   await dialog.getByRole("button", { name: "Create" }).click();
   await page.waitForURL((u) => u.searchParams.get("done") === "created");
   await navigated(page);
@@ -70,9 +66,9 @@ async function create(page, description) {
 }
 
 /** The list searched for `text`, read until `rows` rows are in (the projection may lag). */
-async function listed(page, text, rows) {
+async function listed(page, text, rows, more = "") {
   for (let i = 0; i < 30; i += 1) {
-    await page.goto(`${base}/catalog/catalog-items?search=${encodeURIComponent(text)}`);
+    await page.goto(`${base}/catalog/catalog-items?search=${encodeURIComponent(text)}&${more}`);
     await navigated(page);
     if ((await page.locator("#catalog-rows tbody tr").count()) === rows) return true;
     await page.waitForTimeout(2_000);
@@ -84,11 +80,11 @@ const ids = [];
 // With JavaScript.
 {
   const { ctx, page, problems } = await context(true);
-  const first = await create(page, `Smoke ${stamp} a`);
+  const first = await create(page);
   ids.push(first);
   check(/^cat_[0-9A-Z]{26}$/.test(first), `the create form drew an id (${first})`);
   check(await page.getByText("Catalog item created").isVisible(), "the create's toast");
-  check(await listed(page, first, 1), "the new item is found by its id (its title)");
+  check(await listed(page, first, 1), "the new item is found by its id");
   const row = page.getByRole("row", { name: new RegExp(first) });
   // What a reader hears: the kit's cell label for its stacked phone layout is aria-hidden.
   const language = await row
@@ -107,11 +103,11 @@ const ids = [];
   check(await changes.isHidden(), "nothing changed yet: no bar");
   await row.getByRole("checkbox").check();
   const other = await ctx.newPage();
-  const second = await create(other, `Smoke ${stamp} b`);
+  const second = await create(other);
   ids.push(second);
   await changes.getByText(/Changed Catalog Items/).waitFor({ timeout: 30_000 });
   check(
-    /^Changed Catalog Items: \d+$/.test((await changes.locator("span").textContent()) ?? ""),
+    /^Changed Catalog Items: \d+$/.test((await changes.locator("strong").textContent()) ?? ""),
     "the bar counts the change",
   );
   check((await page.locator("#catalog-rows tbody tr").count()) === 1, "the rows did not move under the user");
@@ -180,10 +176,8 @@ const ids = [];
   await job.getByRole("button", { name: "Close" }).click();
 
   // Both drafts, removed.
-  check((await listed(page, `Smoke ${stamp}`, 2)) || (await listed(page, first, 1)), "the list again");
-  await page.goto(`${base}/catalog/catalog-items?status=draft&tag=${tag}`);
-  await navigated(page);
-  check((await page.locator("#catalog-rows tbody tr").count()) === 1, "the tag filter finds the tagged item");
+  check(await listed(page, first, 1), "the list again");
+  check(await listed(page, first, 1, `status=draft&tag=${tag}`), "the tag filter finds the tagged item");
   await page.getByRole("checkbox", { name: "Select all rows" }).check();
   await page.getByRole("button", { name: "Remove drafts from selected" }).click();
   await preview.getByText("1 ready, 0 blocked.").waitFor();

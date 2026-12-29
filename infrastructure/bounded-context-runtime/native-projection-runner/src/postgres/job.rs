@@ -51,12 +51,15 @@ impl Schedule {
     }
 
     /// The limits a group's own transactions have, for the work it runs between
-    /// them (`Projection::after_rollback`). It is never claimed as a job.
-    pub(super) fn of_group(replay: &Replay) -> Self {
+    /// them (`Projection::after_rollback`), in the time `left` of its pass. It is
+    /// never claimed as a job.
+    pub(super) fn of_group(replay: &Replay, left: Duration) -> Self {
+        let seconds = u32::try_from(left.as_secs()).unwrap_or(u32::MAX);
+        let left = NonZeroU32::new(seconds).unwrap_or(NonZeroU32::MIN);
         Self {
             name: replay.projection,
             target: replay.target,
-            statement_seconds: replay.statement_seconds,
+            statement_seconds: replay.statement_seconds.min(left),
             idle_transaction_seconds: replay.idle_transaction_seconds,
             pass_timeout: replay.pass_timeout,
         }

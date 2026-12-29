@@ -47,7 +47,9 @@ impl LeaseSession for Session {
             }
             (Command::Commit, Ok(Reply::Done)) => self.drained = !self.leave_undrained_after_commit,
             (Command::Rollback, Ok(Reply::Done)) => self.drained = true,
-            (Command::Renew { .. } | Command::Release(_), _) => assert!(self.drained),
+            (Command::Renew { .. } | Command::Release(_) | Command::DecrementCounters(_), _) => {
+                assert!(self.drained);
+            }
             _ => assert!(!self.drained),
         }
         result
@@ -86,19 +88,28 @@ fn counters(global: i32, local: i32) -> Vec<CounterRow> {
     ]
 }
 
-fn locks(rows: Vec<CounterRow>) -> [Step; 4] {
+fn locks(rows: Vec<CounterRow>) -> [Step; 3] {
     [
         (Command::Begin, Ok(Reply::Done)),
-        (Command::CleanupExpired, Ok(Reply::Done)),
-        (Command::EnsureCounters([GLOBAL, SCOPED]), Ok(Reply::Done)),
+        (Command::LockCounters([GLOBAL, SCOPED]), Ok(Reply::Done)),
         (
-            Command::LockCounters([GLOBAL, SCOPED]),
+            Command::CountLeases([GLOBAL, SCOPED]),
             Ok(Reply::Counters(rows)),
         ),
     ]
 }
 
-fn writes() -> [Step; 2] {
+fn released() -> [Step; 2] {
+    [
+        (Command::Release(ID), Ok(Reply::Affected(1))),
+        (
+            Command::DecrementCounters([GLOBAL, SCOPED]),
+            Ok(Reply::Done),
+        ),
+    ]
+}
+
+fn writes() -> [Step; 3] {
     [
         (
             Command::InsertLease {
@@ -108,10 +119,8 @@ fn writes() -> [Step; 2] {
             },
             Ok(Reply::Done),
         ),
-        (
-            Command::IncrementCounters([GLOBAL, SCOPED]),
-            Ok(Reply::Done),
-        ),
+        (Command::StoreCounters([GLOBAL, SCOPED]), Ok(Reply::Done)),
+        (Command::CleanupExpired, Ok(Reply::Done)),
     ]
 }
 
@@ -138,23 +147,59 @@ where
 }
 
 #[test]
-fn owned_task_uses_shared_keys_and_expiry_before_lock_then_commits_renewal_and_release() {
+fn owned_task_uses_shared_keys_and_locks_before_expiry_then_commits_renewal_and_release() {
     let renew = || Command::Renew {
         lease_id: ID,
         ttl_ms: limits().ttl_ms,
     };
-    let session = Session::new(locks(counters(4, 1)).into_iter().chain(writes()).chain([
-        (Command::Commit, Ok(Reply::Done)),
-        (renew(), Ok(Reply::Affected(1))),
-        (renew(), Ok(Reply::Affected(0))),
-        (Command::Release(ID), Ok(Reply::Done)),
-    ]));
+    let session = Session::new(
+        locks(counters(4, 1))
+            .into_iter()
+            .chain(writes())
+            .chain([
+                (Command::Commit, Ok(Reply::Done)),
+                (renew(), Ok(Reply::Affected(1))),
+                (renew(), Ok(Reply::Affected(0))),
+            ])
+            .chain(released()),
+    );
     let (session, count, renewed, renewed_after_expiry) =
         ready(owned_lease_cycle(session, ID.into(), KEY.into()));
     assert_eq!(count, 5);
     assert!(renewed);
     assert!(!renewed_after_expiry);
     assert!(session.drained && session.expected.is_empty());
+}
+
+#[test]
+fn a_release_frees_the_place_before_it_decrements_the_counters() {
+    let admitted = || {
+        locks(counters(4, 1))
+            .into_iter()
+            .chain(writes())
+            .chain([(Command::Commit, Ok(Reply::Done))])
+    };
+    // Already removed by a cleanup, whose acquire stored the counters.
+    let gone = vec![(Command::Release(ID), Ok(Reply::Affected(0)))];
+    // The stored copy fails after the lease is gone: reported, and nothing more.
+    let failed = vec![
+        (Command::Release(ID), Ok(Reply::Affected(1))),
+        (
+            Command::DecrementCounters([GLOBAL, SCOPED]),
+            Err("deadlock detected"),
+        ),
+    ];
+    for (steps, expected) in [
+        (gone, Ok(())),
+        (failed, Err(Failure::Operation("deadlock detected"))),
+    ] {
+        let mut session = Session::new(admitted().chain(steps));
+        let lease = ready(acquire(&mut session, ID.into(), KEY, limits()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(ready(lease.release(&mut session)), expected);
+        assert!(session.drained && session.expected.is_empty());
+    }
 }
 
 #[test]

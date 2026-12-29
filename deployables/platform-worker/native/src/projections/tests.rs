@@ -4746,17 +4746,18 @@ async fn overlapping(name: &str, count: usize, shutdown: Shutdown, error: Option
     .await;
     unbind(&path);
     let (done, (before_release, first, replies)) = result.unwrap();
-    assert_eq!(done.is_err(), error.is_some());
+    let retired = error.is_some_and(|error| error != Error::Overrun);
+    assert_eq!(done.is_err(), retired);
     assert_eq!(before_release, 1);
     assert_eq!(
         first,
-        if error.is_some() {
-            "failed\n"
-        } else {
-            "applied test 1 10 1\n"
+        match error {
+            Some(Error::Overrun) => "overrun\n",
+            Some(_) => "failed\n",
+            None => "applied test 1 10 1\n",
         }
     );
-    let follow_up = shutdown == Shutdown::AfterReplies && error.is_none();
+    let follow_up = shutdown == Shutdown::AfterReplies && !retired;
     let expected = if follow_up {
         "applied test 2 20 1\n"
     } else {
@@ -4790,6 +4791,11 @@ async fn shutdown_before_first_poll_fails_the_scheduled_group() {
 async fn uncertain_drain_or_lease_retires_the_owner_and_fails_the_queue() {
     overlapping("drain", 2, Shutdown::AfterReplies, Some(Error::Drain)).await;
     overlapping("lease", 2, Shutdown::AfterReplies, Some(Error::Lease)).await;
+}
+
+#[tokio::test]
+async fn a_pass_that_ran_out_of_time_costs_only_its_own_turn() {
+    overlapping("overrun", 2, Shutdown::AfterReplies, Some(Error::Overrun)).await;
 }
 
 #[tokio::test]
@@ -5274,6 +5280,7 @@ fn recovery_replies_name_the_owner_fence_and_step() {
     );
     assert_eq!(recovery_reply(Ok(None)), "contended\n");
     assert_eq!(recovery_reply(Err(Error::Generation)), "failed\n");
+    assert_eq!(recovery_reply(Err(Error::Overrun)), "overrun\n");
 }
 
 #[tokio::test]
@@ -5440,6 +5447,7 @@ fn retry_replies_name_the_owner_fence_counts_and_state() {
     }
     assert_eq!(step_reply(Ok(None)), "contended\n");
     assert_eq!(step_reply(Err(Error::Lease)), "failed\n");
+    assert_eq!(step_reply(Err(Error::Overrun)), "overrun\n");
 }
 
 #[cfg(windows)]

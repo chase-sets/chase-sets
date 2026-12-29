@@ -34,6 +34,8 @@ export type CatalogPrimaryWorkbenchInput = Readonly<{
     Record<CatalogPrimaryWorkbenchLifecycleOperation, CatalogAdminRollbackRetirementImpactSummaryReadModel>
   > | null;
   catalogSyncPreview?: CatalogSyncProviderParticipationPreview | null;
+  /** The preview's units a sync is refused for, because only a batch limits the credits they spend. */
+  creditLimitUnitKeys?: readonly string[];
   sourceOptionPages?: readonly CatalogPrimaryWorkbenchSourceOptionPageSnapshot[] | null;
   reviewObservations?: ListResponse<SourceObservationListItem> | null;
   mergeCandidates?: ListResponse<CatalogMergeCandidateListItem> | null;

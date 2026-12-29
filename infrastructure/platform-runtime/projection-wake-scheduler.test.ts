@@ -1113,6 +1113,8 @@ describe("delegated projection wakes", () => {
     await expect(rebuild(new AbortController().signal, "rebuild")).rejects.toThrow("did not reset");
     f.port.recover.mockResolvedValueOnce({ kind: "failed" });
     await expect(rebuild(new AbortController().signal, "rebuild")).rejects.toThrow("step failed");
+    f.port.recover.mockResolvedValueOnce({ kind: "failed", overran: true });
+    await expect(rebuild(new AbortController().signal, "rebuild")).rejects.toThrow("ran out of time on its host");
     // Once the rebuild started, a failed step fails the call but records the
     // start, so the caller's retry continues it as a recovery.
     const failed = { started: false };

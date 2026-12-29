@@ -12,7 +12,7 @@ use corten::{
 };
 use corten_ui::CopyButton;
 
-use super::{order_page::display_reference, product_options::options, shipment_page::speed};
+use super::{order_page::display_reference, printing_line::PrintingLine, product_options::options, shipment_page::speed};
 use crate::{
     api::{AddressSnapshot, ShipmentDetail, ShipmentLine},
     app::url,
@@ -451,7 +451,8 @@ fn Scan<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a str, screen: 
     let f = ScanInput::FIELDS;
     let action = url::PackingScan { id }.href();
     let title = |line: &str| {
-        screen.shipment.as_ref().and_then(|s| s.lines.iter().find(|l| l.line_id == line)).map_or("", |l| l.item_title.as_str())
+        let line = screen.shipment.as_ref().and_then(|s| s.lines.iter().find(|l| l.line_id == line));
+        line.map(ShipmentLine::name).unwrap_or_default()
     };
     let feedback = screen.scan.as_ref().map(|(scanned, line)| match scanned {
         Scanned::Matched => ("success", t.packing_scan_matched(title(line)).to_string()),
@@ -519,6 +520,7 @@ fn LineItem<'a>(
         None => ("idle", String::new()),
     };
     let summary = line.product_summary.as_deref().or(Some(t.packing_standard()));
+    let name = line.name();
     let action = url::PackingLine { id, line: &line.line_id }.href();
     let f = LineInput::FIELDS;
     let enabled = at.packing && screen.outcome.writes();
@@ -532,13 +534,14 @@ fn LineItem<'a>(
                     value={if checked { 0 } else { line.quantity }}
                     role="checkbox"
                     aria-checked={if checked { "true" } else { "false" }}
-                    aria-label={t.packing_line_checked(crate::text::shipments_msg::PackingLineChecked { quantity: line.quantity, title: &line.item_title })}
+                    aria-label={t.packing_line_checked(crate::text::shipments_msg::PackingLineChecked { quantity: line.quantity, title: &name })}
                 ></button>
                 <div class={LineText}>
                     <p class={Strong}>{&line.item_title}</p>
                     if let Some(subtitle) = &line.item_subtitle {
                         <p class={Muted}>{subtitle}</p>
                     }
+                    <PrintingLine printing={line.card_variant.as_deref()} said={line.item_subtitle.as_deref()} lead={false} />
                     <ul class={Chips}>
                         for option in options(summary) {
                             <li class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{option}</li>
@@ -558,7 +561,7 @@ fn LineItem<'a>(
                                 name={f.quantity}
                                 value={packed.saturating_sub(1)}
                                 disabled={packed == 0}
-                                aria-label={t.packing_line_quantity_decrease(&line.item_title)}
+                                aria-label={t.packing_line_quantity_decrease(&name)}
                             >
                                 "\u{2212}"
                             </button>
@@ -569,7 +572,7 @@ fn LineItem<'a>(
                                 name={f.quantity}
                                 value={packed + 1}
                                 disabled={packed >= line.quantity}
-                                aria-label={t.packing_line_quantity_increase(&line.item_title)}
+                                aria-label={t.packing_line_quantity_increase(&name)}
                             >
                                 "+"
                             </button>

@@ -8,7 +8,8 @@
 //! still catching up is read again without it); an offer match and, while it is submitted, its
 //! acceptance terms (best-effort: a failed preview shows the page without them). A match from
 //! inventory has no listing, so no terms: its page links to Create listing for the item at the
-//! offer's price, as marketplace's does.
+//! offer's price, as marketplace's does. Beside either, whether the account is at its open order
+//! limit, where an accepted offer becomes no order (`SellerListingList::reached_order_limit`).
 //!
 //! Writes, each a form posting an `intent` to the offer match's page, as marketplace's do:
 //! `add-selected-offer` (Add to Sell List) reads the offer
@@ -35,7 +36,7 @@ use futures_util::StreamExt;
 use platform::{post_write::Surface, realtime::Tick, receipt::Receipt};
 
 use crate::{
-    api::{AcceptanceTerms, ApiError, CartWrite, CommandError, OfferMatch, OfferMatchCalls as _},
+    api::{AcceptanceTerms, ApiError, CartWrite, CommandError, OfferMatch, OfferMatchCalls as _, SellerListingList as _},
     app::{Shared, read_failed, sign_in, url},
     auth::{OfferReviewer, Viewer},
     cart_attempt::{self, State as Attempted},
@@ -68,6 +69,8 @@ pub struct OfferScreen {
     pub terms: Option<AcceptanceTerms>,
     /// Why a write was refused.
     pub refusal: Option<String>,
+    /// The account's open order limit, once it is reached.
+    pub limit: Option<u64>,
 }
 
 /// The list's post-write reports (marketplace's `OFFER_MATCH_LIST_POST_WRITE_TELEMETRY`).
@@ -97,16 +100,15 @@ pub(crate) async fn list(
     let place = route.place;
     let receipt = Receipt::from_param(place.after_write.as_deref());
     let caller = config.platform.caller(&headers, config.proto, receipt.as_ref());
-    let read = caller.offer_matches().await;
+    let plain = config.platform.caller(&headers, config.proto, None);
+    let (read, limit) = tokio::join!(caller.offer_matches(), plain.reached_order_limit());
     MATCHES.read(&read, receipt.is_some());
     let mut matches = match read {
         Ok(matches) => matches,
-        Err(error) if receipt.is_some() && error.catching_up() => {
-            match config.platform.caller(&headers, config.proto, None).offer_matches().await {
-                Ok(matches) => matches,
-                Err(error) => return read_failed(&req, Some(&viewer), error, None),
-            }
-        }
+        Err(error) if receipt.is_some() && error.catching_up() => match plain.offer_matches().await {
+            Ok(matches) => matches,
+            Err(error) => return read_failed(&req, Some(&viewer), error, None),
+        },
         Err(error) => return read_failed(&req, Some(&viewer), error, None),
     };
     printing::fill(&config, &mut matches.items).await;
@@ -114,7 +116,7 @@ pub(crate) async fn list(
     let t: OfferMatchesMsg = req.t();
     req.page(html! {
         <Layout req={req} viewer={Some(&viewer)} title={t.routes_offer_matches_marketplace()} head={()}>
-            <views::OfferMatchesPage t={t} p={req.t()} clock={clock} matches={&matches} />
+            <views::OfferMatchesPage t={t} p={req.t()} clock={clock} matches={&matches} limit={limit} />
         </Layout>
     })
 }
@@ -142,7 +144,9 @@ pub(crate) async fn live(
         .then(move |cursor| {
             let (config, headers) = (config.clone(), headers.clone());
             async move {
-                let mut matches = match config.platform.caller(&headers, config.proto, None).offer_matches().await {
+                let caller = config.platform.caller(&headers, config.proto, None);
+                let (read, limit) = tokio::join!(caller.offer_matches(), caller.reached_order_limit());
+                let mut matches = match read {
                     Ok(matches) => matches,
                     Err(error) => {
                         tracing::warn!("the offer matches' read for a change failed: {error}");
@@ -150,7 +154,7 @@ pub(crate) async fn live(
                     }
                 };
                 printing::fill(&config, &mut matches.items).await;
-                let html = views::offer_matches_live_parts(clock, t, p, &matches).to_html();
+                let html = views::offer_matches_live_parts(clock, t, p, &matches, limit).to_html();
                 Some(match cursor {
                     Some(cursor) => corten::Fragment::new(html).cursor(cursor),
                     None => corten::Fragment::new(html),
@@ -174,7 +178,7 @@ async fn render(
 ) -> HtmlResult {
     let clock = Clock::of(req);
     let caller = config.platform.caller(headers, config.proto, None);
-    let read = caller.offer_match(id).await;
+    let (read, limit) = tokio::join!(caller.offer_match(id), caller.reached_order_limit());
     // The page reads after no write of its own: Decline goes to the list.
     MATCH.read_found(&read, false);
     let mut offer = match read {
@@ -197,7 +201,7 @@ async fn render(
     let (terms, printings) = tokio::join!(terms, Printings::of(config, [&offer]));
     printings.fill(std::slice::from_mut(&mut offer));
     let t: OfferMatchesMsg = req.t();
-    let screen = OfferScreen { offer, terms, refusal };
+    let screen = OfferScreen { offer, terms, refusal, limit };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.route_offer_match_marketplace()} head={()}>
             <views::OfferMatchPage t={t} p={req.t()} clock={clock} screen={&screen} />
