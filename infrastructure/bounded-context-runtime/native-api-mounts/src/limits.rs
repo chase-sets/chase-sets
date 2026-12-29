@@ -372,7 +372,9 @@ mod tests {
         let of = |settings: &[(&str, &'static str)]| {
             COMPILED.configured("A_B", |name| {
                 let mut settings = settings.iter();
-                settings.find(|(key, _)| *key == name).map(|(_, value)| *value)
+                settings
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| *value)
             })
         };
         assert_eq!(of(&[]), COMPILED);

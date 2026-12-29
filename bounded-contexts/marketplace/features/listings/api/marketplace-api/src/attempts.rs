@@ -190,9 +190,8 @@ impl Attempt {
         id: &str,
         asked: &Value,
     ) -> Result<Self, Stop> {
-        let plain = |more: &'static [u8]| {
-            move |one: u8| one.is_ascii_alphanumeric() || more.contains(&one)
-        };
+        let plain =
+            |more: &'static [u8]| move |one: u8| one.is_ascii_alphanumeric() || more.contains(&one);
         if !(22..=128).contains(&id.len()) || !id.bytes().all(plain(b"_-")) {
             return Err(Stop::Attempt(Trouble::Unnamed));
         }
@@ -373,10 +372,7 @@ impl Attempt {
 }
 
 /// `readMarketplaceRecoveryHistory`: every event of a stream. None where they cannot be understood.
-pub async fn history(
-    session: &mut Session,
-    stream: &str,
-) -> Result<Option<Vec<Stored>>, Failed> {
+pub async fn history(session: &mut Session, stream: &str) -> Result<Option<Vec<Stored>>, Failed> {
     match read_stream(session, stream, MOST).await {
         Ok(history) => Ok(Some(history)),
         Err(StoreError::History | StoreError::TooLong) => Ok(None),
@@ -448,10 +444,18 @@ pub mod tests {
             Attempt::named(&REPLY, ACCOUNT, target, id, &json!({})).map(|_| ())
         };
         for id in ["", "short", &"a".repeat(129), "a_name_of_22_character "] {
-            assert_eq!(named(id, REVIEW), Err(Stop::Attempt(Trouble::Unnamed)), "{id}");
+            assert_eq!(
+                named(id, REVIEW),
+                Err(Stop::Attempt(Trouble::Unnamed)),
+                "{id}"
+            );
         }
         for target in ["", "a b", "a/b", &"a".repeat(1025), "a\u{0}"] {
-            assert_eq!(named(NAMED, target), Err(Stop::Refused(NO_TARGET)), "{target}");
+            assert_eq!(
+                named(NAMED, target),
+                Err(Stop::Refused(NO_TARGET)),
+                "{target}"
+            );
         }
         assert_eq!(named(NAMED, "a_:.,=|%-9"), Ok(()));
     }
@@ -475,11 +479,19 @@ pub mod tests {
             ("result", "reviewId", json!("")),
             ("recovery", "canonicalRequestHash", json!("x")),
             ("recovery", "ownerStatus", json!("prepared")),
-            ("recovery", "target", json!({ "kind": "review", "id": ORDER })),
+            (
+                "recovery",
+                "target",
+                json!({ "kind": "review", "id": ORDER }),
+            ),
         ] {
             let mut event = event.clone();
             event.payload[part][name] = value;
-            assert_eq!(of(&attempt, &event), Err(Trouble::HistoryIncomplete), "{name}");
+            assert_eq!(
+                of(&attempt, &event),
+                Err(Trouble::HistoryIncomplete),
+                "{name}"
+            );
         }
         let another = stored(COMPLETED, 1, "acc_9", event.payload.clone());
         assert_eq!(of(&attempt, &another), Err(Trouble::HistoryIncomplete));

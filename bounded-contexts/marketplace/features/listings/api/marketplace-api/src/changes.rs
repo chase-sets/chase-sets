@@ -129,9 +129,6 @@ pub fn limited(surface: &str, seconds: i64) -> Answer {
         "surface": surface,
         "retryAfterSeconds": seconds,
     });
-    let answer = Answer::new(
-        StatusCode::TOO_MANY_REQUESTS,
-        json!({ "error": error }),
-    );
+    let answer = Answer::new(StatusCode::TOO_MANY_REQUESTS, json!({ "error": error }));
     answer.retry_after(seconds)
 }

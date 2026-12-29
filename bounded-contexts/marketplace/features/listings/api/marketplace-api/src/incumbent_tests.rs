@@ -3,8 +3,8 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, authored_text::Rejection, authoring, batches, consent, gate, listing, listings, offers,
-    public, reports, reviews, routes, unlisted,
+    CONTEXT, authored_text::Rejection, authoring, batches, consent, gate, listing, listings,
+    offers, public, reports, reviews, routes, unlisted,
 };
 use chase_sets_api_mounts::{Access, Refusals, Rule, Waits};
 use chase_sets_marketplace_listing_runner::LISTING;
@@ -1012,48 +1012,258 @@ fn the_typescript_is_the_one_this_follows() {
             "\n  }\n",
             0xd212_1758_1214_e4cb,
         ),
-        (REVIEW_ROUTES, "function errorMessage(", "\nexport function createPublicReputationRoutes(", 0x5bf2_6516_02ab_1627),
-        (REVIEW_ROUTES, "const authoringRateLimiter =", "\n  app.get(", 0x09e3_feba_8efd_0db1),
-        (REVIEW_ROUTES, "app.post(\"/\", async (c) => {", "\n  });\n", 0xc896_e7c4_700f_5c72),
-        (REVIEW_ROUTES, "app.post(\"/:id/update\", async (c) => {", "\n  });\n", 0x4a7c_355f_6939_0990),
-        (REVIEW_ROUTES, "app.post(\"/:id/withdraw\", async (c) => {", "\n  });\n", 0x65da_5419_7765_4964),
-        (REVIEW_ROUTES, "app.post(\"/:id/reply\", async (c) => {", "\n  });\n", 0xe440_fff4_fdb3_086f),
-        (REVIEW_RUNTIME, "function inferAuthorRoleFromEligibility(", "\nexport function createReviewRuntime(", 0x2aff_19ec_190b_ea0d),
-        (REVIEW_RUNTIME, "  async function isDirectionHeld(", "\n  async function recordReviewHold(", 0x7260_1878_709d_0398),
-        (REVIEW_RUNTIME, "    async submitReview(", "\n    },\n", 0xd54b_b4c7_f71d_63af),
-        (REVIEW_RUNTIME, "    async updateReview(", "\n    },\n", 0x28a3_cee9_e526_d6ca),
-        (REVIEW_RUNTIME, "    async withdrawReview(", "\n    },\n", 0x3f07_170c_750c_ed68),
-        (REVIEW_RUNTIME, "    async submitReviewReply(", "\n    },\n", 0xb16d_7353_126e_c137),
-        (REVIEW_QUERIES, "export async function getReviewEligibility(", "\n}\n", 0x37e9_478e_f384_4df1),
-        (REVIEW_QUERIES, "export async function findPendingCounterpartReview(", "\n}\n", 0xf0b6_f5c9_16ce_f6ec),
-        (REVIEW_QUERIES, "export async function findActiveReviewForDirection(", "\n}\n", 0x519c_b168_a6f3_6ff6),
-        (REVIEW_QUERIES, "export async function getReviewModerationTarget(", "\n}\n", 0xca26_896c_204f_419e),
-        (REVIEW_DOMAIN, "    case \"SubmitReview\": {", "\n    case \"RevealReview\": {", 0x1b2f_f1ad_e0de_1658),
-        (REVIEW_DOMAIN, "    case \"SubmitReviewReply\": {", "\n    case \"OperatorWithdrawReviewReply\": {", 0xf8ba_a667_ee22_35f0),
-        (REVIEW_DOMAIN, "export const evolveReview:", "", 0x8d83_210c_0f62_29e0),
-        (REVIEW_COMMON, "export function normalizeRequiredText(", "\n}\n", 0xc8e1_5324_fcd5_003d),
-        (REVIEW_COMMON, "export function normalizeRating(", "\n// Moderation actions", 0xc266_e2c2_a0be_e5a9),
-        (REVIEW_COMMON, "export function normalizeReplyFeedback(", "", 0xfcd7_0e43_ab5d_709b),
-        (REVIEW_SCORING, "export const evolveReviewScoring:", "", 0xdbfc_a779_e975_d064),
-        (REVIEW_FACTS, "const contextOnlyUnknownPolicy:", "\n  if (record.resolutionContext", 0xa416_403c_a987_a0d7),
-        (SAFEGUARD, "const CONTROL_CHARACTER =", "", 0x6133_e23c_174f_2267),
-        (SAFE_WORDS, "export const authoredTextRecoveryCopy =", "\n/**\n * A closed rejection", 0x5005_46b1_b12f_6036),
-        (REPLY_RESULTS, "export const reviewAttemptResultSchema", "", 0x9d9d_f728_5a8a_c842),
-        (ATTEMPT, "export function hashMarketplaceRequest(", "\nexport class MarketplaceAttemptError", 0xf537_b346_a42b_0315),
-        (ATTEMPT, "export function marketplaceAttemptBinding(", "", 0xf9b7_75e3_e1bd_c89c),
-        (ATTEMPT_CONTRACTS, "export const marketplaceOwnerReceiptSchema", "\n  return isMarketplaceListingMutationKind(kind)", 0x8a66_cf3e_7230_1b79),
-        (ATTEMPT_CONTRACTS, "function canonicalReviewText(", "\n}\n", 0x45d6_1213_6f57_40a5),
-        (OUTCOMES, "export async function validateReviewReportOutcome(", "", 0x700e_128e_9d50_07cf),
-        (RECEIPT, "export function withMarketplaceAttemptReceipt<", "", 0x82ec_c3b1_6be8_f028),
-        (REPORT_ROUTES, "const reportListingSubmitRateLimiter =", "\n\n", 0xe4b4_3e9e_3e16_d84c),
-        (REPORT_ROUTES, "function reportErrorResponse(", "\nfunction visitorReporterKey(", 0xe418_e728_4cea_d711),
-        (REPORT_ROUTES, "app.post(\"/reviews/:id/report\", async (c) => {", "\n  });\n", 0x21b9_6c7f_abd0_865a),
-        (REPORTS, "export function reportValidationError(", "\nexport function createMarketplaceReportRuntime(", 0xd689_4ed1_3f8e_477b),
-        (REPORTS, "  async function readReport(", "\n  /**\n   * The Listing Report Auto-Unlist Policy", 0xd95f_2f24_21e7_6706),
-        (REPORTS, "    async reportReview(", "", 0x6b5a_e83a_de52_1144),
-        (REPORT, "export const decideMarketplaceReport:", "", 0xad61_9116_4a27_f386),
-        (REPORT_FACT, "export const reportAttemptFactSchema", "\nexport const listingReportAttemptResultSchema", 0x150d_32f9_8339_7a8f),
-        (REPORTER, "export function marketplaceReporterFingerprint(", "", 0xbefa_c365_2459_fc6f),
+        (
+            REVIEW_ROUTES,
+            "function errorMessage(",
+            "\nexport function createPublicReputationRoutes(",
+            0x5bf2_6516_02ab_1627,
+        ),
+        (
+            REVIEW_ROUTES,
+            "const authoringRateLimiter =",
+            "\n  app.get(",
+            0x09e3_feba_8efd_0db1,
+        ),
+        (
+            REVIEW_ROUTES,
+            "app.post(\"/\", async (c) => {",
+            "\n  });\n",
+            0xc896_e7c4_700f_5c72,
+        ),
+        (
+            REVIEW_ROUTES,
+            "app.post(\"/:id/update\", async (c) => {",
+            "\n  });\n",
+            0x4a7c_355f_6939_0990,
+        ),
+        (
+            REVIEW_ROUTES,
+            "app.post(\"/:id/withdraw\", async (c) => {",
+            "\n  });\n",
+            0x65da_5419_7765_4964,
+        ),
+        (
+            REVIEW_ROUTES,
+            "app.post(\"/:id/reply\", async (c) => {",
+            "\n  });\n",
+            0xe440_fff4_fdb3_086f,
+        ),
+        (
+            REVIEW_RUNTIME,
+            "function inferAuthorRoleFromEligibility(",
+            "\nexport function createReviewRuntime(",
+            0x2aff_19ec_190b_ea0d,
+        ),
+        (
+            REVIEW_RUNTIME,
+            "  async function isDirectionHeld(",
+            "\n  async function recordReviewHold(",
+            0x7260_1878_709d_0398,
+        ),
+        (
+            REVIEW_RUNTIME,
+            "    async submitReview(",
+            "\n    },\n",
+            0xd54b_b4c7_f71d_63af,
+        ),
+        (
+            REVIEW_RUNTIME,
+            "    async updateReview(",
+            "\n    },\n",
+            0x28a3_cee9_e526_d6ca,
+        ),
+        (
+            REVIEW_RUNTIME,
+            "    async withdrawReview(",
+            "\n    },\n",
+            0x3f07_170c_750c_ed68,
+        ),
+        (
+            REVIEW_RUNTIME,
+            "    async submitReviewReply(",
+            "\n    },\n",
+            0xb16d_7353_126e_c137,
+        ),
+        (
+            REVIEW_QUERIES,
+            "export async function getReviewEligibility(",
+            "\n}\n",
+            0x37e9_478e_f384_4df1,
+        ),
+        (
+            REVIEW_QUERIES,
+            "export async function findPendingCounterpartReview(",
+            "\n}\n",
+            0xf0b6_f5c9_16ce_f6ec,
+        ),
+        (
+            REVIEW_QUERIES,
+            "export async function findActiveReviewForDirection(",
+            "\n}\n",
+            0x519c_b168_a6f3_6ff6,
+        ),
+        (
+            REVIEW_QUERIES,
+            "export async function getReviewModerationTarget(",
+            "\n}\n",
+            0xca26_896c_204f_419e,
+        ),
+        (
+            REVIEW_DOMAIN,
+            "    case \"SubmitReview\": {",
+            "\n    case \"RevealReview\": {",
+            0x1b2f_f1ad_e0de_1658,
+        ),
+        (
+            REVIEW_DOMAIN,
+            "    case \"SubmitReviewReply\": {",
+            "\n    case \"OperatorWithdrawReviewReply\": {",
+            0xf8ba_a667_ee22_35f0,
+        ),
+        (
+            REVIEW_DOMAIN,
+            "export const evolveReview:",
+            "",
+            0x8d83_210c_0f62_29e0,
+        ),
+        (
+            REVIEW_COMMON,
+            "export function normalizeRequiredText(",
+            "\n}\n",
+            0xc8e1_5324_fcd5_003d,
+        ),
+        (
+            REVIEW_COMMON,
+            "export function normalizeRating(",
+            "\n// Moderation actions",
+            0xc266_e2c2_a0be_e5a9,
+        ),
+        (
+            REVIEW_COMMON,
+            "export function normalizeReplyFeedback(",
+            "",
+            0xfcd7_0e43_ab5d_709b,
+        ),
+        (
+            REVIEW_SCORING,
+            "export const evolveReviewScoring:",
+            "",
+            0xdbfc_a779_e975_d064,
+        ),
+        (
+            REVIEW_FACTS,
+            "const contextOnlyUnknownPolicy:",
+            "\n  if (record.resolutionContext",
+            0xa416_403c_a987_a0d7,
+        ),
+        (
+            SAFEGUARD,
+            "const CONTROL_CHARACTER =",
+            "",
+            0x6133_e23c_174f_2267,
+        ),
+        (
+            SAFE_WORDS,
+            "export const authoredTextRecoveryCopy =",
+            "\n/**\n * A closed rejection",
+            0x5005_46b1_b12f_6036,
+        ),
+        (
+            REPLY_RESULTS,
+            "export const reviewAttemptResultSchema",
+            "",
+            0x9d9d_f728_5a8a_c842,
+        ),
+        (
+            ATTEMPT,
+            "export function hashMarketplaceRequest(",
+            "\nexport class MarketplaceAttemptError",
+            0xf537_b346_a42b_0315,
+        ),
+        (
+            ATTEMPT,
+            "export function marketplaceAttemptBinding(",
+            "",
+            0xf9b7_75e3_e1bd_c89c,
+        ),
+        (
+            ATTEMPT_CONTRACTS,
+            "export const marketplaceOwnerReceiptSchema",
+            "\n  return isMarketplaceListingMutationKind(kind)",
+            0x8a66_cf3e_7230_1b79,
+        ),
+        (
+            ATTEMPT_CONTRACTS,
+            "function canonicalReviewText(",
+            "\n}\n",
+            0x45d6_1213_6f57_40a5,
+        ),
+        (
+            OUTCOMES,
+            "export async function validateReviewReportOutcome(",
+            "",
+            0x700e_128e_9d50_07cf,
+        ),
+        (
+            RECEIPT,
+            "export function withMarketplaceAttemptReceipt<",
+            "",
+            0x82ec_c3b1_6be8_f028,
+        ),
+        (
+            REPORT_ROUTES,
+            "const reportListingSubmitRateLimiter =",
+            "\n\n",
+            0xe4b4_3e9e_3e16_d84c,
+        ),
+        (
+            REPORT_ROUTES,
+            "function reportErrorResponse(",
+            "\nfunction visitorReporterKey(",
+            0xe418_e728_4cea_d711,
+        ),
+        (
+            REPORT_ROUTES,
+            "app.post(\"/reviews/:id/report\", async (c) => {",
+            "\n  });\n",
+            0x21b9_6c7f_abd0_865a,
+        ),
+        (
+            REPORTS,
+            "export function reportValidationError(",
+            "\nexport function createMarketplaceReportRuntime(",
+            0xd689_4ed1_3f8e_477b,
+        ),
+        (
+            REPORTS,
+            "  async function readReport(",
+            "\n  /**\n   * The Listing Report Auto-Unlist Policy",
+            0xd95f_2f24_21e7_6706,
+        ),
+        (
+            REPORTS,
+            "    async reportReview(",
+            "",
+            0x6b5a_e83a_de52_1144,
+        ),
+        (
+            REPORT,
+            "export const decideMarketplaceReport:",
+            "",
+            0xad61_9116_4a27_f386,
+        ),
+        (
+            REPORT_FACT,
+            "export const reportAttemptFactSchema",
+            "\nexport const listingReportAttemptResultSchema",
+            0x150d_32f9_8339_7a8f,
+        ),
+        (
+            REPORTER,
+            "export function marketplaceReporterFingerprint(",
+            "",
+            0xbefa_c365_2459_fc6f,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -1242,9 +1452,12 @@ fn every_route_is_here_or_left_on_purpose() {
     for (name, source) in MOUNTS {
         let routes = part(source, &format!("export function {name}("), "\n}\n");
         // One that registers a route itself would be missed below.
-        assert!(!["get", "post", "put", "patch", "delete", "all", "on"].iter().any(|method| {
-            routes.contains(&format!("app.{method}("))
-        }), "{name}");
+        assert!(
+            !["get", "post", "put", "patch", "delete", "all", "on"]
+                .iter()
+                .any(|method| { routes.contains(&format!("app.{method}(")) }),
+            "{name}"
+        );
         let routes: String = routes.split_whitespace().collect();
         for route in routes.split("app.route(\"").skip(1) {
             let (under, rest) = route.split_once("\",").unwrap();
@@ -1411,7 +1624,11 @@ fn a_change_asks_for_what_its_handler_asks_for() {
         let path = rule.path.strip_prefix(BASE).unwrap();
         let path = path.replace('{', ":").replace('}', "");
         if path == "/reviews/:id/report" {
-            let handler = part(REPORT_ROUTES, &format!("app.post(\"{path}\", "), "\n  });\n");
+            let handler = part(
+                REPORT_ROUTES,
+                &format!("app.post(\"{path}\", "),
+                "\n  });\n",
+            );
             assert!(!handler.contains("permissions"));
             let refused = "code: \"authentication_required\",\n            message: t(\"marketplace.features.reports.api.reporter.required\"),";
             assert_eq!(handler.matches(refused).count(), 2);
@@ -1432,7 +1649,11 @@ fn a_change_asks_for_what_its_handler_asks_for() {
         assert_eq!(handler.matches(asks).count(), 1, "{path}");
         let is_limited = handler.contains("rateLimitedAuthoring(access.actor.accountId)");
         assert_eq!(is_limited, own != "/:id/withdraw", "{path}");
-        assert_eq!(rule.access, Access::Permission("reputation.manage"), "{path}");
+        assert_eq!(
+            rule.access,
+            Access::Permission("reputation.manage"),
+            "{path}"
+        );
         assert_eq!(rule.refusals, words, "{path}");
     }
     assert_eq!(count, 5);
@@ -1441,7 +1662,11 @@ fn a_change_asks_for_what_its_handler_asks_for() {
 /// What is written in reviews and reported of them, by the names of the TypeScript.
 #[test]
 fn a_review_and_a_report_are_refused_in_the_same_words() {
-    let codes = listed(SAFEGUARD, "export const authoredTextRejectionCodes = [", "]");
+    let codes = listed(
+        SAFEGUARD,
+        "export const authoredTextRejectionCodes = [",
+        "]",
+    );
     let rejections = [
         (Rejection::ControlCharacter, "controlCharacter"),
         (Rejection::DirectionOverride, "directionOverride"),
@@ -1460,7 +1685,11 @@ fn a_review_and_a_report_are_refused_in_the_same_words() {
         let line = format!("\"marketplace.{key}\": \"{told}\",");
         assert_eq!(words.matches(&line).count(), 1, "{key}");
     }
-    let reasons = listed(REPORT, "export const marketplaceReviewReportReasons = [", "]");
+    let reasons = listed(
+        REPORT,
+        "export const marketplaceReviewReportReasons = [",
+        "]",
+    );
     assert_eq!(reasons, reports::REASONS);
     let reasons = listed(
         REVIEW_FACTS,

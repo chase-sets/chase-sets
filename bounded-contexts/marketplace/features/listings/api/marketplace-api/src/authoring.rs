@@ -178,7 +178,9 @@ fn reply_feedback(given: &str) -> Result<&str, Stop> {
         return Err(Stop::Refused("Reply feedback is required."));
     }
     if js::length(words) > MOST {
-        return Err(Stop::Refused("Reply feedback must be 1000 characters or fewer."));
+        return Err(Stop::Refused(
+            "Reply feedback must be 1000 characters or fewer.",
+        ));
     }
     match rejection(words) {
         Some(rejection) => Err(Stop::Unsafe(rejection)),
@@ -322,15 +324,16 @@ fn scoring_stream(order: &str) -> String {
 fn scoring(facts: &[Fact], role: &str) -> [(&'static str, Value); 5] {
     let told = facts.last().map(|fact| &fact.payload);
     let decision = match (told, role) {
-        (None, _) => &json!({ "scoringDisposition": "included", "reasonCode": "normal-completion" }),
+        (None, _) => {
+            &json!({ "scoringDisposition": "included", "reasonCode": "normal-completion" })
+        }
         (Some(told), "buyer") => &told["buyerToSeller"],
         (Some(told), _) => &told["sellerToBuyer"],
     };
     let disposition = &decision["scoringDisposition"];
     let reason = &decision["reasonCode"];
-    let is_one_of = |value: &Value, names: &[&str]| {
-        value.as_str().is_some_and(|value| names.contains(&value))
-    };
+    let is_one_of =
+        |value: &Value, names: &[&str]| value.as_str().is_some_and(|value| names.contains(&value));
     if !is_one_of(disposition, &["included", "context-only"]) || !is_one_of(reason, &REASONS) {
         return [
             ("scoringDisposition", "context-only".into()),
@@ -341,7 +344,8 @@ fn scoring(facts: &[Fact], role: &str) -> [(&'static str, Value); 5] {
         ];
     }
     let signal = told.map(|told| &told["operationalSignal"]);
-    let signal = signal.filter(|signal| is_one_of(signal, &["responsibility-missing", UNRECOGNIZED]));
+    let signal =
+        signal.filter(|signal| is_one_of(signal, &["responsibility-missing", UNRECOGNIZED]));
     [
         ("scoringDisposition", disposition.clone()),
         ("scoringReasonCode", reason.clone()),
@@ -645,11 +649,26 @@ mod tests {
             (json!({ "rating": [3] }), Ok(3)),
             (json!({ "rating": true }), Ok(1)),
             (json!({}), Err("Rating must be between 1 and 5.")),
-            (json!({ "rating": null }), Err("Rating must be between 1 and 5.")),
-            (json!({ "rating": 6 }), Err("Rating must be between 1 and 5.")),
-            (json!({ "rating": 4.5 }), Err("Rating must be a whole number.")),
-            (json!({ "rating": "five" }), Err("Rating must be a whole number.")),
-            (json!({ "rating": "Infinity" }), Err("Rating must be a whole number.")),
+            (
+                json!({ "rating": null }),
+                Err("Rating must be between 1 and 5."),
+            ),
+            (
+                json!({ "rating": 6 }),
+                Err("Rating must be between 1 and 5."),
+            ),
+            (
+                json!({ "rating": 4.5 }),
+                Err("Rating must be a whole number."),
+            ),
+            (
+                json!({ "rating": "five" }),
+                Err("Rating must be a whole number."),
+            ),
+            (
+                json!({ "rating": "Infinity" }),
+                Err("Rating must be a whole number."),
+            ),
         ] {
             let read = number(&body, "rating").and_then(rating);
             assert_eq!(read, told.map_err(Stop::Refused), "{body}");
@@ -663,9 +682,18 @@ mod tests {
         assert_eq!(feedback(Some(" Fast. "), None), Ok(Some("Fast.")));
         let long = "\u{1f600}".repeat(500);
         assert_eq!(feedback(Some(&long), None), Ok(Some(long.as_str())));
-        assert!(matches!(feedback(Some(&format!("{long}a")), None), Err(Stop::Refused(_))));
-        assert!(matches!(reply_feedback(&format!("{long}a")), Err(Stop::Refused(_))));
-        assert_eq!(reply_feedback(" "), Err(Stop::Refused("Reply feedback is required.")));
+        assert!(matches!(
+            feedback(Some(&format!("{long}a")), None),
+            Err(Stop::Refused(_))
+        ));
+        assert!(matches!(
+            reply_feedback(&format!("{long}a")),
+            Err(Stop::Refused(_))
+        ));
+        assert_eq!(
+            reply_feedback(" "),
+            Err(Stop::Refused("Reply feedback is required."))
+        );
         // What a review says already is not judged again.
         let link = "http://example.test";
         let refused = Err(Stop::Unsafe(Rejection::UnsafeLink));
@@ -685,7 +713,11 @@ mod tests {
         assert!(!review.is_revealed && !review.is_withdrawn && !review.is_replied);
         assert_eq!(Standing::read(&facts).unwrap().feedback, Some("Slow."));
         let redacted = json!({ "reviewId": "rev_1", "operatorUserId": "usr_9", "reason": "x" });
-        let facts = [origin(json!("Fast.")), revealed(2), fact(REDACTED, 3, redacted)];
+        let facts = [
+            origin(json!("Fast.")),
+            revealed(2),
+            fact(REDACTED, 3, redacted),
+        ];
         let review = Standing::read(&facts).unwrap();
         assert_eq!(review.feedback, None);
         assert!(review.is_revealed);
@@ -693,7 +725,10 @@ mod tests {
         let hold = [fact("marketplace.review-hold.placed", 1, json!({}))];
         assert_eq!(Standing::read(&hold), Err(Stop::Refused(NO_REVIEW)));
         assert_eq!(Standing::read(&[]), Err(Stop::Refused(NO_REVIEW)));
-        let odd = [origin(Value::Null), fact("marketplace.review.odd", 2, json!({}))];
+        let odd = [
+            origin(Value::Null),
+            fact("marketplace.review.odd", 2, json!({})),
+        ];
         assert!(matches!(Standing::read(&odd), Err(Stop::Failed(_))));
     }
 
@@ -711,14 +746,27 @@ mod tests {
         );
         let shown = [origin(Value::Null), revealed(2)];
         assert_eq!(told(&shown, "acc_2"), Ok("Thanks.".to_owned()));
-        assert_eq!(told(&shown, "acc_1"), refused("Only the review subject may reply."));
+        assert_eq!(
+            told(&shown, "acc_1"),
+            refused("Only the review subject may reply.")
+        );
         let [origin, revealed] = shown;
-        let reply = fact(REPLIED, 3, json!({ "reviewId": "rev_1", "replyId": "rvr_1" }));
+        let reply = fact(
+            REPLIED,
+            3,
+            json!({ "reviewId": "rev_1", "replyId": "rvr_1" }),
+        );
         let replied = [origin.clone(), revealed.clone(), reply];
-        assert_eq!(told(&replied, "acc_2"), refused("A reply already exists for this review."));
+        assert_eq!(
+            told(&replied, "acc_2"),
+            refused("A reply already exists for this review.")
+        );
         let withdrawn = fact(WITHDRAWN, 3, json!({ "reviewId": "rev_1" }));
         let withdrawn = [origin, revealed, withdrawn];
-        assert_eq!(told(&withdrawn, "acc_2"), refused("Withdrawn reviews cannot be replied to."));
+        assert_eq!(
+            told(&withdrawn, "acc_2"),
+            refused("Withdrawn reviews cannot be replied to.")
+        );
     }
 
     #[test]
@@ -729,9 +777,21 @@ mod tests {
         };
         assert_eq!(
             of(&[], "buyer"),
-            json!(["included", "normal-completion", "resolution-aware-v1", [], null])
+            json!([
+                "included",
+                "normal-completion",
+                "resolution-aware-v1",
+                [],
+                null
+            ])
         );
-        let fact = |payload| [fact("marketplace.review-scoring.disposition-projected.v1", 1, payload)];
+        let fact = |payload| {
+            [fact(
+                "marketplace.review-scoring.disposition-projected.v1",
+                1,
+                payload,
+            )]
+        };
         let told = json!({
             "supportFacts": [
                 { "supportRequestId": "a", "sourceStreamVersion": 1, "status": "open", "lifecycleAt": "x" },
@@ -759,7 +819,13 @@ mod tests {
         );
         assert_eq!(
             of(&told, "seller"),
-            json!(["context-only", UNRECOGNIZED, "unrecognized", [], UNRECOGNIZED])
+            json!([
+                "context-only",
+                UNRECOGNIZED,
+                "unrecognized",
+                [],
+                UNRECOGNIZED
+            ])
         );
     }
 
@@ -774,7 +840,10 @@ mod tests {
             (Stop::Refused(CLOSED), "validation_failed"),
             (Stop::Overtaken, "validation_failed"),
             (Stop::Held, "review_held"),
-            (Stop::Unsafe(Rejection::DuplicateLink), "text_duplicate_link"),
+            (
+                Stop::Unsafe(Rejection::DuplicateLink),
+                "text_duplicate_link",
+            ),
             (Stop::Attempt(Trouble::Reused), "attempt_conflict"),
             (Stop::Attempt(Trouble::Unconfirmed), "history_incomplete"),
         ] {

@@ -166,12 +166,7 @@ async fn prior(db: &Pool, attempt: &Attempt) -> Result<Option<Done>, Stop> {
 }
 
 /// `submitReport`
-async fn made(
-    db: &Pool,
-    maker: &Maker,
-    attempt: &Attempt,
-    report: &Report,
-) -> Result<Done, Stop> {
+async fn made(db: &Pool, maker: &Maker, attempt: &Attempt, report: &Report) -> Result<Done, Stop> {
     let (review, account) = (attempt.target(), maker.account());
     let found = rows::all(db, TARGET, &[Bind::Text(review)]).await?;
     let subject = reportable(found.first(), account)?;
@@ -203,7 +198,10 @@ async fn made(
         "recovery": attempt.recovery(),
     });
     let own = stream(review, &reporter);
-    match maker.store(db, &own, 0, &[event(SUBMITTED, submitted)]).await {
+    match maker
+        .store(db, &own, 0, &[event(SUBMITTED, submitted)])
+        .await
+    {
         Ok(version) => Ok(Done {
             id,
             reply: None,
@@ -369,13 +367,18 @@ mod tests {
     #[test]
     fn what_a_reporter_says_is_read_as_the_form_sends_it() {
         let read = |body: Value| Report::read(&body);
-        let report = read(json!({ "reason": " other ", "details": " a ", "sourceRoutePath": "/x " }));
+        let report =
+            read(json!({ "reason": " other ", "details": " a ", "sourceRoutePath": "/x " }));
         let report = report.unwrap();
         assert_eq!(report.reason, "other");
         assert_eq!(report.told(), Ok((Some("a"), "/x")));
         let report = read(json!({ "reason": ["other"], "details": 7 })).unwrap();
         assert_eq!(report.told(), Ok((None, "/reviews")));
-        for body in [json!({}), json!([]), json!({ "reason": "counterfeit-concern" })] {
+        for body in [
+            json!({}),
+            json!([]),
+            json!({ "reason": "counterfeit-concern" }),
+        ] {
             assert_eq!(read(body), Err(Stop::Refused(NO_REASON)));
         }
         let of = |details: String, source: &str| Report {
@@ -402,7 +405,10 @@ mod tests {
         };
         let told = |events: Option<&[Stored]>, attempt| told(events, attempt);
         assert_eq!(told(Some(&[]), &own), Ok(None));
-        assert_eq!(told(Some(std::slice::from_ref(&stored)), &own), Ok(Some(done)));
+        assert_eq!(
+            told(Some(std::slice::from_ref(&stored)), &own),
+            Ok(Some(done))
+        );
         let other = attempt("another_name_of_this_one", None);
         assert_eq!(
             told(Some(std::slice::from_ref(&stored)), &other),
@@ -421,7 +427,10 @@ mod tests {
         let stored = report(&own);
         let incomplete = Err(Stop::Attempt(Trouble::ReportIncomplete));
         assert_eq!(told(None, &own), incomplete);
-        assert_eq!(told(Some(&[stored.clone(), stored.clone()]), &own), incomplete);
+        assert_eq!(
+            told(Some(&[stored.clone(), stored.clone()]), &own),
+            incomplete
+        );
         for (name, value) in [
             ("reportId", json!("")),
             ("targetId", json!("rev_2")),
@@ -469,9 +478,21 @@ mod tests {
         let told = |row: &Row| reportable(Some(row), ACCOUNT).map(str::to_owned);
         assert_eq!(told(&row("held", json!(false))), Ok(ACCOUNT.to_owned()));
         for (name, value, words) in [
-            ("status", json!("withdrawn"), "This review is no longer active."),
-            ("is_revealed", json!(false), "This review has not been revealed yet."),
-            ("held", json!(true), "This review is not publicly available."),
+            (
+                "status",
+                json!("withdrawn"),
+                "This review is no longer active.",
+            ),
+            (
+                "is_revealed",
+                json!(false),
+                "This review has not been revealed yet.",
+            ),
+            (
+                "held",
+                json!(true),
+                "This review is not publicly available.",
+            ),
             (
                 "author_account_id",
                 json!(ACCOUNT),
@@ -480,7 +501,10 @@ mod tests {
         ] {
             assert_eq!(told(&row(name, value)), Err(Stop::Refused(words)));
         }
-        assert_eq!(reportable(None, ACCOUNT), Err(Stop::Refused("Review not found.")));
+        assert_eq!(
+            reportable(None, ACCOUNT),
+            Err(Stop::Refused("Review not found."))
+        );
     }
 
     #[test]

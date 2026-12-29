@@ -3,8 +3,8 @@
 use crate::{
     NAME, account, authoring, batches,
     changes::{Maker, limited},
-    evidence, evidence_policy, fees, gate, listings, metrics, offer_payment, offer_policies, offers,
-    public, reports, reviews, supply, targets, unlisted,
+    evidence, evidence_policy, fees, gate, listings, metrics, offer_payment, offer_policies,
+    offers, public, reports, reviews, supply, targets, unlisted,
 };
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Limit, Limiter, Mount,
@@ -150,8 +150,7 @@ const REPORTING: Rule = Rule {
     waits: Waits::None,
 };
 
-pub const REPORTER_REQUIRED: &str =
-    "Start a new report session before reporting this listing.";
+pub const REPORTER_REQUIRED: &str = "Start a new report session before reporting this listing.";
 
 /// A read of what the platform's operators decided.
 const fn policy_read(path: &'static str) -> Rule {
@@ -474,7 +473,9 @@ mod tests {
         let settings = settings.iter();
         Hosted::new(
             HashMap::from([(NAME, pool.clone())]),
-            settings.map(|(name, value)| (*name, (*value).to_owned())).collect(),
+            settings
+                .map(|(name, value)| (*name, (*value).to_owned()))
+                .collect(),
             Arc::new(Limits::new(pool)),
         )
     }
@@ -583,8 +584,14 @@ mod tests {
     #[tokio::test]
     async fn an_account_writes_and_reports_so_often_in_ten_minutes() {
         let few = [
-            ("CHASE_SETS_RATE_LIMIT_MARKETPLACE_REVIEW_AUTHORING_MAX", "3"),
-            ("CHASE_SETS_RATE_LIMIT_MARKETPLACE_REPORT_LISTING_SUBMIT_MAX", "1"),
+            (
+                "CHASE_SETS_RATE_LIMIT_MARKETPLACE_REVIEW_AUTHORING_MAX",
+                "3",
+            ),
+            (
+                "CHASE_SETS_RATE_LIMIT_MARKETPLACE_REPORT_LISTING_SUBMIT_MAX",
+                "1",
+            ),
         ];
         let off = [("CHASE_SETS_RATE_LIMITS_DISABLED", "true")];
         for (settings, writes, reports) in [(&[][..], 30, 5), (&few, 3, 1), (&off, 40, 40)] {
@@ -604,9 +611,15 @@ mod tests {
                 continue;
             }
             for path in [SUBMIT, UPDATE, REPLY] {
-                assert_eq!(status(path).await, (429, "marketplace.review.authoring".into()));
+                assert_eq!(
+                    status(path).await,
+                    (429, "marketplace.review.authoring".into())
+                );
             }
-            assert_eq!(status(REPORT).await, (429, "marketplace.report-listing.submit".into()));
+            assert_eq!(
+                status(REPORT).await,
+                (429, "marketplace.report-listing.submit".into())
+            );
             // Taking a review back is not limited. It asks the database.
             let call = call(rule(WITHDRAW), "", vec!["reputation.manage"]);
             assert!(answers.clone().answer(rule(WITHDRAW), call).await.is_err());

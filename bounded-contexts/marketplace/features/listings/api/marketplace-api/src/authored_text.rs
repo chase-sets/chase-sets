@@ -131,7 +131,8 @@ fn safe_links(token: &str) -> Option<Vec<&str>> {
             continue;
         }
         // Within a link a name after one of these is a part of the link.
-        let is_part = !links.is_empty() && token[..start].ends_with(['/', '?', '=', '&', '#', ':', '@']);
+        let is_part =
+            !links.is_empty() && token[..start].ends_with(['/', '?', '=', '&', '#', ':', '@']);
         if !is_part && SCRIPTS_AND_DATA.contains(&name.as_str()) {
             return None;
         }
@@ -141,9 +142,7 @@ fn safe_links(token: &str) -> Option<Vec<&str>> {
 
 /// `linkIdentity`: where a link leads, without what follows it in a sentence.
 fn identity(link: &str) -> String {
-    let link = link.trim_end_matches([
-        ')', ']', '}', '>', '.', ',', ';', ':', '!', '?', '\'', '"',
-    ]);
+    let link = link.trim_end_matches([')', ']', '}', '>', '.', ',', ';', ':', '!', '?', '\'', '"']);
     let Ok(url) = Url::parse(link) else {
         return link.to_lowercase();
     };
@@ -199,7 +198,10 @@ mod tests {
             ("1data:y", None),
             ("https://example.test/?next=data:x", None),
             ("https://example.test/,data:x", Some(Rejection::UnsafeLink)),
-            ("https://example.test/http://b.test", Some(Rejection::UnsafeLink)),
+            (
+                "https://example.test/http://b.test",
+                Some(Rejection::UnsafeLink),
+            ),
             ("data:", None),
         ] {
             assert_eq!(rejection(text), refused, "{text:?}");
@@ -210,14 +212,26 @@ mod tests {
     fn one_link_is_given_once() {
         for (text, refused) in [
             ("https://a.test/x https://a.test/y", None),
-            ("https://a.test/x https://A.test/x/).", Some(Rejection::DuplicateLink)),
-            ("https://a.test:443/x#1 https://a.test/x", Some(Rejection::DuplicateLink)),
+            (
+                "https://a.test/x https://A.test/x/).",
+                Some(Rejection::DuplicateLink),
+            ),
+            (
+                "https://a.test:443/x#1 https://a.test/x",
+                Some(Rejection::DuplicateLink),
+            ),
             ("https://a.test:8443/x https://a.test/x", None),
             ("https://a.test/x?b=1 https://a.test/x", None),
-            ("https://a.test/https://a.test/", Some(Rejection::DuplicateLink)),
+            (
+                "https://a.test/https://a.test/",
+                Some(Rejection::DuplicateLink),
+            ),
             ("https://[ https://[", Some(Rejection::DuplicateLink)),
             // What is unsafe is said first, wherever it is.
-            ("https://a.test https://a.test http://b.test", Some(Rejection::UnsafeLink)),
+            (
+                "https://a.test https://a.test http://b.test",
+                Some(Rejection::UnsafeLink),
+            ),
         ] {
             assert_eq!(rejection(text), refused, "{text:?}");
         }
