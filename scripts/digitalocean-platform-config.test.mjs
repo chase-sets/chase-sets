@@ -5728,10 +5728,15 @@ cat "$GITHUB_OUTPUT"`,
 
     expect(platformCoverageWorkflow).toContain("name: Platform Coverage");
     expect(platformCoverageWorkflow).toContain('cron: "41 9 * * *"');
-    expect(platformCoverageWorkflow).toContain("workflow_dispatch:");
-    expect(platformCoverageWorkflow).toContain("ref:");
-    expect(platformCoverageWorkflow).toContain("default: main");
-    expect(platformCoverageWorkflow).toContain("group: platform-coverage-${{ github.event.inputs.ref || github.ref }}");
+    // A run measures the ref it was started on, with that ref's own caches.
+    const coverage = parse(platformCoverageWorkflow);
+    expect(coverage.on.workflow_dispatch).toEqual({});
+    expect(coverage.concurrency.group).toBe("platform-coverage-${{ github.ref }}");
+    const checkouts = Object.values(coverage.jobs)
+      .flatMap((job) => job.steps)
+      .filter((step) => String(step.uses).startsWith("actions/checkout@"));
+    expect(checkouts).toHaveLength(4);
+    for (const checkout of checkouts) expect(checkout.with?.ref).toBeUndefined();
     expect(platformCoverageWorkflow).toContain("name: Fast Coverage (non-blocking)");
     expect(platformCoverageWorkflow).toContain("name: DB Coverage (non-blocking)");
     expect(platformCoverageWorkflow).toContain("name: Coverage Summary (non-blocking)");
