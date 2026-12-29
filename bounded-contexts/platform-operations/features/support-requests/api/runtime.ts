@@ -528,6 +528,8 @@ export type SupportRequestServices = Readonly<{
   projectors: readonly ProjectionHandlerSet[];
 }>;
 
+const supportRequestIdPattern = /^sup_[A-Za-z0-9_-]{1,80}$/;
+
 async function getOrderSource(db: PgQueryable, orderId: string): Promise<SupportOrderSource | null> {
   const result = await db.query<SupportOrderSource>(
     `SELECT
@@ -563,8 +565,6 @@ async function getOrderSource(db: PgQueryable, orderId: string): Promise<Support
   const row = result.rows[0];
   return row ? { ...row, affected_line_amounts: row.affected_line_amounts ?? [] } : null;
 }
-
-const supportRequestIdPattern = /^sup_[A-Za-z0-9_-]{1,80}$/;
 
 function assertParticipantRole(order: SupportOrderSource, accountId: string, role: SupportRequesterRole) {
   if (role === "buyer") {
