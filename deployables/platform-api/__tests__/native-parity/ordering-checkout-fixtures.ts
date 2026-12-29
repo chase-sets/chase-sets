@@ -178,7 +178,7 @@ const kinds: Readonly<Partial<Record<Thing, Offered>>> = {
   },
   nowhere: { listed: { ship_from_address: {} } },
   unmeasured: { listed: { product_measure_snapshot: null } },
-  taken: { listed: { marketplace_sales_fee_unit_amount: "20.00" } },
+  taken: { listed: { price_amount: "200.00", marketplace_sales_fee_unit_amount: "200.00" } },
   graded: {
     listed: { graded_card: { gradingCompany: "PSA", grade: "10", certificationNumber: "12345678" } },
   },
@@ -197,7 +197,7 @@ const kinds: Readonly<Partial<Record<Thing, Offered>>> = {
 const listings = [
   ...usual.map((thing) => offered(thing, kinds[thing])),
   offered("locks", {
-    listed: { fee_locks: [lock(2, "1.10", "18.90"), lock(1, "0.80", "19.20", { termsAgreementId: null })] },
+    listed: { fee_locks: [lock(2, "1.10", "18.90"), lock(1, "0.80", "19.20", { marketplaceSalesFeePercentageBps: 350, termsAgreementId: null })] },
   }),
   // What is recorded wrong is not counted, or counted for what it says.
   offered("oddLocks", {
@@ -205,7 +205,7 @@ const listings = [
       fee_locks: [
         null,
         "x",
-        lock("2", "0.9", "19.10"),
+        { unitCount: "2", marketplaceSalesFeeUnitAmount: "0.90", sellerNetUnitAmount: "19.10", terms: 7 },
         lock(1.5, "1.00", "19.00"),
         { unitCount: 9, marketplaceSalesFeeUnitAmount: "1.00", sellerNetUnitAmount: "19.00" },
       ],
@@ -460,7 +460,7 @@ const tables = [
       limited(checkouts.interrupted, "perDay", "claimed", 2),
       limited(checkouts.interrupted, "perAccount", "pending"),
       limited(checkouts.interrupted, "perOrder", "released"),
-      limited(checkouts.made, "perAccount", "claimed"),
+      limited(checkouts.busy, "perAccount", "claimed"),
     ],
   ],
   ["ordering_listing_purchase_limit_usage", [usage("perDay", 3, 5), usage("perAccount", 1, 1)]],
@@ -507,7 +507,7 @@ async function seedHolds(db: PgTransactionalPool) {
   for (const [n, events] of [
     [holds, holding(holds)],
     [expired, holding(expired, { expiresAt: ago(hour) })],
-    [ended, [...holding(ended), ["checkout.session.cancelled", { sessionId: source(ended), cancelledAt: ago(hour) }]]],
+    [ended, [...holding(ended), ["checkout.session.cancelled", { sessionId: source(ended), cancelledAt: ago(hour), releasedReservationIds: [id("hld", 801)] }]]],
     [ofAnother, holding(ofAnother, {}, "cart", accounts.recovery)],
     [boughtNow, holding(boughtNow, {}, "buy-now")],
   ] as const satisfies readonly (readonly [number, readonly Event[]])[])

@@ -1,7 +1,8 @@
 # Ordering API
 
-Ten reads of an account's purchases and sales, and of the postage policies operators keep. Beside them the
-cancellation of an order by either side, and what operators change of the policies. They are under
+Ten reads of an account's purchases and sales, and of the postage policies operators keep. Beside them what
+a checkout would order, the orders it becomes, the cancellation of an order by either side, and what
+operators change of the policies. They are under
 `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `ordering`. Both read the same
@@ -21,6 +22,8 @@ asks another service.
 | `GET /admin/postage-policies` | `postage.rs` |
 | `GET /admin/postage-policies/active` | `postage.rs` |
 | `GET /admin/postage-policies/{id}` | `postage.rs` |
+| `POST /account/purchases/checkout/preview` | `checkout/preview.rs` |
+| `POST /account/purchases/checkout` | `checkout/confirm.rs` |
 | `POST /account/purchases/{id}/cancel` | `cancel.rs` |
 | `POST /account/sales/{id}/cancel` | `cancel.rs` |
 | `POST /admin/postage-policies/preview` | `postage_changes.rs` |
@@ -30,9 +33,10 @@ asks another service.
 | `POST /admin/postage-policies/{id}/clone` | `postage_changes.rs` |
 | `POST /admin/postage-policies/{id}/retire` | `postage_changes.rs` |
 
-Three of Ordering's routes are not here: `POST /account/purchases/checkout`, its `preview` and
-`POST /account/purchases/{id}/cleanup-authority`. The host relays them and every other request under
-`/api/marketplace`. A test reads the TypeScript routes and fails when another one is missing.
+One of Ordering's routes is not here: `POST /account/purchases/{id}/cleanup-authority`. The host relays it
+and every other request under `/api/marketplace`. A test reads the TypeScript routes and fails when another
+one is missing. A confirm that names an evidence window, in `x-evidence-window-id` or
+`x-evidence-window-sub-invocation`, is relayed too, because the TypeScript host admits those.
 Fulfillment's `/account/sales/shipments` and
 `/account/sales/channel-shipping-preferences` are relayed by name, because `/account/sales/{id}`
 would take them. Where Fulfillment is enabled and has the route, it answers.
@@ -49,7 +53,24 @@ would take them. Where Fulfillment is enabled and has the route, it answers.
 4. Postage policies need `postage-policies.view`, and a change or a preview `postage-policies.manage`.
 5. A cancellation needs `orders.manage`, and is of what the session's account bought or sold.
 6. Which orders a checkout made is told to anyone who is signed in, a guest too, for the account's own
-   checkouts. Another account's checkout has none.
+   checkouts. Another account's checkout has none. The same callers may try and confirm a checkout. A guest is
+   refused a listing that limits what an account buys in a day or in all.
+
+## What a checkout becomes
+
+1. A preview reads what the lines can be bought from, the buyer's use of purchase limits, the checkout's own
+   holds from Checkout's events, the postage policy and rates in force, and what an authenticity check costs.
+   It sorts out the lines that cannot be sold and finds the best plan for the others. It stores nothing.
+2. A confirm works out the same again. A buyer who has seen another revision is told to look again, unless
+   they acknowledged the change, and one who saw another fee for the check is answered 409 with the new one.
+3. It then claims in steps, each a transaction of its own: the checkout, the purchase limits of each listing,
+   and a place at each seller who limits their open orders. A seller without a place loses their orders, and
+   the others are made. Last, the orders are stored with the claim that names them, all or none.
+4. When a step fails, a confirm gives back what it claimed. It runs to its end when the caller leaves.
+5. A confirm that is repeated is told the orders there are, whatever else its body says. While another one
+   works it is refused. One whose process died is undone by the next confirm after 60 seconds.
+6. What a checkout of nothing or of one's own cards is refused for is found before anything is claimed. The
+   TypeScript finds some of it after, and then gives back its claims, so both leave the same.
 
 ## How an order is cancelled
 
@@ -87,10 +108,13 @@ Without an address, or with one that is not a hosted name over https, orders are
 photos. The chart sets neither of the first two for either API, so staging and previews answer
 without photos from both.
 
+4. `TAX_PROVIDER_BACKED_QUOTES_REQUIRED` with `DEPLOYMENT_ENVIRONMENT`: whether production needs a provider to
+   quote tax. There is none, so a checkout is then refused. An environment without a name counts as production.
+
 ## Database access
 
-The host reads `DATABASE_URL_ORDERING` and `DATABASE_URL_MARKETPLACE`, besides what every context
-needs. For the reads its login needs `SELECT` in Ordering on:
+The host reads `DATABASE_URL_ORDERING`, `DATABASE_URL_MARKETPLACE`, `DATABASE_URL_CHECKOUT` and
+`DATABASE_URL_COMMERCIAL_TERMS`, besides what every context needs. For the reads its login needs `SELECT` in Ordering on:
 
 1. `ordering_order_pages`, `ordering_order_line_pages`, `ordering_order_hold_pages`,
    `ordering_account_pages` and `ordering_seller_open_order_claims`.
@@ -105,7 +129,6 @@ needs. For the reads its login needs `SELECT` in Ordering on:
    `event_projection_group_revisions`, `event_projection_poison_events`,
    `event_projection_recovery_markers`, `event_store_events`, `event_subscription_applications` and
    `event_subscription_checkpoints`.
-
 7. `ordering_order_source_claims`.
 
 For the changes it needs besides:
@@ -113,10 +136,16 @@ For the changes it needs besides:
 1. `SELECT` and `INSERT` on `event_store_events`, and `SELECT`, `INSERT` and `UPDATE` on
    `event_store_streams`.
 2. `USAGE` on the sequence `event_store_events_global_position_seq`.
-3. `SELECT` and `UPDATE` on `ordering_listing_purchase_limit_claims` and
-   `ordering_listing_purchase_limit_usage`.
+3. `SELECT` on `ordering_market_listing_inputs`, `ordering_inventory_item_inputs`,
+   `ordering_inventory_hold_inputs`, `ordering_catalog_card_variants`, `ordering_offer_order_admissions`,
+   `ordering_evidence_window_sources` and `platform_policy_documents`.
+4. `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `ordering_order_source_claims`,
+   `ordering_seller_open_order_claims` and `ordering_listing_purchase_limit_claims`.
+5. `SELECT`, `INSERT` and `UPDATE` on `ordering_listing_purchase_limit_usage` and
+   `ordering_seller_order_capacity_inputs`.
 
-In Marketplace it needs `SELECT` on `event_store_events`.
+In Marketplace and in Checkout it needs `SELECT` on `event_store_events`, and in Commercial Terms on
+`platform_policy_documents`.
 
 ## What it refuses and what it keeps
 
@@ -146,11 +175,20 @@ Of a change:
 3. A body with a number that no double holds, such as `1e999`, is no JSON here.
 4. A history of more than 10,000 events is 500.
 
+Of a checkout:
+
+1. A body that is not JSON is 500, as in the TypeScript.
+2. A checkout id is 1 to 256 bytes. The TypeScript says so only where evidence windows are configured.
+3. A checkout that an evidence window has bound is refused without the window's headers, everywhere.
+4. A checkout is worked out for 10 seconds at most, and then it is 500. The TypeScript goes on.
+5. A checkout that would make no order is refused and leaves nothing.
+
 ## Proof
 
 `deployables/platform-api/__tests__/native-ordering-parity.test.ts` sends the same requests to the
 TypeScript API and to this host in front of a second one, on two copies of the same databases, and
-`native-ordering-writes-parity.test.ts` beside it does so for the changes and compares all they store. Each
+`native-ordering-writes-parity.test.ts` and `native-ordering-checkout-parity.test.ts` beside it do so for the
+changes and for checkouts, and compare all they store. Each
 compares the status, headers and body of each answer. They are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 each on a cluster of its own.
