@@ -307,8 +307,7 @@ export async function relayed(bench: Bench) {
   const relay = { relayed: true };
   const post = { method: "POST", body: {} };
   for (const [name, status, ask] of [
-    ["an upload that is sent", 401, at(bulk, "nobody", post)],
-    ["an upload that is cancelled", 401, at(`${job("running")}/cancel`, "nobody", post)],
+    ["a policy that is made", 401, at(kept, "nobody", post)],
     ["a file for a seller to fill in", 200, at(`${bulk}/template.csv`, "owner")],
     ["the results as a file", 200, at(`${job("done")}/results.csv`, "owner")],
     ["an upload that is watched", 404, at(`${bulk}/jobs/${id("job", 999)}/events`, "owner")],
@@ -338,8 +337,14 @@ export async function relayed(bench: Bench) {
 /** Both sides have stored the same, and nothing private is in what the native host tells others. */
 export async function stored({ compare, databases, fixture, hosts }: Bench) {
   for (const [table, key] of [
-    ["pricing_bulk_reprice_jobs", "job_id"],
-    ["pricing_bulk_reprice_rows", "job_id, row_number"],
+    ["pricing_bulk_reprice_jobs", "created_at, job_id"],
+    ["pricing_bulk_reprice_job_events", "created_at, job_id, sequence"],
+    ["pricing_bulk_reprice_job_inputs", "created_at, input_id"],
+    ["pricing_bulk_reprice_create_rate_limit_buckets", "account_id"],
+    [
+      "pricing_bulk_reprice_rows",
+      "(SELECT job.created_at FROM pricing_bulk_reprice_jobs job WHERE job.job_id = row.job_id), job_id, row_number",
+    ],
     ["pricing_repricing_policies", "policy_id"],
     ["pricing_repricing_halts", "seller_account_id"],
     ["pricing_repricing_listing_outcomes", "listing_id"],
