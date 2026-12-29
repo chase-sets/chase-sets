@@ -201,7 +201,7 @@ fn by_id(left: &Category, right: &Category) -> Ordering {
 }
 
 /// `localeCompare` in English.
-fn compared(left: &str, right: &str) -> Ordering {
+pub fn compared(left: &str, right: &str) -> Ordering {
     static COLLATOR: LazyLock<CollatorBorrowed<'static>> = LazyLock::new(|| {
         Collator::try_new(locale!("en").into(), CollatorOptions::default())
             .expect("the collation is compiled in")

@@ -91,7 +91,7 @@ async fn render(
         if !actor.can(MEMBERSHIPS_VIEW) {
             return Vec::new();
         }
-        unread("members", caller.team().await.map(|(members, _)| members))
+        unread("members", caller.team(false).await.map(|(members, _)| members))
     };
     let (password, user, addresses, members) =
         tokio::join!(caller.password_status(), caller.user(&actor.user_id), addresses, members);

@@ -11,6 +11,7 @@ import {
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
 import { module as orderingModule } from "@chase-sets/ordering";
+import { createOfferOrderAdmission } from "@chase-sets/ordering/server";
 import { module as pricingModule } from "@chase-sets/pricing";
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
@@ -55,8 +56,8 @@ if (!adminDatabaseUrl && process.env.CI) {
 }
 
 const describeDatabase = adminDatabaseUrl ? describe : describe.skip;
-// Includes the context-owned seller compliance, eBay deletion, eBay seller setup, unlisted stock and refund decision runners.
-const EXPECTED_REGISTERED_RUNNER_COUNT = 49;
+// Includes the context-owned seller compliance, eBay deletion, eBay seller setup, unlisted stock, refund decision and carrier event runners.
+const EXPECTED_REGISTERED_RUNNER_COUNT = 50;
 // Dispatch-scheduled runners keep their own schedule and never claim platform_scheduled_runners.
 const SELF_SCHEDULED_RUNNER_NAMES = new Set(["channels.ebay-seller-setup-reconciliation"]);
 const NEGATIVE_CONTROL_RUNNER_NAME = "negative-control.ambiguous-joined-sql";
@@ -190,6 +191,8 @@ describeDatabase("registered platform-worker scheduled runners", () => {
       addressVerificationProvider: postageLabelProvider,
       ...syntheticPricingHostPorts,
       managedOfferPricing: createBuyerOfferPricing(pools.pricing),
+      // Only the API host binds this in production. These tests accept Offers through the worker's services.
+      offerOrderAdmission: { kind: "available", port: createOfferOrderAdmission(pools.ordering) },
       // Real-registry composition: the worker states the Ordering
       // cleanup-authority capability explicitly as not-mounted (#7222).
       inventoryCleanupAuthority: { kind: "not-mounted" },

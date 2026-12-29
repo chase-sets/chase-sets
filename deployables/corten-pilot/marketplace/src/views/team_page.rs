@@ -3,7 +3,8 @@
 //! each, with their role and what it lets them do, Change role (folded) and Remove (a dialog that asks
 //! first); those removed, with Add back; the invitations still open, with Send again and Cancel; and
 //! the past ones, folded. An invitation the last write saved but could not email is named in a warning
-//! that points to its Send again. What the reader's own role may not do is not offered.
+//! that points to its Send again. What the reader's own role may not do is not offered, and who may
+//! not manage the team is told what is left out for them.
 use corten::{form::Within, prelude::*};
 use platform::{
     buttons::{outline, primary},
@@ -117,7 +118,11 @@ pub fn TeamPage<'a>(t: TeamMsg, p: Pilot, clock: Clock, viewer: &'a Viewer, scre
             </Fold>
         }
         if !people.is_empty() {
-            <RecordList id="team-people" title={p.account_pages_team_people()} about={None}>
+            <RecordList
+                id="team-people"
+                title={p.account_pages_team_people()}
+                about={(!may.manage).then(|| p.account_pages_team_left_out())}
+            >
                 for member in &people {
                     <MemberCard
                         p={p}

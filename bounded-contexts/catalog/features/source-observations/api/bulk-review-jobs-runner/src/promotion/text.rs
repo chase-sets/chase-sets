@@ -17,6 +17,8 @@ const REVIEWS: &str = include_str!("../../../source-observation-promotion-reappl
 const READINESS: &str =
     include_str!("../../../governance/catalog-integration-control-plane-readiness.ts");
 const QUERIES: &str = include_str!("../../../../read-model/queries.ts");
+const ITEMS: &str = include_str!("../../../../../catalog-items/domain/domain.ts");
+const SHOWN: &str = include_str!("../../../../../catalog-items/read-model/display-identity.ts");
 
 /// A whole file, by its name.
 macro_rules! whole {
@@ -36,7 +38,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "catalog-merge-candidate-application.ts",
-            0xaa6e_458d_f2f7_cbda
+            0xddb4_bf36_d6f1_e24c
         ),
         whole!(
             "promotion/",
@@ -507,6 +509,24 @@ fn the_rules_are_the_incumbent_text() {
             "function normalizeProductionSignoffReference(",
             "\n}\n",
             0xa3b1_1565_8846_65d5,
+        ),
+        (
+            NORMALIZER,
+            "function unreadableScryfallName(",
+            "\n}\n",
+            0x81f3_1a6f_528a_7246,
+        ),
+        (
+            ITEMS,
+            "function normalizeDisplayIdentityResolvedData(",
+            "\n}\n",
+            0x3637_48e4_2dc6_b455,
+        ),
+        (
+            SHOWN,
+            "export function catalogItemOwnDisplayIdentity(",
+            "\n}\n",
+            0x5d09_7b37_11e6_c164,
         ),
     ];
     assert_eq!(moved(&pins), Vec::<String>::new());

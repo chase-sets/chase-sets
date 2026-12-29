@@ -1,7 +1,7 @@
 //! The platform policies these reads follow: `resolvePolicy` with
 //! `bulk-reprice-ingestion/domain/policy.ts`, `policy.ts` and `management-policy.ts` of
-//! `repricing-engine/domain`, `market-trades/domain/stat-hygiene-policy.ts` and
-//! `market-rollups/domain/display-policy.ts`.
+//! `repricing-engine/domain`, `market-trades/domain/stat-hygiene-policy.ts`,
+//! `market-rollups/domain/display-policy.ts` and `forecast-ledger/domain/policy.ts`.
 //! A value either decoder refuses is refused whole, whichever of its fields a read uses.
 
 use chase_sets_api_mounts::{
@@ -16,6 +16,7 @@ pub const MANAGEMENT: &str = "pricing.repricing-management";
 pub const ENGINE: &str = "pricing.repricing-engine";
 pub const HYGIENE: &str = "pricing.market-stat-hygiene";
 pub const DISPLAY: &str = "pricing.market-analytics-display";
+pub const LEDGER: &str = "pricing.forecast-ledger";
 
 /// `REPRICING_MANAGEMENT_LAUNCH_POLICY_VALUE.floorBindingAlertDays`
 pub const ALERT_DAYS: i64 = 7;
@@ -39,6 +40,25 @@ pub struct Display {
     pub history_days: i64,
     /// For how long a shared cache may keep a public page.
     pub cache_seconds: i64,
+}
+
+/// How forecasts are graded, and of how many listings a grade is told.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Grading {
+    pub horizons: Vec<i64>,
+    pub grace: i64,
+    pub minimum: i64,
+}
+
+/// `FORECAST_LEDGER_LAUNCH_POLICY_VALUE`
+impl Default for Grading {
+    fn default() -> Self {
+        Self {
+            horizons: vec![14, 21, 28],
+            grace: 2,
+            minimum: 30,
+        }
+    }
 }
 
 /// The first of `listActivePolicyDocuments`' candidates whose window covers a time, each bound cut
@@ -93,6 +113,10 @@ pub async fn display(db: &Pool, now: &str) -> Result<Display, Failed> {
     Ok(resolved(db, DISPLAY, now, shown).await?.unwrap_or(SHOWN))
 }
 
+pub async fn grading(db: &Pool, now: &str) -> Result<Grading, Failed> {
+    Ok(resolved(db, LEDGER, now, graded).await?.unwrap_or_default())
+}
+
 /// `normalizeBoundedInteger`
 fn whole(policy: &Map<String, Value>, name: &str, least: i64, most: i64) -> Option<i64> {
     let dial = coerce::number(policy.get(name)?)?;
@@ -141,6 +165,54 @@ fn bulk(policy: &Map<String, Value>) -> Option<bool> {
         }
     }
     Some(enabled)
+}
+
+/// `decodeForecastLedgerPolicyValue`. A policy without a value has the launch one.
+fn graded(policy: &Map<String, Value>) -> Option<Grading> {
+    const KNOWN: [&str; 5] = [
+        "horizonsDays",
+        "graceDays",
+        "adoptedForecastKind",
+        "adoptionHorizonDays",
+        "gradeDisclosureMinimumCount",
+    ];
+    if !policy.keys().all(|key| KNOWN.contains(&key.as_str())) {
+        return None;
+    }
+    let launch = Grading::default();
+    let whole = |value: &Value| {
+        let days = value.as_f64().filter(|days| days.fract() == 0.0)?;
+        (days.abs() <= 9_007_199_254_740_991.0).then_some(days as i64)
+    };
+    let dial = |name: &str, launch: i64| policy.get(name).map_or(Some(launch), whole);
+    let horizons: Vec<i64> = match policy.get("horizonsDays") {
+        Some(days) => days.as_array()?.iter().map(whole).collect::<Option<_>>()?,
+        None => launch.horizons,
+    };
+    let is_ascending = horizons.windows(2).all(|pair| pair[0] < pair[1]);
+    if !is_ascending || !horizons.iter().all(|days| (1..=90).contains(days)) {
+        return None;
+    }
+    let grace = dial("graceDays", launch.grace)?;
+    if !(0..*horizons.first()?).contains(&grace) {
+        return None;
+    }
+    if let Some(kind) = policy.get("adoptedForecastKind") {
+        let is_later = |it: &u8| matches!(it, b'a'..=b'z' | b'0'..=b'9' | b'-');
+        let (first, rest) = kind.as_str()?.as_bytes().split_first()?;
+        if !first.is_ascii_lowercase() || !rest.iter().all(is_later) {
+            return None;
+        }
+    }
+    if !horizons.contains(&dial("adoptionHorizonDays", 21)?) {
+        return None;
+    }
+    let minimum = dial("gradeDisclosureMinimumCount", launch.minimum)?;
+    (minimum >= 1).then_some(Grading {
+        horizons,
+        grace,
+        minimum,
+    })
 }
 
 /// `decodeRepricingManagementPolicyValue`, of which these reads need the alert's days alone.
@@ -328,6 +400,48 @@ mod tests {
             json!({ "publicPageCacheTtlSeconds": null }),
         ] {
             assert_eq!(shown(&changed(policy.clone(), &change)), None, "{change}");
+        }
+    }
+
+    #[test]
+    fn forecasts_are_graded_as_the_policy_says() {
+        let told = |policy: Value| graded(policy.as_object().unwrap());
+        assert_eq!(told(json!({})), Some(Grading::default()));
+        let all = json!({
+            "horizonsDays": [7, 21.0, 90], "graceDays": 0, "adoptedForecastKind": "own-kind-2",
+            "adoptionHorizonDays": 7, "gradeDisclosureMinimumCount": 1,
+        });
+        let expected = Grading {
+            horizons: vec![7, 21, 90],
+            grace: 0,
+            minimum: 1,
+        };
+        assert_eq!(told(all), Some(expected));
+        for policy in [
+            json!({ "another": 1 }),
+            json!({ "horizonsDays": [] }),
+            json!({ "horizonsDays": 21 }),
+            json!({ "horizonsDays": ["21"] }),
+            json!({ "horizonsDays": [21, 14] }),
+            json!({ "horizonsDays": [21, 21] }),
+            json!({ "horizonsDays": [0, 21] }),
+            json!({ "horizonsDays": [21, 91] }),
+            json!({ "horizonsDays": [21.5] }),
+            json!({ "graceDays": 14 }),
+            json!({ "graceDays": -1 }),
+            json!({ "graceDays": null }),
+            json!({ "adoptedForecastKind": "Curve" }),
+            json!({ "adoptedForecastKind": "2nd" }),
+            json!({ "adoptedForecastKind": "" }),
+            json!({ "adoptedForecastKind": "curve\n" }),
+            json!({ "adoptedForecastKind": null }),
+            json!({ "adoptionHorizonDays": 20 }),
+            json!({ "horizonsDays": [14, 28] }),
+            json!({ "gradeDisclosureMinimumCount": 0 }),
+            json!({ "gradeDisclosureMinimumCount": 1.5 }),
+            json!({ "gradeDisclosureMinimumCount": "30" }),
+        ] {
+            assert_eq!(told(policy.clone()), None, "{policy}");
         }
     }
 

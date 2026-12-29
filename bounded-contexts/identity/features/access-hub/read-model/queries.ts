@@ -3,11 +3,17 @@ import { accountPublicColumns, getAccount, listAccounts } from "../../accounts/r
 import type { AccountRow } from "../../accounts/read-model/queries";
 import type { ApiKeyRow } from "../../api-keys/read-model/queries";
 import type { InvitationRow } from "../../invitations/read-model/queries";
-import type { MembershipRow } from "../../memberships/read-model/queries";
+import {
+  seesFormerMembers,
+  withholdMemberContacts,
+  type MembershipReader,
+  type MembershipRow,
+} from "../../memberships/read-model/queries";
 import type { User } from "../../users/ui/contracts";
 import type {
   AccessHome,
   AccountAccessHub,
+  AccountAccessHubWithheld,
   AccountAuditEvent,
   ApiKeyRotationAttention,
   UserAccountLink,
@@ -21,7 +27,10 @@ export type AccessHomeQuery = Readonly<{
   search?: string;
   scopeAccountId?: string | null;
   includeMemberships?: boolean;
+  includeInvitations?: boolean;
   includeApiKeys?: boolean;
+  /** Whose contact details the memberships awaiting review may show. */
+  reader?: MembershipReader;
   now?: Date;
 }>;
 
@@ -167,10 +176,11 @@ async function listApiKeysNeedingRotation(db: PgQueryable, scopeAccountId: strin
 }
 
 export async function getAccessHome(db: PgQueryable, params: AccessHomeQuery = {}): Promise<AccessHome> {
+  const { reader } = params;
   const [accounts, pendingInvitations, suspendedAccounts, membershipsAwaitingReview, apiKeysNeedingRotation] =
     await Promise.all([
       listScopedAccounts(db, params),
-      params.includeMemberships === false ? [] : listPendingInvitations(db, params.scopeAccountId),
+      params.includeInvitations === false ? [] : listPendingInvitations(db, params.scopeAccountId),
       listSuspendedAccounts(db, params.scopeAccountId),
       params.includeMemberships === false ? [] : listMembershipsAwaitingReview(db, params.scopeAccountId),
       params.includeApiKeys === false
@@ -185,7 +195,9 @@ export async function getAccessHome(db: PgQueryable, params: AccessHomeQuery = {
       pending_invitations: pendingInvitations,
       api_keys_needing_rotation: apiKeysNeedingRotation,
       suspended_accounts: suspendedAccounts,
-      memberships_awaiting_review: membershipsAwaitingReview,
+      memberships_awaiting_review: reader
+        ? membershipsAwaitingReview.map((membership) => withholdMemberContacts(reader, membership))
+        : membershipsAwaitingReview,
     },
   };
 }
@@ -205,6 +217,14 @@ export type AccountAccessHubFocus = Readonly<{
   invitationIds?: readonly string[];
   apiKeyIds?: readonly string[];
 }>;
+
+/** What the reader of an account's workspace may see of the people in it. */
+export type AccountAccessHubReader = MembershipReader & Readonly<{ apiKeys: boolean }>;
+
+/** Leaves out the memberships of former members, and with them their people and API keys. */
+function currentOnly(include: boolean) {
+  return include ? "" : " AND memberships.status <> 'revoked'";
+}
 
 type CountRow = Readonly<{ count: string | number }>;
 
@@ -243,12 +263,19 @@ const accountMembershipSelect = `SELECT memberships.membership_id,
 // Active before revoked, newest first.
 const accountMembershipOrder = `ORDER BY memberships.status ASC, memberships.updated_at DESC, memberships.membership_id ASC`;
 
-async function listAccountMemberships(db: PgQueryable, accountId: string, focus: AccountAccessHubFocus) {
+async function listAccountMemberships(
+  db: PgQueryable,
+  accountId: string,
+  reader: AccountAccessHubReader,
+  focus: AccountAccessHubFocus,
+) {
+  // Whoever manages the team also finds the revoked memberships, to reinstate one.
+  const current = currentOnly(seesFormerMembers(reader));
   const membershipIds = [...(focus.membershipIds ?? [])];
   const userIds = [...(focus.userIds ?? [])];
   const [page, focused, count] = await Promise.all([
     db.query<MembershipRow>(
-      `${accountMembershipSelect}
+      `${accountMembershipSelect}${current}
      ${accountMembershipOrder}
      LIMIT $2`,
       [accountId, ACCOUNT_ACCESS_HUB_PAGE_SIZE],
@@ -256,13 +283,16 @@ async function listAccountMemberships(db: PgQueryable, accountId: string, focus:
     membershipIds.length + userIds.length === 0
       ? { rows: [] as MembershipRow[] }
       : db.query<MembershipRow>(
-          `${accountMembershipSelect}
+          `${accountMembershipSelect}${current}
        AND (memberships.membership_id = ANY($2::text[]) OR memberships.user_id = ANY($3::text[]))
      ${accountMembershipOrder}
      LIMIT $4`,
           [accountId, membershipIds, userIds, ACCOUNT_ACCESS_HUB_PAGE_SIZE],
         ),
-    db.query<CountRow>(`SELECT COUNT(*) AS count FROM identity_memberships WHERE account_id = $1`, [accountId]),
+    db.query<CountRow>(
+      `SELECT COUNT(*) AS count FROM identity_memberships AS memberships WHERE account_id = $1${current}`,
+      [accountId],
+    ),
   ]);
   return {
     rows: withFocused(page.rows, focused.rows, (row) => row.membership_id),
@@ -282,7 +312,13 @@ const accountUserSelect = `SELECT users.user_id,
      FROM identity_users AS users`;
 const accountUserOrder = `ORDER BY users.display_name ASC, users.user_id ASC`;
 
-async function listAccountUsers(db: PgQueryable, accountId: string, focus: AccountAccessHubFocus) {
+async function listAccountUsers(
+  db: PgQueryable,
+  accountId: string,
+  reader: AccountAccessHubReader,
+  focus: AccountAccessHubFocus,
+) {
+  const current = currentOnly(reader.formerMembers);
   const userIds = [...(focus.userIds ?? [])];
   const membershipIds = [...(focus.membershipIds ?? [])];
   const [page, focused, count] = await Promise.all([
@@ -292,7 +328,7 @@ async function listAccountUsers(db: PgQueryable, accountId: string, focus: Accou
        SELECT 1
        FROM identity_memberships AS memberships
        WHERE memberships.account_id = $1
-         AND memberships.user_id = users.user_id
+         AND memberships.user_id = users.user_id${current}
      )
      ${accountUserOrder}
      LIMIT $2`,
@@ -306,7 +342,7 @@ async function listAccountUsers(db: PgQueryable, accountId: string, focus: Accou
        SELECT 1
        FROM identity_memberships AS memberships
        WHERE memberships.account_id = $1
-         AND memberships.user_id = users.user_id
+         AND memberships.user_id = users.user_id${current}
          AND (memberships.user_id = ANY($2::text[]) OR memberships.membership_id = ANY($3::text[]))
      )
      ${accountUserOrder}
@@ -320,7 +356,7 @@ async function listAccountUsers(db: PgQueryable, accountId: string, focus: Accou
        SELECT 1
        FROM identity_memberships AS memberships
        WHERE memberships.account_id = $1
-         AND memberships.user_id = users.user_id
+         AND memberships.user_id = users.user_id${current}
      )`,
       [accountId],
     ),
@@ -384,7 +420,7 @@ async function listAccountInvitations(db: PgQueryable, accountId: string, focus:
   };
 }
 
-const accountApiKeySelect = `SELECT api_keys.api_key_id,
+const accountApiKeySelect = (current: string) => `SELECT api_keys.api_key_id,
             api_keys.user_id,
             users.display_name AS user_display_name,
             users.primary_email AS user_primary_email,
@@ -399,18 +435,24 @@ const accountApiKeySelect = `SELECT api_keys.api_key_id,
        SELECT 1
        FROM identity_memberships AS memberships
        WHERE memberships.account_id = $1
-         AND memberships.user_id = api_keys.user_id
+         AND memberships.user_id = api_keys.user_id${current}
      )`;
 // Active before revoked, newest first.
 const accountApiKeyOrder = `ORDER BY CASE WHEN api_keys.status = 'active' THEN 0 ELSE 1 END,
               api_keys.updated_at DESC,
               api_keys.api_key_id ASC`;
 
-async function listAccountApiKeys(db: PgQueryable, accountId: string, focus: AccountAccessHubFocus) {
+async function listAccountApiKeys(
+  db: PgQueryable,
+  accountId: string,
+  reader: AccountAccessHubReader,
+  focus: AccountAccessHubFocus,
+) {
+  const current = currentOnly(reader.formerMembers);
   const apiKeyIds = [...(focus.apiKeyIds ?? [])];
   const [page, focused, count] = await Promise.all([
     db.query<ApiKeyRow>(
-      `${accountApiKeySelect}
+      `${accountApiKeySelect(current)}
      ${accountApiKeyOrder}
      LIMIT $2`,
       [accountId, ACCOUNT_ACCESS_HUB_PAGE_SIZE],
@@ -418,7 +460,7 @@ async function listAccountApiKeys(db: PgQueryable, accountId: string, focus: Acc
     apiKeyIds.length === 0
       ? { rows: [] as ApiKeyRow[] }
       : db.query<ApiKeyRow>(
-          `${accountApiKeySelect}
+          `${accountApiKeySelect(current)}
        AND api_keys.api_key_id = ANY($2::text[])
      ${accountApiKeyOrder}
      LIMIT $3`,
@@ -431,7 +473,7 @@ async function listAccountApiKeys(db: PgQueryable, accountId: string, focus: Acc
        SELECT 1
        FROM identity_memberships AS memberships
        WHERE memberships.account_id = $1
-         AND memberships.user_id = api_keys.user_id
+         AND memberships.user_id = api_keys.user_id${current}
      )`,
       [accountId],
     ),
@@ -464,11 +506,13 @@ async function listAccountAuditEvents(db: PgQueryable, streamIds: readonly strin
 /**
  * An account's workspace: at most `ACCOUNT_ACCESS_HUB_PAGE_SIZE` of its users, memberships, invitations and API
  * keys, most relevant first, with how many there are in all; the records `focus` names wherever they fall; and the
- * latest Identity events of the account and of the records it read.
+ * latest Identity events of the account and of the records it read. What `reader` may not see is left out and named in
+ * `withheld`; their own contact details are always there.
  */
 export async function getAccountAccessHub(
   db: PgQueryable,
   accountId: string,
+  reader: AccountAccessHubReader,
   focus: AccountAccessHubFocus = {},
 ): Promise<AccountAccessHub | null> {
   const account = await getAccount(db, accountId);
@@ -477,11 +521,16 @@ export async function getAccountAccessHub(
   }
 
   const [memberships, users, invitations, apiKeys] = await Promise.all([
-    listAccountMemberships(db, accountId, focus),
-    listAccountUsers(db, accountId, focus),
-    listAccountInvitations(db, accountId, focus),
-    listAccountApiKeys(db, accountId, focus),
+    listAccountMemberships(db, accountId, reader, focus),
+    listAccountUsers(db, accountId, reader, focus),
+    reader.people ? listAccountInvitations(db, accountId, focus) : { rows: [], total: null, pending: null },
+    reader.apiKeys ? listAccountApiKeys(db, accountId, reader, focus) : { rows: [], total: null, active: null },
   ]);
+  const showsContactsOf = (userId: string) => reader.people || userId === reader.userId;
+  const withheld: AccountAccessHubWithheld[] = [];
+  if (!reader.people) withheld.push("member_contacts", "invitations");
+  if (!reader.apiKeys) withheld.push("api_keys");
+  if (!reader.formerMembers) withheld.push("former_members");
   const streamIds = [
     `identity.account-${accountId}`,
     ...memberships.rows.map((membership) => `identity.membership-${membership.membership_id}`),
@@ -493,10 +542,14 @@ export async function getAccountAccessHub(
 
   return {
     account,
-    users: users.rows,
-    memberships: memberships.rows,
+    users: users.rows.map((user) =>
+      showsContactsOf(user.user_id) ? user : { ...user, primary_email: null, contact_methods: [] },
+    ),
+    memberships: memberships.rows.map((membership) => withholdMemberContacts(reader, membership)),
     invitations: invitations.rows,
-    api_keys: apiKeys.rows,
+    api_keys: apiKeys.rows.map((apiKey) =>
+      showsContactsOf(apiKey.user_id) ? apiKey : { ...apiKey, user_primary_email: null },
+    ),
     audit_events: auditEvents,
     user_total: users.total,
     membership_total: memberships.total,
@@ -504,6 +557,7 @@ export async function getAccountAccessHub(
     pending_invitation_total: invitations.pending,
     api_key_total: apiKeys.total,
     active_api_key_total: apiKeys.active,
+    withheld,
   };
 }
 

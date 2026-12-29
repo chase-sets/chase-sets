@@ -365,8 +365,8 @@ const categoryHost = {
     // Which groups and checkpoints the idle check reads in each context.
     "src/projections/idle.rs": "9bdcccb9cf34b4a9598cf40356795f0b2b3297eecfeba2e9ecc93aa51883271c",
     // The socket through which the worker hands the host its groups' schedule.
-    "src/projections/schedule.rs": "de9f1e270a6d4bb176e6bce9ec15d7f946921202fbe48be5b7754151f47c5203",
-    "src/projections/schedule_tests.rs": "ec38170b918e01c3de3b97d527b9d5268221fdbe8d66aa4bf8cebf11b669f1e4",
+    "src/projections/schedule.rs": "34d98e86ac5fce70576296614e27dfe03d4f30535a93b03ff77c7432eba11688",
+    "src/projections/schedule_tests.rs": "dd6ec79c64f7f34be31d1a1d58e58bf7c6e754a10c3171b0e3cac7daf766596a",
     // What a host with a schedule puts before each pass: the admission, and databases that answer.
     "src/projections/guard.rs": "eb82b67b96938bfcbe6efb995a0920872eddfb3001aa9b1bf0cd21767f3275a5",
     "src/projections/guard_tests.rs": "409b3a5b6d322f8ade4532d915aa59cf463342a42685b9eccf3bcaa913c66800",
@@ -377,7 +377,7 @@ const categoryHost = {
     // The registry of scheduled jobs served through the shared runner's job pass.
     "src/projections/jobs.rs": "e9ab3b7357dfcce3e48348334697f77438181208e103aa9b7fc88e1e012a109e",
     // Every retention sweep, run by the one job that crosses contexts.
-    "src/projections/retention.rs": "a5576b0993e68385b1930ee3360ab512e7b580861521b1cf33e1f0d766affd4e",
+    "src/projections/retention.rs": "a1d39bce192707f215fca24139e1f2a67a4a2a2fe4ae7ef714503a6cdb11c8f7",
     // Runs the retention job against the parity test's databases.
     "examples/retention_sweeps_runner_parity.rs": "1faa5144736ab1c82e08c8cab636f9f1e1d719c355402791440f671f931e5f6d",
     // Every context's ended durable jobs, deleted by the one job that crosses contexts.

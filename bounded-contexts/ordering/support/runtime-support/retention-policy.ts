@@ -17,6 +17,14 @@ export const orderingRetentionSweeps: readonly BcRetentionSweep[] = [
     intervalMs: 6 * 60 * 60 * 1_000,
     batchLimit: 500,
   },
+  {
+    name: "expired-offer-order-admissions",
+    tableName: "ordering_offer_order_admissions",
+    predicateSql: "candidate.expires_at < now() - interval '30 days'",
+    orderBySql: "candidate.expires_at ASC",
+    intervalMs: 6 * 60 * 60 * 1_000,
+    batchLimit: 500,
+  },
 ];
 
 export const orderingRetentionExemptions: readonly BcRetentionExemption[] = [

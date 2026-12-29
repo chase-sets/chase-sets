@@ -715,6 +715,14 @@ export const fulfillmentShipmentSchemaMigrations: readonly BcSchemaMigration[] =
     ],
   },
   {
+    migrationId: "20261229_fulfillment_carrier_event_json",
+    description: "Keep each carrier event as it was read, so one that found no shipment can be tried again.",
+    statements: [
+      "SET lock_timeout = '5s'",
+      "ALTER TABLE fulfillment_postage_provider_events ADD COLUMN IF NOT EXISTS event_json jsonb NULL",
+    ],
+  },
+  {
     migrationId: "20261229_fulfillment_shipment_created_order_index",
     description: "Index shipment creations by order, so an order's shipment is found in the stored events.",
     statements: [fulfillmentShipmentCreatedOrderIndexSql],

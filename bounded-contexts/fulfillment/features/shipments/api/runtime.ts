@@ -71,6 +71,11 @@ import {
 } from "../read-model/queries";
 import { buildFulfillmentShipmentProjectionHandlers } from "../read-model/projection";
 import {
+  retryUnmatchedCarrierEvents,
+  storedCarrierEvent,
+  type CarrierEventRetryResult,
+} from "../read-model/carrier-event-retry";
+import {
   buildFulfillmentTransactionalEmailProjectionHandlers,
   FULFILLMENT_TRANSACTIONAL_EMAIL_PROJECTION,
 } from "../integrations/transactional-email/transactional-email-projector";
@@ -346,6 +351,11 @@ export type FulfillmentShipmentServices = Readonly<{
     input: PostageProviderWebhookInput,
     context: EventStoreContext,
   ) => Promise<PostageProviderWebhookProcessingResult>;
+  /** Tries carrier events that found no shipment or return again. It never asks the carrier. */
+  retryUnmatchedCarrierEvents: (
+    params: Readonly<{ now?: Date; limit?: number }>,
+    context: EventStoreContext,
+  ) => Promise<CarrierEventRetryResult>;
   cancelShipmentForCancelledOrder: (params: {
     orderId: string;
     cancelledAt: string;
@@ -559,19 +569,58 @@ async function findSubjectForPostageProviderEvent(
            OR ($2::text IS NOT NULL AND page.postage_provider_shipment_id = $2)
          )
        UNION ALL
+       -- The purchase of the label finds its shipment while the page is behind or being rebuilt.
        SELECT
          'shipment'::text AS subject_kind,
-         page.shipment_id AS subject_id,
-         page.shipment_id,
+         operation.subject_id,
+         operation.subject_id AS shipment_id,
          authority.tenant_id,
-         page.seller_account_id,
-         page.status,
-         page.label_status,
-         page.label_refund_status,
-         page.label_voided_at,
-         page.tracking_identifier,
-         page.postage_provider_shipment_id,
-         page.postage_provider_label_id,
+         authority.seller_account_id,
+         NULL::text AS status,
+         NULL::text AS label_status,
+         NULL::text AS label_refund_status,
+         NULL::timestamptz AS label_voided_at,
+         operation.tracking_identifier,
+         operation.provider_shipment_id AS postage_provider_shipment_id,
+         operation.provider_label_id AS postage_provider_label_id,
+         operation.provider_label_id AS refund_postage_provider_label_id,
+         NULL::text AS matched_void_operation_key,
+         NULL::text AS matched_void_operation_kind,
+         NULL::text AS matched_void_operation_refund_status,
+         NULL::text AS matched_void_operation_id,
+         NULL::text AS matched_void_operation_status,
+         NULL::integer AS matched_void_operation_lifecycle_generation,
+         NULL::text AS matched_void_operation_updated_at,
+         2 AS match_priority,
+         operation.updated_at
+       FROM fulfillment_postage_label_operations AS operation
+       JOIN fulfillment_shipment_tenant_resolutions AS authority
+         ON authority.shipment_id = operation.subject_id
+        AND authority.status = 'resolved'
+        AND authority.tenant_id = operation.tenant_id
+        AND authority.seller_account_id = operation.seller_account_id
+       WHERE operation.subject_kind = 'shipment'
+         AND operation.operation_kind = 'purchase-usps-label'
+         AND operation.provider_name = $4
+         AND operation.provider_mode = $5
+         AND (
+           ($1::text IS NOT NULL AND operation.tracking_identifier = $1)
+           OR ($2::text IS NOT NULL AND operation.provider_shipment_id = $2)
+         )
+       UNION ALL
+       SELECT
+         'shipment'::text AS subject_kind,
+         operation.subject_id,
+         operation.subject_id AS shipment_id,
+         authority.tenant_id,
+         authority.seller_account_id,
+         NULL::text AS status,
+         NULL::text AS label_status,
+         NULL::text AS label_refund_status,
+         NULL::timestamptz AS label_voided_at,
+         NULL::text AS tracking_identifier,
+         NULL::text AS postage_provider_shipment_id,
+         NULL::text AS postage_provider_label_id,
          COALESCE(
            operation.provider_label_id,
            operation.request_json #>> '{providerLabelId}'
@@ -590,11 +639,9 @@ async function findSubjectForPostageProviderEvent(
          0 AS match_priority,
          operation.updated_at
        FROM fulfillment_postage_label_operations AS operation
-       JOIN fulfillment_shipment_pages AS page
-         ON page.shipment_id = operation.subject_id
-        AND operation.subject_kind = 'shipment'
        JOIN fulfillment_shipment_tenant_resolutions AS authority
-         ON authority.shipment_id = page.shipment_id
+         ON authority.shipment_id = operation.subject_id
+        AND operation.subject_kind = 'shipment'
         AND authority.status = 'resolved'
         AND authority.tenant_id = operation.tenant_id
         AND authority.seller_account_id = operation.seller_account_id
@@ -680,6 +727,35 @@ async function findSubjectForPostageProviderEvent(
   return { subject: result.rows.length === 1 ? result.rows[0]! : null, ambiguous: result.rows.length > 1 };
 }
 
+/** The page a carrier event was found by can be behind, or missing. The shipment's own events say what it holds. */
+function withStoredShipmentState(
+  shipment: ShipmentForPostageProviderEvent,
+  state: FulfillmentShipmentState,
+): ShipmentForPostageProviderEvent {
+  return {
+    ...shipment,
+    status: String(state.status),
+    label_status: state.labelStatus,
+    label_refund_status: state.labelRefundStatus,
+    label_voided_at: state.labelVoidedAt,
+    tracking_identifier: state.trackingIdentifier,
+    postage_provider_shipment_id: state.postageProviderShipmentId,
+    postage_provider_label_id: state.postageProviderLabelId,
+    refund_postage_provider_label_id: shipment.matched_void_operation_key
+      ? shipment.refund_postage_provider_label_id
+      : state.postageProviderLabelId,
+  };
+}
+
+function showsLabelOf(event: PostageProviderWebhookEvent, shipment: ShipmentForPostageProviderEvent) {
+  const tracking = event.trackingIdentifier?.trim();
+  const providerShipmentId = event.providerShipmentId?.trim();
+  return (
+    (!!tracking && shipment.tracking_identifier === tracking) ||
+    (!!providerShipmentId && shipment.postage_provider_shipment_id === providerShipmentId)
+  );
+}
+
 async function reservePostageProviderEvent(db: PgQueryable, event: PostageProviderWebhookEvent) {
   const payloadHash = fulfillmentMutationRequestHash({
     providerName: event.providerName,
@@ -703,8 +779,8 @@ async function reservePostageProviderEvent(db: PgQueryable, event: PostageProvid
        INSERT INTO fulfillment_postage_provider_events (
          provider_event_id, provider_name, provider_mode, event_kind, provider_object_reference,
          subject_kind, subject_id, tracking_identifier, status, status_detail, occurred_at, received_at,
-         processing_result, payload_json, payload_hash, handoff_state, receipt_version
-       ) VALUES ($1,$2,$3,$4,$5,NULL,NULL,$6,$7,$8,$9,$10,'reserved',$11::jsonb,$12,'reserved',1)
+         processing_result, payload_json, payload_hash, handoff_state, receipt_version, event_json
+       ) VALUES ($1,$2,$3,$4,$5,NULL,NULL,$6,$7,$8,$9,$10,'reserved',$11::jsonb,$12,'reserved',1,$13::jsonb)
        ON CONFLICT (provider_event_id) DO NOTHING
        RETURNING provider_event_id, payload_hash, handoff_state, processing_result, true AS inserted
      )
@@ -726,6 +802,7 @@ async function reservePostageProviderEvent(db: PgQueryable, event: PostageProvid
       event.receivedAt ?? new Date().toISOString(),
       JSON.stringify(event.payload ?? {}),
       payloadHash,
+      storedCarrierEvent(event),
     ],
   );
   const receipt = result.rows[0];
@@ -742,7 +819,8 @@ async function recordProcessedPostageProviderEvent(
     tracking_identifier?: string | null;
   }> | null,
   processingResult: string,
-  claimToken?: string,
+  payloadHash: string,
+  claimToken: string,
 ) {
   await db.query(
     `INSERT INTO fulfillment_postage_provider_events (
@@ -773,7 +851,7 @@ async function recordProcessedPostageProviderEvent(
          handoff_state = CASE WHEN EXCLUDED.processing_result = 'unmatched' THEN 'unmatched' ELSE 'completed' END,
          receipt_version = fulfillment_postage_provider_events.receipt_version + 1
      WHERE fulfillment_postage_provider_events.payload_hash = EXCLUDED.payload_hash
-       AND ($16::text IS NULL OR fulfillment_postage_provider_events.claim_token = $16)`,
+       AND fulfillment_postage_provider_events.claim_token = $16`,
     [
       event.providerEventId,
       event.providerName,
@@ -789,18 +867,8 @@ async function recordProcessedPostageProviderEvent(
       event.receivedAt ?? new Date().toISOString(),
       processingResult,
       JSON.stringify(event.payload ?? {}),
-      fulfillmentMutationRequestHash({
-        providerName: event.providerName,
-        providerMode: event.providerMode,
-        eventKind: event.eventKind,
-        providerObjectReference: event.providerObjectReference,
-        trackingIdentifier: event.trackingIdentifier ?? null,
-        status: event.status ?? null,
-        statusDetail: event.statusDetail ?? null,
-        occurredAt: event.occurredAt,
-        payload: event.payload ?? {},
-      }),
-      claimToken ?? null,
+      payloadHash,
+      claimToken,
     ],
   );
 }
@@ -2186,6 +2254,180 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
     }
   }
 
+  /** Finds what a stored carrier event is about and applies it. The caller has reserved the event. */
+  async function settleReservedCarrierEvent(
+    event: PostageProviderWebhookEvent,
+    payloadHash: string,
+    context: EventStoreContext,
+  ): Promise<PostageProviderWebhookProcessingResult> {
+    const claimToken = randomUUID();
+    const now = new Date();
+    const claim = await deps.db.query<{ provider_event_id: string }>(
+      `UPDATE fulfillment_postage_provider_events
+       SET claim_token = $3, claim_generation = claim_generation + 1,
+           claim_expires_at = $4, receipt_version = receipt_version + 1
+       WHERE provider_event_id = $1 AND payload_hash = $2
+         AND handoff_state IN ('reserved', 'outbound-pending', 'return-pending', 'unmatched')
+         AND (claim_token IS NULL OR claim_expires_at <= $5)
+       RETURNING provider_event_id`,
+      [
+        event.providerEventId,
+        payloadHash,
+        claimToken,
+        new Date(now.getTime() + 60_000).toISOString(),
+        now.toISOString(),
+      ],
+    );
+    if (!claim.rows[0]) {
+      return {
+        status: "duplicate",
+        providerEventId: event.providerEventId,
+        eventKind: event.eventKind,
+        shipmentId: null,
+        processingResult: "pending",
+      };
+    }
+
+    const match = await findSubjectForPostageProviderEvent(deps.db, event);
+    if (match.ambiguous) {
+      await deps.db.query(
+        `UPDATE fulfillment_postage_provider_events
+         SET handoff_state = 'quarantined', processing_result = 'multiple-authority-matches',
+             receipt_version = receipt_version + 1
+         WHERE provider_event_id = $1 AND payload_hash = $2 AND claim_token = $3`,
+        [event.providerEventId, payloadHash, claimToken],
+      );
+      return {
+        status: "recorded",
+        providerEventId: event.providerEventId,
+        eventKind: event.eventKind,
+        shipmentId: null,
+        processingResult: "quarantined",
+      };
+    }
+    const subject = match.subject;
+    let shipment = subject?.subject_kind === "shipment" ? subject : null;
+
+    let processingResult = "recorded";
+    let returnShipmentId: string | null = null;
+    let processedSubject: Readonly<{
+      subject_kind: PostageOperationSubjectKind;
+      subject_id: string;
+      tracking_identifier?: string | null;
+    }> | null = subject;
+    if (!subject) {
+      if (event.eventKind === "tracking-status" && deps.returnTrackingFallback) {
+        const fallback = await deps.returnTrackingFallback(event, context);
+        returnShipmentId = fallback.returnShipmentId;
+        processedSubject = fallback.returnShipmentId
+          ? {
+              subject_kind: "return-shipment",
+              subject_id: fallback.returnShipmentId,
+              tracking_identifier: event.trackingIdentifier ?? null,
+            }
+          : null;
+        // A return whose page is not there yet is found by a later try.
+        processingResult = ["unmatched", "pending"].includes(fallback.processingResult)
+          ? "unmatched"
+          : `return:${fallback.processingResult}`;
+      } else {
+        processingResult = "unmatched";
+      }
+    } else if (shipment) {
+      try {
+        const loaded = await repository.load(`fulfillment.shipment-${shipment.shipment_id}`);
+        assertCompleteHistoryTenant(loaded.storedEvents, shipment.tenant_id);
+        if (String(loaded.state.sellerAccountId) !== shipment.seller_account_id) {
+          throw new ShipmentHistoryPoisonedError("shipment-seller-mismatch");
+        }
+        const effectContext = systemContextForOperation({
+          tenant_id: shipment.tenant_id,
+          seller_account_id: shipment.seller_account_id,
+        });
+        shipment = withStoredShipmentState(shipment, loaded.state);
+        if (!shipment.matched_void_operation_key && !showsLabelOf(event, shipment)) {
+          // The label is not on the shipment yet, or it left it.
+          processingResult = "unmatched";
+          processedSubject = null;
+          shipment = null;
+        } else if (event.eventKind === "tracking-status") {
+          processingResult = await applyPostageProviderTrackingEvent(commandHandler, event, shipment, effectContext);
+        } else if (event.eventKind === "refund-status") {
+          processingResult = await applyPostageProviderRefundEvent(
+            deps.db,
+            commandHandler,
+            event,
+            shipment,
+            effectContext,
+          );
+        }
+      } catch (error) {
+        if (
+          error instanceof ShipmentLabelRefundTerminalConflictError ||
+          error instanceof PostageVoidOperationInterleavingError
+        ) {
+          const conflictResult =
+            error instanceof ShipmentLabelRefundTerminalConflictError
+              ? "terminal-refund-status-conflict"
+              : "postage-void-operation-interleaving";
+          await deps.db.query(
+            `UPDATE fulfillment_postage_provider_events
+             SET handoff_state = 'quarantined', processing_result = $4,
+                 receipt_version = receipt_version + 1
+             WHERE provider_event_id = $1 AND payload_hash = $2 AND claim_token = $3`,
+            [event.providerEventId, payloadHash, claimToken, conflictResult],
+          );
+          return {
+            status: "recorded",
+            providerEventId: event.providerEventId,
+            eventKind: event.eventKind,
+            shipmentId: subject.subject_id,
+            processingResult: conflictResult,
+          };
+        }
+        if (!(error instanceof ShipmentHistoryPoisonedError)) throw error;
+        await quarantineShipmentTenantBinding(deps.db, {
+          shipmentId: subject.subject_id,
+          tenantId: subject.tenant_id,
+          reasonCode: "postage-webhook-authority-mismatch",
+        });
+        await deps.db.query(
+          `UPDATE fulfillment_postage_provider_events
+           SET handoff_state = 'quarantined', processing_result = 'authority-mismatch',
+               receipt_version = receipt_version + 1
+           WHERE provider_event_id = $1 AND payload_hash = $2 AND claim_token = $3`,
+          [event.providerEventId, payloadHash, claimToken],
+        );
+        return {
+          status: "recorded",
+          providerEventId: event.providerEventId,
+          eventKind: event.eventKind,
+          shipmentId: null,
+          processingResult: "quarantined",
+        };
+      }
+    }
+
+    await recordProcessedPostageProviderEvent(
+      deps.db,
+      event,
+      processedSubject,
+      processingResult,
+      payloadHash,
+      claimToken,
+    );
+
+    return {
+      status: "recorded",
+      providerEventId: event.providerEventId,
+      eventKind: event.eventKind,
+      shipmentId: shipment?.shipment_id ?? returnShipmentId,
+      subjectKind: processedSubject?.subject_kind ?? null,
+      subjectId: processedSubject?.subject_id ?? null,
+      processingResult,
+    };
+  }
+
   return {
     commandHandler,
     shipmentGroupAdmissionAuthority,
@@ -2215,157 +2457,14 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
           processingResult: reservation.processing_result,
         };
       }
-      const claimToken = randomUUID();
-      const now = new Date();
-      const claim = await deps.db.query<{ provider_event_id: string }>(
-        `UPDATE fulfillment_postage_provider_events
-         SET claim_token = $3, claim_generation = claim_generation + 1,
-             claim_expires_at = $4, receipt_version = receipt_version + 1
-         WHERE provider_event_id = $1 AND payload_hash = $2
-           AND handoff_state IN ('reserved', 'outbound-pending', 'return-pending', 'unmatched')
-           AND (claim_token IS NULL OR claim_expires_at <= $5)
-         RETURNING provider_event_id`,
-        [
-          event.providerEventId,
-          reservation.payloadHash,
-          claimToken,
-          new Date(now.getTime() + 60_000).toISOString(),
-          now.toISOString(),
-        ],
-      );
-      if (!claim.rows[0]) {
-        return {
-          status: "duplicate",
-          providerEventId: event.providerEventId,
-          eventKind: event.eventKind,
-          shipmentId: null,
-          processingResult: "pending",
-        };
-      }
-
-      const match = await findSubjectForPostageProviderEvent(deps.db, event);
-      if (match.ambiguous) {
-        await deps.db.query(
-          `UPDATE fulfillment_postage_provider_events
-           SET handoff_state = 'quarantined', processing_result = 'multiple-authority-matches',
-               receipt_version = receipt_version + 1
-           WHERE provider_event_id = $1 AND payload_hash = $2 AND claim_token = $3`,
-          [event.providerEventId, reservation.payloadHash, claimToken],
-        );
-        return {
-          status: "recorded",
-          providerEventId: event.providerEventId,
-          eventKind: event.eventKind,
-          shipmentId: null,
-          processingResult: "quarantined",
-        };
-      }
-      const subject = match.subject;
-      const shipment = subject?.subject_kind === "shipment" ? subject : null;
-
-      let processingResult = "recorded";
-      let returnShipmentId: string | null = null;
-      let processedSubject: Readonly<{
-        subject_kind: PostageOperationSubjectKind;
-        subject_id: string;
-        tracking_identifier?: string | null;
-      }> | null = subject;
-      if (!subject) {
-        if (event.eventKind === "tracking-status" && deps.returnTrackingFallback) {
-          const fallback = await deps.returnTrackingFallback(event, context);
-          returnShipmentId = fallback.returnShipmentId;
-          processedSubject = fallback.returnShipmentId
-            ? {
-                subject_kind: "return-shipment",
-                subject_id: fallback.returnShipmentId,
-                tracking_identifier: event.trackingIdentifier ?? null,
-              }
-            : null;
-          processingResult = `return:${fallback.processingResult}`;
-        } else {
-          processingResult = "unmatched";
-        }
-      } else if (shipment) {
-        try {
-          const loaded = await repository.load(`fulfillment.shipment-${shipment.shipment_id}`);
-          assertCompleteHistoryTenant(loaded.storedEvents, shipment.tenant_id);
-          if (String(loaded.state.sellerAccountId) !== shipment.seller_account_id) {
-            throw new ShipmentHistoryPoisonedError("shipment-seller-mismatch");
-          }
-          const effectContext = systemContextForOperation({
-            tenant_id: shipment.tenant_id,
-            seller_account_id: shipment.seller_account_id,
-          });
-          if (event.eventKind === "tracking-status") {
-            processingResult = await applyPostageProviderTrackingEvent(commandHandler, event, shipment, effectContext);
-          } else if (event.eventKind === "refund-status") {
-            processingResult = await applyPostageProviderRefundEvent(
-              deps.db,
-              commandHandler,
-              event,
-              shipment,
-              effectContext,
-            );
-          }
-        } catch (error) {
-          if (
-            error instanceof ShipmentLabelRefundTerminalConflictError ||
-            error instanceof PostageVoidOperationInterleavingError
-          ) {
-            const conflictResult =
-              error instanceof ShipmentLabelRefundTerminalConflictError
-                ? "terminal-refund-status-conflict"
-                : "postage-void-operation-interleaving";
-            await deps.db.query(
-              `UPDATE fulfillment_postage_provider_events
-               SET handoff_state = 'quarantined', processing_result = $4,
-                   receipt_version = receipt_version + 1
-               WHERE provider_event_id = $1 AND payload_hash = $2 AND claim_token = $3`,
-              [event.providerEventId, reservation.payloadHash, claimToken, conflictResult],
-            );
-            return {
-              status: "recorded",
-              providerEventId: event.providerEventId,
-              eventKind: event.eventKind,
-              shipmentId: shipment.shipment_id,
-              processingResult: conflictResult,
-            };
-          }
-          if (!(error instanceof ShipmentHistoryPoisonedError)) throw error;
-          await quarantineShipmentTenantBinding(deps.db, {
-            shipmentId: shipment.shipment_id,
-            tenantId: shipment.tenant_id,
-            reasonCode: "postage-webhook-authority-mismatch",
-          });
-          await deps.db.query(
-            `UPDATE fulfillment_postage_provider_events
-             SET handoff_state = 'quarantined', processing_result = 'authority-mismatch',
-                 receipt_version = receipt_version + 1
-             WHERE provider_event_id = $1 AND payload_hash = $2 AND claim_token = $3`,
-            [event.providerEventId, reservation.payloadHash, claimToken],
-          );
-          return {
-            status: "recorded",
-            providerEventId: event.providerEventId,
-            eventKind: event.eventKind,
-            shipmentId: null,
-            processingResult: "quarantined",
-          };
-        }
-      }
-
-      await recordProcessedPostageProviderEvent(deps.db, event, processedSubject, processingResult, claimToken);
-
-      return {
-        status: "recorded",
-        providerEventId: event.providerEventId,
-        eventKind: event.eventKind,
-        shipmentId: shipment?.shipment_id ?? returnShipmentId,
-        subjectKind: processedSubject?.subject_kind ?? null,
-        subjectId: processedSubject?.subject_id ?? null,
-        processingResult,
-      };
+      return settleReservedCarrierEvent(event, reservation.payloadHash, context);
     },
+    retryUnmatchedCarrierEvents: (params, context) =>
+      retryUnmatchedCarrierEvents(
+        deps.db,
+        (event, payloadHash) => settleReservedCarrierEvent(event, payloadHash, context),
+        params,
+      ),
     createShipmentForReadyOrder: async (params) => {
       const sourceShipmentId = params.sourceIdentity
         ? deterministicShipmentId(params.sourceIdentity.eventId, params.orderId)

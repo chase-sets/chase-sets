@@ -6,6 +6,7 @@ const authoring = () => import("./native-parity/pricing-authoring");
 const dryRuns = () => import("./native-parity/pricing-dry-runs");
 const recommendations = () => import("./native-parity/pricing-recommendations");
 const markets = () => import("./native-parity/pricing-markets");
+const health = () => import("./native-parity/pricing-health");
 const changes = () => import("./native-parity/pricing-changes");
 
 describeParity(
@@ -24,6 +25,9 @@ describeParity(
     "what a seller is recommended": async () => (await recommendations()).recommended,
     "what a product sold for": async () => (await markets()).sales,
     "the market of a card": async () => (await markets()).publicPages,
+    "what each policy comes to": async () => (await health()).verdicts,
+    "goals a seller asks for": async () => (await health()).goals,
+    "a stock of many pages": async () => (await health()).pages,
     "every caller on every route": async () => (await reads()).callers,
     "policies that say otherwise": async () => (await changes()).policies,
     "rows nobody can read": async () => (await changes()).unread,

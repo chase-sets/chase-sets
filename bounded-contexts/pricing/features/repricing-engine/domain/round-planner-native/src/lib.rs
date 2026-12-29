@@ -15,6 +15,7 @@ mod matching;
 pub mod money;
 mod number;
 mod portfolio;
+pub mod preview;
 mod round;
 mod search;
 

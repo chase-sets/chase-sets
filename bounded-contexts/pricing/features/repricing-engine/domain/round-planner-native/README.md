@@ -22,6 +22,11 @@ before it is planned. `forecasts` is `withForecasts` of the Forecast Ledger: the
 times (`curve`, `buyer-choice` and `condition-rate`) that a round records beside a
 price a goal chose.
 
+`preview` is `portfolio/preview.ts`: what a seller's portfolio would list for with
+every listing priced at one horizon, and under `profit-per-day` at other Daily Return
+Hurdles. It prices nothing and no round runs it. It leaves out the fitted curve
+itself, of which its reader uses the knee only.
+
 ## Exactness
 
 The answer has to be the TypeScript's own, because a cent decides whether a price
@@ -67,7 +72,7 @@ rounds are generated rounds cut down to what each outcome takes. The Vitest file
 TypeScript and that together they reach every outcome it lists. After an intended
 change, run it with `-u` and read the difference before the pins move.
 
-The same file compares both planners, and both forecasts, over as many generated
+The same file compares both planners, both forecasts and both previews over as many generated
 rounds as asked for:
 
 ```sh

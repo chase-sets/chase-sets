@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import { parseIsoUtcTimestamp } from "@chase-sets/primitives/iso-utc-timestamp";
@@ -7,6 +7,11 @@ import { createPolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import { context, fixture, owner, signal } from "./db-support";
 import { choice, location, policy, setupRead } from "./setup-fixtures";
 import { payload } from "../../credentials/tests/fixtures";
+import {
+  createChannelsEventStore,
+  createConnectionEpochs,
+  createConnectionPersistence,
+} from "../../connections/api/owner-epochs";
 import { createChannelConnectionRuntime } from "../../connections/api/runtime";
 import { createConnectionHealthRuntime } from "../../connection-health/api/runtime";
 import { createConnectionAttentionRuntime } from "../../connection-attention/api/runtime";
@@ -44,7 +49,7 @@ async function harness(accountId = owner) {
   const advance = (seconds: number) => {
     ms += 1000 * seconds;
   };
-  const eventStore = createPostgresEventStore({
+  const eventStore = createChannelsEventStore({
     pool: f.db(),
     now: () => parseIsoUtcTimestamp(new Date(ms + activationDelay).toISOString()),
   });
@@ -59,7 +64,10 @@ async function harness(accountId = owner) {
   const { connectionId } = await f.connect(r, accountId);
   const target = { accountId, connectionId };
   const connectionStream = `channels.connection-${connectionId}`;
-  const connections = createChannelConnectionRuntime({ db: f.db(), eventStore });
+  const connections = createChannelConnectionRuntime({
+    db: f.db(),
+    eventStore: createConnectionPersistence(eventStore, createConnectionEpochs(f.db())),
+  });
   const health = createConnectionHealthRuntime({
     db: f.db(),
     eventStore,

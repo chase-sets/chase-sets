@@ -237,7 +237,7 @@ fn the_rules_are_the_incumbent_text() {
             unfinished,
             "export function buildUnfinishedOfferBatchReactionHandlers",
             "\n}\n",
-            0x1622_9eef_fdc7_2599,
+            0x3576_884a_4baa_6495,
         ),
         (
             index,
@@ -301,9 +301,21 @@ fn the_rules_are_the_incumbent_text() {
         ),
         (
             capacity,
+            "async function recordOpenOrders",
+            "\n}\n",
+            0xc3ff_8f1f_dbf1_cc74,
+        ),
+        (
+            include_str!("../../../../api/order-grouping.ts"),
+            "export function orderAddressKey",
+            "\n}\n",
+            0x8d89_45db_49ab_38ee,
+        ),
+        (
+            capacity,
             "export async function claimSellerOrderCapacity",
             "\n}\n",
-            0xde61_e57e_73d9_6d9c,
+            0xba96_769e_59b9_fdaa,
         ),
         (
             runtime,
@@ -321,13 +333,13 @@ fn the_rules_are_the_incumbent_text() {
             runtime,
             "function quotePlan",
             "\nasync function buildDemandOptions",
-            0xcf91_a149_f1ba_4688,
+            0xbbe5_5af1_7140_5d64,
         ),
         (
             runtime,
             "  const createOrdersFromPlan = async (",
             "  return {\n    evidenceWindowSources",
-            0xbb63_d3a9_4d68_8987,
+            0x3a96_a7ee_4165_3544,
         ),
         (
             policies,

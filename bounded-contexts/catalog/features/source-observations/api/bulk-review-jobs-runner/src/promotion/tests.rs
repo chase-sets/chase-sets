@@ -99,6 +99,8 @@ pub struct World {
     pub aliases: Vec<Alias>,
     /// What each Item or record is called, by a hash.
     pub published: Vec<(&'static str, String)>,
+    /// Whether the name of an Item lacks something.
+    pub is_nameless: bool,
     /// What an alias was found to be of before.
     pub known: Option<String>,
     /// The candidates that were kept, each with the hash it replaces.
@@ -366,7 +368,11 @@ impl Store for World {
             subtitle: None,
             template: Some(("template".into(), "blueprint".into(), None)),
             hash: "hash".into(),
-            status: "resolved",
+            status: if self.is_nameless {
+                "degraded"
+            } else {
+                "resolved"
+            },
             missing: Vec::new(),
         })
     }

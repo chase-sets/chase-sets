@@ -80,6 +80,9 @@ const hostBindings = {
   "Operator view of orders held past their payment deadline": {
     ordering: ["listOrdersPastPaymentDeadline"],
   },
+  "Operator view of payment fraud signals": {
+    payments: ["listPaymentFraudSignals"],
+  },
   "Support reference dispatch and redaction": {
     "platform-operations": ["createSupportReferenceLookupCrossContext"],
     ordering: ["lookupOrderBySupportReference", "lookupOrderBySupportId"],

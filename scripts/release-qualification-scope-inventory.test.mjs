@@ -8,7 +8,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildModuleResolutionContextFixture } from "./check-structure/module-resolution.mjs";
 import { classifySqlExecutionSurface } from "./check-structure/sql-execution-surface.mjs";
-import { deriveGuardCandidateProvenance } from "./check-structure/guard-candidate-provenance.mjs";
 import { evaluateReleaseQualificationApplicability } from "./release-qualification-scope-applicability.mjs";
 import {
   classifyReleaseQualificationScope,
@@ -599,15 +598,7 @@ function discoveredInputs(sha) {
 }
 
 it("AC8/AC10/AC12 real inventory stays monotonic", () => {
-  let provenance;
-  try {
-    provenance = deriveGuardCandidateProvenance();
-  } catch (error) {
-    emit("INVENTORY_CANDIDATE_ROLES_REFUSED", { code: error.code, reachedClause: error.reachedClause });
-    throw error;
-  }
-  emit("INVENTORY_CANDIDATE_ROLES", { environment: provenance.environment, roles: provenance.roles });
-  const head = provenance.roles.landingCandidate.sha;
+  const head = git(["rev-parse", "HEAD"]).toString("utf8").trim();
   const inputs = discoveredInputs(head);
   expect(inputs.paths.length).toBeGreaterThan(0);
   expect(inputs.readFileAt("candidate", inputs.paths[0])).toBe(

@@ -6,6 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod curves;
 pub mod opening;
 pub mod policy;
 #[cfg(feature = "native-postgres")]

@@ -1,11 +1,15 @@
-//! What a person reads of themselves, of their account and of who belongs to it in Identity, for the
-//! platform API's native host. README.md lists it, what is left to the TypeScript, and the database access it needs.
+//! What a person reads of themselves, of their account and of who belongs to it in Identity, and what
+//! they change of it, for the platform API's native host. README.md lists it, what is left to the
+//! TypeScript, and the database access it needs.
 //!
 //! Most of it is personal data. Nothing here may put a value it has read into a failure or a log.
 
 mod accounts;
 mod addresses;
 mod api_keys;
+mod attempts;
+mod books;
+mod changes;
 mod cohort;
 mod consents;
 mod display;
@@ -16,14 +20,17 @@ mod incumbent_tests;
 mod invitations;
 mod list;
 mod memberships;
+mod names;
+mod owners;
 mod preferences;
 mod routes;
+mod shapes;
 mod users;
 
 pub use routes::CONTEXT;
 
 use chase_sets_api_mounts::{Answer, Failed, rows};
-use http::StatusCode;
+use http::{HeaderValue, StatusCode, header};
 use serde_json::{Map, Value};
 
 /// The context, as events, databases and counters name it.
@@ -36,6 +43,13 @@ type Row = Map<String, Value>;
 
 fn forbidden() -> Answer {
     Answer::error(StatusCode::FORBIDDEN, "authorization_forbidden", FORBIDDEN)
+}
+
+/// An answer nobody on the way may keep.
+fn uncached(mut answer: Answer) -> Answer {
+    let control = HeaderValue::from_static("no-store");
+    answer.headers.push((header::CACHE_CONTROL, control));
+    answer
 }
 
 /// A row, or that there is none.
