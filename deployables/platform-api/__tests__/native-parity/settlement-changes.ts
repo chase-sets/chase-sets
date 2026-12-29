@@ -278,12 +278,7 @@ export async function addedFunds(bench: Bench) {
   const reserved = refund("reserved", "wfp_1", "6.00", { reservedAt: when });
   const lost = lostOf("wfp_1", "10.89");
   /** 50.00 earned, and 10.00 and 20.00 added. */
-  const begun = [
-    opened,
-    funded("wfp_1", "10.00"),
-    funded("wfp_2", "20.00"),
-    posted("led_earned", "credit", "50.00"),
-  ];
+  const begun = [opened, funded("wfp_1", "10.00"), funded("wfp_2", "20.00"), posted("led_earned", "credit", "50.00")];
   const written = async (events: readonly WalletEvent[]) => {
     await forget();
     await tellWallet(bench, account, events);
