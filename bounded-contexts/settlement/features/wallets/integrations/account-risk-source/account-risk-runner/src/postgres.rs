@@ -163,7 +163,7 @@ async fn refresh_sharing(
     key: String,
     at: &Option<String>,
 ) -> Result<(), Error> {
-    for row in &run(handler, &cluster.accounts(key)).await? {
+    for row in &run(handler, &cluster.sharing(key)).await? {
         run(handler, &cluster.refresh(text(row)?, at.clone())).await?;
     }
     Ok(())
