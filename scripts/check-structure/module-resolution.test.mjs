@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { releaseQualificationScopeRegistry } from "../release-qualification-scope.mjs";
-import { enumerateTrackedRoots } from "./authoritative-stream-read-classification.mjs";
+import { enumerateTrackedRoots } from "./tracked-program.mjs";
 import {
   resolveModule,
   buildGuardImportCandidates,
