@@ -11,7 +11,7 @@
   ],
   "consumers": {
     "src/acquired.rs": "32d990ad50f793f6f6601a65043d346a968b7dca760777b640be07e784171e91",
-    "src/adjustments.rs": "acd09c02a96e6eaed8492c577cb25307397eb6acd63e315b417a74230b362db2",
+    "src/adjustments.rs": "2f104c91261ec4348892b9379798974b260fcc1587cad43a213a10f36cee5219",
     "src/attempts.rs": "7b748f25e4e0dad303709125795ef6da68499278e3857ed5c4871f6b3065fea1",
     "src/cards.rs": "a71c183ec778f97394ffa1fdd34472f75fb0552905e52d78bb295eb14c18cf5f",
     "src/certificates.rs": "767334293309ce939ceb020d683c7e1c7dfbaca149b1755cfcf9cb984070b656",

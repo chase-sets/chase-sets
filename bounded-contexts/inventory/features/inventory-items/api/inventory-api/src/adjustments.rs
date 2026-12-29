@@ -30,14 +30,7 @@ const FIELDS: [&str; 9] = [
     "acquisitionOccurredAt",
 ];
 /// `inventoryCallerSelectableAdjustmentReasons`
-pub const REASONS: [&str; 6] = [
-    OFFLINE,
-    "damaged",
-    "lost",
-    "found",
-    CORRECTION,
-    "intake",
-];
+pub const REASONS: [&str; 6] = [OFFLINE, "damaged", "lost", "found", CORRECTION, "intake"];
 const OFFLINE: &str = "sold-offline";
 const CORRECTION: &str = "correction";
 /// `inventoryHonorOfflineRoles`
