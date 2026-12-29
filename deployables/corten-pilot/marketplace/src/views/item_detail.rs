@@ -44,8 +44,7 @@ use crate::{
     email_verification::{self, Purpose},
     items::{
         Address, Book, History, ItemScreen, ListingSetup, Market, MarketParts, MarketRedraw, OptionMarket, Picks, Range,
-        active_dimensions,
-        available, normalize, option_label, ordered_options,
+        active_dimensions, available, normalize, option_label, ordered_options,
     },
     listing::{self, ListFields},
     listing_new::USD,

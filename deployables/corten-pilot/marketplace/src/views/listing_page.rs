@@ -249,10 +249,7 @@ pub fn ListingPage<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing, noti
 
 /// The parts left alone while they stay the same: the header, with the photos, and the seller's card.
 fn listing_kept_parts(t: ListingMsg, p: Pilot, listing: &PublicListing) -> Vec<String> {
-    vec![
-        html! { <Head t={t} p={p} listing={listing} /> }.to_html(),
-        html! { <Seller t={t} listing={listing} /> }.to_html(),
-    ]
+    vec![html! { <Head t={t} p={p} listing={listing} /> }.to_html(), html! { <Seller t={t} listing={listing} /> }.to_html()]
 }
 
 /// Keep the inspected header independent of the purchase form's fresh submit key.
