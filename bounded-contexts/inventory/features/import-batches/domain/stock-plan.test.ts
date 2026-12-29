@@ -7,6 +7,7 @@ const row = (rowNumber: number, quantity: number, more: Partial<ReplaceStockRow>
   imported: false,
   quantity,
   one_card: false,
+  certified: false,
   own_item_id: `inv_${rowNumber}`,
   ...more,
 });
@@ -118,6 +119,11 @@ describe("Replace rows for one item, printing and location", () => {
     it("restocks the only entry when it isn't one named card's", () => {
       expect(plan([row(2, 3)], empty.slice(0, 1))).toEqual(["set a"]);
       expect(plan([card(2, 1)], empty.slice(0, 1))).toEqual(["set a"]);
+    });
+
+    it("starts a new entry for a card whose certificate is kept, as the empty one was another card", () => {
+      expect(plan([card(2, 1, { certified: true })], empty.slice(0, 1))).toEqual(["create"]);
+      expect(plan([card(2, 1, { certified: true })], [empty[0]!, entry("d", 1)])).toEqual(["keep d"]);
     });
 
     it("gives each card its own entry, also after the first one is imported", () => {
