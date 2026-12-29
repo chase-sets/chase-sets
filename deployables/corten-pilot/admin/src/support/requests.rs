@@ -34,7 +34,7 @@ use crate::{
     api::{ApiError, Caller as ApiCaller, Method, segment},
     app::{Shared, read_failed, sign_in},
     auth::{Staff, SupportPlatformManage, Viewer},
-    text::Sup,
+    text::{Pilot, Sup},
 };
 
 const CONTEXT: &str = "platform-operations";
@@ -707,11 +707,6 @@ impl Detail {
         self.row.operator_policy.refund_cap.as_deref()
     }
 
-    /// The refund field's prefill: the latest offer's refund within the ceiling, else the ceiling.
-    pub fn refund_prefill(&self) -> Option<&str> {
-        self.row.operator_policy.refund_prefill.as_deref()
-    }
-
     /// The responsibility reasons an operator may choose for the request's flow.
     pub fn reasons(&self) -> &[Reason] {
         &self.row.operator_policy.responsibility_reasons
@@ -810,6 +805,9 @@ pub struct QueueScreen {
     /// A proposal's preview, and the proposal as it was filled in (after a preview or a refusal).
     pub remedy_preview: Option<RemedyPreview>,
     pub remedy_draft: Option<RemedyDraft>,
+    /// A refused case action, as it was filled in.
+    #[serde(skip)]
+    pub typed: Option<ActionForm>,
 }
 
 /// The marketplace's origin (`CHASE_SETS_MARKETPLACE_ORIGIN`), when configured.
@@ -857,6 +855,7 @@ struct Shown<'a> {
     escalation: Option<Escalation>,
     preview: Option<RemedyPreview>,
     draft: Option<RemedyDraft>,
+    typed: Option<ActionForm>,
 }
 
 async fn read_detail(caller: &ApiCaller<'_>, id: &str) -> Result<Detail, ApiError> {
@@ -937,6 +936,7 @@ async fn draw(
         marketplace: marketplace(),
         remedy_preview: shown.preview,
         remedy_draft: shown.draft,
+        typed: shown.typed,
     };
     let t: Sup = req.t();
     let title = match &screen.selected {
@@ -1053,6 +1053,12 @@ pub struct ActionForm {
 }
 
 impl ActionForm {
+    /// A decision that names an amount and is not a partial refund. A full refund or a return has its own
+    /// amount, so one typed beside it says two things.
+    fn mistakes_amount(&self) -> bool {
+        self.intent == "resolve" && self.resolution_type != "partial-refund" && !self.refund_amount.trim().is_empty()
+    }
+
     /// The API call an intent makes, and the action the sheet then reports; none for an intent
     /// admin-web does not know.
     fn call(&self, id: &str) -> Option<(String, Value, &'static str)> {
@@ -1199,14 +1205,21 @@ async fn act(
         };
         return draw(&req, &staff.viewer, &config, &headers, filters, shown, status).await;
     }
+    if form.mistakes_amount() {
+        let p: Pilot = req.t();
+        let refusal = Some(p.support_decision_amount_only_partial().to_owned());
+        let shown = Shown { selected: Some(id), refusal, typed: Some(form), ..Shown::default() };
+        return draw(&req, &staff.viewer, &config, &headers, filters, shown, StatusCode::UNPROCESSABLE_ENTITY).await;
+    }
     // admin-web does nothing for an intent it does not know.
     let Some((path, body, done)) = form.call(id) else { return req.redirect(&back(None, None)) };
     match caller.write::<Value>(caller.request(Method::POST, &path, CONTEXT).json(&body)).await {
         Ok((_, receipt)) => req.redirect(&back(Some(done), receipt.map(|r| r.param()))),
         Err(error) => match refused(&req, error) {
             Refused::Page(refusal, status) => {
-                // A refused proposal keeps what was filled in.
-                let shown = Shown { selected: Some(id), refusal: Some(refusal), draft, ..Shown::default() };
+                // What was filled in is kept.
+                let typed = (!proposing).then_some(form);
+                let shown = Shown { selected: Some(id), refusal: Some(refusal), draft, typed, ..Shown::default() };
                 draw(&req, &staff.viewer, &config, &headers, filters, shown, status).await
             }
             Refused::Answer(answer) => answer,

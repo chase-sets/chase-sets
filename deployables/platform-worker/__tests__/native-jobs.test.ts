@@ -777,8 +777,20 @@ describe("native scheduled jobs", () => {
     expect([names.length, values.length]).toEqual([8, 8]);
     const crate = "../../../bounded-contexts/catalog/features/source-observations/api/bulk-review-jobs-runner/src";
     const rollout = read(`${crate}/promotion/rollout.rs`);
-    const stops = [...new Set(rollout.match(/"CATALOG_INTEGRATION_[A-Z_]+"/gu))].map((name) => name.slice(1, -1));
-    expect(stops).toHaveLength(10);
+    // The names in the crate's own list of what stops a promotion. The file knows the stops of imports too.
+    const listed = (name: string) => new RegExp(`const ${name}: [^=]+= \\[([\\s\\S]*?)\\n\\];`, "u").exec(rollout)![1]!;
+    const games = [...listed("GAMES").matchAll(/"(CATALOG_INTEGRATION_[A-Z_]+)"/gu)].map((match) => match[1]!);
+    const entries = listed("SETTINGS")
+      .split(",")
+      .map((entry) => entry.trim());
+    const stops = entries.filter(Boolean).map((entry) => {
+      const game = /^GAMES\[(\d)\]\.1$/u.exec(entry);
+      if (game) return games[Number(game[1])]!;
+      return (
+        /^"/u.test(entry) ? entry : new RegExp(`const ${entry}: &str =\\s*("[^"]+")`, "u").exec(rollout)![1]!
+      ).slice(1, -1);
+    });
+    expect(new Set(stops).size).toBe(10);
     // One that is not set is given as empty, since the host refuses to start without it.
     const unset = {
       ...Object.fromEntries(stops.map((name) => [name, ""])),

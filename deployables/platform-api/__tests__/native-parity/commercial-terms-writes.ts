@@ -270,6 +270,16 @@ export async function across(bench: Bench) {
     await make(bench, `${path}: one that is not in force`, path, { ...body, status: "inactive" });
     await bench.sync();
   }
+  // A fee is changed by its own route only.
+  const fees = kinds(2_054).slice(2);
+  for (const [n, [path, body]] of fees.entries()) {
+    const made = await compare.same(`${path}: one for the other route`, 201, post(bench, path, body));
+    const [other, change] = fees[1 - n]!;
+    const wrong: AskOf = (side) =>
+      put(bench, `${other}/${made[side].json<Made>().id}`, { ...change, status: "inactive" });
+    for (const door of ["front", "back"] as const)
+      await refused(bench, `${other}: a document of the other fee, ${door}`, wrong, unmade, door);
+  }
   const [[, scheduled], [, agreed]] = kinds(2_052);
   const { shippingAllowancePercentageBps: _, ...without } = agreed;
   await make(bench, "an agreement without an allowance", allAgreements, without);
