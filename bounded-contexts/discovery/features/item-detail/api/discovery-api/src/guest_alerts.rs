@@ -14,7 +14,7 @@ use chase_sets_event_store::{Pool, create_id};
 use chase_sets_projection_runner::{js, time};
 use discovery_seller_overlay::{collation::EnglishOfferCollation, projection::OfferCollation};
 use http::StatusCode;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const NO_GUEST: &str =
@@ -202,6 +202,7 @@ mod tests {
     use super::*;
     use chase_sets_api_mounts::{Body, Commits, Params, Query};
     use http::{HeaderMap, HeaderValue};
+    use serde_json::json;
 
     #[test]
     fn an_address_is_the_first_one_named() {
