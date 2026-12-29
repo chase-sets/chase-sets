@@ -1,9 +1,12 @@
 # Commercial Terms API
 
-Ten reads of the fees sellers and buyers pay, for the staff who set them, and one anyone may read, for the
+Ten reads of the fees sellers and buyers pay, for the staff who set them, and one anyone may read. Beside them
+the eight changes staff make to those fees, and what a sale would cost. They are for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `commercial-terms`. Both read the
-same tables, so requests may be split between them. Nothing here writes.
+same tables and write the same events, so requests may be split between them.
+`PLATFORM_API_NATIVE_EXCEPT` hands single routes back, such as
+`POST /api/commercial-terms/schedules`.
 
 | Route | Handler |
 | --- | --- |
@@ -18,19 +21,49 @@ same tables, so requests may be split between them. Nothing here writes.
 | `GET /api/commercial-terms/authenticity-fee` | `fees.rs` |
 | `GET /api/commercial-terms/authenticity-fee/{id}` | `fees.rs` |
 | `GET /api/public/commercial-terms/marketplace-sales-fee-schedule` | `fees.rs` |
+| `POST /api/commercial-terms/schedules` | `terms.rs` |
+| `PUT /api/commercial-terms/schedules/{id}` | `terms.rs` |
+| `POST /api/commercial-terms/agreements` | `terms.rs` |
+| `PUT /api/commercial-terms/agreements/{id}` | `terms.rs` |
+| `POST /api/commercial-terms/checkout-processing-fee` | `fee_changes.rs` |
+| `PUT /api/commercial-terms/checkout-processing-fee/{id}` | `fee_changes.rs` |
+| `POST /api/commercial-terms/authenticity-fee` | `fee_changes.rs` |
+| `PUT /api/commercial-terms/authenticity-fee/{id}` | `fee_changes.rs` |
+| `POST /api/commercial-terms/resolutions/preview` | `preview.rs` |
 
-These are all the reads the context has. The host relays the writes: `POST` and `PUT` of schedules,
-agreements and the two policies, and `POST /resolutions/preview`.
+These are all the routes the context has. A test reads the TypeScript routes and fails when one is not here.
 
 [`native-public-fee-windows`](../../../../support/runtime-support/native-public-fee-windows) reads the
 stored text of a policy and holds what each was at launch.
 
-## Who may read what
+## Who may do what
 
-1. Every route but the public one needs `commercial-terms.view`, which only staff have.
+1. Every read but the public one needs `commercial-terms.view`, and so does asking what a sale would cost. A
+   change needs `commercial-terms.manage`, and one to an agreement `commercial-terms.agreements.manage`. Only
+   staff have any of them.
 2. `GET /agreements` tells those of the caller's own account. One agreement, the home and the accounts
    to choose from are told whichever account they are of.
 3. The public route tells the fee in force, its document and since when, and nothing else.
+4. What a sale would cost is told for the caller's own account. A platform administrator who signed in may name
+   another.
+
+## How a fee is changed
+
+1. A document is made with an id of its own, or changed whole: what the body leaves out is not kept from before.
+   Only the account type of a schedule and the account of an agreement stay what they were.
+2. No two documents in force may be of one policy at one time. Of a schedule or an agreement that is asked of the
+   table and of a history that all documents of its policy share. That history gains an event together with the
+   document's own, in one transaction, so two changes at once cannot both miss each other. When another writer
+   was first, the change is decided again, five times at most.
+3. The checkout fee and the authenticity fee have no such history. Their changes ask the table.
+4. A schedule or an agreement from before policies were documents has events of its own kind. It is changed like
+   any other, and its next event is of the new kind.
+5. There is no key to send with a change. Whoever lost the answer looks at the list, or sends the same again:
+   making a schedule or an agreement twice is refused, because the first one holds at that time.
+6. Texts of times are stored as they were given.
+7. The answer to a new schedule tells what `previewAmount` would cost the caller's account, or null where that
+   cannot be told. By then the schedule is stored.
+8. Every refusal is 400 `validation_failed` with its reason. A body that is no JSON is 500, as in the TypeScript.
 
 ## Database access
 
@@ -41,6 +74,12 @@ The host reads `DATABASE_URL_COMMERCIAL_TERMS`, besides what every context needs
    `commercial_terms_account_pages`.
 2. `event_projection_blocked_streams`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
+
+For the changes it needs besides:
+
+1. `SELECT` and `INSERT` on `event_store_events`, and `SELECT`, `INSERT` and `UPDATE` on
+   `event_store_streams`.
+2. `USAGE` on the sequence `event_store_events_global_position_seq`.
 
 ## What it refuses and what it keeps
 

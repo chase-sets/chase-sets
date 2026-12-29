@@ -3,9 +3,10 @@ import type { JsonValue } from "@chase-sets/primitives/json";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresEventStore, type PgPoolClient } from "@chase-sets/event-core-postgres";
 import { atOnce, everyCaller, type Bench } from "./bench";
-import { accounts, id } from "./callers";
+import { accounts, id, insert } from "./callers";
 import { holding, trap, until, type Caught } from "./collections-failures";
 import {
+  accountRows,
   agreements,
   authenticityValue,
   checkoutValue,
@@ -96,7 +97,10 @@ const meets = {
 
 /** What cannot be made or changed stores nothing, and says why in the same words. */
 export async function refusals(bench: Bench) {
-  const { compare } = bench;
+  const { compare, databases } = bench;
+  await everywhere(bench, "DELETE FROM commercial_terms_account_pages");
+  for (const side of sides)
+    for (const row of accountRows) await insert(databases.on(side, context), "commercial_terms_account_pages", row);
   const before = await stored(bench);
   const noText = { toString: 1 };
   /** For every one of them. */
@@ -200,8 +204,10 @@ export async function refusals(bench: Bench) {
     }
     // Nothing is known of these but their rows.
     await refused(bench, `${path} without a history`, put(bench, documents[path]!, body), unmade);
-    for (const none of ["none", "%00", "%F0%9F%90%89", schedules.held.toLowerCase()])
+    for (const none of ["none", "%F0%9F%90%89", schedules.held.toLowerCase()])
       await compare.same(`${path}: no such one as ${none}`, 400, put(bench, `${path}/${none}`, body));
+    // The native host leaves a path with a zero to the TypeScript API.
+    await compare.same(`${path}: a zero`, 400, put(bench, `${path}/%00`, body), { relayed: true });
   }
   const [[, scheduled], [, agreed]] = kinds(2_040);
   for (const one of [schedules.odd, schedules.untyped, schedules.bare, id("cag", agreements.running)])
@@ -224,15 +230,24 @@ export async function across(bench: Bench) {
     };
     const ended = { ...body, status: "inactive", effectiveUntil: null };
     if (path === allSchedules || path === allAgreements) {
-      // Its history has it already, the table does not.
+      // Its history has it already, the table does not, and only what the table has is changed.
+      const none = path === allSchedules ? "Schedule not found." : "Agreement not found.";
       for (const door of ["front", "back"] as const) {
         await refused(bench, `${path}: made again, ${door}`, post(bench, path, body), meets[path], door);
-        await version(`${path}: changed to what it is, ${door}`, change(body), door === "front" ? 2 : 3, door);
+        await refused(bench, `${path}: changed too early, ${door}`, change(body), none, door);
       }
+      await bench.sync();
+      for (const door of ["front", "back"] as const)
+        await version(`${path}: changed to what it is, ${door}`, change(body), door === "front" ? 2 : 3, door);
       await version(`${path}: ended behind`, change(ended), 4, "back");
+      // The table still has it in force.
+      await refused(bench, `${path}: made in its place too early`, post(bench, path, body), meets[path]);
+      await bench.sync();
       const next = await make(bench, `${path}: made in its place`, path, body);
       await refused(bench, `${path}: begun again beside it`, change(body), meets[path]);
+      await bench.sync();
       await version(`${path}: the other one ended`, next(ended), 2);
+      await bench.sync();
       await version(`${path}: begun again`, change(body), 5);
     } else {
       await version(`${path}: changed behind`, change(body), 2, "back");
@@ -253,7 +268,7 @@ export async function across(bench: Bench) {
   const [[, scheduled], [, agreed]] = kinds(2_052);
   const { shippingAllowancePercentageBps: _, ...without } = agreed;
   await make(bench, "an agreement without an allowance", allAgreements, without);
-  const odd = { ...scheduled, ...during(2_053), more: 1, label: " \u{1f409} \"\\ \u2028é ", effectiveUntil: " \t" };
+  const odd = { ...scheduled, ...during(2_053), status: "inactive", more: 1, label: " \u{1f409} \"\\ \u2028é ", effectiveUntil: " \t" };
   await make(bench, "a schedule of odd words", allSchedules, { ...odd, effectiveFrom: "2053-06-01 12:00:00.25+0530" });
   for (const [amount, name] of [
     ["100", "an example"],
@@ -366,7 +381,6 @@ export async function limits(bench: Bench) {
     "2071-03-01 10:00:00.123456Z",
     "2071-04-01T10:00:00,5+02",
     "2071-05-01T24:00:00Z",
-    "+002071-06-01T00:00:00Z",
     "2071-07-01T00:00:00-0330",
   ].entries()) {
     const ask = post(bench, allSchedules, { ...body, effectiveFrom: from, effectiveUntil: `2071-${String(n + 1).padStart(2, "0")}-20` });
@@ -375,6 +389,9 @@ export async function limits(bench: Bench) {
     compare.note(`from ${from}`, ["201,201", "400,400"].includes(is) ? null : `${is}: ${typescript.text} | ${native.text}`);
     compare.note(`from ${from}`, compare.twins.difference(typescript.text, native.text));
   }
+  // Each has its own words for a time that only JavaScript reads.
+  for (const from of ["+002071-06-01T00:00:00Z", "2071", "June 1, 2071"])
+    for (const side of sides) await compare.alone(`from ${from}`, side, post(bench, allSchedules, { ...body, effectiveFrom: from }), "front", 400);
 }
 
 /** What a sale would cost. */
