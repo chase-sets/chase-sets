@@ -139,11 +139,11 @@ The last two leave a case with a remedy alone, and one whose remedy support is
 still deciding on: its refund goes with the remedy.
 
 A default resolution that refunds gives back what the buyer paid for the order,
-its share of the checkout fee included, when every item is affected. For some of
-the items, and for a return because the buyer changed their mind, it gives back
-those items and their share of the sales tax. It is never more than what is left to
-refund, and where nothing is left the case goes to support. The amounts come
-from `support_order_refund_sources` and `support_order_refund_payments`, which the
+its share of the checkout fee included, when every item is affected or the case
+names none. For some of the items, and for a return because the buyer changed their
+mind, it gives back those items and their share of the sales tax. It is never more
+than what is left to refund, and where nothing is left the case goes to support. The
+amounts come from `support_order_refund_sources` and `support_order_refund_payments`, which the
 TypeScript group `support-order-refund-source-projection` writes:
 
 - while that group's rows can miss an amount, or the order's or its payment's

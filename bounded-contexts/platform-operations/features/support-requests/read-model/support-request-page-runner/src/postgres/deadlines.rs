@@ -443,6 +443,32 @@ mod tests {
         assert!(reads.contains(
             "[orderId, \"platform-operations\", orderRefundSourceProjection, orderRefundSourceCheckpointKeys]"
         ));
+        // What `refund_basis` makes of the row.
+        let (_, answer) = reads.split_once("  const row = result.rows[0];\n").unwrap();
+        assert_eq!(
+            answer,
+            r#"  if (!row) throw new Error("The order refund read returned no row.");
+  if (row.refund_unknown) return "unknown";
+  if (
+    !row.line_ids?.length ||
+    row.item_subtotal_amount === null ||
+    row.sales_tax_amount === null ||
+    row.taxable_amount === null ||
+    row.paid_amount === null ||
+    row.refunded_amount === null
+  )
+    return null;
+  return {
+    lineIds: row.line_ids,
+    itemSubtotalAmount: row.item_subtotal_amount,
+    salesTaxAmount: row.sales_tax_amount,
+    taxableAmount: row.taxable_amount,
+    paidAmount: row.paid_amount,
+    refundedAmount: row.refunded_amount,
+  };
+}
+"#
+        );
         let graph = include_str!("../../../../../../tests/worker-graph.contract.json");
         for key in REFUND_CHECKPOINTS {
             assert!(key.starts_with(REFUND_SOURCE));
