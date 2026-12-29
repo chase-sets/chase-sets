@@ -39654,7 +39654,8 @@ async fn a_write_that_answers_with_its_page_keeps_the_layout_it_was_sent_from() 
     let cases = [
         (get("/search?q=partial", Some("watcher")), post(BULK, "watcher", bulk, true), "Card 3: No listings are available."),
         (get("/sign-in", None), post_signed_out("/sign-in", password), r#"role="alert""#),
-        (get(SELL_LIST_PAGE, None), post_signed_out(SELL_LIST_PAGE, "intent=not-one"), "<main"),
+        // An error page.
+        (get(SELL_LIST_PAGE, None), post_signed_out(SELL_LIST_PAGE, "intent=not-one"), "This request could not be completed."),
     ];
     for (mut page, mut write, says) in cases {
         let path = page.uri().path().to_owned();
