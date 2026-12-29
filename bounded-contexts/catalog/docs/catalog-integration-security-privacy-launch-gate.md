@@ -9,12 +9,12 @@ Paths without a folder are under `bounded-contexts/catalog/features/source-obser
 | Rule | Test |
 | --- | --- |
 | The permission guard answers 401 without an actor and 403 without the action's permission. Every destructive action needs `catalog.manage`. | `api/admin/admin-control-plane-rbac.test.ts` |
-| The write routes refuse an actor who can only view. | `api/route-modules/route-review-controls.test.ts` |
+| The write routes listed in the test refuse an actor who can only view. | `api/route-modules/route-review-controls.test.ts` |
 | Every workbench write is declared with `catalog.manage`, an idempotency key and a Catalog Admin API route. The writes that ask for confirmation are listed. | `api/admin/primary-workbench-admin-contracts.test.ts` |
 | A stopped provider unit refuses imports, promotion, reapply and replay. | `api/runtime-provider-integration-jobs.test.ts`, `api/runtime-rollout-unit-enforcement.test.ts` |
 | Every provider data class declares a retention, redaction, access, export and logging policy. Redaction removes credentials, seller facts, personal data and commerce values. | `api/governance/catalog-integration-data-governance.test.ts` |
-| The audit evidence format covers the high-impact events and redacts what it holds. | `api/governance/catalog-integration-audit-evidence.test.ts` |
-| The real-provider proof packet refuses raw payloads, full URLs and provider labels. | `tests/catalog-integration-real-provider-proof.test.ts` |
+| The audit evidence format covers the high-impact events and redacts secrets, seller facts and commerce values. | `api/governance/catalog-integration-audit-evidence.test.ts` |
+| The real-provider proof packet leaves out raw payloads, full URLs and provider labels. | `tests/catalog-integration-real-provider-proof.test.ts` |
 | Retired admin pages and their anchors stay removed. | `bounded-contexts/catalog/tests/catalog-current-page-retirement.test.ts` |
 | An unsupported deploy skew names the fallbacks it forbids. | `api/admin/primary-workbench-admin-contracts.test.ts` |
 | The one-time reset stays retired, and its archived production NOT RUN record is unchanged. | `scripts/check-structure/catalog-integration-security-privacy-launch-gate.test.mjs` |
