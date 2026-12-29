@@ -594,7 +594,9 @@ mod tests {
             (Stop::Reserved(vec![]), 503, CHANGING),
             (Stop::Overtaken(OVERTAKEN.into()), 503, CHANGING),
             (
-                Stop::Overtaken("Owner predicate write pending original terminal settlement.".into()),
+                Stop::Overtaken(
+                    "Owner predicate write pending original terminal settlement.".into(),
+                ),
                 503,
                 CHANGING,
             ),
