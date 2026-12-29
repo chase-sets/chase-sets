@@ -1,6 +1,7 @@
 //! Loads and plans the pages of `round-inputs-native-parity.db.test.ts` from its
 //! marked loopback database. The first line in names the logins; every other
-//! line in is a page, and each line out its rounds or why it has none.
+//! line in is a page, and each line out its rounds or why it has none. A page that
+//! names a seller's stock is answered with what each item would be listed at.
 //! Connection fields are never written out.
 
 use std::{
@@ -14,7 +15,8 @@ use std::{
 use chase_sets_pricing_economics_resolver::postgres::TERMS;
 use chase_sets_pricing_repricing_round_inputs::{
     Product,
-    postgres::{INVENTORY, Loaded, Policy, load},
+    opening::Stock,
+    postgres::{INVENTORY, Loaded, Policy, load, opening_prices},
     private_curve::Policies,
 };
 use chase_sets_pricing_repricing_round_planner::plan_round;
@@ -70,12 +72,22 @@ impl Login {
     }
 }
 
+/// A seller's stock that is not listed.
+#[derive(Deserialize)]
+struct Unlisted {
+    seller: String,
+    stock: Vec<Stock>,
+}
+
 /// A page to load in a transaction of Pricing's.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Page {
     captured_at: String,
+    #[serde(default)]
     products: Vec<Product>,
+    #[serde(default)]
+    opening: Option<Unlisted>,
     policy: Policy,
     /// What the curves of a seller's own market are built by.
     private: Policies,
@@ -109,6 +121,14 @@ impl Job for Page {
 
     async fn run(&self, handler: &mut Handler<'_>, _: &()) -> Result<bool, Error> {
         let at = &self.captured_at;
+        if let Some(Unlisted { seller, stock }) = &self.opening {
+            let own = opening_prices(handler, seller, stock, at, &self.policy, &self.private);
+            self.answer.replace(match own.await? {
+                Ok(prices) => json!({ "prices": prices }),
+                Err(code) => json!({ "withheld": code }),
+            });
+            return Ok(true);
+        }
         let rounds = load(handler, &self.products, at, &self.policy, &self.private).await?;
         let answer = rounds.iter().map(|own| self.planned(own)).collect();
         self.answer.replace(answer);

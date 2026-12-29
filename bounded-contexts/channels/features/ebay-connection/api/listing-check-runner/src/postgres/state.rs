@@ -29,14 +29,14 @@ pub(crate) const LINK_VERSION: &str = "SELECT max(stream_version) AS version,
      FROM event_store_events WHERE stream_id=$1";
 
 /// The last check that was committed.
-pub(crate) struct Head {
+pub struct Head {
     pub version: i64,
     pub scan: Scan,
 }
 
 /// The seller's current setup and last listing check, whose binding and Connection stay
 /// locked until the transaction ends.
-pub(crate) struct State {
+pub struct State {
     pub scope: Scope,
     /// The seller lets Chase Sets read the listings made outside the Inventory API.
     pub census: bool,
@@ -74,7 +74,7 @@ pub(crate) fn fence(
 }
 
 /// Reads all of it. A refusal is in the words the seller is told.
-pub(crate) async fn read(
+pub async fn read(
     pass: &Pass<'_, '_>,
     handler: &Handler<'_>,
     account: &str,

@@ -3120,7 +3120,7 @@ fn job_setting(s: &str) -> Option<String> {
     if let Some(i) = jobs::MERCHANT.iter().position(|name| *name == s) {
         return Some(MERCHANT[i].into());
     }
-    if s == jobs::EBAY_ENVIRONMENT {
+    if s == jobs::EBAY_ENVIRONMENT || s == jobs::LISTING_LABELS {
         return Some("off".into());
     }
     if s == jobs::EBAY_KEYRING {
@@ -3243,8 +3243,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_channels_ebay_credential_refresh_runner::postgres as ebay_credentials;
     use chase_sets_channels_ebay_deletion_consumer_runner::postgres as ebay_deletions;
     use chase_sets_channels_ebay_listing_check_runner::postgres as ebay_listings;
+    use chase_sets_channels_ebay_listing_label_runner::postgres as ebay_labels;
     use chase_sets_channels_ebay_orders_runner::postgres as ebay_orders;
     use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
+    use chase_sets_channels_ebay_setup_check_runner::postgres as ebay_setups;
     use chase_sets_channels_live_export_snapshot_runner::postgres as live_exports;
     use chase_sets_channels_observation_retry_runner::postgres::due as order_observations;
     use chase_sets_channels_outbound_operations_runner::postgres::pass as channel_outbound;
@@ -3261,16 +3263,19 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
     use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
     use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as sweeps;
+    use chase_sets_marketplace_unlisted_stock_runner::postgres as unlisted_stock;
     use chase_sets_ordering_payment_deadline_runner::postgres as payment_deadlines;
     use chase_sets_payments_payment_outcome_runner::postgres as payments;
     use chase_sets_payments_refund_effect_runner::postgres as refund_effects;
     use chase_sets_payments_wallet_funding_outcome_runner::postgres as wallet_fundings;
     use chase_sets_platform_operations_cohort_sweep_runner::postgres as cohorts;
     use chase_sets_platform_operations_gmv_runner::postgres as gmv;
+    use chase_sets_pricing_bulk_reprice_jobs_runner::postgres as bulk_reprices;
     use chase_sets_pricing_forecast_ledger_runner::postgres as forecasts;
     use chase_sets_pricing_market_estimate_runner::postgres as market_estimates;
     use chase_sets_pricing_market_rollups_runner::postgres as market_rollups;
     use chase_sets_pricing_recommendation_jobs_runner::postgres as recommendations;
+    use chase_sets_pricing_repricing_dry_run_jobs_runner::postgres as dry_runs;
     use chase_sets_pricing_repricing_evaluation_jobs_runner::postgres as repricing_rounds;
     use chase_sets_pricing_repricing_evaluation_runner::postgres as evaluations;
     use chase_sets_pricing_repricing_signal_runner::postgres as repricing;
@@ -3317,6 +3322,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <managed_offers::ManagedOfferRecovery as Job>::SCHEDULE.name,
                 "marketplace.managed-offer-recovery.run"
+            ),
+            (
+                unlisted_stock::UnlistedStock::SCHEDULE.name,
+                "marketplace.unlisted-stock-work.run"
             ),
             (
                 <wallets::SpendHolds as Job>::SCHEDULE.name,
@@ -3385,6 +3394,14 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <repricing_rounds::Evaluations as Lane>::SCHEDULE.name,
                 "job:pricing.repricing-evaluation-jobs.lane-1.run"
+            ),
+            (
+                <bulk_reprices::BulkReprices as Lane>::SCHEDULE.name,
+                "job:pricing.bulk-reprice-jobs.lane-1.run"
+            ),
+            (
+                <dry_runs::DryRuns as Lane>::SCHEDULE.name,
+                "job:pricing.repricing-dry-run-jobs.lane-1.run"
             ),
             (
                 <feedback::AttentionDigest as Job>::SCHEDULE.name,
@@ -3479,6 +3496,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "channels.ebay-credential-refresh.run"
             ),
             (
+                ebay_setups::SetupCheck::SCHEDULE.name,
+                "channels.ebay-seller-setup-reconciliation.run"
+            ),
+            (
                 ebay_deletions::DeletionConsumer::SCHEDULE.name,
                 "channels.ebay-account-deletion-consumer.run"
             ),
@@ -3493,6 +3514,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 ebay_listings::ListingChecks::SCHEDULE.name,
                 "job:channels.ebay-listing-checks.lane-1.run"
+            ),
+            (
+                ebay_labels::ListingLabels::SCHEDULE.name,
+                "job:channels.ebay-listing-labels.lane-1.run"
             ),
             (
                 sku_rematch::ChannelSkuRematch::SCHEDULE.name,
@@ -3906,17 +3931,50 @@ fn only_the_jobs_that_work_with_ebay_come_with_the_application_and_the_keyring()
         let gone = names.iter().map(|name| (name.as_str(), None));
         job_config(&gone.chain(more.iter().copied()).collect::<Vec<_>>())
     };
-    for one in &off {
-        assert!(without(one, &[]).unwrap().ebay.is_some());
+    let labels = (jobs::LISTING_LABELS, None);
+    for (job, one) in jobs::SELLING.iter().zip(&off) {
+        let more = if *job == jobs::LABELLING {
+            &[labels][..]
+        } else {
+            &[]
+        };
+        assert!(without(one, more).unwrap().ebay.is_some());
     }
     let all = off.concat();
     let (environment, ring) = ((jobs::EBAY_ENVIRONMENT, None), (jobs::EBAY_KEYRING, None));
-    for left in [&[][..], &[environment], &[ring]] {
+    for left in [
+        &[labels][..],
+        &[labels, environment],
+        &[labels, ring],
+        &[environment, ring],
+    ] {
         assert!(without(&all, left).is_none());
     }
-    assert!(without(&all, &[environment, ring]).unwrap().ebay.is_none());
+    let none = [labels, environment, ring];
+    assert!(without(&all, &none).unwrap().ebay.is_none());
     let one = (id, Some("fixture-client"));
-    assert!(without(&all, &[environment, ring, one]).is_none());
+    assert!(without(&all, &[labels, environment, ring, one]).is_none());
+}
+
+#[test]
+fn only_the_job_that_sends_labels_comes_with_whether_sellers_may_ask() {
+    assert!(jobs::SELLING.contains(&jobs::LABELLING));
+    let said = |text| job_config(&[(jobs::LISTING_LABELS, text)])?.listing_labels;
+    assert_eq!(
+        (said(Some("on")), said(Some("off"))),
+        (Some(true), Some(false))
+    );
+    for bad in [None, Some(""), Some("true"), Some("On")] {
+        assert!(
+            job_config(&[(jobs::LISTING_LABELS, bad)]).is_none(),
+            "{bad:?}"
+        );
+    }
+    let settings = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::LABELLING, s));
+    let mut edits: Vec<_> = settings.iter().map(|name| (name.as_str(), None)).collect();
+    assert!(job_config(&edits).is_none());
+    edits.push((jobs::LISTING_LABELS, None));
+    assert_eq!(job_config(&edits).unwrap().listing_labels, None);
 }
 
 #[test]
