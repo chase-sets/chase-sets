@@ -505,11 +505,14 @@ pub struct AttentionCoverage {
     pub import_job: KindCoverage,
     pub alias_candidate: KindCoverage,
     pub stale_scope_sync: KindCoverage,
+    /// None from an API that does not count this kind yet, as while a release rolls out.
+    #[serde(default)]
+    pub missing_required_field: Option<KindCoverage>,
 }
 
 impl AttentionCoverage {
     /// Each kind with its coverage, in the queue's order (`CATALOG_ATTENTION_ITEM_KINDS`).
-    pub fn kinds(&self) -> [(AttentionKind, &KindCoverage); 6] {
+    pub fn kinds(&self) -> impl Iterator<Item = (AttentionKind, &KindCoverage)> {
         [
             (AttentionKind::UnmappedScope, &self.unmapped_scope),
             (AttentionKind::MergeConflict, &self.merge_conflict),
@@ -518,6 +521,8 @@ impl AttentionCoverage {
             (AttentionKind::AliasCandidate, &self.alias_candidate),
             (AttentionKind::StaleScopeSync, &self.stale_scope_sync),
         ]
+        .into_iter()
+        .chain(self.missing_required_field.iter().map(|c| (AttentionKind::MissingRequiredField, c)))
     }
 }
 
@@ -606,6 +611,7 @@ pub enum AttentionKind {
     ImportJob,
     AliasCandidate,
     StaleScopeSync,
+    MissingRequiredField,
 }
 
 impl AttentionKind {
@@ -618,6 +624,7 @@ impl AttentionKind {
             AttentionKind::ImportJob,
             AttentionKind::AliasCandidate,
             AttentionKind::StaleScopeSync,
+            AttentionKind::MissingRequiredField,
         ]
         .into_iter()
         .find(|kind| kind.as_str() == text)
@@ -632,6 +639,7 @@ impl AttentionKind {
             AttentionKind::ImportJob => "import-job",
             AttentionKind::AliasCandidate => "alias-candidate",
             AttentionKind::StaleScopeSync => "stale-scope-sync",
+            AttentionKind::MissingRequiredField => "missing-required-field",
         }
     }
 }

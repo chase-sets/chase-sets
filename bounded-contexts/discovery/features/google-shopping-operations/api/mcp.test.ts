@@ -363,6 +363,8 @@ describe("Google Shopping MCP", () => {
     [fullSync, { batchSize: "25" }],
     [fullSync, { batchSize: 0 }],
     [maintenance, { refreshWindowDays: -1 }],
+    [maintenance, { refreshWindowDays: 101_000_000 }],
+    [listRows, { refreshWindowDays: 101_000_000 }],
     [listRows, { filter: "unrecognized" }],
     [listRows, { limit: 1.5 }],
     [getJob, { jobId: "" }],

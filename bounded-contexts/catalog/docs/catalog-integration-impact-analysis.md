@@ -53,6 +53,8 @@ Rollback and deprecation are blocked while same-provider import, reapply, or pro
 
 The typed Admin read model is `CatalogAdminRollbackRetirementImpactSummaryReadModel`, exposed by `/api/catalog/source-observations/provider-profiles/:providerKey/:profileVersion/lifecycle-impact?operation=activation|rollback|deprecate|retire`.
 
+Several profiles of a provider can carry the same version. A request under `/provider-profiles/:providerKey/:profileVersion` then names its profile with `profileKey` or `ingestionUnitKey` in the query, and is refused with 409 `profile_version_ambiguous` when it names neither. The Admin page's commands always name the profile they show.
+
 ## Samples And Large Scopes
 
 Impact APIs return complete counts and bounded samples. Samples default to small keyset-style slices and are capped so high-volume providers do not force the Admin UI to page through every affected Source Observation or Catalog Item before confirmation.

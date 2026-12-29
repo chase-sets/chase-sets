@@ -207,11 +207,12 @@ export function createTcgplayerOrderRuntime(deps: Dependencies) {
           [connectionId, owner, claimed.revision, page.nextCursor],
         );
       });
+      // `sequence` alone would name the text the query returns, and text puts 100 before 99.
       const pending = await deps.db.query<Observation>(
         `SELECT provider_event_id,account_id,record,state,revision::text,received_at,sequence::text,line_outcomes,
           sale_started,sale_targets
         FROM channel_order_observations WHERE connection_id=$1 AND state IN ('pending','processing','gap')
-        ORDER BY attempted_at,sequence LIMIT 100`,
+        ORDER BY attempted_at,channel_order_observations.sequence LIMIT 100`,
         [connectionId],
       );
       const threshold = await deps.backdatingAttentionAfterMs();
@@ -301,7 +302,7 @@ async function readHistoryRule(
   }>(
     `SELECT pull_id,sequence::text,record,line_outcomes,sale_started FROM channel_order_observations
      WHERE account_id=$1 AND connection_id=$2 AND order_reference=$3 AND provider_event_id<>$4
-     ORDER BY (pull_id=$5) DESC NULLS LAST,sequence DESC LIMIT $6`,
+     ORDER BY (pull_id=$5) DESC NULLS LAST,channel_order_observations.sequence DESC LIMIT $6`,
     [
       accountId,
       connectionId,

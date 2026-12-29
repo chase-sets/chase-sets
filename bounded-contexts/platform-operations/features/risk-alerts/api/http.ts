@@ -1,7 +1,12 @@
 import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
-import { OPERATOR_ACTION_ID_HEADER, readOperatorActionId } from "../../../support/runtime-support/operator-action";
+import {
+  OPERATOR_ACTION_ID_HEADER,
+  OPERATOR_ACTION_SEEN_HEADER,
+  readOperatorActionId,
+  readSeenAction,
+} from "../../../support/runtime-support/operator-action";
 import { RiskAlertActionRejectedError, type RiskAlertAction, type RiskAlertActionRejectionCode } from "./contracts";
 import type { RiskAlertServices } from "./runtime";
 
@@ -63,6 +68,20 @@ function rejectionMessage(code: RiskAlertActionRejectionCode): string {
       return t("experience.api.risk.alert.action.rejected.noteTooLong");
     case "action-id-reused":
       return t("experience.api.risk.alert.action.rejected.actionIdReused");
+    case "action-outdated":
+      return t("experience.api.risk.alert.action.rejected.actionOutdated");
+  }
+}
+
+/** Each refusal's error code and status. The page tells an outdated one with who took the latest action. */
+function rejectionAnswer(code: RiskAlertActionRejectionCode) {
+  switch (code) {
+    case "alert-not-found":
+      return { code: "not_found", status: 404 } as const;
+    case "action-outdated":
+      return { code: "action_outdated", status: 409 } as const;
+    default:
+      return { code: "validation_failed", status: 400 } as const;
   }
 }
 
@@ -107,7 +126,8 @@ export function createRiskAlertRoutes(services: RiskAlertServices) {
     try {
       const { action, note } = normalizeActionBody(await c.req.json<unknown>().catch(() => null));
       const actionId = readOperatorActionId(c.req.header(OPERATOR_ACTION_ID_HEADER), "raa");
-      if (actionId === null) throw new RiskAlertActionRejectedError("invalid-request");
+      const seen = readSeenAction(c.req.header(OPERATOR_ACTION_SEEN_HEADER));
+      if (actionId === null || seen === null) throw new RiskAlertActionRejectedError("invalid-request");
       if (
         action === "request-manual-payout-review" &&
         !access.actor.permissions.includes("payout-review-holds.manage")
@@ -129,6 +149,7 @@ export function createRiskAlertRoutes(services: RiskAlertServices) {
       const result = await services.recordRiskAlertAction(
         {
           actionId,
+          seen,
           alertId: c.req.param("alertId"),
           action,
           note,
@@ -140,17 +161,8 @@ export function createRiskAlertRoutes(services: RiskAlertServices) {
       return c.json({ id: result.actionId, recordedAt: result.recordedAt });
     } catch (error) {
       if (error instanceof RiskAlertActionRejectedError) {
-        const notFound = error.code === "alert-not-found";
-        return c.json(
-          {
-            error: {
-              code: notFound ? "not_found" : "validation_failed",
-              reason: error.code,
-              message: rejectionMessage(error.code),
-            },
-          },
-          notFound ? 404 : 400,
-        );
+        const { code, status } = rejectionAnswer(error.code);
+        return c.json({ error: { code, reason: error.code, message: rejectionMessage(error.code) } }, status);
       }
       if (isConcurrencyConflict(error)) {
         return c.json(

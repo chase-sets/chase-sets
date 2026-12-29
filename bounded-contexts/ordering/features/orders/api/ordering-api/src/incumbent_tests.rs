@@ -108,7 +108,7 @@ fn the_typescript_is_the_one_this_follows() {
             QUERIES,
             "const baseOrderSelect",
             "\nexport async function hasOrderForSource(",
-            0xfb81_0f1a_28ac_8c9f,
+            0x71a7_dba0_64ce_f4c9,
         ),
         (
             CAPACITY,

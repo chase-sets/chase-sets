@@ -23,7 +23,10 @@ and quarantine. Each fact does what
    queue a recompute first. A removed draft's pages are deleted.
 3. A blueprint, category, field or reference record fact finds the items that
    name it (a record also through records related to it, four levels deep),
-   queues their recompute and refreshes their pages from their rows.
+   queues their recompute and refreshes their pages from their rows. It skips
+   an item without a page: that item's creation is still ahead in this
+   replay, and queues its recompute and writes its pages. A rebuild meets
+   these facts first, while `catalog_items` may already hold every item.
 4. A display template fact only queues every item's recompute.
 
 A refresh resolves each item's display identity (`src/identity.rs`: the best

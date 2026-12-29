@@ -6,7 +6,7 @@ type EventStoreErrorLike = Readonly<{
   message: string;
 }>;
 
-function isDomainError(error: unknown): error is Error {
+export function isDomainError(error: unknown): error is Error {
   return error instanceof Error && typeof error.name === "string" && error.name.endsWith("DomainError");
 }
 

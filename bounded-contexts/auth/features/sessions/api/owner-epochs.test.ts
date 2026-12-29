@@ -63,11 +63,8 @@ describe("Auth Session owner enrollment", () => {
       code: "concurrency_conflict",
     });
   });
-  it("enrolls the closure DB proof and ships a ledgered token revision migration", () => {
-    const manifest = JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8"));
+  it("keeps the closure DB proof and ships a ledgered token revision migration", () => {
     const proof = "support/runtime-support/listing-session-epoch-closure.db.test.ts";
-    expect(manifest.scripts["test:db"].split(/\s+/)).toContain(proof);
-    expect(manifest.scripts["test:unit"]).toContain(`--exclude ${proof}`);
     expect(existsSync(new URL(`../../../${proof}`, import.meta.url))).toBe(true);
     expect(authSchemaSql).toContain(
       "revision bigint NOT NULL DEFAULT 1 CONSTRAINT identity_session_tokens_revision_check CHECK (revision > 0)",

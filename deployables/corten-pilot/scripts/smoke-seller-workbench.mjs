@@ -890,6 +890,9 @@ async function panels(width, theme) {
     ["create", "lister", "/account/listings/new"],
     ["create-retired", "lister", "/account/listings/new?catalogItemId=cat_retired", "Withdrawn Promo"],
     ["create-photos", "lister", create + "inv_bare", "Photos needed"],
+    ["create-stock", "lister", create + "inv_card"],
+    ["create-stock-photos", "lister", create + "inv_card", "Photos are optional"],
+    ["create-options", "lister", "/account/listings/new?choose=cat_slab"],
     ["create-price", "lister", create + "inv_etb&priceAmount=45.00&preview=1", "Create and publish"],
     ["listing", "lister", "/account/listings/lst_active"],
     ["listing-draft", "lister", "/account/listings/lst_draft"],
@@ -900,6 +903,7 @@ async function panels(width, theme) {
       "/account/listings/lst_bare",
       "This is the catalog's picture, not a photo of your item.",
     ],
+    ["listing-optional-photos", "lister", "/account/listings/lst_bare", "Photos are optional"],
     ["listing-unpriced", "lister", "/account/listings/lst_unpriced"],
     ["listing-paused", "lister", "/account/listings/lst_paused"],
     ["listing-paused-stock", "lister", "/account/listings/lst_paused_stock"],
@@ -1358,6 +1362,104 @@ async function foldedAddress(page) {
   await expect(city).toBeFocused();
   await city.fill("Denver");
   await expect(summary.getByText("Some details are missing", { exact: true })).toBeHidden();
+}
+
+// Create listing shows the product it will list: the seller's stock as it is, or an item whose options
+// they choose. What it has not shown yet is not listed.
+async function listingProduct(width, theme, js) {
+  const context = await browser.newContext({
+    baseURL: origin,
+    timezoneId: readerZone,
+    viewport: { width, height: 844 },
+    colorScheme: theme,
+    javaScriptEnabled: js,
+    serviceWorkers: "block",
+  });
+  await context.addCookies([
+    { name: "chase_sets_session", value: "lister", url: origin },
+    { name: "chase_sets_color_mode", value: theme, url: origin },
+  ]);
+  const page = await context.newPage();
+  page.on("pageerror", (error) => errors.push(String(error)));
+  const main = page.getByRole("main");
+  const facts = main.locator("dl");
+  const stock = page.locator('select[name="inventoryItemId"]');
+  const option = (name) => main.getByRole("combobox", { name, exact: true });
+  const save = main.getByRole("button", { name: "Save as draft", exact: true });
+  const choose = async (name, value) => {
+    const drawn = page.waitForResponse((answer) => answer.url().includes("=" + value));
+    await option(name).selectOption(value);
+    if (js) return drawn;
+    await main.locator("p").getByRole("button", { name: "Update options", exact: true }).first().click();
+    await drawn;
+    await page.waitForURL((at) => Array.from(at.searchParams.values()).includes(value));
+  };
+  const sellFrom = async (value) => {
+    await stock.selectOption(value);
+    if (js) return;
+    await main.getByRole("button", { name: "Use this inventory", exact: true }).click();
+    await page.waitForURL((at) => at.searchParams.get("inventoryItemId") === value);
+  };
+
+  await visit(page, create + "inv_card");
+  await expect(facts).toHaveText(/Form\s*Raw\s*Condition\s*Near Mint/);
+  await expect(option("Form")).toHaveCount(0);
+  await main.getByRole("button", { name: "Choose another item", exact: true }).click();
+  await expect(main.locator("input[data-find]")).toBeVisible();
+  await expect(facts).toHaveCount(0);
+  await expect(stock).toHaveValue("");
+
+  // A page opened before the form said which stock it showed, its stock changed since where no script
+  // redraws it: the stock is shown, and pressing again lists it.
+  const check = "Nothing was saved. Check that this is what you want to sell, then try again.";
+  await visit(page, create + "inv_card&priceAmount=45.00");
+  await main.locator('input[name="stockShown"]').evaluate((field) => field.remove());
+  if (!js) await stock.selectOption("inv_etb");
+  await save.click();
+  await expect(main.getByText(check, { exact: true })).toBeVisible();
+  await expect(main.locator('input[name="stockShown"]')).toHaveValue(js ? "inv_card" : "inv_etb");
+  await expect(stock).toHaveValue(js ? "inv_card" : "inv_etb");
+  await save.click();
+  await expect(page).toHaveURL(/\/account\/listings\/lst_/);
+
+  await visit(page, "/account/listings/new?choose=cat_slab");
+  await expect(option("Form")).toHaveValue("");
+  await page.locator('input[name="priceAmount"]').fill("45.00");
+  // The browser stops the form at the first choice still to make.
+  await save.click();
+  await expect(option("Form")).toBeFocused();
+  await choose("Form", "slab");
+  await choose("Grade", "mint");
+  await expect(option("Grading Company")).toHaveValue("");
+  // Past the browser's own check, the page names what is missing and keeps the rest.
+  await main.locator("form").evaluate((form) => (form.noValidate = true));
+  await save.click();
+  await expect(main.getByText("Choose the Grading Company.", { exact: true })).toBeVisible();
+  await expect(option("Grading Company")).toHaveAttribute("aria-invalid", "true");
+  await expect(option("Grade")).toHaveValue("mint");
+  if (js) await audit(page, main, theme);
+  await capture(page, "create-options-missing", theme, js);
+  await choose("Grading Company", "psa");
+
+  // Stock chosen is shown before it is listed: at once with the script, else when the form is sent.
+  await openAround(stock);
+  await stock.selectOption("inv_card");
+  if (!js) {
+    await save.click();
+    await expect(main.getByText(check, { exact: true })).toBeVisible();
+    await capture(page, "create-stock-changed", theme, js);
+  }
+  await expect(facts).toHaveText(/Form\s*Raw\s*Condition\s*Near Mint/);
+  await expect(option("Form")).toHaveCount(0);
+  await expect(page.locator('input[name="priceAmount"]')).toHaveValue("45.00");
+  // Left again, the item chosen before it is back with its options.
+  await sellFrom("");
+  await expect(option("Grade")).toHaveValue("mint");
+  await sellFrom("inv_card");
+  await expect(facts).toBeVisible();
+  await save.click();
+  await expect(page).toHaveURL(/\/account\/listings\/lst_/);
+  await context.close();
 }
 
 // Rows below the fold are skipped until they are scrolled near. Their controls must arrive in their
@@ -1867,6 +1969,10 @@ try {
   await cancelOrder(390, "light", "none");
   await cancelOrder(390, "dark", "active");
   await cancelOrder(1280, "light", "none");
+  for (const js of [false, true]) {
+    await listingProduct(390, "light", js);
+    await listingProduct(1280, "dark", js);
+  }
   await seller(390, "dark", false);
   await seller(390, "dark", true, "active");
   for (const width of [390, 1280, 320, 768]) {

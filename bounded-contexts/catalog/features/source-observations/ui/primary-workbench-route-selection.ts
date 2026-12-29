@@ -607,6 +607,22 @@ function providerHasMultipleActiveProfileUnits(
   return uniqueProfileUnitKeys(activeProfiles).size > 1;
 }
 
+/** The profile whose version the location names, as the selection above shows it; null when none matches. */
+export function findNamedProfile(
+  profiles: readonly CatalogProviderProfileVersionReview[],
+  context: Pick<CatalogPrimaryWorkbenchRouteContext, "providerKey" | "unitKey" | "profileVersion">,
+): CatalogProviderProfileVersionReview | null {
+  return context.profileVersion
+    ? findSelectedProfile(
+        profiles,
+        context.providerKey,
+        context.profileVersion,
+        normalizeSelectedUnitKey(context.unitKey, context.providerKey),
+        null,
+      )
+    : null;
+}
+
 function findSelectedProfile(
   profiles: readonly CatalogProviderProfileVersionReview[],
   providerKey: string | null,

@@ -116,6 +116,7 @@ CREATE TABLE IF NOT EXISTS ordering_order_line_pages (
   seller_net_unit_amount numeric(12,2) NOT NULL,
   seller_net_total_amount numeric(12,2) NOT NULL,
   listing_evidence_snapshot jsonb NULL,
+  card_variant text NULL,
   PRIMARY KEY (order_id, line_id)
 );
 
@@ -129,7 +130,8 @@ ALTER TABLE ordering_order_line_pages
   ADD COLUMN IF NOT EXISTS marketplace_sales_fee_percentage_bps integer NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS marketplace_sales_fee_fixed_amount numeric(12,2) NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS marketplace_sales_fee_cap_amount numeric(12,2) NULL,
-  ADD COLUMN IF NOT EXISTS listing_evidence_snapshot jsonb NULL;
+  ADD COLUMN IF NOT EXISTS listing_evidence_snapshot jsonb NULL,
+  ADD COLUMN IF NOT EXISTS card_variant text NULL;
 
 CREATE TABLE IF NOT EXISTS ordering_order_hold_pages (
   hold_id text PRIMARY KEY,
@@ -434,6 +436,14 @@ ON CONFLICT (source_type, source_reference_id) DO NOTHING`,
   ADD COLUMN IF NOT EXISTS marketplace_sales_fee_percentage_bps integer NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS marketplace_sales_fee_fixed_amount numeric(12,2) NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS marketplace_sales_fee_cap_amount numeric(12,2) NULL`,
+    ],
+  },
+  {
+    migrationId: "20261228_ordering_order_line_card_variant",
+    description: "Keep which printing of a card was sold on each order line.",
+    statements: [
+      `ALTER TABLE ordering_order_line_pages
+  ADD COLUMN IF NOT EXISTS card_variant text NULL`,
     ],
   },
 ];

@@ -84,6 +84,10 @@ struct SelectedEvidenceId;
 #[derive(Id)]
 struct ItemChoiceBookId(&'static str);
 
+/// The Buy side's offer form, which the Sell side leads a buyer to.
+#[derive(Id)]
+struct MakeOfferId;
+
 #[derive(Id)]
 struct SalesRangesId<'a>(&'a str);
 
@@ -1565,7 +1569,7 @@ fn Rail<'a>(
                         </fieldset>
                     </form>
                 </details>
-                <details class={ProductBuy} open={offered.is_some()}>
+                <details id={MakeOfferId} class={ProductBuy} open={offered.is_some()}>
                     <summary on:click={analytics::workflow(target, "buy", "make_offer", "", viewer)}>
                         <span class={Strong}>{t.route_make_an_offer()}</span>
                         <span class={Muted}>{t.route_make_offer_action_description()}</span>
@@ -2492,6 +2496,10 @@ fn Listings<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: 
 #[component(css = ItemDetail)]
 fn Offers<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a str, clear: Option<&'a str>) -> impl Render {
     let label = if screen.offers.len() == 1 { t.page_offer_singular() } else { t.page_offer_plural() };
+    // Someone who chose Sell to make an offer finds nothing to accept: the way to the offer.
+    let to_offer = (screen.market == Market::Sell && screen.can_offer(address)).then(|| {
+        format!("{}#make-offer", url::Item { slug, state: address.with_market(Market::Buy), after: Default::default() }.href())
+    });
     let best_in = |o: &Offer| {
         let Some(currency) = o.price_currency_code.as_deref() else { return false };
         let high = screen
@@ -2523,7 +2531,13 @@ fn Offers<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'
             }
             if screen.offers.is_empty() {
                 let none = if screen.all_offers > 0 { t.page_no_offers_match_these_filters() } else { t.page_buyers_have_not_placed_offers_for() };
-                <EmptyState title={none}>{""}</EmptyState>
+                <EmptyState title={none}>
+                    if let Some(to_offer) = &to_offer {
+                        <p class={Muted}>
+                            {Pilot::default().item_want_to_buy()} " " <a href={to_offer}>{t.route_make_an_offer()}</a>
+                        </p>
+                    }
+                </EmptyState>
             } else {
                 <ul class={Rows}>
                     for o in &screen.offers {

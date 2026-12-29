@@ -379,7 +379,8 @@ it.skipIf(!config)(
       }
       const stream = (accountId: string) => "identity.account-" + accountId;
       const ulid = (last: string) => "01J" + "0".repeat(22) + last;
-      const supportRequestId = "sup_" + ulid("B");
+      // As a released stock reservation names the request it opens.
+      const supportRequestId = "sup_0123456789abcdef0123456789";
       const enforcement = (reason: string, reference: unknown, last = "A") =>
         ({
           enforcement: { version: 1, enforcementActionId: "enf_" + ulid(last), reason, reference },
