@@ -5,6 +5,7 @@ const COMMANDS: &str = include_str!("../../commands.ts");
 const DEFINITION: &str = include_str!("../../define-policy.ts");
 const DOCUMENTS: &str = include_str!("../../domain.ts");
 const POLICIES: &str = include_str!("../../queries.ts");
+const RESOLVER: &str = include_str!("../../resolver.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const STREAMS: &str = include_str!("../../policy-document-stream.ts");
 const INSTANTS: &str = include_str!("../../../../contracts/primitives/iso-utc-timestamp.ts");
@@ -98,6 +99,42 @@ fn the_typescript_is_the_one_this_follows() {
             "export const initialPolicyDocumentState",
             "\nexport type CreatePolicyDocumentCommand",
             0xb06d_2347_baac_24ea,
+        ),
+        (
+            RESOLVER,
+            "  async function resolvePolicy<Value>(",
+            "\n  }\n",
+            0xecf8_65a7_db55_cf30,
+        ),
+        (
+            RESOLVER,
+            "export function pickEffectiveCandidate<",
+            FUNCTION,
+            0xd1a5_7d83_b724_5c94,
+        ),
+        (
+            POLICIES,
+            "const policyDocumentColumns =",
+            ";\n",
+            0xfbf9_2a5c_b53d_ed71,
+        ),
+        (
+            POLICIES,
+            "export async function listActivePolicyDocuments(",
+            FUNCTION,
+            0xb3fb_1f97_1f82_6e34,
+        ),
+        (
+            POLICIES,
+            "export async function getPolicyDocument(",
+            FUNCTION,
+            0x0f05_7e3e_e404_1ef3,
+        ),
+        (
+            POLICIES,
+            "export async function listPolicyDocumentHistory(",
+            FUNCTION,
+            0xfe0c_c167_f612_449b,
         ),
         (STREAMS, "export const", "", 0x8223_a18e_543b_f669),
     ];
