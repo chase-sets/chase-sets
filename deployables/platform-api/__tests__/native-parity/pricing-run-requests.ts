@@ -2,7 +2,7 @@ import type { JsonObject as Json } from "@chase-sets/primitives/json";
 import { atOnce, type Bench } from "./bench";
 import { id } from "./callers";
 import { callersTrace } from "./collections-additions";
-import type { Caught } from "./collections-failures";
+import { strike, type Caught } from "./collections-failures";
 import { sides, type Side } from "./databases";
 import { unread } from "./payments-reads";
 import { dryRuns } from "./pricing-dry-runs";
