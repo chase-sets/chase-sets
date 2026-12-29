@@ -657,6 +657,7 @@
     "reason_location": "That storage location can’t be used. Choose another one and add it again.",
     "reason_card": "The card you chose can’t be added with this grader and grade. Choose another card.",
     "reason_unchecked": "Your last eBay check didn’t see it for sale. Check your eBay listings again first.",
+    "reason_sold_out": "This card is already an item in your inventory, with none in stock. If you have it again, open the item and raise its quantity.",
     "reason_unnamed": "We couldn’t add it. Try again."
   },
   "ebay_new": {

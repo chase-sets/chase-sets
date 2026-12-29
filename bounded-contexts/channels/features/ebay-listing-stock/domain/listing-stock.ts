@@ -241,4 +241,10 @@ export const stockStatuses = [
   "refused",
 ] as const;
 export type StockStatus = (typeof stockStatuses)[number];
-export type StockRefusal = "certificate" | "location" | "card" | "unchecked";
+export type StockRefusal =
+  | "certificate"
+  | "location"
+  | "card"
+  | "unchecked"
+  // It became an item before, which has none in stock now.
+  | "sold-out";

@@ -64,11 +64,13 @@ export type ListedSlabPort = Readonly<{
       certificationNumber: string;
       storageLocationId: string;
       priceUsd: string;
+      confirmedAt: Date;
     }>,
     context: EventStoreContext,
   ) => Promise<
     | Readonly<{ outcome: "added"; itemId: string; listingId: string }>
     | Readonly<{ outcome: "refused"; reason: "certificate" | "location" | "card" }>
+    | Readonly<{ outcome: "refused"; reason: "sold-out"; itemId: string }>
   >;
 }>;
 
@@ -98,6 +100,7 @@ export type ListingStockView =
         certificate: string;
         added: boolean;
         reason: StockRefusal | null;
+        /** The item it became, now or before. */
         itemId: string | null;
         draftId: string | null;
       }>[];
@@ -257,6 +260,7 @@ export function createEbayListingStock(deps: {
                 certificationNumber: listing.certificate,
                 storageLocationId: row.storageLocationId,
                 priceUsd: listing.priceUsd,
+                confirmedAt: row.askedAt,
               },
               context,
             )
@@ -265,7 +269,9 @@ export function createEbayListingStock(deps: {
           deps.db,
           target,
           row.listingId,
-          result.outcome === "added" ? { itemId: result.itemId, draftId: result.listingId } : { reason: result.reason },
+          result.outcome === "added"
+            ? { itemId: result.itemId, draftId: result.listingId }
+            : { reason: result.reason, itemId: "itemId" in result ? result.itemId : null },
         );
       } catch (error) {
         console.warn("[channels] a card from an eBay listing was not added to inventory", {

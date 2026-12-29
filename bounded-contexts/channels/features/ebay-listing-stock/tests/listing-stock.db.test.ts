@@ -230,6 +230,7 @@ describe("inventory from the graded cards in a seller's eBay listings", () => {
         certificationNumber: certificate(2),
         storageLocationId: "storage-1",
         priceUsd: "15.00",
+        confirmedAt: expect.any(Date),
       },
     ]);
     expect(shown).toMatchObject({ stage: "ready", unfinished: 0 });
@@ -266,6 +267,31 @@ describe("inventory from the graded cards in a seller's eBay listings", () => {
     expect(shown.list!.choices.map(({ listingId }) => listingId)).toEqual([number(13), number(26)]);
     s.inventory.add = null;
     expect(s.added(await s.ask(s.order(list, [13])))[0]).toEqual([number(13), "added"]);
+  });
+
+  it("names the item of a card that is sold out, and does not say it was added", async () => {
+    const s = await shop(1);
+    const list = await s.list();
+    s.inventory.add = async () => ({ outcome: "refused", reason: "sold-out", itemId: "inv_old" });
+    const shown = await s.ask(s.order(list, [1]));
+    expect(shown.results).toMatchObject([{ added: false, reason: "sold-out", itemId: "inv_old", draftId: null }]);
+    // Another answer later leaves nothing of this one.
+    s.inventory.add = async () => ({ outcome: "refused", reason: "location" });
+    expect((await s.ask(s.order(list, [1]))).results).toMatchObject([{ reason: "location", itemId: null }]);
+  });
+
+  it("tells inventory when the seller confirmed, also when it goes on later", async () => {
+    const s = await shop(1);
+    const list = await s.list();
+    const confirmed: Date[] = [];
+    s.inventory.add = async ({ confirmedAt }) => {
+      confirmed.push(confirmedAt);
+      if (confirmed.length === 1) throw new Error("synthetic lost answer");
+      return null;
+    };
+    await s.ask(s.order(list, [1]));
+    await s.ask({ intent: "finish" });
+    expect(confirmed).toEqual([expect.any(Date), confirmed[0]]);
   });
 
   it("keeps what was added when one listing fails, and goes on with it when asked", async () => {

@@ -65,6 +65,7 @@ const slab = (change: Partial<ListedSlab> = {}): ListedSlab => ({
   certificationNumber: "12345678",
   storageLocationId: "loc_shelf",
   priceUsd: "125.5",
+  confirmedAt: new Date(),
   ...change,
 });
 
@@ -144,6 +145,32 @@ describeDb("adding a slab a seller already sells elsewhere", () => {
       quantityCap: 1,
     });
     expect(draft!.messageId.replace("imr_", "lst_")).toBe(listingId);
+  });
+
+  it("says an item with none in stock is sold out, unless this confirmation is what added it", async () => {
+    const confirmed = slab({ confirmedAt: new Date(Date.now() - 60_000) });
+    const added = await services.listedSlabs.addListedSlab(confirmed, context);
+    const { itemId } = added as Extract<typeof added, { outcome: "added" }>;
+    const change = (quantityDelta: number) =>
+      services.items.adjustItem(
+        { accountId, itemId, quantityDelta, reason: "Counted again" },
+        withInventoryMutationAttempt(context, randomUUID()),
+      );
+    await change(-1);
+    const before = await events();
+    // The answer to this confirmation was lost, and its card sold before the seller went on.
+    expect(await services.listedSlabs.addListedSlab(confirmed, context)).toEqual(added);
+    // The same listing confirmed again later, when nothing remembers the first time.
+    const again = slab({ confirmedAt: new Date(Date.now() + 60_000) });
+    expect(await services.listedSlabs.addListedSlab(again, context)).toEqual({
+      outcome: "refused",
+      reason: "sold-out",
+      itemId,
+    });
+    expect(await events()).toEqual(before);
+    expect(await drafts()).toHaveLength(1);
+    await change(1);
+    expect(await services.listedSlabs.addListedSlab(again, context)).toEqual(added);
   });
 
   it("adds a certificate once when two requests ask at the same moment", async () => {
@@ -283,6 +310,20 @@ describeDb("adding a slab a seller already sells elsewhere", () => {
       // Sold, while the list still shows one.
       await change(first.itemId, -1);
       expect(await byListing("12345678")).toMatchObject({ createdInventoryItem: true });
+    });
+
+    it("refuses in fixed words when the other item's events can't be read, so an import refuses that row alone", async () => {
+      const first = await byHand("12345678");
+      await change(first.itemId, 1);
+      await pools.inventory.query("DELETE FROM event_store_events WHERE stream_id = $1 AND stream_version = 1", [
+        "inventory.item-" + first.itemId,
+      ]);
+      const refusal = await byHand("12345678").catch((error: unknown) => error);
+      expect(refusal).toBeInstanceOf(ImportRowStockRefused);
+      expect((refusal as Error).message).toBe(
+        "Another item has this certification number and we can't read its stock history, so this one can't come into stock. Contact support.",
+      );
+      expect((await holders()).map(({ item_id }) => item_id)).toEqual([first.itemId]);
     });
 
     describe("several items in one append", () => {
