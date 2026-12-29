@@ -126,7 +126,13 @@ export async function buyers(bench: Bench) {
   compare.note("the seller's words", native.text.includes(sellerWords) ? null : "are not there");
 }
 
-type Item = Readonly<{ shipmentId: string; severity: string; bucket: string }>;
+type Item = Readonly<{
+  shipmentId: string;
+  severity: string;
+  bucket: string;
+  firstItemTitle: string | null;
+  firstItemCardVariant: string | null;
+}>;
 type Center = Readonly<{
   buckets: readonly Readonly<{ id: string; count: number }>[];
   queue: readonly Item[];
@@ -148,8 +154,15 @@ export async function needingTheSeller(bench: Bench) {
       const right = [...alike].sort((left, right) => left.localeCompare(right, "en"));
       compare.note("those of one moment", order.join() === right.join() ? null : `are ${order.join()}`);
     }
-    if (caller === "stranger")
+    if (caller === "stranger") {
       compare.note("every state", queue.length > states.length / 2 ? null : `only ${queue.length}`);
+      const first = (n: number) => queue.find(({ shipmentId }) => shipmentId === numbered(n));
+      const printed = first(1)?.firstItemCardVariant;
+      compare.note("the printing of a first line", printed === "Reverse Holofoil" ? null : `is ${printed}`);
+      // A later line of it has one.
+      const { firstItemTitle: title, firstItemCardVariant: none } = first(parcels.full) ?? {};
+      compare.note("a first line without a printing", title && none === null ? null : `is ${title} of ${none}`);
+    }
   }
   for (const { n, status, label, conflicts } of states)
     await compare.same(

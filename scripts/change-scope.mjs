@@ -13,11 +13,10 @@ import {
 } from "./e2e-suites.mjs";
 import { listWorkspacePackages, normalizePath, repoRoot } from "./lib/repo.mjs";
 import { classifyIntegrationRisk } from "./lib/risk-policy-v1.mjs";
-import { resolveRequiredProofPaths, unavailableChangeSetSelectionMode } from "./lib/context-proof-sets.mjs";
 import { touchesDiscoverySuggestionParity } from "./lib/discovery-suggestion-parity-scope.mjs";
 import {
-  onlySelectedBrowserStepsChanged,
   platformPrChangeDoesNotAffectDb,
+  platformPrChangeDoesNotAffectPreview,
   platformPrWorkflow,
   setupPnpmAction,
 } from "./lib/platform-pr-db-scope.mjs";
@@ -670,27 +669,10 @@ const clusterPreviewScriptPatterns = [
   /^scripts\/render-platform-helm-values\.mjs$/,
   /^scripts\/stripe-money-smoke-test/,
   /^scripts\/apply-digitalocean-database-grant\.mjs$/,
+  /^scripts\/(?:deployment-configuration|managed-registry-readiness)\.mjs$/,
+  /^scripts\/use-staging-cluster\.sh$/,
 ];
 const clusterPreviewWorkflowPatterns = [/^\.github\/workflows\/platform-pr\.yml$/];
-// The native-crate test job is CI-only. Keep its selector and tests out of the
-// disposable cluster-preview lane, while leaving every other platform-pr edit
-// on the conservative preview path. Requiring the selector or its test makes a
-// classifier-only edit unable to opt itself out accidentally.
-const nativeCrateCiOnlyFiles = new Set([
-  ".github/workflows/platform-pr.yml",
-  "scripts/lib/native-crate-test-scope.mjs",
-  "scripts/native-crate-test-scope.test.mjs",
-  "scripts/change-scope.mjs",
-  "scripts/change-scope.test.mjs",
-]);
-const nativeCrateCiSelectorFiles = new Set([
-  "scripts/lib/native-crate-test-scope.mjs",
-  "scripts/native-crate-test-scope.test.mjs",
-]);
-const nativeCrateSourcePatterns = [
-  /^bounded-contexts\/(?:.+\/)?(?:native|[^/]+-native)(?:\/|$)/,
-  /^infrastructure\/(?:.+\/)?native(?:\/|$)/,
-];
 const exposurePosturePatterns = {
   "public-marketplace-launch": [
     /^scripts\/marketplace-(?:launch|production|promotion|public-presence)/,
@@ -882,14 +864,6 @@ export function classifyChanges({
     (workspace) => workspace.root === "bounded-contexts" && workspace.dirName === "public-presence",
   )?.name;
 
-  const nativeCrateCiOnly =
-    normalizedFiles.includes(".github/workflows/platform-pr.yml") &&
-    normalizedFiles.some((filePath) => nativeCrateCiSelectorFiles.has(filePath)) &&
-    normalizedFiles.every(
-      (filePath) =>
-        nativeCrateCiOnlyFiles.has(filePath) || nativeCrateSourcePatterns.some((pattern) => pattern.test(filePath)),
-    );
-
   for (const filePath of normalizedFiles) {
     catalogUatSyntheticChanged ||= matchesAny(filePath, catalogUatSyntheticPatterns);
     cortenMarketplaceBrowserChanged ||=
@@ -970,7 +944,7 @@ export function classifyChanges({
     schedulerOwnedArtifactChanged ||= schedulerOwnedArtifacts.has(filePath);
     deploymentScriptChanged ||= matchesAny(filePath, deploymentScriptPatterns);
     clusterPreviewScriptChanged ||= matchesAny(filePath, clusterPreviewScriptPatterns);
-    clusterPreviewWorkflowChanged ||= matchesAny(filePath, clusterPreviewWorkflowPatterns) && !nativeCrateCiOnly;
+    clusterPreviewWorkflowChanged ||= matchesAny(filePath, clusterPreviewWorkflowPatterns);
     workflowChanged ||= matchesAny(filePath, workflowLintScriptPatterns);
     scriptOrConfigChanged ||=
       filePath.startsWith("scripts/") || rootRuntimeChanged || rootTestTypecheckChanged || rootTestConfigChanged;
@@ -1132,7 +1106,6 @@ export function classifyChanges({
     composeSmokeRequired,
     exposurePostureChanged: exposurePostureCategories.size > 0,
     exposurePostureCategories: [...exposurePostureCategories].sort(),
-    requiredProofPaths: resolveRequiredProofPaths({ changedFiles: normalizedFiles, baseDir }),
     catalogUatSyntheticRequired: catalogUatSyntheticChanged,
     cortenMarketplaceBrowserRequired: cortenMarketplaceBrowserChanged,
     cortenAdminBrowserRequired: cortenAdminBrowserChanged,
@@ -1245,7 +1218,7 @@ class ScopeDerivationError extends Error {
   }
 }
 
-function fullScopeForUnavailableChangeSet(workspaces, reason, baseDir) {
+function fullScopeForUnavailableChangeSet(workspaces, reason) {
   const workspaceNames = workspaces.map((workspace) => workspace.name).sort();
   return {
     changedFiles: [],
@@ -1272,12 +1245,6 @@ function fullScopeForUnavailableChangeSet(workspaces, reason, baseDir) {
     composeSmokeRequired: true,
     exposurePostureChanged: true,
     exposurePostureCategories: Object.keys(exposurePosturePatterns).sort(),
-    requiredProofPaths: resolveRequiredProofPaths({
-      changedFiles: [],
-      selectionMode: unavailableChangeSetSelectionMode,
-      baseDir,
-    }),
-    requiredProofSelectionMode: unavailableChangeSetSelectionMode,
     catalogUatSyntheticRequired: true,
     cortenMarketplaceBrowserRequired: true,
     cortenAdminBrowserRequired: true,
@@ -1308,29 +1275,19 @@ export function resolveChangeScope(base, head, options = {}) {
   } catch (error) {
     const reason = error instanceof ScopeDerivationError ? error.reason : "scope-derivation-failed";
     return {
-      scope: fullScopeForUnavailableChangeSet(workspaces, reason, baseDir),
+      scope: fullScopeForUnavailableChangeSet(workspaces, reason),
       fallbackReason: reason,
     };
   }
   const platformPrChange = readPlatformPrChange(comparisonBase, head, options, changedFiles);
   const input = { changedFiles, workspaces, baseDir };
   const scope = classifyChanges(input);
-  // Selected browser steps run in their own jobs. Let the remaining paths
-  // select cluster, Compose or neither, without changing any other gate.
-  if (
-    inventoryComplete &&
-    checkPlatformPrChange(platformPrChange, (before, after) => onlySelectedBrowserStepsChanged(before, after, scope))
-  ) {
+  // A workflow edit outside the preview's own setup leaves the choice of cluster, Compose or neither to the other files.
+  let selectSmoke = (selected) => selected;
+  if (inventoryComplete && checkPlatformPrChange(platformPrChange, platformPrChangeDoesNotAffectPreview)) {
     const otherFiles = changedFiles.filter((file) => file !== platformPrWorkflow);
-    const other = classifyChanges({ ...input, changedFiles: otherFiles });
-    return {
-      scope: {
-        ...scope,
-        clusterPreviewRequired: other.clusterPreviewRequired,
-        composeSmokeRequired: other.composeSmokeRequired,
-      },
-      fallbackReason: null,
-    };
+    const { clusterPreviewRequired, composeSmokeRequired } = classifyChanges({ ...input, changedFiles: otherFiles });
+    selectSmoke = (selected) => ({ ...selected, clusterPreviewRequired, composeSmokeRequired });
   }
   const hasDbCapability = (name) =>
     workspaces.some(
@@ -1351,10 +1308,10 @@ export function resolveChangeScope(base, head, options = {}) {
     const withoutWorkflowDbTrigger = classifyChanges({ ...input, unrelatedPlatformPrChange: true });
     // Preserve the entire existing DB profile when any other input selects it.
     if (!withoutWorkflowDbTrigger.dbTestsRequired) {
-      return { scope: withoutWorkflowDbTrigger, fallbackReason: null };
+      return { scope: selectSmoke(withoutWorkflowDbTrigger), fallbackReason: null };
     }
   }
-  return { scope, fallbackReason: null };
+  return { scope: selectSmoke(scope), fallbackReason: null };
 }
 
 function parseArgs(argv) {
@@ -1439,7 +1396,6 @@ export function toOutputMap(scope) {
     exposure_posture_changed: String(scope.exposurePostureChanged),
     exposure_posture_categories: scope.exposurePostureCategories.join(","),
     exposure_posture_categories_json: JSON.stringify(scope.exposurePostureCategories),
-    required_proof_paths_json: JSON.stringify(scope.requiredProofPaths),
   };
 }
 

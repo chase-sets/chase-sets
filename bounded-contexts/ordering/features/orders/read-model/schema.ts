@@ -296,6 +296,26 @@ CREATE TABLE IF NOT EXISTS ordering_seller_open_order_claims (
 CREATE INDEX IF NOT EXISTS ordering_seller_open_order_claims_open_idx
   ON ordering_seller_open_order_claims (seller_account_id)
   WHERE status = 'claimed';
+
+-- Places held for the Orders of Offers that are being accepted, taken under
+-- the seller's capacity row lock before Marketplace commits the acceptance.
+-- One row per attempt, source and future Order; order_key hashes the buyer,
+-- destination and ship-from address. Command-side state like the claims above.
+CREATE TABLE IF NOT EXISTS ordering_offer_order_admissions (
+  attempt_id text NOT NULL,
+  source_id text NOT NULL,
+  order_key text NOT NULL,
+  seller_account_id text NOT NULL,
+  status text NOT NULL CHECK (status IN ('reserved', 'used')),
+  expires_at timestamptz NOT NULL,
+  PRIMARY KEY (attempt_id, source_id, order_key)
+);
+
+CREATE INDEX IF NOT EXISTS ordering_offer_order_admissions_seller_idx
+  ON ordering_offer_order_admissions (seller_account_id, source_id);
+
+CREATE INDEX IF NOT EXISTS ordering_offer_order_admissions_expiry_idx
+  ON ordering_offer_order_admissions (expires_at);
 `;
 
 export const orderingOrderSchemaMigrations: readonly BcSchemaMigration[] = [

@@ -8,6 +8,7 @@ import { Hono, type Context } from "hono";
 import { parseOptionalTypedIdBoundary, parseTypedIdBoundary } from "@chase-sets/http/typed-id";
 import type { MarketplaceApiEnv } from "../../../api";
 import {
+  MARKETPLACE_ACCEPTANCE_BATCH_OFFER_LIMIT,
   MARKETPLACE_OFFER_BULK_LIFECYCLE_LIMIT,
   MarketplaceOfferAbuseControlError,
   MarketplaceOfferAcceptanceReadinessError,
@@ -15,6 +16,7 @@ import {
   MarketplaceOfferFeeQuoteStaleError,
   MarketplaceOfferLifecycleError,
   MarketplaceOfferMatchRequiresListingError,
+  type MarketplaceAcceptanceBatchOffer,
   type MarketplaceOfferServices,
 } from "./runtime";
 import type { AccountId, OfferId } from "@chase-sets/primitives/typed-ids";
@@ -79,6 +81,16 @@ function parseBulkLifecycleRequest(body: unknown) {
   return { action, offerIds: offerIds.map((id, index) => parseTypedIdBoundary(id, "off", `offerIds[${index}]`)) };
 }
 
+function parseAcceptanceBatchOffers(offers: readonly unknown[]): readonly MarketplaceAcceptanceBatchOffer[] {
+  return offers.slice(0, MARKETPLACE_ACCEPTANCE_BATCH_OFFER_LIMIT).map((offer, index) => {
+    const source = offer && typeof offer === "object" ? (offer as Record<string, unknown>) : {};
+    return {
+      offerId: parseTypedIdBoundary(source.offerId, "off", `acceptanceBatchOffers[${index}].offerId`),
+      listingId: parseTypedIdBoundary(source.listingId, "lst", `acceptanceBatchOffers[${index}].listingId`),
+    };
+  });
+}
+
 /** Offer Matches show the seller's own Listings and inventory, so reading them needs listings.view as well. */
 function requireOfferMatchReadAccess(c: { get(key: "actor"): MarketplaceApiEnv["Variables"]["actor"] }) {
   const access = requireOfferAccess(c, "offers.view");
@@ -139,7 +151,7 @@ function validationError(
           details: error.details,
         },
       },
-      409,
+      error.code === "offer_order_admission_unavailable" ? 503 : 409,
     );
   }
   if (
@@ -637,6 +649,9 @@ export function createAccountOfferMatchRoutes(services: MarketplaceOfferServices
               : null,
           acceptanceBatchSize:
             body && typeof body === "object" && "acceptanceBatchSize" in body ? Number(body.acceptanceBatchSize) : null,
+          ...(Array.isArray(body.acceptanceBatchOffers)
+            ? { acceptanceBatchOffers: parseAcceptanceBatchOffers(body.acceptanceBatchOffers) }
+            : {}),
         },
         context,
       );

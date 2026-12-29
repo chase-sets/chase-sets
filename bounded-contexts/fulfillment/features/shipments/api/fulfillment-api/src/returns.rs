@@ -101,9 +101,12 @@ const NAMED: &str = returns!(
       'item_title', line.item_title,
       'item_subtitle', line.item_subtitle,
       'product_summary', line.product_summary,
+      'card_variant', sold.card_variant,
       'quantity', line.quantity
     ) ORDER BY line.line_index ASC, line.line_id ASC)
     FROM fulfillment_shipment_line_pages AS line
+    LEFT JOIN fulfillment_order_source_lines AS sold
+      ON sold.order_id = page.order_id AND sold.line_id = line.order_line_id
     WHERE line.shipment_id = page.outbound_shipment_id
       AND line.order_line_id IN (SELECT jsonb_array_elements_text(page.affected_order_line_ids))
   ), '[]'::jsonb) AS expected_items",
