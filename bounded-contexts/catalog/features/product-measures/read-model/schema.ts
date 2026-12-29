@@ -22,7 +22,6 @@ export const catalogProductMeasureSchemaMigrations: readonly BcSchemaMigration[]
     description:
       "Remove the profiles that found a sealed product's form in its Card Variant. The seed no longer writes them, and it removes nothing.",
     statements: [
-      "SET LOCAL lock_timeout = '5s';",
       `DELETE FROM catalog_product_measure_profiles
 WHERE profile_id IN (
   'pmp_seed_pokemon_booster_pack_card_variant',
