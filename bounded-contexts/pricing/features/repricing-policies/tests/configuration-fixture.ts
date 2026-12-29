@@ -112,7 +112,9 @@ export function createConfigurationPoolFixture(
       const key = String(values[0]);
       let result: unknown[] = [];
       if (sql.includes("pg_advisory_xact_lock") || sql.startsWith("SET LOCAL")) return { rows: [] };
-      if (sql.startsWith("INSERT INTO event_owner_stream_invalidations")) {
+      if (sql === "SELECT $1::jsonb IS NOT NULL AS storable") {
+        result = [{ storable: true }];
+      } else if (sql.startsWith("INSERT INTO event_owner_stream_invalidations")) {
         const row = { generation: String(values[1]), status: "PENDING", affected_reservation_ids: [] };
         invalidations.set(key, row);
         result = [row];

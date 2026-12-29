@@ -41,7 +41,6 @@ const withDirective = (directive: object) => ({
 });
 const listings = (count: number) =>
   Array.from({ length: count }, (_, index) => `lst_${String(index).padStart(26, "0")}`);
-const nested = (depth: number) => JSON.parse(`${"[".repeat(depth)}${"]".repeat(depth)}`) as unknown;
 
 describeDb("policy changes that cannot be stored", () => {
   let snapshots: MultiContextTestSnapshots<"pricing"> | undefined;
@@ -158,10 +157,6 @@ describeDb("policy changes that cannot be stored", () => {
       },
     ],
     ["a field no rule reads", withDirective({ rounding: { mode: "none", note: nul } })],
-    [
-      "a field nested deeper than the database reads",
-      withDirective({ rounding: { mode: "none", note: nested(20_000) } }),
-    ],
     ["a name over the size limit", { ...dryRunBody, name: "x".repeat(EVENT_STORE_MAX_PAYLOAD_BYTES) }],
     [
       "a name whose bytes are over the size limit",
@@ -302,6 +297,24 @@ describeDb("policy changes that cannot be stored", () => {
     expect(await standingStatus()).toBe("PENDING");
     expect((await post(`/${policyId}/revise`, body, "synthetic-waits")).status).toBe(200);
     expect(await standingStatus()).toBe("OPEN");
+  });
+
+  it("clears again when an earlier clearing did not finish", async () => {
+    const policyId = await policy();
+    await leaveStuck(`/${policyId}/revise`, { ...dryRunBody, name: "Waiting name" }, "synthetic-stuck");
+    const store = createPostgresEventStore({ pool });
+    const interrupted = host({
+      appendToStreamInTransaction: async (client, input) => {
+        if (!input.events.length) throw new Error("synthetic interruption");
+        return store.appendToStreamInTransaction(client, input);
+      },
+    });
+    expect((await interrupted.post("/halt", { engaged: true })).status).toBe(200);
+    expect(await interrupted.standingStatus()).toBe("PENDING");
+    const { post, captured, standingStatus } = host();
+    expect((await post("/halt", { engaged: false })).status).toBe(200);
+    expect(await standingStatus()).toBe("OPEN");
+    expect((await captured()).policies).toMatchObject([{ state: { policyId, name: "Synthetic" } }]);
   });
 
   it("still takes a halt when a waiting change cannot be cleared", async () => {

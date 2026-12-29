@@ -292,107 +292,6 @@ export function createRepricingConfigurationWriter(
     }
     return value;
   }
-  /** The key's newest request while it still waits to be installed. */
-  async function waitingRequest(client: PgQueryable, key: string) {
-    await lock(client, key);
-    const current = await head(client, key);
-    if (!current || current.installed_revision === current.requested_revision) return null;
-    const row = (
-      await client.query<RequestRow>(
-        "SELECT key, requested_revision, request_key, fingerprint, prepared, prepared_hash, receipt, committed_events FROM pricing_repricing_configuration_requests WHERE key = $1 AND requested_revision = $2",
-        [key, current.requested_revision],
-      )
-    ).rows[0];
-    if (!row || receipt(row, current, parseRepricingPolicyState).status !== "accepted-pending")
-      throw new Error("Partial Pricing configuration history.");
-    return row;
-  }
-  async function waitingKeys(accountId: string) {
-    const result = await deps.pool.query<{ key: string }>(
-      `SELECT key FROM pricing_repricing_configuration_heads
-         WHERE seller_account_id = $1 AND installed_revision < requested_revision ORDER BY key LIMIT 100`,
-      [accountId],
-    );
-    return result.rows.map(({ key }) => key);
-  }
-  /** Reopen the account once none of its requests waits any more. */
-  async function reopenStanding(
-    client: PgQueryable,
-    accountId: string,
-    standing: Awaited<ReturnType<RepricingStanding["source"]>>,
-  ) {
-    const pending = await client.query(
-      "SELECT 1 FROM pricing_repricing_configuration_heads WHERE seller_account_id = $1 AND requested_revision <> installed_revision LIMIT 1",
-      [accountId],
-    );
-    if (pending.rows.length) return;
-    const accountKey = repricingStandingKey(accountId);
-    const opened = await standing.epochs.installClosureInTransaction(client, accountKey);
-    if (opened.status !== "OPEN") throw new ConfigurationEpochError("Pricing standing did not reopen");
-    await client.query("UPDATE pricing_repricing_standing SET epoch = $2 WHERE key = $1", [accountKey, opened.epoch]);
-  }
-  /**
-   * An earlier release recorded changes the event store then refused. Such a request can never be installed, and
-   * while it waits the whole account stays closed. The account's next request clears it: a policy goes on with what
-   * is installed, and a policy that was never created is forgotten.
-   */
-  async function clearUnstorable(accountId: string, asked: Readonly<{ key: string; requestKey?: string | undefined }>) {
-    for (const key of await waitingKeys(accountId)) {
-      // A halt holds nothing a seller wrote.
-      if (key === repricingHaltConfigurationKey(accountId)) continue;
-      try {
-        const waiting = await transaction((client) => waitingRequest(client, key));
-        // A new change to the same policy replaces the waiting one by itself.
-        if (!waiting || (key === asked.key && waiting.request_key !== asked.requestKey)) continue;
-        if (waiting.fingerprint !== CLEARS_UNSTORABLE && !(await storageRefusal(deps.pool, waiting.prepared))) continue;
-        if (key.startsWith(activationKeyPrefix)) await forgetActivation(accountId, waiting);
-        else
-          await submit({
-            key,
-            accountId,
-            fingerprint: CLEARS_UNSTORABLE,
-            parseState: parseRepricingPolicyState,
-            prepare: async (client) => {
-              if ((await waitingRequest(client, key))?.request_key !== waiting.request_key) return null;
-              const { append }: PreparedRepricingConfiguration<unknown> = JSON.parse(waiting.prepared);
-              const { state, version } = await installedPolicy(client, append.streamId);
-              return { append: { ...append, expectedVersion: version, events: [] }, state };
-            },
-          });
-      } catch (error) {
-        // The request that was asked for matters more, a halt above all.
-        const { name, code } = (error ?? {}) as { name?: unknown; code?: unknown };
-        console.warn("pricing.repricing-configuration.clear-failed", { name, code });
-      }
-    }
-  }
-  async function forgetActivation(accountId: string, waiting: RequestRow) {
-    const standing = await deps.standing?.source();
-    const accountKey = repricingStandingKey(accountId);
-    if (standing && (await standing.epochs.driveClosure(accountKey)).pendingConsumers.length) return;
-    await write(async (client) => {
-      if ((await waitingRequest(client, waiting.key))?.request_key !== waiting.request_key) return;
-      await enrollOwnerPredicateWriteInTransaction(client, [ownerPredicateKey("repricing-account", accountId)]);
-      if (standing) await lockRepricingStanding(client, accountKey, standing.incarnation);
-      await client.query("DELETE FROM pricing_repricing_configuration_requests WHERE key = $1", [waiting.key]);
-      await client.query("DELETE FROM pricing_repricing_configuration_heads WHERE key = $1", [waiting.key]);
-      if (standing) await reopenStanding(client, accountId, standing);
-    });
-  }
-  async function installedPolicy(client: PgQueryable, streamId: string) {
-    const events = await readCompleteStream(transactionalStore(client), { streamId, maxEvents: 10000 });
-    const codec = createPassthroughDomainEventCodec<RepricingPolicyEvent>();
-    const state = parseRepricingPolicyState(
-      events.reduce((prior, event) => evolveRepricingPolicy(prior, codec.decode(event)), initialRepricingPolicyState),
-    );
-    return { state, version: events.length };
-  }
-  const transactionalStore = (client: PgQueryable) => ({
-    readStream: (input: Parameters<PostgresEventStore["readStream"]>[0]) => {
-      if (!deps.eventStore.readStreamInTransaction) throw new Error("Pricing policy history is unavailable.");
-      return deps.eventStore.readStreamInTransaction(client, input);
-    },
-  });
   async function requestRow(client: PgQueryable, key: string, requestKey: string) {
     return (
       await client.query<RequestRow>(
@@ -513,182 +412,121 @@ export function createRepricingConfigurationWriter(
       throw new Error("Pricing configuration has no installed receipt.");
     return { policies: [...policies.values()], halt };
   }
-  async function submit<State>(input: RepricingConfigurationRequest<State>) {
-    const requestKey = input.requestKey ?? randomUUID();
-    if (!requestKey.length || requestKey.length > 200) throw new RepricingConfigurationConflict("Invalid request key.");
-    const accountPredicate = [ownerPredicateKey("repricing-account", input.accountId)];
-    const accountKey = repricingStandingKey(input.accountId);
-    const standing = await deps.standing?.source();
-    const recorded = await write(async (client) => {
-      await lock(client, `${input.accountId}:request:${requestKey}`);
-      await lock(client, input.key);
-      const original = (
-        await client.query<RequestRow>(
-          "SELECT key, requested_revision, request_key, fingerprint, prepared, prepared_hash, receipt, committed_events FROM pricing_repricing_configuration_requests WHERE seller_account_id = $1 AND request_key = $2",
-          [input.accountId, requestKey],
-        )
-      ).rows[0];
-      if (original) {
-        if (original.key !== input.key || original.fingerprint !== input.fingerprint)
-          throw new RepricingConfigurationConflict("Request key already used for another command.");
-        const currentHead = await head(client, input.key);
-        if (!currentHead) throw new Error("Partial Pricing configuration history.");
-        const current = receipt(original, currentHead, input.parseState);
-        return { receipt: current, events: current.status === "applied" ? original.committed_events : [] };
-      }
-      const prepared = await input.prepare(client, await head(client, input.key));
-      if (!prepared) return null;
-      const encoded = JSON.stringify(prepared);
-      const refusal = await storageRefusal(client, encoded);
-      if (refusal) throw new UnstorableRepricingChange(refusal);
-      await enrollOwnerPredicateWriteInTransaction(client, accountPredicate);
-      if (standing) {
-        await lockRepricingStanding(client, accountKey, standing.incarnation);
-        await standing.epochs.beginClosureInTransaction(client, accountKey);
-      }
-      await client.query(
-        "INSERT INTO pricing_repricing_configuration_heads (key, seller_account_id, creation_revision, requested_revision, installed_revision) VALUES ($1, $2, $3, $3, $3) ON CONFLICT DO NOTHING",
-        [
-          input.key,
-          input.accountId,
-          typeof prepared.append.expectedVersion === "number" ? prepared.append.expectedVersion : 0,
-        ],
-      );
-      const prior = (await head(client, input.key))!;
-      if (prior.requested_revision > prior.creation_revision) {
-        const latest = (
-          await client.query<RequestRow>(
-            "SELECT key, requested_revision, request_key, fingerprint, prepared, prepared_hash, receipt FROM pricing_repricing_configuration_requests WHERE key = $1 AND requested_revision = $2",
-            [input.key, prior.requested_revision],
-          )
-        ).rows[0];
-        if (!latest) throw new Error("Partial Pricing configuration history.");
-        parseRepricingConfigurationStatus(
-          {
-            installedRevision: prior.installed_revision,
-            installedState: null,
-            requestedRevision: prior.requested_revision,
-            request: receipt(latest, prior, input.parseState),
-          },
-          input.parseState,
-        );
-      }
-      const requestedRevision = prior.requested_revision + 1;
-      if (!configurationRevision(requestedRevision)) throw new Error("Pricing configuration revision exhausted.");
-      await epochs.beginClosureInTransaction(client, input.key);
-      const pending: RepricingConfigurationReceipt<State> = {
-        requestKey,
-        requestedRevision,
-        status: "accepted-pending",
-      };
-      await client.query(
-        `UPDATE pricing_repricing_configuration_requests SET receipt = jsonb_build_object('requestKey', request_key,
-          'requestedRevision', requested_revision, 'status', 'superseded-by-revision', 'replacingRevision', $2::integer)
-         WHERE key = $1 AND receipt->>'status' = 'accepted-pending'`,
-        [input.key, requestedRevision],
-      );
-      await client.query(
-        `INSERT INTO pricing_repricing_configuration_requests
-         (key, requested_revision, request_key, fingerprint, prepared, prepared_hash, receipt, seller_account_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8)`,
-        [
-          input.key,
-          requestedRevision,
-          requestKey,
-          input.fingerprint,
-          encoded,
-          hash(encoded),
-          JSON.stringify(pending),
-          input.accountId,
-        ],
-      );
-      await client.query("UPDATE pricing_repricing_configuration_heads SET requested_revision = $2 WHERE key = $1", [
-        input.key,
-        requestedRevision,
-      ]);
-      return { receipt: pending, events: [] };
-    });
-    if (!recorded) return null;
-    recordCommittedEvents(recorded.events, "pricing");
-    const accepted = recorded.receipt;
-    if (!accepted || accepted.status !== "accepted-pending") return accepted;
-    const recoverPending = async (error: unknown, closureMayHaveEnded = false) => {
-      const retryable = isRetryableParticipationFailure(error);
-      if (!retryable && !closureMayHaveEnded) throw error;
-      const outcome = await transaction(async (client) => {
-        await lock(client, input.key);
-        const currentHead = await head(client, input.key);
-        const row = await requestRow(client, input.key, requestKey);
-        if (!currentHead || !row) throw new Error("Partial Pricing configuration history.");
-        const outcome = receipt(row, currentHead, input.parseState);
-        return { receipt: outcome, events: outcome.status === "applied" ? row.committed_events : [] };
-      }).catch((recheckError) => {
-        if (isRetryableParticipationFailure(recheckError)) return { receipt: accepted, events: [] };
-        throw recheckError;
-      });
-      if (outcome.receipt.status === "accepted-pending" && !retryable) throw error;
-      return outcome;
-    };
-    try {
-      const closure = await epochs.driveClosure(input.key);
-      if (closure.pendingConsumers.length) return accepted;
-      if (standing && (await standing.epochs.driveClosure(accountKey)).pendingConsumers.length) return accepted;
-    } catch (error) {
-      const outcome = await recoverPending(
-        error,
-        error instanceof ConfigurationEpochError && error.message === "Configuration epoch: not CLOSING",
-      );
-      recordCommittedEvents(outcome.events, "pricing");
-      return outcome.receipt;
-    }
-    const installed = await write(async (client) => {
-      await lock(client, input.key);
-      const currentHead = await head(client, input.key);
-      const original = await requestRow(client, input.key, requestKey);
-      if (!currentHead || !original) throw new Error("Partial Pricing configuration history.");
-      const current = receipt(original, currentHead, input.parseState);
-      if (current.status !== "accepted-pending")
-        return { receipt: current, events: current.status === "applied" ? original.committed_events : [] };
-      if (currentHead.requested_revision !== current.requestedRevision)
-        throw new Error("Partial Pricing configuration history.");
-      const prepared: PreparedRepricingConfiguration<unknown> = JSON.parse(original.prepared);
-      const state = input.parseState(prepared.state);
-      if (input.installationGuard) {
-        await lock(client, input.installationGuard.key);
-        if (!(await input.installationGuard.allowsInstallation(client))) return { receipt: current, events: [] };
-      }
-      await enrollOwnerPredicateWriteInTransaction(client, accountPredicate);
-      if (standing) await lockRepricingStanding(client, accountKey, standing.incarnation);
-      await epochs.installClosureInTransaction(client, input.key);
-      const events = await deps.eventStore.appendToStreamInTransaction(client, prepared.append);
-      const applied: RepricingConfigurationReceipt<State> = {
-        ...current,
-        status: "applied",
-        installedRevision: current.requestedRevision,
-        state,
-      };
-      await client.query(
-        "UPDATE pricing_repricing_configuration_requests SET receipt = $3::jsonb, committed_events = $4::jsonb WHERE key = $1 AND request_key = $2",
-        [input.key, requestKey, JSON.stringify(applied), JSON.stringify(events)],
-      );
-      await client.query("UPDATE pricing_repricing_configuration_heads SET installed_revision = $2 WHERE key = $1", [
-        input.key,
-        current.requestedRevision,
-      ]);
-      if (standing) await reopenStanding(client, input.accountId, standing);
-      return { receipt: applied, events };
-    }).catch(recoverPending);
-    recordCommittedEvents(installed.events, "pricing");
-    return installed.receipt;
+  /** The key's newest request while it still waits to be installed. */
+  async function waitingRequest(client: PgQueryable, key: string) {
+    await lock(client, key);
+    const current = await head(client, key);
+    if (!current || current.installed_revision === current.requested_revision) return null;
+    const row = (
+      await client.query<RequestRow>(
+        "SELECT key, requested_revision, request_key, fingerprint, prepared, prepared_hash, receipt, committed_events FROM pricing_repricing_configuration_requests WHERE key = $1 AND requested_revision = $2",
+        [key, current.requested_revision],
+      )
+    ).rows[0];
+    if (!row || receipt(row, current, parseRepricingPolicyState).status !== "accepted-pending")
+      throw new Error("Partial Pricing configuration history.");
+    return row;
   }
+  /** Reopen the account once none of its requests waits any more. */
+  async function reopenStanding(
+    client: PgQueryable,
+    accountId: string,
+    standing: Awaited<ReturnType<RepricingStanding["source"]>>,
+  ) {
+    const pending = await client.query(
+      "SELECT 1 FROM pricing_repricing_configuration_heads WHERE seller_account_id = $1 AND requested_revision <> installed_revision LIMIT 1",
+      [accountId],
+    );
+    if (pending.rows.length) return;
+    const accountKey = repricingStandingKey(accountId);
+    const opened = await standing.epochs.installClosureInTransaction(client, accountKey);
+    if (opened.status !== "OPEN") throw new ConfigurationEpochError("Pricing standing did not reopen");
+    await client.query("UPDATE pricing_repricing_standing SET epoch = $2 WHERE key = $1", [accountKey, opened.epoch]);
+  }
+  /**
+   * An earlier release recorded changes the event store then refused. Such a request can never be installed, and
+   * while it waits the whole account stays closed. The account's next request clears it: a policy goes on with what
+   * is installed, and a policy that was never created is forgotten.
+   */
+  async function clearUnstorable(
+    asked: Pick<RepricingConfigurationRequest<unknown>, "accountId" | "key" | "requestKey">,
+    request: (input: RepricingConfigurationRequest<RepricingPolicyState>) => Promise<unknown>,
+  ) {
+    const { accountId } = asked;
+    const waitingHeads = await deps.pool.query<{ key: string }>(
+      `SELECT key FROM pricing_repricing_configuration_heads
+       WHERE seller_account_id = $1 AND installed_revision < requested_revision ORDER BY key LIMIT 100`,
+      [accountId],
+    );
+    for (const { key } of waitingHeads.rows) {
+      // A halt holds nothing a seller wrote.
+      if (key === repricingHaltConfigurationKey(accountId)) continue;
+      try {
+        const waiting = await transaction((client) => waitingRequest(client, key));
+        // A new change to the same policy replaces the waiting one by itself.
+        if (!waiting || (key === asked.key && waiting.request_key !== asked.requestKey)) continue;
+        if (waiting.fingerprint !== CLEARS_UNSTORABLE && !(await storageRefusal(deps.pool, waiting.prepared))) continue;
+        if (key.startsWith(activationKeyPrefix)) await forgetActivation(accountId, waiting);
+        else
+          await request({
+            key,
+            accountId,
+            fingerprint: CLEARS_UNSTORABLE,
+            parseState: parseRepricingPolicyState,
+            prepare: async (client) => {
+              if ((await waitingRequest(client, key))?.request_key !== waiting.request_key) return null;
+              const { append }: PreparedRepricingConfiguration<unknown> = JSON.parse(waiting.prepared);
+              const { state, version } = await installedPolicy(client, append.streamId);
+              return { append: { ...append, expectedVersion: version, events: [] }, state };
+            },
+          });
+      } catch (error) {
+        // The request that was asked for matters more, a halt above all.
+        const { name, code } = (error ?? {}) as { name?: unknown; code?: unknown };
+        console.warn("pricing.repricing-configuration.clear-failed", { name, code });
+      }
+    }
+  }
+  async function forgetActivation(accountId: string, waiting: RequestRow) {
+    const standing = await deps.standing?.source();
+    const accountKey = repricingStandingKey(accountId);
+    if (standing && (await standing.epochs.driveClosure(accountKey)).pendingConsumers.length) return;
+    await write(async (client) => {
+      if ((await waitingRequest(client, waiting.key))?.request_key !== waiting.request_key) return;
+      await enrollOwnerPredicateWriteInTransaction(client, [ownerPredicateKey("repricing-account", accountId)]);
+      if (standing) await lockRepricingStanding(client, accountKey, standing.incarnation);
+      await client.query("DELETE FROM pricing_repricing_configuration_requests WHERE key = $1", [waiting.key]);
+      await client.query("DELETE FROM pricing_repricing_configuration_heads WHERE key = $1", [waiting.key]);
+      if (standing) await reopenStanding(client, accountId, standing);
+    });
+  }
+  async function installedPolicy(client: PgQueryable, streamId: string) {
+    const events = await readCompleteStream(transactionalStore(client), { streamId, maxEvents: 10000 });
+    const codec = createPassthroughDomainEventCodec<RepricingPolicyEvent>();
+    const state = parseRepricingPolicyState(
+      events.reduce((prior, event) => evolveRepricingPolicy(prior, codec.decode(event)), initialRepricingPolicyState),
+    );
+    return { state, version: events.length };
+  }
+  const transactionalStore = (client: PgQueryable) => ({
+    readStream: (input: Parameters<PostgresEventStore["readStream"]>[0]) => {
+      if (!deps.eventStore.readStreamInTransaction) throw new Error("Pricing policy history is unavailable.");
+      return deps.eventStore.readStreamInTransaction(client, input);
+    },
+  });
   return {
     captureAccount,
     async list(accountId) {
+      const result = await deps.pool.query<{ key: string }>(
+        `SELECT key FROM pricing_repricing_configuration_heads
+         WHERE seller_account_id = $1 AND installed_revision < requested_revision ORDER BY key LIMIT 100`,
+        [accountId],
+      );
       const requests = [];
-      for (const key of await waitingKeys(accountId)) {
+      for (const row of result.rows) {
         const status = await this.status<RepricingPolicyState | RepricingHaltState>(
-          key,
-          key.startsWith("pricing.repricing-halt:") ? parseRepricingHaltState : parseRepricingPolicyState,
+          row.key,
+          row.key.startsWith("pricing.repricing-halt:") ? parseRepricingHaltState : parseRepricingPolicyState,
         );
         if (!status.request) throw new Error("Partial Pricing configuration history.");
         requests.push(status.request);
@@ -713,9 +551,175 @@ export function createRepricingConfigurationWriter(
         prepare: async () => null,
       });
     },
-    async request(input) {
-      await clearUnstorable(input.accountId, input);
-      return submit(input);
+    async request<State>(input: RepricingConfigurationRequest<State>) {
+      if (input.fingerprint !== CLEARS_UNSTORABLE) await clearUnstorable(input, (clearing) => this.request(clearing));
+      const requestKey = input.requestKey ?? randomUUID();
+      if (!requestKey.length || requestKey.length > 200)
+        throw new RepricingConfigurationConflict("Invalid request key.");
+      const accountPredicate = [ownerPredicateKey("repricing-account", input.accountId)];
+      const accountKey = repricingStandingKey(input.accountId);
+      const standing = await deps.standing?.source();
+      const recorded = await write(async (client) => {
+        await lock(client, `${input.accountId}:request:${requestKey}`);
+        await lock(client, input.key);
+        const original = (
+          await client.query<RequestRow>(
+            "SELECT key, requested_revision, request_key, fingerprint, prepared, prepared_hash, receipt, committed_events FROM pricing_repricing_configuration_requests WHERE seller_account_id = $1 AND request_key = $2",
+            [input.accountId, requestKey],
+          )
+        ).rows[0];
+        if (original) {
+          if (original.key !== input.key || original.fingerprint !== input.fingerprint)
+            throw new RepricingConfigurationConflict("Request key already used for another command.");
+          const currentHead = await head(client, input.key);
+          if (!currentHead) throw new Error("Partial Pricing configuration history.");
+          const current = receipt(original, currentHead, input.parseState);
+          return { receipt: current, events: current.status === "applied" ? original.committed_events : [] };
+        }
+        const prepared = await input.prepare(client, await head(client, input.key));
+        if (!prepared) return null;
+        const encoded = JSON.stringify(prepared);
+        const refusal = await storageRefusal(client, encoded);
+        if (refusal) throw new UnstorableRepricingChange(refusal);
+        await enrollOwnerPredicateWriteInTransaction(client, accountPredicate);
+        if (standing) {
+          await lockRepricingStanding(client, accountKey, standing.incarnation);
+          await standing.epochs.beginClosureInTransaction(client, accountKey);
+        }
+        await client.query(
+          "INSERT INTO pricing_repricing_configuration_heads (key, seller_account_id, creation_revision, requested_revision, installed_revision) VALUES ($1, $2, $3, $3, $3) ON CONFLICT DO NOTHING",
+          [
+            input.key,
+            input.accountId,
+            typeof prepared.append.expectedVersion === "number" ? prepared.append.expectedVersion : 0,
+          ],
+        );
+        const prior = (await head(client, input.key))!;
+        if (prior.requested_revision > prior.creation_revision) {
+          const latest = (
+            await client.query<RequestRow>(
+              "SELECT key, requested_revision, request_key, fingerprint, prepared, prepared_hash, receipt FROM pricing_repricing_configuration_requests WHERE key = $1 AND requested_revision = $2",
+              [input.key, prior.requested_revision],
+            )
+          ).rows[0];
+          if (!latest) throw new Error("Partial Pricing configuration history.");
+          parseRepricingConfigurationStatus(
+            {
+              installedRevision: prior.installed_revision,
+              installedState: null,
+              requestedRevision: prior.requested_revision,
+              request: receipt(latest, prior, input.parseState),
+            },
+            input.parseState,
+          );
+        }
+        const requestedRevision = prior.requested_revision + 1;
+        if (!configurationRevision(requestedRevision)) throw new Error("Pricing configuration revision exhausted.");
+        await epochs.beginClosureInTransaction(client, input.key);
+        const pending: RepricingConfigurationReceipt<State> = {
+          requestKey,
+          requestedRevision,
+          status: "accepted-pending",
+        };
+        await client.query(
+          `UPDATE pricing_repricing_configuration_requests SET receipt = jsonb_build_object('requestKey', request_key,
+            'requestedRevision', requested_revision, 'status', 'superseded-by-revision', 'replacingRevision', $2::integer)
+           WHERE key = $1 AND receipt->>'status' = 'accepted-pending'`,
+          [input.key, requestedRevision],
+        );
+        await client.query(
+          `INSERT INTO pricing_repricing_configuration_requests
+           (key, requested_revision, request_key, fingerprint, prepared, prepared_hash, receipt, seller_account_id)
+           VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8)`,
+          [
+            input.key,
+            requestedRevision,
+            requestKey,
+            input.fingerprint,
+            encoded,
+            hash(encoded),
+            JSON.stringify(pending),
+            input.accountId,
+          ],
+        );
+        await client.query("UPDATE pricing_repricing_configuration_heads SET requested_revision = $2 WHERE key = $1", [
+          input.key,
+          requestedRevision,
+        ]);
+        return { receipt: pending, events: [] };
+      });
+      if (!recorded) return null;
+      recordCommittedEvents(recorded.events, "pricing");
+      const accepted = recorded.receipt;
+      if (!accepted || accepted.status !== "accepted-pending") return accepted;
+      const recoverPending = async (error: unknown, closureMayHaveEnded = false) => {
+        const retryable = isRetryableParticipationFailure(error);
+        if (!retryable && !closureMayHaveEnded) throw error;
+        const outcome = await transaction(async (client) => {
+          await lock(client, input.key);
+          const currentHead = await head(client, input.key);
+          const row = await requestRow(client, input.key, requestKey);
+          if (!currentHead || !row) throw new Error("Partial Pricing configuration history.");
+          const outcome = receipt(row, currentHead, input.parseState);
+          return { receipt: outcome, events: outcome.status === "applied" ? row.committed_events : [] };
+        }).catch((recheckError) => {
+          if (isRetryableParticipationFailure(recheckError)) return { receipt: accepted, events: [] };
+          throw recheckError;
+        });
+        if (outcome.receipt.status === "accepted-pending" && !retryable) throw error;
+        return outcome;
+      };
+      try {
+        const closure = await epochs.driveClosure(input.key);
+        if (closure.pendingConsumers.length) return accepted;
+        if (standing && (await standing.epochs.driveClosure(accountKey)).pendingConsumers.length) return accepted;
+      } catch (error) {
+        const outcome = await recoverPending(
+          error,
+          error instanceof ConfigurationEpochError && error.message === "Configuration epoch: not CLOSING",
+        );
+        recordCommittedEvents(outcome.events, "pricing");
+        return outcome.receipt;
+      }
+      const installed = await write(async (client) => {
+        await lock(client, input.key);
+        const currentHead = await head(client, input.key);
+        const original = await requestRow(client, input.key, requestKey);
+        if (!currentHead || !original) throw new Error("Partial Pricing configuration history.");
+        const current = receipt(original, currentHead, input.parseState);
+        if (current.status !== "accepted-pending")
+          return { receipt: current, events: current.status === "applied" ? original.committed_events : [] };
+        if (currentHead.requested_revision !== current.requestedRevision)
+          throw new Error("Partial Pricing configuration history.");
+        const prepared: PreparedRepricingConfiguration<unknown> = JSON.parse(original.prepared);
+        const state = input.parseState(prepared.state);
+        if (input.installationGuard) {
+          await lock(client, input.installationGuard.key);
+          if (!(await input.installationGuard.allowsInstallation(client))) return { receipt: current, events: [] };
+        }
+        await enrollOwnerPredicateWriteInTransaction(client, accountPredicate);
+        if (standing) await lockRepricingStanding(client, accountKey, standing.incarnation);
+        await epochs.installClosureInTransaction(client, input.key);
+        const events = await deps.eventStore.appendToStreamInTransaction(client, prepared.append);
+        const applied: RepricingConfigurationReceipt<State> = {
+          ...current,
+          status: "applied",
+          installedRevision: current.requestedRevision,
+          state,
+        };
+        await client.query(
+          "UPDATE pricing_repricing_configuration_requests SET receipt = $3::jsonb, committed_events = $4::jsonb WHERE key = $1 AND request_key = $2",
+          [input.key, requestKey, JSON.stringify(applied), JSON.stringify(events)],
+        );
+        await client.query("UPDATE pricing_repricing_configuration_heads SET installed_revision = $2 WHERE key = $1", [
+          input.key,
+          current.requestedRevision,
+        ]);
+        if (standing) await reopenStanding(client, input.accountId, standing);
+        return { receipt: applied, events };
+      }).catch(recoverPending);
+      recordCommittedEvents(installed.events, "pricing");
+      return installed.receipt;
     },
     async status<State>(key: string, parseState: (value: unknown) => State) {
       return transaction(async (client) => {
