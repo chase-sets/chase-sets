@@ -16,8 +16,9 @@ use std::{
     sync::Arc,
 };
 
-/// The most candidates that one transaction changes. More would take the lane's pass too long.
-pub const TOGETHER: usize = 500;
+/// The most candidates that one transaction changes. Every other append of Catalog may wait for it
+/// from its first stream until it commits: 4 seconds for these, with 2 ms added to each question.
+pub const TOGETHER: usize = 125;
 
 /// The candidates that were read, in the order they were asked for.
 #[derive(Debug, Default)]
