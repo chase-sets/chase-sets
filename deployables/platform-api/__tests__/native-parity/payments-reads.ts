@@ -314,15 +314,10 @@ export async function callers(bench: Bench) {
   for (const [name, caller] of Object.entries(fixture.callers)) {
     const status = refusal(caller, "orders.view") ?? 200;
     await compare.same(`GET fundings by ${name}`, status, at(walletFundings, name as CallerName));
-    // The TypeScript route takes whatever is not a GET for a write.
+    // The TypeScript route takes whatever is not a GET for a write, and no agent may write here.
+    const writes = refusal(caller, "orders.manage") ?? (name === "agent that sells" ? 403 : 200);
     const head = at(walletFundings, name as CallerName, { method: "HEAD" });
-    await compare.alone(
-      `HEAD fundings by ${name}`,
-      "typescript",
-      head,
-      "front",
-      refusal(caller, "orders.manage") ?? 200,
-    );
+    await compare.alone(`HEAD fundings by ${name}`, "typescript", head, "front", writes);
     await compare.alone(`HEAD fundings by ${name}`, "native", head, "front", status);
   }
   const needs = ["orders.view", "guest-checkout.manage"] as const;
