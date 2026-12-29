@@ -1,7 +1,7 @@
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import { reservationIdentity, reservationInput } from "@chase-sets/event-core/owner-stream-reservation";
-import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import type { EventStoreContext, ReadStreamInput } from "@chase-sets/event-core/storage";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import type { InventorySelectedOptionEntry } from "../integrations/catalog/versioning";
 import {
@@ -9,7 +9,6 @@ import {
   withConfigurationEpochTransaction,
   type PgQueryable,
   type PgTransactionalPool,
-  type PostgresEventStore,
 } from "@chase-sets/event-core-postgres";
 import { createInventoryChannelStockAllocationRuntime } from "../../channel-allocations/api/runtime";
 import {
@@ -19,6 +18,7 @@ import {
   type InventoryItemEvent,
 } from "../domain/domain";
 import { InventoryDomainError } from "../../../support/runtime-support/common";
+import type { InventoryEventReader } from "../../../support/runtime-support/event-store";
 import { loadAuthoritativeInventoryStockSnapshot } from "../../../support/runtime-support/stock-snapshot";
 import {
   STOCK_OWNER_LOCK_SQL,
@@ -39,7 +39,7 @@ export type InventoryStockTarget = Readonly<{
 
 export function createInventoryStockAuthority(
   pool: PgTransactionalPool,
-  store: PostgresEventStore,
+  events: InventoryEventReader,
   reservations: InventoryStockReservations,
 ) {
   async function captureInTransaction(db: PgQueryable, target: InventoryStockTarget, context: EventStoreContext) {
@@ -55,7 +55,7 @@ export function createInventoryStockAuthority(
     const incarnation = await reservations.identity(db);
     const eventStore = {
       ...reservations.persistence,
-      readStream: (input: Parameters<PostgresEventStore["readStream"]>[0]) => store.readStreamInTransaction(db, input),
+      readStream: (input: ReadStreamInput) => events.readStreamInTransaction(db, input),
     };
     const deps = { db, eventStore, checkpointStore: createPostgresProjectionStore({ db }) };
     const { repository } = createAggregateCommandHandler({

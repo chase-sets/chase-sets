@@ -1,10 +1,8 @@
-import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
-import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
-import type { AggregateEvolver, DomainEvent } from "@chase-sets/event-core/domain";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { AddressSnapshot } from "@chase-sets/primitives/address-snapshot";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
+import { createInventoryEventReader, foldStream } from "../../../support/runtime-support/event-store";
 import { loadAuthoritativeInventoryStockSnapshot } from "../../../support/runtime-support/stock-snapshot";
 import {
   evolveStorageLocation,
@@ -38,26 +36,24 @@ export type InventoryCurrentItem = Readonly<{
  * the answer does not wait on projection lag. No command is issued and no event is appended.
  */
 export function createInventoryCurrentItemAuthority(pool: PgTransactionalPool) {
-  const eventStore = createPostgresEventStore({ pool });
-  // A plain fold of the stream: this authority only reads, so it builds no command handler.
-  const folder =
-    <State, Event extends DomainEvent>(initialState: State, evolve: AggregateEvolver<State, Event>) =>
-    async (streamId: string) => {
-      const codec = createPassthroughDomainEventCodec<Event>();
-      const stored = await readCompleteStream(eventStore, { streamId });
-      return {
-        state: stored.reduce((state, event) => evolve(state, codec.decode(event)), initialState),
-        version: stored.at(-1)?.streamVersion ?? 0,
-      };
-    };
+  const eventStore = createInventoryEventReader(pool);
   const items = {
-    load: folder<typeof initialInventoryItemState, InventoryItemEvent>(initialInventoryItemState, evolveInventoryItem),
+    load: (streamId: string) =>
+      foldStream<typeof initialInventoryItemState, InventoryItemEvent>(
+        eventStore,
+        streamId,
+        initialInventoryItemState,
+        evolveInventoryItem,
+      ),
   };
   const locations = {
-    load: folder<typeof initialStorageLocationState, StorageLocationEvent>(
-      initialStorageLocationState,
-      evolveStorageLocation,
-    ),
+    load: (streamId: string) =>
+      foldStream<typeof initialStorageLocationState, StorageLocationEvent>(
+        eventStore,
+        streamId,
+        initialStorageLocationState,
+        evolveStorageLocation,
+      ),
   };
 
   return {
