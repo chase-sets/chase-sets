@@ -16,6 +16,7 @@ import {
   type RoleAssignmentAuthority,
   type RoleKey,
 } from "../../../support/runtime-support/common";
+import { membershipForReader, membershipReader } from "./reader";
 import type { MembershipServices } from "./runtime";
 
 type MembershipAccountReader = Readonly<{
@@ -236,16 +237,24 @@ export function membershipRoutes(
 
   app.get("/", async (c) => {
     const actor = c.var.actor;
+    if (!actor) return c.json(forbidden(), 403);
     const { search, status, limit, offset, accountId } = c.req.query();
     // Anyone but a platform admin lists exactly their account's memberships; search and the account filter are staff's.
-    const scoped = actor && !actsAsPlatformAdmin(actor);
     const result = await services.listMemberships({
-      ...(scoped ? { accountId: actor.accountId } : { search, accountId: accountId?.trim() || undefined }),
+      ...(actsAsPlatformAdmin(actor)
+        ? { search, accountId: accountId?.trim() || undefined }
+        : { accountId: actor.accountId }),
       status,
       limit: Number(limit) || undefined,
       offset: Number(offset) || undefined,
+      reader: membershipReader(actor),
     });
-    return c.json({ items: result.items, total: result.total, count: result.items.length });
+    return c.json({
+      items: result.items,
+      total: result.total,
+      count: result.items.length,
+      withheld: result.withheld,
+    });
   });
 
   app.get("/:id", async (c) => {
@@ -257,10 +266,9 @@ export function membershipRoutes(
       );
     }
     const actor = c.var.actor;
-    if (actor && !canManageMembership(actor, membership)) {
-      return c.json(forbidden(), 403);
-    }
-    return c.json(membership);
+    const seen =
+      actor && canManageMembership(actor, membership) ? membershipForReader(membershipReader(actor), membership) : null;
+    return seen ? c.json(seen) : c.json(forbidden(), 403);
   });
 
   return app;

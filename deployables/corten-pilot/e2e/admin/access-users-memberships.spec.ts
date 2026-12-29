@@ -63,9 +63,10 @@ test.describe("access admin users and memberships", () => {
     await expect(userScope.getByText(user.user_id, { exact: onCortenAdmin })).toBeVisible();
     await expect(page.getByText(userStatusLabel(user.status)).first()).toBeVisible();
     await expect(userScope.getByRole("button", { name: "Update Profile" })).toBeVisible();
+    // Only a platform admin may change a user's status.
     await expect(
       userScope.getByRole("button", { name: user.status === "active" ? "Suspend" : "Reactivate" }),
-    ).toBeVisible();
+    ).toHaveCount(actor.membership.role_key === "platform-admin" ? 1 : 0);
 
     await expectPageOk(page, "/access/memberships");
     await expectAdminPageReady(page, { heading: "Memberships" });

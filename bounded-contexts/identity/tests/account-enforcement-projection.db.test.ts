@@ -252,6 +252,7 @@ describeDb("Account Enforcement Action projection", () => {
     const home = await getAccessHome(pool, {
       scopeAccountId: ACCOUNT_ID,
       includeMemberships: false,
+      includeInvitations: false,
       includeApiKeys: false,
     });
 

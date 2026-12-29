@@ -15,6 +15,9 @@ const actor = {
   permissions: ["accounts.view"],
 } satisfies ResolvedActor;
 
+/** What this actor's permissions let it see of a workspace. */
+const reader = { userId: "usr_1", people: false, apiKeys: false, formerMembers: true };
+
 const protocol = {
   protocolVersion: "2025-06-18",
   stateless: false,
@@ -68,7 +71,7 @@ describe("identity access-hub MCP handlers", () => {
       ),
     ).rejects.toThrow("cannot manage this account");
     expect(getAccount).toHaveBeenCalledTimes(1);
-    expect(getAccount).toHaveBeenCalledWith("acc_1", {
+    expect(getAccount).toHaveBeenCalledWith("acc_1", reader, {
       userIds: ["usr_1"],
       membershipIds: [],
       invitationIds: [],
@@ -88,7 +91,7 @@ describe("identity access-hub MCP handlers", () => {
         apiKeyId: "key_named",
       }),
     );
-    expect(getAccount).toHaveBeenCalledWith("acc_1", {
+    expect(getAccount).toHaveBeenCalledWith("acc_1", reader, {
       userIds: ["usr_named", "usr_1"],
       membershipIds: ["mbr_named"],
       invitationIds: [],

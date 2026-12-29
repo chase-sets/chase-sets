@@ -306,6 +306,12 @@ fn ListFrame<'a, C: Render>(
     }
 }
 
+/// What a list leaves out for the viewer.
+#[component(css = AccessPage)]
+fn LeftOut<'a>(words: &'a str) -> impl Render {
+    html! { <p class={Muted}>{words}</p> }
+}
+
 /// A row's View: the record's page (its account's workspace).
 #[component(css = AccessPage)]
 fn View<'a>(p: Pilot, href: &'a str) -> impl Render {
@@ -470,6 +476,9 @@ pub fn memberships<'a>(t: Acc, p: Pilot, read: &'a Read, list: &'a List<Membersh
                 </tr>
             }
         </ListFrame>
+        if ["member_contacts", "former_members"].iter().all(|part| list.withheld.iter().any(|w| w == part)) {
+            <LeftOut words={p.access_withheld_former_members()} />
+        }
     }
 }
 
