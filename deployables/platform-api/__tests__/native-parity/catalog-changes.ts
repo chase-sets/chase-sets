@@ -569,7 +569,7 @@ export async function relayed(bench: Bench) {
     ["when providers are read", 200, at("/provider-scope-discovery/refresh-schedule", admin)],
     ["a provider that is left alone", 404, at("/provider-scope-discovery/refresh-schedule/nothing/pause", admin, post)],
     ["sets that are made", 400, at("/provider-scope-discovery/canonical-scope-record-proposals/create", admin, post)],
-    ["the queue of what waits", 200, at("/attention-queue", admin)],
+    ["the queue of what waits, without a session", 401, at("/attention-queue", "nobody")],
     ["a set that is changed", 404, at(`/scope-records/${scope.set}`, admin, { method: "PUT", body: {} })],
     ["a rule that is read", 404, at(`/components/${component.active}/field-rules/${field.active}`, admin)],
     ["no such path", 404, at("/nothing", admin)],
