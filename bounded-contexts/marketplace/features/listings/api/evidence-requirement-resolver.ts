@@ -1,6 +1,7 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import {
   evaluateListingEvidencePolicy,
+  ListingEvidenceCatalogFactsPendingError,
   LISTING_EVIDENCE_LAUNCH_POLICY_VALUE,
   type ListingEvidenceEvaluationFacts,
   type ListingEvidencePolicyEvaluation,
@@ -9,6 +10,7 @@ import {
   createListingEvidenceRequirementSnapshot,
   type ListingEvidenceRequirementSnapshot,
 } from "../domain/evidence-requirement-snapshot";
+import { ListingItemDetailsLoadingError } from "../domain/listing-error";
 
 export type ListingEvidencePolicyEvaluator = Readonly<{
   evaluate(facts: ListingEvidenceEvaluationFacts, at?: string): Promise<ListingEvidencePolicyEvaluation>;
@@ -22,6 +24,11 @@ export type ResolveListingEvidenceRequirementsInput = Readonly<{
   gradedItem: boolean;
   priceAmount: string;
   evaluatedAt: string;
+  /**
+   * Set where the answer puts the Listing on sale or sells it: a rule by Blueprint or Category that cannot be judged
+   * yet then throws `ListingItemDetailsLoadingError`. Unset, such a rule is left out.
+   */
+  requireCatalogFacts?: boolean;
 }>;
 
 type ResolverDeps = Readonly<{
@@ -37,8 +44,8 @@ async function evaluationFacts(
   deps: ResolverDeps,
   input: ResolveListingEvidenceRequirementsInput,
 ): Promise<ListingEvidenceEvaluationFacts> {
-  const catalog = await deps.db.query<{ blueprint_id: string | null; category_ids: unknown }>(
-    `SELECT blueprint_id, category_ids
+  const catalog = await deps.db.query<{ blueprint_id: string | null; category_ids: unknown; status: string }>(
+    `SELECT blueprint_id, category_ids, status
        FROM marketplace_catalog_items
       WHERE catalog_item_id = $1`,
     [input.catalogItemId],
@@ -55,6 +62,10 @@ async function evaluationFacts(
     productId: input.productId,
     blueprintId: catalog.rows[0]?.blueprint_id ?? null,
     categoryIds: stringList(catalog.rows[0]?.category_ids),
+    // An item on sale was published once, so a missing or draft row is one whose facts are still being replayed.
+    ...(input.requireCatalogFacts && (catalog.rows[0]?.status ?? "draft") === "draft"
+      ? { catalogFactsPending: true }
+      : {}),
     selectedOptions: input.selectedOptions,
     gradedItem: input.gradedItem,
     priceAmount: input.priceAmount,
@@ -85,7 +96,11 @@ export async function resolveListingEvidenceEvaluation(
       };
 
   if (deps.listingEvidencePolicyEvaluator) {
-    return deps.listingEvidencePolicyEvaluator.evaluate(facts, input.evaluatedAt);
+    try {
+      return await deps.listingEvidencePolicyEvaluator.evaluate(facts, input.evaluatedAt);
+    } catch (error) {
+      throw error instanceof ListingEvidenceCatalogFactsPendingError ? new ListingItemDetailsLoadingError() : error;
+    }
   }
   return evaluateListingEvidencePolicy(LISTING_EVIDENCE_LAUNCH_POLICY_VALUE, facts, {
     policyId: null,

@@ -148,6 +148,8 @@ export const marketplaceEnglishTranslations = {
     "Enter a certification number in the format Chase Sets accepts for this grading company.",
   "marketplace.features.listings.api.route.error.quantityExceedsStock":
     "You don't have enough stock for this. Active listings of the same item can't offer more than you have in total. Lower the quantity or add stock, then try again.",
+  "marketplace.features.listings.api.route.error.itemDetailsLoading":
+    "We're still loading this item's details. Nothing was changed. Try again in a few minutes.",
   "marketplace.features.listings.api.route.error.commandRejected":
     "This listing change is not available. Check the listing details and try again.",
   "marketplace.features.listings.api.route.error.bulkPriceUpdateInvalid":

@@ -4,6 +4,7 @@ import type { JsonValue } from "@chase-sets/primitives/json";
 import {
   decodeListingEvidencePolicyValue,
   evaluateListingEvidencePolicy,
+  ListingEvidenceCatalogFactsPendingError,
   LISTING_EVIDENCE_LAUNCH_POLICY_VALUE,
   listingEvidencePolicyHash,
   validateListingEvidencePolicy,
@@ -424,6 +425,37 @@ describe("Certificate Number Formats of the launch policy", () => {
     expect(decodeListingEvidencePolicyValue(JSON.parse(JSON.stringify(LISTING_EVIDENCE_LAUNCH_POLICY_VALUE)))).toEqual(
       LISTING_EVIDENCE_LAUNCH_POLICY_VALUE,
     );
+  });
+
+  it("waits for the item's Catalog facts only where a rule by Blueprint or Category could still apply", () => {
+    const metadata = { policyId: null, policyVersion: null, effectiveFrom: null, effectiveUntil: null };
+    const [launchRule] = LISTING_EVIDENCE_LAUNCH_POLICY_VALUE.rules;
+    const judge = (selector: object, facts: object = {}) =>
+      evaluateListingEvidencePolicy(
+        {
+          ...LISTING_EVIDENCE_LAUNCH_POLICY_VALUE,
+          rules: [
+            { ...launchRule!, ruleId: "stored", selector: { ...launchRule!.selector, options: [], ...selector } },
+          ],
+        },
+        { ...baseFacts, blueprintId: null, categoryIds: [], catalogFactsPending: true, ...facts },
+        metadata,
+      ).matchedRuleIds;
+
+    expect(() => judge({ categoryIds: ["ctg_1"] })).toThrow(ListingEvidenceCatalogFactsPendingError);
+    expect(() => judge({ blueprintIds: ["bpr_1"] })).toThrow(ListingEvidenceCatalogFactsPendingError);
+    expect(judge({ blueprintIds: ["bpr_1"] }, { blueprintId: "bpr_1" })).toEqual(["stored"]);
+    expect(judge({ categoryIds: ["ctg_1"], gradedItem: true })).toEqual([]);
+    expect(judge({ categoryIds: ["ctg_1"] }, { catalogFactsPending: false })).toEqual([]);
+    expect(judge({})).toEqual(["stored"]);
+    for (const gradedItem of [true, false])
+      expect(() =>
+        evaluateListingEvidencePolicy(
+          LISTING_EVIDENCE_LAUNCH_POLICY_VALUE,
+          { ...baseFacts, blueprintId: null, categoryIds: [], catalogFactsPending: true, gradedItem },
+          metadata,
+        ),
+      ).not.toThrow();
   });
 
   it("changes the launch hash by the four rules alone", () => {

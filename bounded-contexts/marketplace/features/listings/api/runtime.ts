@@ -1,4 +1,4 @@
-import { MarketplaceListingDomainError } from "../domain/listing-error";
+import { ListingItemDetailsLoadingError, MarketplaceListingDomainError } from "../domain/listing-error";
 import { t } from "@chase-sets/localization";
 import { createListingTargetRuntime } from "./target-runtime";
 import type { ListingTargetServices } from "./target-contracts";
@@ -1463,7 +1463,9 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     if (availability.state.status === "unavailable") return blocked("seller-away");
     try {
       const now = new Date().toISOString();
-      const evidenceRequirements = await resolveEvidenceRequirementsForListing(listing, now);
+      const evidenceRequirements = await resolveEvidenceRequirementsForListing(listing, now, {
+        requireCatalogFacts: true,
+      });
       const readiness = await evaluateListingReadiness(listing, evidenceRequirements, now);
       if (!readiness.ready) return blocked("evidence-incomplete");
       const refreshed = decideMarketplaceListing(listing, {
@@ -1497,8 +1499,9 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
   async function resolveEvidenceRequirementsForListing(
     listing: MarketplaceListingState,
     evaluatedAt: string,
-    priceAmount = listing.priceAmount,
+    options: Readonly<{ requireCatalogFacts?: boolean }> = {},
   ) {
+    const { priceAmount } = listing;
     assert(listing.accountId, "Listing account is missing.");
     assert(listing.catalogItemId, "Listing catalog item is missing.");
     assert(listing.productId, "Listing product is missing.");
@@ -1512,8 +1515,10 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         gradedItem: listing.gradedCard !== null,
         priceAmount,
         evaluatedAt,
+        ...options,
       });
     } catch (cause) {
+      if (cause instanceof ListingItemDetailsLoadingError) throw cause;
       throw new Error("Listing evidence requirements are unavailable.", { cause });
     }
   }
@@ -3167,6 +3172,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
                 gradedItem: true,
                 priceAmount: listing.priceAmount,
                 evaluatedAt: new Date().toISOString(),
+                requireCatalogFacts: true,
               });
             }
             const result = await appendAttemptCommand(
@@ -3206,7 +3212,9 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
           assert(listing.priceAmount, "Listing price is missing.");
           assert(listing.productMeasureSnapshot, "Listings require a resolved shipping measure before publication.");
           const evaluatedAt = new Date().toISOString();
-          const evidenceRequirements = await resolveEvidenceRequirementsForListing(listing, evaluatedAt);
+          const evidenceRequirements = await resolveEvidenceRequirementsForListing(listing, evaluatedAt, {
+            requireCatalogFacts: true,
+          });
           // The refresh is a preliminary fact, not the attempt's decisive write; only the publish append is stamped.
           const refreshed = await commandHandler({
             streamId: `marketplace.listing-${params.listingId}`,

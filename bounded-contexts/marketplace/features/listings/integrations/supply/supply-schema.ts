@@ -153,6 +153,7 @@ CREATE TABLE IF NOT EXISTS marketplace_supply_locations (
   ship_from_code text NOT NULL,
   ship_from_address jsonb NOT NULL DEFAULT '{}'::jsonb,
   is_archived boolean NOT NULL DEFAULT false,
+  last_stream_version integer NOT NULL DEFAULT 0,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -233,6 +234,17 @@ ALTER TABLE marketplace_supply_holds
 `;
 
 export const marketplaceSupplyProjectionSchemaMigrations: readonly BcSchemaMigration[] = [
+  {
+    migrationId: "20261230_marketplace_supply_location_stream_version",
+    description:
+      "Give each storage location row its stream version, so a replay cannot show an older address. Rows from before take -1: their version is unknown, and facts older than the row's own time leave them alone.",
+    statements: [
+      "SET lock_timeout = '5s';",
+      `ALTER TABLE marketplace_supply_locations
+  ADD COLUMN IF NOT EXISTS last_stream_version integer NOT NULL DEFAULT -1,
+  ALTER COLUMN last_stream_version SET DEFAULT 0`,
+    ],
+  },
   {
     migrationId: "20261229_marketplace_supply_tables_logged",
     description:

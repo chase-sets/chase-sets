@@ -1,6 +1,6 @@
 import { t } from "@chase-sets/localization";
 import { TypedIdBoundaryDomainError } from "@chase-sets/http/typed-id";
-import { MarketplaceListingDomainError } from "../domain/listing-error";
+import { ListingItemDetailsLoadingError, MarketplaceListingDomainError } from "../domain/listing-error";
 import { MarketplaceListingBulkPriceUpdatePolicyError } from "../domain/bulk-price-update-policy";
 import { MarketplaceEvidenceGovernanceError } from "../domain/evidence-governance";
 import { MarketplaceListingGatePolicyError } from "../domain/listing-gate-policy";
@@ -65,6 +65,7 @@ function classifyListingError(error: unknown): ListingErrorCode | null {
         return null;
     }
   }
+  if (error instanceof ListingItemDetailsLoadingError) return "item-details-loading";
   if (error instanceof TypedIdBoundaryDomainError) return "id-invalid";
   if (error instanceof MarketplaceListingBulkPriceUpdatePolicyError) return "bulk-price-update-invalid";
   if (error instanceof MarketplaceEvidenceGovernanceError) {

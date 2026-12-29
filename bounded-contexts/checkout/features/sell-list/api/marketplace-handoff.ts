@@ -166,7 +166,11 @@ export class SellListHandoffInterruptedError extends Error {
 function interruptedLineStatus(code: string, acceptedOfferCount: number): SellListHandoffLineResult["status"] {
   if (code === "offer_already_accepted") return "conflict";
   // Marketplace refuses these before it accepts anything, so what happened to the line is known.
-  if (code === "seller_order_capacity_reached" || code === "offer_order_admission_unavailable")
+  if (
+    code === "seller_order_capacity_reached" ||
+    code === "offer_order_admission_unavailable" ||
+    code === "listing_item_details_loading"
+  )
     return acceptedOfferCount > 0 ? "partial" : "not-attempted";
   return "ambiguous";
 }

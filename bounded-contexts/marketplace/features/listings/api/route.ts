@@ -1959,6 +1959,7 @@ export function createAccountListingRoutes(
         "listing-not-found",
         "command-rejected",
         "certification-number-invalid",
+        "item-details-loading",
         ...listingAttemptErrors,
       ]);
     }
@@ -2004,6 +2005,7 @@ export function createAccountListingRoutes(
         "quantity-exceeds-stock",
         "command-rejected",
         "certification-number-required",
+        "item-details-loading",
         "evidence-incomplete",
         "fee-quote-stale",
         ...listingAttemptErrors,
