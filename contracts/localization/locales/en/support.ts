@@ -193,9 +193,9 @@ export const supportEnglishTranslations = {
   "support.features.supportRequests.ui.attachments.convertedTooLarge":
     "A photo is over 10 MB once we convert it to store it. Save a smaller copy of it, or choose another photo.",
   "support.features.supportRequests.ui.attachments.pixelLimit":
-    "A photo has too many pixels. The limit is 24 million. Take it again at a lower resolution, such as 12 MP, or choose another photo.",
+    "A photo has too many pixels. The limit is 25 million. Take it again at a lower resolution, such as 12 MP, or choose another photo.",
   "support.features.supportRequests.ui.attachments.severalPictures":
-    "A file holds more than one picture, as motion and HDR photos can. Turn that setting off and take the photo again, or choose another photo.",
+    "A file holds more than one picture, as 3D and animated photos can. Take it again as a single photo, or choose another photo.",
   "support.features.supportRequests.ui.attachments.unreadable":
     "A photo is damaged or incomplete, so we can't open it. Take it again, or choose another photo.",
   "support.features.supportRequests.ui.attachments.tooSlow":

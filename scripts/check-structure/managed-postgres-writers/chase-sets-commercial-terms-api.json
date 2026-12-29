@@ -2,7 +2,11 @@
   "dir": "bounded-contexts/commercial-terms/features/home/api/commercial-terms-api",
   "holds": "The native Commercial Terms routes hold the append of a fee schedule, an agreement, a checkout fee and an authenticity fee that is made or changed, and of the time a schedule or an agreement holds, and read those, the two policies and the accounts they name.",
   "manifest": "ec0bb2d4ed20d557ef9820b2efdcb3ce05311807d4b03735f350d2023396df0d",
-  "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
+  "through": [
+    "chase-sets-api-mounts",
+    "chase-sets-event-store",
+    "chase-sets-projection-runner"
+  ],
   "consumers": {
     "src/agreements.rs": "fe5f7df9fcbafb6c2db7b9fef0d4d473f6da4f8018ead46aa45bcdc4101577e7",
     "src/body.rs": "3b37713e2d3e2fd80bf229982c7bce8c2ccb565f701309095a4b798f541a20ed",

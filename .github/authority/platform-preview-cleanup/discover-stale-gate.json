@@ -1,18 +1,8 @@
 {
-  "grants": [
-    {
-      "file": ".github/workflows/platform-preview-cleanup.yml",
-      "jobId": "discover-stale-gate",
-      "stepAnchor": "name:Configure gate sweep Kubernetes context#3",
-      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
-      "purpose": "digitalocean-ops"
-    },
-    {
-      "file": ".github/workflows/platform-preview-cleanup.yml",
-      "jobId": "discover-stale-gate",
-      "stepAnchor": "uses:digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
-      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
-      "purpose": "digitalocean-ops"
-    }
-  ]
+  "uses:digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f": {
+    "DIGITALOCEAN_ACCESS_TOKEN": "digitalocean-ops"
+  },
+  "name:Configure gate sweep Kubernetes context": {
+    "DIGITALOCEAN_ACCESS_TOKEN": "digitalocean-ops"
+  }
 }

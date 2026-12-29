@@ -20,7 +20,11 @@ export const pricing: Subject = {
   ],
   grants: {
     pricing: [
-      "SELECT ON platform_policy_documents, pricing_bulk_reprice_jobs, pricing_bulk_reprice_rows",
+      "SELECT ON platform_policy_documents, pricing_repricing_policy_assignments",
+      `SELECT, INSERT, UPDATE ON pricing_bulk_reprice_jobs, pricing_bulk_reprice_rows,
+        pricing_bulk_reprice_create_rate_limit_buckets`,
+      "SELECT, INSERT ON pricing_bulk_reprice_job_events",
+      "SELECT, INSERT, DELETE ON pricing_bulk_reprice_job_inputs",
       `SELECT ON pricing_repricing_policies, pricing_repricing_halts, pricing_repricing_listing_outcomes,
         pricing_repricing_policy_listing_pauses, pricing_repricing_daily_change_budgets,
         pricing_market_listing_inputs, pricing_market_trades`,

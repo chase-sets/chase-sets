@@ -3,10 +3,10 @@
 //! there already.
 use crate::{
     Refused,
-    message::{Authority, Message, hash, in_order, normalized},
+    message::{Authority, Message, Snapshot, hash, in_order, normalized},
 };
 use chase_sets_identity_account_state::{Status, fold};
-use chase_sets_marketplace_inventory_supply_runner::truthy;
+use chase_sets_marketplace_inventory_supply_runner::{policy::Digits, truthy};
 use chase_sets_marketplace_listing_stock_runner::terms::Account;
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value, json};
@@ -145,7 +145,68 @@ pub fn created(
 }
 
 /// `normalizeGradedCardDetails` of the card Inventory recorded, for an import's
-/// draft. Such a draft never carries a certification number.
+/// draft. It has the card's certification number only where the row itself made
+/// the item and the number is in every one of the `formats`: a row that adds to
+/// an item may have added another card, and a draft is worth making without its
+/// number.
+pub fn imported(
+    recorded: &Value,
+    snapshot: &Snapshot,
+    formats: &[Digits],
+) -> Result<Value, Refused> {
+    let number = if made(snapshot) {
+        certificate(recorded)?
+    } else {
+        String::new()
+    };
+    let mut card = graded(recorded)?;
+    if !number.is_empty() && fits(&number, formats).is_ok() {
+        card["certificationNumber"] = number.into();
+    }
+    Ok(card)
+}
+
+/// Whether the row made the item of its draft, which then has the id
+/// `inventoryItemIdForDraftRow` gives it. A message's row id always has its prefix.
+fn made(snapshot: &Snapshot) -> bool {
+    let row = snapshot.import_row_id.strip_prefix("imr_");
+    row.is_some() && row == snapshot.inventory_item_id.strip_prefix("inv_")
+}
+
+/// The certification number of a recorded card without its whitespace, empty
+/// where it has none.
+pub fn certificate(recorded: &Value) -> Result<String, Refused> {
+    let entered = match recorded.get("certificationNumber") {
+        None | Some(Value::Null) => "",
+        Some(entered) => entered.as_str().ok_or(Refused::Failed)?,
+    };
+    let kept = entered.chars().filter(|c| !js::is_whitespace(*c));
+    Ok(kept.collect())
+}
+
+/// Why `normalizeCertificationNumber` refuses a number that is there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Misfit {
+    Control,
+    Digits(Digits),
+}
+
+/// Whether a number without whitespace is in every one of the `formats`.
+pub fn fits(number: &str, formats: &[Digits]) -> Result<(), Misfit> {
+    if number.chars().any(char::is_control) {
+        return Err(Misfit::Control);
+    }
+    let digits = number.bytes().all(|b| b.is_ascii_digit());
+    let held = |format: &&Digits| {
+        let (least, most) = (format.minimum_digits, format.maximum_digits);
+        digits && (least as usize..=most as usize).contains(&number.len())
+    };
+    let odd = formats.iter().find(|format| !held(format));
+    odd.map_or(Ok(()), |format| Err(Misfit::Digits(*format)))
+}
+
+/// `normalizeGradedCardDetails` of the card Inventory recorded, but for its
+/// certification number, which is left out.
 pub fn graded(recorded: &Value) -> Result<Value, Refused> {
     let Some(card) = recorded.as_object() else {
         // Only an object or a list comes back from the item's row as a card,
@@ -205,15 +266,17 @@ fn counted(population: &Value) -> Result<Value, Refused> {
     }))
 }
 
-/// Whether the draft's card is the recorded one without its certification
-/// number, which the incumbent finds by inspecting the draft it just made.
+/// Whether the draft's card is the recorded one with the certification number
+/// the draft has, which the incumbent finds by inspecting the draft it just
+/// made.
 pub fn faithful(recorded: &Value, graded: &Value) -> bool {
     let mut expected = match recorded {
         recorded if !truthy(recorded) => return graded.is_null(),
         Value::Object(card) => card.clone(),
         _ => return false,
     };
-    expected.insert("certificationNumber".into(), Value::Null);
+    let number = graded["certificationNumber"].clone();
+    expected.insert("certificationNumber".into(), number);
     js::identity(&Value::Object(expected)) == js::identity(graded)
 }
 

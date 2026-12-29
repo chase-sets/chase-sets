@@ -270,12 +270,25 @@ pub enum Unread {
 
 type Reading = Pin<Box<dyn Future<Output = Result<Bytes, Unread>> + Send>>;
 
+/// As much of a body as a handler reads that asks for no more: what nginx lets through where no route
+/// says otherwise.
+pub const LARGEST_BODY: usize = 1024 * 1024;
+
 /// A request's body, which is only read when a handler asks for it.
-pub struct Body(Reading);
+pub struct Body(Box<dyn FnOnce(usize) -> Reading + Send>);
 
 impl Body {
+    /// A body whose reader looks after its size.
     pub fn new(read: impl Future<Output = Result<Bytes, Unread>> + Send + 'static) -> Self {
-        Self(Box::pin(read))
+        Self(Box::new(|_| Box::pin(read)))
+    }
+
+    /// A body whose reader is told how many bytes it may have.
+    pub fn up_to<R>(read: impl FnOnce(usize) -> R + Send + 'static) -> Self
+    where
+        R: Future<Output = Result<Bytes, Unread>> + Send + 'static,
+    {
+        Self(Box::new(|most| Box::pin(read(most))))
     }
 
     pub fn empty() -> Self {
@@ -284,7 +297,12 @@ impl Body {
 
     /// The bytes, or what to answer instead.
     pub async fn read(self) -> Result<Bytes, Answer> {
-        self.0.await.map_err(|unread| match unread {
+        self.read_up_to(LARGEST_BODY).await
+    }
+
+    /// The same for a route that takes more than others, such as a file.
+    pub async fn read_up_to(self, most: usize) -> Result<Bytes, Answer> {
+        (self.0)(most).await.map_err(|unread| match unread {
             Unread::TooLarge => Answer::error(
                 StatusCode::PAYLOAD_TOO_LARGE,
                 "payload_too_large",
