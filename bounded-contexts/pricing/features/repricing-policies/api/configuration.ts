@@ -453,12 +453,17 @@ export function createRepricingConfigurationWriter(
     request: (input: RepricingConfigurationRequest<RepricingPolicyState>) => Promise<unknown>,
   ) {
     const { accountId } = asked;
-    const waitingHeads = await deps.pool.query<{ key: string }>(
-      `SELECT key FROM pricing_repricing_configuration_heads
-       WHERE seller_account_id = $1 AND installed_revision < requested_revision ORDER BY key LIMIT 100`,
-      [accountId],
-    );
-    for (const { key } of waitingHeads.rows) {
+    const keys: string[] = [];
+    for (let page = 100; page === 100; ) {
+      const { rows } = await deps.pool.query<{ key: string }>(
+        `SELECT key FROM pricing_repricing_configuration_heads
+         WHERE seller_account_id = $1 AND installed_revision < requested_revision AND key > $2 ORDER BY key LIMIT 100`,
+        [accountId, keys.at(-1) ?? ""],
+      );
+      keys.push(...rows.map(({ key }) => key));
+      page = rows.length;
+    }
+    for (const key of keys) {
       // A halt holds nothing a seller wrote.
       if (key === repricingHaltConfigurationKey(accountId)) continue;
       try {
