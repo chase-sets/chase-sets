@@ -12,6 +12,7 @@ import {
   deriveStaticChangedFiles,
   listChangedFiles,
   parseNameStatusZ,
+  pictureMakerImageCrate,
   resolveChangeScope,
   resolveHostedChangeScopeArgs,
   toGithubOutputMap,
@@ -3080,6 +3081,8 @@ describe("change-scope", () => {
     "infrastructure/event-core-postgres/native-event-store/src/lib.rs",
     "deployables/platform-api/native/src/relay.rs",
     "deployables/platform-api/native/Cargo.lock",
+    "bounded-contexts/catalog/features/source-observations/api/seeding/picture-maker/src/vips.rs",
+    "bounded-contexts/catalog/features/source-observations/api/seeding/picture-maker/Cargo.lock",
   ])("rebuilds the platform image for a native host input without a cluster preview: %s", (file) => {
     expect(classifyChanges({ changedFiles: [file] })).toMatchObject({
       dockerImageRequired: true,
@@ -3129,8 +3132,13 @@ describe("change-scope", () => {
     expect(nativeCrateClosure(repoRoot, apiRootCrate).filter((crate) => !worker.includes(crate))).toEqual([
       ...apiHostImageCrates,
     ]);
+    // The picture maker is copied whole and depends on no crate here.
+    expect(nativeCrateClosure(repoRoot, pictureMakerImageCrate)).toEqual([pictureMakerImageCrate]);
+    expect([...stage("picture-maker").matchAll(/^(?:COPY|ADD) .*$/gmu)].map((match) => match[0])).toEqual([
+      `COPY ${pictureMakerImageCrate}/ /src/${pictureMakerImageCrate}/`,
+    ]);
     const ignore = readFileSync(path.join(repoRoot, ".dockerignore"), "utf8").split(/\r?\n/u);
-    for (const crate of [...categoryHostImageCrates, ...apiHostImageCrates]) {
+    for (const crate of [...categoryHostImageCrates, ...apiHostImageCrates, pictureMakerImageCrate]) {
       const target = ignore.indexOf(crate + "/**/target");
       expect(target).toBeGreaterThan(-1);
       if (crate.startsWith("deployables/")) continue;
@@ -3141,7 +3149,7 @@ describe("change-scope", () => {
         expect(target).toBeGreaterThan(negation);
       }
     }
-  });
+  }, 60_000);
 
   it.each([
     "bounded-contexts/catalog/native/targeting.ts",

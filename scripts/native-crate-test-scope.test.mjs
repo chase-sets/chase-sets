@@ -254,7 +254,11 @@ describe("native crate test scope", () => {
       (stage) => stage.includes("cargo build --release") || stage.includes('cargo build "$@"'),
     );
     const hosts = built.map((stage) => /^WORKDIR \/src\/(\S+)$/m.exec(stage)?.[1]);
-    expect(hosts).toEqual(["deployables/platform-worker/native", "deployables/platform-api/native"]);
+    expect(hosts).toEqual([
+      "deployables/platform-worker/native",
+      "bounded-contexts/catalog/features/source-observations/api/seeding/picture-maker",
+      "deployables/platform-api/native",
+    ]);
     for (const stage of stages) expect(stage).not.toContain("cargo test");
     const tested = (await nativeCrateInputs(repoRoot)).map((entry) => entry.crate);
     for (const host of hosts) expect(tested).toContain(host);
