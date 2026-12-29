@@ -427,7 +427,7 @@ export const doksProductionWorkerNativeGroupsEnv = [
   ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
-// Staging hands the host the same groups, then the first groups that queue notifications or append events. It listed 147
+// Staging hands the host the same groups, then groups that queue notifications or append events. It listed 147
 // groups at once, with ten scheduled jobs, for part of 2026-12-24, while a large Catalog import ran, but its worker then
 // ran out of CPU and a release waited too long for search. The cutover runbook says what must hold before each step.
 export const doksStagingNativeProjectionGroups = [
@@ -451,6 +451,40 @@ export const doksStagingNativeProjectionGroups = [
   "founder-number",
   "founders-window",
   "payout-hold",
+  // Order pages, the stock Ordering counts, and the reactions that move an order along.
+  "order-page",
+  "ship-cancel",
+  "listing-supply",
+  "support-cancel",
+  "reserve-outcome",
+  "payment-capture",
+  // Who may review an order, and the notices of it. The first three rewrite the same rows and are listed together.
+  "review-orders",
+  "review-ships",
+  "review-support",
+  "review-notice",
+  // Support and feedback cases, what a closed account leaves in Channels, and when an eBay setup is checked again.
+  "case-opening",
+  "hold-facts",
+  "evidence-erasure",
+  "ebay-setup",
+  // Shipments of orders, and what a shipment changes in a support case or in stock.
+  "order-source",
+  "fraud-hold",
+  "group-admission",
+  "shipment-source",
+  "collision-case",
+  "returned-stock",
+  "recovered-intake",
+  // Orders of other channels, and what those channels are told about them.
+  "channel-order",
+  "channel-shipped",
+  "shipped-outcome",
+  // Sellers who owe money, buyers' saved payment methods and the offers that need one, and managed offers.
+  "balance-pause",
+  "buyer-instrument",
+  "instrument-check",
+  "offer-work",
 ];
 // Staging also hands the host the scheduled jobs of Marketplace, Settlement and Pricing that ask nobody outside the
 // databases and need no binding beyond those of the groups above.
