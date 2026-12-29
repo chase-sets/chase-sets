@@ -925,6 +925,50 @@ describe("invitation auth routes", () => {
     expect(mockUpsertPasswordCredential).not.toHaveBeenCalled();
   });
 
+  it.each([null, "usr_existing"])(
+    "refuses a first password that is easy to guess before consuming the invitation: %s",
+    async (userId) => {
+      const services = createServices();
+      if (userId) services.identity.getUserByEmail.mockResolvedValue({ user_id: userId, status: "active" });
+      const identityMutations = createIdentityMutations();
+      mockCreateIdentityAuthRequestClient.mockReturnValue(identityMutations);
+
+      const response = await buildApp(services).request("/invitations/accept", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-forwarded-for": "203.0.113.93" },
+        body: JSON.stringify({ invitationId: "ivt_easy_password", token: "invite_token", password: "Password1234" }),
+      });
+
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toMatchObject({ error: { code: "password_too_common" } });
+      expect(identityMutations.createPersonalIdentity).not.toHaveBeenCalled();
+      expect(identityMutations.acceptInvitationForUser).not.toHaveBeenCalled();
+      expect(mockUpsertPasswordCredential).not.toHaveBeenCalled();
+    },
+  );
+
+  it("still takes an existing password that is shorter than a new one may be", async () => {
+    const services = createServices();
+    services.identity.getUserByEmail.mockResolvedValue({ user_id: "usr_existing", status: "active" });
+    services.auth.verifyPassword.mockResolvedValue({ valid: true });
+    mockCreateIdentityAuthRequestClient.mockReturnValue(createIdentityMutations());
+    mockGetPasswordCredentialByUserId.mockResolvedValue({
+      credential_id: "crd_existing",
+      user_id: "usr_existing",
+      secret_hash: "password:short",
+    });
+    mockStartInteractiveAuth.mockResolvedValue({ type: "session-started" });
+
+    const response = await buildApp(services).request("/invitations/accept", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-forwarded-for": "203.0.113.94" },
+      body: JSON.stringify({ invitationId: "ivt_short_password", token: "invite_token", password: "short" }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(mockUpsertPasswordCredential).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["usr_existing", ["usr_existing@example.com: A password was added to your Chase Sets account"]],
     [null, []],

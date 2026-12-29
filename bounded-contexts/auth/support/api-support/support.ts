@@ -19,6 +19,7 @@ import {
   type RegistrationConsentSubmission,
 } from "@chase-sets/identity/server";
 import type { Context, Hono, MiddlewareHandler } from "hono";
+import type { PasswordWeakness } from "../../features/sign-in/domain/password-strength";
 
 export type { IdentityAuthMutationClient, RegistrationConsentSubmission };
 
@@ -77,6 +78,15 @@ export function isFromOwnOrigin(request: Request) {
  * so a link asked for from another site (admin) still opens there. Without a usable marketplace origin
  * the link stays on the site that asked for it.
  */
+/** The refusal of a new password that is too easy to guess: the code the forms put beside the field. */
+export function weakPassword(code: PasswordWeakness) {
+  const message =
+    code === "password_too_short"
+      ? t("auth.support.apiSupport.passwordRules.tooShort")
+      : t("auth.support.apiSupport.passwordRules.tooCommon");
+  return { error: { code, message } };
+}
+
 export function marketplacePageOrigin(request: Request) {
   const marketplace = URL.parse(process.env.CHASE_SETS_MARKETPLACE_ORIGIN?.trim() ?? "");
   const usable =

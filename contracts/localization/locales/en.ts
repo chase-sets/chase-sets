@@ -440,6 +440,8 @@ export const englishTranslations = {
   "auth.support.apiSupport.passwordRoutes.change.unchanged": "Choose a password that isn't your current one.",
   "auth.support.apiSupport.passwordRoutes.invalid.email.or.password": "Invalid email or password.",
   "auth.support.apiSupport.passwordRoutes.invalid.email.or.password.2": "Invalid email or password.",
+  "auth.support.apiSupport.passwordRules.tooCommon": "That password is too easy to guess. Choose one other people wouldn't think of.",
+  "auth.support.apiSupport.passwordRules.tooShort": "Use at least 12 characters for your password.",
   "auth.support.apiSupport.phoneCodeRoutes.phone.and.code.are.required": "Phone and code are required.",
   "auth.support.apiSupport.phoneCodeRoutes.phone.code.is.invalid.or.has": "Phone code is invalid or has expired.",
   "auth.support.apiSupport.phoneCodeRoutes.phone.is.required": "Phone is required.",
