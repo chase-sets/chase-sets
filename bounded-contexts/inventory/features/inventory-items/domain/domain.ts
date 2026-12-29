@@ -462,7 +462,7 @@ function parseOccurrenceInstant(value: unknown, name: string): string {
   return value;
 }
 
-function normalizeGradedCardDetails(details: GradedCardDetails | null): GradedCardDetails | null {
+export function normalizeGradedCardDetails(details: GradedCardDetails | null): GradedCardDetails | null {
   if (!details) {
     return null;
   }

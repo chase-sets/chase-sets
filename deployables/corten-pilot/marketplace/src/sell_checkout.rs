@@ -118,8 +118,11 @@ impl Payout {
 #[derive(Clone, Debug)]
 pub enum Shipping {
     Ready(ShippingSetup),
-    /// Saved, but shipping is not turned on for it.
+    /// Saved, but support turned shipping off for it.
     Off(ShippingSetup),
+    /// Saved, but shipping is not on for the account: Fulfillment has not heard of the account yet, or
+    /// the account is not active.
+    Waiting(ShippingSetup),
     Missing,
     /// It could not be read. Checkout's confirm reads the same record, so it could not pass either.
     Unknown,
@@ -131,7 +134,10 @@ impl Shipping {
             Ok(ShippingSetupRead { setup: Some(setup), support_status, .. }) if support_status == "enabled" => {
                 Shipping::Ready(setup)
             }
-            Ok(ShippingSetupRead { setup: Some(setup), .. }) => Shipping::Off(setup),
+            Ok(ShippingSetupRead { setup: Some(setup), support_status, .. }) if support_status == "revoked" => {
+                Shipping::Off(setup)
+            }
+            Ok(ShippingSetupRead { setup: Some(setup), .. }) => Shipping::Waiting(setup),
             Ok(_) => Shipping::Missing,
             Err(error) => {
                 tracing::warn!("seller checkout's shipping setup: {error}");
@@ -142,7 +148,7 @@ impl Shipping {
 
     fn setup(&self) -> Option<&ShippingSetup> {
         match self {
-            Shipping::Ready(setup) | Shipping::Off(setup) => Some(setup),
+            Shipping::Ready(setup) | Shipping::Off(setup) | Shipping::Waiting(setup) => Some(setup),
             Shipping::Missing | Shipping::Unknown => None,
         }
     }
