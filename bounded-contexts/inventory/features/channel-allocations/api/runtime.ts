@@ -1,6 +1,7 @@
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
+import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import type { EventStoreError } from "@chase-sets/event-core/event-store";
 import type { InventoryChannelStockAllocationSetPayload } from "@chase-sets/event-core/public-event-payloads/inventory";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
@@ -117,6 +118,7 @@ export function createInventoryChannelStockAllocationRuntime(
         events: [{ ...encoded, occurredAt: setAt as IsoUtcTimestamp }],
         context,
       });
+      recordCommittedEvents(stored);
       const revision = stored[0]!.streamVersion;
       return {
         kind: "applied",

@@ -74,7 +74,8 @@ pub fn item(events: &[Stored], id: &str, seller: &str) -> Result<Option<Item>, S
             _ if index == 0 => return Err(Stop::Poison),
             "inventory.item.adjusted" => {
                 let delta = whole(&data["quantityDelta"]).ok_or(Stop::Poison)?;
-                text(&data["reason"])?;
+                // Why it changed decides nothing, and earlier releases stored a blank one.
+                require(data["reason"].is_string())?;
                 total += delta;
             }
             "inventory.item.offline-sale-recorded" => {
@@ -140,7 +141,7 @@ pub fn hold(events: &[Stored], item: &str, seller: &str) -> Result<Held, Stop> {
     require(first.stream.strip_prefix("inventory.hold-") == Some(id))?;
     require(placed["accountId"] == seller && placed["itemId"] == item)?;
     let quantity = quantity(&placed["quantity"])?;
-    text(&placed["reason"])?;
+    require(placed["reason"].is_string())?;
     require(placed["notes"].is_null() || placed["notes"].is_string())?;
     let (mut source, mut expires) = (None, None);
     let mut purpose = match placed["purpose"].as_str() {

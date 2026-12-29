@@ -315,16 +315,19 @@ fn the_terms_are_parsed_as_zod_returns_them() {
         previewed(json!({ "currency": "USD", "adjustmentBps": -0.0, "offers": [selection()] })),
     );
     assert_eq!(zero["preview"]["terms"]["adjustmentBps"].to_string(), "0");
-    // An outcome list is checked and not written.
+    // An outcome list is checked and handed on, and not written.
     let outcomes = json!([
         { "offerId": "off_1", "currentUnitItemAmount": "10.00", "result": { "status": "target", "unitItemAmount": "9.00", "evidence": {} } },
         { "offerId": "off_2", "currentUnitItemAmount": "0.00", "result": { "status": "held", "reason": "", "evidence": { "x": 1 } } },
     ]);
-    let preview = patch(
-        PREVIEWED,
-        with(previewed(terms_value()), json!({ "outcomes": outcomes })),
-    );
+    let told = with(previewed(terms_value()), json!({ "outcomes": outcomes }));
+    let decoded = schema::decode(PREVIEWED, told.as_object().unwrap()).unwrap();
+    assert_eq!(decoded.preview.unwrap().outcomes, Some(outcomes));
+    let preview = patch(PREVIEWED, told);
     assert!(preview["preview"].get("outcomes").is_none());
+    let without = previewed(terms_value());
+    let decoded = schema::decode(PREVIEWED, without.as_object().unwrap()).unwrap();
+    assert_eq!(decoded.preview.unwrap().outcomes, None);
 }
 
 fn terms_value() -> Value {

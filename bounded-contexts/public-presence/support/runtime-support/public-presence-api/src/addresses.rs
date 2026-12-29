@@ -1,5 +1,6 @@
-//! How often one address may ask where a signup stands: `createInMemoryRateLimiter` with
-//! `publicClientRequestKey`. No policy changes this limit, and each process counts for itself.
+//! How often one address may ask where a signup stands, and how often it may tell what one sells:
+//! `createInMemoryRateLimiter` with `publicClientRequestKey`. The two are counted apart. No policy
+//! changes the limit, and each process counts for itself.
 
 use chase_sets_api_mounts::Call;
 use chase_sets_projection_runner::js;
