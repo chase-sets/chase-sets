@@ -40,3 +40,8 @@ impl fmt::Display for Refused {
 impl Error for Refused {}
 
 type Result<T> = std::result::Result<T, Refused>;
+
+/// `Date.parse` of a text that `requireRfc3339Instant` takes, or None for any other.
+pub fn instant_ms(text: &str) -> Option<i64> {
+    instant::Instant::parse(text).map(|at| at.ms())
+}

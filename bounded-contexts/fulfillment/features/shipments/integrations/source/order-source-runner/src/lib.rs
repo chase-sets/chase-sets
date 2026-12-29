@@ -123,12 +123,22 @@ pub const READY_SQL: &str = r#"UPDATE fulfillment_order_sources
              ready_for_fulfillment_at = $2,
              updated_at = $2
          WHERE order_id = $1"#;
-/// The order's shipment by its page: the oldest, if it has more than one.
-pub const PAGE_SQL: &str = r#"SELECT shipment_id
-     FROM fulfillment_shipment_pages
-     WHERE order_id = $1
-     ORDER BY created_at ASC, shipment_id ASC
+/// The order's shipment by its stored events, whatever its id, age or state, which
+/// is how a ready order finds that it has one. The literal event type is what lets
+/// `fulfillment_shipment_created_order_idx` answer it.
+pub const SHIPMENT_SQL: &str = r#"SELECT payload->>'shipmentId' AS shipment_id
+     FROM event_store_events
+     WHERE event_type = 'fulfillment.shipment.created'
+       AND payload->>'orderId' = $1
+     ORDER BY global_position ASC
      LIMIT 1"#;
+/// Every shipment of the order by its stored events, the first one first, which is
+/// how a cancellation finds them. The same index answers it.
+pub const SHIPMENTS_SQL: &str = r#"SELECT payload->>'shipmentId' AS shipment_id
+     FROM event_store_events
+     WHERE event_type = 'fulfillment.shipment.created'
+       AND payload->>'orderId' = $1
+     ORDER BY global_position ASC"#;
 /// The order a shipment is created from.
 pub const ORDER_SQL: &str = r#"SELECT
        order_id,

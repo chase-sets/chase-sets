@@ -1,7 +1,11 @@
 //! What a seller can make a policy of: `getRepricingAuthoringFacts` of `read-model/controls.ts`, with
 //! the presets of `domain/authoring-intent.ts` and which goals may be chosen.
 
-use crate::{Row, invalid};
+use crate::{
+    Row,
+    authored::{AGE_DAYS, PRESETS},
+    invalid,
+};
 use chase_sets_api_mounts::{
     Answer, Failed, Query,
     rows::{self, Bind},
@@ -69,13 +73,11 @@ fn adoption(goal: &chase_sets_pricing_repricing_round_planner::Goal) -> Value {
 fn presets() -> Value {
     let range =
         |[min, max, default]: [i64; 3]| json!({ "min": min, "max": max, "defaultValue": default });
-    let preset = |name: &str, knob, age: Option<[i64; 3]>| json!({ "preset": name, "knob": range(knob), "ageDays": age.map(range) });
-    json!([
-        preset("track-market", [-25, 25, 0], None),
-        preset("beat-lowest", [0, 15, 2], None),
-        preset("premium", [0, 30, 5], None),
-        preset("slow-stock", [0, 30, 10], Some([14, 180, 45])),
-    ])
+    let presets = PRESETS.iter().map(|(name, knob)| {
+        let age = (*name == "slow-stock").then(|| range(AGE_DAYS));
+        json!({ "preset": name, "knob": range(*knob), "ageDays": age })
+    });
+    presets.collect()
 }
 
 #[cfg(test)]

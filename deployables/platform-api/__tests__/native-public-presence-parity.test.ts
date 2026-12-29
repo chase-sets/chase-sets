@@ -3,6 +3,7 @@ import { describeParity } from "./native-parity/spec";
 const reads = () => import("./native-parity/public-presence-reads");
 const rows = () => import("./native-parity/public-presence-stored");
 const changes = () => import("./native-parity/public-presence-changes");
+const writes = () => import("./native-parity/public-presence-writes");
 
 describeParity(
   "the native host answers for Public Presence",
@@ -20,6 +21,12 @@ describeParity(
     "rows nobody can read": async () => (await rows()).unread,
     "reads after a write": async () => (await changes()).readAfterWrite,
     "what others change": async () => (await changes()).written,
+    "messages that are none": async () => (await writes()).refusals,
+    "every caller on every change": async () => (await writes()).writers,
+    "what the other host changed": async () => (await writes()).across,
+    "messages somebody else holds": async () => (await writes()).heldUp,
+    "hosts that die and callers who leave": async () => (await writes()).failures,
+    "many changes at once": async () => (await writes()).races,
     "relayed requests": async () => (await changes()).relayed,
     "a campaign that brought enough": async () => (await changes()).enough,
     "everything stored": async () => (await changes()).stored,
