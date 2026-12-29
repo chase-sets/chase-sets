@@ -795,6 +795,17 @@ it.skipIf(!config)(
         await placed("scope_tsp", { set_name: "Another", series_id: "s" });
         await gather("n-placed-elsewhere", cards(2));
         await gone();
+        // A series that is placed too gives way to the set, for what an earlier import recorded as well.
+        const ofSeries = { ...bySet, set_name: null, series_id: "s" };
+        for (const tag of ["n-set-and-series", "n-series-alone"]) {
+          await placed("scope_tsp");
+          await placed("scope_series", ofSeries);
+          if (tag === "n-set-and-series") await placed("scope_tsp", bySet);
+          await noted("m1", { seriesId: "s" });
+          await gathered();
+          await gather(tag, cards(2));
+          await gone();
+        }
         console.info("n: candidates of a set");
 
         // What two providers say of one card, whether or not the projection has seen it.
@@ -1422,14 +1433,20 @@ const RECEIPTS: readonly string[] = [
   "n-by-code-says=completed attempt 1 completed 1/1 imported 1 observed 60 requested 1 | set:tsp imported 60",
   "n-by-code-decided=created ready c1; created ready c10; created ready c11; created ready c12; created ready c13; created ready c14; created ready c15; created ready c16; created ready c17; created ready c18; created ready c19; created ready c2; created ready c20; created ready c21; created ready c22; created ready c23; created ready c24; created ready c25; created ready c26; created ready c27; created ready c28; created ready c29; created ready c3; created ready c30; created ready c31; created ready c32; created ready c33; created ready c34; created ready c35; created ready c36; created ready c37; created ready c38; created ready c39; created ready c4; created ready c40; created ready c41; created ready c42; created ready c43; created ready c44; created ready c45; created ready c46; created ready c47; created ready c48; created ready c49; created ready c5; created ready c50; created ready c51; created ready c52; created ready c53; created ready c54; created ready c55; created ready c56; created ready c57; created ready c58; created ready c59; created ready c6; created ready c60; created ready c7; created ready c8; created ready c9",
   "n-unplaced=ran 1 1 1 0 | processed 1 | recorded 2 | asked 1",
-  "n-unplaced-says=completed attempt 1 completed 1/1 imported 1 observed 2 requested 1 | set:tsp imported 2",
+  "n-unplaced-says=completed attempt 1 completed 1/1 imported 1 observed 2 requested 1 | set:tsp imported 2 2 of 2 imported products got no merge candidate: 2 match no accepted scope mapping.",
   "n-unplaced-decided=",
   "n-placed-twice=ran 1 1 1 0 | processed 1 | recorded 3 | asked 1",
-  "n-placed-twice-says=completed attempt 1 completed 1/1 imported 1 observed 3 requested 1 | set:tsp imported 3",
+  "n-placed-twice-says=completed attempt 1 completed 1/1 imported 1 observed 3 requested 1 | set:tsp imported 3 2 of 3 imported products got no merge candidate: 2 match more than one Catalog scope.",
   "n-placed-twice-decided=created ready scryfall_card_ja_c10",
   "n-placed-elsewhere=ran 1 1 1 0 | processed 1 | recorded 2 | asked 1",
-  "n-placed-elsewhere-says=completed attempt 1 completed 1/1 imported 1 observed 2 requested 1 | set:tsp imported 2",
+  "n-placed-elsewhere-says=completed attempt 1 completed 1/1 imported 1 observed 2 requested 1 | set:tsp imported 2 2 of 2 imported products got no merge candidate: 2 match no accepted scope mapping.",
   "n-placed-elsewhere-decided=",
+  "n-set-and-series=ran 1 1 1 0 | processed 1 | recorded 2 | asked 1",
+  "n-set-and-series-says=completed attempt 1 completed 1/1 imported 1 observed 2 requested 1 | set:tsp imported 2",
+  "n-set-and-series-decided=created ready c2; refreshed has-conflicts m1+c1 rarity-mismatch",
+  "n-series-alone=ran 1 1 1 0 | processed 1 | recorded 2 | asked 1",
+  "n-series-alone-says=completed attempt 1 completed 1/1 imported 1 observed 2 requested 1 | set:tsp imported 2",
+  "n-series-alone-decided=created ready c1; created ready c2",
   "o-joined=ran 1 1 1 0 | processed 1 | recorded 7 | asked 1",
   "o-joined-says=completed attempt 1 completed 1/1 imported 1 observed 7 requested 1 | set:tsp imported 7",
   "o-joined-decided=created ready c5; created ready c6; created ready c7; refreshed has-conflicts m2+c2 name-mismatch rarity-mismatch image-source-differs; refreshed has-conflicts m33+c3 merge-identity-mismatch name-mismatch collectorNumber-mismatch repeated-external-catalog-item-reference; refreshed has-conflicts m44+m4+m5+c4 name-mismatch multiple-existing-catalog-items; refreshed ready m1+c1",
