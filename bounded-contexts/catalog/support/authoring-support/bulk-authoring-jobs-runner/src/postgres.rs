@@ -350,28 +350,30 @@ async fn command(
     let Some(history) = own(handler, history).await? else {
         return Ok(Some(unread.into()));
     };
-    let (kind, payload) = match decide(&history) {
+    let event = match decide(&history) {
         Ok(Ok(event)) => event,
         Ok(Err(refusal)) => return Ok(Some(refusal)),
         Err(Unread) => return Ok(Some(unread.into())),
     };
-    let written = append(handler, context, stream, &history, kind, payload).await?;
+    let written = append(handler, context, stream, &history, [event]).await?;
     Ok((!written).then(|| unread.into()))
 }
 
-/// Appends one event to the history it was decided on. Whether it could be stored:
+/// Appends events to the history they were decided on. Whether they could be stored:
 /// not one too large, nor one of a stream whose head names an event it does not have.
 async fn append(
     handler: &mut Handler<'_>,
     context: &Context,
     stream: &str,
     history: &[Fact],
-    kind: &'static str,
-    payload: Value,
+    events: impl IntoIterator<Item = (&'static str, Value)>,
 ) -> Result<bool, Error> {
     let loaded = i64::try_from(history.len()).map_err(|_| Error::State)?;
-    let event = [Decided { kind, payload }];
-    let written = handler.append(context, stream, loaded, &event).await;
+    let events = events.into_iter();
+    let events: Vec<_> = events
+        .map(|(kind, payload)| Decided { kind, payload })
+        .collect();
+    let written = handler.append(context, stream, loaded, &events).await;
     // The head is locked since, so an event that moved it would be read now.
     if written == Err(Error::Database) {
         let again = handler.target_stream(stream).await;
