@@ -481,7 +481,10 @@ async function browseToSell(page, js, theme) {
     await page.setViewportSize({ width, height });
     await visit(page, "/search?marketActivity=offers");
     await sells("at " + width);
-    assert((await linesOf(links)).every((lines) => lines === 1), "Sell, Buy and Watch keep their words whole at " + width);
+    assert(
+      (await linesOf(links)).every((lines) => lines === 1),
+      "Sell, Buy and Watch keep their words whole at " + width,
+    );
     const edges = await links.evaluateAll((all) => all.map((link) => getComputedStyle(link).borderTopColor));
     assert(edges[0] !== edges[1] && edges[1] === edges[2], "only Sell is outlined at " + width);
     if (js && width !== 320) await capture(page, "search-offers-" + width, theme);
