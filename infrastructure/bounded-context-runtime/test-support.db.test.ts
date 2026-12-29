@@ -187,18 +187,23 @@ describeDb("databases a test file created", () => {
     const user = createPgPool(generated["in-use"]);
     const remaining = async () =>
       (
-        await admin.query<{ datname: string }>("SELECT datname FROM pg_database WHERE datname = ANY($1::text[])", [
-          urls.map(nameOf),
-        ])
-      ).rows.map(({ datname }) => datname);
+        await admin.query<{ name: string }>(
+          "SELECT datname AS name FROM pg_database WHERE datname = ANY($1::text[]) UNION ALL SELECT rolname FROM pg_roles WHERE rolname = ANY($1::text[])",
+          [urls.map(nameOf)],
+        )
+      ).rows.map(({ name }) => name);
     try {
       await user.query("SELECT 1");
-      expect(await remaining()).toHaveLength(3);
+      expect(await remaining()).toHaveLength(6);
       await dropGeneratedTestDatabases();
-      expect((await remaining()).sort()).toEqual([nameOf(generated["in-use"]), nameOf(named)].sort());
+      const kept = [nameOf(generated["in-use"]), nameOf(named)];
+      expect((await remaining()).sort()).toEqual([...kept, ...kept].sort());
     } finally {
       await closeMultiContextTestPools({ user });
-      for (const url of urls) await admin.query(`DROP DATABASE IF EXISTS "${nameOf(url)}"`);
+      for (const url of urls) {
+        await admin.query(`DROP DATABASE IF EXISTS "${nameOf(url)}"`);
+        await admin.query(`DROP ROLE IF EXISTS "${nameOf(url)}"`);
+      }
       await closeMultiContextTestPools({ admin });
     }
   });

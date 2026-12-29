@@ -231,18 +231,34 @@ const generatedTestDatabases = new Map<string, string | null>();
 
 // A server that outlives the run would otherwise keep every finished file's databases. The first hook a file
 // registers runs last, so the file has closed its own connections by then. PR CI throws its server away.
-if (process.env.VITEST && !process.env.CI) afterAll(dropGeneratedTestDatabases);
+if (!process.env.CI) {
+  try {
+    afterAll(dropGeneratedTestDatabases);
+  } catch {
+    // A process that a test starts imports this too. It has no test runner, and its parent drops the databases.
+  }
+}
 
-/** Drops the databases this file created under a generated name. One that is still connected to is left alone. */
+/**
+ * Drops the databases this file created under a generated name, and the role made for each. One that is still
+ * connected to is left alone.
+ */
 export async function dropGeneratedTestDatabases(): Promise<void> {
   const created = [...generatedTestDatabases].flatMap(([name, server]) => (server ? [{ name, server }] : []));
   generatedTestDatabases.clear();
   for (const server of new Set(created.map((database) => database.server))) {
     const adminPool = createPgPool(server);
-    await Promise.allSettled(
+    await Promise.all(
       created
         .filter((database) => database.server === server)
-        .map(({ name }) => adminPool.query(`DROP DATABASE IF EXISTS "${name}"`)),
+        .map(async ({ name }) => {
+          try {
+            await adminPool.query(`DROP DATABASE IF EXISTS "${name}"`);
+            await adminPool.query(`DROP ROLE IF EXISTS "${name}"`);
+          } catch (error) {
+            console.warn(`Test database ${name} was left behind: ${error instanceof Error ? error.message : error}`);
+          }
+        }),
     );
     await closeMultiContextTestPools({ admin: adminPool });
   }
