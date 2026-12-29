@@ -414,10 +414,11 @@ const BASE: &str = "/api/identity";
 const PUBLIC: &str = "/api/public/identity";
 
 /// Between services, about credentials, or proved from streams and what this release was built with.
-const LEFT: [&str; 3] = [
+const LEFT: [&str; 4] = [
     "/api/identity/account-management/attempts",
     "/api/identity/consents/terms-of-service",
     "/api/identity/internal/auth/registration-consent",
+    "/api/identity/internal/auth/users/{id}/contact-proof",
 ];
 
 /// The function that registers the routes of each part, and the file that has it.
