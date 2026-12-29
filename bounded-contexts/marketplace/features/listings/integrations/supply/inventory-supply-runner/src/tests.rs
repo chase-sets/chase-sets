@@ -833,6 +833,102 @@ fn photos_follow_the_listings_history() {
 }
 
 #[test]
+fn a_slot_says_which_photo_fills_it_or_why_none_does() {
+    use readiness::Unmet::*;
+    let told = |slots: Value, least: u32, photos: Value, now: Option<i64>| {
+        let outcome = json!({ "requiredSlots": slots, "minimumPhotoCount": least });
+        let policy = policy(json!([{ "outcome": outcome }])).unwrap();
+        let snapshot = asked(&policy, &facts());
+        let photos = readiness::photos(&[created(json!({ "evidence": photos }))]).unwrap();
+        let told = readiness::coverage(&snapshot.requirements, &photos, now).unwrap();
+        let slots: Vec<_> = told
+            .slots
+            .iter()
+            .map(|filled| filled.photo.map(str::to_owned))
+            .collect();
+        (slots, Vec::from_iter(told.unmet), told.active)
+    };
+    let front = |extra: Value| json!([slot(extra)]);
+    let other = |id: &str, extra: Value| photo(id, extra);
+    let removed = other("r", json!({ "status": "removed" }));
+    assert_eq!(
+        told(
+            front(json!({})),
+            1,
+            json!([removed, photo("a", json!({}))]),
+            Some(AT_MS)
+        ),
+        (vec![Ok("a".into())], vec![], 1)
+    );
+    assert_eq!(
+        told(front(json!({})), 2, json!([]), Some(AT_MS)),
+        (
+            vec![Err(SlotMissing)],
+            vec![MinPhotoCountUnmet, SlotMissing],
+            0
+        )
+    );
+    // The first photo of the slot says why, unless a later one fills it.
+    let back = other("b", json!({ "viewKind": "back" }));
+    let small = || front(json!({ "minimumWidthPixels": 101 }));
+    let wide = json!({ "sourceHash": "w", "source": { "width": 101, "height": 1 } });
+    let wide = other("w", json!({ "assetSet": wide }));
+    assert_eq!(
+        told(small(), 0, json!([photo("a", json!({})), back]), None).0,
+        [Err(SlotDimensionsTooSmall)]
+    );
+    assert_eq!(
+        told(small(), 0, json!([back, wide]), None).0,
+        [Ok("w".into())]
+    );
+    // Nothing is too old where no moment is named.
+    let old = || {
+        json!([other(
+            "a",
+            json!({ "capturedAt": "2020-01-01T00:00:00.000Z" })
+        )])
+    };
+    let day = || front(json!({ "maximumAgeHours": 24 }));
+    assert_eq!(told(day(), 0, old(), Some(AT_MS)).1, [SlotExpired]);
+    assert_eq!(told(day(), 0, old(), None).1, []);
+    // One image fills the first of two slots.
+    let two = json!([
+        slot(json!({ "slotId": "back", "viewKind": "back" })),
+        slot(json!({}))
+    ]);
+    let same = json!({ "sourceHash": "a", "source": { "width": 1, "height": 1 } });
+    let same = other(
+        "b",
+        json!({ "slotId": "back", "viewKind": "back", "assetSet": same }),
+    );
+    assert_eq!(
+        told(two, 0, json!([photo("a", json!({})), same]), None),
+        (
+            vec![Ok("b".into()), Err(DuplicateSource)],
+            vec![DuplicateSource],
+            2
+        )
+    );
+    let codes = json!([
+        DuplicateSource,
+        MinPhotoCountUnmet,
+        SlotDimensionsTooSmall,
+        SlotExpired,
+        SlotMissing,
+        SlotViewMismatch,
+    ]);
+    let words = [
+        "duplicate-source",
+        "min-photo-count-unmet",
+        "slot-dimensions-too-small",
+        "slot-expired",
+        "slot-missing",
+        "slot-view-mismatch",
+    ];
+    assert_eq!(codes, json!(words));
+}
+
+#[test]
 fn a_photo_proves_a_slot_it_fits() {
     let with_photo = |extra: Value| [created(json!({ "evidence": [photo("a", extra)] }))];
     let asks = |extra: Value| json!([slot(extra)]);

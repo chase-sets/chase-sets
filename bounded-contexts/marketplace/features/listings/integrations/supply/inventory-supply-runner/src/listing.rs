@@ -263,6 +263,14 @@ impl Listing {
         stalled(self.price.as_str()).map(Some)
     }
 
+    /// `priceAmount`, whatever its currency.
+    pub fn amount(&self) -> Result<Option<&str>, Stop> {
+        match &self.price {
+            Value::Null => Ok(None),
+            price => stalled(price.as_str()).map(Some),
+        }
+    }
+
     pub fn measured(&self) -> bool {
         self.measured
     }
