@@ -16044,7 +16044,10 @@ async fn the_wallet_workbench_shows_the_balance_the_history_with_its_commands_an
     assert!(html.contains("You requested this adjustment"), "{html}");
     assert!(html.contains(r#"command="show-modal" commandfor="wallet-approve-wad_mine" disabled"#), "{html}");
     assert!(html.contains(r#"id="wallet-approve-wad_mine" role="alertdialog""#), "the confirmation is an alertdialog: {html}");
-    assert!(html.contains(r#"commandfor="wallet-reverse-wad_post""#) && html.contains("until two other people approve it"), "{html}");
+    assert!(
+        html.contains(r#"commandfor="wallet-reverse-wad_post""#) && html.contains("until two other people approve it"),
+        "{html}"
+    );
     // The filters and the pager keep the account's name.
     assert!(html.contains(r#"href="/commerce/wallet-workbench/acc_1?accountName=Card%20Vault&amp;status=posted""#), "{html}");
     assert!(
@@ -16157,7 +16160,8 @@ async fn approve_reject_and_reverse_answer_with_their_snapshots_and_refusals_sta
     assert!(html.contains("Projection catching up") && html.contains("Approved by usr_1"), "{html}");
     assert!(html.contains(r#"commandfor="wallet-approve-wad_req" disabled"#), "the second is another person's: {html}");
 
-    let (status, _, html) = pilot.send(post_as("wallet-admin", WALLET_PAGE, &approve.replace("wad_req", "wad_second"), false)).await;
+    let (status, _, html) =
+        pilot.send(post_as("wallet-admin", WALLET_PAGE, &approve.replace("wad_req", "wad_second"), false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Approved by usr_3") && html.contains("Approved by usr_1"), "both approvers: {html}");
     assert!(!html.contains(r#"commandfor="wallet-approve-wad_second""#), "posted now: {html}");
