@@ -383,7 +383,7 @@ fn the_decisions_are_the_incumbents() {
         (
             "isValueKey",
             between(SNAPSHOT, "const valueKeys = new Set([", "const rowKeys = ["),
-            "c43ef5d6b65c3bff3b8245098d1d21975b4e51c453296c973f57b41f1d273fe9",
+            "a3297acdd34b7fc8245b672290c9342dcc9b29dd40a1e9ffd700c800a8191d19",
         ),
         (
             "safeText",
@@ -397,7 +397,7 @@ fn the_decisions_are_the_incumbents() {
         (
             "safeRow",
             between(SNAPSHOT, "function safeRow(", "// Retained history"),
-            "b9bcf743ecf706955196765503fab1ff8ddb5ca272738a2c85d8b050f0e6c866",
+            "17fb4920f7323d9556b3c27ef891059a9e73b8efd42ae327843d11d5efd62ba6",
         ),
         (
             "prepareInventoryImportSnapshot",
