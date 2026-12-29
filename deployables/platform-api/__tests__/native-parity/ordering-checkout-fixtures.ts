@@ -188,23 +188,50 @@ const kinds: Readonly<Partial<Record<Thing, Offered>>> = {
   signal: { seller: sellers.released },
   heavy: {
     total: 90,
-    listed: { quantity_cap: 90, product_measure_snapshot: { ...measure, unitWeightOunces: 1.7, unitHeightInches: 0.4 } },
+    listed: {
+      quantity_cap: 90,
+      product_measure_snapshot: { ...measure, unitWeightOunces: 1.7, unitHeightInches: 0.4 },
+    },
   },
 };
 const listings = [
   ...usual.map((thing) => offered(thing, kinds[thing])),
-  offered("locks", { listed: { fee_locks: [lock(2, "1.10", "18.90"), lock(1, "0.80", "19.20", { termsAgreementId: null })] } }),
+  offered("locks", {
+    listed: { fee_locks: [lock(2, "1.10", "18.90"), lock(1, "0.80", "19.20", { termsAgreementId: null })] },
+  }),
   // What is recorded wrong is not counted, or counted for what it says.
   offered("oddLocks", {
-    listed: { fee_locks: [null, "x", lock("2", "0.9", "19.10"), lock(1.5, "1.00", "19.00"), { unitCount: 9, marketplaceSalesFeeUnitAmount: "1.00", sellerNetUnitAmount: "19.00" }] },
+    listed: {
+      fee_locks: [
+        null,
+        "x",
+        lock("2", "0.9", "19.10"),
+        lock(1.5, "1.00", "19.00"),
+        { unitCount: 9, marketplaceSalesFeeUnitAmount: "1.00", sellerNetUnitAmount: "19.00" },
+      ],
+    },
   }),
   // The cheapest first, of two sellers, and two listings of one item.
   offered("many", { total: 2, listed: { price_amount: "3.00", marketplace_sales_fee_unit_amount: "0.15" } }),
   offered("many", { n: 2, item: 1, listed: { price_amount: "3.10", marketplace_sales_fee_unit_amount: "0.15" } }),
-  offered("many", { n: 3, total: 4, seller: sellers.other, listed: { price_amount: "3.05", marketplace_sales_fee_unit_amount: "0.15" } }),
+  offered("many", {
+    n: 3,
+    total: 4,
+    seller: sellers.other,
+    listed: { price_amount: "3.05", marketplace_sales_fee_unit_amount: "0.15" },
+  }),
   offered("spread", { total: 1, listed: { price_amount: "1.00", marketplace_sales_fee_unit_amount: "0.05" } }),
-  offered("spread", { n: 2, total: 9, seller: sellers.other, listed: { price_amount: "2.50", marketplace_sales_fee_unit_amount: "0.12" } }),
-  offered("spread", { n: 3, total: 1, listed: { price_amount: "1.20", quantity_cap: 1, marketplace_sales_fee_unit_amount: "0.06" } }),
+  offered("spread", {
+    n: 2,
+    total: 9,
+    seller: sellers.other,
+    listed: { price_amount: "2.50", marketplace_sales_fee_unit_amount: "0.12" },
+  }),
+  offered("spread", {
+    n: 3,
+    total: 1,
+    listed: { price_amount: "1.20", quantity_cap: 1, marketplace_sales_fee_unit_amount: "0.06" },
+  }),
   offered("held", { total: 2 }),
   offered("capped", { seller: sellers.capped }),
   offered("promised", { seller: sellers.promised }),
@@ -278,7 +305,13 @@ export const checkouts = {
   interruptedAnother: 722,
 } as const;
 /** The orders of those that made some. */
-export const orders = { made: [741, 742], finished: [743, 744], inPart: [745, 746], interrupted: [747], none: [748] } as const;
+export const orders = {
+  made: [741, 742],
+  finished: [743, 744],
+  inPart: [745, 746],
+  interrupted: [747],
+  none: [748],
+} as const;
 
 const claim = (n: number, of: readonly number[], change: Row = {}) => ({
   source_type: "cart-checkout",
@@ -317,7 +350,11 @@ const open = (order: number, seller: string, change: Row = {}) => ({
   ...change,
 });
 
-const cap = (seller: string, most: number) => ({ seller_account_id: seller, max_open_orders: most, updated_at: ago(day) });
+const cap = (seller: string, most: number) => ({
+  seller_account_id: seller,
+  max_open_orders: most,
+  updated_at: ago(day),
+});
 const tables = [
   [
     "ordering_account_pages",
@@ -367,8 +404,16 @@ const tables = [
   [
     "ordering_catalog_card_variants",
     [
-      { catalog_item_id: id("cit", things.variant), blueprint_id: "bpr_seed_pokemon_card_single", card_variant: "Reverse Foil" },
-      { catalog_item_id: id("cit", things.plain), blueprint_id: "bpr_seed_pokemon_sealed_product", card_variant: "Box" },
+      {
+        catalog_item_id: id("cit", things.variant),
+        blueprint_id: "bpr_seed_pokemon_card_single",
+        card_variant: "Reverse Foil",
+      },
+      {
+        catalog_item_id: id("cit", things.plain),
+        blueprint_id: "bpr_seed_pokemon_sealed_product",
+        card_variant: "Box",
+      },
       { catalog_item_id: id("cit", things.another), blueprint_id: "bpr_seed_pokemon_card_single", card_variant: null },
     ],
   ],
@@ -387,7 +432,10 @@ const tables = [
       claim(checkouts.busy, orders.none, { updated_at: ago(-hour) }),
       claim(checkouts.interrupted, orders.interrupted),
       claim(checkouts.compensating, orders.none, { status: "compensating" }),
-      claim(checkouts.compensatingAnother, orders.none, { status: "compensating", buyer_account_id: accounts.recovery }),
+      claim(checkouts.compensatingAnother, orders.none, {
+        status: "compensating",
+        buyer_account_id: accounts.recovery,
+      }),
       claim(checkouts.empty, []),
       claim(checkouts.numbered, [], { order_ids: [1] }),
       claim(checkouts.interruptedAnother, [749], { buyer_account_id: accounts.recovery }),

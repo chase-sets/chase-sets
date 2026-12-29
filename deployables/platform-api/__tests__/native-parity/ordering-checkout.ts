@@ -91,7 +91,11 @@ export async function previews(bench: Bench) {
     ["priority, bought now", body(1, [locked("plain", 5)], { shippingOption: " priority ", sourceType: "buy-now" }), 1],
     ["one of stock that somebody holds", body(1, [locked("plain", 6)]), 0],
     ["one listing twice", body(1, [locked("plain", 3), locked("plain", 3)]), 1],
-    ["one line without an id twice", body(1, [open("many", 1, { cartLineId: null }), open("many", 2, { cartLineId: null })]), 2],
+    [
+      "one line without an id twice",
+      body(1, [open("many", 1, { cartLineId: null }), open("many", 2, { cartLineId: null })]),
+      2,
+    ],
     ["fees that differ", body(1, [locked("locks", 1), open("locks", 2)]), 2],
     ["more than there are fees for", body(1, [locked("locks", 4)]), undefined],
     ["fees that are recorded wrong", body(1, [locked("oddLocks", 3)]), undefined],
@@ -115,7 +119,11 @@ export async function previews(bench: Bench) {
     ["one that is graded", body(1, [locked("graded")]), 1],
     ["one that is one's own", body(1, [locked("own")]), undefined],
     ["many that weigh much", body(1, [locked("heavy", 80)]), 1],
-    ["many of both", body(1, [locked("heavy", 9), locked("plain", 2), locked("graded", 6)], { shippingOption: "expedited" }), 3],
+    [
+      "many of both",
+      body(1, [locked("heavy", 9), locked("plain", 2), locked("graded", 6)], { shippingOption: "expedited" }),
+      3,
+    ],
     ["none", body(1, [locked("plain", 0)]), undefined],
     ["half of one", body(1, [locked("plain", 0.5)]), undefined],
     ["fewer than none", body(1, [open("plain", -1)]), undefined],
@@ -135,7 +143,8 @@ export async function previews(bench: Bench) {
     ["what another holds", body(checkouts.ofAnother, [open("held", 2)]), 0],
   ] as const satisfies readonly (readonly [string, Line, number | undefined])[]) {
     // Whether it is refused is up to the TypeScript API where nothing is said here.
-    const status = ready === undefined ? (await compare.alone(name, "typescript", post(bench, previewPath, asked))).status : 200;
+    const status =
+      ready === undefined ? (await compare.alone(name, "typescript", post(bench, previewPath, asked))).status : 200;
     for (const door of ["front", "back"] as const) {
       const { native } = await compare.same(name, status, post(bench, previewPath, asked), { door });
       if (ready !== undefined && native.status === 200)
@@ -145,7 +154,11 @@ export async function previews(bench: Bench) {
   }
 
   for (const [name, asked, message] of [
-    ["a source nobody knows", body(1, [], { sourceType: "cart" }), "Ordering checkout source must be cart-checkout or buy-now."],
+    [
+      "a source nobody knows",
+      body(1, [], { sourceType: "cart" }),
+      "Ordering checkout source must be cart-checkout or buy-now.",
+    ],
     ["a way nobody knows", body(1, [], { shippingOption: "pigeon" }), "Shipping option is not supported."],
     ["a line that is nothing", body(1, [null]), "Cannot read properties of null (reading 'listingId')"],
     ["a product that is nothing", body(1, [open("plain", 1, { productId: " " })]), "Product id is required."],
@@ -201,12 +214,19 @@ export async function confirms(bench: Bench) {
     const { revision } = seen.native.json<Preview>();
     const first = await made(bench, name, { ...asked, fulfillmentPreviewRevision: revision }, number, caller);
     for (const door of ["front", "back", "front"] as const) {
-      const { native } = await compare.same(`${name}, again, ${door}`, 201, post(bench, confirmPath, asked, caller), { door });
+      const { native } = await compare.same(`${name}, again, ${door}`, 201, post(bench, confirmPath, asked, caller), {
+        door,
+      });
       must(bench, `${name}, again, ${door}`, idsOf(native), idsOf(first));
     }
     // Once there are orders, nothing else of the body is looked at.
     const other = { ...asked, lines: [], shippingAddress: null };
-    must(bench, `${name}, of nothing`, idsOf((await compare.same(`${name}, of nothing`, 201, post(bench, confirmPath, other, caller))).native), idsOf(first));
+    must(
+      bench,
+      `${name}, of nothing`,
+      idsOf((await compare.same(`${name}, of nothing`, 201, post(bench, confirmPath, other, caller))).native),
+      idsOf(first),
+    );
   }
   await refused(
     bench,
@@ -230,11 +250,25 @@ export async function confirms(bench: Bench) {
     ["none of it", [locked("plain", 0)], undefined],
     ["one to nowhere", [locked("plain")], "Shipping destination name is required.", { shippingAddress: {} }],
     ["one to nobody", [locked("plain")], undefined, { shippingAddress: { ...buyer, country: "Z", email: "x" } }],
-    ["one that changed", [locked("plain")], "Fulfillment changed. Review the latest checkout preview before continuing.", { fulfillmentPreviewRevision: "old" }],
+    [
+      "one that changed",
+      [locked("plain")],
+      "Fulfillment changed. Review the latest checkout preview before continuing.",
+      { fulfillmentPreviewRevision: "old" },
+    ],
     ["a limited one of a guest", [locked("perDay")], undefined, {}, "checkout guest"],
     ["one a seller has promised", [locked("promised")], nothing],
-    ["a check nobody offers", [locked("plain")], "Authenticity check is no longer available for this order.", { authenticityCheckOptIn: { selected: true, quoteFingerprint: "x" } }],
-    ["no title at all", [locked("untitled", 1, 1, { itemTitle: " " })], "Order lines must include an item title snapshot."],
+    [
+      "a check nobody offers",
+      [locked("plain")],
+      "Authenticity check is no longer available for this order.",
+      { authenticityCheckOptIn: { selected: true, quoteFingerprint: "x" } },
+    ],
+    [
+      "no title at all",
+      [locked("untitled", 1, 1, { itemTitle: " " })],
+      "Order lines must include an item title snapshot.",
+    ],
   ] as const satisfies readonly (readonly [string, readonly Line[], string | undefined, Line?, CallerName?])[]) {
     const asked = post(bench, confirmPath, body(150, lines, more), caller);
     const { native, typescript } = await compare.same(`${name} is refused`, 400, asked);
@@ -247,7 +281,12 @@ export async function confirms(bench: Bench) {
   }
   must(bench, "the events of what is refused", await count(bench), before);
   await align(bench);
-  await made(bench, "one that changed, all the same", body(150, [locked("plain")], { fulfillmentPreviewRevision: "old", acknowledgedMaterialChanges: true }), 1);
+  await made(
+    bench,
+    "one that changed, all the same",
+    body(150, [locked("plain")], { fulfillmentPreviewRevision: "old", acknowledgedMaterialChanges: true }),
+    1,
+  );
 }
 
 /** The claims a checkout left. */
@@ -275,11 +314,22 @@ export async function checks(bench: Bench) {
   const first = await seen("the fee of a check");
   bench.compare.note("the fee of a check", first ? null : "is not told");
   const stale = await compare.same("a fee nobody asks", 409, post(bench, confirmPath, opted("old")));
-  must(bench, "a fee nobody asks", stale.native.json<{ error: { code: string } }>().error.code, "authenticity_fee_quote_stale");
+  must(
+    bench,
+    "a fee nobody asks",
+    stale.native.json<{ error: { code: string } }>().error.code,
+    "authenticity_fee_quote_stale",
+  );
 
   // Another fee is in force now, and another one again that cannot be read.
   for (const [n, value] of [
-    [1, { optInThresholdAmount: "50", bands: [{ minOrderValueAmount: "0", category: "any", flatAmount: "5", percentageBps: 100, capAmount: "20" }] }],
+    [
+      1,
+      {
+        optInThresholdAmount: "50",
+        bands: [{ minOrderValueAmount: "0", category: "any", flatAmount: "5", percentageBps: 100, capAmount: "20" }],
+      },
+    ],
     [2, { bands: [] }],
   ] as const) {
     for (const side of sides)
@@ -297,10 +347,16 @@ export async function checks(bench: Bench) {
   }
   for (const path of [previewPath, confirmPath]) {
     const unreadable = { ...asked, checkoutSessionId: source(202) };
-    await compare.same(`a fee that cannot be read, ${path}`, 400, post(bench, path, { ...unreadable, authenticityCheckOptIn: { selected: true, quoteFingerprint: "x" } }));
+    await compare.same(
+      `a fee that cannot be read, ${path}`,
+      400,
+      post(bench, path, { ...unreadable, authenticityCheckOptIn: { selected: true, quoteFingerprint: "x" } }),
+    );
   }
   for (const side of sides)
-    await bench.databases.on(side, "commercial-terms").query("DELETE FROM platform_policy_documents WHERE document_id = $1", [id("pol", 2)]);
+    await bench.databases
+      .on(side, "commercial-terms")
+      .query("DELETE FROM platform_policy_documents WHERE document_id = $1", [id("pol", 2)]);
 }
 
 /** What an earlier confirm left: orders, some of them, or claims without any. */
@@ -331,8 +387,18 @@ export async function earlier(bench: Bench) {
   await align(bench);
 
   // Its limits and the place at its seller are given back first, so the same can be bought again.
-  await made(bench, "one that was interrupted", body(checkouts.interrupted, [locked("signal"), locked("perDay", 2), locked("perAccount", 1)]), 2);
-  must(bench, "the claims of one that was interrupted", await left(bench, checkouts.interrupted), "limit claimed 1,limit claimed 2,source created");
+  await made(
+    bench,
+    "one that was interrupted",
+    body(checkouts.interrupted, [locked("signal"), locked("perDay", 2), locked("perAccount", 1)]),
+    2,
+  );
+  must(
+    bench,
+    "the claims of one that was interrupted",
+    await left(bench, checkouts.interrupted),
+    "limit claimed 1,limit claimed 2,source created",
+  );
   await made(bench, "one that was being given back", body(checkouts.compensating, [locked("plain")]), 1);
   await compare.same("one that is full again", 200, post(bench, previewPath, body(1, [locked("signal")])));
 }
@@ -369,25 +435,29 @@ export async function limits(bench: Bench) {
 export async function rates(bench: Bench) {
   const { compare, at } = bench;
   const operator = (path: string, what?: unknown) => at(path, "platform admin", { method: "POST", body: what });
-  const policy = await compare.same("a postage policy", 201, operator(postage, {
-    policyVersion: "postage-checkout",
-    label: "Few letters",
-    maxLetterUnits: 2,
-    maxLetterWeightOunces: 3.5,
-    maxLetterThicknessInches: 0.25,
-    maxLetterDeclaredValueAmount: 30,
-    letterEnvelopeWeightOunces: 0.4,
-    parcelPackagingWeightOunces: 2,
-    parcelRequiredShippingOptions: ["expedited", "priority"],
-    letterRequiredPhysicalFlags: [],
-    parcelRequiredPhysicalFlags: ["rigid", "metal"],
-    signatureRequiredShippingOptions: [],
-    signatureRequiredDeclaredValueAmount: 100,
-    signatureRequiredPhysicalFlags: [],
-    insuranceRequiredDeclaredValueAmount: 90,
-    effectiveFrom: "2026-01-01T00:00:00Z",
-    effectiveUntil: null,
-  }));
+  const policy = await compare.same(
+    "a postage policy",
+    201,
+    operator(postage, {
+      policyVersion: "postage-checkout",
+      label: "Few letters",
+      maxLetterUnits: 2,
+      maxLetterWeightOunces: 3.5,
+      maxLetterThicknessInches: 0.25,
+      maxLetterDeclaredValueAmount: 30,
+      letterEnvelopeWeightOunces: 0.4,
+      parcelPackagingWeightOunces: 2,
+      parcelRequiredShippingOptions: ["expedited", "priority"],
+      letterRequiredPhysicalFlags: [],
+      parcelRequiredPhysicalFlags: ["rigid", "metal"],
+      signatureRequiredShippingOptions: [],
+      signatureRequiredDeclaredValueAmount: 100,
+      signatureRequiredPhysicalFlags: [],
+      insuranceRequiredDeclaredValueAmount: 90,
+      effectiveFrom: "2026-01-01T00:00:00Z",
+      effectiveUntil: null,
+    }),
+  );
   await compare.same("a postage policy in force", 200, (side) =>
     operator(`${postage}/${policy[side].json<{ id: string }>().id}/activate`),
   );
@@ -441,8 +511,18 @@ export async function failures(bench: Bench) {
     else {
       must(bench, `what is left ${name}`, (await left(bench, n)).split(",").at(-1), "source pending");
       const told = await compare.alone(`at once after one that died ${name}`, "native", asked, "back", 400);
-      must(bench, `at once after one that died ${name}`, told.json<{ error: { message: string } }>().error.message, busy);
-      await databases.on("native", context).query("UPDATE ordering_order_source_claims SET updated_at = $1 WHERE source_reference_id = $2", [ago(hour), source(n)]);
+      must(
+        bench,
+        `at once after one that died ${name}`,
+        told.json<{ error: { message: string } }>().error.message,
+        busy,
+      );
+      await databases
+        .on("native", context)
+        .query("UPDATE ordering_order_source_claims SET updated_at = $1 WHERE source_reference_id = $2", [
+          ago(hour),
+          source(n),
+        ]);
     }
     await align(bench);
     for (const door of ["front", "back"] as const) {
@@ -463,7 +543,12 @@ export async function races(bench: Bench) {
     [602, [locked("raced", 1), locked("another")]],
   ] as const) {
     const ask = post(bench, confirmPath, body(n, lines));
-    const answers = await atOnce(bench, `checkout ${n} at once`, [201, 400], Array.from({ length: crowd }, () => ask));
+    const answers = await atOnce(
+      bench,
+      `checkout ${n} at once`,
+      [201, 400],
+      Array.from({ length: crowd }, () => ask),
+    );
     const told = new Set(answers.filter(({ status }) => status === 201).map(idsOf));
     must(bench, `the orders of ${n}`, told.size, 1);
     const odd = answers.filter(({ status, text }) => status === 400 && !text.includes(busy));
@@ -517,7 +602,10 @@ export async function stored(bench: Bench) {
     ["event_store_events", events, "to_jsonb(row) - 'global_position'"],
     ["event_store_streams", `${place("row.stream_id")} stream_id`],
     ["ordering_order_pages", `${place("'ordering.order-' || order_id")} order_id`],
-    ["ordering_order_line_pages", `${place("'ordering.order-' || order_id")} listing_id, unit_price_amount, quantity, marketplace_sales_fee_unit_amount`],
+    [
+      "ordering_order_line_pages",
+      `${place("'ordering.order-' || order_id")} listing_id, unit_price_amount, quantity, marketplace_sales_fee_unit_amount`,
+    ],
     ["ordering_order_source_claims", "source_type, source_reference_id"],
     ["ordering_listing_purchase_limit_claims", "source_type, source_reference_id, buyer_account_id, listing_id"],
     ["ordering_listing_purchase_limit_usage", "buyer_account_id, listing_id"],
