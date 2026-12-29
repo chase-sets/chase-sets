@@ -1,7 +1,6 @@
 import type { EventRecordToStore, EventStoreContext } from "@chase-sets/event-core/storage";
 import {
   createPostgresEventStore,
-  initializeConfigurationConsumer,
   openRequestTerminalInTransaction,
   ownerPredicateKey,
   reserveOwnerPredicateInTransaction,
@@ -12,7 +11,7 @@ import type { Bench } from "./bench";
 import { accounts, id } from "./callers";
 import { sides, type Side } from "./databases";
 import { align } from "./identity-attempts";
-import { locations } from "./inventory-fixtures";
+import { consumer, locations } from "./inventory-fixtures";
 import { stockEvents } from "./inventory-receipts";
 import { card, cards, item, product } from "./inventory-words";
 
@@ -215,7 +214,6 @@ function streamsOf(n: number, { reason = "Counted", ...one }: Item): readonly St
   ];
 }
 
-const consumer = { storeId: "marketplace", incarnation: "parity" } as const;
 const stocked = new WeakSet<Bench>();
 
 /** Stores the items on both sides, once, and has the worker see them. */
@@ -237,8 +235,6 @@ export async function stockUp(bench: Bench) {
         await new Promise((resolve) => setTimeout(resolve, 2));
       }
     }
-    await initializeConfigurationConsumer(inventory, { ...consumer, storeId: "inventory" });
-    await initializeConfigurationConsumer(bench.databases.on(side, "marketplace"), consumer);
   }
   await bench.sync();
 }
