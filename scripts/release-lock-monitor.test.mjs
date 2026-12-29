@@ -239,11 +239,6 @@ describe("production release lock monitor", () => {
       "node ./scripts/release-lock-monitor.mjs --out artifacts/release-health/production-release-lock-monitor.json",
     );
     expect(stagingRefreshOverlapWorkflowFiles).not.toContain(".github/workflows/platform-production-lock-monitor.yml");
-    expect(
-      JSON.parse(
-        readFileSync(".github/authority/platform-production-lock-monitor/monitor-production-release-lock.json", "utf8"),
-      ),
-    ).toEqual({ grants: [] });
     expect(text).not.toMatch(/secrets\.|terraform|kubectl|helm|doctl/);
     const env = {};
     for (const field of [

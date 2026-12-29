@@ -69,17 +69,16 @@ describe("ebay-account-deletion-key-config", () => {
         for (const step of job.steps ?? []) {
           if (!Object.hasOwn(step.env ?? {}, "CHANNELS_CREDENTIAL_KEYRING_JSON")) continue;
           sinks++;
-          const authority = JSON.parse(read(`.github/authority/${workflow}/${jobId}.json`));
-          const keyring = authority.grants.find((grant) => grant.secretName === "CHANNELS_CREDENTIAL_KEYRING_JSON");
+          const grants = JSON.parse(read(`.github/authority/${workflow}/${jobId}.json`));
+          const purpose = grants[`name:${step.name}`].CHANNELS_CREDENTIAL_KEYRING_JSON;
+          const purposes = (secretName) => Object.values(grants).flatMap((secrets) => secrets[secretName] ?? []);
           for (const name of names) {
             const secretName = jobId === "deploy-production" ? (productionSecretNames[name] ?? name) : name;
             expect(step.env[name]).toBe(`\${{ secrets.${secretName} || '' }}`);
             expect(step.run).not.toContain(name);
             expect(job.env ?? {}).not.toHaveProperty(name);
-            expect(authority.grants.filter((grant) => grant.secretName === secretName)).toEqual([
-              { ...keyring, secretName },
-            ]);
-            if (secretName !== name) expect(authority.grants.filter((grant) => grant.secretName === name)).toEqual([]);
+            expect(purposes(secretName)).toEqual([purpose]);
+            if (secretName !== name) expect(purposes(name)).toEqual([]);
           }
         }
       }

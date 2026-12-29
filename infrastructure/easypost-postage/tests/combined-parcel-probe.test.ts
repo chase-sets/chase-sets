@@ -1190,48 +1190,27 @@ describe("parsed combined-parcel workflow authority", () => {
         runs: { using: "composite", steps: [{ shell: "bash", run: "echo synthetic" }] },
       }),
     );
-    const baselineGrant = {
-      file: workflowPath,
-      jobId: "synthetic-boundary-control",
-      stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
-      secretName: "DIGITALOCEAN_ACCESS_TOKEN",
-      purpose: "managed-postgres-boundary",
-    };
-    const schema = "scripts/managed-postgres-authority-manifest.schema.json";
-    await writeFile(join(directory, schema), readFileSync(join(root, schema)));
-    const manifestFile = "scripts/managed-postgres-authority-manifest.json";
-    const manifest = JSON.parse(readFileSync(join(root, manifestFile), "utf8")) as { grants: Record<string, string>[] };
-    const grants = manifest.grants.filter((g) => g.file === workflowPath && g.jobId === "combined-parcel-probe");
-    expect(grants).toEqual([
-      {
-        file: workflowPath,
-        jobId: "combined-parcel-probe",
-        stepAnchor: "job",
-        secretName: "EASYPOST_API_KEY",
-        purpose: "test-credentials",
-      },
-    ]);
+    const grantFile = ".github/authority/platform-staging-representative-commerce-state/combined-parcel-probe.json";
+    const grants = readFileSync(join(root, grantFile), "utf8");
+    expect(JSON.parse(grants)).toEqual({ job: { EASYPOST_API_KEY: "test-credentials" } });
     const authorityDirectory = join(directory, ".github/authority/platform-staging-representative-commerce-state");
     for (const present of [false, true]) {
       await mkdir(authorityDirectory, { recursive: true });
       await writeFile(
         join(authorityDirectory, "synthetic-boundary-control.json"),
-        JSON.stringify({ grants: [baselineGrant] }),
+        JSON.stringify({
+          "uses:./.github/actions/export-managed-postgres-authority": {
+            DIGITALOCEAN_ACCESS_TOKEN: "managed-postgres-boundary",
+          },
+        }),
       );
-      await writeFile(
-        join(authorityDirectory, "combined-parcel-probe.json"),
-        JSON.stringify({ grants: present ? grants : [] }),
-      );
+      if (present) await writeFile(join(directory, grantFile), grants);
       const gitAdd = spawnSync("git", ["add", "-A", "--", ".github/authority"], {
         cwd: directory,
         encoding: "utf8",
         windowsHide: true,
       });
       expect(gitAdd.status).toBe(0);
-      await writeFile(
-        join(directory, manifestFile),
-        JSON.stringify({ schemaVersion: 1, grants: [...(present ? grants : []), baselineGrant] }),
-      );
       const result = spawnSync(
         process.execPath,
         [join(root, "scripts/managed-postgres-authority-guard.mjs"), "--repository-root", directory],
@@ -1258,7 +1237,7 @@ describe("parsed combined-parcel workflow authority", () => {
         expect(result.status).toBe(1);
         expect(report.violations).toEqual([
           expect.objectContaining({
-            code: "unmanifested-secret-ingress",
+            code: "secret-grant-missing",
             file: workflowPath,
             jobId: "combined-parcel-probe",
             stepAnchor: "job",

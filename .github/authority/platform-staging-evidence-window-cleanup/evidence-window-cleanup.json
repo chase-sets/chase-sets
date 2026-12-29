@@ -1,39 +1,13 @@
 {
-  "grants": [
-    {
-      "file": ".github/workflows/platform-staging-evidence-window-cleanup.yml",
-      "jobId": "evidence-window-cleanup",
-      "stepAnchor": "uses:digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
-      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
-      "purpose": "digitalocean-ops"
-    },
-    {
-      "file": ".github/workflows/platform-staging-evidence-window-cleanup.yml",
-      "jobId": "evidence-window-cleanup",
-      "stepAnchor": "uses:./.github/actions/export-managed-postgres-authority",
-      "secretName": "SPACES_ACCESS_ID",
-      "purpose": "managed-postgres-boundary"
-    },
-    {
-      "file": ".github/workflows/platform-staging-evidence-window-cleanup.yml",
-      "jobId": "evidence-window-cleanup",
-      "stepAnchor": "uses:./.github/actions/export-managed-postgres-authority",
-      "secretName": "SPACES_SECRET_KEY",
-      "purpose": "managed-postgres-boundary"
-    },
-    {
-      "file": ".github/workflows/platform-staging-evidence-window-cleanup.yml",
-      "jobId": "evidence-window-cleanup",
-      "stepAnchor": "uses:./.github/actions/export-managed-postgres-authority",
-      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
-      "purpose": "managed-postgres-boundary"
-    },
-    {
-      "file": ".github/workflows/platform-staging-evidence-window-cleanup.yml",
-      "jobId": "evidence-window-cleanup",
-      "stepAnchor": "name:Configure staging Kubernetes context#6",
-      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
-      "purpose": "digitalocean-ops"
-    }
-  ]
+  "uses:digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f": {
+    "DIGITALOCEAN_ACCESS_TOKEN": "digitalocean-ops"
+  },
+  "uses:./.github/actions/export-managed-postgres-authority": {
+    "DIGITALOCEAN_ACCESS_TOKEN": "managed-postgres-boundary",
+    "SPACES_ACCESS_ID": "managed-postgres-boundary",
+    "SPACES_SECRET_KEY": "managed-postgres-boundary"
+  },
+  "name:Configure staging Kubernetes context": {
+    "DIGITALOCEAN_ACCESS_TOKEN": "digitalocean-ops"
+  }
 }

@@ -6,10 +6,8 @@ import { fileURLToPath } from "node:url";
 import { parseDocument } from "yaml";
 import { acquireHeavySlot } from "./lib/heavy-slot.mjs";
 import { buildsOwnServiceBundle, productionLauncherFiles } from "./lib/service-bundle.mjs";
-import { AUTHORITY_ROOT, validateManagedPostgresAuthoritySources } from "./managed-postgres-authority-sources.mjs";
+import { AUTHORITY_ROOT, readSecretGrants, stepAnchors } from "./managed-postgres-authority-sources.mjs";
 
-const MANIFEST_PATH = "scripts/managed-postgres-authority-manifest.json";
-const SCHEMA_PATH = "scripts/managed-postgres-authority-manifest.schema.json";
 const CANONICAL_BOUNDARY_ACTION = "./.github/actions/export-managed-postgres-authority";
 const ROOT_AUTHORITY_SECRETS = new Set(["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]);
 // Job env reaches every step and action in the job, so a secret belongs in the env of the step that reads it.
@@ -114,17 +112,12 @@ export async function scanManagedPostgresAuthority(options = {}) {
   const discovery = discoverIngressAndSteps(parsedFiles, violations);
   await validateUsesTargets(repositoryRoot, discovery.usesSites, parsedFiles, violations);
 
-  const { manifest, schemaValid } = await loadAndValidateManifest(repositoryRoot, violations);
-  const sourceResult = await validateManagedPostgresAuthoritySources(repositoryRoot);
-  if (!sourceResult.valid) {
-    violations.push(violation("authority-source-invalid", { file: AUTHORITY_ROOT }));
+  const { grants, errors: grantErrors } = await readSecretGrants(repositoryRoot);
+  for (const { file, reason } of grantErrors) {
+    violations.push({ ...violation("authority-source-invalid", { file }), reason });
   }
-  const reconciliation = reconcileIngress(discovery.ingresses, schemaValid ? manifest.grants : [], violations);
-  const boundary = enforceBoundaryInvariants({
-    discovery,
-    manifest: schemaValid ? manifest : { grants: [], dockerConsumers: [] },
-    violations,
-  });
+  const grantedIngressCount = reconcileIngress(discovery.ingresses, grants, violations);
+  const boundaryConsumers = enforceBoundaryInvariants(discovery, grants, violations);
   enforceSecretPlacement(discovery, parsedFiles, violations);
   const layerB = await scanLayerB(repositoryRoot, parsedFiles, violations);
   const uniqueViolations = deduplicateAndSortViolations(violations);
@@ -139,11 +132,11 @@ export async function scanManagedPostgresAuthority(options = {}) {
     scannedYamlFileCount,
     yamlCoverage: `${scannedYamlFileCount}/${totalYamlFileCount}`,
     totalIngressCount: discovery.ingresses.length,
-    manifestedIngressCount: reconciliation.matchedCount,
-    manifestGrantCount: schemaValid ? manifest.grants.length : 0,
-    ingressCoverage: `${reconciliation.matchedCount}/${discovery.ingresses.length}`,
-    boundaryConsumerCount: boundary.consumers.length,
-    boundaryConsumers: boundary.consumers,
+    grantedIngressCount,
+    grantCount: grants.length,
+    ingressCoverage: `${grantedIngressCount}/${discovery.ingresses.length}`,
+    boundaryConsumerCount: boundaryConsumers.length,
+    boundaryConsumers,
     scannedExecutableSurfaceCount: layerB.scannedSurfaceCount,
     violations: uniqueViolations,
   };
@@ -299,24 +292,14 @@ function collectSteps(file, jobId, candidateSteps, ingresses, steps, usesSites, 
   if (!Array.isArray(candidateSteps)) {
     return;
   }
-  const usesCounts = new Map();
+  const anchors = stepAnchors(candidateSteps);
   for (const [index, step] of candidateSteps.entries()) {
     if (!step || typeof step !== "object" || Array.isArray(step)) {
       continue;
     }
     const target = typeof step.uses === "string" ? step.uses : null;
-    let stepAnchor;
-    if (target) {
-      const occurrence = (usesCounts.get(target) ?? 0) + 1;
-      usesCounts.set(target, occurrence);
-      stepAnchor = `uses:${target}${occurrence > 1 ? `#${occurrence}` : ""}`;
-    } else if (typeof step.name === "string" && step.name.trim()) {
-      stepAnchor = `name:${step.name.trim()}#${index + 1}`;
-    } else {
-      stepAnchor = `step:${index + 1}`;
-    }
-    const record = { file, jobId, stepAnchor, step, target, index: index + 1 };
-    steps.push(record);
+    const stepAnchor = anchors[index];
+    steps.push({ file, jobId, stepAnchor, step, target });
     if (target) {
       usesSites.push({ file, jobId, stepAnchor, target, kind: "step" });
     }
@@ -369,7 +352,7 @@ function collectSecretReferences(value, context) {
   }
 }
 
-// Only `secrets.NAME` tells the manifest which secret is read. A condition is an expression even without `${{ }}`.
+// Only `secrets.NAME` tells the guard which secret is read. A condition is an expression even without `${{ }}`.
 function hasUnnamedSecretReference(value, isCondition) {
   const expressions = isCondition && !value.includes("${{") ? [value] : matches(value, EXPRESSION, 1);
   return expressions.some((expression) =>
@@ -420,94 +403,21 @@ async function validateUsesTargets(repositoryRoot, usesSites, parsedFiles, viola
   }
 }
 
-async function loadAndValidateManifest(repositoryRoot, violations) {
-  const manifestFile = resolve(repositoryRoot, MANIFEST_PATH);
-  const schemaFile = resolve(repositoryRoot, SCHEMA_PATH);
-  let manifest;
-  let schema;
-  try {
-    [manifest, schema] = await Promise.all([
-      readFile(manifestFile, "utf8").then(JSON.parse),
-      readFile(schemaFile, "utf8").then(JSON.parse),
-    ]);
-  } catch {
-    violations.push(violation("manifest-schema-invalid", { file: MANIFEST_PATH }));
-    return { manifest: { grants: [], dockerConsumers: [] }, schemaValid: false };
-  }
-  const errors = validateManifestAgainstSchema(manifest, schema);
-  if (errors.length > 0) {
-    violations.push(violation("manifest-schema-invalid", { file: MANIFEST_PATH }));
-    return { manifest: { grants: [], dockerConsumers: [] }, schemaValid: false };
-  }
-  return {
-    manifest: { ...manifest, dockerConsumers: manifest.dockerConsumers ?? [] },
-    schemaValid: true,
-  };
-}
-
-function validateManifestAgainstSchema(manifest, schema) {
-  const errors = [];
-  const purposeValues = schema?.properties?.grants?.items?.properties?.purpose?.enum;
-  const grantKeys = ["file", "jobId", "purpose", "secretName", "stepAnchor"];
-  const dockerKeys = ["file", "jobId", "pathMapping", "stepAnchor"];
-  if (schema?.properties?.schemaVersion?.const !== 1 || !Array.isArray(purposeValues)) {
-    errors.push("schema");
-    return errors;
-  }
-  if (!plainObject(manifest) || manifest.schemaVersion !== 1 || !Array.isArray(manifest.grants)) {
-    errors.push("root");
-    return errors;
-  }
-  if (!onlyKeys(manifest, ["schemaVersion", "grants", "dockerConsumers"])) {
-    errors.push("root-properties");
-  }
-  for (const grant of manifest.grants) {
-    if (
-      !plainObject(grant) ||
-      !onlyKeys(grant, grantKeys) ||
-      !grantKeys.every((key) => typeof grant[key] === "string" && grant[key].length > 0) ||
-      !/^[A-Za-z_][A-Za-z0-9_]*$/.test(grant.secretName ?? "") ||
-      !purposeValues.includes(grant.purpose)
-    ) {
-      errors.push("grant");
-    }
-  }
-  if (manifest.dockerConsumers !== undefined && !Array.isArray(manifest.dockerConsumers)) {
-    errors.push("dockerConsumers");
-  }
-  for (const consumer of manifest.dockerConsumers ?? []) {
-    if (
-      !plainObject(consumer) ||
-      !onlyKeys(consumer, dockerKeys) ||
-      !dockerKeys.every((key) => typeof consumer[key] === "string" && consumer[key].length > 0)
-    ) {
-      errors.push("dockerConsumer");
-    }
-  }
-  return errors;
-}
-
+// A grant covers every use of its secret in its step: the step's process holds the value after the first.
 function reconcileIngress(ingresses, grants, violations) {
-  const remainingGrants = multiset(grants, grantKey);
-  let matchedCount = 0;
-  for (const ingress of ingresses) {
-    if (takeOne(remainingGrants, grantKey(ingress))) {
-      matchedCount += 1;
-    } else {
-      violations.push(violation("unmanifested-secret-ingress", ingress));
-    }
+  const granted = new Set(grants.map(grantKey));
+  const used = new Set(ingresses.map(grantKey));
+  const missing = ingresses.filter((ingress) => !granted.has(grantKey(ingress)));
+  for (const ingress of missing) violations.push(violation("secret-grant-missing", ingress));
+  for (const grant of grants) {
+    if (!used.has(grantKey(grant))) violations.push(violation("secret-grant-unused", grant));
   }
-  for (const entries of remainingGrants.values()) {
-    for (const entry of entries) {
-      violations.push(violation("manifest-entry-unmatched", entry));
-    }
-  }
-  return { matchedCount };
+  return ingresses.length - missing.length;
 }
 
-function enforceBoundaryInvariants({ discovery, manifest, violations }) {
+function enforceBoundaryInvariants(discovery, grants, violations) {
   const stepByKey = new Map(discovery.steps.map((step) => [stepKey(step), step]));
-  const boundaryGrants = manifest.grants.filter(({ purpose }) => purpose === "managed-postgres-boundary");
+  const boundaryGrants = grants.filter(({ purpose }) => purpose === "managed-postgres-boundary");
   const targets = new Set();
   const consumers = new Map();
 
@@ -519,7 +429,7 @@ function enforceBoundaryInvariants({ discovery, manifest, violations }) {
     }
   }
   if (targets.size !== 1 || !targets.has(CANONICAL_BOUNDARY_ACTION)) {
-    violations.push(violation("boundary-producer-duplicate", { file: MANIFEST_PATH }));
+    violations.push(violation("boundary-producer-duplicate", { file: AUTHORITY_ROOT }));
   }
 
   // A job that uses the export action is a consumer whatever purpose its grants name.
@@ -545,15 +455,10 @@ function enforceBoundaryInvariants({ discovery, manifest, violations }) {
     }
 
     for (const step of jobSteps.filter(({ target }) => target?.startsWith("docker://"))) {
-      const mapped = manifest.dockerConsumers.some(
-        (entry) => entry.file === step.file && entry.jobId === step.jobId && entry.stepAnchor === step.stepAnchor,
-      );
-      if (!mapped) {
-        violations.push(violation("docker-consumer-unsupported", step));
-      }
+      violations.push(violation("docker-consumer-unsupported", step));
     }
   }
-  return { consumers: [...consumers.values()].sort(compareAnchors) };
+  return [...consumers.values()].sort(compareAnchors);
 }
 
 function usesBoundaryAction({ target }) {
@@ -614,13 +519,14 @@ async function scanLayerB(repositoryRoot, parsedFiles, violations) {
     if (parsed.kind === "workflow") {
       for (const [jobId, job] of Object.entries(parsed.value.jobs ?? {})) {
         if (!Array.isArray(job?.steps)) continue;
+        const anchors = stepAnchors(job.steps);
         for (const [index, step] of job.steps.entries()) {
           if (typeof step?.run === "string") {
             enqueueSurface(scan, {
               id: `${parsed.file}\u0000${jobId}\u0000${index + 1}`,
               file: parsed.file,
               jobId,
-              stepAnchor: stepAnchorForIndex(job.steps, index),
+              stepAnchor: anchors[index],
               source: step.run,
               baseDirectory: repositoryRoot,
               allowCanonicalProducer: false,
@@ -633,13 +539,15 @@ async function scanLayerB(repositoryRoot, parsedFiles, violations) {
         const mainPath = resolve(dirname(parsed.absolutePath), parsed.value.runs.main);
         await enqueueFileSurface(scan, mainPath, publicAnchorForAction(parsed.file), false);
       }
-      for (const [index, step] of (parsed.value.runs?.steps ?? []).entries()) {
+      const steps = parsed.value.runs?.steps ?? [];
+      const anchors = stepAnchors(steps);
+      for (const [index, step] of steps.entries()) {
         if (typeof step?.run === "string") {
           enqueueSurface(scan, {
             id: `${parsed.file}\u0000action\u0000${index + 1}`,
             file: parsed.file,
             jobId: "action",
-            stepAnchor: stepAnchorForIndex(parsed.value.runs.steps, index),
+            stepAnchor: anchors[index],
             source: step.run,
             baseDirectory: dirname(parsed.absolutePath),
             allowCanonicalProducer: parsed.file === ".github/actions/export-managed-postgres-authority/action.yml",
@@ -922,25 +830,6 @@ function stepKey(value) {
   return `${value.file}\u0000${value.jobId}\u0000${value.stepAnchor}`;
 }
 
-function multiset(values, keySelector) {
-  const result = new Map();
-  for (const value of values) {
-    const key = keySelector(value);
-    const entries = result.get(key) ?? [];
-    entries.push(value);
-    result.set(key, entries);
-  }
-  return result;
-}
-
-function takeOne(values, key) {
-  const entries = values.get(key);
-  if (!entries?.length) return false;
-  entries.shift();
-  if (entries.length === 0) values.delete(key);
-  return true;
-}
-
 function violation(code, anchor = {}) {
   return {
     code,
@@ -954,7 +843,7 @@ function deduplicateAndSortViolations(violations) {
   return [
     ...new Map(
       violations.map((entry) => [
-        `${entry.code}\u0000${entry.file ?? ""}\u0000${entry.jobId ?? ""}\u0000${entry.stepAnchor ?? ""}`,
+        `${entry.code}\u0000${entry.file ?? ""}\u0000${entry.jobId ?? ""}\u0000${entry.stepAnchor ?? ""}\u0000${entry.reason ?? ""}`,
         entry,
       ]),
     ).values(),
@@ -983,28 +872,6 @@ function compareAnchors(left, right) {
   );
 }
 
-function compareGrants(left, right) {
-  return (
-    left.file.localeCompare(right.file) ||
-    left.jobId.localeCompare(right.jobId) ||
-    left.stepAnchor.localeCompare(right.stepAnchor) ||
-    left.secretName.localeCompare(right.secretName) ||
-    left.purpose.localeCompare(right.purpose)
-  );
-}
-
-function stepAnchorForIndex(steps, index) {
-  const step = steps[index];
-  if (typeof step?.uses === "string") {
-    const prior = steps.slice(0, index).filter((candidate) => candidate?.uses === step.uses).length;
-    return `uses:${step.uses}${prior > 0 ? `#${prior + 1}` : ""}`;
-  }
-  if (typeof step?.name === "string" && step.name.trim()) {
-    return `name:${step.name.trim()}#${index + 1}`;
-  }
-  return `step:${index + 1}`;
-}
-
 function hasWorkflowCall(value) {
   const trigger = value?.on;
   return plainObject(trigger) && Object.hasOwn(trigger, "workflow_call");
@@ -1016,11 +883,6 @@ function isWorkflowPath(path) {
 
 function plainObject(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function onlyKeys(value, allowed) {
-  const set = new Set(allowed);
-  return Object.keys(value).every((key) => set.has(key));
 }
 
 function matches(source, pattern, group) {
@@ -1091,11 +953,6 @@ function readCliOptions(argv) {
 async function main() {
   const options = readCliOptions(process.argv.slice(2));
   const repositoryRoot = resolve(options.repositoryRoot ?? fileURLToPath(new URL("..", import.meta.url)));
-  if (process.argv.includes("--generate-manifest")) {
-    process.stderr.write("--generate-manifest has been retired; use scripts/managed-postgres-authority-sources.mjs\n");
-    process.exitCode = 1;
-    return;
-  }
   const report = await scanManagedPostgresAuthority({ repositoryRoot });
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
   if (report.violations.length > 0) {
@@ -1113,7 +970,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         scannedYamlFileCount: 0,
         yamlCoverage: "0/0",
         totalIngressCount: 0,
-        manifestedIngressCount: 0,
+        grantedIngressCount: 0,
         ingressCoverage: "0/0",
         violations: [{ code: "authority-scan-failed" }],
       })}\n`,
