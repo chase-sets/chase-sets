@@ -275,6 +275,68 @@ fn signed(values: Value) -> Value {
     content
 }
 
+/// Rows as the intake of a later release stores them: a card with its grader and
+/// number, and one that its file gave no number. The hashes are that release's own.
+#[test]
+fn a_card_is_read_with_its_grader_and_number() {
+    let header = Header::read(&map(json!({
+        "account_id": "acc_1",
+        "snapshot_version": 1,
+        "snapshot_hash": "7870f9608efe5d9cd2a0c3e32d80a13a9eb45789fd3f8697e6eb7f32927317d1",
+        "row_count": 2,
+        "source_key": "ebay-csv",
+        "adapter_version": 2,
+        "quantity_mode": "replace",
+        "default_storage_location_id": "loc_1",
+    })))
+    .unwrap();
+    let card = json!({ "namesOneCard": "true", "ebayGrader": "CGC", "ebayCertificate": "AB-1007" });
+    let hashes = [
+        "0df891e66209747f210e4ea42c8dfdb6246f65398c48546576aeef8d1ce6ad63",
+        "36b429f2a4a83226576533cc496f7177c6bdabe2820351fba34ddfb6f57e89dc",
+    ];
+    let leaf =
+        |at: usize| fingerprint(&json!({ "rowNumber": at + 2, "rowFingerprint": hashes[at] }));
+    let stored = |at: usize, listing: &str, card: &Value| {
+        let mut values = json!({
+            "storageLocationId": "loc_1",
+            "acquisitionOccurredAt": "",
+            "sellerSku": "Ten-1",
+            "totalQuantity": "1",
+            "listingPriceAmount": "4.99",
+            "listingPriceCurrencyCode": "USD",
+            "listingQuantityCap": "1",
+            "sourcePriceAmount": "4.99",
+            "sourceQuantity": "1",
+            "rowNote": "",
+        });
+        values.as_object_mut().unwrap().extend(map(card.clone()));
+        let reference = |key: &str, intent: &str| {
+            json!({
+                "providerKey": "ebay",
+                "externalKey": key,
+                "displayName": null,
+                "targetIntent": intent,
+            })
+        };
+        let references = json!([
+            reference(listing, "product-reference"),
+            reference("sku:ten-1", "account-sku"),
+        ]);
+        let number = i32::try_from(at).unwrap() + 2;
+        let content = content(number, values, references, json!([]), hashes[at]);
+        let side = ["right", "left"][at];
+        let mut row = kept(content, i64::try_from(at).unwrap(), [("", ""); 2]);
+        row["row_proof"] = json!([{ "side": side, "hash": leaf(1 - at) }]);
+        header.row(&row)
+    };
+    let named = stored(0, "listing:15001", &card).unwrap();
+    assert_eq!(named.value("ebayGrader"), Some("CGC"));
+    assert_eq!(named.value("ebayCertificate"), Some("AB-1007"));
+    let unnamed = stored(1, "listing:15002", &json!({})).unwrap();
+    assert_eq!(unnamed.value("namesOneCard"), None);
+}
+
 #[test]
 fn a_link_a_path_or_a_secret_is_in_no_source() {
     let kept = |note: &str| SourceRow::read(&signed(json!({ "rowNote": note }))).is_ok();
