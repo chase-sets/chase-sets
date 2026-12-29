@@ -1,6 +1,6 @@
-//! The item, listing, seller and category reads of the marketplace, and the two lists an account
-//! keeps there, for the platform API's native host. README.md lists them and the database access
-//! they need.
+//! The item, set, listing, seller and category reads of the marketplace, what helps to search it, and
+//! the two lists an account keeps there, for the platform API's native host. README.md lists them and
+//! the database access they need.
 
 mod account;
 mod categories;
@@ -8,7 +8,10 @@ mod categories;
 mod incumbent_tests;
 mod items;
 mod market;
+mod printings;
 mod routes;
+mod search;
+mod similar;
 
 pub use routes::CONTEXT;
 

@@ -18,6 +18,10 @@ with code-unit ordering. Do not edit the canonical manifest directly. A moved wo
 its fragment and update the exact file/job binding. New action-owned ingress requires a reviewed
 ownership contract before it can be admitted.
 
+A grant declares a use; it does not make it acceptable. The guard still refuses a secret in workflow or job
+`env`, outside the jobs it lists with a reason, and a secret in a pull request workflow outside the image build
+and the preview deploy. `GITHUB_TOKEN` is exempt. Put a secret in the `env` of the step that reads it.
+
 Resolve source conflicts in the owning fragments and regenerate; never hand-merge canonical grants.
 Review the central generated diff alongside the sources. Both the direct guard CLI and
 `pnpm run check:managed-postgres-authority` check source freshness before independently reconciling ingress.

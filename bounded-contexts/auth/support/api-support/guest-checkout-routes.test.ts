@@ -88,7 +88,7 @@ function buildApp(
   });
 }
 
-function createServices(options: { existingUser?: { user_id: string } | null }) {
+function createServices(options: { existingUser?: { user_id: string; status: string } | null }) {
   return {
     db: {
       query: vi.fn(async () => ({ rows: [] })),
@@ -218,7 +218,7 @@ describe("guest checkout auth routes", () => {
   });
 
   it("starts contact-less when an existing User email is supplied", async () => {
-    const services = createServices({ existingUser: { user_id: "usr_existing" } });
+    const services = createServices({ existingUser: { user_id: "usr_existing", status: "active" } });
     mockCreateGuestAccount.mockResolvedValue({ accountId: "acc_guest" });
     mockCreateIdentityAuthRequestClient.mockReturnValue({
       createGuestAccount: mockCreateGuestAccount,
@@ -283,7 +283,7 @@ describe("guest checkout auth routes", () => {
       "Buyer Example",
     ]);
 
-    const collisionServices = createServices({ existingUser: { user_id: "usr_existing" } });
+    const collisionServices = createServices({ existingUser: { user_id: "usr_existing", status: "active" } });
     useGuestTokenState(
       collisionServices,
       guestTokenRecord({ contact_email: null, contact_name: null, account_id: "acc_guest_collision" }),
@@ -579,7 +579,7 @@ describe("guest checkout auth routes", () => {
   });
 
   it("retains original claim identity after guest_contact_locked and revokes on claim", async () => {
-    const services = createServices({ existingUser: { user_id: "usr_existing" } });
+    const services = createServices({ existingUser: null });
     const tokenRecord = guestTokenRecord({
       account_id: "acc_guest_original_claim",
       contact_email: "original@example.com",
@@ -623,10 +623,13 @@ describe("guest checkout auth routes", () => {
       return { rows: [] };
     });
     mockClaimGuestAccount.mockResolvedValue({ membershipId: "mem_guest" });
-    mockCreateIdentityAuthRequestClient.mockReturnValue({ claimGuestAccount: mockClaimGuestAccount });
+    mockCreateIdentityAuthRequestClient.mockReturnValue({
+      createUser: vi.fn(async () => ({ userId: "usr_original" })),
+      claimGuestAccount: mockClaimGuestAccount,
+    });
     mockStartInteractiveAuth.mockResolvedValue({
       type: "session-started",
-      userId: "usr_existing",
+      userId: "usr_original",
       sessionId: "ses_original",
       sessionToken: "session_token",
       session: { session_id: "ses_original", expires_at: "2030-05-04T16:00:00.000Z" },
@@ -752,7 +755,7 @@ describe("guest checkout auth routes", () => {
   });
 
   it("preserves guest-token revocation after a successful passkey claim", async () => {
-    const services = createServices({ existingUser: { user_id: "usr_passkey" } });
+    const services = createServices({ existingUser: null });
     vi.mocked(services.db.query).mockImplementation(async (sql: string) => {
       if (sql.includes("FROM identity_guest_checkout_tokens")) {
         return { rows: [guestTokenRecord({ account_id: "acc_guest_passkey" })] };
@@ -784,6 +787,7 @@ describe("guest checkout auth routes", () => {
     mockRegisterPasskeyCredential.mockResolvedValue(identityWrite({ credentialId: "crd_registered" }, "51"));
     mockClaimGuestAccount.mockResolvedValue(identityWrite({ membershipId: "mem_guest" }, "52"));
     mockCreateIdentityAuthRequestClient.mockReturnValue({
+      createUser: vi.fn(async () => identityWrite({ userId: "usr_passkey" }, "50")),
       registerPasskeyCredential: mockRegisterPasskeyCredential,
       claimGuestAccount: mockClaimGuestAccount,
     });
@@ -808,7 +812,10 @@ describe("guest checkout auth routes", () => {
     });
 
     expect(response.status).toBe(200);
-    expect(identityReceipt(response)).toMatchObject({ maxGlobalPosition: "52", eventIds: ["evt_51", "evt_52"] });
+    expect(identityReceipt(response)).toMatchObject({
+      maxGlobalPosition: "52",
+      eventIds: ["evt_50", "evt_51", "evt_52"],
+    });
     expect(mockRegisterPasskeyCredential).toHaveBeenCalledWith({
       userId: "usr_passkey",
       credentialId: expect.stringMatching(/^crd_/),
@@ -829,8 +836,31 @@ describe("guest checkout auth routes", () => {
     ]);
   });
 
+  it.each(["claim-with-magic-link", "claim-with-passkey"])(
+    "%s asks for a sign-in when the email already has a User, and spends nothing",
+    async (path) => {
+      const accountId = `acc_guest_${path}`;
+      const services = createServices({ existingUser: { user_id: "usr_existing", status: "active" } });
+      useGuestTokenState(services, guestTokenRecord({ account_id: accountId }));
+
+      const response = await buildApp(services, createGuestActor(accountId)).request(`/guest-checkout/${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: "chase_sets_guest_checkout=guest_token" },
+        body: JSON.stringify({ paymentId: "pay_1", token: "claim_token", challengeId: "chl_1", challenge: "value" }),
+      });
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ error: { code: "account_sign_in_required" } });
+      expect(services.db.query).not.toHaveBeenCalledWith(
+        expect.stringMatching(/^\s*(UPDATE|INSERT)/),
+        expect.anything(),
+      );
+      expect(mockStartInteractiveAuth).not.toHaveBeenCalled();
+    },
+  );
+
   it("consumes a guest claim continuation without requiring the guest checkout cookie", async () => {
-    const services = createServices({ existingUser: { user_id: "usr_existing" } });
+    const services = createServices({ existingUser: { user_id: "usr_existing", status: "active" } });
     vi.mocked(services.db.query).mockImplementation(async (sql: string) => {
       if (sql.includes("UPDATE identity_guest_checkout_claim_tokens")) {
         return {
@@ -922,14 +952,14 @@ describe("guest checkout own-contact read", () => {
   }
 
   it("answers only the caller's own bound contact or nulls, and looks up no email", async () => {
-    const services = createServices({ existingUser: { user_id: "usr_other" } });
+    const services = createServices({ existingUser: { user_id: "usr_other", status: "active" } });
     useGuestTokenState(services, guestTokenRecord({ account_id: "acc_read_bound" }));
     const app = buildApp(services, createGuestActor("acc_read_bound"));
     const bound = await read(app, "read_bound_token", "192.0.2.1");
     expect(bound.status).toBe(200);
     await expect(bound.json()).resolves.toEqual({ contactEmail: "buyer@example.com", contactName: "Buyer Example" });
 
-    const unboundServices = createServices({ existingUser: { user_id: "usr_other" } });
+    const unboundServices = createServices({ existingUser: { user_id: "usr_other", status: "active" } });
     useGuestTokenState(
       unboundServices,
       guestTokenRecord({ account_id: "acc_read_unbound", contact_email: null, contact_name: null }),

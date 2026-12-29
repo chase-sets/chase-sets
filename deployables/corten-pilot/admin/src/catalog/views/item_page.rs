@@ -22,7 +22,7 @@ use serde_json::Value;
 use super::{
     Draft,
     detail_page::{ActionBar, DetailPage, KeyValues, LifecycleForm, Transition},
-    dialog::{CatalogDialog, Input, Opens, RecordPick, Records, Toasts, Trigger},
+    dialog::{CatalogDialog, Input, Opens, RecordPick, Records, Refusal, Toasts, Trigger},
     ids::item as ids,
     item_list::{language, titled},
     list_page::{Empty, Table},
@@ -1232,7 +1232,7 @@ pub fn PublishForm<'a>(
             if !refuses {
                 <button type="submit" class={Default} tabindex="-1" aria-hidden="true">{t.item_publish_2()}</button>
             }
-            {form.errors.form_message()}
+            <Refusal errors={&form.errors} />
             if let (Some(field), None) = (&form.input.missing_field, need) {
                 let fields = at::Fields { id, field_id: Some(field.clone()) };
                 <p><a href={fields.at(ids::FIELD_DIALOG)}>{t.item_set_field_value()}</a></p>

@@ -34,13 +34,12 @@ impl VocabularyCache {
     ) -> Result<(Arc<[Candidate]>, Option<Duration>), NativeReadError> {
         let refresh = {
             let mut state = self.0.lock().expect("vocabulary cache lock poisoned");
-            if let Some(loaded) = &state.loaded {
-                if clock()
+            if let Some(loaded) = &state.loaded
+                && clock()
                     .checked_duration_since(loaded.started)
                     .is_some_and(|age| age < MAX_AGE)
-                {
-                    return Ok((Arc::clone(&loaded.candidates), None));
-                }
+            {
+                return Ok((Arc::clone(&loaded.candidates), None));
             }
             Arc::clone(state.refresh.get_or_insert_with(Arc::default))
         };

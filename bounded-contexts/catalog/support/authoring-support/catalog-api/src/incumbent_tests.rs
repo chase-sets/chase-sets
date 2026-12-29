@@ -291,7 +291,7 @@ fn the_typescript_is_the_one_this_follows() {
             ITEM_QUERIES,
             "const catalogItemListPageResponseColumns",
             "",
-            0xaa3d_914d_ce85_377f,
+            0x4016_3569_9cdb_8357,
         ),
         (GTINS, "const GTIN_INPUT_LENGTHS", "", 0xdb13_b1b5_cb8f_1a9a),
         (

@@ -8,5 +8,5 @@ publish = false
 base64 = "0.22"
 ryu-js = "1"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["arbitrary_precision", "raw_value"] }
+serde_json = { version = "1", features = ["raw_value"] }
 unicode-normalization = "=0.1.25"

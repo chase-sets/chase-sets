@@ -49,7 +49,9 @@
     "bps_hint": "In hundredths of a percent: 100 is 1%.",
     "utc_hint": "In UTC, like the other dates on this page.",
     "until_hint": "In UTC. Leave blank for no end.",
-    "start_from_account": "Start over from this account's fees"
+    "start_from_account": "Start over from this account's fees",
+    "history_created": "Created",
+    "history_revised": "Revised"
   },
   "error": {
     "brand": "Chase Sets Admin",
@@ -91,6 +93,7 @@
     "image_urls_other": "{count} image URLs",
     "references_one": "{count} reference",
     "references_other": "{count} references",
+    "item_new_about": "Next, you choose a blueprint and fill in its details, such as a card's name, number and set. The item's name comes from those details.",
     "choose_blueprint": "Choose a blueprint",
     "choose_category": "Choose a category",
     "choose_component": "Choose a component",
@@ -324,10 +327,11 @@
     "sync_no_profile": "No active profile",
     "sync_no_unit": "No unit key",
     "sync_include": "Include {name}",
+    "sync_needs_batch": "Spends credits and isn't imported with its current setup. Import it in a batch.",
     "sync_import_again": "Import again what is already imported",
     "sync_import_again_note": "Without this, units that are already imported are skipped. With it, their providers are asked again.",
-    "sync_import_again_credits": "Scrydex spends credits, so its units are imported again only in a scope sync batch, which has a credit limit.",
-    "sync_import_again_batch": "Preview a batch that imports this set again",
+    "sync_batch_credits": "Scrydex spends credits, and this form has no credit limit. It only skips Scrydex units that are already imported. To import them, preview a scope sync batch for this set.",
+    "sync_batch_preview": "Preview a batch for this set",
     "sync_run_children": "Child jobs",
     "sync_run_running": "Running",
     "sync_run_queued": "Queued",

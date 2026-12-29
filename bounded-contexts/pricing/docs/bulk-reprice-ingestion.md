@@ -129,9 +129,6 @@ designing a migration: `pricing_bulk_reprice_jobs`, `pricing_bulk_reprice_job_ev
 
 With the feature catalog deletion staged, run `pnpm run sync:workspace-metadata` to regenerate the Pricing manifest and the shared English catalog,
 then `node scripts/sync-workspace-metadata.mjs --check` to verify the generated outputs.
-Run `node scripts/check-structure/generate-sql-execution-surface-partition.mjs` and the
-`scripts/check-structure/sql-execution-surface.test.mjs` equality check. Review the inventory diff
-for the retired paths, keeping unrelated classifications.
 
 Run `pnpm --filter @chase-sets/pricing run test`, `pnpm --filter @chase-sets/inventory run test` (if the
 Inventory endpoint was also removed), and `pnpm run check:structure`. Run the affected retained

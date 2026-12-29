@@ -60,6 +60,7 @@ pub mod url {
     #[derive(Clone, Copy, Debug, PartialEq, Eq, corten::UrlValue)]
     #[serde(rename_all = "snake_case")]
     pub enum Change {
+        Created,
         Published,
         Archived,
         BlueprintAssigned,
@@ -239,6 +240,7 @@ impl Change {
     /// The toast (admin-web's; a release is the pilot's own).
     pub fn notice(self, t: Cat, p: Pilot) -> String {
         match self {
+            Change::Created => t.item_list_catalog_item_created().into(),
             Change::Published => t.item_catalog_item_published().into(),
             Change::Archived => t.item_lifecycle_completed(t.item_archived()).to_string(),
             Change::BlueprintAssigned => t.item_blueprint_assigned().into(),
@@ -315,13 +317,13 @@ fn caller<'a>(config: &'a Shared, headers: &'a HeaderMap, receipt: Option<&'a Re
 /// content lines, the names they are shown with (admin-web reads the same lists).
 ///
 /// `now` carries no receipt. What the item contains comes from the write's own stream, which is never
-/// behind, and a write here changes none of the names. With a receipt the API would wait for every one
-/// of Catalog's projections before it gave either.
+/// behind, and a write here changes neither the names nor what contains the item (an item cannot contain
+/// itself). With a receipt the API would hold the page for projections that the write has nothing for.
 async fn screen(caller: &Caller<'_>, now: &Caller<'_>, id: &str) -> Result<ItemScreen, ApiError> {
     let (item, contents, contained) = join3(
         caller.get::<ItemDetail>(Kind::Items, id),
         now.read_at::<ContentsSnapshot>(Kind::ProductContents, &authoring(id)),
-        caller.read_at::<List<ContentLine>>(Kind::ProductContents, &format!("/contained{}", under(id, &[]))),
+        now.read_at::<List<ContentLine>>(Kind::ProductContents, &format!("/contained{}", under(id, &[]))),
     )
     .await;
     let item = item?;

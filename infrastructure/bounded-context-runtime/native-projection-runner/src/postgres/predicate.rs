@@ -24,6 +24,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::time::Duration;
 use tokio_postgres::{Client, Row, Statement, types::ToSql};
 
 const LISTING_STREAM: &str = "marketplace.listing-";
@@ -60,6 +61,7 @@ const ENROLLED_POLICY: &str = "pricing.repricing-engine";
 /// `boundStep`, for the rest of the open transaction.
 pub(super) const BOUND: &str =
     "SELECT set_config('statement_timeout', '5s', true), set_config('lock_timeout', '5s', true)";
+const BOUND_TIMEOUT: Duration = Duration::from_secs(5);
 pub(super) const OWNER_LOCK: &str =
     "SELECT pg_advisory_xact_lock(hashtextextended('owner_stream:' || $1::text, 0))";
 /// `beginOwnerStreamInvalidationInTransaction`: an unfinished generation stays
@@ -210,6 +212,7 @@ impl Handler<'_> {
         let mut pending = Vec::new();
         for keys in sets.iter().filter(|keys| !keys.is_empty()) {
             self.rows(BOUND, &[]).await?;
+            self.bounded(BOUND_TIMEOUT);
             for key in keys {
                 self.rows(OWNER_LOCK, &[key]).await?;
             }

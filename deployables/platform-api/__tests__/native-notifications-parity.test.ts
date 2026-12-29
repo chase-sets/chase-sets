@@ -9,6 +9,7 @@ describeParity(
     reads: async () => (await routes()).reads,
     "what is marked as read": async () => (await routes()).marking,
     "every caller on every route": async () => (await routes()).callers,
+    "who acts as a member": async () => (await import("./native-parity/membership")).membership,
     preferences: async () => (await routes()).preferences,
     "reads after a write": async () => (await routes()).readAfterWrite,
     "relayed requests": async () => (await routes()).relayed,

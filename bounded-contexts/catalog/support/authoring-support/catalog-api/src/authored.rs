@@ -169,7 +169,7 @@ pub enum Command<K> {
 }
 
 impl<K: Kind> Command<K> {
-    fn decide(self, now: Option<&Written<K>>) -> Result<Event, Refused> {
+    pub fn decide(self, now: Option<&Written<K>>) -> Result<Event, Refused> {
         let (one, many, events) = (K::ONE, K::MANY, K::EVENTS);
         if let Self::Create(id, about) = self {
             must(now.is_none(), &format!("{one} has already been created."))?;

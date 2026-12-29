@@ -42,6 +42,7 @@ use super::{
     command_center_page::{action_label, action_value, exception_label, exception_types},
     order_page::display_reference,
     packing_page::{Pending, WriteForm, address_lines, handlers, status_label},
+    printing_line::PrintingLine,
     product_options::options,
 };
 use crate::{
@@ -595,6 +596,11 @@ fn Inside<'a>(t: ShipmentsMsg, p: Pilot, s: &'a ShipmentDetail) -> impl Render {
                             if let Some(subtitle) = &line.item_subtitle {
                                 <p class={Muted}>{subtitle}</p>
                             }
+                            <PrintingLine
+                                printing={line.card_variant.as_deref()}
+                                said={line.item_subtitle.as_deref()}
+                                lead={false}
+                            />
                             if line.product_summary.is_some() {
                                 <ul class={Chips}>
                                     for option in &options(line.product_summary.as_deref()) {

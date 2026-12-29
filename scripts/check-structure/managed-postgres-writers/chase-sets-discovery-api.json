@@ -1,15 +1,18 @@
 {
   "dir": "bounded-contexts/discovery/features/item-detail/api/discovery-api",
-  "holds": "The native Discovery routes read items, listings, sellers, categories, the sitemap and an account's own lists.",
-  "manifest": "a2ec7bfc5137ecf812a1e6d50fb3d7a833dd96b11e06e83acdbf65eaff9b4938",
+  "holds": "The native Discovery routes read items, sets, listings, sellers, categories, the sitemap and an account's own lists.",
+  "manifest": "7a198d4821c129fb02099054f7868c82db1709b702daf15f2d6db711c69819bb",
   "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
   "consumers": {
     "src/account.rs": "3604b89459c4215329fd392f3f323040cf749ef3e569b262b197b5249aba91ee",
     "src/categories.rs": "e03dc68934ece50a175adac2c5adb9ae9252b8725d19f9b570711e04fb83f34c",
-    "src/incumbent_tests.rs": "7b4448a242ddb560c38f3a4727160dd3d60f5d8e84bd8cf9759b933da19c0f88",
+    "src/incumbent_tests.rs": "f191529ab5358ccfe4e8b643621e3231bf831c8789bf517c73ac3a47f70c3220",
     "src/items.rs": "c09332cda94b396dc41c7e3118b69f1c4afa8bdb0100f372dc0a2e6bcc486dad",
-    "src/lib.rs": "39e0a73b72c0e4200d94bb32459f88df891ae04ec31b090512db08b5ef363c03",
+    "src/lib.rs": "20ff3e2376666670139ac07d918cdac93bcf433931d3651841a5a9c2171cd0dc",
     "src/market.rs": "e226bb2942eef59f137136e36f0b0b82963a031a451f9323247f22a9bf3eaecd",
-    "src/routes.rs": "6930c70882a1b9431b2812e13b5e1f702e7bdf7b60c49f7415a272c2a378ad2f"
+    "src/printings.rs": "81daaa1299c3efa550cb5107a8f175683859d3e61a6c9c12f9b435b753c0b2c8",
+    "src/routes.rs": "30e1a64fc7d4e7a2891941a45b82f30a79b0552d06c6c914731f7381b8fd8ee0",
+    "src/search.rs": "b062400d42534194f5d43692d76ad396ef3cc83ba374d97d7faa58d3e97714f6",
+    "src/similar.rs": "2dba73c1b72518abf225909f3392b7f8669514b95f3069ad00df0d32968dbd86"
   }
 }

@@ -4,6 +4,7 @@
 use crate::{
     Refused,
     authored::{Command, Events, Kind, Written, events, paths},
+    command::Event,
     must, order, sent,
     table::{Table, escaped},
     text,
@@ -130,6 +131,20 @@ impl Kind for ReferenceType {
             "attributeKeys": order::sorted_unique(keys.collect::<Result<_, _>>()?),
         }))
     }
+}
+
+/// The event that creates the reference type `id` as a body describes it.
+pub fn type_created(id: &str, body: &Value) -> Result<Event, Refused> {
+    created::<ReferenceType>(id, body)
+}
+
+/// The event that creates the reference record `id` as a body describes it.
+pub fn record_created(id: &str, body: &Value) -> Result<Event, Refused> {
+    created::<ReferenceRecord>(id, body)
+}
+
+fn created<K: Kind>(id: &str, body: &Value) -> Result<Event, Refused> {
+    Command::Create(id.to_owned(), K::sent(body)?).decide(None)
 }
 
 /// How one record relates to another.

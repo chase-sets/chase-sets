@@ -76,6 +76,8 @@ export type CatalogPrimaryWorkbenchCatalogSyncUnitReadModel = Readonly<{
   role: "primary" | "supplementary" | "reference";
   requirement: "required" | "optional";
   selected: boolean;
+  /** A sync of this set is refused for this unit: it would spend credits, which only a batch limits. */
+  needsCreditLimit: boolean;
   eligibility: "eligible" | "blocked";
   childExecutionScope: Readonly<Record<string, string>> | null;
   estimate: Readonly<{
