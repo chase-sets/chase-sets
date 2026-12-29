@@ -118,7 +118,7 @@ impl Payout {
 #[derive(Clone, Debug)]
 pub enum Shipping {
     Ready(ShippingSetup),
-    /// Saved, but shipping is not turned on for it.
+    /// Saved, but shipping is off for it. Saving turns it on, so support turned it off.
     Off(ShippingSetup),
     Missing,
     /// It could not be read. Checkout's confirm reads the same record, so it could not pass either.

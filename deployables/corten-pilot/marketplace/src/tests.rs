@@ -32990,8 +32990,8 @@ async fn checkouts_reasons_for_a_seller_not_ready_fall_on_their_fields() {
     let cases = [
         ("chk_hold", "Support has to review this sale before you can confirm it.", None),
         ("chk_block", "You can’t confirm this sale. Contact support if you think that’s wrong.", Some("labelPreference")),
-        ("chk_label", "Shipping isn’t turned on for this label choice yet.", Some("labelPreference")),
-        ("chk_provider", "Shipping isn’t turned on for this label choice yet.", Some("labelPreference")),
+        ("chk_label", "Shipping is turned off for this label choice.", Some("labelPreference")),
+        ("chk_provider", "Shipping is turned off for this label choice.", Some("labelPreference")),
         ("chk_ship", "This doesn’t match your shipping setup Nothing was sold.", None),
         ("chk_stale", "We couldn’t confirm everything this sale needs. Go back to your Sell List", None),
         (
@@ -33039,7 +33039,7 @@ async fn seller_checkout_starts_from_the_shipping_setup_and_says_what_it_still_n
 
     for (session, words, next, to) in [
         ("lookout_pending", "Save your shipping setup first", "Shipping setup", "/sell/shipping-setup"),
-        ("lookout_restricted", "Shipping isn’t turned on for you yet", "Contact support", "/contact"),
+        ("lookout_restricted", "but shipping is turned off for it, so you can’t confirm a sale.", "Contact support", "/contact"),
         ("lookout_dark", "We couldn’t check your shipping setup", "Try again", "readinessSourceRevision=rev_7"),
     ] {
         let (status, _, html) = pilot.send(get(&at, Some(session))).await;
@@ -40797,6 +40797,11 @@ async fn shipping_setup_shows_an_accounts_saved_setup_and_whether_the_platform_s
     assert_eq!(calls[0].path, "/api/marketplace/account/seller-shipping-setup");
     assert!(!calls[0].headers.contains_key("x-checkout-anonymous-sell-list-id"));
 
+    // One that support turned shipping off for.
+    let (_, _, html) = pilot.send(get(SHIPPING_SETUP, Some("lookout_restricted"))).await;
+    let shown = text(&html);
+    assert!(shown.contains("but shipping is turned off for it. You can&#39;t finish a sale until it&#39;s on. Contact support"), "{shown}");
+
     // An account with none: the empty form, the country US and a prepaid label.
     let (status, _, html) = pilot.send(get(SHIPPING_SETUP, Some("seller"))).await;
     assert_eq!(status, StatusCode::OK);
@@ -40814,7 +40819,8 @@ async fn a_guests_shipping_setup_is_the_guest_sell_lists_and_without_one_the_pag
     let (status, _, html) = pilot.send(req).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("shipping isn&#39;t turned on for it yet. You can&#39;t finish a sale until it is."), "{shown}");
+    assert!(shown.contains("To finish a sale, sign in and save your shipping setup in your account."), "{shown}");
+    assert!(!shown.contains("Contact support"), "support has nothing to turn on for a guest: {shown}");
     assert!(html.contains(r#"<option value="seller-label-later" selected>"#), "{html}");
     let calls = shipping_setup_calls(&pilot);
     assert_eq!(calls.last().unwrap().path, "/api/marketplace/guest/seller-shipping-setup");
