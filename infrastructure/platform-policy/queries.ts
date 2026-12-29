@@ -122,7 +122,8 @@ export async function getPolicyDocument(db: PgQueryable, documentId: string) {
   }
 
   return {
-    ...document,
+    ...withIsoTimes(document),
+    created_at: timestampToIso(document.created_at),
     history: await listPolicyDocumentHistory(db, documentId),
   };
 }
@@ -147,7 +148,12 @@ export async function listPolicyDocumentHistory(db: PgQueryable, documentId: str
     [documentId],
   );
 
-  return result.rows;
+  return result.rows.map((row) => ({
+    ...row,
+    effective_from: timestampToIso(row.effective_from),
+    effective_until: optionalTimestampToIso(row.effective_until),
+    recorded_at: timestampToIso(row.recorded_at),
+  }));
 }
 
 export async function findOverlappingActivePolicyDocument(db: PgQueryable, params: PolicyDocumentWindowCheck) {
@@ -187,5 +193,17 @@ export async function listPolicyRegistry(db: PgQueryable) {
      ORDER BY policy_key, effective_from DESC, updated_at DESC`,
   );
 
-  return result.rows;
+  return result.rows.map(withIsoTimes);
+}
+
+/** The driver gives a `timestamptz` as a `Date`. A policy command takes text only. */
+function withIsoTimes<Row extends Pick<PolicyRegistryRow, "effective_from" | "effective_until" | "updated_at">>(
+  row: Row,
+): Row {
+  return {
+    ...row,
+    effective_from: timestampToIso(row.effective_from),
+    effective_until: optionalTimestampToIso(row.effective_until),
+    updated_at: timestampToIso(row.updated_at),
+  };
 }

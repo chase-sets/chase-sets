@@ -544,13 +544,13 @@ fn the_typescript_is_the_one_this_follows() {
             DOCUMENTS,
             "export async function getPolicyDocument(",
             FUNCTION,
-            0x0f05_7e3e_e404_1ef3,
+            0xc6f6_a3b6_71d9_be27,
         ),
         (
             DOCUMENTS,
             "export async function listPolicyDocumentHistory(",
             FUNCTION,
-            0xfe0c_c167_f612_449b,
+            0xb06d_ce62_42da_c76c,
         ),
         (ERRORS, "function isDomainError(", "", 0xfa5d_d11b_1c18_ba7f),
         (
