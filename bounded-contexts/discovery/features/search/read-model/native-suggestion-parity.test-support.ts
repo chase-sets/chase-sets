@@ -44,10 +44,10 @@ async function proveNativeSuggestionStallRecovery(
   expected: unknown,
   connections: () => number,
 ) {
+  // Not wait_event_type: it is empty for a moment each time PostgreSQL wakes a waiting session.
   async function observe(statement: string, blocker: number) {
     const { rows } = await setup.query<{ pid: number; state: string; blocked: boolean }>(
-      `SELECT pid, state, COALESCE(wait_event_type = 'Lock'
-         AND $3::integer = ANY(pg_blocking_pids(pid))
+      `SELECT pid, state, COALESCE($3::integer = ANY(pg_blocking_pids(pid))
          AND strpos(query, $2::text) > 0, false) AS blocked
        FROM pg_stat_activity
        WHERE datname = current_database() AND usename = $1::text AND backend_type = 'client backend'`,

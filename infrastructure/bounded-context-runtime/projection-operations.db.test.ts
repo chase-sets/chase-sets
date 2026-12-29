@@ -1196,7 +1196,9 @@ describeDb("projection operations Postgres integration", () => {
       waitForClaimAdmission(competingClaim.claimSubmitted.promise, competingRun, CLAIM_ADMISSION_TIMEOUT_MS),
     ).resolves.toBe("claim-submitted");
     const claimWait = await waitForBackendBlock(pools.target, primaryBackendPid, competingClaim.claimBackendPid);
-    expect(claimWait).toMatchObject({ wait_event_type: "Lock", wait_event: "transactionid" });
+    expect(claimWait.locks).toContainEqual(
+      expect.objectContaining({ pid: competingClaim.claimBackendPid, locktype: "transactionid", granted: false }),
+    );
     await expect(hasSettledWithin(competingRun, 50)).resolves.toBe(false);
     releaseFirstProjection.resolve();
 
@@ -1227,8 +1229,6 @@ describeDb("projection operations Postgres integration", () => {
 
       const waitEvidence = await waitForBackendBlock(pools.target, first.backendPid, second.backendPid);
       expect(waitEvidence.blocking_pids).toContain(first.backendPid);
-      expect(waitEvidence.wait_event_type).toBe("Lock");
-      expect(waitEvidence.wait_event).toBe("advisory");
       expect(waitEvidence.locks).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ pid: first.backendPid, locktype: "advisory", granted: true }),
@@ -1335,7 +1335,11 @@ describeDb("projection operations Postgres integration", () => {
       await bypassedSecond.checkpointStarted.promise;
       const bypassWait = await waitForBackendBlock(pools.target, committedFirst.backendPid, bypassedSecond.backendPid);
       expect(bypassWait.blocking_pids).toContain(committedFirst.backendPid);
-      expect(bypassWait.wait_event).not.toBe("advisory");
+      expect(
+        bypassWait.locks
+          .filter(({ pid, granted }) => pid === bypassedSecond.backendPid && !granted)
+          .map(({ locktype }) => locktype),
+      ).toEqual(["transactionid"]);
 
       committedFirst.releaseCommit.resolve();
       const bypassSettlements = await Promise.allSettled([committedSave, bypassedSave]);
@@ -3224,8 +3228,6 @@ async function seedCheckpointState(
 }
 
 type BackendWaitEvidence = Readonly<{
-  wait_event_type: string | null;
-  wait_event: string | null;
   blocking_pids: readonly number[];
   locks: readonly Readonly<{
     pid: number;
@@ -3239,18 +3241,18 @@ type BackendWaitEvidence = Readonly<{
   }>[];
 }>;
 
+/**
+ * Both sessions' advisory locks and the lock the blocked one waits for. That lock is read from pg_locks
+ * because wait_event is empty for a moment each time PostgreSQL wakes a waiting session.
+ */
 async function waitForBackendBlock(
   pool: PgTransactionalPool,
   blockingPid: number,
   blockedPid: number,
 ): Promise<BackendWaitEvidence> {
   for (let attempt = 0; attempt < 200; attempt += 1) {
-    const activity = await pool.query<{
-      wait_event_type: string | null;
-      wait_event: string | null;
-      blocking_pids: number[];
-    }>(
-      `SELECT wait_event_type, wait_event, pg_blocking_pids(pid) AS blocking_pids
+    const activity = await pool.query<{ blocking_pids: number[] }>(
+      `SELECT pg_blocking_pids(pid) AS blocking_pids
        FROM pg_stat_activity
        WHERE pid = $1`,
       [blockedPid],
@@ -3268,13 +3270,11 @@ async function waitForBackendBlock(
                 granted
          FROM pg_locks
          WHERE pid = ANY($1::int[])
-           AND locktype = 'advisory'
+           AND (locktype = 'advisory' OR NOT granted)
          ORDER BY pid, granted DESC`,
         [[blockingPid, blockedPid]],
       );
       return {
-        wait_event_type: row.wait_event_type,
-        wait_event: row.wait_event,
         blocking_pids: row.blocking_pids.map(Number),
         locks: locks.rows,
       };
