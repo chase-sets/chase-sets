@@ -32014,7 +32014,10 @@ async fn a_returned_item_says_what_its_refund_waits_for() {
         for session in ["case_ended", "case_ended_seller"] {
             let shown = case(id, session).await;
             assert!(shown.contains("The item is back") && shown.contains(progress), "{id}, {session}: {shown}");
-            assert!(!shown.contains("refund after Jan 25, 2099") && !shown.contains("refund waits until"), "{id}, {session}: {shown}");
+            assert!(
+                !shown.contains("refund after Jan 25, 2099") && !shown.contains("refund waits until"),
+                "{id}, {session}: {shown}"
+            );
             let timing = shown.contains("The refund can be submitted after Chase Sets receives and checks the item.");
             assert!(timing || session == "case_ended_seller", "{id}: the buyer is told what it waits for: {shown}");
         }
