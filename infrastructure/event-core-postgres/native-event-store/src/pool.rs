@@ -287,6 +287,20 @@ impl Session {
         self.query_weighing(sql, params, Weight::HISTORY).await
     }
 
+    /// The same for rows that are read once into something small. `make` drops them, and they count
+    /// until it has.
+    pub async fn query_into<T>(
+        &mut self,
+        sql: &str,
+        params: &[Param<'_>],
+        make: impl FnOnce(Vec<Row>) -> T,
+    ) -> Result<T, DbError> {
+        let rows = self.query_weighing(sql, params, Weight::PASSING).await?;
+        let made = make(rows);
+        room::drops(sql, params);
+        Ok(made)
+    }
+
     pub(crate) async fn query_weighing(
         &mut self,
         sql: &str,
@@ -313,6 +327,7 @@ impl Session {
                 self.state = State::Busy;
                 tracing::warn!(
                     r#type = "event-store.no-room",
+                    mib = room::counted(),
                     "A write was ended for the size of what it reads."
                 );
                 Err(DbError::Lost)

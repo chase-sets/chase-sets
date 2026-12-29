@@ -66,10 +66,13 @@ only a write that has to wait may take some of those. A small answer therefore d
 2. A `GET` whose rows count more than 24 MiB, or that found no room within
    `DATABASE_POOL_CONNECTION_TIMEOUT_MS`, is left to the TypeScript API, and
    `platform-api.native.no-room` is logged. A saved list of 1,000 lines is about 16 MiB.
-3. A write may hold up to 32 MiB. It waits while it keeps its connection: for the little it lacks as long as
-   it holds no more than 2 MiB, or else for 24 MiB in one piece. What an append itself is told is not
-   counted, so nobody waits for room with the lock of the event store unless the handler reads more in the
-   same transaction. Such writes can hold every connection of a pool while a read that has room waits for
+3. A write may hold up to 32 MiB. Up to 2 MiB are of the first part, and what it needs beyond is taken
+   from the second as long as 24 MiB stay free there. If not, it waits while it keeps its connection: for
+   the little it lacks as long as it holds no more than 2 MiB, or else until it has 24 MiB. What an append
+   itself is told is not counted, so nobody waits for room with the lock of the event store unless the
+   handler reads more in the same transaction. Rows that are read once and dropped, such as the journal
+   of a repricing policy, count only until then (`Session::query_into`): a write that waits with a lock
+   makes everybody wait who needs it. Such writes can hold every connection of a pool while a read that has room waits for
    one; both waits end after `DATABASE_POOL_CONNECTION_TIMEOUT_MS`. Without room a write ends, and what it
    had not committed is rolled back. It is left to the TypeScript API, with the body that was read, only if its handler says that it changes nothing but its databases
    (`room::changes_only_databases`) and it has sent nothing there that could be stored: no `COMMIT`, and
@@ -87,7 +90,7 @@ only a write that has to wait may take some of those. A small answer therefore d
    TypeScript API answers 500 there. `platform-api.native.no-connection` is logged.
 6. A body counts before it is read, by its `Content-Length`, and once more before it is parsed, by its
    objects, lists and members: a small one of JSON costs many times its text. Without room for it in time,
-   or at once if it needs more than 24 MiB, the answer is 503 `unavailable` and it was not parsed. One of
+   or at once if 24 MiB were not enough for it, the answer is 503 `unavailable` and it was not parsed. One of
    JSON that would need more than 32 MiB is 413 `payload_too_large`, where the TypeScript API would take it. A body over 10 MiB never has room, so
    its route stays with the TypeScript API: Pricing's `POST /api/marketplace/account/bulk-reprice` takes up to 34 MiB.
 7. A task that a handler starts by itself is not counted, and neither are the answers of `Session::batch`.

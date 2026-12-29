@@ -7,7 +7,10 @@
 //!
 //! No read waits while it holds rows. One that finds no room gives up what it has, waits with empty
 //! hands for room of the size it now knows it needs, and is run again. A write cannot be run again, so
-//! it waits with what it has, for all it may ever need in one piece.
+//! it waits with what it has. It grows as it needs to while room for the largest request stays free,
+//! and beyond that waits for all it may ever need in one piece, so writes never wait for each other's
+//! room without end. What holds locks should hold little: rows that are read once and dropped count
+//! only until then.
 //!
 //! What a request made of its rows cannot be seen here, so they count until it is answered. Only a
 //! statement that is sent again counts once: a command that lost a race reads its stream anew.
@@ -99,6 +102,13 @@ impl Weight {
     pub(crate) const HISTORY: Self = Self {
         nested: 10,
         ..Self::ANSWER
+    };
+    /// Rows that are read once into something small and dropped: they are there as they came, copied
+    /// out of the row and once more as what is read from that.
+    pub(crate) const PASSING: Self = Self {
+        column: 120,
+        plain: 4,
+        nested: 4,
     };
     /// The few numbers an append is told. It holds locks that others wait for, so it waits for no room.
     pub(crate) const NOTHING: Self = Self {
@@ -298,6 +308,16 @@ impl Taken {
         };
         of(&self.small) + of(&self.large)
     }
+
+    fn large(&self) -> usize {
+        let large = self.large.as_ref();
+        large.map_or(0, OwnedSemaphorePermit::num_permits)
+    }
+
+    /// Whether a write has all it can wait for.
+    fn is_whole(&self, sizes: Sizes) -> bool {
+        self.large() >= pieces(sizes.most)
+    }
 }
 
 fn add(to: &mut Option<OwnedSemaphorePermit>, more: OwnedSemaphorePermit) {
@@ -391,28 +411,40 @@ impl Share {
         if more == 0 {
             return true;
         }
-        let is_small = taken.large.is_none();
-        let free = self.parts.small.available_permits();
-        if is_small && used > sizes.first && free < more + pieces(sizes.kept) {
+        let Parts { small, large, .. } = &*self.parts;
+        let take = |part: &Arc<Semaphore>| part.clone().try_acquire_many_owned(count(more)).ok();
+        if taken.large.is_none() {
+            let is_kept =
+                used > sizes.first && small.available_permits() < more + pieces(sizes.kept);
+            if used <= sizes.small_each
+                && !is_kept
+                && let Some(more) = take(small)
+            {
+                add(&mut taken.small, more);
+                return true;
+            }
+            if self.is_read {
+                return false;
+            }
+        }
+        if used
+            > if self.is_read {
+                sizes.most
+            } else {
+                sizes.large
+            }
+        {
             return false;
         }
-        let (part, most) = match (is_small, self.is_read) {
-            (true, _) => (&self.parts.small, sizes.small_each),
-            (false, true) => (&self.parts.large, sizes.most),
-            (false, false) => (&self.parts.large, sizes.large),
+        let Some(more) = take(large) else {
+            return false;
         };
-        if used > most {
+        // What grows leaves room for the largest, for which it can then wait itself.
+        let is_growing = !self.is_read && !taken.is_whole(sizes);
+        if is_growing && large.available_permits() < pieces(sizes.most) {
             return false;
         }
-        let Ok(more) = part.clone().try_acquire_many_owned(count(more)) else {
-            return false;
-        };
-        let to = if is_small {
-            &mut taken.small
-        } else {
-            &mut taken.large
-        };
-        add(to, more);
+        add(&mut taken.large, more);
         true
     }
 
@@ -425,27 +457,29 @@ impl Share {
         has_room
     }
 
-    /// A write that holds little waits for its share of the small part, or like all others for as much
-    /// as a read may hold. For that it waits once.
+    /// A write that holds little waits for its share of the small part, or like all others until it has
+    /// as much of the large one as a read may hold. For that it waits once.
     async fn waits(&self, bytes: usize) -> bool {
         if self.takes(bytes) {
             return true;
         }
-        if self.taken().large.is_some() {
-            return false;
-        }
         let Parts { sizes, wait, .. } = *self.parts;
         let used = self.used.load(Ordering::Relaxed);
-        if used > sizes.large {
+        let (all, of_large, is_whole) = {
+            let taken = self.taken();
+            (taken.pieces(), taken.large(), taken.is_whole(sizes))
+        };
+        if used > sizes.large || is_whole {
             return false;
         }
         let Parts { small, large, .. } = &*self.parts;
-        let more = pieces(used).saturating_sub(self.taken().pieces());
+        let more = pieces(used).saturating_sub(all);
         let mut little = pin!(small.clone().acquire_many_owned(count(more)));
-        let much = count(pieces(sizes.most.max(used)));
-        let mut much = pin!(large.clone().acquire_many_owned(much));
+        let much = pieces(sizes.most.max(used)) - of_large;
+        let mut much = pin!(large.clone().acquire_many_owned(count(much)));
         let taking = poll_fn(|cx| {
-            if used <= sizes.small_each
+            if of_large == 0
+                && used <= sizes.small_each
                 && let Poll::Ready(taken) = little.as_mut().poll(cx)
             {
                 return Poll::Ready((true, taken));
@@ -477,6 +511,40 @@ pub(crate) enum Rows {
     Refused,
 }
 
+/// The same for the same statement with the same parameters.
+fn key(sql: &str, params: &[Param<'_>]) -> u64 {
+    /// Takes a text as it is written, without a copy of it.
+    struct Into(DefaultHasher);
+    impl Write for Into {
+        fn write_str(&mut self, text: &str) -> fmt::Result {
+            self.0.write(text.as_bytes());
+            Ok(())
+        }
+    }
+    let mut hasher = Into(DefaultHasher::new());
+    sql.hash(&mut hasher.0);
+    for (value, _) in params {
+        let _ = write!(hasher, "{value:?}\0");
+    }
+    hasher.0.finish()
+}
+
+/// The rows of this statement are gone. The request keeps their room for what it reads next.
+pub(crate) fn drops(sql: &str, params: &[Param<'_>]) {
+    let _ = SHARE.try_with(|share| {
+        let mut read = share.read.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(cost) = read.remove(&key(sql, params)) {
+            share.used.fetch_sub(cost, Ordering::Relaxed);
+        }
+    });
+}
+
+/// What the request being answered counts for, in MiB.
+pub(crate) fn counted() -> usize {
+    let used = SHARE.try_with(|share| share.used.load(Ordering::Relaxed));
+    used.unwrap_or(0).div_ceil(MIB)
+}
+
 /// Counts rows as they come. Outside a [`Room`] nothing is counted.
 pub(crate) struct Counted<'a> {
     share: Option<Arc<Share>>,
@@ -505,30 +573,12 @@ impl<'a> Counted<'a> {
         };
         if let Some(share) = &counted.share {
             let mut read = share.read.lock().unwrap_or_else(PoisonError::into_inner);
-            let before = (!read.is_empty()).then(|| read.remove(&counted.key()));
+            let before = (!read.is_empty()).then(|| read.remove(&key(sql, params)));
             if let Some(cost) = before.flatten() {
                 share.used.fetch_sub(cost, Ordering::Relaxed);
             }
         }
         counted
-    }
-
-    /// The same for the same statement with the same parameters.
-    fn key(&self) -> u64 {
-        /// Takes a text as it is written, without a copy of it.
-        struct Into(DefaultHasher);
-        impl Write for Into {
-            fn write_str(&mut self, text: &str) -> fmt::Result {
-                self.0.write(text.as_bytes());
-                Ok(())
-            }
-        }
-        let mut hasher = Into(DefaultHasher::new());
-        self.sql.hash(&mut hasher.0);
-        for (value, _) in self.params {
-            let _ = write!(hasher, "{value:?}\0");
-        }
-        hasher.0.finish()
     }
 
     /// Whether to go on reading. A read that can have no room at all does not come back.
@@ -574,7 +624,7 @@ impl<'a> Counted<'a> {
         }
         if let Some(share) = self.share.as_ref().filter(|_| self.cost >= PIECE) {
             let mut read = share.read.lock().unwrap_or_else(PoisonError::into_inner);
-            read.insert(self.key(), self.cost);
+            read.insert(key(self.sql, self.params), self.cost);
         }
         Rows::All(self.rows)
     }
@@ -885,7 +935,7 @@ mod tests {
         let room = room();
         let (stored, held) = room.write(rows(&[1, 3, 5, 6])).await;
         assert!(stored);
-        // One of the small part, eight in one piece, and what was still free for the rest.
+        // One of the small part, and of the large one what it needed by and by.
         assert_eq!(free(&room), (7, 2));
         drop(held);
         assert!(!room.write(rows(&[17])).await.0);
@@ -917,6 +967,58 @@ mod tests {
         assert!(stored);
         drop(second);
         assert_eq!(free(&room), (8, 16));
+    }
+
+    #[tokio::test]
+    async fn writes_that_grow_leave_room_for_the_largest() {
+        let room = room();
+        let mut grown = Vec::new();
+        for _ in 0..2 {
+            let from = Instant::now();
+            let (stored, held) = room.write(rows(&[2, 2])).await;
+            assert!(stored && from.elapsed() < WAIT);
+            grown.push(held);
+        }
+        // Each has two of either part, and the most one may wait for is still free.
+        assert_eq!(free(&room), (4, 12));
+        let (stored, whole) = room.write(rows(&[2, 7, 1])).await;
+        assert!(stored);
+        assert_eq!(free(&room), (2, 4));
+        // The next has to wait, and has all it can wait for once it goes on.
+        let waiting = tokio::spawn({
+            let room = room.clone();
+            async move { room.write(rows(&[2, 3])).await }
+        });
+        tokio::task::yield_now().await;
+        drop(whole);
+        let (stored, held) = waiting.await.unwrap();
+        assert!(stored && held.0.taken().is_whole(SMALL));
+        drop((held, grown));
+        assert_eq!(free(&room), (8, 16));
+    }
+
+    #[tokio::test]
+    async fn rows_that_are_dropped_make_room_for_the_next() {
+        let room = room();
+        let many = async {
+            for n in 0..40 {
+                let (sql, key) = (format!("statement {n}"), format!("key {n}"));
+                let params: [Param<'_>; 1] = [(&key, Type::TEXT)];
+                let mut counted = Counted::new(&sql, &params, Weight::PASSING);
+                counted.owed = 2 * PIECE;
+                if !matches!(counted.end().await, Rows::All(_)) {
+                    return false;
+                }
+                drops(&sql, &params);
+            }
+            true
+        };
+        let (stored, held) = room.write(many).await;
+        assert!(stored);
+        assert_eq!(
+            (held.0.used.load(Ordering::Relaxed), free(&room)),
+            (0, (6, 16))
+        );
     }
 
     #[tokio::test]
