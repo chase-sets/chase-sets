@@ -343,14 +343,16 @@ const ofEither: readonly Subscribed[] = [
   ["settlement-support-hold-projection", 1],
   ["settlement-account-risk-source-projection", 1],
 ];
-/** What follows Settlement's own events besides the two above, and what follows those of Payments. */
-const rest: readonly Subscribed[] = [
+const others: readonly Subscribed[] = [
   ["settlement-wallet-projection", 1],
   ["settlement-protection-coverage-projection", 1],
   ["settlement-payout-transactional-email-projection", 1],
-  ["platform-policy-document-projection", 1],
   ...ofEither,
 ];
+/** What follows Settlement's own events besides its policies. */
+export const besidePolicies: readonly Subscribed[] = [ofPayouts, ofSetup, ...others];
+/** What follows them besides the two above, and what follows the events of Payments. */
+const rest: readonly Subscribed[] = [["platform-policy-document-projection", 1], ...others];
 const ofPayments: readonly Subscribed[] = [
   ["settlement-payment-input-projection", 3],
   ["settlement-wallet-funding-source-projection", 1],

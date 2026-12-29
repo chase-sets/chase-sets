@@ -6,7 +6,7 @@ import { everyCaller, type Bench } from "./bench";
 import { accounts, id, type CallerName, type Needs } from "./callers";
 import type { Answer, Ask, AskOf } from "./compare";
 import { sides, type Side } from "./databases";
-import { after } from "./freshness";
+import { after, applied, type Subscribed } from "./freshness";
 import * as held from "./identity-attempts";
 import { expected } from "./payments-reads";
 import { deaths, times, writesIn } from "./writes";
@@ -66,8 +66,16 @@ const audit = {
 const revised = "platform-policy.document.revised";
 type Told = Readonly<{ eventType: string; payload: Data }>;
 
-/** How the policy documents of a context are made and changed, whichever host does it. */
-export function policyChanges(context: PlatformApiContextName, operator: CallerName, kinds: readonly Kind[]) {
+/**
+ * How the policy documents of a context are made and changed, whichever host does it. A read of the context waits
+ * for `others` too: projections of its own events that this spec does not run.
+ */
+export function policyChanges(
+  context: PlatformApiContextName,
+  operator: CallerName,
+  kinds: readonly Kind[],
+  others: readonly Subscribed[] = [],
+) {
   const { align, stored, dies, leaves, crowd, gaps } = writesIn(context);
   const post = ({ at }: Bench, { path }: Kind, body: unknown) => at(path, operator, { method: "POST", body });
   const put = ({ at }: Bench, { path }: Kind, one: string, body: unknown) =>
@@ -198,6 +206,7 @@ export function policyChanges(context: PlatformApiContextName, operator: CallerN
       const sql = "SELECT max(global_position)::text AS last FROM event_store_events";
       const position = Number((await databases.on("native", context).query<{ last: string }>(sql)).rows[0]!.last);
       const read = (side: Side) => after(bench, `${path}/${own(side)}`, { [context]: position }, operator);
+      await applied(bench, context, context, position, others);
       await compare.same(`${which}: read before its page`, 503, read);
       await bench.sync();
       const { native } = await compare.same(`${which}: at last`, 200, read);
