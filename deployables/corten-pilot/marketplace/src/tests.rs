@@ -31918,12 +31918,12 @@ async fn a_case_with_a_return_shows_its_label_and_how_far_it_is() {
         ),
         (
             "sup_moving",
-            ["The item is on its way back", "Your refund is sent after the item is back and has been checked."],
+            ["The item is on its way back", "We send your refund once it&#39;s back and the checks are done."],
             ["The item is on its way back", "Tracking: 9400TEST"],
         ),
         (
             "sup_back",
-            ["The item is back", "Your refund is sent after the item is back and has been checked."],
+            ["The item is back", "We send your refund once it&#39;s back and the checks are done."],
             ["The item is back", "Tracking: 9400TEST"],
         ),
     ] {
@@ -31936,7 +31936,7 @@ async fn a_case_with_a_return_shows_its_label_and_how_far_it_is() {
             // The label is the buyer's, for as long as it can be used.
             let label = hrefs(&html, "Open return label");
             assert_eq!(label.len(), usize::from(id == "sup_send" && session == "case_ended"), "{id}, {session}: {html}");
-            assert!(!shown.contains("Your refund") || session == "case_ended", "{id}: the refund is the buyer's: {shown}");
+            assert!(!shown.contains("send your refund") || session == "case_ended", "{id}: the refund is the buyer's: {shown}");
             assert!(!shown.contains("details will appear here"), "nothing more about the refund comes to this page: {shown}");
             let progress = if id == "sup_back" { "Waiting for the item to be checked" } else { "Waiting for the item to come back" };
             assert!(shown.contains(progress), "{id}, {session}: {progress}: {shown}");

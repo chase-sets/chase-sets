@@ -636,7 +636,7 @@ export const supportEnglishTranslations = {
   "support.features.supportRequests.ui.returnShipping.buyer.making.about": "It will be on this page when it's ready. Don't send the item back without it.",
   "support.features.supportRequests.ui.returnShipping.buyer.send": "Send the item back",
   "support.features.supportRequests.ui.returnShipping.buyer.shipBy": "Ship it with your return label by {date}.",
-  "support.features.supportRequests.ui.returnShipping.buyer.refundAfter": "Your refund is sent after the item is back and has been checked.",
+  "support.features.supportRequests.ui.returnShipping.buyer.refundAfter": "We send your refund once it's back and the checks are done.",
   "support.features.supportRequests.ui.returnShipping.seller.making": "We're making the buyer's return label",
   "support.features.supportRequests.ui.returnShipping.seller.waiting": "The buyer is sending the item back",
   "support.features.supportRequests.ui.returnShipping.seller.shipBy": "They need to ship it by {date}.",
@@ -749,5 +749,5 @@ export const supportEnglishTranslations = {
   "support.features.supportRequests.ui.supportOperationsPage.adjudication.decision.summaryVerbatim":
     "This summary is shown to both the buyer and the seller exactly as written, and the decision is binding.",
   "support.features.supportRequests.ui.supportOperationsPage.adjudication.decision.refundCap":
-    "Refund is prefilled from the affected lines and capped at {amount}.",
+    "Fill this in for a partial refund only, up to {amount}. Any other outcome sets its own amount.",
 } as const;
